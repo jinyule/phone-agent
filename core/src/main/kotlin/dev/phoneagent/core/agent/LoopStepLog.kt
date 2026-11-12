@@ -11,6 +11,7 @@ import dev.phoneagent.core.session.CompactionPrune
 import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionSummary
 import dev.phoneagent.core.session.HandoffEnded
+import dev.phoneagent.core.session.HandoffMoved
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.PolicyRulesRecorded
@@ -125,6 +126,7 @@ internal fun isContextEvent(event: SessionEvent): Boolean =
         is QuestionAnswered,
         is HandoffStarted,
         is HandoffEnded,
+        is HandoffMoved,
         is PromptWithdrawn,
         is ScreenObserved,
         is ScreenActed,

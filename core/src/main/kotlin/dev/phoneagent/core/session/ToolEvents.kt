@@ -216,6 +216,49 @@ public data class HandoffEnded(
 }
 
 /**
+ * `handoff/moved`: where the app of handoff [promptId] is after one of its moves ended (phase1
+ * §7.3). Only a handoff over a `SurfaceManager` moves the app; main-display mode writes none.
+ *
+ * The runtime writes one after every move whose end it saw, under NonCancellable:
+ * - [HandoffPlace.USER] when the hand-over returned its ticket, and when the take-back threw the
+ *   port's `ScreenUnavailableException` (the app stays on the main display);
+ * - [HandoffPlace.AGENT] when a take-back returned, and only then;
+ * - [HandoffPlace.UNKNOWN] when a move ended any other way: a hand-over that did not settle, a
+ *   take-back that threw another exception, timed out or was cut off.
+ * A hand-over that threw `ScreenUnavailableException` moved nothing and writes none.
+ *
+ * Where the app is, as far as the log knows, is the prompt's last `handoff/moved`. Without one,
+ * the app never left the agent display when the prompt ended with `handoff/end`; otherwise
+ * (withdrawn, or still open) a cut, a stop or a crash may have come during the hand-over, and
+ * where it is is unknown. A stop, a crash or an Error from the port writes nothing more, so the
+ * last record stands: it never says AGENT unless a take-back returned.
+ *
+ * Ignorable: no rule of the run reads it; it is for the trace and the UI.
+ *
+ * @property promptId the handoff.
+ * @property to where the move left the app.
+ */
+@Serializable
+@SerialName("handoff/moved")
+public data class HandoffMoved(
+    val promptId: PromptId,
+    val to: HandoffPlace,
+) : SessionEvent
+
+/** Where a handed-over app is ([HandoffMoved]). */
+@Serializable
+public enum class HandoffPlace {
+    /** On the main display, with the user. */
+    USER,
+
+    /** Back on the agent display. */
+    AGENT,
+
+    /** Not known: the move ended without telling where it left the app. */
+    UNKNOWN,
+}
+
+/**
  * `prompt/withdrawn`: the prompt at [promptId] (card, question or handoff) was withdrawn without an
  * answer. Either the task stopped (or died) while it waited, and the waiting call was cancelled
  * and got no result; or the prompt was cut off while the task went on (the call's budget, a

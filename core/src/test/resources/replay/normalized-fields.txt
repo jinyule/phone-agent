@@ -96,6 +96,8 @@ compaction/summary        parts[].{tool_result}.id                              
 
 handoff/end               promptId                                                  PromptId   prompt
 
+handoff/moved             promptId                                                  PromptId   prompt
+
 handoff/start             promptId                                                  PromptId   prompt
 handoff/start             callId                                                    ToolCallId call
 
