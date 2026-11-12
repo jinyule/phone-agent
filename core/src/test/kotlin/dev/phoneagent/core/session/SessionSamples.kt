@@ -61,6 +61,7 @@ import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tool.EndReason
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolControl
 import dev.phoneagent.core.tool.ToolResult
@@ -407,10 +408,14 @@ object SessionSamples {
                     ToolStatus.OK,
                     listOf(
                         Part.Text("done"),
+                        Part.Text("screen s2"),
                         image,
                     ),
                     buildJsonObject {
                         put("effect", "CHANGED")
+                        put(ToolResult.SCREEN, "s2")
+                        put(ToolResult.SCREEN_PART, 1)
+                        put(ToolResult.SCREEN_FORM, ScreenForm.PAGE.value)
                     },
                 ),
             ),

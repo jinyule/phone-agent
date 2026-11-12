@@ -7,6 +7,7 @@ import dev.phoneagent.core.agent.PolicySamples.handOff
 import dev.phoneagent.core.agent.PolicySamples.refuse
 import dev.phoneagent.core.agent.PolicySamples.sendCard
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.Verdict
@@ -321,9 +322,12 @@ class AgentLoopExecutionFactsTest {
                     .single { it.callId == ToolCallId("c1") }
                     .result
             assertEquals(
-                ToolResult.failure(
+                ToolResult(
                     ToolStatus.CANCELLED,
-                    "${texts.stoppedWhileRunning}${texts.mayHaveTakenEffect}\n${texts.screenUnknown}",
+                    listOf(
+                        Part.Text("${texts.stoppedWhileRunning}${texts.mayHaveTakenEffect}"),
+                        Part.Text(texts.screenUnknown),
+                    ),
                 ),
                 result,
                 "stopped while handed over: no screen after the handoff either",

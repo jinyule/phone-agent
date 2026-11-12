@@ -124,7 +124,7 @@ class ProductAssemblyTest {
         fun changeShown(format: ScreenFormatConfig): String {
             val assembly = assemble(model(vision = true), PRODUCT.copy(format = format))
             val diff = assembly.analyzer.diff(before, after)
-            return assembly.presenter.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, after, diff), before.id)
+            return assembly.presenter.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, after, diff), before.id).text
         }
 
         assertEquals(

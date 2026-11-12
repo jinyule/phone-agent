@@ -1,4 +1,6 @@
+--- part 1: text ---
 已点击 @e3。
+--- part 2: screen (page) ---
 screen s13 · com.tencent.mm/.ui.SingleChatInfoUI · agent 屏 · 坐标 0–999
 （与 s12 相比变化较大，下面是完整一屏，+ 是新出现的元素）
 [顶部]

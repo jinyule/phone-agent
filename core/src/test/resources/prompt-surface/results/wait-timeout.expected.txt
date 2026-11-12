@@ -1,4 +1,6 @@
+--- part 1: text ---
 等了 3 秒，「已送达」还没有出现。
+--- part 2: screen (page) ---
 screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
 状态：键盘已弹出
 [顶部]

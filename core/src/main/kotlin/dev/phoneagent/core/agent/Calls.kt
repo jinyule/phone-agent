@@ -50,12 +50,12 @@ import kotlinx.serialization.json.jsonPrimitive
  *    already says it started, so repair gives it OUTCOME_UNKNOWN. A timed-out or faulted call
  *    that started on a non-READ verdict adds [LoopTexts.mayHaveTakenEffect], as the repair does;
  * 4. a result whose shown screen ([ToolResult.SCREEN]) was withheld for the call gets
- *    [LoopTexts.screenWithheld] and the rule's hint after its text ([RecordingScreen] judged it);
- *    a call whose handoff ended NOT_TAKEN_BACK gets where the app is after that
- *    ([notTakenBackNote]); a call that handed off and whose screen could not be read afterwards gets
- *    [LoopTexts.screenUnknown] after that (its prompts are all closed by then: [Prompts] closes
- *    each in the log before the next may open); then `toolPostExecute`, `tool/result`, and the
- *    attached context queued for the next step.
+ *    [LoopTexts.screenWithheld] and the rule's hint as a text after its content
+ *    ([RecordingScreen] judged it); a call whose handoff ended NOT_TAKEN_BACK gets where the app
+ *    is after that as a text ([notTakenBackNote]); a call that handed off and whose screen could
+ *    not be read afterwards gets [LoopTexts.screenUnknown] as a text after that (its prompts are
+ *    all closed by then: [Prompts] closes each in the log before the next may open); then
+ *    `toolPostExecute`, `tool/result`, and the attached context queued for the next step.
  */
 internal class Calls(
     private val loop: LoopContext,
@@ -290,17 +290,8 @@ internal class Calls(
     }
 }
 
-/** This result with [note] on a line of its own after its last text (or as a text of its own). */
-internal fun ToolResult.noted(note: String): ToolResult {
-    val last = content.lastOrNull() as? Part.Text
-    return if (last ==
-        null
-    ) {
-        copy(content = content + Part.Text(note))
-    } else {
-        copy(
-            content =
-                content.dropLast(1) + Part.Text("${last.text}\n$note"),
-        )
-    }
-}
+/**
+ * This result with [note] as a text of its own after its content: never inside the screen part
+ * (`ToolResult.SCREEN_PART`) or another text of the tool, whose index stays as it was.
+ */
+internal fun ToolResult.noted(note: String): ToolResult = copy(content = content + Part.Text(note))

@@ -163,4 +163,5 @@ internal suspend fun AgentLoop.approveNext(after: PromptId? = null): PromptId {
     return prompt
 }
 
-internal fun ToolResult.text(): String = (content.single() as Part.Text).text
+/** The texts of a result without images, one after another on lines of their own. */
+internal fun ToolResult.text(): String = content.joinToString("\n") { (it as Part.Text).text }

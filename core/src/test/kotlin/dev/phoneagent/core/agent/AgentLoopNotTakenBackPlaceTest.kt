@@ -138,7 +138,8 @@ class AgentLoopNotTakenBackPlaceTest {
     private suspend fun LoopHarness.resultOf(id: ToolCallId): ToolResult =
         events().only<ToolResultRecorded>().single { it.callId == id }.result
 
-    private fun ToolResult.text(): String = (content.single() as Part.Text).text
+    /** The result's texts, one per part: the tool's own, then each note the loop added after it. */
+    private fun ToolResult.textParts(): List<String> = content.map { (it as Part.Text).text }
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Place::class)
@@ -151,7 +152,7 @@ class AgentLoopNotTakenBackPlaceTest {
             assertEquals(place.last, events.only<HandoffMoved>().last().to)
             val result = harness.resultOf(c1)
             assertEquals(ToolStatus.ERROR, result.status)
-            assertEquals("$TOOL_NOT_TAKEN_BACK\n${place.note(texts)}", result.text())
+            assertEquals(listOf(TOOL_NOT_TAKEN_BACK, place.note(texts)), result.textParts())
         }
 
     @ParameterizedTest(name = "{0}")
@@ -165,16 +166,16 @@ class AgentLoopNotTakenBackPlaceTest {
             assertEquals(place.last, events.only<HandoffMoved>().last().to)
             val result = harness.resultOf(c1)
             assertEquals(ToolStatus.REFUSED, result.status)
-            assertEquals("${texts.handoffFailed}\n${place.note(texts)}", result.text())
+            assertEquals(listOf(texts.handoffFailed, place.note(texts)), result.textParts())
         }
 
     @Test
     fun `control - a handoff taken back says nothing about where the app is`() =
         runTest {
             for (path in Path.entries) {
-                val result = played(path, Surfaces {}).resultOf(c1)
-                assertFalse(texts.leftWithUser in result.text(), "$path: ${result.text()}")
-                assertFalse(texts.placeUnknown in result.text(), "$path: ${result.text()}")
+                val result = played(path, Surfaces {}).resultOf(c1).textParts().joinToString("\n")
+                assertFalse(texts.leftWithUser in result, "$path: $result")
+                assertFalse(texts.placeUnknown in result, "$path: $result")
             }
         }
 

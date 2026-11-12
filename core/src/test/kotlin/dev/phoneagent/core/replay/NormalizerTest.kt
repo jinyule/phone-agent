@@ -468,7 +468,7 @@ class NormalizerTest {
                 if (it.callId ==
                     SessionSamples.call
                 ) {
-                    it.copy(result = it.result.copy(content = listOf(Part.Text("failed"))))
+                    it.copy(result = it.result.copy(content = listOf(Part.Text("failed")) + it.result.content.drop(1)))
                 } else {
                     null
                 }

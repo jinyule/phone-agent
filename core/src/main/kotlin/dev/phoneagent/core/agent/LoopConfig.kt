@@ -113,12 +113,12 @@ public data class LoopTexts(
     /** Moving the task to the user or back failed (REFUSED or ERROR, see the Gate); the step was not done. */
     val handoffFailed: String = "未完成：把这一步交给用户时出错了。",
     /**
-     * Appended, on a line of its own, to a handed-off call's result when no screen was read after
+     * Added as a text of its own after a handed-off call's result when no screen was read after
      * the handoff (it ended unreadable, or was stopped, timed out or broken).
      */
     val screenUnknown: String = "交接之后还没有读到屏幕：请先调用 phone_observe。",
     /**
-     * Appended, on a line of its own, to the result of a call whose handoff ended NOT_TAKEN_BACK
+     * Added as a text of its own after the result of a call whose handoff ended NOT_TAKEN_BACK
      * with the prompt's last `handoff/moved` USER: the port could not take the app back and it
      * stayed on the user's display. Before [screenUnknown], when both apply.
      */
@@ -126,7 +126,7 @@ public data class LoopTexts(
     /** As [leftWithUser], when that last `handoff/moved` is not USER: where the app is is unknown. */
     val placeUnknown: String = "不确定 App 现在在哪块屏上：先 phone_observe 看一下，再决定。",
     /**
-     * Appended, on a line of its own, to a result whose shown screen (`ToolResult.SCREEN`) was
+     * Added as a text of its own after a result whose shown screen (`ToolResult.SCREEN`) was
      * withheld for its call by the policy (policy-rules §6.4); followed directly by the refusing
      * rule's hint, when it gave one.
      */

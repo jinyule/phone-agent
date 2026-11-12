@@ -111,7 +111,7 @@ class AgentLoopHandoffScreenTest {
     private suspend fun LoopHarness.resultOf(id: ToolCallId): ToolResult =
         events().only<ToolResultRecorded>().single { it.callId == id }.result
 
-    private fun ToolResult.text(): String = (content.single() as Part.Text).text
+    private fun ToolResult.text(): String = content.joinToString("\n") { (it as Part.Text).text }
 
     /** In [resumed], the user says to go on and the model taps; that tap is judged on no screen. */
     private suspend fun tapAfter(
@@ -231,7 +231,7 @@ class AgentLoopHandoffScreenTest {
             advanceUntilIdle()
 
             assertEquals(
-                ToolResult.failure(ToolStatus.ERROR, "${texts.handoffFailed}\n${texts.screenUnknown}"),
+                ToolResult(ToolStatus.ERROR, listOf(Part.Text(texts.handoffFailed), Part.Text(texts.screenUnknown))),
                 harness.resultOf(c1),
                 "the app may be with the user: not refused as if nothing moved",
             )

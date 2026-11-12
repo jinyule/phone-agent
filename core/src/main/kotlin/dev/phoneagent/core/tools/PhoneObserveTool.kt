@@ -9,12 +9,14 @@ import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.tool.FramedSnapshot
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ScreenPresenter
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolContext
 import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -30,6 +32,10 @@ import kotlinx.serialization.json.put
  * A frame comes only with [ToolContext.framedSnapshot], which reads the screen again around the
  * capture (policy-rules §6.4): the page shown is then that screen, with the frame when one went
  * with it, else "（截不到图）"; any failure of the capture reads the same.
+ *
+ * The page is the first text of the result and its screen part (`ToolResult.SCREEN_PART`, a
+ * [ScreenForm.PAGE]); a note on the frame (why there is none, or what its boxes are) is a text of
+ * its own after it, and the frame comes last.
  */
 internal class PhoneObserveTool(
     private val presenter: ScreenPresenter,
@@ -86,20 +92,20 @@ internal class PhoneObserveTool(
         val skipped =
             when {
                 // Nothing of a withheld screen is shown, not even whether a frame was taken.
-                ScreenFlag.WITHHELD in snapshot.flags -> ""
+                ScreenFlag.WITHHELD in snapshot.flags -> emptyList()
 
-                !wanted -> ""
+                !wanted -> emptyList()
 
-                !presenter.vision -> "\n（当前模型不看图，没有附截图）"
+                !presenter.vision -> listOf(Part.Text("（当前模型不看图，没有附截图）"))
 
-                ScreenFlag.SECURE in snapshot.flags -> "\n（这一页禁止截屏，没有附截图）"
+                ScreenFlag.SECURE in snapshot.flags -> listOf(Part.Text("（这一页禁止截屏，没有附截图）"))
 
                 else -> null
             }
         if (skipped !=
             null
         ) {
-            return result(snapshot, listOf(Part.Text(presenter.page(snapshot, options.detail) + skipped)))
+            return result(snapshot, presenter.page(snapshot, options.detail), skipped)
         }
         return when (val framed = screenCall { ctx.framedSnapshot(options, som = true) }) {
             is ScreenCall.Unavailable -> ToolResults.unavailable(framed.error, presenter)
@@ -114,38 +120,41 @@ internal class PhoneObserveTool(
         detail: SnapshotDetail,
     ): ToolResult {
         val shown = framed.snapshot
-        val page = presenter.page(shown, detail)
         val frame = framed.frame
-        val content =
+        val after =
             when {
-                ScreenFlag.WITHHELD in shown.flags -> listOf(Part.Text(page))
-                frame == null -> listOf(Part.Text("$page\n（截不到图）"))
-                else -> attach(ctx, page, frame)
+                ScreenFlag.WITHHELD in shown.flags -> emptyList()
+                frame == null -> listOf(Part.Text("（截不到图）"))
+                else -> attach(ctx, frame)
             }
-        return result(shown, content)
+        return result(shown, presenter.page(shown, detail), after)
     }
 
+    /** The page in the screen part (the first text), then [after]: notes and the frame. */
     private fun result(
         shown: ScreenSnapshot,
-        content: List<Part>,
+        page: String,
+        after: List<Part>,
     ): ToolResult {
+        val content = listOf(Part.Text(page)) + after
         val details =
             buildJsonObject {
                 put(ToolResult.SCREEN, shown.id.value)
                 put("quality", shown.quality.name)
                 put("imageAttached", content.any { it is Part.Image })
+                putScreenPart(0, ScreenForm.PAGE)
             }
         return ToolResult(ToolStatus.OK, content, details)
     }
 
+    /** The note on the frame's boxes, then the frame. */
     private suspend fun attach(
         ctx: ToolContext,
-        page: String,
         frame: Frame,
     ): List<Part> {
         val blob = ctx.storeBlob(frame.bytes)
         return listOf(
-            Part.Text("$page\n" + if (frame.som) BOXED else UNBOXED),
+            Part.Text(if (frame.som) BOXED else UNBOXED),
             Part.Image(blob, frame.mime, frame.width, frame.height),
         )
     }

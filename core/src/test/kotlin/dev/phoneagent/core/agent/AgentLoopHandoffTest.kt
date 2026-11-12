@@ -18,13 +18,17 @@ import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -136,10 +140,21 @@ class AgentLoopHandoffTest {
         }
 
     @Test
-    fun `a note joins the result's last text, or stands as a text of its own`() {
+    fun `a note is a text of its own after the content, outside the screen part`() {
         val image = Part.Image(BlobRef("a".repeat(64)), "image/jpeg", 720, 1280)
-        assertEquals(listOf(Part.Text("看到了\n注意")), ToolResult.ok("看到了").noted("注意").content)
+        assertEquals(listOf(Part.Text("看到了"), Part.Text("注意")), ToolResult.ok("看到了").noted("注意").content)
         assertEquals(listOf(image, Part.Text("注意")), ToolResult(ToolStatus.OK, listOf(image)).noted("注意").content)
         assertEquals(listOf(Part.Text("注意")), ToolResult(ToolStatus.OK, emptyList()).noted("注意").content)
+        val shown =
+            ToolResult(
+                ToolStatus.OK,
+                listOf(Part.Text("已点击。"), Part.Text("screen s2")),
+                buildJsonObject {
+                    put(ToolResult.SCREEN, "s2")
+                    putScreenPart(1, ScreenForm.DIFF)
+                },
+            ).noted("注意")
+        assertEquals(listOf(Part.Text("已点击。"), Part.Text("screen s2"), Part.Text("注意")), shown.content)
+        assertEquals(1 to ScreenForm.DIFF, shown.screenPart to shown.screenForm)
     }
 }

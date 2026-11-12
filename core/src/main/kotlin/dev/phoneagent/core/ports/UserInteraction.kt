@@ -53,7 +53,7 @@ public interface ToolInteraction {
      * (`SurfaceManager.takeBack` throws an IOException), this returns
      * [HandoffResult.NOT_TAKEN_BACK], whatever the user answered: the app stays on the main display
      * when the port threw [ScreenUnavailableException], else where it is is unknown. The runtime
-     * adds which to the call's result, on a line of its own (`LoopTexts.leftWithUser`,
+     * adds which to the call's result, as a text of its own (`LoopTexts.leftWithUser`,
      * `LoopTexts.placeUnknown`).
      *
      * A handoff that ends without its `handoff/end` (the call cuts it off: its budget, a

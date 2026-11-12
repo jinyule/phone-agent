@@ -5,10 +5,14 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ScreenPresenter
+import dev.phoneagent.core.tool.ScreenText
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -41,9 +45,10 @@ internal object ToolResults {
         )
 
     /**
-     * The result of an action or launch: a status line ([done] says what was done, e.g.
-     * "已点击 @e10"), then the screen after it from [presenter]. [plannedOn] is the snapshot the
-     * action named, or `null`.
+     * The result of an action or launch: a text with the status line ([done] says what was done,
+     * e.g. "已点击 @e10"), then a text with the screen after it from [presenter], named in
+     * `details` as the screen part (`ToolResult.SCREEN_PART`, with its form). [plannedOn] is the
+     * snapshot the action named, or `null`.
      *
      * The status line follows the port's [ActionOutcome.effect], which compares the screen right
      * before and right after the action; the diff below it compares with the screen the model last
@@ -57,7 +62,9 @@ internal object ToolResults {
      * the model has seen.
      *
      * A stale ref's text gives its [ActionOutcome.StaleReason.hint] (fixed text, not masked) and
-     * says that nothing was done; `details.staleReason` names the reason.
+     * says that nothing was done; `details.staleReason` names the reason. The latest screen, when
+     * there is one, follows as a whole page in the screen part; without one the result is that
+     * text alone and has no screen part.
      */
     fun outcome(
         done: String,
@@ -65,35 +72,58 @@ internal object ToolResults {
         plannedOn: SnapshotId?,
         presenter: ScreenPresenter,
     ): ToolResult {
-        val after = outcome.after
-        val screen = presenter.afterAction(outcome, plannedOn)
-        val (status, text) =
+        val (status, line) =
             when (val result = outcome.status) {
                 ActionOutcome.Status.Ok -> {
-                    ToolStatus.OK to "${okLine(done, outcome)}\n$screen"
+                    ToolStatus.OK to okLine(done, outcome)
                 }
 
                 is ActionOutcome.Status.Failed -> {
-                    ToolStatus.ERROR to "没有做成：${presenter.mask(result.reason)}。看一下现在的画面再决定下一步。\n$screen"
+                    ToolStatus.ERROR to "没有做成：${presenter.mask(result.reason)}。看一下现在的画面再决定下一步。"
                 }
 
                 is ActionOutcome.Status.Refused -> {
                     ToolStatus.REFUSED to
-                        "手机拒绝了这个动作：${presenter.mask(result.reason)}。不要重试同一个动作，换个办法，或者 end_not_done。\n$screen"
+                        "手机拒绝了这个动作：${presenter.mask(result.reason)}。不要重试同一个动作，换个办法，或者 end_not_done。"
                 }
 
                 is ActionOutcome.Status.StaleRef -> {
-                    val stale = "编号过期了（${result.reason.hint}），这一步没有执行。"
-                    ToolStatus.ERROR to
-                        if (after == null) {
-                            stale + "先 phone_observe 读最新一屏，再用新的 screen 和编号。"
-                        } else {
-                            stale + "下面是最新一屏，请用它的 screen 和编号：\n" + presenter.page(after, SnapshotDetail.BRIEF)
-                        }
+                    return stale(result.reason, outcome, presenter)
                 }
             }
-        return ToolResult(status, listOf(Part.Text(text)), details(outcome))
+        return withScreen(status, line, presenter.afterAction(outcome, plannedOn), outcome)
     }
+
+    /** A stale ref: nothing was done; the latest screen, when there is one, as a whole page. */
+    private fun stale(
+        reason: ActionOutcome.StaleReason,
+        outcome: ActionOutcome,
+        presenter: ScreenPresenter,
+    ): ToolResult {
+        val stale = "编号过期了（${reason.hint}），这一步没有执行。"
+        val after =
+            outcome.after
+                ?: return ToolResult(
+                    ToolStatus.ERROR,
+                    listOf(Part.Text(stale + "先 phone_observe 读最新一屏，再用新的 screen 和编号。")),
+                    details(outcome),
+                )
+        val page = ScreenText(presenter.page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
+        return withScreen(ToolStatus.ERROR, stale + "下面是最新一屏，请用它的 screen 和编号：", page, outcome)
+    }
+
+    /** [line], then [screen] in a text of its own that `details` names as the screen part. */
+    private fun withScreen(
+        status: ToolStatus,
+        line: String,
+        screen: ScreenText,
+        outcome: ActionOutcome,
+    ): ToolResult =
+        ToolResult(
+            status,
+            listOf(Part.Text(line), Part.Text(screen.text)),
+            details(outcome) { putScreenPart(1, screen.form) },
+        )
 
     /**
      * The status line of a done action. The port's NO_CHANGE compares the screen right before and
@@ -150,7 +180,10 @@ internal object ToolResults {
             }
         }
 
-    private fun details(outcome: ActionOutcome): JsonObject =
+    private fun details(
+        outcome: ActionOutcome,
+        more: JsonObjectBuilder.() -> Unit = {},
+    ): JsonObject =
         buildJsonObject {
             put(
                 "outcome",
@@ -164,6 +197,7 @@ internal object ToolResults {
             (outcome.status as? ActionOutcome.Status.StaleRef)?.let { put("staleReason", it.reason.name) }
             put("effect", outcome.effect.name)
             outcome.after?.let { put(ToolResult.SCREEN, it.id.value) }
+            more()
         }
 }
 

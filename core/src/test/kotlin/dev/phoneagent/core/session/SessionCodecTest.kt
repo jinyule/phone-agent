@@ -317,6 +317,15 @@ class SessionCodecTest {
     }
 
     @Test
+    fun `a tool result whose screen part is not a text of its content is corruption`() {
+        val good = line(2, SessionSamples.events.first { (it as? ToolResultRecorded)?.result?.screenPart != null })
+        assertEquals(2, codec.read(log(headerLine, line(1), good)).records.size)
+        // The sample's content is a text, the screen text, then an image.
+        val broken = good.replace(""""screenPart":1""", """"screenPart":2""")
+        assertEquals(3, assertThrows<SessionCorruptedException> { codec.read(log(headerLine, line(1), broken)) }.line)
+    }
+
+    @Test
     fun `a frame names the screen read before it and the one it was checked on, both required`() {
         val frame = """"blob":"${"a".repeat(64)}","mime":"image/png","width":1,"height":1,"som":false"""
         val head = """{"seq":2,"time":0,"type":"screen/frame","ignorable":true,"data":"""

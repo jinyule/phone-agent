@@ -189,6 +189,34 @@ class WireGoldenTest {
         )
 
     @Test
+    fun `a screen result's parts are text blocks of their own, the screen apart from the lines`() =
+        golden(
+            "screen-result-parts",
+            Kit.request(
+                Kit.user("发消息"),
+                Kit.assistant(Kit.call("toolu_01", """{"reason":"看屏幕"}""")),
+                Kit.tool(
+                    Kit.result(
+                        "toolu_01",
+                        Part.Text("screen s12 · com.tencent.mm\n[顶部]\n@e1 按钮 \"返回\" (40,60)"),
+                        Part.Text("附图：带编号框的截图，框上的编号就是元素的 @e 编号。"),
+                        image(),
+                    ),
+                ),
+                Kit.assistant(Kit.call("toolu_02", """{"reason":"发送"}""")),
+                Kit.tool(
+                    Kit.result(
+                        "toolu_02",
+                        Part.Text("已点击 @e10。"),
+                        Part.Text("screen s13 · 与 s12 相比的变化（其余不变）\n+ @e11 \"我：十点半\""),
+                        Part.Text("按安全规则，这一屏的内容不能显示给你。"),
+                    ),
+                ),
+                wire = Kit.wire(),
+            ),
+        )
+
+    @Test
     fun `images become a placeholder for a model without vision`() =
         golden(
             "placeholder-images",

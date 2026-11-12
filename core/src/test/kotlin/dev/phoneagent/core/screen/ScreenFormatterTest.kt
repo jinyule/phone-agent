@@ -20,6 +20,8 @@ import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
 import dev.phoneagent.core.testing.Screens.snapshot
 import dev.phoneagent.core.testing.Screens.under
+import dev.phoneagent.core.tool.ScreenForm
+import dev.phoneagent.core.tool.ScreenText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -514,11 +516,17 @@ class ScreenFormatterTest {
         private fun after(
             outcome: ActionOutcome,
             plannedOn: SnapshotId? = before.id,
-        ) = formatter.afterAction(outcome, plannedOn)
+        ) = formatter.afterAction(outcome, plannedOn).text
+
+        private fun form(
+            outcome: ActionOutcome,
+            plannedOn: SnapshotId? = before.id,
+        ) = formatter.afterAction(outcome, plannedOn).form
 
         @Test
         fun `without a screen after the action it says so`() {
             assertEquals("（动作后没能读到屏幕，用 phone_observe 查看当前画面）", after(ActionOutcome(Status.Ok, Effect.UNKNOWN)))
+            assertEquals(ScreenForm.NOTE, form(ActionOutcome(Status.Ok, Effect.UNKNOWN)))
         }
 
         @Test
@@ -526,17 +534,16 @@ class ScreenFormatterTest {
             val now = before.copy(id = SnapshotId("s13"))
             val page = formatter.page(now, SnapshotDetail.BRIEF)
             assertEquals(page, after(ActionOutcome(Status.Ok, Effect.CHANGED, now)))
-            assertEquals(
-                page,
-                after(
-                    ActionOutcome(
-                        Status.Ok,
-                        Effect.NEW_APP,
-                        now,
-                        ScreenDiff(base = SnapshotId("s12"), removed = listOf(ElementRef("e6"))),
-                    ),
-                ),
-            )
+            assertEquals(ScreenForm.PAGE, form(ActionOutcome(Status.Ok, Effect.CHANGED, now)))
+            val otherApp =
+                ActionOutcome(
+                    Status.Ok,
+                    Effect.NEW_APP,
+                    now,
+                    ScreenDiff(base = SnapshotId("s12"), removed = listOf(ElementRef("e6"))),
+                )
+            assertEquals(page, after(otherApp))
+            assertEquals(ScreenForm.PAGE, form(otherApp))
         }
 
         @Test
@@ -552,6 +559,7 @@ class ScreenFormatterTest {
                 )
             for (effect in listOf(Effect.CHANGED, Effect.NO_CHANGE, Effect.NEW_APP)) {
                 assertEquals(page, after(ActionOutcome(Status.Ok, effect, now, diff)), "$effect")
+                assertEquals(ScreenForm.PAGE, form(ActionOutcome(Status.Ok, effect, now, diff)), "$effect")
             }
             assertEquals(page, after(ActionOutcome(Status.Ok, Effect.CHANGED, now)))
         }
@@ -584,6 +592,7 @@ class ScreenFormatterTest {
                 ),
                 after(ActionOutcome(Status.Ok, Effect.CHANGED, now, diff)).lines(),
             )
+            assertEquals(ScreenForm.DIFF, form(ActionOutcome(Status.Ok, Effect.CHANGED, now, diff)))
         }
 
         @Test
@@ -663,25 +672,25 @@ class ScreenFormatterTest {
         fun `a diff naming an element the screen does not have falls back to the full page`() {
             val now = before.copy(id = SnapshotId("s13"))
             val stray = el("e99", ElementRole.TEXT, "别的屏")
-            val text =
-                after(
-                    ActionOutcome(
-                        Status.Ok,
-                        Effect.CHANGED,
-                        now,
-                        ScreenDiff(base = SnapshotId("s12"), changed = listOf(stray)),
-                    ),
+            val outcome =
+                ActionOutcome(
+                    Status.Ok,
+                    Effect.CHANGED,
+                    now,
+                    ScreenDiff(base = SnapshotId("s12"), changed = listOf(stray)),
                 )
+            val text = after(outcome)
             assertEquals("（与 s12 相比变化较大，下面是完整一屏，+ 是新出现的元素）", text.lines()[2], text)
+            assertEquals(ScreenForm.PAGE, form(outcome))
         }
 
         @Test
         fun `an empty diff says nothing visible changed`() {
             val now = before.copy(id = SnapshotId("s13"))
-            assertEquals(
-                "screen s13 · 与 s12 相比没有可见变化\n状态：键盘已弹出",
-                after(ActionOutcome(Status.Ok, Effect.NO_CHANGE, now, ScreenDiff(base = SnapshotId("s12")))),
-            )
+            val unchanged = ActionOutcome(Status.Ok, Effect.NO_CHANGE, now, ScreenDiff(base = SnapshotId("s12")))
+            assertEquals("screen s13 · 与 s12 相比没有可见变化\n状态：键盘已弹出", after(unchanged))
+            // It still says the rest of the earlier page holds.
+            assertEquals(ScreenForm.DIFF, form(unchanged))
         }
 
         @Test
@@ -691,6 +700,10 @@ class ScreenFormatterTest {
             val text = after(ActionOutcome(Status.Ok, Effect.CHANGED, now, ScreenDiffer().diff(before, now)))
             val lines = text.lines()
             assertEquals("（与 s12 相比变化较大，下面是完整一屏，+ 是新出现的元素）", lines[1])
+            assertEquals(
+                ScreenForm.PAGE,
+                form(ActionOutcome(Status.Ok, Effect.CHANGED, now, ScreenDiffer().diff(before, now))),
+            )
             assertTrue(lines.contains("@n1 + \"新内容1\""))
             assertTrue(lines.contains("@e1 按钮 \"返回\" (40,60)"))
         }
@@ -700,7 +713,7 @@ class ScreenFormatterTest {
             val rows = (1..10).map { el("r$it", ElementRole.TEXT, "第 $it 行") }
             val old = snapshot("s1", rows)
 
-            fun afterChanging(count: Int): String {
+            fun afterChanging(count: Int): ScreenText {
                 val now = snapshot("s2", rows.mapIndexed { i, row -> if (i < count) row.copy(hint = "新") else row })
                 return formatter.afterAction(
                     ActionOutcome(Status.Ok, Effect.CHANGED, now, ScreenDiffer().diff(old, now)),
@@ -708,9 +721,12 @@ class ScreenFormatterTest {
                 )
             }
             // 5 of 10 is not more than half: still the diff; 6 of 10 is.
-            assertTrue(afterChanging(5).startsWith("screen s2 · 与 s1 相比的变化（其余不变）"), afterChanging(5))
-            assertEquals(5, afterChanging(5).lines().count { it.startsWith("~ ") })
-            assertEquals("（与 s1 相比变化较大，下面是完整一屏，+ 是新出现的元素）", afterChanging(6).lines()[1])
+            val five = afterChanging(5)
+            assertTrue(five.text.startsWith("screen s2 · 与 s1 相比的变化（其余不变）"), five.text)
+            assertEquals(5, five.text.lines().count { it.startsWith("~ ") })
+            assertEquals(ScreenForm.DIFF, five.form)
+            assertEquals("（与 s1 相比变化较大，下面是完整一屏，+ 是新出现的元素）", afterChanging(6).text.lines()[1])
+            assertEquals(ScreenForm.PAGE, afterChanging(6).form)
         }
 
         @Test
@@ -720,7 +736,9 @@ class ScreenFormatterTest {
             val old = snapshot("s1", rows)
             val now = snapshot("s2", rows.map { it.copy(name = it.name + "（新）") })
             val diff = ScreenDiff(base = old.id, changed = now.elements.take(40))
-            val text = small.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, now, diff), old.id)
+            val shown = small.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, now, diff), old.id)
+            assertEquals(ScreenForm.PAGE, shown.form)
+            val text = shown.text
             assertTrue(text.startsWith("screen s2 · com.tencent.mm"), text)
             assertEquals("（与 s1 相比变化较大，下面是完整一屏，+ 是新出现的元素）", text.lines()[1])
             assertTrue(text.length <= 500)
