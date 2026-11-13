@@ -249,6 +249,20 @@ class ResultPrunesTest {
     }
 
     @Test
+    fun `a screen kept for a later diff keeps what it reads against in turn`() {
+        // p1, d2(s1), p3, p4, d5(s1), p6, d7(s4): d7 keeps p4, and so d5, which keeps p1.
+        val log = Log()
+        log.answer("c1", tapped("s1", ScreenForm.PAGE))
+        log.answer("c2", tapped("s2"), base = "s1")
+        log.answer("c3", tapped("s3", ScreenForm.PAGE))
+        log.answer("c4", tapped("s4", ScreenForm.PAGE))
+        log.answer("c5", tapped("s5"), base = "s1")
+        log.answer("c6", tapped("s6", ScreenForm.PAGE))
+        log.answer("c7", tapped("s7"), base = "s4")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)))
+    }
+
+    @Test
     fun `a diff whose base no earlier screen text shows needs only itself`() {
         val log = Log()
         val first = log.answer("c1", observed("s1"))
