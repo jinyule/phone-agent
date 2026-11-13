@@ -18,11 +18,12 @@ import java.io.IOException
  *
  * Out: the app on top of the agent display goes to the main display. The move and its record
  * ([HeldDisplay.handed], the mutes lifted) are one non-cancellable block on [io]: a cancellation
- * that comes while the helper moves cannot cut between the move and its record, and a caller
- * already on [io] still gets its ticket. Only a failure before the move is a
- * [ScreenUnavailableException]; a helper that does not answer the move, or a refused move after
- * which the agent display's top changed, leaves it unknown whether the app moved (a plain
- * [IOException]).
+ * that comes while the helper moves cannot cut between the move and its record. A caller on [io]
+ * still gets its ticket; one off [io] cannot (the block's result is dropped as it ends), so its
+ * handoff is dropped: [HeldDisplay.handed] cleared, as if the user had opened the app on the main
+ * display. Only a failure before the move is a [ScreenUnavailableException]; a helper that does
+ * not answer the move, or a refused move after which the agent display's top changed, leaves it
+ * unknown whether the app moved (a plain [IOException]).
  *
  * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]).
  * Only a move the helper refused while the app is still on top of the main display is a
@@ -44,7 +45,19 @@ internal class TaskMoves(
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
-        return withContext(io + NonCancellable) { committed(held, task, kind, top) }
+        // Set inside the move's block: a cancellation of a caller off [io] that comes during the
+        // move drops the block's result when the block ends, not this.
+        var issued: HandoffTicket? = null
+        var delivered = false
+        try {
+            val ticket = withContext(io + NonCancellable) { committed(held, task, kind, top).also { issued = it } }
+            delivered = true
+            return ticket
+        } finally {
+            // Handed over, but the ticket did not reach the caller, so nothing will take the app
+            // back: the handoff is dropped, the app with the user as if opened there.
+            if (issued != null && !delivered) held.handed = null
+        }
     }
 
     private fun committed(

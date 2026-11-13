@@ -436,40 +436,66 @@ class HelperSurfacesTest {
         }
 
     /**
-     * Hands over with a cancellation that lands while the helper moves, from a caller on [io] or on
-     * another dispatcher; what the caller got, whether the app moved, and whether the move was
-     * recorded (its ticket takes it back).
+     * [task]'s app 77 handed over with a cancellation that lands while the helper moves it, from a
+     * caller on [io] or on another dispatcher; [other] has app 78 open on a display of its own.
+     * The surfaces, [task]'s display, and the ticket the caller got.
      */
-    private suspend fun TestScope.cancelledDuringTheMove(callerOnIo: Boolean): String {
+    private suspend fun TestScope.cancelledDuringTheMove(
+        callerOnIo: Boolean,
+    ): Triple<HelperSurfaces, SurfaceRef, HandoffTicket?> {
         val io = StandardTestDispatcher(testScheduler)
-        val surfaces = surfaces(io = io)
+        val surfaces = surfaces(SurfaceConfig(maxDisplays = 2), io)
         connected()
         val display = surfaces.ready(task)
         helper.top[display.displayId] = 77
+        helper.top[surfaces.ready(other).displayId] = 78
         var got: HandoffTicket? = null
         lateinit var caller: Job
-        helper.onCall = { if (it.startsWith("moveTask")) caller.cancel() }
+        helper.onCall = { if (it == "moveTask 77 0") caller.cancel() }
         caller =
             launch(if (callerOnIo) io else EmptyCoroutineContext) {
                 got = surfaces.handToUser(task, HandoffKind.LOGIN)
             }
         caller.join()
         helper.onCall = {}
-        val moved = helper.top[0] == 77
-        val back = surfaces.takeBack(HandoffTicket(task, HandoffKind.LOGIN, display, "77"))
-        return "got ${got?.token}, cancelled ${caller.isCancelled}, moved $moved, back on ${back.displayId}"
+        assertTrue("the caller was cancelled", caller.isCancelled)
+        return Triple(surfaces, display, got)
     }
 
     @Test
-    fun aCancellationDuringTheMoveStillRecordsTheMove() =
+    fun aCallerOffIoCancelledDuringTheMoveDropsTheHandoff() =
         runTest {
-            assertEquals("got null, cancelled true, moved true, back on 12", cancelledDuringTheMove(callerOnIo = false))
+            // WP14 r3 S-1: its ticket goes as withContext ends; the app is with the user, its mutes
+            // lifted, as if the user had opened it on the main display.
+            val (surfaces, display, got) = cancelledDuringTheMove(callerOnIo = false)
+            val onMain = helper.top[0]
+            val handed = surfaces.displayOf(task)?.handed
+            val another = unavailableBy { surfaces.handToUser(other, HandoffKind.LOGIN) } ?: "handed over"
+            val madeUp = HandoffTicket(task, HandoffKind.LOGIN, display, "77")
+            val back = unavailableBy { surfaces.takeBack(madeUp) } ?: "taken back"
+
+            assertEquals(
+                "got null, on main 77, handed null, another task: handed over, a ticket made up: $NOT_OPEN",
+                "got ${got?.token}, on main $onMain, handed $handed, another task: $another, a ticket made up: $back",
+            )
         }
 
     @Test
-    fun aCancellationDuringTheMoveStillGivesACallerOnIoItsTicket() =
+    fun aCallerOnIoCancelledDuringTheMoveGetsItsTicketAndTheHandoffStaysOpen() =
         runTest {
-            assertEquals("got 77, cancelled true, moved true, back on 12", cancelledDuringTheMove(callerOnIo = true))
+            val (surfaces, _, got) = cancelledDuringTheMove(callerOnIo = true)
+            val handed = surfaces.displayOf(task)?.handed
+            val whileOpen = unavailableBy { surfaces.handToUser(other, HandoffKind.LOGIN) } ?: "handed over"
+            val ticket = checkNotNull(got) { "the caller on io got no ticket" }
+            val back = surfaces.takeBack(ticket)
+            val onceBack = unavailableBy { surfaces.handToUser(other, HandoffKind.LOGIN) } ?: "handed over"
+
+            assertEquals(
+                "got 77, handed 77, another task: another app is with the user; one handoff at a time, " +
+                    "back on 12, then another task: handed over",
+                "got ${ticket.token}, handed $handed, another task: $whileOpen, back on ${back.displayId}, " +
+                    "then another task: $onceBack",
+            )
         }
 
     // takeBack (C5, C8)
