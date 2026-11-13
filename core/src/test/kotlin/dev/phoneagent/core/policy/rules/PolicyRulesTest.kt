@@ -140,6 +140,8 @@ class PolicyRulesTest {
             assertFalse(hint.any(Char::isDigit), "${r.name} names a threshold")
             assertFalse(r.reason in hint, r.name)
             assertTrue(hint.any { it in '\u4e00'..'\u9fff' }, "${r.name} is not written in Chinese")
+            // "主屏" is the user's display in the page header and the system prompt.
+            assertFalse("主屏" in hint, "${r.name} says 主屏")
             val next = listOf("phone_", "end_not_done", "告诉用户", "请用户", "修正参数", "换一个工具")
             assertTrue(next.any { it in hint }, "${r.name} gives no next step")
         }

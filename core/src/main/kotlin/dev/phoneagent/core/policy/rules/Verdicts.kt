@@ -23,7 +23,7 @@ internal enum class Refusal(
     ),
     SYSTEM_APP(
         "hard.system_app",
-        "系统界面（状态栏、安装器、权限和安全管理）不允许智能体操作。请按返回或主屏键（phone_key back 或 home）换一种方式继续，或者告诉用户。",
+        "系统界面（状态栏、安装器、权限和安全管理）不允许智能体操作。请按返回（phone_key back），或者用 phone_launch 换一个 App 继续，或者告诉用户。",
     ),
     SENSITIVE_SETTINGS(
         "hard.sensitive_settings",
