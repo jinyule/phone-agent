@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -123,6 +124,9 @@ class ToolServerTest {
     ) : AutoCloseable {
         val socket = Socket(loopback, port).apply { soTimeout = 20_000 }
 
+        /** Past this, reading fails the test: a stream that never ends, keep-alives and all. */
+        private val until = System.nanoTime() + CONNECTION_LIMIT.inWholeNanoseconds
+
         fun send(text: String) =
             socket.getOutputStream().write(
                 text.replace("Host: 127.0.0.1:${Http.PORT}", "Host: 127.0.0.1:$port").toByteArray(),
@@ -132,12 +136,28 @@ class ToolServerTest {
         fun answer(): Http.Answer {
             val input = socket.getInputStream()
             val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+            while (!head.endsWith("\r\n\r\n")) {
+                val byte = input.read()
+                check(byte >= 0) { "the server closed the connection inside a head" }
+                head.append(byte.toChar())
+            }
             val length = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()
             return Http.answers(head.toString() + input.readNBytes(length).decodeToString()).single()
         }
 
-        fun rest(): String = socket.getInputStream().readBytes().decodeToString()
+        /** Reads until the server closes the connection. */
+        fun rest(): String {
+            val input = socket.getInputStream()
+            val read = ByteArrayOutputStream()
+            val chunk = ByteArray(CHUNK)
+            var n = 0
+            while (n >= 0) {
+                check(System.nanoTime() < until) { "the server kept the connection open past $CONNECTION_LIMIT" }
+                n = input.read(chunk)
+                if (n > 0) read.write(chunk, 0, n)
+            }
+            return read.toString(Charsets.UTF_8)
+        }
 
         override fun close() = socket.close()
     }
@@ -384,3 +404,7 @@ class ToolServerTest {
         assertTrue(check(), "the slot is free again")
     }
 }
+
+/** How long one test connection may stay open: far past every answer here, well short of a hung run. */
+private val CONNECTION_LIMIT = 30.seconds
+private const val CHUNK = 4096

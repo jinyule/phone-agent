@@ -257,6 +257,24 @@ class ClientTasksTest {
         }
 
     @Test
+    fun `giving up a call answered already leaves the call running now alone`() =
+        runTest {
+            val send = FakeTool("send", risk = RiskClass.OUTWARD)
+            val rig = ClientRig(this, listOf(send, Taps().tool), policy = confirmSends())
+            val answered = rig.tasks.submit(tap(1))
+            runCurrent()
+            assertEquals("点了 1", answered.answer().result().text())
+            val waiting = rig.tasks.submit(call("send", 2))
+            runCurrent()
+            assertEquals(WaitReason.USER, waiting.waitingFor)
+
+            answered.cancel()
+            runCurrent()
+            assertTrue(rig.events().none { it is TaskStopped || it is PromptWithdrawn }, "the send still waits")
+            assertEquals(WaitReason.USER, waiting.waitingFor)
+        }
+
+    @Test
     fun `a running call given up stops the run, and the next call resumes the same task`() =
         runTest {
             val send = FakeTool("send", risk = RiskClass.OUTWARD)

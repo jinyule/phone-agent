@@ -126,6 +126,10 @@ class GateTest {
         assertFalse(digest.verify(near), "the first two bytes of the digest alike")
         assertFalse(digest.verify(Http.TOKEN.dropLast(1) + "B"), "the token alike but its last character")
         assertTrue(digest.verify(Http.TOKEN))
+        for (i in 0 until digestOf.size) {
+            val other = digestOf.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertFalse(TokenDigest(other).verify(Http.TOKEN), "a digest that differs in byte $i only")
+        }
         assertThrows<IllegalArgumentException> { TokenDigest(ByteArray(31)) }
         val source = TokenDigest.digestOf(Http.TOKEN)
         val kept = TokenDigest(source)
