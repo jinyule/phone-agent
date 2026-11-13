@@ -1,0 +1,222 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.adapters.surface
+
+import android.view.Display
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.app.helper.ProbeReport
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import dev.phoneagent.privileged.DisplayResult
+import dev.phoneagent.privileged.ProbeKeys
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The capability of [HelperSurfaces] (WP14 design §5.1, C1; decisions "补充"): the Android version,
+ * the helper, the accessibility service, and the probe ([SurfaceProber]) with its window check.
+ */
+@RunWith(AndroidJUnit4::class)
+class SurfaceCapabilityTest {
+    private val source = FakeSource()
+    private val device = FakeDevice()
+    private val helper = FakeHelperCore(pid = 100)
+    private val task = TaskId("t1")
+
+    private fun TestScope.surfaces(): HelperSurfaces =
+        helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler))
+
+    /** Connects [helper] and runs its probe. */
+    private fun TestScope.connected(next: HelperCore = helper) {
+        source.connect(next)
+        runCurrent()
+    }
+
+    // Capability (C1)
+
+    @Test
+    fun beforeAndroid14ItIsTooOldAndNoHelperIsProbed() =
+        runTest {
+            device.sdk = 33
+            source.helper = helper
+            val surfaces = surfaces()
+
+            assertEquals(
+                unavailable(
+                    SurfaceUnavailableReason.API_TOO_OLD,
+                    "agent displays need Android 14 (API 34); this device runs API 33",
+                ),
+                surfaces.capability.value,
+            )
+            assertEquals(emptyList<String>(), helper.calls)
+        }
+
+    @Test
+    fun withoutAHelperItIsNotReadyAndEachNewHelperIsProbedOnce() =
+        runTest {
+            val surfaces = surfaces()
+            val notReady = surfaces.capability.value
+
+            connected()
+            val probed = surfaces.capability.value
+            source.connect(helper)
+            runCurrent()
+            val again = FakeHelperCore(pid = 101)
+            connected(again)
+
+            assertEquals(
+                unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, "the privileged helper is not connected"),
+                notReady,
+            )
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), probed)
+            assertEquals("probed once per helper", 1, helper.calls.count { it == "probe" })
+            assertEquals(listOf("probe", "createDisplay 360x720@160", "releaseDisplay 11"), helper.calls)
+            assertEquals(1, again.calls.count { it == "probe" })
+            assertTrue("probe frames closed", device.queues.all { it.closed })
+        }
+
+    @Test
+    fun aProbeThatDoesNotPassIsProbeFailedWithWhatFailed() =
+        runTest {
+            val surfaces = surfaces()
+            val steps =
+                listOf("ime" to "refused", ProbeKeys.Step.DISPLAY to ProbeKeys.RESULT_OK, "lock" to "unreadable")
+            helper.probeReport = ProbeReport(false, steps)
+            connected()
+            val failed = surfaces.capability.value
+            val silent = FakeHelperCore(pid = 101).apply { probeReport = ProbeReport(false, emptyList()) }
+            connected(silent)
+            val unexplained = surfaces.capability.value
+            val gone = FakeHelperCore(pid = 102).apply { fail = "the helper is gone" }
+            connected(gone)
+
+            assertEquals(unavailable(SurfaceUnavailableReason.PROBE_FAILED, "ime: refused; lock: unreadable"), failed)
+            assertEquals(probeFailed("the helper's probe did not pass"), unexplained)
+            assertEquals(probeFailed("probe: the helper is gone"), surfaces.capability.value)
+            assertEquals("no probe display after a failed probe", listOf("probe"), helper.calls)
+        }
+
+    @Test
+    fun theProbeFailsWhenAccessibilityDoesNotSeeAWindowOnTheProbeDisplay() =
+        runTest {
+            val unseen = FakeHost().apply { showWindow = { ProbeOverlay.Shown {} } }
+            val refused = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: not trusted") } }
+            val cases =
+                listOf(
+                    null to "accessibility: the service is not connected",
+                    refused to
+                        "accessibility: the service could not put a window on the probe display: " +
+                        "BadTokenException: not trusted",
+                    unseen to
+                        "accessibility: no window shows on a display the helper created within 2000 ms " +
+                        "(this system may hide other displays from accessibility)",
+                )
+            val surfaces = surfaces()
+            val wrong = ArrayList<String>()
+            for ((index, case) in cases.withIndex()) {
+                device.host = case.first
+                val probing = FakeHelperCore(pid = 200 + index)
+                connected(probing)
+                // The probe runs on the background scope, which advanceUntilIdle leaves alone.
+                testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs + 1)
+                runCurrent()
+                val expected = unavailable(SurfaceUnavailableReason.PROBE_FAILED, case.second)
+                if (surfaces.capability.value != expected) wrong += "${case.second}: ${surfaces.capability.value}"
+                if (probing.released != listOf(11)) wrong += "${case.second}: released ${probing.released}"
+            }
+
+            assertEquals(emptyList<String>(), wrong)
+            assertTrue("every probe display's frames closed", device.queues.all { it.closed })
+        }
+
+    @Test
+    fun aProbeRecordsHowManyWindowsAccessibilitySawOnTheProbeDisplayAndAfterHowLong() =
+        runTest {
+            val host = FakeHost()
+            val show = host.showWindow
+            // The window shows 120 ms after it is added; the probe looks every 50 ms.
+            host.showWindow = { displayId ->
+                var overlay: ProbeOverlay? = null
+                backgroundScope.launch {
+                    delay(120)
+                    overlay = show(displayId)
+                }
+                ProbeOverlay.Shown { (overlay as? ProbeOverlay.Shown)?.close() }
+            }
+            device.host = host
+            val surfaces = surfaces()
+            connected()
+            testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs)
+            runCurrent()
+
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), surfaces.capability.value)
+            assertEquals(
+                "probe display 11: 1 window(s) seen by accessibility after 150 ms",
+                surfaces.lastWindowCheck,
+            )
+            assertTrue("the probe window is removed", host.windowsOn(11).isEmpty())
+        }
+
+    @Test
+    fun theMainDisplayIsNeverTheProbeDisplayNorAnAgentDisplay() =
+        runTest {
+            val host = FakeHost()
+            val shownOn = ArrayList<Int>()
+            val show = host.showWindow
+            host.showWindow = { displayId -> show(displayId).also { shownOn += displayId } }
+            device.host = host
+            helper.createAnswer = Display.DEFAULT_DISPLAY
+            val surfaces = surfaces()
+            connected()
+            val probe = surfaces.capability.value
+            val later = FakeHelperCore(pid = 101)
+            connected(later)
+            later.createAnswer = Display.DEFAULT_DISPLAY
+            val allocation = surfaces.agentDisplay(task)
+
+            assertEquals(
+                probeFailed("accessibility: the helper gave the main display (0) as the probe display"),
+                probe,
+            )
+            assertEquals(
+                SurfaceAllocation.Unavailable(
+                    SurfaceUnavailableReason.CREATE_FAILED,
+                    "the helper gave the main display (0) as the agent display",
+                ),
+                allocation,
+            )
+            assertEquals("windows shown on", listOf(11), shownOn)
+            assertEquals("only the probe display, never the main one", listOf(11), helper.released + later.released)
+            assertNull(surfaces.displayOf(task))
+        }
+
+    @Test
+    fun aProbeDisplayTheHelperDoesNotCreateFailsTheProbe() =
+        runTest {
+            helper.createAnswer = DisplayResult.FAILED
+            val surfaces = surfaces()
+            connected()
+
+            assertEquals(
+                probeFailed("accessibility: the helper did not create the probe display (-1)"),
+                surfaces.capability.value,
+            )
+            assertTrue(device.queues.single().closed)
+        }
+}
