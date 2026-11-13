@@ -194,7 +194,7 @@ internal class ContentBlocks(
     ) {
         guard.check(key)
         if (value is JsonPrimitive && value.isString) {
-            windows.getOrPut(index to key) { guard.Window() }.next(value.content)
+            windows.getOrPut(index to key) { guard.Window() }.feed(value.content)
         } else {
             guard.json(value)
         }

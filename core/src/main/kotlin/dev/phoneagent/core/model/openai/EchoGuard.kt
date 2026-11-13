@@ -36,7 +36,7 @@ internal class EchoGuard(
         private var tail = ""
 
         /** Checks [fragment], the next piece of this channel, joined to the end of the pieces before it. */
-        fun next(fragment: String) {
+        fun feed(fragment: String) {
             if (forms.isEmpty()) return
             val joined = tail + fragment
             check(joined)

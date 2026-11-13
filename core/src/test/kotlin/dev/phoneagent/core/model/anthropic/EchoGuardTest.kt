@@ -27,7 +27,7 @@ class EchoGuardTest {
                 for (second in first + 1 until text.length) {
                     val window = guard.Window()
                     val pieces = listOf(text.take(first), text.substring(first, second), text.drop(second))
-                    val passed = pieces.takeWhile { piece -> runCatching { window.next(piece) }.isSuccess }
+                    val passed = pieces.takeWhile { piece -> runCatching { window.feed(piece) }.isSuccess }
                     val completing = pieces.runningReduce(String::plus).indexOfFirst { it.length > form.length }
                     assertEquals(completing, passed.size, "$pieces")
                 }
@@ -39,9 +39,9 @@ class EchoGuardTest {
     fun `a window lets text through that only begins a secret`() {
         val window = guard.Window()
         assertDoesNotThrow {
-            window.next("abc")
-            window.next("\"de")
-            window.next("x abc")
+            window.feed("abc")
+            window.feed("\"de")
+            window.feed("x abc")
         }
     }
 

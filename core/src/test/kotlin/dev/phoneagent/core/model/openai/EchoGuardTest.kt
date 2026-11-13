@@ -22,8 +22,8 @@ class EchoGuardTest {
     @Test
     fun `a window catches a secret fed one character at a time, at its last character`() {
         val window = guard.Window()
-        ECHOED.dropLast(1).forEach { window.next(it.toString()) }
-        val error = assertThrows<ModelError.BadResponse> { window.next(ECHOED.takeLast(1)) }
+        ECHOED.dropLast(1).forEach { window.feed(it.toString()) }
+        val error = assertThrows<ModelError.BadResponse> { window.feed(ECHOED.takeLast(1)) }
         assertTrue(error.discardsStreamed)
     }
 
@@ -31,9 +31,9 @@ class EchoGuardTest {
     fun `windows of different channels do not join`() {
         val text = guard.Window()
         val args = guard.Window()
-        text.next(ECHOED.take(PREFIX))
-        assertDoesNotThrow { args.next(ECHOED.drop(PREFIX)) }
-        assertDoesNotThrow { text.next("x" + ECHOED.drop(PREFIX)) }
+        text.feed(ECHOED.take(PREFIX))
+        assertDoesNotThrow { args.feed(ECHOED.drop(PREFIX)) }
+        assertDoesNotThrow { text.feed("x" + ECHOED.drop(PREFIX)) }
     }
 
     @Test
@@ -65,7 +65,7 @@ class EchoGuardTest {
         assertSame(EchoGuard.NONE, Redactor(emptyList()).guard())
         assertThrows<ModelError.BadResponse> { Redactor(listOf("test")).guard().check("a test run") }
         val window = EchoGuard.NONE.Window()
-        assertDoesNotThrow { window.next("qwen") }
+        assertDoesNotThrow { window.feed("qwen") }
         assertDoesNotThrow { EchoGuard.NONE.parts(listOf(Part.Text("qwen"))) }
     }
 
