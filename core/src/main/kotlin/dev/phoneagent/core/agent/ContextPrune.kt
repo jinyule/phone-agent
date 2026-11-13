@@ -275,7 +275,7 @@ private fun pruned(
  * `compaction/prune` with `Replace(n, n)` for each result [resultPrunes] gives, then
  * `compaction/end`, COMPLETED, or SKIPPED when there was nothing to prune. Returns whether it
  * pruned anything. A start without an end means it was cut off midway; the prunes written by then
- * stand.
+ * stand, and [PressurePrune] finishes it in the next step.
  */
 internal suspend fun StepLog.pruneResults(
     trigger: CompactionTrigger,

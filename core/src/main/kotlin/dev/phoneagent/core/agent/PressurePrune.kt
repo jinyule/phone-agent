@@ -1,6 +1,7 @@
 package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.CompactionEnded
 import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.SessionRecord
@@ -11,12 +12,14 @@ import dev.phoneagent.core.session.SessionRecord
  * ([resultPrunes], written as `compaction/…` records with `trigger = PRESSURE`), then the step proceeds.
  *
  * It prunes once per crossing of [pruneAboveTokens], decided from the log alone: when the input
- * of the latest reply that reports usage reached it, and no compaction started since the last reply
- * below it. Pruning breaks the prompt cache of everything after the first change, so it does not
- * run every step: a step after a prune that still sends as much waits until a reply drops below the
- * threshold and the next one crosses it again (a context overflow on the way is
- * [OverflowPrune]'s). It writes whatever the protocol: `deriveMessages` leaves the prunes out on
- * the Anthropic path (history only appended there), which this step cannot know yet (phase1 §7.2).
+ * of the latest reply that reports usage reached it, and no compaction since the last reply below
+ * it got to its end. One cut off midway (a `compaction/start` with no `compaction/end` after it) is
+ * finished in the next step; the prunes it wrote stand and are not written again. Pruning breaks
+ * the prompt cache of everything after the first change, so it does not run every step: a step
+ * after a prune that still sends as much waits until a reply drops below the threshold and the
+ * next one crosses it again (a context overflow on the way is [OverflowPrune]'s). It writes
+ * whatever the protocol: `deriveMessages` leaves the prunes out on the Anthropic path (history
+ * only appended there), which this step cannot know yet (phase1 §7.2).
  *
  * Added only by [withClientPruning], which gives [OverflowPrune] the same [config].
  *
@@ -47,7 +50,9 @@ internal class PressurePrune(
                 (record.event as? AssistantMessage)?.usage?.let { index to it.inputTokens }
             }
         val below = replies.lastOrNull { (_, tokens) -> tokens < pruneAboveTokens }?.first ?: -1
-        val handled = records.drop(below + 1).any { it.event is CompactionStarted }
+        val since = records.drop(below + 1)
+        val started = since.indexOfFirst { it.event is CompactionStarted }
+        val handled = started >= 0 && since.drop(started + 1).any { it.event is CompactionEnded }
         return replies.lastOrNull()?.second?.takeIf { it >= pruneAboveTokens && !handled }
     }
 

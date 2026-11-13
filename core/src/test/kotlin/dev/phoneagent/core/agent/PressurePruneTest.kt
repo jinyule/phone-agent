@@ -173,10 +173,36 @@ class PressurePruneTest {
     @Test
     fun `a compaction of any trigger since the last reply below the threshold counts`() =
         runTest {
-            val log =
-                Log(history + reply(threshold - 1) + CompactionStarted(CompactionTrigger.OVERFLOW) + reply(threshold))
+            val overflow =
+                listOf(CompactionStarted(CompactionTrigger.OVERFLOW), CompactionEnded(CompactionOutcome.SKIPPED))
+            val log = Log(history + reply(threshold - 1) + overflow + reply(threshold))
             step(log)
             assertEquals(emptyList<SessionEvent>(), log.appended)
+        }
+
+    @Test
+    fun `a compaction cut off between its start and its end is finished in the next step`() =
+        runTest {
+            val log =
+                Log(
+                    history + reply(threshold - 1) + reply(threshold) +
+                        CompactionStarted(CompactionTrigger.PRESSURE, threshold),
+                )
+            step(log)
+            assertEquals(pruned, log.appended, "nothing was pruned before the cut")
+            val cutAfterPrune =
+                Log(history + reply(threshold) + CompactionStarted(CompactionTrigger.PRESSURE, threshold))
+            cutAfterPrune.records +=
+                SessionRecord(cutAfterPrune.records.size + 1L, 0, pruned[1], SurfaceOp.Replace(2, 2))
+            step(cutAfterPrune)
+            assertEquals(
+                listOf(
+                    CompactionStarted(CompactionTrigger.PRESSURE, threshold),
+                    CompactionEnded(CompactionOutcome.SKIPPED),
+                ),
+                cutAfterPrune.appended,
+                "the prune written before the cut stands and is not written again",
+            )
         }
 
     @Test
