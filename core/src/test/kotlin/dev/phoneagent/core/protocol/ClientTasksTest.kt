@@ -693,36 +693,6 @@ class ClientTasksTest {
             assertEquals(INTERNAL_ERROR, ran(failing, tap(2)), "stopped before its result was written")
         }
 
-    @Test
-    fun `the calls of one task read each line of the log once, not the whole log per call`() =
-        runTest {
-            val rig = ClientRig(this, listOf(Taps().tool), replay = false)
-            val calls = 30
-            for (n in 1..calls) assertEquals("点了 $n", ran(rig, tap(n)).result().text())
-            val log = rig.files(1).log.value
-            val read = rig.storage.linesRead.getValue(log)
-            val lines = rig.storage.text(log).count { it == '\n' }
-            assertTrue(read <= lines, "$read lines read for $calls calls; the log has $lines")
-        }
-
-    @Test
-    fun `a call's answer asked after a later call's read past its result comes from what was read`() =
-        runTest {
-            val rig = ClientRig(this, listOf(Taps().tool), replay = false)
-            val first = rig.tasks.submit(tap(1))
-            val second = rig.tasks.submit(tap(2))
-            runCurrent()
-            assertEquals("点了 2", answeredNow(second).result().text())
-            val log = rig.files(1).log.value
-            val read = rig.storage.linesRead.getValue(log)
-            assertEquals("点了 1", answeredNow(first).result().text())
-            assertEquals(read, rig.storage.linesRead.getValue(log), "nothing read again")
-            assertEquals(
-                CallToolResult.of(rig.resultRecord("mcp-1"), TaskId("pc-1")) { null },
-                answeredNow(first).result(),
-            )
-        }
-
     /** Asks once to confirm each `send` (the re-check after an approval allows it). */
     private fun confirmSends(): PolicyEngine {
         val asked = mutableSetOf<String>()

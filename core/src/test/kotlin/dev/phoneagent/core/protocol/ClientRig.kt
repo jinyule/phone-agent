@@ -18,6 +18,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionStore
@@ -63,8 +64,11 @@ internal class ClientRig(
     /** When given, the tools of each task, built for the driver's vision (as the app builds the presenter). */
     val toolsFor: ((vision: Boolean) -> List<Tool>)? = null,
     val replay: Boolean = true,
+    /** What the tasks' session files are read and written through, over [storage]. */
+    sessionStorage: (StoragePort) -> StoragePort = { it },
 ) {
     val storage = InMemoryStoragePort()
+    private val sessions = sessionStorage(storage)
     val launches = mutableListOf<ClientLaunch>()
     val models = mutableListOf<ChatModel>()
     val uncaught = mutableListOf<Throwable>()
@@ -97,7 +101,7 @@ internal class ClientRig(
             models += model
             val n = launches.size + 1
             val own = toolsFor?.invoke(model.info.capabilities.vision) ?: tools
-            val files = SessionFiles(storage, StoragePath("sessions/pc$n"))
+            val files = SessionFiles(sessions, StoragePath("sessions/pc$n"))
             val plan =
                 RequestPlan(
                     if (replay) ReplayChecker(files, strict = true).wrap(model) else model,
