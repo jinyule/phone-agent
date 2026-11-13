@@ -89,24 +89,19 @@ internal class Gate(
     private fun framed(head: HttpHead): Admission {
         val lengths = head.values(CONTENT_LENGTH)
         val length = lengths.singleOrNull()
+        val encoded = head.values(TRANSFER_ENCODING).isNotEmpty()
         return when {
-            head
-                .values(
-                    TRANSFER_ENCODING,
-                ).isNotEmpty() -> Refusal(if (lengths.isEmpty()) LENGTH_REQUIRED else BAD_REQUEST)
-
+            encoded -> Refusal(if (lengths.isEmpty()) LENGTH_REQUIRED else BAD_REQUEST)
             lengths.isEmpty() -> Refusal(LENGTH_REQUIRED)
-
             length.isNullOrEmpty() || !length.all { it in '0'..'9' } -> Refusal(BAD_REQUEST)
-
-            length
-                .trimStart(
-                    '0',
-                ).length > MAX_DIGITS || length.toLong() > config.maxBodyBytes -> Refusal(CONTENT_TOO_LARGE)
-
+            tooLarge(length) -> Refusal(CONTENT_TOO_LARGE)
             else -> Admitted(length.toInt())
         }
     }
+
+    /** Whether [digits] is past the body limit; more digits than a Long holds are, unparsed. */
+    private fun tooLarge(digits: String): Boolean =
+        digits.trimStart('0').length > MAX_DIGITS || digits.toLong() > config.maxBodyBytes
 }
 
 private const val HOST = "host"
