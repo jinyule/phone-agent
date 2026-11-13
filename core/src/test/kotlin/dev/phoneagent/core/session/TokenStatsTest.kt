@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 
 /** [tokenStats]: per key, what the requests of a log cost (phase1 §3.9 rule 5). */
 class TokenStatsTest {
@@ -463,6 +464,58 @@ class TokenStatsTest {
                 case,
             )
         }
+    }
+
+    @Test
+    fun `a fallback whose last round is not a fallback_message of served_model declines nothing`() {
+        val compaction = """{"type":"compaction","input_tokens":100,"output_tokens":7}"""
+        val message = """{"type":"message","input_tokens":3,"output_tokens":1}"""
+        val namedMessage = """{"type":"message","model":"claude-opus-4-8","input_tokens":3,"output_tokens":1}"""
+        val toOpus5 = """{"type":"fallback_message","model":"claude-opus-5","input_tokens":5,"output_tokens":1}"""
+        val block = """"fallbacks":[{"type":"fallback"}]"""
+        // Each case: why, the metadata, the key the reply counts under. The rounds are readable, so
+        // the compaction still counts; only the declined rounds are not guessed.
+        val cases =
+            listOf(
+                Triple(
+                    "the last fallback_message is another model's",
+                    """{"served_model":"claude-opus-4-8","usage_iterations":[$compaction,$message,$toOpus5]}""",
+                    opus48,
+                ),
+                Triple(
+                    "the last round is a message, even one naming served_model",
+                    """{"served_model":"claude-opus-4-8",$block,""" +
+                        """"usage_iterations":[$compaction,$message,$namedMessage]}""",
+                    opus48,
+                ),
+                Triple(
+                    "no served_model",
+                    """{"usage_iterations":[$compaction,$message,$toOpus5]}""",
+                    opus,
+                ),
+                Triple(
+                    "no served_model, and the last round a message",
+                    """{$block,"usage_iterations":[$compaction,$message,$message]}""",
+                    opus,
+                ),
+            )
+        val served =
+            TokenTally(
+                reported = 1,
+                inputTokens = 5,
+                outputTokens = 1,
+                compactionInputTokens = 100,
+                compactionOutputTokens = 7,
+            )
+        // Every case checked, so each one that fails is reported.
+        assertAll(
+            cases.map { (case, metadata, model) ->
+                {
+                    val stats = stats(header(), reply(Usage(5, 1), metadata))
+                    assertEquals(mapOf(main(model = model) to served), stats, case)
+                }
+            },
+        )
     }
 
     @Test

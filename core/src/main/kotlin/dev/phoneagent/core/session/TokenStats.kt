@@ -44,6 +44,9 @@ public data class TokenStatsKey(
  *   or interrupted request, and those of a reply that records the fallback without the field (or
  *   with it left out as above), which counts only the round that produced it, under
  *   `served_model`. Declined rounds are billed.
+ * - The declined rounds of a reply whose last `message` or `fallback_message` round is not a
+ *   `fallback_message` of its `served_model` (or that has no readable `served_model`): which rounds
+ *   were declined is not guessed, so only the round that produced the reply counts.
  * - A request in flight when the process died: nothing more is written for it, and the log goes on
  *   with `session/resumed`. A main request has no record of its own until its reply or attempt, so
  *   it is not counted; a `side/request` still without a response at a later `session/resumed` is
@@ -78,10 +81,14 @@ public data class TokenStatsKey(
  * @property declinedRounds rounds this model declined in a server-side fallback of complete
  *   replies, kept under its own key whatever model served the reply: in the `usage_iterations` of a
  *   reply that records a fallback, every `message` and `fallback_message` entry before the last of
- *   them, which is the round that produced the reply. A `message` round is the requested model's
- *   (counted under the model the request named), a `fallback_message` round its `model`'s. Rounds,
- *   not requests: not part of [requests]. A declined `fallback_message` round without a readable
- *   `model` makes the whole field unreadable ([unreadableMetadata]).
+ *   them, which is the round that produced the reply and must be a `fallback_message` of
+ *   `served_model`. A `message` round is the requested model's (counted under the model the request
+ *   named), a `fallback_message` round its `model`'s. Rounds, not requests: not part of [requests].
+ *   Counted apart from the top-level usage the same way as the compaction rounds. A declined
+ *   `fallback_message` round without a readable `model` makes the whole field unreadable
+ *   ([unreadableMetadata]). The documentation lists every declined hop as a `message` entry with
+ *   its own `model` and the last as a `fallback_message`; a declined `fallback_message` is not
+ *   documented and counts under its own `model`.
  * @property declinedInputTokens input of those rounds, counted like [inputTokens]. The top-level
  *   usage describes only the round that produced the reply, so they are not part of [inputTokens].
  * @property declinedOutputTokens output of those rounds; not part of [outputTokens].

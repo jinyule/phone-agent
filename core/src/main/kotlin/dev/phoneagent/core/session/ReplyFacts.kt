@@ -47,10 +47,10 @@ internal fun replyFacts(metadata: JsonObject?): ReplyFacts {
     val fallbacks = metadata?.get(FALLBACKS)
     val fallback =
         (fallbacks != null && fallbacks !is JsonNull) || entries.orEmpty().any { it.type == FALLBACK_MESSAGE }
-    val compaction = entries?.let(::compactionRounds)
-    val declined = entries?.let { if (fallback) declinedRounds(it) else emptyList() }
     val servedBy = metadata?.get(SERVED_MODEL).takeIf { fallback }
     val served = servedBy?.let(::modelId)
+    val compaction = entries?.let(::compactionRounds)
+    val declined = entries?.let { if (fallback) declinedRounds(it, served) else emptyList() }
     // An unreadable usage_iterations adds nothing, whichever of its rounds is out of shape.
     return ReplyFacts(
         served,
@@ -68,15 +68,27 @@ private fun compactionRounds(entries: List<MetadataEntry>): RoundTokens? {
 }
 
 /**
- * The rounds a fallback declined, from the `usage_iterations` [entries]: every `message` and
- * `fallback_message` before the last one, which produced the reply (the top-level usage is that
- * round); `null` when one is unreadable.
+ * The rounds a fallback that [served] the reply declined, from the `usage_iterations` [entries]:
+ * every `message` and `fallback_message` before the last one, which produced the reply (the
+ * top-level usage is that round); `null` when one of them is unreadable. None when that last one
+ * is not a `fallback_message` of [served] (or [served] is `null`): which rounds were declined is
+ * then not guessed.
  */
-private fun declinedRounds(entries: List<MetadataEntry>): List<DeclinedRound>? =
-    entries
-        .filter { it.type == MESSAGE || it.type == FALLBACK_MESSAGE }
-        .dropLast(1)
-        .map { declinedRound(it) ?: return null }
+private fun declinedRounds(
+    entries: List<MetadataEntry>,
+    served: ModelId?,
+): List<DeclinedRound>? {
+    val rounds = entries.filter { it.type == MESSAGE || it.type == FALLBACK_MESSAGE }
+    val declined = rounds.dropLast(1).map { declinedRound(it) ?: return null }
+    val producer =
+        rounds
+            .lastOrNull()
+            ?.takeIf { it.type == FALLBACK_MESSAGE }
+            ?.fields
+            ?.get("model")
+            ?.let(::modelId)
+    return if (producer != null && producer == served) declined else emptyList()
+}
 
 /**
  * [entry] as a declined round: a `message` round is the requested model's (its own `model` may be
