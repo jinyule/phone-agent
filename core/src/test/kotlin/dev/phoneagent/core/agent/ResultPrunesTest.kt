@@ -282,6 +282,50 @@ class ResultPrunesTest {
         }
     }
 
+    /**
+     * Pages of s1, s2 and s3; then c4 moves twice, from s1 to s4 with a diff against s1 and from s3
+     * to s5 with one against s3, and its result shows [screen] as a diff. The pages' seqs.
+     */
+    private fun Log.movedTwice(screen: String): List<Long> {
+        val pages = (1..3).map { answer("c$it", tapped("s$it", ScreenForm.PAGE)) }
+        add(ScreenActed(ToolCallId("c4"), SnapshotId("s1"), tap, moved("s4", "s1")))
+        add(ScreenActed(ToolCallId("c4"), SnapshotId("s3"), tap, moved("s5", "s3")))
+        answer("c4", tapped(screen))
+        return pages
+    }
+
+    @Test
+    fun `a result showing the first of its call's moves reads against that move's base`() {
+        val log = Log()
+        log.movedTwice("s4")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "s4 reads against s1")
+    }
+
+    @Test
+    fun `a result showing the last of its call's moves reads against that move's base`() {
+        val log = Log()
+        val (p1, p2) = log.movedTwice("s5")
+        val gone = listOf(Part.Text("已点击 @e7。"), screenGone)
+        assertEquals(mapOf(p1 to gone, p2 to gone), prunes(log, PruneConfig(keepScreens = 1)), "s5 reads against s3")
+    }
+
+    @Test
+    fun `a result showing a screen none of its call's moves read back keeps every screen before it`() {
+        val log = Log()
+        log.movedTwice("s6")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "s6's base is not known")
+    }
+
+    @Test
+    fun `a move that read nothing back is passed over`() {
+        val log = Log()
+        (1..3).forEach { log.answer("c$it", tapped("s$it", ScreenForm.PAGE)) }
+        log.add(ScreenActed(ToolCallId("c4"), SnapshotId("s1"), tap, moved("s4", "s1")))
+        log.add(ScreenActed(ToolCallId("c4"), SnapshotId("s4"), tap, moved(null, null)))
+        log.answer("c4", tapped("s4"))
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "s4 reads against s1")
+    }
+
     @Test
     fun `a withheld page is no anchor, the latest page the model saw stays`() {
         for (judged in listOf(JudgmentOutcome.WITHHELD, null)) {

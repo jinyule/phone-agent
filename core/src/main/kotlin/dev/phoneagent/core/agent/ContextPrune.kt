@@ -3,6 +3,7 @@ package dev.phoneagent.core.agent
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.session.CompactionEnded
 import dev.phoneagent.core.session.CompactionOutcome
 import dev.phoneagent.core.session.CompactionPrune
@@ -34,10 +35,12 @@ import dev.phoneagent.core.tool.ToolResult
  *   are, counting from the latest, 1..[MAX_KEEP]; and every one back to the latest page whose screen
  *   the model saw (a withheld page is no base: the model saw nothing of it), and further back to
  *   what every kept diff reads against. A diff lists what changed since the screen its action was
- *   planned on (`ScreenDiff.base` of the call's `screen/action` or `screen/launch`; a diff is kept
- *   only when that is the latest screen the model saw), which may be older than the screen before
- *   it (a withheld one); that screen's text, when a diff, reads against its own base in
- *   turn, down to a page. A diff whose base the log does not name keeps every screen before it.
+ *   planned on (`ScreenDiff.base` of the call's `screen/action` or `screen/launch` that read back
+ *   the screen the result shows, the last such one; a diff is kept only when that base is the latest
+ *   screen the model saw), which may be older than the screen before it (a withheld one); that
+ *   screen's text, when a diff, reads against its own base in turn, down to a page. A diff whose
+ *   base the log does not name, or none of whose call's moves read back its screen, keeps every
+ *   screen before it.
  *   Older ones become [PruneTexts.screenOmitted]. A note that no screen was read
  *   (`ScreenForm.NOTE`) is short and says to observe: never pruned, never counted. Three by
  *   default, like the images: one step acts on the latest screen, and the two before it show how
@@ -176,7 +179,7 @@ private fun oldScreens(
     keep: Int,
 ): Set<Long> {
     val seen = seenScreens(records).mapTo(HashSet()) { it.value }
-    val bases = diffBases(records)
+    val moves = moves(records)
     val screens =
         results.filter { (_, recorded) ->
             recorded.result.screenForm == ScreenForm.PAGE ||
@@ -186,7 +189,9 @@ private fun oldScreens(
     val needs = IntArray(screens.size)
     for ((index, screen) in screens.withIndex()) {
         val (_, recorded) = screen
-        needs[index] = need(index, recorded.result.screenForm, bases[recorded.callId], shown, needs)
+        // The diff is the one of the move that read back the screen the result shows.
+        val base = moves[recorded.callId]?.lastOrNull { it.after?.id?.value == shown[index] }?.diff?.base
+        needs[index] = need(index, recorded.result.screenForm, base, shown, needs)
     }
     val anchor =
         screens.indices.lastOrNull { index ->
@@ -223,12 +228,9 @@ private fun need(
     }
 }
 
-/**
- * The snapshot each call's diff compares with, by call: `ScreenDiff.base` of its latest
- * `screen/action` or `screen/launch`, `null` when that outcome has no diff.
- */
-private fun diffBases(records: List<SessionRecord>): Map<ToolCallId, SnapshotId?> {
-    val moves = HashMap<ToolCallId, SnapshotId?>()
+/** The outcomes of each call's moves (`screen/action`, `screen/launch`), by call, in log order. */
+private fun moves(records: List<SessionRecord>): Map<ToolCallId, List<ActionOutcome>> {
+    val moves = HashMap<ToolCallId, MutableList<ActionOutcome>>()
     for (record in records) {
         val (callId, outcome) =
             when (val event = record.event) {
@@ -236,7 +238,7 @@ private fun diffBases(records: List<SessionRecord>): Map<ToolCallId, SnapshotId?
                 is ScreenLaunched -> event.callId to event.outcome
                 else -> continue
             }
-        moves[callId] = outcome.diff?.base
+        moves.getOrPut(callId) { mutableListOf() } += outcome
     }
     return moves
 }
