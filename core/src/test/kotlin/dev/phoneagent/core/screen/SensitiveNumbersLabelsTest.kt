@@ -37,6 +37,35 @@ class SensitiveNumbersLabelsTest {
     }
 
     @Test
+    fun `a combining mark of any kind before a label, also outside the basic plane, makes it no label`() {
+        // A lookbehind on the JVM reads back one UTF-16 unit, ICU one code point: the check is in code.
+        // "tracking number" fills the window, so a mark outside the basic plane before it is read whole.
+        val labels = listOf("order No. ", "Tracking Number: ", "serial no ", "invoice id ")
+        val masked =
+            MARKS.flatMap { (name, mark) ->
+                labels.map { label -> name to (point(mark) + label) }
+            }
+        assertAll(masked.map { (name, before) -> { assertEquals(before + LABEL, mask(before + CARD), name) } })
+    }
+
+    @Test
+    fun `a character outside the basic plane that is no mark before a label leaves it a label`() {
+        val kept =
+            listOf(
+                point(FACE),
+                point(DESERET_LONG_I),
+                point(DESERET_SMALL_LONG_I),
+            ).map { "${it}order No. $CARD" }
+        assertAll(kept.map { text -> { assertEquals(text, mask(text), text) } })
+    }
+
+    @Test
+    fun `a Chinese label is one after any character, also an ASCII letter or a mark`() {
+        val kept = listOf("x订单 $CARD", "XYZ单号: $CARD", "${point(BRAHMI_CANDRABINDU)}交易号 $CARD", "e${ACUTE}流水号 $CARD")
+        assertAll(kept.map { text -> { assertEquals(text, mask(text), text) } })
+    }
+
+    @Test
     fun `a dotless i before a label is a letter to the JVM, so the label is no label and the number is masked`() {
         // The JVM's case-insensitive [a-z] held ı (U+0131); ICU's did not. The stricter reading wins.
         val labels = listOf("order No. ", "tracking number ", "serial no ", "invoice id ")
@@ -200,6 +229,25 @@ private const val FULLWIDTH_A = 0xFF41
 private const val CYRILLIC_O = 0x043E
 
 private fun point(code: Int): String = String(Character.toChars(code))
+
+/** BRAHMI SIGN CANDRABINDU, a spacing mark (Mc) outside the basic plane. */
+private const val BRAHMI_CANDRABINDU = 0x11000
+
+/** GRINNING FACE and DESERET CAPITAL and SMALL LETTER LONG I: outside the basic plane, no marks. */
+private const val FACE = 0x1F600
+private const val DESERET_LONG_I = 0x10400
+private const val DESERET_SMALL_LONG_I = 0x10428
+
+/** Combining marks of each kind (Mn, Mc, Me), in and outside the basic plane. */
+private val MARKS: List<Pair<String, Int>> =
+    listOf(
+        "U+0301 Mn" to 0x0301,
+        "U+E0100 Mn" to 0xE0100,
+        "U+0903 Mc" to 0x0903,
+        "U+11000 Mc" to BRAHMI_CANDRABINDU,
+        "U+1D165 Mc" to 0x1D165,
+        "U+20DD Me" to 0x20DD,
+    )
 
 private val LONG_S = point(0x17F)
 private val KELVIN = point(0x212A)

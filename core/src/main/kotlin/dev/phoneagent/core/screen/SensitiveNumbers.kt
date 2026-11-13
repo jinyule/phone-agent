@@ -233,8 +233,8 @@ public object SensitiveNumbers {
 
     /**
      * Whether an order label ends right before [start], with only spaces, colons or `#` (any number
-     * of them) in between. Reads back over those, then at most [LABEL_WINDOW] characters, so the
-     * cost does not grow with the text before the number.
+     * of them) in between. Reads back over those, then at most [LABEL_WINDOW] characters (one more
+     * where that would split a code point), so the cost does not grow with the text before the number.
      */
     private fun followsOrderLabel(
         plain: String,
@@ -242,7 +242,11 @@ public object SensitiveNumbers {
     ): Boolean {
         var end = start
         while (end > 0 && plain[end - 1] in LABEL_SEPARATORS) end--
-        return ORDER_LABEL.containsMatchIn(Folded(plain.substring(maxOf(0, end - LABEL_WINDOW), end)).text)
+        var from = maxOf(0, end - LABEL_WINDOW)
+        if (from > 0 && Character.isLowSurrogate(plain[from])) from--
+        val text = Folded(plain.substring(from, end)).text
+        return generateSequence(ORDER_LABEL.find(text)) { ORDER_LABEL.find(text, it.range.first + 1) }
+            .any { label -> label.value[0] !in 'a'..'z' || startsLabel(text, label.range.first) }
     }
 
     private fun hasValidBirthDate(id: String): Boolean {
@@ -286,18 +290,17 @@ public object SensitiveNumbers {
     /** What may stand between an order label and its number (on the plain copy: any space is ` `). */
     private const val LABEL_SEPARATORS = " :：#"
 
-    /** The longest order label ("tracking number") and the character before it, for the letter check. */
+    /** The longest order label ("tracking number") and the character before it, for [startsLabel]. */
     private const val LABEL_WINDOW = 16
 
     /**
      * An order, tracking, serial or invoice label at the end of the [Folded] text before a
-     * number. An English label is a word of its own: no ASCII letter, no combining mark and no
-     * dotless ı (a letter `i` to the JVM's case-insensitive regexes) before it, so neither `iorder`,
-     * `İorder` (lower-cased: i, U+0307, order) nor `ıorder` is a label.
+     * number. An English label (one that starts with an ASCII letter) counts only where it is a
+     * word of its own ([startsLabel]).
      */
     private val ORDER_LABEL =
         Regex(
-            "(?:(?<![a-z\\p{M}\u0131])(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
+            "(?:(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
                 "|订单编号|运单编号|单号|订单|交易号|流水号|序列号|条形码|条码|发票号码|发票代码|发票号)\\z",
         )
 
@@ -317,6 +320,29 @@ public object SensitiveNumbers {
      */
     private val CARD_WORDS = Regex("card|visa|mastercard|unionpay|debit|credit|account|acct|iban")
 }
+
+/**
+ * Whether an English order label at [at] in the [Folded] [text] is a word of its own: the code
+ * point before it, if any, is no ASCII letter, no combining mark (category M, also outside the
+ * basic plane) and no dotless ı, which is a letter `i` to the JVM's case-insensitive regexes. So
+ * neither `iorder`, `İorder` (lower-cased: i, U+0307, order) nor `ıorder` is a label. Read by
+ * code point, as a regex lookbehind reads one only on Android (ICU), not on the JVM.
+ */
+private fun startsLabel(
+    text: String,
+    at: Int,
+): Boolean {
+    if (at == 0) return true
+    val before = text.codePointBefore(at)
+    return before !in 'a'.code..'z'.code && before != DOTLESS_I && Character.getType(before) !in MARKS
+}
+
+/** The categories of combining marks: nonspacing, enclosing and spacing combining (M). */
+private val MARKS =
+    setOf(Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK).map { it.toInt() }
+
+/** LATIN SMALL LETTER DOTLESS I. */
+private const val DOTLESS_I = 0x131
 
 /**
  * [source] as the label regexes read it, the same on every platform: each code point as [letters]

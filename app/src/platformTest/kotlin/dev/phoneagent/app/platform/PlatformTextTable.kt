@@ -394,6 +394,9 @@ private const val FI = 0xFB01
 private const val ST = 0xFB06
 private const val FULL_WIDTH_A = 0xFF41
 
+/** Combining marks outside the basic plane (BRAHMI SIGN CANDRABINDU, a musical stem, VARIATION SELECTOR-17). */
+private val SUPPLEMENTARY_MARKS = listOf(0x11000, 0x1D165, 0xE0100)
+
 /** "order" in full-width letters: no ASCII label. */
 private val FULL_WIDTH_ORDER = "order".map { point(FULL_WIDTH_A + (it - 'a')) }.joinToString("")
 
@@ -405,7 +408,10 @@ private const val CARD = "6222021234567894"
 private const val CARD_LABEL = "「疑似银行卡 尾号7894」"
 private const val CARD_GROUP = 4
 
-/** Texts and what the screen masking makes of them; a line break between the groups makes the label neutral. */
+/**
+ * Texts and what the screen masking makes of them; a line break between the groups makes the label
+ * neutral, and a combining mark before an order label makes it no label, also one outside the basic plane.
+ */
 private val MASKS: List<Pair<String, String>> =
     listOf(
         "卡号 $CARD" to "卡号 $CARD_LABEL",
@@ -434,6 +440,11 @@ private val MASKS: List<Pair<String, String>> =
         "${point(DOTLESS_I)}order No. $CARD" to "${point(DOTLESS_I)}order No. $CARD_LABEL",
         "${point(DOTTED_I)}nvoice No. $CARD" to "${point(DOTTED_I)}nvoice No. $CARD_LABEL",
     ) +
+        SUPPLEMENTARY_MARKS.flatMap { mark ->
+            listOf("Order No. ", "tracking number ").map { label ->
+                "${point(mark)}$label$CARD" to "${point(mark)}$label$CARD_LABEL"
+            }
+        } +
         SPACES.map { (name, space) ->
             val label = if (name in LINE_BREAKS) "「已隐藏的号码」" else CARD_LABEL
             "卡号 ${CARD.chunked(CARD_GROUP).joinToString(space)}" to "卡号 $label"

@@ -6,6 +6,7 @@ import dev.phoneagent.core.policy.rules.Fx.tap
 import dev.phoneagent.core.policy.rules.TextPaths.Path
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.Money
+import dev.phoneagent.core.screen.SensitiveNumbers
 import dev.phoneagent.core.text.ASCII_SPACES
 import dev.phoneagent.core.text.UNICODE_SPACES
 import dev.phoneagent.core.tool.RiskClass
@@ -18,9 +19,11 @@ import java.util.Locale
 
 /**
  * Whitespace and digits read the same on every platform (RULES_VERSION 8, policy-rules.md §8):
- * whitespace is the 25 White_Space characters, a digit the rules read is an ASCII one, and an
- * amount written in other digits is unclear. The JVM's `\s` and `\d` are ASCII and Android's
- * (ICU) Unicode, so the same label could ask on one and pass on the other.
+ * whitespace is the 25 White_Space characters, amounts and counts in labels are read with ASCII
+ * digits and with those of every script, the stricter finding kept, and an amount written in
+ * other digits is unclear. The JVM's `\s` and `\d` are ASCII and Android's (ICU) Unicode, so the
+ * same label could ask on one and pass on the other. The screen masking reads the character
+ * before an order label by code point, which a lookbehind does only on Android.
  */
 class PlatformTextTest {
     private val policy = Fx.rules()
@@ -118,6 +121,22 @@ class PlatformTextTest {
                         )
                         val shown = decide(path, said).second
                         assertTrue(shown is Triple<*, *, *> && shown.second == reason, "$path $said: $shown")
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `a combining mark outside the basic plane before an order label makes it no label, so the number is masked`() {
+        // The JVM's lookbehind read the low surrogate alone and took the label (review r1 S1).
+        val card = "6222021234567894"
+        val cells =
+            listOf(BRAHMI_CANDRABINDU, MUSICAL_STEM, VARIATION_SELECTOR_17).flatMap { mark ->
+                listOf("Order No. ", "tracking number ").map { label ->
+                    val before = point(mark) + label
+                    cell("U+${mark.toString(16)} $label") {
+                        assertEquals("$before「疑似银行卡 尾号7894」", SensitiveNumbers.mask(before + card))
                     }
                 }
             }
@@ -268,6 +287,11 @@ private val NUMBERED: List<Numbered> =
             "Invite 3",
             "Call 10086",
         ).map { Numbered(it, Path.entries.toSet(), fresh = true) }
+
+/** Combining marks outside the basic plane: two spacing ones (Mc) and a variation selector (Mn). */
+private const val BRAHMI_CANDRABINDU = 0x11000
+private const val MUSICAL_STEM = 0x1D165
+private const val VARIATION_SELECTOR_17 = 0xE0100
 
 /** Runs of ten digits in a label: 50 digits, more than contextMax (40). */
 private const val DIGIT_RUNS = 5
