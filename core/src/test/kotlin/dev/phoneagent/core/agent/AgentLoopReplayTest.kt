@@ -15,7 +15,9 @@ import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionSummary
+import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -269,5 +271,56 @@ class AgentLoopReplayTest {
                     .flatMap { it.parts }
                     .filterIsInstance<Part.ToolResult>()
             assertEquals(recorded.take(2), before, "the request before the crossing sent the results as recorded")
+        }
+
+    @Test
+    fun `an overflow prune and the retry after it`() =
+        runTest {
+            val tools = PhaseOneTools.create(ScreenComponents(lexicon = Screens.LEXICON, vision = true).presenter)
+            val reads = (1..6).map { Screens.CHAT.copy(id = SnapshotId("s$it")) }
+            val screen =
+                ScriptedScreen(*reads.toTypedArray()).also {
+                    it.frame =
+                        Frame(byteArrayOf(7), "image/png", 10, 20, som = true)
+                }
+            val observe = """{"image":true,"reason":"看"}"""
+            val model =
+                FakeChatModel(info = FakeChatModel.INFO.copy(protocol = ModelProtocol.OPENAI_CHAT_COMPLETIONS))
+                    .calls(call("c1", "phone_observe", observe))
+                    .calls(call("c2", "phone_observe", observe))
+                    .calls(call("c3", "phone_observe", observe))
+                    .fails(ModelError.ContextOverflow("too long"))
+                    .answers("好")
+            val recovery = OverflowPrune(PruneConfig(keepImages = 1, keepScreens = 1))
+            val interceptors = Interceptors(requestError = listOf(recovery))
+            val harness =
+                LoopHarness(
+                    this,
+                    model,
+                    tools = tools,
+                    screen = screen,
+                    interceptors = interceptors,
+                    strictReplay = false,
+                )
+            val loop = harness.start()
+            loop.followup(text("看看"))
+            advanceUntilIdle()
+
+            assertEquals(Phase.Done, loop.phase.value)
+            harness.assertReplayed(5)
+            val texts = PruneTexts()
+            val gone = listOf(Part.Text(texts.screenOmitted), Part.Text(texts.imageOmitted))
+
+            fun results(request: Int) =
+                model.requests[request]
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+            assertEquals(listOf(gone, gone), results(4).take(2).map { it.parts }, "the retry is built after the prune")
+            assertEquals(results(2) + results(3).last(), results(3), "the attempt that overflowed had it all")
+            assertEquals(
+                listOf(CompactionTrigger.OVERFLOW),
+                harness.events().only<CompactionStarted>().map { it.trigger },
+            )
         }
 }

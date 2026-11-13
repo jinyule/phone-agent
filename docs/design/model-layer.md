@@ -372,7 +372,7 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 协议 | 做法 |
 |---|---|
 | **Anthropic** | **不在客户端改写历史。** 官方端点默认用服务端 compaction（beta `compact-2026-01-12`，`compact_20260112`，输入到 150 000 token 时触发，带自定义 `instructions`），**并且必须把返回的完整 `response.content`（包括 compaction 块）追加回历史**。服务端 context editing（beta `context-management-2025-06-27`，`clear_tool_uses_20250919`）清理旧的工具结果，包括里面的截图；它默认关，用户可以在设置里打开，打开时必须设 `clear_at_least`。另外设置兜底：`thinking.block_binding.prefix_mismatch_behavior:"drop_block"`（beta `thinking-binding-controls-2026-08-01`），把返回的 `input_transformations` 记进 session 日志。配置和三关见 §3.3"服务端上下文管理" |
-| **Responses / Chat Completions** | 在客户端做确定性裁剪（`compaction/prune`，Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。由 `PressurePrune` 在输入越过窗口的 60% 时做：截图和界面正文各保留最近 3 次（可配 1–20），界面一直保留到最近一次模型看过的整页，更早的换成固定的占位文字，状态和错误这些文字、调用 id 都不动（phase1 §3.8"客户端裁剪"）。"折叠旧往返"要一次旁路的摘要请求，不在 WP17 里做，是已知缺口 |
+| **Responses / Chat Completions** | 在客户端做确定性裁剪（`compaction/prune`，Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。由 `PressurePrune` 在输入越过窗口的 60% 时做，遇到 `ContextOverflow` 时由 `OverflowPrune` 不看阈值强制做一次再重试：截图和界面正文各保留最近 3 次（可配 1–20），界面一直保留到最近一次模型看过的整页，更早的换成固定的占位文字，状态和错误这些文字、调用 id 都不动（phase1 §3.8"客户端裁剪"）。"折叠旧往返"要一次旁路的摘要请求，不在 WP17 里做，是已知缺口 |
 
 **为什么默认只开 compaction**（WP17 的 D4）：
 - context editing 是腾窗口的手段，不是省钱的手段：每次清理都会改写已经缓存的对话，平台文档实测的那次运行里它花的比省的多。compaction 在长会话里大约省下三分之一。

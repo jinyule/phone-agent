@@ -511,7 +511,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 |---|---|---|---|---|
 | `preStep` | 每个 step 之前（本 step 的输入已写入日志） | `PreStepInput(turn, step, log)` → `Proceed` / `Refuse(detail)` | **拒绝本 step**；追加 runtime-context（前台 App、时间、知识提示）；压缩。`log` 只能写上下文事件（`compaction/*`、`context/reasoning-dropped`、runtime-context），其他事件在写入之前抛 `IllegalArgumentException` | RuntimeContext、`PressurePrune`（下面"客户端裁剪"，由装配挂上） |
 | `request` | 每次 attempt 之前 | `RequestPlan` → `RequestPlan` | 为主请求选模型、推理档位、缓存断点（线路快照和上下文编辑都不在计划里：链之后由 runtime 调 `model.prepare(reasoning)` 生成，头里记它给的快照、钳制后的档位和 `contextEdits`，所以换了模型，服务端上下文管理也跟着换；model-layer §3.3）；`RequestPlan` 只服务主对话，看图和轻量请求走旁路（`side/*`）；**不能改消息** | ModelRouter |
-| `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、OverflowCompaction、ImageOffload |
+| `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、`OverflowPrune`（下面"客户端裁剪"，由装配挂在默认链之后） |
 | `toolPreExecute` | 每个通过校验的调用，已写 `tool/call` | `PreExecuteInput(call, tool)` → `Verdict` | allow / refuse / confirm / handoff | **PolicyEngine**（固定排在链后，不可重排、无法绕过） |
 | `toolExecute` | 包住执行体，在工具超时之内 | `ExecuteInput(call, tool, context)` → `ToolResult` | 包装、延后或短路这个调用；**不能替换调用**：`proceed` 只接受判定过的那一组 call、tool、context，而且只能调一次，否则什么都不执行，调用记 `ERROR`。链的最内层由运行时写 `tool/started`（刷盘后再调 `Tool.execute`；刷盘期间来的停止或超时，什么都不执行）和 `tool/executed`，拦截器短路不产生这两条 | （暂无） |
 | `toolPostExecute` | 每个调用有结果之后（执行、拒绝、转交都算） | `PostExecuteInput(call, tool, result)` → `PostExecuteResult(result, context)` | 替换结果；附加上下文（进 nextStep） | LoopGuard（含重复调用提醒）、OutwardPacing、KnowledgeNotice |
@@ -521,14 +521,15 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
 主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
 
-**客户端裁剪（`PressurePrune`，WP17）**：`preStep` 拦截器，不在默认链里，由装配按主模型的窗口挂上（`PressurePrune.forWindow(contextTokens)`，阈值是窗口的 60%）。
+**客户端裁剪（`PressurePrune`、`OverflowPrune`，WP17）**：`PressurePrune` 是 `preStep` 拦截器，不在默认链里，由装配按主模型的窗口挂上（`PressurePrune.forWindow(contextTokens)`，阈值是窗口的 60%）；`OverflowPrune` 是 `requestError` 拦截器，也由装配挂上，排在默认的两个之后。两者用同一个 `PruneConfig`。
 - **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有任何 `compaction/start`，就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。
 - **裁什么**（`PruneConfig`，构造时校验）：只裁工具结果，用户发来的图不裁也不计数。
   - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
   - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"），因为差分只列出和前一屏相比的变化；扣下的屏不算这个基准。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不裁界面。
   - 状态、效果、失败和拒绝的原因、主循环追加的提示、调用 id 都保留。
 - **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。
-- **协议**：不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
+- **溢出时**（`OverflowPrune`）：错误是 `ContextOverflow` 时不看阈值，按同样的规则强制裁一次（`compaction/start(OVERFLOW)`，不带 token 数），有东西被裁就立即重试（`Retry(0)`，占本 step 的重试次数）；没东西可裁（写一对 `SKIPPED`）就交给链的下一环，最后 Fail，所以裁完以后又溢出不会再重试。最近的 `request/header`（失败的那次 attempt 的）是 Anthropic 协议时什么都不写，直接交给下一环：那条路径上 prune 不起作用，重试只会发出同样的请求。其他错误原样交给下一环。
+- **协议**：`PressurePrune` 不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
 **`requestError` 默认行为**：
 - `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
@@ -807,7 +808,7 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
        steer 到来、模型请求还在进行：取消这次 attempt（已输出的部分记成 interrupted），取走 steer 后重发
        工具执行中不被插话打断
        回复先过边界校验（§3.7：callId 在 session 内唯一；以 OTHER 结束的回复不能带调用；不能是空回复或只有 reasoning）→ 不过就当 BadResponse 走下面的失败路径，回复不记录、不执行
-       失败 → requestError 链（重试 / 溢出压缩 / 卸载图片 / 思考块前缀不匹配时去掉 thinking 块重试一次：ReasoningDropRecovery，默认链里有）
+       失败 → requestError 链（重试 / 思考块前缀不匹配时去掉 thinking 块重试一次：ReasoningDropRecovery，默认链里有 / 溢出时强制裁一次旧结果再重试：OverflowPrune，装配挂上）
        撞到 max-tokens → 本次回复的工具调用全部 SKIPPED（告诉模型参数不完整、请重新发起），turn 结束
   4. 没有工具调用 → 校验（工具调用漏成文字 / 语言是否对）→ 作为最终回答 → turnStopping（空回复在第 3 步就当 BadResponse 了）
   5. 有工具调用（每轮只执行第一个，其余 SKIPPED）→ 参数校验（不过就 INVALID_ARGS，不写 tool/call）

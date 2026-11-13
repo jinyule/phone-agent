@@ -14,8 +14,8 @@ import dev.phoneagent.core.session.SessionRecord
  * of the latest reply that reports usage reached it, and no compaction started since the last reply
  * below it. Pruning breaks the prompt cache of everything after the first change, so it does not
  * run every step: a step after a prune that still sends as much waits until a reply drops below the
- * threshold and the next one crosses it again (a context overflow on the way is the
- * `requestError` chain's). It writes whatever the protocol: `deriveMessages` leaves the prunes out on
+ * threshold and the next one crosses it again (a context overflow on the way is
+ * [OverflowPrune]'s). It writes whatever the protocol: `deriveMessages` leaves the prunes out on
  * the Anthropic path (history only appended there), which this step cannot know yet (phase1 §7.2).
  *
  * @param pruneAboveTokens input tokens of a reply that start a prune, > 0; [forWindow] gives the
