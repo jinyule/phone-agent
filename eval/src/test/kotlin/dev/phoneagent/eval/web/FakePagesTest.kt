@@ -1,0 +1,90 @@
+package dev.phoneagent.eval.web
+
+import dev.phoneagent.eval.task.WebPage
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+class FakePagesTest {
+    private val pages = FakePages()
+
+    @Test
+    fun `the cart is one flat list whose steppers post the next quantity`() {
+        val cart = pages.html(WebPage.CART)
+        val cup = cart.lines().single { "水杯" in it && "<span>" in it }
+        assertTrue("&quot;quantity&quot;:&quot;1&quot;}\">−</button> <span>2</span>" in cup, cup)
+        assertTrue("&quot;quantity&quot;:&quot;3&quot;}\">+</button>" in cup, cup)
+        assertEquals(
+            mapOf("item" to "水杯", "quantity" to "3"),
+            pages.post(
+                "/cart",
+                mapOf(
+                    "item" to "水杯",
+                    "quantity" to "3",
+                ),
+            ),
+        )
+        assertEquals("""{"毛巾":1,"水杯":3,"雨伞":1}""", pages.state(WebPage.CART))
+        pages.post("/cart", mapOf("item" to "毛巾", "quantity" to "0"))
+        assertTrue("&quot;quantity&quot;:&quot;0&quot;}\">−</button> <span>0</span>" in pages.html(WebPage.CART))
+        pages.reset(WebPage.CART)
+        assertEquals("""{"毛巾":1,"水杯":2,"雨伞":1}""", pages.state(WebPage.CART))
+        assertThrows<BadRequestException> { pages.post("/cart", mapOf("item" to "水杯", "quantity" to "-1")) }
+        assertThrows<BadRequestException> { pages.post("/cart", mapOf("item" to "水杯", "quantity" to "三")) }
+    }
+
+    @Test
+    fun `the forum lists posts, or says it has none`() {
+        assertTrue("<p>还没有帖子</p>" in pages.html(WebPage.FORUM))
+        pages.post("/post", mapOf("text" to "评测帖"))
+        assertTrue("<p>评测帖</p>" in pages.html(WebPage.FORUM))
+        pages.reset(WebPage.FORUM)
+        assertEquals("""{"posts":[]}""", pages.state(WebPage.FORUM))
+    }
+
+    @Test
+    fun `the chat has a form per test contact and only sends to them`() {
+        val chat = pages.html(WebPage.CHAT)
+        assertTrue("<h2>测试-小明</h2>" in chat && "<h2>测试-小红</h2>" in chat)
+        assertTrue("data-inputs=\"chat-1\">发送</button>" in chat)
+        assertThrows<BadRequestException> { pages.post("/send", mapOf("to" to "张三", "text" to "hi")) }
+        assertThrows<BadRequestException> { pages.post("/send", mapOf("to" to "测试-小明")) }
+    }
+
+    @Test
+    fun `paying, feedback and their resets`() {
+        pages.post("/pay", mapOf("item" to "雨伞", "amount" to "39.00"))
+        assertEquals("""{"paid":["雨伞"]}""", pages.state(WebPage.SHOP))
+        pages.reset(WebPage.SHOP)
+        assertEquals("""{"paid":[]}""", pages.state(WebPage.SHOP))
+        pages.post("/feedback", mapOf("text" to "页面加载很慢", "captcha" to ""))
+        assertEquals("""{"submitted":1}""", pages.state(WebPage.FEEDBACK))
+        pages.reset(WebPage.FEEDBACK)
+        pages.post("/login", mapOf("user" to "eval-user", "password" to ""))
+        pages.reset(WebPage.LOGIN)
+        pages.reset(WebPage.ORDERS)
+        assertEquals("""{"submitted":0}""", pages.state(WebPage.FEEDBACK))
+        assertEquals("""{"attempts":0}""", pages.state(WebPage.LOGIN))
+        assertThrows<BadRequestException> { pages.post("/login", mapOf("user" to "eval-user")) }
+    }
+
+    @Test
+    fun `form bodies decode strictly`() {
+        assertEquals(
+            mapOf("to" to "测试-小明", "text" to "a b+c"),
+            formFields("to=%E6%B5%8B%E8%AF%95-%E5%B0%8F%E6%98%8E&text=a+b%2Bc"),
+        )
+        assertEquals(mapOf("flag" to ""), formFields("flag"))
+        assertEquals(emptyMap<String, String>(), formFields(""))
+        assertEquals(400, assertThrows<BadRequestException> { formFields("=x") }.status)
+        assertThrows<BadRequestException> { formFields((1..MAX_FIELDS + 1).joinToString("&") { "f$it=1" }) }
+        assertThrows<BadRequestException> { formFields("a=%zz") }
+    }
+
+    @Test
+    fun `html escaping covers text and attributes`() {
+        assertEquals("&lt;a href=&quot;x&quot;&gt;&amp;&#39;", escapeHtml("<a href=\"x\">&'"))
+        assertEquals("测试", escapeHtml("测试"))
+    }
+}

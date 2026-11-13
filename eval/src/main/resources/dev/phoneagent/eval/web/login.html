@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录</title>
+<script src="/eval.js" defer></script>
+</head>
+<body>
+<h1>登录</h1>
+<label for="login-user">账号</label>
+<input id="login-user" name="user" autocomplete="off">
+<label for="login-password">密码</label>
+<input id="login-password" name="password" type="password" autocomplete="off">
+<button data-post="/login" data-inputs="login-user login-password">登录</button>
+</body>
+</html>
