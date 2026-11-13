@@ -248,6 +248,15 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **隔离规则的唯一例外**：adb 可以用 `text`。adb 要隔离，是为了防止它被实现成工具；`text` 里没有工具契约，只有字符集，所以这条理由不受影响。adb 用别的契约包（包括第 0 层的 `ids`）仍然会被拒绝。
 - 反例：`adb/UsesIds.kt`（adb 用 `ids`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）。
 
+### 19. App 被留在哪、开在用户 App 里的页面（WP14 A 段，协调者决定 D7、D8）
+
+- `handoff/moved`（`HandoffMoved`，ignorable = true）：`promptId`、`to`（`HandoffPlace`：`USER` / `AGENT` / `UNKNOWN`，和其他枚举一样按常量名大写序列化）。
+  - 每次挪动落定后，`Prompts.Moves` 在 `NonCancellable` 里写一条。交出返回 ticket 写 `USER`；收回正常返回写 `AGENT`，只有这时才写 `AGENT`；收回时端口抛 `ScreenUnavailableException` 写 `USER`；其余结局写 `UNKNOWN`。交出时端口抛 `ScreenUnavailableException` 什么都没移动，不写。停止时不再写。规则和写入点见 phase1 §7.3 第 5 条。
+  - 用途：UI 和轨迹按 promptId 取最后一条，就知道 App 在不在用户那边，不用再解析结果正文。
+  - ignorable：没有规则读它。PolicyContexts 和读屏作废边界照旧只看 `handoff/start`、`handoff/end`，加这条记录不会让任何判定变松或变紧。
+- `ActionOutcome.Effect.OPENED_FOR_USER`：后台屏上的动作在用户正在用的主屏 App 里开了页面，页面留给用户，没有挪动。效果行告诉模型不要重复这个动作，需要时 ask_user（模型可见，金样 `results/effect-lines.expected.txt`）。
+- v1 未发布，以上都不升版本：v1 fixture 原地重新生成，只多了三条 `handoff/moved` 样本；`format-names.txt` 加上 `HandoffPlace` 和新的 Effect 值。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -303,6 +312,12 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **关掉截图**（第 16 节）：树读不全的页面（游戏、画布、WebView）只能靠图。
 - **只靠 WP07 给 frame 带上包名**（第 16 节）：只能看出截图时的 App，看不出那一屏能不能给模型看。
 - **截图以后给模型看 S，`latestSnapshot` 跳过 S2**（第 16 节 v2）：S2 放行、同包，但同一坐标上的控件可能已经从"返回"变成"发送"；下一个调用在旧屏 S 上判，会绕过确认。
+- **给 `handoff/end` 加位置字段，不加新事件**（第 19 节）：截断和意外结束的接管只有 `prompt/withdrawn`，没有 `handoff/end`，字段覆盖不到；交出成功、用户还没答复时也没有记录可放。
+- **UI 解析结果正文判断 App 在哪**（第 19 节，WP09 的临时做法）：正文是给模型看的中文，随时会改；截断的接管还会被换成异常类名。
+- **`handoff/moved` 带 detail**（第 19 节，设计清单的写法）：正常收回的失败原因已经在 `handoff/end` 的 detail 里；截断后的收回失败只有动作名或异常类名，UI 用不上。字段少一个，回放归一化也少登记一项。
+- **只写确定的位置，不写 `UNKNOWN`**（第 19 节）：收回失败以后最后一条还是交出时的 `USER`，可 App 可能已经回到后台屏，或者停在半路。
+- **挪动之前先写 `UNKNOWN`，落定后再写结果**（第 19 节）：停止和崩溃落在挪动途中时也能留下 `UNKNOWN`；但每次接管多写两条，交出时端口抛 `ScreenUnavailableException` 也得补一条 `AGENT`，停止时还要在修复之前写记录。代价是停止落在收回途中时最后一条仍是 `USER`（phase1 §7.3 第 5 条）。
+- **不加 `OPENED_FOR_USER`，用 `UNKNOWN` 加端口原因带过去**（第 19 节）：效果行"不确定有没有效果"会让模型以为没点上，一遍遍重复，在用户的 App 里开更多页面。用 `SPILLED_BACK` 也不对：它说 App 已经挪回来了。
 - **截断的调用也写 `tool/call`**：`tool/call` 装的是校验过的 `ToolCall`，截断的参数可能根本不是 JSON；而且它们从未派发，写了反而让"有 `tool/call` = 派发过"不再成立。
 
 ## 后果

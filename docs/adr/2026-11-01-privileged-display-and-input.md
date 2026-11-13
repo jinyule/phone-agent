@@ -43,7 +43,7 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
      - Bundle、数组、列表、ContentValues 共用一个嵌套深度上限；extras 读不出来也拒绝。
    - 只支持主用户：`userId` 必须是助手自己的用户或 `USER_CURRENT`，`USER_CURRENT` 按助手自己的用户处理（协议 6 起）。分身和工作资料留到以后。
    - `injectKey` 只放行导航和编辑键（`PressKeys`）。音量、电源、Home、最近任务、助手、相机、媒体键作用于整机而不是 agent 的屏，一律拒绝。
-     `phone_key` 的 schema 仍然有 `home`（phase1 §5）：主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort（WP14）直接返回 Failed，原因"后台屏上没有桌面，请用 phone_launch 切换 App"，不调用 `injectKey`。
+     `phone_key` 的 schema 仍然有 `home`（phase1 §5）：主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort（WP14）直接返回 Failed，不调用 `injectKey`。原因和别的端口原因一样是英文："there is no home screen on the background display; use phone_launch to switch apps"（意思是后台屏上没有桌面，请用 phone_launch 切换 App；WP14 D16）。
    - `injectStroke` 校验点数（≤1024）、时间从 0 开始且单调不减、总时长 ≤10 秒、每个点都在本屏尺寸内。
    - `grantSelf` 只接受 `WRITE_SECURE_SETTINGS`，而且写完回读 `checkPermission` 再报成功。
 
