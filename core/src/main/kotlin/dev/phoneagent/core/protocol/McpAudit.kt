@@ -42,7 +42,9 @@ internal enum class RefusalText(
  * phone (AGENTS.md §6).
  *
  * Size: the file keeps at least the last [maxLines] lines and never more than twice that; past
- * that it is rewritten with the last [maxLines] (a torn last line dropped). A line has reached the
+ * that it is rewritten with the last [maxLines] (a torn last line dropped). A line counts from
+ * before it is written, its caller cancelled or not, so a line that failed or was never written
+ * only brings the rewrite forward, which counts the file's whole lines anew. A line has reached the
  * OS when [refused] returns (it survives the app being killed), not necessarily the device. Safe
  * to call from any coroutine.
  */
@@ -88,8 +90,10 @@ internal class McpAudit(
 
     private suspend fun append(line: ByteArray) {
         val open = appender?.takeIf { lines < 2 * maxLines } ?: reopened()
-        open.append(line)
+        // Counted before the write: a caller cancelled once the bytes are in (the storage may
+        // switch threads) must not leave them uncounted, or the file outgrows its bound.
         lines++
+        open.append(line)
     }
 
     /** The file opened anew for appending, with its last [maxLines] whole lines only. */

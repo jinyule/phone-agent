@@ -2,7 +2,15 @@ package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.Clock
+import dev.phoneagent.core.ports.StorageAppender
+import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.testing.InMemoryStoragePort
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -13,8 +21,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
 /** The audit file of refusals: what a line holds, how the file rolls over, what a failure does. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class McpAuditTest {
     private val storage = InMemoryStoragePort()
     private var now = 1_000L
@@ -80,6 +90,24 @@ class McpAuditTest {
         }
 
     @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `a line counts though its caller is cancelled once it is written, so the file keeps its bound`() =
+        runTest {
+            val held = Held(storage)
+            val audit = McpAudit(held, Clock { now++ }, maxLines = 10)
+            assertTrue(audit.refused(call(1), RefusalText.PAUSED, null))
+            held.holding = true
+            for (id in 2L..31L) {
+                val writer = launch { audit.refused(call(id), RefusalText.PAUSED, null) }
+                runCurrent()
+                writer.cancelAndJoin()
+            }
+            val lines = text().count { it == '\n' }
+            assertTrue(lines <= 20, "$lines lines after 31 written, twice the 10 kept is 20")
+            assertEquals((31L - lines + 1..31L).toList(), ids(), "the last ones, in order")
+        }
+
+    @Test
     fun `a file there already is kept, its torn last line dropped, its last lines only`() =
         runTest {
             val old = (1..12).joinToString("") { """{"id":$it}""" + "\n" } + """{"id":13,"to"""
@@ -103,6 +131,23 @@ class McpAuditTest {
             assertEquals(1, storage.openAppenders)
         }
 
+    /** [storage], whose appends, while [holding], write their bytes and then never return. */
+    private class Held(
+        private val storage: StoragePort,
+    ) : StoragePort by storage {
+        var holding = false
+
+        override suspend fun openAppender(path: StoragePath): StorageAppender {
+            val open = storage.openAppender(path)
+            return object : StorageAppender by open {
+                override suspend fun append(bytes: ByteArray) {
+                    open.append(bytes)
+                    if (holding) awaitCancellation()
+                }
+            }
+        }
+    }
+
     @Test
     fun `each text is named by its field in the texts`() {
         val texts = ClientTexts(queueFull = "q", paused = "p", notRun = "n")
@@ -112,3 +157,5 @@ class McpAuditTest {
         )
     }
 }
+
+private const val PROBE_TIMEOUT_S = 30L
