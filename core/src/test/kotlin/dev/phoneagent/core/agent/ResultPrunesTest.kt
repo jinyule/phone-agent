@@ -136,6 +136,8 @@ class ResultPrunesTest {
             ),
             prunes(log, PruneConfig(keepImages = 1)),
         )
+        log.answer("c4", ToolResult(ToolStatus.OK, listOf(png)))
+        assertEquals(listOf(imageGone, imageGone), prunes(log, PruneConfig(keepImages = 1))[twice], "both old")
     }
 
     @Test
@@ -209,6 +211,8 @@ class ResultPrunesTest {
         log.add(CompactionPrune(listOf(Part.Text("screen s1"), imageGone)), SurfaceOp.Replace(first, first))
         assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 20)), "already as kept")
         assertEquals(mapOf(first to listOf(screenGone, imageGone)), prunes(log))
+        log.add(CompactionPrune(listOf(screenGone, imageGone)), SurfaceOp.Replace(first, first))
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log), "the latest prune is what the model reads")
     }
 
     @Test
