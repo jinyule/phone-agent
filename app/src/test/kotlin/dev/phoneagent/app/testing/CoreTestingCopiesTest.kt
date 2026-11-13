@@ -12,6 +12,10 @@ import java.nio.file.Path
  * helpers of the same name, so that app tests can run core's real runtime (WP14 r2 B): each equals
  * its original in core byte for byte. A helper changes in core and is copied over unchanged; the
  * copies go once core shares its helpers as test fixtures.
+ *
+ * The originals are not inputs of the test task: this checks them only when the task really runs,
+ * not when Gradle takes its result from the cache or calls it up to date (the merge gate runs with
+ * `--rerun-tasks`).
  */
 class CoreTestingCopiesTest {
     @get:Rule
