@@ -2,20 +2,17 @@ package dev.phoneagent.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
-import android.os.Build
 import android.os.Handler
 import android.util.Log
 import android.view.Display
 import android.view.View
 import android.view.WindowManager
-import androidx.annotation.RequiresApi
 import dev.phoneagent.core.ExcludeFromCoverage
 
 /** The capability probe's window: 1x1, no touch, no focus, an overlay of the accessibility service. */
 @ExcludeFromCoverage(
     reason = "needs a display the system's window manager knows; checked on the device (WP14 B scenario 1)",
 )
-@RequiresApi(Build.VERSION_CODES.R)
 internal object ProbeWindow {
     private const val TAG = "PhoneAgentProbeWindow"
     private const val TYPE = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY

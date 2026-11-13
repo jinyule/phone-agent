@@ -7,6 +7,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.view.Surface
+import androidx.core.graphics.createBitmap
 import dev.phoneagent.core.ExcludeFromCoverage
 import kotlinx.coroutines.CompletableDeferred
 import java.nio.ByteBuffer
@@ -81,7 +82,7 @@ internal class FrameSource(
 
         /** [image]'s pixels as an ARGB_8888 bitmap of its size ([pixelsOf]). */
         fun bitmapOf(image: FrameImage): Bitmap {
-            val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             bitmap.copyPixelsFromBuffer(pixelsOf(image))
             return bitmap
         }

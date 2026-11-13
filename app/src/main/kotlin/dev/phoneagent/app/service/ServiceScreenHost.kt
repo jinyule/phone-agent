@@ -137,7 +137,7 @@ internal class ServiceScreenHost(
 
     override suspend fun showProbeWindow(displayId: Int): AutoCloseable? {
         val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
-        return if (display == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        return if (display == null) {
             null
         } else {
             // Windows are added on the service's main thread.

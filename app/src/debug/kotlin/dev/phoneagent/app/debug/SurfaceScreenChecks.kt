@@ -1,6 +1,7 @@
 package dev.phoneagent.app.debug
 
 import android.graphics.BitmapFactory
+import androidx.core.graphics.get
 import dev.phoneagent.app.adapters.screen.AndroidScreen
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.release
@@ -66,7 +67,7 @@ internal object SurfaceScreenChecks {
         val bitmap = BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size)
         val lit =
             (0 until bitmap.height step SAMPLE_EVERY).sumOf { y ->
-                (0 until bitmap.width step SAMPLE_EVERY).count { x -> bitmap.getPixel(x, y) and RGB != 0 }
+                (0 until bitmap.width step SAMPLE_EVERY).count { x -> bitmap[x, y] and RGB != 0 }
             }
         bitmap.recycle()
         steps.check("frame size", frame.height > frame.width, "${frame.width}x${frame.height}")
