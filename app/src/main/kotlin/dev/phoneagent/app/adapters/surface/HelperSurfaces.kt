@@ -155,8 +155,14 @@ internal class HelperSurfaces(
         }
     }
 
-    override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef =
-        mutex.withLock {
+    /**
+     * Takes [ticket]'s app back ([TaskMoves.bringBack]); a caller already cancelled moves nothing
+     * and keeps its ticket (a take-back cut off by the runtime goes through its own non-cancellable
+     * call).
+     */
+    override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
+        currentCoroutineContext().ensureActive()
+        return mutex.withLock {
             val display = held.live(ticket.task, source)
             val token = ticket.token.toIntOrNull()
             if (token == null || token != display.handed || ticket.from != display.ref) {
@@ -166,6 +172,7 @@ internal class HelperSurfaces(
             moves.bringBack(display, token)
             ticket.from
         }
+    }
 
     /** Mutes [packageName], just started on [task]'s display (`HelperScreenSystem`'s `onStarted`). */
     fun started(

@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -24,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * How a take-back of [HelperSurfaces] fails (design C5, C8; WP14 r1 B-B1): a
@@ -208,6 +210,37 @@ class TakeBackTest {
             assertNull("ended by the cancellation, not as unavailable: $failed", failed)
             assertEquals(mapOf("com.mail" to true), helper.muted)
             assertEquals("SUE: $NOT_OPEN", ended { surfaces.takeBack(ticket) })
+        }
+
+    /**
+     * A take-back called by a caller cancelled before the call (a stop after the user's answer),
+     * on [io] or not: the helper calls it made, and whether its ticket still takes the app back.
+     */
+    private suspend fun TestScope.takeBackOnACancelledCaller(callerOnIo: Boolean): String {
+        val io = StandardTestDispatcher(testScheduler)
+        val surfaces = surfaces(io)
+        val (display, ticket) = handedOver(surfaces)
+        val before = helper.calls.size
+        val caller =
+            launch(if (callerOnIo) io else EmptyCoroutineContext) {
+                coroutineContext.job.cancel()
+                surfaces.takeBack(ticket)
+            }
+        caller.join()
+        val calls = helper.calls.drop(before)
+        val back = surfaces.takeBack(ticket)
+        val same = if (back == display) "its own display" else "display ${back.displayId}, not ${display.displayId}"
+        return "cancelled ${caller.isCancelled}, calls $calls, then back on $same"
+    }
+
+    @Test
+    fun aCancelledCallerMovesNothingAndKeepsItsTicket() =
+        runTest {
+            val other = takeBackOnACancelledCaller(callerOnIo = false)
+            val onIo = takeBackOnACancelledCaller(callerOnIo = true)
+
+            assertEquals("cancelled true, calls [], then back on its own display", other)
+            assertEquals("cancelled true, calls [], then back on its own display", onIo)
         }
 
     private companion object {
