@@ -303,9 +303,13 @@ class AgentLoopPolicyTest {
                     .events()
                     .only<HandoffEnded>()
                     .single()
-            assertEquals(HandoffResult.NOT_TAKEN_BACK, notBack.result, "the app stays with the user")
+            assertEquals(HandoffResult.NOT_TAKEN_BACK, notBack.result, "not taken back after the user's turn")
             assertEquals("take back failed: java.io.IOException", notBack.detail)
-            assertEquals(ToolResult.failure(ToolStatus.REFUSED, LoopTexts().handoffFailed), second.result())
+            // Not the port's ScreenUnavailableException: where the app is is unknown.
+            assertEquals(
+                ToolResult.failure(ToolStatus.REFUSED, LoopTexts().handoffFailed).noted(LoopTexts().placeUnknown),
+                second.result(),
+            )
         }
 
     @Test

@@ -192,10 +192,11 @@ public data class HandoffStarted(
 /**
  * `handoff/end`: the handoff ended: the task is back on the agent display, never left it
  * ([HandoffResult.FAILED]: it could not be handed over), or could not be taken back
- * ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display); the next step must observe
- * first. FAILED may also follow a hand-over whose port threw an IOException: the app may have
- * moved, so where it is is unknown. [detail] names the move that failed (`hand over failed: …`
- * for FAILED, `take back failed: …` for NOT_TAKEN_BACK).
+ * ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display when the prompt's last
+ * `handoff/moved` is USER, else where it is is unknown); the next step must observe first.
+ * FAILED may also follow a hand-over whose port threw an IOException: the app may have moved, so
+ * where it is is unknown. [detail] names the move that failed (`hand over failed: …` for FAILED,
+ * `take back failed: …` for NOT_TAKEN_BACK).
  *
  * @property promptId the prompt.
  * @property result the result returned to the waiting call.
@@ -239,7 +240,9 @@ public data class HandoffEnded(
  * where it is is unknown. A stop while the app is with the user writes nothing more: it stays
  * there, as the last record says.
  *
- * Ignorable: no rule of the run reads it; it is for the trace and the UI.
+ * Ignorable: no rule of the run reads it; it is for the trace and the UI. The runtime reads it
+ * once more, while making the result of a call whose handoff ended NOT_TAKEN_BACK, to say where
+ * the app is; that sentence is part of the recorded result, so no later reading needs this record.
  *
  * @property promptId the handoff.
  * @property to where the app is.

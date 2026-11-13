@@ -41,10 +41,11 @@ public interface SurfaceManager {
 
     /**
      * Moves the app back to the agent display after a handoff. The caller must observe again.
-     * Throws [ScreenUnavailableException] when it cannot be moved back; the app stays on the main
-     * display and [ticket] is spent. The runtime then records `handoff/end` with
-     * [HandoffResult.NOT_TAKEN_BACK] and a detail naming the move and the exception's class only,
-     * whatever the user answered.
+     * Throws [ScreenUnavailableException] only when it was not moved back and the app stays on the
+     * main display; any other IOException when where the app is is unknown (it may have moved). Either
+     * way [ticket] is spent, and the runtime records `handoff/end` with [HandoffResult.NOT_TAKEN_BACK]
+     * and a detail naming the move and the exception's class only, whatever the user answered, and
+     * `handoff/moved` USER after a [ScreenUnavailableException] (else its UNKNOWN stands).
      *
      * A handoff its call cuts off (its budget, a cancellation inside the tool) is taken back at
      * once, waiting at most `LoopConfig.takeBackTimeoutMs`; it is closed with `prompt/withdrawn`,

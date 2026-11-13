@@ -20,11 +20,12 @@ import java.util.Locale
  *
  * Every result it reports itself names the handoff's outcome in `details.handoff` (`done`,
  * `declined`, `expired`, `unavailable`, `failed`, `not_taken_back`): the hand-off settled, and its
- * card says how, except `not_taken_back`: the app stays with the user and what they did is
- * unknown, so its card shows UNKNOWN. So does an ERROR without the detail, the runtime's, not its
- * own: handOff threw instead of returning (a failed take-back, or a hand-over that did not
- * settle, so the app may be with the user: `ToolInteraction.handOff`), or the call failed around
- * it. `failed` moved nothing, so its card shows FAILED.
+ * card says how, except `not_taken_back`: the app may be with the user and what they did is
+ * unknown, so its card shows UNKNOWN; the runtime adds where the app is, from the log. So does an
+ * ERROR without the detail, the runtime's, not its own: handOff threw instead of returning (a
+ * failed take-back, or a hand-over that did not settle, so the app may be with the user:
+ * `ToolInteraction.handOff`), or the call failed around it. `failed` moved nothing, so its card
+ * shows FAILED.
  */
 internal class HandToUserTool(
     mask: (String) -> String,
@@ -93,11 +94,11 @@ internal class HandToUserTool(
                 )
             }
 
-            // It stays on the main screen, whatever the user answered (SurfaceManager.takeBack).
+            // Whatever the user answered; where the app is the runtime adds on a line of its own, from the log.
             HandoffResult.NOT_TAKEN_BACK -> {
                 ToolResult.failure(
                     ToolStatus.ERROR,
-                    "切换屏幕失败：用户处理完以后没能把 App 收回来，它还留在用户的屏幕上，不知道用户做了什么。" +
+                    "切换屏幕失败：用户处理完以后没能把 App 收回来，不知道用户做了什么。" +
                         "先 phone_observe 看看现在的画面，再决定。",
                 )
             }
@@ -111,7 +112,7 @@ internal class HandToUserTool(
     }
 }
 
-/** The outcome detail of a handoff that left the app with the user ([HandoffResult.NOT_TAKEN_BACK]). */
+/** The outcome detail of a handoff not taken back after the user's turn ([HandoffResult.NOT_TAKEN_BACK]). */
 private val NOT_BACK = JsonPrimitive(HandoffResult.NOT_TAKEN_BACK.name.lowercase(Locale.ROOT))
 
 private val KINDS =

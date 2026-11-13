@@ -51,7 +51,10 @@ public interface ToolInteraction {
      * (non-blank, user's language), and moves it back. The screen has changed afterwards whatever
      * the result: observe before acting. When the port cannot take it back after the user's turn
      * (`SurfaceManager.takeBack` throws an IOException), this returns
-     * [HandoffResult.NOT_TAKEN_BACK]: the app stays on the main display, whatever the user answered.
+     * [HandoffResult.NOT_TAKEN_BACK], whatever the user answered: the app stays on the main display
+     * when the port threw [ScreenUnavailableException], else where it is is unknown. The runtime
+     * adds which to the call's result, on a line of its own (`LoopTexts.leftWithUser`,
+     * `LoopTexts.placeUnknown`).
      *
      * A handoff that ends without its `handoff/end` (the call cuts it off: its budget, a
      * cancellation inside the tool; or an unexpected failure) is taken back at once. When that
@@ -184,8 +187,9 @@ public enum class HandoffResult {
 
     /**
      * After the user's turn the task could not be taken back (`SurfaceManager.takeBack` threw an
-     * IOException): the app stays on the main display, and what the user did is unknown, whatever
-     * they answered. Details are in `handoff/end`.
+     * IOException), and what the user did is unknown, whatever they answered: the app stays on the
+     * main display after the port's [ScreenUnavailableException], else where it is is unknown (the
+     * prompt's last `handoff/moved`). Details are in `handoff/end`.
      */
     NOT_TAKEN_BACK,
 }

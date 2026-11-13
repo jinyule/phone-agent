@@ -124,12 +124,12 @@ class UserToolsTest {
             assertEquals(5, texts.toSet().size)
             assertTrue(texts[0].contains("不要绕过这一步"))
             assertTrue(texts[2].contains("end_not_done(cause=blocked)"))
-            // FAILED: nothing moved, the user was never asked. NOT_TAKEN_BACK: the app stays on the
-            // user's screen, whatever the user answered.
+            // FAILED: nothing moved, the user was never asked. NOT_TAKEN_BACK: not taken back,
+            // whatever the user answered; where the app is the runtime adds from the log.
             assertTrue(texts[3].contains("没能把 App 交到用户手上"), texts[3])
             assertTrue(texts[3].contains("用户没有接手"), texts[3])
             assertTrue(texts[4].contains("没能把 App 收回来"), texts[4])
-            assertTrue(texts[4].contains("还留在用户的屏幕上"), texts[4])
+            assertFalse(texts[4].contains("留在"), texts[4])
         }
 
     @Test
