@@ -57,8 +57,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-build
-      - name: core tests + coverage gates, build-logic tests
-        run: ./gradlew :core:test :core:koverVerify :core:koverVerifyCritical :core:koverXmlReport :build-logic:convention:check --continue
+      - name: core and eval tests + coverage gates, build-logic tests
+        run: ./gradlew :core:test :core:koverVerify :core:koverVerifyCritical :core:koverXmlReport :eval:test :eval:koverVerify :eval:koverVerifyCritical :build-logic:convention:check --continue
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -66,6 +66,7 @@ jobs:
           name: core-reports
           path: |
             core/build/reports/
+            eval/build/reports/
             build-logic/convention/build/reports/tests/
           retention-days: 7
 
