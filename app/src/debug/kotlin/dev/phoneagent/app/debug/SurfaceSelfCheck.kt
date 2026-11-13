@@ -41,7 +41,7 @@ import java.util.concurrent.Executors
  *
  * ```
  * adb shell am broadcast -n dev.phoneagent/dev.phoneagent.app.debug.HelperSelfCheckReceiver \
- *     --es scenario surfaces --es step <open|input|frame|type|handoff|takeback|release|p3|cleanup> [--es text …]
+ *     --es scenario surfaces --es step <probe|open|input|frame|type|handoff|takeback|release|p3|cleanup> [--es text …]
  * ```
  *
  * `text` is, for `input`, how the name of the row to open starts (default `Network`) and, for
@@ -85,6 +85,7 @@ internal object SurfaceSelfCheck {
         steps: SelfCheckSteps,
     ) {
         when (step) {
+            "probe" -> probe(context, steps)
             "open" -> open(context, steps)
             "input" -> SurfaceScreenChecks.input(screen, steps, text ?: "Network")
             "frame" -> SurfaceScreenChecks.frame(screen, surfaces?.displayOf(task)?.displayId, steps)
@@ -106,6 +107,21 @@ internal object SurfaceSelfCheck {
             SurfaceConfig(maxDisplays = 2),
         ).also { surfaces = it }
 
+    /**
+     * Scenario 0, risk ★1: the capability probe, with what its window check saw (how many windows
+     * accessibility reported on the helper's probe display, after how long). Probes once per helper:
+     * a later run reports the same probe until the helper is restarted.
+     */
+    private suspend fun probe(
+        context: Context,
+        steps: SelfCheckSteps,
+    ) {
+        val manager = surfaces(context)
+        val capability = withTimeoutOrNull(WAIT_MS) { manager.capability.first { it != SurfaceCapability.Unknown } }
+        steps.note("window check: ${manager.lastWindowCheck}")
+        steps.check("probe", capability is SurfaceCapability.Available, "$capability")
+    }
+
     /** Scenario 1: probe, a display for the task, Settings started on it and read back. */
     private suspend fun open(
         context: Context,
@@ -119,6 +135,7 @@ internal object SurfaceSelfCheck {
             } else {
                 null
             }
+        steps.note("window check: ${manager.lastWindowCheck}")
         val held = manager.displayOf(task)
         if (!steps.check("agentDisplay", allocation is SurfaceAllocation.Ready && held != null, "$allocation")) return
         checkNotNull(held)
