@@ -202,7 +202,16 @@ class McpSurfaceTest {
                     McpPost("2099-01-01", "tools/list", null, McpExchanges.body("tools/list", meta("2099-01-01"))),
                 "no version header" to McpPost(null, "tools/list", null, McpExchanges.body("tools/list", meta())),
                 "legacy initialize" to
-                    McpPost(null, null, null, McpExchanges.body("initialize", "\"protocolVersion\":\"2025-06-18\"")),
+                    McpPost(
+                        null,
+                        null,
+                        null,
+                        McpExchanges.body(
+                            "initialize",
+                            """"protocolVersion":"2025-06-18",""" +
+                                """"capabilities":{},"clientInfo":{"name":"c","version":"1"}""",
+                        ),
+                    ),
                 "legacy ping" to legacy("ping"),
                 "legacy tool list" to legacy("tools/list"),
                 "legacy call" to legacy("tools/call", "\"name\":\"phone_observe\""),

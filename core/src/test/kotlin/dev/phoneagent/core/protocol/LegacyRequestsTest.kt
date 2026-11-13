@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
+/** The `capabilities` and `clientInfo` an `initialize` must carry. */
+private const val CLIENT = """"capabilities":{},"clientInfo":{"name":"c","version":"1"}"""
+
 /** Requests in the handshake revisions 2025-11-25 and 2025-06-18, served without a session. */
 class LegacyRequestsTest {
     @ParameterizedTest
@@ -59,8 +62,25 @@ class LegacyRequestsTest {
     }
 
     @Test
+    fun `initialize needs capabilities and clientInfo, both objects`() {
+        val capabilities = "\"capabilities\":{}"
+        val clientInfo = "\"clientInfo\":{\"name\":\"c\",\"version\":\"1\"}"
+        val wrong = listOf(null, "null", "42", "\"x\"", "[]")
+        val cases =
+            wrong.map { listOfNotNull(it?.let { v -> "\"capabilities\":$v" }, clientInfo) to "capabilities" } +
+                wrong.map { listOfNotNull(capabilities, it?.let { v -> "\"clientInfo\":$v" }) to "clientInfo" }
+        for ((fields, field) in cases) {
+            val params = (listOf("\"protocolVersion\":\"2025-11-25\"") + fields).joinToString(",")
+            val (code, message) =
+                error(200, dispatcher.handle(McpPost(null, null, null, McpExchanges.body("initialize", params))))
+            assertEquals(JsonRpcError.INVALID_PARAMS, code, params)
+            assertEquals("Invalid params: params.$field must be an object", message, params)
+        }
+    }
+
+    @Test
     fun `initialize is legacy under any header but a modern one`() {
-        val params = """"protocolVersion":"2025-06-18""""
+        val params = """"protocolVersion":"2025-06-18",$CLIENT"""
         for (header in listOf("2025-06-18", "2025-11-25", "2099-01-01")) {
             val result =
                 replied(200, dispatcher.handle(McpPost(header, null, null, McpExchanges.body("initialize", params))))
@@ -94,7 +114,7 @@ class LegacyRequestsTest {
                 "\"_meta\":{\"io.modelcontextprotocol/related-task\":{\"taskId\":\"t\"}}",
             )
         for (params in legacyMeta) replied(200, legacy(version, "tools/list", params))
-        val initialize = """"protocolVersion":"$version",$modern"""
+        val initialize = """"protocolVersion":"$version",$CLIENT,$modern"""
         val opening = McpPost(version, null, null, McpExchanges.body("initialize", initialize))
         val agreed = replied(200, dispatcher.handle(opening))
         assertEquals(json("\"$version\""), agreed.obj("result")["protocolVersion"], "initialize selects legacy")

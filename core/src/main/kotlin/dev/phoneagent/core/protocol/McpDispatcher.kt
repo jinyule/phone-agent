@@ -15,7 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * Which revision serves a request:
  * - `initialize` (unless the version header names a modern revision) opens a legacy exchange:
  *   it agrees on the client's version when it is a served legacy one, else on 2025-11-25. No
- *   session id is minted.
+ *   session id is minted. Its `capabilities` and `clientInfo`, required objects in the legacy
+ *   schema, are checked though unused (else INVALID_PARAMS).
  * - Otherwise the `MCP-Protocol-Version` header decides: a served modern version gets the
  *   2026-07-28 checks; a served legacy one is answered as that revision, unless the request
  *   carries the modern `_meta` (`io.modelcontextprotocol/protocolVersion`), which selects the
@@ -113,10 +114,26 @@ public class McpDispatcher(
         (params?.get(META) as? JsonObject)?.containsKey(PROTOCOL_VERSION) == true
 
     private fun initialize(request: JsonRpcMessage.Request): McpOutcome {
-        val asked = request.params?.get("protocolVersion").string()
-        if (asked == null) return results.invalidParams(request.id, "params.protocolVersion must be a string")
-        val agreed = McpVersion.of(asked)?.takeIf { !it.modern } ?: McpVersion.V2025_11_25
-        return results.ok(request.id, agreed, results.initialize(agreed))
+        val params = request.params ?: JsonObject(emptyMap())
+        val asked = params["protocolVersion"].string()
+        return when {
+            asked == null -> {
+                results.invalidParams(request.id, "params.protocolVersion must be a string")
+            }
+
+            params["capabilities"] !is JsonObject -> {
+                results.invalidParams(request.id, "params.capabilities must be an object")
+            }
+
+            params["clientInfo"] !is JsonObject -> {
+                results.invalidParams(request.id, "params.clientInfo must be an object")
+            }
+
+            else -> {
+                val agreed = McpVersion.of(asked)?.takeIf { !it.modern } ?: McpVersion.V2025_11_25
+                results.ok(request.id, agreed, results.initialize(agreed))
+            }
+        }
     }
 
     private fun modern(
