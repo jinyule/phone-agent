@@ -1,11 +1,15 @@
 package dev.phoneagent.core.agent
 
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.CompactionEnded
 import dev.phoneagent.core.session.CompactionOutcome
 import dev.phoneagent.core.session.CompactionPrune
 import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionTrigger
+import dev.phoneagent.core.session.ScreenActed
+import dev.phoneagent.core.session.ScreenLaunched
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -26,13 +30,17 @@ import dev.phoneagent.core.tool.ToolResult
  *   is the one the model just asked for.
  * @property keepScreens screen texts (`ToolResult.SCREEN_PART` holding a page or a diff) kept as they
  *   are, counting from the latest, 1..[MAX_KEEP]; and every one back to the latest page whose screen
- *   the model saw, because a diff lists only what changed since the screen before it (a withheld
- *   page is no base: the model saw nothing of it). Older ones become [PruneTexts.screenOmitted].
- *   A note that no screen was read (`ScreenForm.NOTE`) is short and says to observe: never pruned,
- *   never counted. Three by default, like the images: one step acts on the latest screen, and the
- *   two before it show how the last actions changed it; the anchor keeps whatever page the diffs
- *   read against, older screens' refs need a fresh observation anyway, and a `brief` page is up to
- *   about 3 500 characters, so three stay small against 60 % of any window pruning starts at.
+ *   the model saw (a withheld page is no base: the model saw nothing of it), and further back to
+ *   what every kept diff reads against. A diff lists what changed since the screen its action was
+ *   planned on (`ScreenDiff.base` of the call's `screen/action` or `screen/launch`), which may be
+ *   older than the screen before it; that screen's text, when a diff, reads against its own base in
+ *   turn, down to a page. A diff whose base the log does not name keeps every screen before it.
+ *   Older ones become [PruneTexts.screenOmitted]. A note that no screen was read
+ *   (`ScreenForm.NOTE`) is short and says to observe: never pruned, never counted. Three by
+ *   default, like the images: one step acts on the latest screen, and the two before it show how
+ *   the last actions changed it; the anchor keeps whatever page the diffs read against, older
+ *   screens' refs need a fresh observation anyway, and a `brief` page is up to about 3 500
+ *   characters, so three stay small against 60 % of any window pruning starts at.
  * @property texts the placeholders.
  */
 public data class PruneConfig(
@@ -88,10 +96,11 @@ internal fun resultPrunes(
     records: List<SessionRecord>,
     config: PruneConfig,
 ): List<ResultPrune> {
-    val results =
+    val recorded =
         records.mapNotNull { record ->
-            (record.event as? ToolResultRecorded)?.let { record.seq to it.result }
+            (record.event as? ToolResultRecorded)?.let { record.seq to it }
         }
+    val results = recorded.map { (seq, result) -> seq to result.result }
     val shown = HashMap<Long, List<Part>>()
     for (record in records) {
         // A prune always replaces a single record (SessionInvariants).
@@ -104,7 +113,7 @@ internal fun resultPrunes(
                 .map { seq to it }
         }
     val oldImages = images.dropLast(config.keepImages).groupBy({ it.first }, { it.second })
-    val oldScreens = oldScreens(results, seenScreens(records).mapTo(HashSet()) { it.value }, config.keepScreens)
+    val oldScreens = oldScreens(recorded, records, config.keepScreens)
     return results.mapNotNull { (seq, result) ->
         val oldScreen = result.screenPart.takeIf { seq in oldScreens }
         val parts = pruned(result, oldImages[seq].orEmpty().toSet(), oldScreen, config.texts)
@@ -113,22 +122,79 @@ internal fun resultPrunes(
 }
 
 /**
- * The seqs of the results whose screen text is older than the latest [keep] and than the latest
- * page of a screen in [seen].
+ * The seqs (first of each pair) of the [results] whose screen text is older than the latest [keep],
+ * than the latest page of a screen the model saw, and than what each kept one reads against, as
+ * [records] tell.
  */
 private fun oldScreens(
-    results: List<Pair<Long, ToolResult>>,
-    seen: Set<String>,
+    results: List<Pair<Long, ToolResultRecorded>>,
+    records: List<SessionRecord>,
     keep: Int,
 ): Set<Long> {
+    val seen = seenScreens(records).mapTo(HashSet()) { it.value }
+    val bases = diffBases(records)
     val screens =
-        results.filter { (_, result) ->
-            result.screenForm == ScreenForm.PAGE ||
-                result.screenForm == ScreenForm.DIFF
+        results.filter { (_, recorded) ->
+            recorded.result.screenForm == ScreenForm.PAGE ||
+                recorded.result.screenForm == ScreenForm.DIFF
         }
-    val anchor = screens.indexOfLast { (_, result) -> result.screenForm == ScreenForm.PAGE && shownBy(result) in seen }
-    val kept = minOf(screens.size - keep, anchor.coerceAtLeast(0))
-    return screens.take(kept.coerceAtLeast(0)).mapTo(HashSet()) { it.first }
+    val shown = screens.map { (_, recorded) -> shownBy(recorded.result) }
+    val needs = IntArray(screens.size)
+    for ((index, screen) in screens.withIndex()) {
+        val (_, recorded) = screen
+        needs[index] = need(index, recorded.result.screenForm, bases[recorded.callId], shown, needs)
+    }
+    val anchor =
+        screens.indices.lastOrNull { index ->
+            screens[index].second.result.screenForm == ScreenForm.PAGE && shown[index] in seen
+        }
+    val latest = minOf(screens.size - keep, anchor ?: 0).coerceAtLeast(0)
+    // Downwards, so a screen kept for a later diff brings in what it reads against in turn.
+    val kept =
+        screens.indices.reversed().fold(latest) { start, index ->
+            if (index < start) start else minOf(start, needs[index])
+        }
+    return screens.take(kept).mapTo(HashSet()) { it.first }
+}
+
+/**
+ * The index of the earliest screen text the one at [index] (of [form]) needs to be read: itself
+ * for a page; for a diff against [base], what the latest earlier screen text showing [base] needs
+ * ([needs], filled up to [index]); itself when none shows it (nothing kept here would help); 0,
+ * every screen, when [base] is not known. [shown] is the screen each screen text names.
+ */
+private fun need(
+    index: Int,
+    form: ScreenForm?,
+    base: SnapshotId?,
+    shown: List<String?>,
+    needs: IntArray,
+): Int {
+    val before = base?.let { shown.subList(0, index).lastIndexOf(it.value) }
+    return when {
+        form == ScreenForm.PAGE -> index
+        before == null -> 0
+        before < 0 -> index
+        else -> needs[before]
+    }
+}
+
+/**
+ * The snapshot each call's diff compares with, by call: `ScreenDiff.base` of its latest
+ * `screen/action` or `screen/launch`, `null` when that outcome has no diff.
+ */
+private fun diffBases(records: List<SessionRecord>): Map<ToolCallId, SnapshotId?> {
+    val moves = HashMap<ToolCallId, SnapshotId?>()
+    for (record in records) {
+        val (callId, outcome) =
+            when (val event = record.event) {
+                is ScreenActed -> event.callId to event.outcome
+                is ScreenLaunched -> event.callId to event.outcome
+                else -> continue
+            }
+        moves[callId] = outcome.diff?.base
+    }
+    return moves
 }
 
 /**

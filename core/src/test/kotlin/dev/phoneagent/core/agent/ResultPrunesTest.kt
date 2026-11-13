@@ -6,6 +6,12 @@ import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenDiff
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.CompactionEnded
 import dev.phoneagent.core.session.CompactionOutcome
 import dev.phoneagent.core.session.CompactionPrune
@@ -13,7 +19,9 @@ import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.JudgmentOutcome
 import dev.phoneagent.core.session.JudgmentPurpose
+import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.ScreenJudged
+import dev.phoneagent.core.session.ScreenLaunched
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SessionSamples
@@ -22,6 +30,7 @@ import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.core.session.deriveMessages
+import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
@@ -33,6 +42,19 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+
+private val tap = UiAction.Tap(Target.Ref(ElementRef("e7")))
+
+/** What the port returns for a move that read back [screen] with a diff against [base] (none when `null`). */
+private fun moved(
+    screen: String?,
+    base: String?,
+) = ActionOutcome(
+    ActionOutcome.Status.Ok,
+    ActionOutcome.Effect.CHANGED,
+    screen?.let { Screens.snapshot(it, emptyList()) },
+    base?.let { ScreenDiff(SnapshotId(it)) },
+)
 
 /**
  * [resultPrunes] and [pruneResults]: which parts of which tool results become placeholders, from
@@ -68,14 +90,17 @@ class ResultPrunesTest {
 
         /**
          * Call [call]'s [result], after its read of the screen it names judged [judged] (none
-         * when `null`); returns the result's seq.
+         * when `null`) and, when [base] is given, after its tap with a diff against [base];
+         * returns the result's seq.
          */
         fun answer(
             call: String,
             result: ToolResult,
             judged: JudgmentOutcome? = JudgmentOutcome.SHOWN,
+            base: String? = null,
         ): Long {
             val screen = shownBy(result)
+            base?.let { add(ScreenActed(ToolCallId(call), SnapshotId(it), tap, moved(screen, it))) }
             if (screen != null && judged != null) {
                 val rule = if (judged == JudgmentOutcome.WITHHELD) ScreenJudged.HAND_OFF else null
                 add(ScreenJudged(ToolCallId(call), SnapshotId(screen), JudgmentPurpose.TOOL, judged, rule))
@@ -160,33 +185,93 @@ class ResultPrunesTest {
     }
 
     @Test
-    fun `diffs keep every screen back to the latest page the model saw`() {
+    fun `diffs keep every screen back to the page they read against`() {
         val log = Log()
         val page = log.answer("c1", observed("s1"))
-        val diffs = (2..5).map { log.answer("c$it", tapped("s$it")) }
+        val diffs = (2..5).map { log.answer("c$it", tapped("s$it"), base = "s${it - 1}") }
         assertEquals(emptyMap<Long, List<Part>>(), prunes(log), "the page the diffs read against")
         log.answer("c6", tapped("s6", ScreenForm.PAGE))
+        assertEquals(
+            emptyMap<Long, List<Part>>(),
+            prunes(log),
+            "the kept diffs before the new page still read against s1",
+        )
+        log.answer("c7", tapped("s7"), base = "s6")
+        log.answer("c8", tapped("s8"), base = "s7")
         val gone = listOf(Part.Text("已点击 @e7。"), screenGone)
-        assertEquals(mapOf(page to listOf(screenGone, boxed, png), diffs[0] to gone, diffs[1] to gone), prunes(log))
+        assertEquals(mapOf(page to listOf(screenGone, boxed, png)) + diffs.associateWith { gone }, prunes(log))
     }
 
     @Test
-    fun `a page the model did not see is no base for the diffs after it`() {
+    fun `a kept diff planned on a screen older than the anchor keeps what that screen reads against`() {
+        val log = Log()
+        val p1 = log.answer("c1", observed("s1"))
+        val d2 = log.answer("c2", tapped("s2"), base = "s1")
+        val d3 = log.answer("c3", tapped("s3"), base = "s2")
+        val p4 = log.answer("c4", observed("s4"))
+        // A tap by coordinates planned on s2 (only refs must name the newest screen).
+        val d5 = log.answer("c5", tapped("s5"), base = "s2")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "keep 1")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log), "keep 3")
+        log.answer("c6", observed("s6"))
+        log.answer("c7", tapped("s7"), base = "s6")
+        val gone = listOf(Part.Text("已点击 @e7。"), screenGone)
+        val page = listOf(screenGone, boxed, png)
+        val older = mapOf(p1 to page, d2 to gone, d3 to gone, p4 to page, d5 to gone)
+        assertEquals(older, prunes(log, PruneConfig(keepScreens = 1)), "keep 1 after a new page")
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log), "keep 3 after a new page: s5 is among the latest three")
+    }
+
+    @Test
+    fun `a diff whose base no earlier screen text shows needs only itself`() {
+        val log = Log()
+        val first = log.answer("c1", observed("s1"))
+        log.answer("c2", observed("s2"))
+        log.answer("c3", tapped("s3"), base = "s0")
+        assertEquals(setOf(first), prunes(log, PruneConfig(keepScreens = 1)).keys)
+    }
+
+    @Test
+    fun `a diff whose base the log does not name keeps every screen before it`() {
+        for (move in listOf(false, true)) {
+            val log = Log()
+            log.answer("c1", observed("s1"))
+            log.answer("c2", observed("s2"))
+            if (move) log.add(ScreenActed(ToolCallId("c3"), SnapshotId("s2"), tap, moved("s3", null)))
+            log.answer("c3", tapped("s3"))
+            assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "a move: $move")
+        }
+    }
+
+    @Test
+    fun `a launch's diff reads against its base too`() {
+        for (base in listOf("s1", "s2")) {
+            val log = Log()
+            val first = log.answer("c1", observed("s1"))
+            log.answer("c2", tapped("s2", ScreenForm.PAGE))
+            log.add(ScreenLaunched(ToolCallId("c3"), LaunchTarget.App("com.example.chat"), moved("s3", base)))
+            log.answer("c3", tapped("s3"))
+            val expected = if (base == "s1") emptySet() else setOf(first)
+            assertEquals(expected, prunes(log, PruneConfig(keepScreens = 1)).keys, "against $base")
+        }
+    }
+
+    @Test
+    fun `a withheld page is no anchor, the latest page the model saw stays`() {
         for (judged in listOf(JudgmentOutcome.WITHHELD, null)) {
             val log = Log()
             log.answer("c1", tapped("s1", ScreenForm.PAGE))
-            log.answer("c2", tapped("s2"))
+            log.answer("c2", tapped("s2"), base = "s1")
             log.answer("c3", tapped("s3", ScreenForm.PAGE), judged)
-            log.answer("c4", tapped("s4"))
-            log.answer("c5", tapped("s5"))
-            assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 2)), "$judged")
+            log.answer("c4", tapped("s4", ScreenForm.PAGE), judged)
+            assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)), "$judged")
         }
     }
 
     @Test
     fun `without a page the model saw every screen stays`() {
         val log = Log()
-        (1..5).forEach { log.answer("c$it", tapped("s$it")) }
+        (1..5).forEach { log.answer("c$it", tapped("s$it"), base = "s${it - 1}") }
         assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepScreens = 1)))
     }
 
