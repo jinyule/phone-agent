@@ -9,6 +9,7 @@
     <!-- Navigation -->
     <string name="nav_chat">Chat</string>
     <string name="nav_models">Models</string>
+    <string name="nav_setup">Phone setup</string>
 
     <!-- Model settings: state -->
     <string name="settings_loading">Loading the model settings…</string>
@@ -241,4 +242,58 @@
     <string name="task_waiting_handoff">Your turn: do the step on the phone</string>
     <string name="task_waiting_lock">Waiting for the screen to be unlocked</string>
     <string name="task_stop">Stop</string>
+
+    <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
+    <string name="setup_banner">Phone setup is not finished: %1$s</string>
+    <string name="setup_loading">Reading the phone\'s settings…</string>
+    <string name="setup_intro">PhoneAgent needs a few system settings. The buttons here only open the system settings; nothing is changed for you.</string>
+    <string name="setup_step_wifi">Wi-Fi</string>
+    <string name="setup_step_developer_options">Developer options</string>
+    <string name="setup_step_wireless_debugging">Wireless debugging</string>
+    <string name="setup_step_pairing">Pairing</string>
+    <string name="setup_step_helper">Enhanced service</string>
+    <string name="setup_step_permission">Permission to change secure settings</string>
+    <string name="setup_step_accessibility">Accessibility service</string>
+    <string name="setup_step_background_screen">Background screen</string>
+    <string name="setup_status_done">Done</string>
+    <string name="setup_status_todo">To do</string>
+    <string name="setup_status_working">In progress</string>
+    <string name="setup_status_unknown">Cannot be checked</string>
+    <string name="setup_issue_no_wifi">Wireless debugging needs a Wi-Fi connection. Any network will do, a phone hotspot too.</string>
+    <string name="setup_issue_developer_options_off">Developer options are not on yet. In About phone, tap the build number repeatedly until the phone says you are a developer.</string>
+    <string name="setup_issue_wireless_debugging_off">Wireless debugging is off; the system also turns it off after a restart or a network change. Turn it on in the developer options. When the system asks, tap Allow, and preferably tick Always allow on this network.</string>
+    <string name="setup_issue_wireless_debugging_unreadable">This app cannot read whether wireless debugging is on. Check it in the developer options.</string>
+    <string name="setup_issue_not_paired">This app is not paired with wireless debugging yet.</string>
+    <string name="setup_issue_identity_replaced">This app\'s pairing key was lost (for example, the system credentials were cleared). Pair once more.</string>
+    <string name="setup_issue_unauthorized_retry">Wireless debugging may not have authorised this app. Retrying.</string>
+    <string name="setup_issue_unauthorized_persistent">Wireless debugging keeps refusing this app\'s key. Most often the system forgot the pairing: by default it forgets a wireless pairing 7 days after it was made, unless Disable adb authorization timeout is on in the developer options. The pairing may also have been removed in the system settings, or another app may be posing as wireless debugging. Pair again.</string>
+    <string name="setup_issue_helper_stopped">The enhanced service is not running.</string>
+    <string name="setup_issue_no_connection">Cannot reach wireless debugging. It may have been turned off, or the network just changed.</string>
+    <string name="setup_issue_connection_error">Connecting to wireless debugging went wrong. Try again; if it keeps failing, copy the diagnostics and report it.</string>
+    <string name="setup_issue_no_nonce">This phone does not report its boot count, so the enhanced service cannot be started safely. Turn on the accessibility service by hand to run tasks on the main screen, or copy the diagnostics and report it.</string>
+    <string name="setup_issue_command_too_long">The start command is longer than the system allows; this is usually this app\'s fault. Copy the diagnostics and report it. Reinstalling the app may help.</string>
+    <string name="setup_issue_command_refused">The system refused to run the start command. Try again; if it keeps failing, see the notes for your phone model.</string>
+    <string name="setup_issue_command_unfinished">The command that starts the enhanced service did not finish normally. Try again.</string>
+    <string name="setup_issue_command_exit_status">The command that starts the enhanced service failed. Copy the diagnostics and report it.</string>
+    <string name="setup_issue_no_handoff">The enhanced service started but did not connect to this app. Try again; if it keeps failing, the system may limit background processes: see the notes for your phone model.</string>
+    <string name="setup_issue_too_many_early_exits">The enhanced service quit soon after starting several times in a row, so automatic starts are paused. Tap Retry, and see the notes on background limits for your phone model.</string>
+    <string name="setup_issue_identity_unreadable">This app\'s pairing key cannot be read (the system key store failed). This may pass: try again. If it keeps failing, pair again, which makes a new key.</string>
+    <string name="setup_issue_permission_missing">This app may not change secure settings yet, so it cannot turn its accessibility service on by itself. Turn it on by hand in the accessibility settings.</string>
+    <string name="setup_issue_accessibility_off">The accessibility service is off. Turn on PhoneAgent in the accessibility settings.</string>
+    <string name="setup_issue_accessibility_off_restricted">The accessibility service is off. Turn on PhoneAgent in the accessibility settings. If the system says the setting is restricted, first open this app\'s info, open its menu and allow restricted settings.</string>
+    <string name="setup_issue_accessibility_not_bound">The accessibility service is stuck: it is on in the settings but not running. Turn PhoneAgent off and on again in the accessibility settings.</string>
+    <string name="setup_issue_background_screen_unavailable">This phone cannot use the background screen for now; tasks operate the screen in front of you.</string>
+    <string name="setup_action_wifi">Open Wi-Fi settings</string>
+    <string name="setup_action_device_info">Open About phone</string>
+    <string name="setup_action_developer_options">Open developer options</string>
+    <string name="setup_action_accessibility">Open accessibility settings</string>
+    <string name="setup_action_app_info">Open app info</string>
+    <string name="setup_action_retry">Retry</string>
+    <string name="setup_retrying">Retrying…</string>
+    <string name="setup_mode_background_screen">Tasks run on a background screen, out of your way.</string>
+    <string name="setup_mode_main_screen">Tasks run on the main screen: you see them operate the phone, and should not use it meanwhile.</string>
+    <string name="setup_mode_reason_api_too_old">The background screen needs Android 14 or later.</string>
+    <string name="setup_copy_diagnostics">Copy diagnostics</string>
+    <string name="setup_diagnostics_copied">Copied. The diagnostics hold only the setup\'s state, no codes or keys; paste them into your report.</string>
+    <string name="setup_diagnostics_label">PhoneAgent setup diagnostics</string>
 </resources>

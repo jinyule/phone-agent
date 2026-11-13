@@ -37,17 +37,21 @@ import dev.phoneagent.app.ui.chat.ChatScreen
 import dev.phoneagent.app.ui.chat.ChatViewModel
 import dev.phoneagent.app.ui.settings.ModelSettingsScreen
 import dev.phoneagent.app.ui.settings.ModelSettingsViewModel
+import dev.phoneagent.app.ui.setup.SetupBanner
+import dev.phoneagent.app.ui.setup.SetupDestination
+import dev.phoneagent.app.ui.setup.SetupViewModel
 
 class MainActivity : ComponentActivity() {
     private val settings: ModelSettingsViewModel by viewModels { ModelSettingsViewModel.Factory }
     private val chat: ChatViewModel by viewModels { ChatViewModel.Factory }
+    private val setup: SetupViewModel by viewModels { SetupViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
-                AppRoot(chat, settings)
+                AppRoot(chat, settings, setup)
             }
         }
     }
@@ -57,18 +61,21 @@ class MainActivity : ComponentActivity() {
 internal enum class Destination {
     CHAT,
     MODELS,
+    SETUP,
 }
 
 /**
- * The shell: the chat with the task (where it opens) and the model settings. Back from the model
- * settings returns to the chat; back from the chat leaves the app. The keyboard shrinks the page
- * from below (the activity is `adjustResize`, the page pads for the IME), so the composer rides on
- * the keyboard while the tabs stay under the status bar.
+ * The shell: the chat with the task (where it opens), the model settings and the phone setup.
+ * While the setup is not done, a banner on the chat says so and opens it. Back from the model
+ * settings or the setup returns to the chat; back from the chat leaves the app. The keyboard
+ * shrinks the page from below (the activity is `adjustResize`, the page pads for the IME), so the
+ * composer rides on the keyboard while the tabs stay under the status bar.
  */
 @Composable
 internal fun AppRoot(
     chat: ChatViewModel,
     settings: ModelSettingsViewModel,
+    setup: SetupViewModel,
 ) {
     var destination by rememberSaveable { mutableStateOf(Destination.CHAT) }
     BackHandler(enabled = destination != Destination.CHAT) { destination = Destination.CHAT }
@@ -92,10 +99,25 @@ internal fun AppRoot(
                     onClick = { destination = Destination.MODELS },
                     text = { Text(stringResource(R.string.nav_models)) },
                 )
+                Tab(
+                    selected = destination == Destination.SETUP,
+                    onClick = { destination = Destination.SETUP },
+                    text = { Text(stringResource(R.string.nav_setup)) },
+                )
             }
             when (destination) {
-                Destination.CHAT -> ChatDestination(chat) { destination = Destination.MODELS }
-                Destination.MODELS -> SettingsDestination(settings)
+                Destination.CHAT -> {
+                    SetupBanner(setup) { destination = Destination.SETUP }
+                    ChatDestination(chat) { destination = Destination.MODELS }
+                }
+
+                Destination.MODELS -> {
+                    SettingsDestination(settings)
+                }
+
+                Destination.SETUP -> {
+                    SetupDestination(setup)
+                }
             }
         }
     }
