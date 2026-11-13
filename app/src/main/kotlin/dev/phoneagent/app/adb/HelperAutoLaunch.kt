@@ -276,7 +276,9 @@ internal class HelperAutoLaunch(
          * [LaunchConfig.minLaunchIntervalMs] after the previous start). Otherwise does nothing (the
          * developer path stays `scripts/start-helper.sh`). Called at process start and again after
          * a pairing succeeds: the user paired again after NotPaired or Unauthorized, and nothing
-         * else would request the launch, since the helper state does not change.
+         * else would request the launch, since the helper state does not change. It reads the
+         * pairing record and may create the client's directory: not on the main thread
+         * (PhoneAgentApplication hands it to a background executor).
          */
         fun startIfPaired(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
