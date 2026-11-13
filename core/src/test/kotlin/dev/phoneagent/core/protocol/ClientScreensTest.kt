@@ -55,6 +55,18 @@ class ClientScreensTest {
                 ),
             ).copy(pkg = "com.icbc", activity = "com.icbc.MARK_ACTIVITY")
 
+    /** A settings page; the developer options are withheld from the model, the rest is not. */
+    private fun settings(
+        id: String,
+        developer: Boolean = false,
+    ): ScreenSnapshot {
+        val label = if (developer) "MARK_DEV USB 调试" else "显示"
+        val activity = if (developer) "DevelopmentSettingsActivity" else "Settings"
+        return Screens
+            .snapshot(id, listOf(el("e1", ElementRole.TEXT, label, box(40, 200, 700, 260))))
+            .copy(pkg = "com.android.settings", activity = "com.android.settings.$activity")
+    }
+
     private fun TestScope.rig(
         screen: ScriptedScreen,
         vision: Boolean = true,
@@ -145,6 +157,37 @@ class ClientScreensTest {
             assertEquals(emptyList<ContentBlock.Image>(), result.images())
             assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
             assertTrue(screen.frameRequests.isEmpty(), "never captured")
+        }
+
+    @Test
+    fun `a page that turns withheld after the capture sends no screenshot, though captured`() =
+        runTest {
+            val (result, screen) = observed(settings("s1"), settings("s2"), settings("s3", developer = true))
+            assertEquals(1, screen.frameRequests.size, "captured while the page was readable")
+            assertEquals(emptyList<ContentBlock.Image>(), result.images(), "the read after it withheld: dropped")
+            assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
+            assertTrue(
+                result.text().contains(
+                    dev.phoneagent.core.agent
+                        .LoopTexts()
+                        .screenWithheld,
+                ),
+                result.text(),
+            )
+        }
+
+    @Test
+    fun `a card number on a readable page reaches the computer masked`() =
+        runTest {
+            val card = "6222021234567894"
+            val page =
+                Screens.CHAT.copy(
+                    elements = Screens.CHAT_ELEMENTS + el("e30", ElementRole.TEXT, "卡号 $card", box(40, 400, 700, 460)),
+                )
+            val (result, _) = observed(page, vision = false)
+            val json = result.toJson().toString()
+            assertFalse(card in json || "62220212" in json, json)
+            assertTrue("卡号 「疑似银行卡 尾号7894」" in result.text(), result.text())
         }
 
     @Test
