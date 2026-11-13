@@ -123,10 +123,11 @@ public data class TokenTally internal constructor(
  *
  * - Main requests: a complete `assistant/message` is [TokenTally.reported] or
  *   [TokenTally.unreported] by its usage. An interrupted one waits for the next main-request record
- *   (`assistant/attempt` or `assistant/message`; records in between do not decide): when that is
- *   the `assistant/attempt` of the same attempt (the loop writes the prefix a failed attempt showed
- *   before the attempt), the two are one [TokenTally.failed] request; any other one, or the end of
- *   [records], makes it [TokenTally.interrupted].
+ *   (`assistant/attempt` or `assistant/message`; other records in between do not decide): when that
+ *   is the `assistant/attempt` of the same attempt (the loop writes the prefix a failed attempt
+ *   showed before the attempt), the two are one [TokenTally.failed] request; any other one, the next
+ *   `step/start` first (attempt numbers start over in each step, so an attempt of the same number
+ *   after it is another request), or the end of [records], makes it [TokenTally.interrupted].
  *   A reply is keyed by its own provider and model (the model the request named), except that a
  *   complete one recording a server-side fallback (`fallbacks`, or a `fallback_message` round) is
  *   keyed by the model that served it (`served_model`, as the server names it); the rounds the
@@ -158,7 +159,7 @@ private class TokenFold {
     private val sides = LinkedHashMap<Long, TokenStatsKey>()
     private var header: RequestHeader? = null
 
-    /** An interrupted `assistant/message` not counted yet: the next main-request record decides. */
+    /** An interrupted `assistant/message` not counted yet: the next main-request record or `step/start` decides. */
     private var cut: AssistantMessage? = null
 
     /** Takes in [record]. */
@@ -191,6 +192,11 @@ private class TokenFold {
                 sides.clear()
             }
 
+            // Attempt numbers start over in each step: a prefix still waiting was interrupted.
+            is StepStarted -> {
+                settle(null)
+            }
+
             // Other records count nothing and decide no cut prefix.
             else -> {}
         }
@@ -212,9 +218,9 @@ private class TokenFold {
     }
 
     /**
-     * Counts the cut prefix waiting, if any, now that the next main-request record came: nothing
-     * when it is [attempt] of the same number (that failed attempt counts the request), else
-     * interrupted; [attempt] is `null` for an `assistant/message` or the end of the log.
+     * Counts the cut prefix waiting, if any, now that the next main-request record or step came:
+     * nothing when it is [attempt] of the same number (that failed attempt counts the request), else
+     * interrupted; [attempt] is `null` for an `assistant/message`, a `step/start` or the end of the log.
      */
     private fun settle(attempt: AssistantAttempt?) {
         val prefix = cut ?: return

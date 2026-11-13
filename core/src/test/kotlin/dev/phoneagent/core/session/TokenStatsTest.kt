@@ -217,6 +217,34 @@ class TokenStatsTest {
     }
 
     @Test
+    fun `a cut prefix is settled at the next step, whose attempts are numbered from 1 again`() {
+        val failedNextStep =
+            stats(
+                TurnStarted(1),
+                header(),
+                StepStarted(1, 1),
+                cut(1),
+                StepEnded(1, 1, StepOutcome.CANCELLED),
+                StepStarted(1, 2),
+                failure(1),
+            )
+        assertEquals(mapOf(main() to TokenTally(interrupted = 1, failed = 1)), failedNextStep, "the next step")
+        val failedNextTurn =
+            stats(
+                TurnStarted(1),
+                header(),
+                StepStarted(1, 1),
+                cut(1),
+                StepEnded(1, 1, StepOutcome.FAILED),
+                TurnEnded(1, TurnEndReason.FAILED),
+                TurnStarted(2),
+                StepStarted(2, 1),
+                failure(1),
+            )
+        assertEquals(mapOf(main() to TokenTally(interrupted = 1, failed = 1)), failedNextTurn, "the next turn")
+    }
+
+    @Test
     fun `a failed attempt is keyed by the latest header, and one before any header is not counted`() {
         val stats = stats(failure(1), header(), header(gateway, luna), failure(1))
         assertEquals(mapOf(main(gateway, luna) to TokenTally(failed = 1)), stats)

@@ -10,8 +10,12 @@ import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.RequestKind
+import dev.phoneagent.core.session.SessionResumed
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TokenStatsKey
 import dev.phoneagent.core.session.TokenTally
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.tokenStats
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
@@ -22,13 +26,21 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
  * `tokenStats` over a log the loop wrote: when every cut request showed some text first, each
  * request it sent counts exactly once.
  */
+@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class TokenStatsLoopTest {
+    private val key = TokenStatsKey(RequestKind.MAIN, FakeChatModel.INFO.provider, FakeChatModel.INFO.model)
+
+    /** The tally of the main conversation in [harness]'s log. */
+    private suspend fun tally(harness: LoopHarness): TokenTally = tokenStats(harness.records()).getValue(key)
+
     @Test
     fun `a steered, two failed and three answered requests, as the loop records them`() =
         runTest {
@@ -57,9 +69,7 @@ class TokenStatsLoopTest {
             val prefixes = events.filterIsInstance<AssistantMessage>().filter { it.interrupted }
             assertEquals(listOf("正在", "我先"), prefixes.map { (it.parts.single() as Part.Text).text })
             assertEquals(2, events.count { it is AssistantAttempt }, "one failure showed a prefix, one did not")
-            val info = FakeChatModel.INFO
-            val key = TokenStatsKey(RequestKind.MAIN, info.provider, info.model)
-            val tally = tokenStats(harness.records()).getValue(key)
+            val tally = tally(harness)
             assertEquals(model.requests.size, tally.requests)
             assertEquals(
                 TokenTally(
@@ -73,5 +83,82 @@ class TokenStatsLoopTest {
                 ),
                 tally,
             )
+        }
+
+    @Test
+    fun `a prefix cut by a stop is not the failed first attempt of the next turn after a resume`() =
+        runTest {
+            val model = FakeChatModel().hangs(delivered = "正在").fails(ModelError.Server(503, "busy"))
+            val harness = LoopHarness(this, model)
+            val loop = harness.start()
+            loop.followup(text("打开设置"))
+            model.awaitStarted(1)
+            runCurrent()
+            loop.stop(StopCause.USER)
+            loop.awaitStopped()
+            harness.resume().followup(text("继续"))
+            advanceUntilIdle()
+            model.assertConsumed()
+
+            assertEquals(2, model.requests.size)
+            assertEquals(TokenTally(interrupted = 1, failed = 1), tally(harness))
+        }
+
+    @Test
+    fun `a prefix left by a turn an interceptor failure ended is not the failed first attempt of the next turn`() =
+        runTest {
+            var plans = 0
+            val failsSecondPlan =
+                Interceptor<RequestPlan, RequestPlan> { plan, chain ->
+                    plans += 1
+                    check(plans != 2) { "request interceptor bug" }
+                    chain.proceed(plan)
+                }
+            val model = FakeChatModel().hangs(delivered = "正在").fails(ModelError.Server(503, "busy"))
+            val interceptors = Interceptors(request = listOf(failsSecondPlan), requestError = emptyList())
+            val harness = LoopHarness(this, model, interceptors = interceptors)
+            val loop = harness.start()
+            loop.followup(text("打开设置"))
+            model.awaitStarted(1)
+            runCurrent()
+            loop.steer(text("换个说法"))
+            advanceUntilIdle()
+            loop.followup(text("再试一次"))
+            advanceUntilIdle()
+            model.assertConsumed()
+
+            val events = harness.events()
+            val first = events.only<TurnEnded>().first()
+            assertEquals(TurnEndReason.FAILED, first.reason, "the interceptor failure ended turn 1")
+            assertEquals(0, events.count { it is SessionResumed }, "one process: no resume")
+            assertEquals(2, model.requests.size)
+            assertEquals(TokenTally(interrupted = 1, failed = 1), tally(harness))
+        }
+
+    @Test
+    fun `a prefix cut by a steer, then a stop before any text, is not the failed first attempt of the next turn`() =
+        runTest {
+            val model =
+                FakeChatModel()
+                    .hangs(delivered = "正在")
+                    .hangs()
+                    .fails(ModelError.Server(503, "busy"))
+            val harness = LoopHarness(this, model)
+            val loop = harness.start()
+            loop.followup(text("打开设置"))
+            model.awaitStarted(1)
+            runCurrent()
+            loop.steer(text("换个说法"))
+            model.awaitStarted(2)
+            runCurrent()
+            loop.stop(StopCause.USER)
+            loop.awaitStopped()
+            harness.resume().followup(text("继续"))
+            advanceUntilIdle()
+            model.assertConsumed()
+
+            // Three sent; the stopped second attempt showed nothing, so the log has no record of it.
+            assertEquals(3, model.requests.size)
+            assertEquals(TokenTally(interrupted = 1, failed = 1), tally(harness))
         }
 }
