@@ -117,6 +117,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 只绑 127.0.0.1，默认端口 47311，默认关闭。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
   - **检查顺序**（`Gate`）：Host → Origin → 限速 → 令牌 → 路径 → 方法 → `Content-Type` → 请求体长度。令牌验过以后才读请求体；没令牌的请求看不出后面哪一项有问题。
+    - 所以不带令牌的 `OPTIONS` 回 401，带令牌的才回 405；不发任何 CORS 头。前提有两条：不支持浏览器里的 MCP 客户端（浏览器要带 `Authorization` 就得先发预检，预检不带令牌，过不了 401）；Origin 检查排在令牌前面，浏览器发来的跨源请求在 403 就停下。
   - **限速**：一分钟内认证失败 10 次，之后一分钟所有请求都回 429 + `Retry-After`，正确的令牌也一样。
   - **上限**：
     - 请求头最多 16 KiB、64 行；
@@ -137,7 +138,19 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 ### 6. 旧版里断线也算取消（D3）
 
-旧版规格说，客户端断线 SHOULD NOT 当作取消，要等 `notifications/cancelled`。我们不支持续传：流一断，结果就送不到了。为一个没人会收到结果的 GUI 动作继续执行，比停下更危险，所以旧版的断线也按取消处理：停止这次运行，确认卡撤回，调用记 CANCELLED。这是有意偏离那条 SHOULD NOT。`notifications/cancelled` 照样有效（`McpOutcome.Cancel`）。
+旧版规格（2025-11-25、2025-06-18 的 Streamable HTTP，"Sending Messages to the Server"）原文是 "Disconnection SHOULD NOT be interpreted as the client cancelling its request." 和 "To cancel, the client SHOULD explicitly send an MCP `CancelledNotification`."。我们不支持续传：流一断，结果就送不到了。为一个没人会收到结果的 GUI 动作继续执行，比停下更危险，所以旧版的断线也按取消处理：停止这次运行，确认卡撤回，调用记 CANCELLED。这是有意偏离那条 SHOULD NOT；2026-07-28 本来就改成了 "Closing the SSE response stream MUST be treated by the server as cancellation"。`notifications/cancelled` 照样有效（`McpOutcome.Cancel`）。
+
+### 7. 规格里的其他读法和偏离
+
+规格原文取自 modelcontextprotocol 仓库提交 `06e9234`。
+
+- **不发 priming 事件**：2025-11-25 的 Streamable HTTP 原文是 "The server SHOULD immediately send an SSE event consisting of an event ID and an empty `data` field in order to prime the client to reconnect (using that event ID as `Last-Event-ID`)."。我们不支持 GET，也不支持 `Last-Event-ID` 续传，发了 priming 只会让客户端来一个回 405 的 GET。2025-06-18 没有这一条，2026-07-28 删掉了。
+- **`initialize` 要 2026-07-28 时回 2025-11-25**：2025-11-25 Lifecycle 的原文是 "If the server supports the requested protocol version, it MUST respond with the same version. Otherwise, the server MUST respond with another protocol version it supports. This SHOULD be the _latest_ version supported by the server."。我们的读法：2026-07-28 没有握手，Versioning 里 "An `initialize` request selects legacy semantics"，所以握手只能谈成一个旧版本，回的是最新的旧版本 2025-11-25。
+- **电脑任务跨调用延续，客户端不传 id**：2026-07-28 Statelessness 的原文是 "State that needs to span multiple requests (e.g., long-running tasks, application-level handles) MUST be referenced by an explicit identifier the client passes on each request."。我们的读法：电脑任务是手机这台设备的状态，和前台是哪个 App、屏幕上是什么一样，不是客户端的会话。手机上只有一个任务槽，客户端怎么连都进当前这一个任务。协议层面的上下文（版本、能力、客户端身份）每个请求自带，不靠之前的请求或连接推断。WP11 要让两个用例之间不串任务，用 `task_cancel`（design.md §8）。
+- **静态 Bearer 令牌，不走 MCP 的 OAuth**：Authorization 的原文是 "Authorization is OPTIONAL for MCP implementations."，Base Protocol 的原文是 "clients and servers MAY negotiate their own custom authentication and authorization strategies."。401 只带 `WWW-Authenticate: Bearer`，没有 `resource_metadata`；令牌在路径前检查，所以 `/.well-known/oauth-protected-resource` 也回 401。
+- **没实现的方法先回 404，再查 `Mcp-Name`**：2026-07-28 的 Streamable HTTP 有两条 MUST："If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code `-32601`"；Server Validation 里 "A required standard header (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) is missing" 回 `-32020`。规格没说两条谁先。`resources/read` 这类方法我们不执行，回 `-32601` 对客户端更有用，所以先查方法。
+- **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。规格没有要求服务器把半关闭当作还在等。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。主流客户端（fetch/undici、httpx、Go net/http、curl）都不半关闭。
+- **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：主流 MCP 客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。
 
 ## Alternatives considered
 
