@@ -60,13 +60,13 @@ class SurfaceFollowTest {
     }
 
     @Test
-    fun aProbeThatNeverEndsYieldsToTheNextHelperWhichIsProbed() =
+    fun aProbeStillInItsWindowRequestYieldsToTheNextHelperWhichIsProbed() =
         runTest {
-            // The first probe window is never answered: that probe waits until it is cancelled.
+            // The first probe window is not answered: 1000 ms on, that probe still waits for it.
             device.host = StuckWindows(hangs = 1)
             val surfaces = surfaces()
             connected(helper)
-            testScheduler.advanceTimeBy(HOUR_MS)
+            testScheduler.advanceTimeBy(1_000)
             runCurrent()
             val stuck = surfaces.capability.value
             val next = FakeHelperCore(pid = 101)
@@ -272,7 +272,6 @@ class SurfaceFollowTest {
         const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
         const val NOT_READY =
             "the privileged helper or the accessibility service changed or is not connected; they are probed again first"
-        const val HOUR_MS = 3_600_000L
         const val LATCH_S = 10L
         const val THREADS = 4
         const val WAIT_MS = 10_000L

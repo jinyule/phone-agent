@@ -14,8 +14,9 @@ import kotlin.math.roundToInt
  * @property appearWaitMs how long a created display may take to show in the display manager.
  * @property takeBackWaitMs how long a take-back waits for the app to be on top of the agent display
  *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which the wiring checks.
- * @property probeWindowWaitMs how long the probe waits for the accessibility service to report its
- *   window on the probe display.
+ * @property probeWindowWaitMs how long the probe waits, twice: for the accessibility service to show
+ *   its window on the probe display (its requests, the first one included), then for accessibility
+ *   to report the window there.
  * @property helperProbeMs how long the helper's calls of one probe (its own `probe()`, creating and
  *   releasing the probe display) are given within [capabilityWaitMs]; not a timeout of the calls,
  *   which as Binder calls cannot be cut off.

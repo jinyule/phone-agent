@@ -22,8 +22,10 @@ import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.ProbeKeys
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -34,6 +36,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The capability of [HelperSurfaces] (WP14 design §5.1, C1; decisions "补充"): the Android version,
@@ -159,6 +164,35 @@ class SurfaceCapabilityTest {
 
             assertEquals(emptyList<String>(), wrong)
             assertTrue("every probe display's frames closed", device.queues.all { it.closed })
+        }
+
+    @Test
+    fun aProbeWindowRequestNeverAnsweredFailsTheProbeOnceTheWindowWaitIsOver() =
+        runTest {
+            // A service whose main thread is stuck: the first request counts too (WP14 r2 S3).
+            device.host = StuckWindows()
+            val surfaces = surfaces()
+            val timedOut =
+                probeFailed(
+                    "accessibility: the service could not put a window on the probe display within 2000 ms: " +
+                        "the probe window request timed out",
+                )
+            var failedAt = -1L
+            backgroundScope.launch {
+                surfaces.capability.first { it == timedOut }
+                failedAt = testScheduler.currentTime
+            }
+            runCurrent()
+            val start = testScheduler.currentTime
+            connected()
+            testScheduler.advanceTimeBy(SurfaceConfig().capabilityWaitMs)
+            runCurrent()
+
+            assertEquals(
+                "$timedOut at 2000 ms, probe display released [11], frames closed true",
+                "${surfaces.capability.value} at ${failedAt - start} ms, probe display released " +
+                    "${helper.released}, frames closed ${device.queues.all { it.closed }}",
+            )
         }
 
     /** A service whose probe window shows 120 ms after it is added; the probe looks every 50 ms. */
@@ -383,11 +417,43 @@ class SurfaceCapabilityTest {
         return "asked while $during: ${asked.getCompleted()} at $at ms"
     }
 
+    /**
+     * agentDisplay asked while the probe of a new helper is in that helper's `probe`, a Binder call
+     * that does not return (on a thread of its own, the clock still the test's): what it gives and
+     * when, given up to the bound.
+     */
+    private suspend fun TestScope.askedWhileTheHelperDoesNotAnswer(): String {
+        val entered = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val stuck = FakeHelperCore(pid = 300)
+        stuck.onCall = { call ->
+            if (call == "probe") {
+                entered.countDown()
+                answer.await(LATCH_S, TimeUnit.SECONDS)
+            }
+        }
+        val threads = Executors.newFixedThreadPool(THREADS).asCoroutineDispatcher()
+        try {
+            val source = FakeSource()
+            val device = FakeDevice().apply { time = testScheduler.timeSource }
+            val surfaces = HelperSurfaces(source, device, backgroundScope, SurfaceConfig(), threads)
+            source.connect(stuck)
+            assertTrue("the probe is in the helper's call", entered.await(LATCH_S, TimeUnit.SECONDS))
+            val start = testScheduler.currentTime
+            val during = surfaces.capability.value
+            val got = surfaces.agentDisplay(task)
+            return "asked while $during: $got at ${testScheduler.currentTime - start} ms"
+        } finally {
+            answer.countDown()
+            threads.close()
+        }
+    }
+
     @Test
     fun agentDisplayAskedWhileTheProbeIsUnderWayWaitsForItsResultButNoLongerThanTheBound() =
         runTest {
             // Review probe P8: the window shows 120 ms after it is added, seen at the look at 150 ms.
-            val got = listOf(askedDuringTheProbe(windowShownLate()), askedDuringTheProbe(StuckWindows()))
+            val got = listOf(askedDuringTheProbe(windowShownLate()), askedWhileTheHelperDoesNotAnswer())
 
             val ready = SurfaceAllocation.Ready(SurfaceRef(12, SurfaceKind.AGENT))
             val stillProbing =
@@ -406,5 +472,7 @@ class SurfaceCapabilityTest {
             "the privileged helper or the accessibility service changed or is not connected; they are probed again first"
         const val STILL_PROBING =
             "the privileged helper and the accessibility service were still being probed after 8000 ms"
+        const val LATCH_S = 10L
+        const val THREADS = 2
     }
 }
