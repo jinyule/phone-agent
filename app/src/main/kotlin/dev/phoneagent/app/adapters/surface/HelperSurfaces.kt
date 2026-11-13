@@ -55,7 +55,8 @@ import java.util.concurrent.ConcurrentHashMap
  * failure other than cancellation, in the probe or while following a change, is PROBE_FAILED naming
  * only the exception's class ([failedWith]), and the next change is followed as usual.
  * [agentDisplay] waits for a probe under way at most [SurfaceConfig.capabilityWaitMs], then gives
- * PRIVILEGE_NOT_READY.
+ * PRIVILEGE_NOT_READY; it gives that too for a display whose helper changed while it was made,
+ * whose frames it closes (the task is not sent on [lost]: it never had the display).
  *
  * Displays belong to the helper that made them: when it goes or another one comes, they are gone
  * with it; their frames are closed, their tasks sent on [lost], every later call for them fails as
@@ -154,8 +155,22 @@ internal class HelperSurfaces(
 
                 else -> {
                     val (allocation, display) = withContext(NonCancellable) { maker.make(helper) }
-                    if (display != null) held[task] = display
-                    allocation
+                    when {
+                        display == null -> {
+                            allocation
+                        }
+
+                        source.current()?.pid != helper.pid -> {
+                            // The helper changed while it was made: the display went with the old one.
+                            display.frames.close()
+                            NOT_READY
+                        }
+
+                        else -> {
+                            held[task] = display
+                            allocation
+                        }
+                    }
                 }
             }
         }

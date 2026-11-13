@@ -11,6 +11,8 @@ import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -234,9 +236,42 @@ class SurfaceFollowTest {
             )
         }
 
+    @Test
+    fun aHelperThatChangesWhileTheDisplayIsMadeGivesNoDisplayAndNoLostTask() =
+        runTest {
+            // Review probe P4: the helper changes while agentDisplay waits for the display to appear.
+            val surfaces = surfaces()
+            val lost = ArrayList<TaskId>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { surfaces.lost.collect { lost += it } }
+            connected(helper)
+            val next = FakeHelperCore(pid = 101).apply { nextDisplay = 40 }
+            var switched = false
+            device.exists = { displayId ->
+                if (displayId == 12 && !switched) {
+                    switched = true
+                    source.connect(next)
+                }
+                switched
+            }
+
+            val allocation = surfaces.agentDisplay(task)
+            val madeFrames = device.queues.last()
+            runCurrent()
+            val again = surfaces.agentDisplay(task)
+
+            val notReady = SurfaceAllocation.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NOT_READY)
+            assertEquals(notReady, allocation)
+            assertTrue("the frames of the display made closed", madeFrames.closed)
+            assertEquals("the old helper is not asked to release", listOf(11), helper.released)
+            assertEquals(emptyList<TaskId>(), lost)
+            assertEquals(SurfaceAllocation.Ready(SurfaceRef(41, SurfaceKind.AGENT)), again)
+        }
+
     private companion object {
         const val NO_HELPER = "the privileged helper is not connected"
         const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
+        const val NOT_READY =
+            "the privileged helper or the accessibility service changed or is not connected; they are probed again first"
         const val HOUR_MS = 3_600_000L
         const val LATCH_S = 10L
         const val THREADS = 4
