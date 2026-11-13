@@ -34,7 +34,7 @@ internal enum class RefusalText(
 
 /**
  * The server's audit file of the fixed refusals it answers calls with, [AUDIT_PATH] in the app's
- * storage (ADR 2026-11-13-toolserver §5), apart from any session log: [refused] appends a line
+ * storage (ADR 2026-11-13-toolserver §2), apart from any session log: [refused] appends a line
  * before the answer is sent, and an answer whose line could not be written is not sent. A line is
  * a JSON object: `time` (epoch ms), `id` (the request's JSON-RPC id), `tool`, `text` (the
  * [RefusalText.key], never the text) and `taskId` (`null` with no task); never the call's
