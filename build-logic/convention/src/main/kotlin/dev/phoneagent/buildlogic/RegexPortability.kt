@@ -28,18 +28,21 @@ data class RegexAllowance(
  * that crashes the class compiling it. Unit tests run on the JVM and see none of this.
  *
  * Every `Regex(…)`, `toRegex()`, `toPattern()`, `Pattern.compile(…)`, `Pattern.matches(…)`,
- * `String.matches("…")` and pattern argument of a `Scanner` ([SCANNER_CALLS], [SCANNER_STRING_CALLS]),
- * also one in the code of a string template, must have a pattern made of string literals and string
- * constants: `const val`s of literals, templates and `+` declared outside functions, which the regex
- * sees by name in its file, its package or what it imports, or qualified by their object ([Scope]),
- * and such `val`s of its own file; a `val` of another file that is no `const val` does not resolve.
- * A name the file also binds as a parameter, a local, or a lambda, loop or catch variable does not
- * resolve, nor does a `var`, an overridable `val` or one with any other value. Options must be named
- * as such (`RegexOption.X`, `setOf(…)`, `Pattern.X or …`). The constructs of [CONSTRUCTS] in a
- * pattern are reported; so is a pattern or options that cannot be read (`unresolved`), any of
- * [OPTIONS] named anywhere, and a `typealias` or an import under which a regex goes by a name this
- * check does not know. A construct a file really needs is listed in `exceptions.txt` with its reason;
- * an entry nothing needs fails too, so the list cannot go stale.
+ * `String.matches("…")` and pattern argument of a `Scanner` ([SCANNER_CALLS],
+ * [SCANNER_STRING_CALLS]), also one on an implicit receiver (`with(scanner) { next(p) }`, unless
+ * the file declares a `fun` of that name) or in the code of a string template, must have a pattern
+ * made of string literals and string constants: `const val`s of literals, templates and `+`
+ * declared outside functions, which the regex sees by name in its file, its package or what it
+ * imports, or qualified by their object ([Scope]), and such `val`s of its own file; a `val` of
+ * another file that is no `const val` does not resolve. A name the file also binds as a parameter,
+ * a local, or a lambda, loop or catch variable does not resolve, nor does a `var`, an overridable
+ * `val` or one with any other value. Options must be named as such (`RegexOption.X`, `setOf(…)`,
+ * `Pattern.X or …`). A reference to one of these calls (`::Regex`, `scanner::next`,
+ * `Pattern::matches`) is unresolved. The constructs of [CONSTRUCTS] in a pattern are reported; so
+ * is a pattern or options that cannot be read (`unresolved`), any of [OPTIONS] named anywhere, and
+ * a `typealias` or an import under which a regex goes by a name this check does not know. A
+ * construct a file really needs is listed in `exceptions.txt` with its reason; an entry nothing
+ * needs fails too, so the list cannot go stale.
  */
 object RegexPortability {
     /** Escapes whose set or meaning differs, and what to write instead. */
@@ -100,7 +103,6 @@ object RegexPortability {
     private val QUANTIFIER = Regex("[0-9]+(?:,[0-9]*)?")
     private val PATTERN_CALLS = setOf("compile", "matches")
     private val RECEIVER_CALLS = setOf("toRegex", "toPattern")
-    private val REFERENCED = setOf("Regex", "compile", "toRegex", "toPattern")
     private val PATTERN_PARAMETERS = setOf("pattern", "regex")
     private val OPTION_PARAMETERS = setOf("option", "options", "flags")
     private const val REGEX_OPTION = "RegexOption"
@@ -111,6 +113,9 @@ object RegexPortability {
 
     /** Scanner calls with a pattern as their one argument, whose names other methods have too ([scannerCall]). */
     private val SCANNER_STRING_CALLS = setOf("hasNext", "next", "skip")
+
+    /** Calls a reference to which (`::Regex`, `scanner::next`) is unresolved: it gets its pattern out of sight. */
+    private val REFERENCED = setOf("Regex", "compile") + RECEIVER_CALLS + SCANNER_CALLS + SCANNER_STRING_CALLS
 
     /** Types that make or configure a regex: a `typealias` of one is reported. */
     private val REGEX_TYPES = setOf("Regex", PATTERN, REGEX_OPTION, "Scanner")
@@ -227,7 +232,7 @@ object RegexPortability {
         scope: Scope,
     ): List<List<RegexFinding>> =
         positions(source.tokens).toList().mapNotNull { (tokens, i) ->
-            val operands = siteAt(tokens, i) ?: return@mapNotNull null
+            val operands = siteAt(tokens, i, source.functions) ?: return@mapNotNull null
             val line = tokens[i].line
             when (val pattern = operands.parts?.let { scope.resolve(it, source) }) {
                 null -> {
@@ -280,19 +285,32 @@ object RegexPortability {
         val parts: List<Operand>?,
     )
 
-    /** The regex that starts at [i] of [tokens], `null` when none does. */
+    /**
+     * The regex that starts at [i] of [tokens], `null` when none does. A call with no receiver
+     * written of one of [functions], the names its file declares a `fun` by, is that `fun`'s.
+     */
     private fun siteAt(
         tokens: List<KotlinToken>,
         i: Int,
+        functions: Set<String>,
     ): Operands? {
         val word = tokens.word(i) ?: return null
         val before = tokens.getOrNull(i - 1)
         val next = tokens.getOrNull(i + 1)
         val member = tokens.word(i + 2)
-        val called = before.isMark('.') && next.isMark('(')
+        val call = next.isMark('(') && !declared(tokens, i)
+        val called = call && before.isMark('.')
+        // No receiver written: an extension's own, or a scope function's (`with(scanner) { next(SEP) }`).
+        val bare = call && !before.isMark('.') && !before.isMark(':') && word !in functions
         return when {
-            // A reference (`::Regex`, `Pattern::compile`) gets its pattern where this check cannot see it.
+            // A reference (`::Regex`, `Pattern::compile`, `scanner::next`).
             before.isMark(':') && tokens.getOrNull(i - 2).isMark(':') && word in REFERENCED -> {
+                Operands(null)
+            }
+
+            // `Pattern::matches`; `Regex::matches` takes no pattern.
+            before.isMark(':') && tokens.getOrNull(i - 2).isMark(':') && word == "matches" &&
+                tokens.word(i - 3) == PATTERN -> {
                 Operands(null)
             }
 
@@ -336,6 +354,19 @@ object RegexPortability {
                 scannerCall(tokens, i)
             }
 
+            // `with(pattern) { toRegex() }`: the receiver cannot be seen.
+            word in RECEIVER_CALLS && bare -> {
+                Operands(null)
+            }
+
+            word in SCANNER_CALLS && bare -> {
+                Operands(argument(tokens, i + 2)?.first)
+            }
+
+            word in SCANNER_STRING_CALLS && bare -> {
+                scannerCall(tokens, i)
+            }
+
             else -> {
                 null
             }
@@ -355,8 +386,9 @@ object RegexPortability {
 
     /**
      * `hasNext(…)`, `next(…)` or `skip(…)` at [i]: a Scanner's pattern, whatever the receiver is,
-     * unless the call cannot be a Scanner's: no argument, a number (`skip(1)`) or more than one
-     * (`skip(a, b)`). Its pattern is unresolved when it cannot be read.
+     * also an implicit one, unless the call cannot be a Scanner's: no argument, a number (`skip(1)`),
+     * more than one (`skip(a, b)`) or a trailing lambda (`next(key) { … }`). Its pattern is
+     * unresolved when it cannot be read.
      */
     private fun scannerCall(
         tokens: List<KotlinToken>,
@@ -366,7 +398,22 @@ object RegexPortability {
         val parsed = argument(tokens, i + 2)
         val end = parsed?.second
         val more = end != null && tokens.mark(end, ',') && !tokens.mark(end + 1, ')')
-        return if (more) null else Operands(parsed?.first)
+        val lambda = end != null && tokens.mark(end, ')') && tokens.mark(end + 1, '{')
+        return if (more || lambda) null else Operands(parsed?.first)
+    }
+
+    /**
+     * Whether the name at [i] is one a `fun` declares (`fun next(`, `fun Scanner.next(`), not a call.
+     * One with type parameters (`fun <T> next(`) is not seen, so it is read as a call: reported,
+     * never missed.
+     */
+    private fun declared(
+        tokens: List<KotlinToken>,
+        i: Int,
+    ): Boolean {
+        var at = i - 1
+        while (tokens.mark(at, '.') && tokens.word(at - 1) != null) at -= 2
+        return tokens.word(at) == "fun"
     }
 
     /** The operands of a `a + b + …` argument at [start] and the `,` or `)` after it; `null` if it is anything else. */
@@ -586,6 +633,13 @@ object RegexPortability {
         val imports = mutableListOf<Import>()
         val declarations = mutableListOf<Declaration>()
         val bound = mutableSetOf<String>()
+
+        /** The names this file declares a `fun` by ([declared]); one declared in a template's code is not seen. */
+        val functions: Set<String> =
+            tokens.indices
+                .filter { tokens.mark(it + 1, '(') && declared(tokens, it) }
+                .mapNotNull { tokens.word(it) }
+                .toSet()
 
         init {
             Reader(tokens, ArrayDeque()).read()

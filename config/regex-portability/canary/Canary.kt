@@ -1,9 +1,9 @@
 // Known-bad regexes for verifyRegexPortability (never compiled). Each one uses one construct of
 // expected.txt and nothing else the check reports, so a construct that stops being reported
 // fails the build; so does any line here, but the package and the plain imports, that reports
-// nothing. The last ones are ways around the check that it must keep seeing (reviews r1 S2 and
-// r2); one reads a val of Support.kt, which is no constant there, and the Scanners come from
-// Support.kt, so this file never names Scanner.
+// nothing. The last ones are ways around the check that it must keep seeing (reviews r1 S2, r2
+// and r3 S1); one reads a val of Support.kt, which is no constant there, and the Scanners come
+// from Support.kt, so this file never names Scanner.
 package canary
 
 import canary.support.LOOSE
@@ -71,3 +71,7 @@ val computed: String = "x"; get() = field + """\s+"""; val viaGetter = Regex(com
 val factoryNext = scannerFor("a").next(SEP)
 val factoryHasNext = scannerFor("a").hasNext(SEP)
 val factorySkip = scannerFor("a").skip(SEP)
+val implicitNext = with(scannerFor("a")) { next(SEP) }
+val implicitToRegex = with("a") { toRegex() }
+val nextReference = listOf(SEP).map(scannerFor("a")::next)
+val matchesReference = listOf("a").any { Pattern::matches.invoke(it, "a") }
