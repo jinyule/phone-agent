@@ -16,7 +16,6 @@ import dev.phoneagent.core.screen.ScreenComponents
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.PromptWithdrawn
-import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.Screens
@@ -432,8 +431,8 @@ class ToolServerTest {
                     .events()
                     .any { it is ApprovalAsked }
             }
-            running.rig.client.tasks.latest.value!!
-                .stop(StopCause.USER)
+            running.rig.client.tasks
+                .pause()
             assertTrue(
                 answer
                     .await()

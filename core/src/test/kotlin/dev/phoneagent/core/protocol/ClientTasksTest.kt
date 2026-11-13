@@ -396,8 +396,7 @@ class ClientTasksTest {
             val queued = async { rig.tasks.submit(tap(2)).answer() }
             runCurrent()
 
-            rig.tasks.latest.value!!
-                .stop(StopCause.USER)
+            rig.tasks.pause()
             runCurrent()
             assertTrue(rig.tasks.paused.value)
             val stopped = rig.resultRecord("mcp-1")
@@ -555,6 +554,51 @@ class ClientTasksTest {
             runCurrent()
             assertTrue(rig.tasks.paused.value)
             assertEquals(ended, rig.events())
+        }
+
+    @Test
+    fun `the phone pausing as a client gives its waiting call up pauses, in either order`() =
+        runTest {
+            for (phoneFirst in listOf(true, false)) {
+                val send = FakeTool("send", risk = RiskClass.OUTWARD)
+                val look = FakeTool("look")
+                val rig = ClientRig(this, listOf(send, look), policy = confirmSends())
+                val waiting = rig.tasks.submit(call("send"))
+                runCurrent()
+                assertEquals(WaitReason.USER, waiting.waitingFor, "on the card")
+                if (phoneFirst) {
+                    rig.tasks.pause()
+                    waiting.cancel()
+                } else {
+                    waiting.cancel()
+                    rig.tasks.pause()
+                }
+                runCurrent()
+                val order = if (phoneFirst) "the phone first" else "the client first"
+                assertTrue(rig.tasks.paused.value, order)
+                assertEquals(listOf(TaskStopped(StopCause.USER)), rig.events().filterIsInstance<TaskStopped>(), order)
+                assertEquals(ClientAnswer.GivenUp, waiting.answer(), order)
+                assertEquals(texts.paused, ran(rig, call("look", 2)).result().text(), order)
+                assertEquals(emptyList<Any>(), look.calls, order)
+                rig.tasks.allow()
+                ran(rig, call("look", 3))
+                assertEquals(1, look.calls.size, order)
+                assertEquals(2, rig.launches.size, "$order: the task ended, a new one opens")
+                rig.tasks.close()
+                runCurrent()
+            }
+        }
+
+    @Test
+    fun `a stop straight on the run pauses too when no call was given up then`() =
+        runTest {
+            val rig = ClientRig(this, listOf(Taps().tool))
+            ran(rig, tap(1))
+            rig.tasks.latest.value!!
+                .stop(StopCause.USER)
+            runCurrent()
+            assertTrue(rig.tasks.paused.value, "not the phone's way (pause), but no call to mistake it for")
+            assertEquals(texts.paused, ran(rig, tap(2)).result().text())
         }
 
     @Test

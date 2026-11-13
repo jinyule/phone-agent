@@ -18,7 +18,6 @@ import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.JsonRpcError
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.PromptWithdrawn
-import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
@@ -318,8 +317,7 @@ class McpConnectionTest {
             assertEquals(2, waiting.answers().single().keepAlives())
             assertEquals(emptyList<JsonObject>(), waiting.answers().single().events())
 
-            rig.client.tasks.latest.value!!
-                .stop(StopCause.USER)
+            rig.client.tasks.pause()
             runCurrent()
             rig.client.tasks.allow()
             val (running, _) = open(rig)

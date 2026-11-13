@@ -118,8 +118,12 @@ public interface ClientCall {
  * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
  *   tool ending it, a failure), or any other stop. Calls still queued then are answered
  *   [ClientTexts.notRun]. The next call opens a new task.
- * - The user on the phone stopping the task, or [pause], ends it and pauses the server (D10): calls
- *   are answered [ClientTexts.paused] until [allow].
+ * - The user on the phone stopping the computer's task goes through [pause] (D10): it ends the task
+ *   and pauses the server, and calls are answered [ClientTexts.paused] until [allow]. A phone must
+ *   not stop it straight on its run ([latest]) instead: a call given up stops the run with
+ *   [StopCause.USER] too, the first stop wins, and when both come together the user's stop would
+ *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
+ *   was given up just then.
  * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
  *
  * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
@@ -143,7 +147,7 @@ public class ClientTasks(
 
     /**
      * The latest run of the computer's task, `null` before the first: what the phone shows, and
-     * where the user answers its prompts or stops it.
+     * where the user answers its prompts. Stopping it is [pause].
      */
     public val latest: StateFlow<TaskRuntime?> = latestRun.asStateFlow()
 
@@ -166,7 +170,10 @@ public class ClientTasks(
     /** The current task unless it ended. */
     private fun live(): ClientTask? = current?.takeIf { !it.ended }
 
-    /** The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow]. */
+    /**
+     * The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow].
+     * The phone's only way to stop the computer's task, also while a client gives a call up.
+     */
     public suspend fun pause(): Unit =
         mutex.withLock {
             pausedFlow.value = true
