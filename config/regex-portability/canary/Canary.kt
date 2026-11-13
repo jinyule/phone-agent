@@ -1,9 +1,15 @@
 // Known-bad regexes for verifyRegexPortability (never compiled). Each one uses one construct of
 // expected.txt and nothing else the check reports, so a construct that stops being reported
-// fails the build.
+// fails the build; so does any line here, but the package and the plain import, that reports
+// nothing. The last ones are ways around the check that it must keep seeing (review r1 S2).
 package canary
 
 import java.util.regex.Pattern
+import java.util.regex.Pattern as JPattern
+import java.util.regex.Pattern.compile
+import kotlin.text.RegexOption as Opt
+
+private typealias Rx = Regex
 
 val whitespace = Regex("""a\sb""")
 val nonWhitespace = Regex("""\S+""")
@@ -46,3 +52,11 @@ val dotAll = Pattern.compile("a", Pattern.DOTALL)
 val patternComments = Pattern.compile("a", Pattern.COMMENTS)
 val patternCanonEq = Pattern.compile("a", Pattern.CANON_EQ)
 val unicodeClasses = Pattern.compile("a", Pattern.UNICODE_CHARACTER_CLASS)
+
+val optionAlias = Regex("a", Opt.IGNORE_CASE)
+val numericFlag = Pattern.compile("a", 2)
+val sep = ", "; fun splitOn(sep: String) = Regex(sep)
+val cut = ","; fun pieces(wide: Boolean) = run { val cut = if (wide) """\s+""" else ","; Regex(cut) }
+val choice = if (wide) """\s""" else ","; val viaIf = Regex(choice)
+val delimiter = java.util.Scanner("a").useDelimiter("""\s*,""")
+val skipped = java.util.Scanner("a").skip("""\d""")

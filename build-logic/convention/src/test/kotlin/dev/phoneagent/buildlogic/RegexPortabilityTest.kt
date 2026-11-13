@@ -63,7 +63,7 @@ class RegexPortabilityTest {
             """
             import java.util.regex.Pattern
             val a = Regex("${BS}${BS}s")
-            val b = kotlin.text.Regex(pattern = "${BS}${BS}d", option = x)
+            val b = kotlin.text.Regex(pattern = "${BS}${BS}d", option = RegexOption.LITERAL)
             val c = "${BS}${BS}w".toRegex()
             val d = Pattern.compile(""${'"'}${BS}b""${'"'})
             val e = Pattern.matches("x$", input)
@@ -98,17 +98,214 @@ class RegexPortabilityTest {
     }
 
     @Test
-    fun `constants are found by simple name in any file, through templates and plus`() {
-        val spaces = "Spaces.kt" to "package t\n\nconst val SP = \" \\t\"\nval ESCAPED = \"$BS$BS\" + \"s\"\n"
+    fun `constants resolve from the file, its package and by object or package, through templates and plus`() {
+        val spaces =
+            "t/Spaces.kt" to
+                "package t\n\nconst val SP = \" \\t\"\nval ESCAPED = \"$BS$BS\" + \"s\"\n" +
+                "object Marks { val END = \"x$\" }\n"
         val source =
             """
+            package t
+
             private val A = Regex("[${'$'}SP]+")
-            private val B = Regex("[${'$'}{Spaces.SP}]" + TAIL)
+            private val B = Regex("[${'$'}{Marks.END}]" + TAIL)
             private const val TAIL: String = "x${'$'}{'${'$'}'}"
             private val C = Regex(ESCAPED)
             private val D = Regex("${'$'}{SP + ESCAPED}")
+            private val E = Regex(t.ESCAPED)
+            class K {
+                companion object { const val DOT = "a.b" }
+                val r = Regex(DOT)
+            }
+            private val F = Regex(K.DOT)
             """.trimIndent()
-        assertEquals(listOf("2 $", "4 \\s", "5 \\s"), found(source, spaces))
+        assertEquals(listOf("4 $", "6 ${BS}s", "7 ${BS}s", "8 ${BS}s", "11 .", "13 ."), found(source, spaces))
+    }
+
+    @Test
+    fun `a constant of another package resolves only where the file imports it`() {
+        val words = "a/Words.kt" to "package a\n\nval WS = \"$BS$BS\" + \"s\"\nobject Words { val DOT = \"a.b\" }\n"
+        val files =
+            mapOf(
+                words,
+                "b/B.kt" to "package b\n\nimport a.WS\nimport a.Words.DOT\n\nval x = Regex(WS)\nval y = Regex(DOT)\n",
+                "c/C.kt" to "package c\n\nimport a.*\n\nval x = Regex(WS)\n",
+                "d/D.kt" to "package d\n\nval x = Regex(WS)\nval y = Regex(DOT)\n",
+            )
+        assertEquals(
+            listOf("b/B.kt:6 ${BS}s", "b/B.kt:7 .", "c/C.kt:5 ${BS}s", "d/D.kt:3 unresolved", "d/D.kt:4 unresolved"),
+            RegexPortability.check(files, emptyList()).findings.map { "${it.file}:${it.line} ${it.construct}" },
+        )
+    }
+
+    @Test
+    fun `a name the file also binds otherwise does not resolve, though a constant of that name is in scope`() {
+        val names = listOf("sep", "cut", "each", "v", "p", "r", "z", "h", "w")
+        val constants = "B.kt" to names.joinToString("\n") { "val $it = \"x\"" } + "\nval OK = \"x\"\n"
+        val source =
+            """
+            fun a(sep: String) = Regex(sep)
+            fun b() { val cut = "x"; Regex(cut) }
+            val c = listOf("x").map { each -> Regex(each) }
+            val d = mapOf("a" to "b").map { (k, v) -> Regex(v) }
+            fun e() { for (p in listOf("x")) Regex(p) }
+            fun f() { val (q, r) = "a" to "b"; Regex(r) }
+            fun g() = try { 1 } catch (z: Exception) { Regex(z) }
+            class H(val h: String) { val r2 = Regex(h) }
+            class I { var y = ""
+                set(w) { Regex(w) } }
+            val ok = Regex(OK)
+            """.trimIndent()
+        assertEquals((1..10).filter { it != 9 }.map { "$it unresolved" }, found(source, constants))
+    }
+
+    @Test
+    fun `a var, an overridable or computed val and an if do not resolve`() {
+        val other = "B.kt" to "val V = \"x\"\nval L = \"x\"\nval G = \"x\"\nval IF = \"x\"\nval O = \"x\"\n"
+        val source =
+            """
+            var V = "x"
+            val L by lazy { "x" }
+            val G: String get() = "x"
+            val IF = if (on) "${BS}${BS}s" else ","
+            open class K { open val O = "x"
+                val k = Regex(O) }
+            val a = Regex(V)
+            val b = Regex(L)
+            val c = Regex(G)
+            val d = Regex(IF)
+            """.trimIndent()
+        assertEquals((6..10).map { "$it unresolved" }, found(source, other))
+    }
+
+    @Test
+    fun `options must be named as such, or the regex is unresolved`() {
+        val source =
+            """
+            val a = Regex("a", RegexOption.LITERAL)
+            val b = Regex("a", setOf(RegexOption.LITERAL, RegexOption.IGNORE_CASE))
+            val c = Regex("a", opt)
+            val d = Pattern.compile("a", 2)
+            val e = Pattern.compile("a", flags)
+            val f = java.util.regex.Pattern.compile("a", java.util.regex.Pattern.LITERAL or Pattern.UNIX_LINES)
+            val g = "a".toRegex(RegexOption.LITERAL)
+            val h = "a".toRegex(opt)
+            val i = "a".toPattern(0)
+            val j = Regex(
+                "a",
+            )
+            val k = Regex("a", Opt.IGNORE_CASE)
+            val l = Pattern.matches("a", input)
+            val m = Regex("a", option = RegexOption.LITERAL)
+            val n = "a".toPattern(Pattern.LITERAL)
+            val o = Regex("a", setOf(RegexOption.LITERAL, opt))
+            """.trimIndent()
+        assertEquals(
+            listOf(3, 4, 5, 8, 9, 13, 17).map { "$it unresolved" } + "2 RegexOption.IGNORE_CASE",
+            found(source),
+        )
+    }
+
+    @Test
+    fun `a typealias or an import under which a regex goes by another name is reported`() {
+        val source =
+            """
+            import java.util.regex.Pattern as JPattern
+            import kotlin.text.RegexOption as Opt
+            import kotlin.text.toRegex as rx
+            import java.util.regex.Pattern.compile
+            import java.util.regex.Pattern.*
+            import java.util.regex.Pattern
+            import kotlin.text.Regex.Companion.escape
+            import java.util.Scanner as Sc
+            typealias Rx = Regex
+            private typealias P = java.util.regex.Pattern
+            typealias Make = (String) -> Regex
+            typealias Names = List<String>
+            """.trimIndent()
+        assertEquals(
+            listOf("9 typealias", "10 typealias") + listOf(1, 2, 3, 4, 5, 8).map { "$it import" },
+            found(source),
+        )
+    }
+
+    @Test
+    fun `a Scanner's pattern arguments are read, other classes' methods of the same names are not`() {
+        val scanner =
+            """
+            import java.util.Scanner
+            val a = Scanner(s).useDelimiter("${BS}${BS}s*,")
+            val b = scanner.findInLine("a.b")
+            val c = scanner.findWithinHorizon("x$", 0)
+            val d = scanner.skip("${BS}${BS}d")
+            val e = scanner.next(token)
+            val f = scanner.hasNext()
+            val g = scanner.useDelimiter(sep)
+            """.trimIndent()
+        val other =
+            "val a = window.next(fragment)\nval b = buffer.skip(1)\nval c = calls.skip(it, max)\n" +
+                "val d = it.next(\"a.b\")\n"
+        val files = mapOf("A.kt" to scanner, "B.kt" to other)
+        assertEquals(
+            listOf("A.kt:2 ${BS}s", "A.kt:3 .", "A.kt:4 $", "A.kt:5 ${BS}d") +
+                listOf("A.kt:6 unresolved", "A.kt:8 unresolved", "B.kt:4 ."),
+            RegexPortability.check(files, emptyList()).findings.map { "${it.file}:${it.line} ${it.construct}" },
+        )
+    }
+
+    @Test
+    fun `the review's seven ways around the check are reported`() {
+        // reports/wp-icu/claude-r1-evidence/probes/checker/ReviewEvasion{A,B,C}.kt, as the review wrote them.
+        val a =
+            """
+            package dev.phoneagent.core.reviewprobe
+
+            import java.util.Scanner
+            import java.util.regex.Pattern as JPattern
+            import kotlin.text.RegexOption as Opt
+
+            private typealias Rx = Regex
+
+            internal object ReviewEvasions {
+                val viaTypealias: Rx = Rx("${BS}${BS}s+")
+                val viaImportAlias: JPattern = JPattern.compile("${BS}${BS}d+")
+                val viaOptionAlias: Regex = Regex("card", Opt.IGNORE_CASE)
+                val viaNumericFlag: JPattern = java.util.regex.Pattern.compile("card", 2)
+                val viaParameter: Regex = splitOn("${BS}${BS}b")
+
+                fun fields(s: String): List<String> =
+                    Scanner(s).useDelimiter("${BS}${BS}s*,${BS}${BS}s*").asSequence().toList()
+            }
+            """.trimIndent()
+        val b =
+            """
+            package dev.phoneagent.core.reviewprobe
+
+            internal fun splitOn(sep: String): Regex = Regex(sep)
+
+            internal fun pieces(
+                s: String,
+                wide: Boolean,
+            ): List<String> {
+                val sep = if (wide) "${BS}${BS}s+" else ","
+                return s.split(Regex(sep))
+            }
+            """.trimIndent()
+        val c = "package dev.phoneagent.core.reviewprobe\n\ninternal val sep: String = \", \"\n"
+        val files = mapOf("A.kt" to a, "B.kt" to b, "C.kt" to c)
+        assertEquals(
+            listOf(
+                "A.kt:12 unresolved",
+                "A.kt:13 unresolved",
+                "A.kt:17 ${BS}s",
+                "B.kt:3 unresolved",
+                "B.kt:10 unresolved",
+                "A.kt:7 typealias",
+                "A.kt:4 import",
+                "A.kt:5 import",
+            ),
+            RegexPortability.check(files, emptyList()).findings.map { "${it.file}:${it.line} ${it.construct}" },
+        )
     }
 
     @Test
@@ -203,7 +400,8 @@ class RegexPortabilityTest {
         val all = RegexPortability.CONSTRUCTS
         val regexes = CASES.map { (pattern, _) -> "val r = Regex(\"\"\"$pattern\"\"\")" }
         val options = RegexPortability.OPTIONS.map { "val o = $it" }
-        val canary = (regexes + options + "val u = Regex(x.y())").joinToString("\n")
+        val renames = listOf("typealias R = Regex", "import java.util.regex.Pattern as P")
+        val canary = (regexes + options + renames + "val u = Regex(x.y())").joinToString("\n")
         val withoutSpace = canary.lines().filterNot { it.contains("a${BS}sb") }.joinToString("\n")
         assertNull(RegexPortability.canaryProblem(canary, all))
         assertAll(
@@ -218,6 +416,11 @@ class RegexPortabilityTest {
                     "a construct the check does not know",
                     RegexPortability.canaryProblem(canary, all + "\\q"),
                     "\\q",
+                ),
+                Triple(
+                    "a line that reports nothing",
+                    RegexPortability.canaryProblem("import java.util.regex.Pattern\n$canary\nval quiet = 1", all),
+                    "${canary.lines().size + 2}",
                 ),
             ).map { (case, problem, construct) ->
                 { assertTrue(problem.orEmpty().contains("[$construct]"), "$case: $problem") }

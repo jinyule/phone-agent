@@ -27,12 +27,18 @@ data class RegexAllowance(
  * differently, it ends lines at more characters for `.` and `$`, and a literal `}` is a syntax error
  * that crashes the class compiling it. Unit tests run on the JVM and see none of this.
  *
- * Every `Regex(…)`, `toRegex()`, `toPattern()`, `Pattern.compile(…)`, `Pattern.matches(…)` and
- * `String.matches("…")` must have a pattern made of string literals and string constants (`val` or
- * `const val` of literals, templates and `+`, found in any scanned file by simple name). The
- * constructs of [CONSTRUCTS] in it are reported; so is a pattern that cannot be read (`unresolved`)
- * and any of [OPTIONS] named anywhere. A construct a file really needs is listed in `exceptions.txt`
- * with its reason; an entry nothing needs fails too, so the list cannot go stale.
+ * Every `Regex(…)`, `toRegex()`, `toPattern()`, `Pattern.compile(…)`, `Pattern.matches(…)`,
+ * `String.matches("…")` and pattern argument of a `Scanner` ([SCANNER_CALLS], [SCANNER_STRING_CALLS])
+ * must have a pattern made of string literals and string constants: `val`s or `const val`s of
+ * literals, templates and `+` declared outside functions, which the regex sees by name in its file,
+ * its package or what it imports, or qualified by their object ([Scope]). A name the file also binds
+ * as a parameter, a local, or a lambda, loop or catch variable does not resolve, nor does a `var`, an
+ * overridable `val` or one with any other value. Options must be named as such (`RegexOption.X`,
+ * `setOf(…)`, `Pattern.X or …`). The constructs of [CONSTRUCTS] in a pattern are reported; so is a
+ * pattern or options that cannot be read (`unresolved`), any of [OPTIONS] named anywhere, and a
+ * `typealias` or an import under which a regex goes by a name this check does not know. A construct
+ * a file really needs is listed in `exceptions.txt` with its reason; an entry nothing needs fails
+ * too, so the list cannot go stale.
  */
 object RegexPortability {
     /** Escapes whose set or meaning differs, and what to write instead. */
@@ -80,11 +86,14 @@ object RegexPortability {
     val OPTIONS: Set<String> = OPTION_NAMES.flatMap { (owner, names) -> names.map { "$owner.$it" } }.toSet()
 
     private const val UNRESOLVED = "unresolved"
+    private const val TYPEALIAS = "typealias"
+    private const val IMPORT = "import"
 
     /** Every construct this check reports, by the name findings and `exceptions.txt` use. */
     val CONSTRUCTS: Set<String> =
         ESCAPES.keys.map { "\\$it" }.toSet() +
             setOf("\\p", "escape", ".", "$", "{", "}", "(?flags)", "[:", "[[", "&&", "--", UNRESOLVED) +
+            setOf(TYPEALIAS, IMPORT) +
             OPTIONS
 
     private val QUANTIFIER = Regex("[0-9]+(?:,[0-9]*)?")
@@ -92,6 +101,36 @@ object RegexPortability {
     private val RECEIVER_CALLS = setOf("toRegex", "toPattern")
     private val REFERENCED = setOf("Regex", "compile", "toRegex", "toPattern")
     private val PATTERN_PARAMETERS = setOf("pattern", "regex")
+    private val OPTION_PARAMETERS = setOf("option", "options", "flags")
+    private const val REGEX_OPTION = "RegexOption"
+    private const val PATTERN = "Pattern"
+
+    /** Scanner calls whose first argument is a pattern. */
+    private val SCANNER_CALLS = setOf("useDelimiter", "findInLine", "findWithinHorizon")
+
+    /** Scanner calls with a pattern as their one argument, whose names other classes use too ([scannerCall]). */
+    private val SCANNER_STRING_CALLS = setOf("hasNext", "next", "skip")
+
+    /** Types that make or configure a regex: a `typealias` of one is reported. */
+    private val REGEX_TYPES = setOf("Regex", PATTERN, REGEX_OPTION, "Scanner")
+
+    /** The names this check finds regexes by: an import that renames one is reported. */
+    private val SITE_NAMES = REGEX_TYPES + PATTERN_CALLS + RECEIVER_CALLS + SCANNER_CALLS + SCANNER_STRING_CALLS
+
+    /** Words before a name followed by `:` that declare it rather than bind it ([Source.bound]). */
+    private val DECLARING = setOf("val", "var", "class", "object", "interface")
+
+    private val MODIFIERS =
+        setOf("private", "internal", "public", "protected", "const", "final") +
+            setOf("open", "override", "abstract", "lateinit", "expect", "actual", "external")
+
+    /** Modifiers of a `val` whose value may come from elsewhere. */
+    private val OVERRIDABLE = setOf("open", "override", "abstract", "lateinit", "expect", "actual", "external")
+
+    /** Keywords that open a block other than a class body ([Source.body]). */
+    private val STATEMENTS =
+        setOf("fun", "init", "get", "set", "constructor", "if", "else", "when", "try", "catch", "finally") +
+            setOf("for", "while", "do", "return", "throw", "by", "val", "var")
 
     /** What may follow a value that is not the end of it (`.length`, `?: x`, `[0]`, `- 1`). */
     private const val CONTINUATIONS = ".?[(-*/%!<>=|&"
@@ -108,10 +147,10 @@ object RegexPortability {
         files: Map<String, String>,
         allowed: List<RegexAllowance>,
     ): Result {
-        val tokens = files.mapValues { (_, source) -> KotlinTokens.of(source) }
-        val constants = Constants(tokens.values)
-        val sites = tokens.flatMap { (file, list) -> sites(file, list, constants) }
-        val findings = sites.flatten() + tokens.flatMap { (file, list) -> options(file, list) }
+        val sources = files.map { (file, text) -> Source(file, KotlinTokens.of(text)) }
+        val scope = Scope(sources)
+        val sites = sources.flatMap { sites(it, scope) }
+        val findings = sites.flatten() + sources.flatMap { options(it) + renames(it) }
         val used = mutableSetOf<RegexAllowance>()
         val left =
             findings.filter { finding ->
@@ -141,69 +180,94 @@ object RegexPortability {
         }
 
     /**
-     * Why [canary] and [listed] (`expected.txt`) no longer prove that every construct is reported,
-     * `null` when they do: [listed] must be exactly [CONSTRUCTS], and [canary] must use each one.
+     * Why [canary] and [listed] (`expected.txt`) no longer prove that every construct and every way
+     * of writing a regex is reported, `null` when they do: [listed] must be exactly [CONSTRUCTS],
+     * [canary] must use each one, and each line of [canary] with code on it must report something,
+     * but its `package` line and imports that hide nothing.
      */
     fun canaryProblem(
         canary: String,
         listed: Set<String>,
     ): String? {
-        val reported = check(mapOf("canary" to canary), emptyList()).findings.map { it.construct }.toSet()
+        val findings = check(mapOf("canary" to canary), emptyList()).findings
+        val reported = findings.map { it.construct }.toSet()
         val unlisted = CONSTRUCTS - listed
         val unknown = listed - CONSTRUCTS
         val silent = listed - reported
-        return if (unlisted.isEmpty() && unknown.isEmpty() && silent.isEmpty()) {
+        val quiet = (codeLines(canary) - findings.map { it.line }.toSet()).sorted()
+        return if (unlisted.isEmpty() && unknown.isEmpty() && silent.isEmpty() && quiet.isEmpty()) {
             null
         } else {
-            "regex portability canary: not in expected.txt $unlisted, unknown $unknown, no longer reported $silent. " +
-                "Every construct needs a line in expected.txt and a regex in Canary.kt that uses it."
+            "regex portability canary: not in expected.txt $unlisted, unknown $unknown, no longer reported $silent, " +
+                "lines that report nothing $quiet. Every construct needs a line in expected.txt and a regex in " +
+                "Canary.kt that uses it; every line of Canary.kt but its package and plain imports must report one."
         }
+    }
+
+    /** The lines of [canary] with code on them, but its `package` line and imports that hide nothing. */
+    private fun codeLines(canary: String): Set<Int> {
+        val source = Source("canary", KotlinTokens.of(canary))
+        val plain = source.imports.filterNot { it.hides() }.map { it.line } + listOfNotNull(source.pkgLine)
+        return source.tokens.map { it.line }.toSet() - plain.toSet()
     }
 
     /** The constructs of [pattern] that read differently, each once, with what to write instead. */
     fun constructs(pattern: String): Map<String, String> = PatternReader(pattern).read().distinctBy { it.first }.toMap()
 
-    /** The findings of each regex in [tokens], one list per regex. */
+    /** The findings of each regex in [source], one list per regex. */
     private fun sites(
-        file: String,
-        tokens: List<KotlinToken>,
-        constants: Constants,
+        source: Source,
+        scope: Scope,
     ): List<List<RegexFinding>> =
-        tokens.indices.mapNotNull { i ->
-            val operands = siteAt(tokens, i) ?: return@mapNotNull null
-            val line = tokens[i].line
-            when (val pattern = operands.tokens?.let(constants::resolve)) {
+        source.tokens.indices.mapNotNull { i ->
+            val operands = siteAt(source, i) ?: return@mapNotNull null
+            val line = source.tokens[i].line
+            when (val pattern = operands.parts?.let { scope.resolve(it, source) }) {
                 null -> {
                     listOf(
                         RegexFinding(
-                            file,
+                            source.file,
                             line,
                             UNRESOLVED,
-                            "is a pattern this check cannot read: build it from literals and constants",
+                            "is a pattern or options this check cannot read: build the pattern from literals and " +
+                                "constants declared outside functions, and name options as RegexOption.X or Pattern.X",
                         ),
                     )
                 }
 
                 else -> {
-                    constructs(pattern).map { (construct, why) -> RegexFinding(file, line, construct, why) }
+                    constructs(pattern).map { (construct, why) -> RegexFinding(source.file, line, construct, why) }
                 }
             }
         }
 
-    /** The pattern operands of a regex; [tokens] is `null` when its pattern is no `a + b + …`. */
+    /** A part of a pattern: a string literal, or a name as written (`NAME`, `Words.NAME`). */
+    private sealed interface Operand
+
+    private class Literal(
+        val text: Text,
+    ) : Operand
+
+    private class Name(
+        val path: List<String>,
+    ) : Operand
+
+    /** The pattern operands of a regex; [parts] is `null` when its pattern or options cannot be read. */
     private class Operands(
-        val tokens: List<KotlinToken>?,
+        val parts: List<Operand>?,
     )
 
     /** The regex that starts at [i], `null` when none does. */
     private fun siteAt(
-        tokens: List<KotlinToken>,
+        source: Source,
         i: Int,
     ): Operands? {
-        val word = (tokens[i] as? Word)?.text ?: return null
+        val tokens = source.tokens
+        val word = tokens.word(i) ?: return null
         val before = tokens.getOrNull(i - 1)
         val next = tokens.getOrNull(i + 1)
-        val member = (tokens.getOrNull(i + 2) as? Word)?.text
+        val member = tokens.word(i + 2)
+        val called = before.isMark('.') && next.isMark('(')
         return when {
             // A reference (`::Regex`, `Pattern::compile`) gets its pattern where this check cannot see it.
             before.isMark(':') && tokens.getOrNull(i - 2).isMark(':') && word in REFERENCED -> {
@@ -211,21 +275,43 @@ object RegexPortability {
             }
 
             word == "Regex" && next.isMark('(') -> {
-                Operands(argumentAt(tokens, i + 2))
+                call(tokens, i + 2, REGEX_OPTION)
             }
 
             word == "Pattern" && next.isMark('.') && member in PATTERN_CALLS && tokens.getOrNull(i + 3).isMark('(') -> {
-                Operands(argumentAt(tokens, i + 4))
+                call(tokens, i + 4, PATTERN.takeIf { member == "compile" })
             }
 
-            word in RECEIVER_CALLS && before.isMark('.') && next.isMark('(') -> {
-                Operands(tokens.getOrNull(i - 2)?.takeIf { it is Text || it is Word }?.let(::listOf))
+            word in RECEIVER_CALLS && called -> {
+                val receiver = receiver(tokens, i - 2)
+                Operands(
+                    receiver?.takeIf {
+                        optionsAt(
+                            tokens,
+                            i + 2,
+                            if (word ==
+                                "toRegex"
+                            ) {
+                                REGEX_OPTION
+                            } else {
+                                PATTERN
+                            },
+                        )
+                    },
+                )
             }
 
             // `String.matches("…")`; `Pattern.matches(…)` is read above.
-            word == "matches" && before.isMark('.') && next.isMark('(') && tokens.getOrNull(i + 2) is Text &&
-                (tokens.getOrNull(i - 2) as? Word)?.text != "Pattern" -> {
-                Operands(argumentAt(tokens, i + 2))
+            word == "matches" && called && tokens.getOrNull(i + 2) is Text && tokens.word(i - 2) != "Pattern" -> {
+                Operands(argument(tokens, i + 2)?.first)
+            }
+
+            word in SCANNER_CALLS && called -> {
+                Operands(argument(tokens, i + 2)?.first)
+            }
+
+            word in SCANNER_STRING_CALLS && called -> {
+                scannerCall(source, i)
             }
 
             else -> {
@@ -234,110 +320,486 @@ object RegexPortability {
         }
     }
 
-    /** The operands of a `a + b + …` argument at [start], ending at `,` or `)`; `null` if it is anything else. */
-    private fun argumentAt(
+    /** A call's pattern argument at [start]; options after it must be [owner]'s, named as such ([optionsAt]). */
+    private fun call(
         tokens: List<KotlinToken>,
         start: Int,
-    ): List<KotlinToken>? {
+        owner: String?,
+    ): Operands {
+        val (operands, end) = argument(tokens, start) ?: return Operands(null)
+        val readable = owner == null || tokens.mark(end, ')') || optionsAt(tokens, end + 1, owner)
+        return Operands(operands.takeIf { readable })
+    }
+
+    /**
+     * `hasNext(…)`, `next(…)` or `skip(…)` at [i] with one argument: a pattern when the argument has a
+     * string literal in it, or in a file that names `Scanner`; otherwise another class's method of
+     * that name (`next(fragment)`, `skip(1)`), and no regex.
+     */
+    private fun scannerCall(
+        source: Source,
+        i: Int,
+    ): Operands? {
+        val tokens = source.tokens
+        if (tokens.mark(i + 2, ')') || tokens.word(i + 2)?.first()?.isDigit() == true) return null
+        val operands = argument(tokens, i + 2)?.takeIf { (_, end) -> tokens.mark(end, ')') }?.first
+        return Operands(operands).takeIf { source.namesScanner || operands.orEmpty().any { it is Literal } }
+    }
+
+    /** The operands of a `a + b + …` argument at [start] and the `,` or `)` after it; `null` if it is anything else. */
+    private fun argument(
+        tokens: List<KotlinToken>,
+        start: Int,
+    ): Pair<List<Operand>, Int>? {
         var at = start
-        if ((tokens.getOrNull(at) as? Word)?.text in PATTERN_PARAMETERS && tokens.getOrNull(at + 1).isMark('=')) at += 2
+        if (tokens.word(at) in PATTERN_PARAMETERS && tokens.mark(at + 1, '=')) at += 2
         val (operands, end) = concatenation(tokens, at) ?: return null
-        val after = tokens.getOrNull(end)
-        return operands.takeIf { after.isMark(',') || after.isMark(')') }
+        return (operands to end).takeIf { tokens.mark(end, ',') || tokens.mark(end, ')') }
+    }
+
+    /**
+     * Whether options of [owner] named as such start at [start] and end the call: `RegexOption.X` or
+     * `setOf(RegexOption.X, …)` for a [Regex], `Pattern.X or Pattern.Y` for a [java.util.regex.Pattern],
+     * each name possibly qualified; or none (a `)`, also after a trailing comma).
+     */
+    private fun optionsAt(
+        tokens: List<KotlinToken>,
+        start: Int,
+        owner: String,
+    ): Boolean {
+        var at = start
+        if (tokens.mark(at, ')')) return true
+        if (tokens.word(at) in OPTION_PARAMETERS && tokens.mark(at + 1, '=')) at += 2
+        val set = owner == REGEX_OPTION && tokens.word(at) == "setOf" && tokens.mark(at + 1, '(')
+        if (set) at += 2
+        while (true) {
+            at = optionAt(tokens, at, owner) ?: return false
+            val more = if (set) tokens.mark(at, ',') && !tokens.mark(at + 1, ')') else tokens.word(at) == "or"
+            if (!more) break
+            at++
+        }
+        if (set) {
+            if (tokens.mark(at, ',')) at++
+            if (!tokens.mark(at, ')')) return false
+            at++
+        }
+        if (tokens.mark(at, ',')) at++
+        return tokens.mark(at, ')')
+    }
+
+    /** An option of [owner] at [at] (`Pattern.X`, also qualified), and the index after it; `null` when there is none. */
+    private fun optionAt(
+        tokens: List<KotlinToken>,
+        at: Int,
+        owner: String,
+    ): Int? {
+        var segment = at
+        while (tokens.word(segment) != null && tokens.mark(segment + 1, '.')) {
+            if (tokens.word(segment) == owner) return (segment + 3).takeIf { tokens.word(segment + 2) != null }
+            segment += 2
+        }
+        return null
+    }
+
+    /** The receiver of a call that ends at [end]: a string literal or a name (`NAME`, `Words.NAME`), else `null`. */
+    private fun receiver(
+        tokens: List<KotlinToken>,
+        end: Int,
+    ): List<Operand>? {
+        val last = tokens.getOrNull(end)
+        if (last is Text) return listOf<Operand>(Literal(last)).takeUnless { tokens.mark(end - 1, '.') }
+        val path = mutableListOf<String>()
+        var at = end
+        while (true) {
+            path.add(0, tokens.word(at) ?: return null)
+            if (!tokens.mark(at - 1, '.')) break
+            at -= 2
+        }
+        return listOf<Operand>(Name(path)).takeIf { path.first().first().let { it.isLetter() || it == '_' } }
     }
 
     /** Literals and names joined by `+` from [start], and the index after them; `null` when there is none. */
     private fun concatenation(
         tokens: List<KotlinToken>,
         start: Int,
-    ): Pair<List<KotlinToken>, Int>? {
-        val operands = mutableListOf<KotlinToken>()
+    ): Pair<List<Operand>, Int>? {
+        val operands = mutableListOf<Operand>()
         var at = start
         while (true) {
             val (operand, next) = operand(tokens, at) ?: return null
             operands += operand
             at = next
-            if (!tokens.getOrNull(at).isMark('+')) return operands to at
+            if (!tokens.mark(at, '+')) return operands to at
             at++
         }
     }
 
-    /** A string literal, or a name (its last segment if qualified), at [at]; a call or an index is no operand. */
+    /** A string literal, or a name as written (`NAME`, `Words.NAME`), at [at]; a call or an index is no operand. */
     private fun operand(
         tokens: List<KotlinToken>,
         at: Int,
-    ): Pair<KotlinToken, Int>? {
+    ): Pair<Operand, Int>? {
         val first = tokens.getOrNull(at)
-        if (first is Text) return first to at + 1
+        if (first is Text) return Literal(first) to at + 1
         if (first !is Word || !first.text.first().let { it.isLetter() || it == '_' }) return null
-        var last: Word = first
+        val path = mutableListOf(first.text)
         var end = at + 1
-        while (tokens.getOrNull(end).isMark('.') && tokens.getOrNull(end + 1) is Word) {
-            last = tokens[end + 1] as Word
+        while (tokens.mark(end, '.')) {
+            path += tokens.word(end + 1) ?: break
             end += 2
         }
-        val after = tokens.getOrNull(end)
-        return if (after.isMark('(') || after.isMark('[')) null else last to end
+        return if (tokens.mark(end, '(') || tokens.mark(end, '[')) null else Name(path) to end
     }
 
-    /** The options of [OPTIONS] named anywhere in [tokens]. */
-    private fun options(
-        file: String,
-        tokens: List<KotlinToken>,
-    ): List<RegexFinding> =
-        tokens.indices.mapNotNull { i ->
-            val option = "${(tokens[i] as? Word)?.text}.${(tokens.getOrNull(i + 2) as? Word)?.text}"
-            if (tokens.getOrNull(i + 1).isMark('.') && option in OPTIONS) {
-                RegexFinding(file, tokens[i].line, option, "reads case or lines differently on Android: do without it")
+    /** The options of [OPTIONS] named anywhere in [source]. */
+    private fun options(source: Source): List<RegexFinding> {
+        val tokens = source.tokens
+        return tokens.indices.mapNotNull { i ->
+            val option = "${tokens.word(i)}.${tokens.word(i + 2)}"
+            if (tokens.mark(i + 1, '.') && option in OPTIONS) {
+                RegexFinding(
+                    source.file,
+                    tokens[i].line,
+                    option,
+                    "reads case or lines differently on Android: do without it",
+                )
             } else {
                 null
             }
         }
+    }
+
+    /**
+     * A `typealias` of a type of [REGEX_TYPES], and an import that renames a name this check finds
+     * regexes by or brings in Pattern's factories ([Import.hides]): under those names, no regex is found.
+     */
+    private fun renames(source: Source): List<RegexFinding> {
+        val tokens = source.tokens
+        val aliases =
+            tokens.indices.mapNotNull { i ->
+                if (tokens.word(i) != "typealias") return@mapNotNull null
+                var at = i + 1
+                while (at < tokens.size && !tokens.mark(at, '=')) at++
+                var type: String? = null
+                at++
+                while (true) {
+                    type = tokens.word(at) ?: break
+                    if (!tokens.mark(at + 1, '.')) break
+                    at += 2
+                }
+                RegexFinding(source.file, tokens[i].line, TYPEALIAS, "gives $type another name: write $type")
+                    .takeIf { type in REGEX_TYPES }
+            }
+        val imports =
+            source.imports.filter { it.hides() }.map {
+                RegexFinding(
+                    source.file,
+                    it.line,
+                    IMPORT,
+                    "renames ${it.path.last()} or imports Pattern's factories: import the class as it is",
+                )
+            }
+        return aliases + imports
+    }
 
     private fun KotlinToken?.isMark(c: Char): Boolean = this is Mark && char == c
 
-    /**
-     * String constants of all files by simple name: `val NAME [: Type] = <literals and names joined by +>`.
-     * A name declared with different values, or one whose value refers back to itself, does not resolve.
-     */
-    private class Constants(
-        files: Collection<List<KotlinToken>>,
-    ) {
-        private val declared: Map<String, List<List<KotlinToken>>> =
-            files
-                .flatMap { tokens -> tokens.indices.mapNotNull { i -> declaration(tokens, i) } }
-                .groupBy({ it.first }, { it.second })
+    private fun List<KotlinToken>.mark(
+        at: Int,
+        c: Char,
+    ): Boolean = getOrNull(at).isMark(c)
 
-        fun resolve(operands: List<KotlinToken>): String? = resolve(operands, emptySet())
+    private fun List<KotlinToken>.word(at: Int): String? = (getOrNull(at) as? Word)?.text
+
+    /** `import a.b.C`, `import a.b.*` ([star]) or `import a.b.C as D` ([alias]), on [line]. */
+    private class Import(
+        val path: List<String>,
+        val star: Boolean,
+        val alias: String?,
+        val line: Int,
+    ) {
+        /** Whether a regex made through this import goes by a name this check does not know. */
+        fun hides(): Boolean =
+            (alias != null && path.last() in SITE_NAMES) ||
+                (star && path.last() == "Pattern") ||
+                (!star && path.size > 1 && path[path.size - 2] == "Pattern" && path.last() in PATTERN_CALLS)
+    }
+
+    /**
+     * A `val` or `var` named [name] outside any function, in the class or object [container] (`null`:
+     * the top level; `""`: an anonymous object; a companion's is its class's). [operands] are its value
+     * when that is literals and names joined by `+` and nothing may change it; `null` otherwise
+     * (a `var`, an `open`, `override` or `abstract` one, a getter, a delegate, any other expression).
+     */
+    private class Declaration(
+        val name: String,
+        val container: String?,
+        val source: Source,
+        val operands: List<Operand>?,
+    )
+
+    /** An open `(`, or an open `{` with the class or object it is the body of ([Declaration.container]). */
+    private class Opening(
+        val paren: Boolean,
+        val container: String?,
+        val keyword: String? = null,
+    )
+
+    /**
+     * A file as names resolve in it ([Scope]): its package and imports, its declarations outside
+     * functions, and every name it binds otherwise ([bound]: parameters, local variables, lambda,
+     * loop and catch variables, destructured names), which may hide a constant of the same name.
+     * Over-approximated: a name bound anywhere in the file does not resolve anywhere in it.
+     */
+    private class Source(
+        val file: String,
+        val tokens: List<KotlinToken>,
+    ) {
+        var pkg: String = ""
+            private set
+        var pkgLine: Int? = null
+            private set
+        val imports = mutableListOf<Import>()
+        val declarations = mutableListOf<Declaration>()
+        val bound = mutableSetOf<String>()
+
+        /** Whether the file names `Scanner`, so a `next(name)` in it may read a pattern. */
+        val namesScanner: Boolean = tokens.any { it is Word && it.text == "Scanner" }
+
+        init {
+            val open = ArrayDeque<Opening>()
+            for (i in tokens.indices) read(i, open)
+        }
+
+        private fun read(
+            i: Int,
+            open: ArrayDeque<Opening>,
+        ) {
+            val token = tokens[i]
+            val word = tokens.word(i)
+            when {
+                token.isMark('(') -> {
+                    open.addLast(Opening(paren = true, container = null))
+                }
+
+                token.isMark('{') -> {
+                    val body = body(i, open)
+                    open.addLast(body)
+                    if (body.keyword != "when") lambdaParameters(i)
+                }
+
+                token.isMark(')') || token.isMark('}') -> {
+                    open.removeLastOrNull()
+                }
+
+                word == "package" && open.isEmpty() -> {
+                    pkg = path(i + 1).first.joinToString(".")
+                    pkgLine = token.line
+                }
+
+                word == "import" && open.isEmpty() -> {
+                    val (path, end) = path(i + 1)
+                    val star = tokens.mark(end, '.') && tokens.mark(end + 1, '*')
+                    val alias = tokens.word(end + 1).takeIf { tokens.word(end) == "as" }
+                    imports += Import(path, star, alias, token.line)
+                }
+
+                word == "val" || word == "var" -> {
+                    variable(i, open)
+                }
+
+                word == "for" && tokens.mark(i + 1, '(') -> {
+                    bindUntil(i + 2) { tokens.word(it) == "in" }
+                }
+
+                word == "set" && tokens.mark(i + 1, '(') && tokens.mark(i + 3, ')') -> {
+                    tokens.word(i + 2)?.let(bound::add)
+                }
+
+                word != null && tokens.mark(i + 1, ':') && !tokens.mark(i + 2, ':') && !tokens.mark(i - 1, '.') &&
+                    tokens.word(i - 1) !in DECLARING -> {
+                    bound += word
+                }
+            }
+        }
+
+        /** `a.b.c` from [start]: its words, and the index after them. */
+        private fun path(start: Int): Pair<List<String>, Int> {
+            val words = mutableListOf<String>()
+            var at = start
+            while (true) {
+                words += tokens.word(at) ?: break
+                at++
+                if (!tokens.mark(at, '.') || tokens.word(at + 1) == null) break
+                at++
+            }
+            return words to at
+        }
+
+        /** `val`/`var` at [i]: a declaration outside functions ([Declaration]), else names it binds. */
+        private fun variable(
+            i: Int,
+            open: ArrayDeque<Opening>,
+        ) {
+            if (tokens.mark(i + 1, '(')) {
+                var depth = 0
+                bindUntil(i + 1) {
+                    if (tokens.mark(it, '(')) depth++
+                    if (tokens.mark(it, ')')) depth--
+                    depth == 0
+                }
+                return
+            }
+            val (path, end) = path(i + 1)
+            val name = path.lastOrNull() ?: return
+            if (open.any { it.paren || it.container == null }) {
+                bound += name
+                return
+            }
+            val fixed = tokens.word(i) == "val" && path.size == 1 && !overridable(i)
+            declarations += Declaration(name, open.lastOrNull()?.container, this, value(end).takeIf { fixed })
+        }
+
+        /** Whether the `val` at [i] has a modifier that lets something else give its value. */
+        private fun overridable(i: Int): Boolean =
+            generateSequence(i - 1) { it - 1 }
+                .takeWhile { tokens.word(it) in MODIFIERS }
+                .any { tokens.word(it) in OVERRIDABLE }
+
+        /** `[: Type] = <literals and names joined by +>` at [at], as those operands; `null` if it is anything else. */
+        private fun value(at: Int): List<Operand>? {
+            var start = at
+            if (tokens.mark(start, ':') && tokens.word(start + 1) != null) start += 2
+            if (!tokens.mark(start, '=')) return null
+            val (operands, end) = concatenation(tokens, start + 1) ?: return null
+            val after = tokens.getOrNull(end)
+            return if (after is Mark && after.char in CONTINUATIONS) null else operands
+        }
+
+        /**
+         * What the `{` at [brace] opens: the body of a class, interface or object, by the nearest keyword
+         * before it outside parentheses; any other block or lambda has no [Opening.container].
+         */
+        private fun body(
+            brace: Int,
+            open: ArrayDeque<Opening>,
+        ): Opening {
+            var at = brace - 1
+            var depth = 0
+            while (at >= 0) {
+                val token = tokens[at]
+                val word = tokens.word(at)
+                // Inside parentheses, and a supertype or `::class` after a colon, say nothing of the block.
+                val counts = depth == 0 && !token.isMark(')') && !token.isMark('(') && !tokens.mark(at - 1, ':')
+                if (token.isMark(')')) depth++
+                if (token.isMark('(')) {
+                    if (depth == 0) return Opening(paren = false, container = null)
+                    depth--
+                }
+                if (counts) {
+                    when {
+                        token is Mark && token.char in "{};=" -> {
+                            return Opening(paren = false, container = null)
+                        }
+
+                        word == "class" || word == "interface" -> {
+                            return Opening(paren = false, container = tokens.word(at + 1) ?: "")
+                        }
+
+                        word == "object" -> {
+                            val companion = tokens.word(at - 1) == "companion"
+                            val name = if (companion) open.lastOrNull()?.container else tokens.word(at + 1)
+                            return Opening(paren = false, container = name ?: "")
+                        }
+
+                        word in STATEMENTS -> {
+                            return Opening(paren = false, container = null, keyword = word)
+                        }
+                    }
+                }
+                at--
+            }
+            return Opening(paren = false, container = null)
+        }
+
+        /** `{ a, b -> …}`, `{ (a, b): T -> …}`: the names before the arrow of the lambda that opens at [brace]. */
+        private fun lambdaParameters(brace: Int) {
+            var at = brace + 1
+            while (tokens.word(at) != null || tokens.getOrNull(at).let { it is Mark && it.char in ",:()<>?." }) at++
+            if (tokens.mark(at, '-') && tokens.mark(at + 1, '>')) {
+                (brace + 1 until at).mapNotNull { tokens.word(it) }.forEach(bound::add)
+            }
+        }
+
+        /** Binds every word from [start] up to the first index at which [done] holds. */
+        private fun bindUntil(
+            start: Int,
+            done: (Int) -> Boolean,
+        ) {
+            var at = start
+            while (at < tokens.size && !done(at)) {
+                tokens.word(at)?.let(bound::add)
+                at++
+            }
+        }
+    }
+
+    /**
+     * The string constants a file can see by name ([Source]): a name resolves to the declarations of
+     * it outside functions in the file itself, top-level ones of the file's package, and those the
+     * file imports; a qualified name (`Words.NAME`, `a.b.NAME`) to those of that object or package.
+     * It resolves only when the file binds no such name otherwise and all of them have one value made
+     * of literals and such names, which do not refer back to themselves.
+     */
+    private class Scope(
+        sources: List<Source>,
+    ) {
+        private val topLevel: Map<Pair<String, String>, List<Declaration>> =
+            sources
+                .flatMap { source -> source.declarations.filter { it.container == null }.map { source.pkg to it } }
+                .groupBy({ (pkg, declaration) -> pkg to declaration.name }, { it.second })
+
+        private val members: Map<Pair<String?, String>, List<Declaration>> =
+            sources
+                .flatMap { it.declarations }
+                .filter { it.container != null }
+                .groupBy { it.container to it.name }
+
+        fun resolve(
+            operands: List<Operand>,
+            source: Source,
+        ): String? = resolve(operands, source, emptySet())
 
         private fun resolve(
-            operands: List<KotlinToken>,
-            seen: Set<String>,
+            operands: List<Operand>,
+            source: Source,
+            seen: Set<Declaration>,
         ): String? {
             val out = StringBuilder()
-            for (operand in operands) out.append(value(operand, seen) ?: return null)
+            for (operand in operands) out.append(value(operand, source, seen) ?: return null)
             return out.toString()
         }
 
         private fun value(
-            operand: KotlinToken,
-            seen: Set<String>,
+            operand: Operand,
+            source: Source,
+            seen: Set<Declaration>,
         ): String? =
             when (operand) {
-                is Text -> text(operand.parts, seen)
-                is Word -> named(operand.text, seen)
-                is Mark -> null
+                is Literal -> text(operand.text.parts, source, seen)
+                is Name -> named(operand.path, source, seen)
             }
 
         private fun text(
             parts: List<TextPart>,
-            seen: Set<String>,
+            source: Source,
+            seen: Set<Declaration>,
         ): String? {
             val out = StringBuilder()
             for (part in parts) {
                 when (part) {
                     is TextPart.Chars -> out.append(part.text)
-                    is TextPart.Template -> out.append(template(part.tokens, seen) ?: return null)
+                    is TextPart.Template -> out.append(template(part.tokens, source, seen) ?: return null)
                 }
             }
             return out.toString()
@@ -345,38 +807,57 @@ object RegexPortability {
 
         private fun template(
             tokens: List<KotlinToken>,
-            seen: Set<String>,
+            source: Source,
+            seen: Set<Declaration>,
         ): String? {
             val (operands, end) = concatenation(tokens, 0) ?: return null
-            return if (end == tokens.size) resolve(operands, seen) else null
+            return if (end == tokens.size) resolve(operands, source, seen) else null
         }
 
         private fun named(
-            name: String,
-            seen: Set<String>,
+            path: List<String>,
+            source: Source,
+            seen: Set<Declaration>,
         ): String? {
-            if (name in seen) return null
-            return declared[name]
-                .orEmpty()
-                .map { resolve(it, seen + name) }
-                .distinct()
+            if (path.first() in source.bound) return null
+            val candidates = if (path.size == 1) visible(path.single(), source) else qualified(path)
+            return candidates
+                .map { declaration ->
+                    declaration.operands
+                        ?.takeIf { declaration !in seen }
+                        ?.let { resolve(it, declaration.source, seen + declaration) }
+                }.distinct()
                 .singleOrNull()
         }
 
-        /** `val NAME [: Type] = operands` at [i], as the name and its operands. */
-        private fun declaration(
-            tokens: List<KotlinToken>,
-            i: Int,
-        ): Pair<String, List<KotlinToken>>? {
-            if ((tokens[i] as? Word)?.text != "val") return null
-            val name = (tokens.getOrNull(i + 1) as? Word)?.text ?: return null
-            var at = i + 2
-            if (tokens.getOrNull(at).isMark(':') && tokens.getOrNull(at + 1) is Word) at += 2
-            if (!tokens.getOrNull(at).isMark('=')) return null
-            val (operands, end) = concatenation(tokens, at + 1) ?: return null
-            val after = tokens.getOrNull(end)
-            return if (after is Mark && after.char in CONTINUATIONS) null else name to operands
+        private fun visible(
+            name: String,
+            source: Source,
+        ): List<Declaration> =
+            (
+                source.declarations.filter { it.name == name } +
+                    topLevel[source.pkg to name].orEmpty() +
+                    source.imports.flatMap { imported(it, name) }
+            ).distinct()
+
+        /** What [import] brings in as [name]: `import p.NAME`, `import p.Object.NAME`, `import p.*`, `import p.Object.*`. */
+        private fun imported(
+            import: Import,
+            name: String,
+        ): List<Declaration> {
+            val owner =
+                when {
+                    import.alias != null -> return emptyList()
+                    import.star -> import.path
+                    import.path.last() == name -> import.path.dropLast(1)
+                    else -> return emptyList()
+                }
+            return topLevel[owner.joinToString(".") to name].orEmpty() + members[owner.lastOrNull() to name].orEmpty()
         }
+
+        private fun qualified(path: List<String>): List<Declaration> =
+            members[path[path.size - 2] to path.last()].orEmpty() +
+                topLevel[path.dropLast(1).joinToString(".") to path.last()].orEmpty()
     }
 
     /**

@@ -28,6 +28,8 @@ $
 &&
 --
 unresolved
+typealias
+import
 RegexOption.IGNORE_CASE
 RegexOption.MULTILINE
 RegexOption.DOT_MATCHES_ALL

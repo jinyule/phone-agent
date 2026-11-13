@@ -17,7 +17,8 @@ import org.gradle.api.tasks.TaskAction
 /**
  * Fails when a regex in [sources] uses a construct Android reads differently ([RegexPortability])
  * and [exceptions] does not allow it, when an entry of [exceptions] allows nothing, or when the
- * [canary] no longer reports every construct that [expected] lists, which must be all of them.
+ * [canary] no longer reports every construct that [expected] lists, which must be all of them, or
+ * has a line that reports nothing ([RegexPortability.canaryProblem]).
  */
 @CacheableTask
 abstract class VerifyRegexPortabilityTask : DefaultTask() {
