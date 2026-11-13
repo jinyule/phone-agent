@@ -70,6 +70,7 @@ class AndroidScreenTest {
         var locked = false
         val activities = mutableSetOf<String>()
         val started = ArrayList<Pair<Intent, Int>>()
+        val colds = ArrayList<Boolean>()
         var onStart: () -> StartResult = { StartResult.Started }
 
         override fun uptimeMs(): Long = 0
@@ -91,8 +92,10 @@ class AndroidScreenTest {
         override fun start(
             intent: Intent,
             displayId: Int,
+            cold: Boolean,
         ): StartResult {
             started += intent to displayId
+            colds += cold
             return onStart()
         }
     }
@@ -607,6 +610,59 @@ class AndroidScreenTest {
                 ),
                 outcome.status,
             )
+        }
+
+    @Test
+    fun aColdLaunchAsksForAColdStart() =
+        runTest {
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher")
+            val screen = screen()
+
+            screen.launch(LaunchTarget.App("com.mail", cold = true))
+            screen.launch(LaunchTarget.App("com.mail"))
+            screen.launch(LaunchTarget.Link("https://example.com"))
+
+            assertEquals(listOf(true, false, false), system.colds)
+        }
+
+    @Test
+    fun onTheAgentDisplayAColdLaunchThatFailsSaysOnlyWhatTheHelperDid() =
+        runTest {
+            // The helper restarts the process there; only a start it did warm says so.
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher", displayId = 5)
+            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            val screen = screen(displayId = 5)
+
+            val cold = screen.launch(LaunchTarget.App("com.mail", cold = true))
+            system.onStart = { StartResult.StartedWarm }
+            val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
+
+            assertEquals(ActionOutcome.Status.Failed("com.mail did not come to the front within 5000 ms"), cold.status)
+            assertEquals(
+                ActionOutcome.Status.Failed(
+                    "com.mail did not come to the front within 5000 ms; " +
+                        "the app also runs elsewhere, so it was not restarted",
+                ),
+                warm.status,
+            )
+        }
+
+    @Test
+    fun aWarmStartThatArrivesIsALaunchAndARefusalKeepsItsReason() =
+        runTest {
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher")
+            system.onStart = {
+                show(button("Inbox", Rect(0, 0, 500, 100), "com.mail"), pkg = "com.mail")
+                StartResult.StartedWarm
+            }
+            val screen = screen()
+
+            val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
+            system.onStart = { StartResult.Refused("another task is using this app") }
+            val refused = screen.launch(LaunchTarget.App("com.mail"))
+
+            assertEquals(ActionOutcome.Status.Ok, warm.status)
+            assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
         }
 
     @Test

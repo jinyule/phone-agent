@@ -73,8 +73,8 @@ internal object LaunchIntents {
 
     /**
      * The launcher intent of [target]'s package; [launchIntent] is `ScreenSystem.launchIntent`.
-     * M1: a cold launch clears the app's task and reopens it at its first screen; the process keeps
-     * running, restarting it waits for the privileged helper (M2).
+     * A cold launch clears the app's task and reopens it at its first screen; the process keeps
+     * running unless the start goes through the helper, which restarts it (`HelperScreenSystem`).
      */
     fun app(
         target: LaunchTarget.App,

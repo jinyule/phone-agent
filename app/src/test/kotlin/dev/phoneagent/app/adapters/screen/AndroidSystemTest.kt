@@ -107,7 +107,7 @@ class AndroidScreenSystemTest {
     fun startsOnTheRequestedDisplay() {
         val intent = Intent(Intent.ACTION_VIEW).setPackage("com.mail")
 
-        assertEquals(StartResult.Started, system.start(intent, displayId = 3))
+        assertEquals(StartResult.Started, system.start(intent, displayId = 3, cold = false))
 
         val started = shadowOf(context).nextStartedActivityForResult
         assertEquals("com.mail", started.intent.`package`)
@@ -120,6 +120,6 @@ class AndroidScreenSystemTest {
     fun anUnhandledIntentIsNotFound() {
         shadowOf(context).checkActivities(true)
 
-        assertEquals(StartResult.NotFound, system.start(Intent("com.example.NOTHING"), displayId = 0))
+        assertEquals(StartResult.NotFound, system.start(Intent("com.example.NOTHING"), displayId = 0, cold = false))
     }
 }

@@ -3,12 +3,13 @@ package dev.phoneagent.app.adapters.screen
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SurfaceKind
 
 /**
  * One `ScreenPort.launch`: build the whitelisted intent, start it on the surface's display
- * (`ScreenSystem.start` passes the launch display id), wait for the expected app to reach the
- * front, settle and read back at the detail of [base] (the latest screen, `null` before any), and
- * diff [base] with the screen after.
+ * (`ScreenSystem.start` passes the launch display id and whether a cold start is asked for), wait
+ * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
+ * screen, `null` before any), and diff [base] with the screen after.
  */
 internal class LaunchRun(
     private val parts: PortParts,
@@ -49,10 +50,13 @@ internal class LaunchRun(
         val before = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF)
         return ChangeWatch.watching(host.events, displayId, timings) { watch ->
             watch.ignore(before.read.systemBars)
-            when (val started = parts.system.start(built.intent, displayId)) {
-                StartResult.Started -> arrive(target, before, watch)
+            val cold = target is LaunchTarget.App && target.cold
+            when (val started = parts.system.start(built.intent, displayId, cold)) {
+                StartResult.Started -> arrive(target, before, watch, warm = false)
+                StartResult.StartedWarm -> arrive(target, before, watch, warm = true)
                 StartResult.NotFound -> Outcomes.failed("no app on this device opens it")
                 is StartResult.Denied -> Outcomes.failed("the system refused to open it: ${started.detail}")
+                is StartResult.Refused -> Outcomes.failed(started.reason)
             }
         }
     }
@@ -61,6 +65,7 @@ internal class LaunchRun(
         target: LaunchTarget,
         before: Baseline,
         watch: ChangeWatch,
+        warm: Boolean,
     ): ActionOutcome {
         val arrived =
             watch.awaitUntil(timings.launchWaitMs) {
@@ -71,9 +76,14 @@ internal class LaunchRun(
         val after = parts.observer.observe(host, geometry, before.detail)
         val status =
             if (target is LaunchTarget.App && !arrived) {
-                val cold = if (target.cold) COLD_NOT_RESTARTED else ""
+                val note =
+                    when {
+                        warm -> STARTED_WARM
+                        target.cold && parts.surface.kind == SurfaceKind.MAIN -> COLD_NOT_RESTARTED
+                        else -> ""
+                    }
                 ActionOutcome.Status.Failed(
-                    "${target.packageName} did not come to the front within ${timings.launchWaitMs} ms$cold",
+                    "${target.packageName} did not come to the front within ${timings.launchWaitMs} ms$note",
                 )
             } else {
                 ActionOutcome.Status.Ok
@@ -83,7 +93,13 @@ internal class LaunchRun(
     }
 
     private companion object {
-        /** Added to a failed cold launch: M1 cannot restart the process (see [LaunchIntents.app]). */
+        /**
+         * Added to a failed cold launch on the main display: the app cannot restart the process there
+         * (see [LaunchIntents.app]); on the agent display the helper does.
+         */
         const val COLD_NOT_RESTARTED = "; a cold launch only clears its task, the process was not restarted"
+
+        /** Added to a failed launch the helper started without the cold restart asked for (WP14 §3.6). */
+        const val STARTED_WARM = "; the app also runs elsewhere, so it was not restarted"
     }
 }
