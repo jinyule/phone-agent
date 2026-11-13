@@ -1,0 +1,404 @@
+package dev.phoneagent.eval.device
+
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.eval.task.EVAL_FILES_DIR
+import dev.phoneagent.eval.task.HOURS
+import dev.phoneagent.eval.task.MINUTES
+import dev.phoneagent.eval.task.Namespace
+import dev.phoneagent.eval.task.OWN_PACKAGE
+import dev.phoneagent.eval.task.PACKAGE_NAME
+import dev.phoneagent.eval.task.PROPERTY_NAME
+import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TRACKED_SETTINGS
+import dev.phoneagent.eval.task.isFileName
+import dev.phoneagent.eval.task.isOwnPackage
+import dev.phoneagent.eval.task.wire
+import java.nio.file.Path
+
+/**
+ * The adb commands the harness runs, and the only ones (design §4.3): each kind has one fixed shape
+ * and checks its values, so no free-form shell reaches the device. The model never sees any of them,
+ * nor what they print.
+ */
+internal sealed class AdbCommand {
+    /**
+     * The arguments after `adb -s <serial>`. A device's shell reads the words of `shell` and
+     * `exec-out` as one line, so each of them is [shQuote]d; host-side commands (`push`, `reverse`,
+     * `forward`) pass theirs as they are.
+     */
+    abstract val args: List<String>
+
+    /** What the command reads on stdin, or `null`; it is in no argument and no log (design §5.4). */
+    open val stdin: ByteArray? = null
+
+    /** `adb` and [args], as logs and errors show the command; never with [stdin]. */
+    val line: String get() = (listOf("adb") + args).joinToString(" ")
+}
+
+/** `settings get`: prints the value, or `null` for an unset setting ([settingValue]). */
+internal data class SettingsGet(
+    val key: SettingKey,
+) : AdbCommand() {
+    init {
+        requireKnown(key)
+    }
+
+    override val args: List<String> = shell("settings", "get", key.ns.wire, key.key)
+}
+
+/** `settings put`: sets a tracked or harness setting to [value]. */
+internal data class SettingsPut(
+    val key: SettingKey,
+    val value: String,
+) : AdbCommand() {
+    init {
+        requireKnown(key)
+    }
+
+    override val args: List<String> = shell("settings", "put", key.ns.wire, key.key, value)
+}
+
+/** `settings delete`: back to unset, as the baseline had it. */
+internal data class SettingsDelete(
+    val key: SettingKey,
+) : AdbCommand() {
+    init {
+        requireKnown(key)
+    }
+
+    override val args: List<String> = shell("settings", "delete", key.ns.wire, key.key)
+}
+
+/** `content query`: the [projection] of the rows of [uri] where every condition holds ([contentRows]). */
+internal data class ContentQuery(
+    val uri: ContentUri,
+    val projection: List<Column>,
+    val where: List<Equals> = emptyList(),
+) : AdbCommand() {
+    init {
+        require(projection.isNotEmpty()) { "a query names its columns" }
+    }
+
+    override val args: List<String> =
+        shell(
+            listOf("content", "query", "--uri", uri.text, "--projection", projection.joinToString(":") { it.text }) +
+                if (where.isEmpty()) emptyList() else listOf("--where", whereClause(where)),
+        )
+}
+
+/** `content insert`: one row of [uri] with [bindings]. */
+internal data class ContentInsert(
+    val uri: ContentUri,
+    val bindings: List<Binding>,
+) : AdbCommand() {
+    init {
+        require(bindings.isNotEmpty()) { "an insert binds a column" }
+    }
+
+    override val args: List<String> =
+        shell(listOf("content", "insert", "--uri", uri.text) + bindings.flatMap { listOf("--bind", it.text) })
+}
+
+/** `content delete`: the rows of [uri] where every condition holds; never without one. */
+internal data class ContentDelete(
+    val uri: ContentUri,
+    val where: List<Equals>,
+) : AdbCommand() {
+    init {
+        require(where.isNotEmpty()) { "a delete names the rows it deletes" }
+    }
+
+    override val args: List<String> =
+        shell("content", "delete", "--uri", uri.text, "--where", whereClause(where))
+}
+
+/**
+ * `content write` of [request] to the debug provider's `config` (design §5.4): the request, with its
+ * key, goes on stdin and into no argument; [toString] shows only its size.
+ */
+internal class ContentWriteStdin(
+    request: ByteArray,
+) : AdbCommand() {
+    private val request = request.copyOf()
+
+    override val args: List<String> = shell("content", "write", "--uri", "$DEBUG_PROVIDER/config")
+
+    override val stdin: ByteArray get() = request.copyOf()
+
+    override fun toString(): String = "ContentWriteStdin(${request.size} bytes)"
+}
+
+/** `content read` of the debug provider's `status`: how the last request went, and its nonce. */
+internal data object ContentReadStatus : AdbCommand() {
+    override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_PROVIDER/status")
+}
+
+/** `am start` of one of the two intents the harness sends, at a package so that no chooser shows. */
+internal sealed class AmStart : AdbCommand()
+
+/** Sets an alarm in the clock app [pkg] without its UI: `SET_ALARM` with `SKIP_UI`. */
+internal data class SetAlarm(
+    val pkg: String,
+    val hour: Int,
+    val minute: Int,
+    val label: String? = null,
+) : AmStart() {
+    init {
+        requireOtherApp(pkg)
+        require(hour in HOURS && minute in MINUTES) { "$hour:$minute is not a time of day" }
+    }
+
+    override val args: List<String> =
+        shell(
+            listOf("am", "start", "-a", "android.intent.action.SET_ALARM", "-p", pkg) +
+                listOf("--ei", "$ALARM_EXTRA.HOUR", "$hour", "--ei", "$ALARM_EXTRA.MINUTES", "$minute") +
+                listOf("--ez", "$ALARM_EXTRA.SKIP_UI", "true") +
+                label?.let { listOf("--es", "$ALARM_EXTRA.MESSAGE", it) }.orEmpty(),
+        )
+}
+
+/** Opens [url], a page of the fake server as the phone reaches it, in the browser [pkg]. */
+internal data class View(
+    val pkg: String,
+    val url: String,
+) : AmStart() {
+    init {
+        requireOtherApp(pkg)
+        require(LOCAL_URL.matches(url)) { "'$url' is not a page on 127.0.0.1" }
+    }
+
+    override val args: List<String> = shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, "-p", pkg)
+}
+
+/** `am force-stop` of one of the task's apps ([TaskApps.packages]); never this app. */
+internal class ForceStop(
+    val pkg: String,
+    apps: TaskApps,
+) : AdbCommand() {
+    init {
+        require(!isOwnPackage(pkg)) { "never force-stop $pkg: the harness drives the task through it" }
+        require(pkg in apps.packages) { "$pkg is not one of the task's apps ${apps.packages}" }
+    }
+
+    override val args: List<String> = shell("am", "force-stop", pkg)
+
+    override fun toString(): String = "ForceStop($pkg)"
+}
+
+/** `pm clear` of one of the task's apps the reset clears ([TaskApps.cleared]); never this app. */
+internal class PmClear(
+    val pkg: String,
+    apps: TaskApps,
+) : AdbCommand() {
+    init {
+        require(!isOwnPackage(pkg)) { "never pm clear $pkg between tasks; only ClearOwnApp, at the end of a batch" }
+        require(pkg in apps.cleared) { "$pkg is not one of the apps the reset clears ${apps.cleared}" }
+    }
+
+    override val args: List<String> = shell("pm", "clear", pkg)
+
+    override fun toString(): String = "PmClear($pkg)"
+}
+
+/**
+ * `pm clear` of this app, which deletes its saved key and logs: only at the end of a batch, once the
+ * logs are pulled and accessibility is off (design §5.5).
+ */
+internal data object ClearOwnApp : AdbCommand() {
+    override val args: List<String> = shell("pm", "clear", OWN_PACKAGE)
+}
+
+/** `adb push` of the host file [local] to [EVAL_FILES_DIR] as [name]. */
+internal data class Push(
+    val local: Path,
+    val name: String,
+) : AdbCommand() {
+    init {
+        require(isFileName(name)) { "'$name' is not a file name" }
+    }
+
+    override val args: List<String> = listOf("push", local.toString(), "$EVAL_FILES_DIR/$name")
+}
+
+/** Lists [EVAL_FILES_DIR], one name per line, hidden ones too ([fileNames]). */
+internal data object Ls : AdbCommand() {
+    override val args: List<String> = shell("ls", "-1", "-A", EVAL_FILES_DIR)
+}
+
+/** Removes the entry [name] of [EVAL_FILES_DIR], a directory with what it holds; nothing outside it. */
+internal data class Rm(
+    val name: String,
+) : AdbCommand() {
+    init {
+        require(name.isNotEmpty() && '/' !in name && name != "." && name != "..") { "'$name' is not one entry" }
+    }
+
+    override val args: List<String> = shell("rm", "-r", "-f", "--", "$EVAL_FILES_DIR/$name")
+}
+
+/** `adb reverse`: the phone's [port] reaches the PC's (the gateway, the fake server). */
+internal data class Reverse(
+    val port: Int,
+) : AdbCommand() {
+    init {
+        requirePort(port)
+    }
+
+    override val args: List<String> = listOf("reverse", "tcp:$port", "tcp:$port")
+}
+
+/** Undoes [Reverse]. */
+internal data class ReverseRemove(
+    val port: Int,
+) : AdbCommand() {
+    init {
+        requirePort(port)
+    }
+
+    override val args: List<String> = listOf("reverse", "--remove", "tcp:$port")
+}
+
+/** `adb forward`: the PC's [port] reaches the phone's (the tool server). */
+internal data class Forward(
+    val port: Int,
+) : AdbCommand() {
+    init {
+        requirePort(port)
+    }
+
+    override val args: List<String> = listOf("forward", "tcp:$port", "tcp:$port")
+}
+
+/** Undoes [Forward]. */
+internal data class ForwardRemove(
+    val port: Int,
+) : AdbCommand() {
+    init {
+        requirePort(port)
+    }
+
+    override val args: List<String> = listOf("forward", "--remove", "tcp:$port")
+}
+
+/** `getprop` of [name]: its value, or an empty line when unset ([propertyValue]). */
+internal data class Getprop(
+    val name: String,
+) : AdbCommand() {
+    init {
+        require(PROPERTY_NAME.matches(name)) { "'$name' is not a property" }
+    }
+
+    override val args: List<String> = shell("getprop", name)
+}
+
+/** `dumpsys package` of [pkg]: its version and install state. */
+internal data class DumpsysPackage(
+    val pkg: String,
+) : AdbCommand() {
+    init {
+        require(PACKAGE_NAME.matches(pkg)) { "'$pkg' is not a package name" }
+    }
+
+    override val args: List<String> = shell("dumpsys", "package", pkg)
+}
+
+/** `dumpsys alarm`: the alarms set, among them the clock app's ([alarmTimes]). */
+internal data object DumpsysAlarm : AdbCommand() {
+    override val args: List<String> = shell("dumpsys", "alarm")
+}
+
+/** `dumpsys accessibility`: which services are bound, and which crashed. */
+internal data object DumpsysAccessibility : AdbCommand() {
+    override val args: List<String> = shell("dumpsys", "accessibility")
+}
+
+/** `dumpsys window`: among the rest, the window with the focus ([focusedPackage]). */
+internal data object DumpsysWindowFocus : AdbCommand() {
+    override val args: List<String> = shell("dumpsys", "window")
+}
+
+/** `pm list packages`: one `package:<name>` line per installed package. */
+internal data object ListPackages : AdbCommand() {
+    override val args: List<String> = shell("pm", "list", "packages")
+}
+
+/** A file or directory of this app, under its `files/`, that the harness pulls with [RunAsTar]. */
+internal sealed interface AppFile {
+    /** The path under `files/`. */
+    val path: String
+
+    /** The log directory of the session [id]. */
+    data class Session(
+        val id: SessionId,
+    ) : AppFile {
+        override val path: String get() = "sessions/${id.value}"
+    }
+
+    /** The tool server's audit log. */
+    data object McpAudit : AppFile {
+        override val path: String get() = "mcp/audit.jsonl"
+    }
+}
+
+/** A tar of [file] on stdout, read as this app (`run-as`, a debug build): its logs, nothing else. */
+internal data class RunAsTar(
+    val file: AppFile,
+) : AdbCommand() {
+    override val args: List<String> = execOut("run-as", OWN_PACKAGE, "tar", "-c", "-f", "-", "-C", "files", file.path)
+}
+
+/** The screen as PNG on stdout. */
+internal data object Screencap : AdbCommand() {
+    override val args: List<String> = execOut("screencap", "-p")
+}
+
+/** The keys the harness presses. */
+internal enum class Key(
+    val code: String,
+) {
+    WAKEUP("KEYCODE_WAKEUP"),
+    HOME("KEYCODE_HOME"),
+}
+
+/** `input keyevent` of [key]. */
+internal data class KeyEvent(
+    val key: Key,
+) : AdbCommand() {
+    override val args: List<String> = shell("input", "keyevent", key.code)
+}
+
+/** `wm dismiss-keyguard`: unlocks a device without a lock credential. */
+internal data object DismissKeyguard : AdbCommand() {
+    override val args: List<String> = shell("wm", "dismiss-keyguard")
+}
+
+/**
+ * Settings the harness sets for a batch and restores after it (design §5.5), besides the tracked
+ * ones ([TRACKED_SETTINGS]): the animation scales and staying awake.
+ */
+internal val HARNESS_SETTINGS: Set<SettingKey> =
+    setOf(
+        SettingKey(Namespace.GLOBAL, "window_animation_scale"),
+        SettingKey(Namespace.GLOBAL, "transition_animation_scale"),
+        SettingKey(Namespace.GLOBAL, "animator_duration_scale"),
+        SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in"),
+    )
+
+private fun shell(vararg words: String): List<String> = shell(words.asList())
+
+private fun shell(words: List<String>): List<String> = listOf("shell") + words.map(::shQuote)
+
+private fun execOut(vararg words: String): List<String> = listOf("exec-out") + words.map(::shQuote)
+
+private fun requireKnown(key: SettingKey) =
+    require(key in TRACKED_SETTINGS || key in HARNESS_SETTINGS) { "$key is neither tracked nor the harness's" }
+
+private fun requireOtherApp(pkg: String) =
+    require(PACKAGE_NAME.matches(pkg) && !isOwnPackage(pkg)) { "'$pkg' is not another app's package" }
+
+private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a port" }
+
+private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
+private const val ALARM_EXTRA = "android.intent.extra.alarm"
+private val PORTS = 1..65_535
+private val LOCAL_URL = Regex("http://127\\.0\\.0\\.1:[0-9]{1,5}(?:/[a-z0-9-]*)*")

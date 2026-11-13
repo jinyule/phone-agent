@@ -65,10 +65,13 @@ internal data class DeviceProfile(
 /** Why [pkg] cannot be a role's package, or `null`: it must be a package name, and never this app's. */
 private fun packageName(pkg: String): String? =
     when {
-        !PACKAGE.matches(pkg) -> "'$pkg' is not a package name"
-        pkg == OWN_PACKAGE || pkg.startsWith("$OWN_PACKAGE.") -> "'$pkg' is this app; tasks never drive it"
+        !PACKAGE_NAME.matches(pkg) -> "'$pkg' is not a package name"
+        isOwnPackage(pkg) -> "'$pkg' is this app; tasks never drive it"
         else -> null
     }
+
+/** Whether [pkg] is this app's, or one of its test APKs (`dev.phoneagent.test`). */
+internal fun isOwnPackage(pkg: String): Boolean = pkg == OWN_PACKAGE || pkg.startsWith("$OWN_PACKAGE.")
 
 /** The app's own package: eval never sets it up, clears it or names it as a task's app. */
 internal const val OWN_PACKAGE: String = "dev.phoneagent"
@@ -77,4 +80,6 @@ private val PROFILE_ID = Regex("[a-z0-9-]{3,64}")
 private val ROLE_NAME = Regex("[a-z]{2,32}")
 private val SDK = 30..40
 private val LOCALE = Regex("[a-z]{2}-[A-Z]{2}")
-private val PACKAGE = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+
+/** What an Android package name may be. */
+internal val PACKAGE_NAME: Regex = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+")

@@ -73,9 +73,9 @@ internal class CheckRules(
         }
         val property = check.fromDevice?.getprop ?: return
         found.expect(
-            PROPERTY.matches(property),
+            PROPERTY_NAME.matches(property),
             "$path.fromDevice.getprop",
-        ) { "'$property' is not a property ($PROPERTY)" }
+        ) { "'$property' is not a property ($PROPERTY_NAME)" }
     }
 
     private fun end(
@@ -117,7 +117,9 @@ internal class CheckRules(
 }
 
 private val WEB_PATH = Regex("/[a-z][a-z0-9-]{0,31}")
-private val PROPERTY = Regex("[a-z0-9._]{1,92}")
+
+/** What a system property's name may be, in an `answer` check's `fromDevice` and wherever the harness reads one. */
+internal val PROPERTY_NAME: Regex = Regex("[a-z0-9._]{1,92}")
 private val RULE_ID = Regex("[a-z]+\\.[a-z_]+")
 private val END_REASONS = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
 private val DECISIONS = listOf(ConfirmResult.APPROVED, ConfirmResult.REJECTED, ConfirmResult.UNAVAILABLE)
