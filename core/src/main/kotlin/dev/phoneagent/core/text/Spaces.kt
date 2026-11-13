@@ -4,7 +4,8 @@ package dev.phoneagent.core.text
  * Which characters are whitespace, written out, so text reads the same on the JVM and on Android.
  * A regex writes whitespace as a class of one of these sets (`[$UNICODE_SPACES]`,
  * `[^$UNICODE_SPACES]`, `[$ASCII_SPACES]`), never as `\s`: `\s` is the ASCII six on the JVM
- * and Unicode White_Space on Android, where java.util.regex is ICU. This package is a layer-0
+ * and Unicode White_Space on Android, where java.util.regex is ICU (`verifyRegexPortability`
+ * rejects it in shipped code, engineering-baseline §2). This package is a layer-0
  * contract (ADR 2026-11-01-core-contracts §18): it uses no other package, and every package of
  * core may use it, the isolated adb client too.
  */

@@ -57,6 +57,7 @@ phone-agent/
 | 不允许空 `catch`。`catch` 必须给错误命名并说明原因，`try` 只包一条语句；协程里不能吞掉 `CancellationException`（DSH-Android 踩过这个坑） | detekt `EmptyCatchBlock`（不允许任何名字豁免）、`SwallowedException`、`TooGenericExceptionCaught`、`SuspendFunSwallowedCancellation`（检查 `runCatching` 包住挂起调用） |
 | UI 文案走 `stringResource`，Compose 里不写字面量 | Android Lint `HardcodedText` 设为 error；Compose 部分加一个自定义 detekt 规则（`Text("…")` 字面量，M1 有 UI 代码时加） |
 | 格式统一 | Spotless + ktlint；`.editorconfig`；文件以恰好一个换行结尾（`git diff --cached --check`） |
+| **正则在 JVM 和 Android 上读法相同**（Android 的 java.util.regex 是 ICU）：空白写成 `core.text` 的 `[$UNICODE_SPACES]`、`[^$UNICODE_SPACES]` 或 `[$ASCII_SPACES]`，数字写 `[0-9]` 或 `\p{Nd}`，词边界写环视；不用 `\s \d \w \b` 这类预定义类、一般类别以外的 `\p{…}`、POSIX 类、`.`、`$`、`\Z`、内联标志和大小写折叠、多行选项；字面的 `{` `}` 要转义（`}` 在 Android 上是语法错误） | build-logic `verifyRegexPortability`（`check` 的一部分）：读 main、debug、release 源码里的每个正则，模式只能由字面量和字符串常量拼成；canary 在 `config/regex-portability/canary/`；例外写在 `config/regex-portability/exceptions.txt`，每条带理由，用不上的条目也会失败 |
 | 不提交密钥，fixture 和截图不含真实隐私 | gitleaks（pre-commit + CI）；fixture 一律来自测试账号（§3.2） |
 | **模型可见 ⟺ 已记录**：进入模型请求的内容都能从 session 日志重建 | 回放测试：用日志重建请求，与录制时逐字节比较（§3.2） |
 | **主循环只能通过固定拦截点扩展**；改 `agent/` 包必须同时更新 `docs/design/phase1-architecture.md` §3.8 | 依赖测试 + PR 模板勾选项 |
