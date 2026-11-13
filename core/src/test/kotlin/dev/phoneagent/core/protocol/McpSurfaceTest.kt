@@ -97,6 +97,22 @@ class McpSurfaceTest {
         Golden.assertMatches("mcp/exchanges.expected.txt", text)
     }
 
+    @Test
+    fun `client texts`() {
+        val texts = ClientTexts()
+        val lines =
+            listOf(
+                "openedFor(pc-client): ${texts.openedFor("pc-client")}",
+                "openedFor(none): ${texts.openedFor(null)}",
+                "continued: ${texts.continued}",
+                "idleEnd: ${texts.idleEnd}",
+                "queueFull: ${texts.queueFull}",
+                "paused: ${texts.paused}",
+                "notRun: ${texts.notRun}",
+            )
+        Golden.assertMatches("mcp/client-texts.expected.txt", lines.joinToString("\n"))
+    }
+
     private fun result(outcome: McpOutcome): JsonElement = Json.parseToJsonElement((outcome as McpOutcome.Reply).body)
 
     private fun render(

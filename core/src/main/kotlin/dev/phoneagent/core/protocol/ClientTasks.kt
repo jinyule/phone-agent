@@ -1,0 +1,377 @@
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.agent.AgentLoop
+import dev.phoneagent.core.agent.AgentSetup
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.TaskRuntime
+import dev.phoneagent.core.agent.UserInput
+import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.ToolResultRecorded
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import java.io.IOException
+
+/** Builds the task the client's calls run in (D8): the app's assembly, or a test harness. */
+public fun interface ClientLauncher {
+    /**
+     * A new task driven by [model]: its setup, whose `plan.model` is [model], whose system blocks
+     * are the MCP instructions (`McpInstructions.blocks`) and whose tools are the listed ones, with
+     * the screen presenter built for `model.info.capabilities.vision`, [ClientConfig.loopConfig] and
+     * the default interceptors only (anything that adds to the model view would show the log
+     * something the client never saw); a new session id; and the start settings: the app's
+     * security level, unattended when the server refuses what needs confirming (D9).
+     */
+    public suspend fun launch(model: ChatModel): ClientLaunch
+}
+
+/**
+ * A task [ClientLauncher.launch] built.
+ *
+ * @property setup what the loop runs with.
+ * @property sessionId the new session.
+ * @property settings record 1 of its log.
+ */
+public data class ClientLaunch(
+    val setup: AgentSetup,
+    val sessionId: SessionId,
+    val settings: TaskStarted,
+)
+
+/** How a client's call ends. */
+public sealed interface ClientAnswer {
+    /**
+     * A result for the client: the call's `tool/result` as its model view, or a fixed refusal
+     * ([ClientTexts]) for a call the phone did not run.
+     *
+     * @property result the result.
+     */
+    public data class Result(
+        val result: CallToolResult,
+    ) : ClientAnswer
+
+    /**
+     * No result can be given (the log is unreadable or lacks it): a JSON-RPC error.
+     *
+     * @property error the error.
+     */
+    public data class Failed(
+        val error: JsonRpcError,
+    ) : ClientAnswer
+}
+
+/** One `tools/call` from [ClientTasks.submit] until it is answered. */
+public interface ClientCall {
+    /**
+     * What the phone waits for while this call runs: the user (a confirmation, a question), a
+     * handoff, or the lock screen; `null` while it waits in the queue, runs, or is answered.
+     */
+    public val waitingFor: WaitReason?
+
+    /** Suspends until the call is answered. Cancelling the caller only stops the wait. */
+    public suspend fun answer(): ClientAnswer
+
+    /**
+     * The client gave the call up (it closed the stream or cancelled the request, D3): a queued
+     * call leaves the queue untouched, a running one stops the task's run, so a pending
+     * confirmation is withdrawn and the call is recorded CANCELLED; the next call resumes the task.
+     * Nothing happens once the call is answered. Returns once the stop is requested, not done.
+     */
+    public suspend fun cancel()
+}
+
+/**
+ * The tasks an MCP client's `tools/call`s run in (D6, D8, D10; design §3.2): at most one at a
+ * time, opened at the first call, ended by idling, a step limit, a failed turn or a stop. Calls run
+ * one by one in the order they were submitted, each as one step of the task's loop. All of it is
+ * stateless towards the protocol: the task belongs to the server, not to a connection.
+ *
+ * - Opening: [ClientLauncher.launch], `task/start`, and the user message [ClientTexts.openedFor]
+ *   with the client's name, so the first turn has the user input the loop needs.
+ * - A running call given up ([ClientCall.cancel]) stops the run with [StopCause.USER];
+ *   the task stays and the next call resumes it ([AgentLoop.resume], then [ClientTexts.continued]).
+ *   `session/resumed` makes the policy forget the screen, so a screen action needs an observe first.
+ * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
+ *   tool ending it, a failure), or any other stop. Calls still queued then are answered
+ *   [ClientTexts.notRun]. The next call opens a new task.
+ * - The user on the phone stopping the task, or [pause], ends it and pauses the server (D10): calls
+ *   are answered [ClientTexts.paused] until [allow].
+ * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
+ *
+ * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
+ * are answered only when their clients give up.
+ */
+public class ClientTasks(
+    private val launcher: ClientLauncher,
+    private val scope: CoroutineScope,
+    private val config: ClientConfig = ClientConfig(),
+    private val texts: ClientTexts = ClientTexts(),
+) {
+    private val mutex = Mutex()
+    private val pausedFlow = MutableStateFlow(false)
+    private val latestRun = MutableStateFlow<TaskRuntime?>(null)
+    private var current: ClientTask? = null
+    private var closed = false
+
+    /** Whether the user on the phone paused the computer's calls. */
+    public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+
+    /**
+     * The latest run of the computer's task, `null` before the first: what the phone shows, and
+     * where the user answers its prompts or stops it.
+     */
+    public val latest: StateFlow<TaskRuntime?> = latestRun.asStateFlow()
+
+    /**
+     * Queues [call] in the current task, opening one when there is none. Answered at once when the
+     * server is paused or closed, or the queue is full. Throws what the launcher and
+     * `AgentLoop.start` or `resume` throw (the session could not be created or reopened).
+     */
+    public suspend fun submit(call: McpOutcome.Call): ClientCall =
+        mutex.withLock {
+            val task = live()
+            when {
+                closed -> Refusal(texts.notRun)
+                pausedFlow.value -> Refusal(texts.paused)
+                task == null -> open(call)
+                else -> offer(task, call)
+            }
+        }
+
+    /** The current task unless it ended. */
+    private fun live(): ClientTask? = current?.takeIf { !it.ended }
+
+    /** The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow]. */
+    public suspend fun pause(): Unit =
+        mutex.withLock {
+            pausedFlow.value = true
+            val task = live() ?: return@withLock
+            if (task.stopped) task.ended = true else task.runtime.stop(StopCause.USER)
+        }
+
+    /** The user on the phone allows the computer's calls again. */
+    public fun allow() {
+        pausedFlow.value = false
+    }
+
+    /** The server closes: the task stops with [StopCause.SHUTDOWN], later calls are refused. */
+    public suspend fun close(): Unit =
+        mutex.withLock {
+            closed = true
+            val task = current ?: return@withLock
+            task.runtime.stop(StopCause.SHUTDOWN)
+        }
+
+    /** [call] queued in [task], or refused because the queue is full. */
+    private suspend fun offer(
+        task: ClientTask,
+        call: McpOutcome.Call,
+    ): ClientCall {
+        val queued = QueuedCall(call, task)
+        if (!task.driver.offer(queued)) return Refusal(texts.queueFull)
+        revive(task)
+        return queued
+    }
+
+    /** A new task with [call] queued, its first turn opened. */
+    private suspend fun open(call: McpOutcome.Call): ClientCall {
+        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit)
+        val launch = launcher.launch(driver)
+        val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
+        val task = ClientTask(this, driver, launch, runtime)
+        current = task
+        val queued = QueuedCall(call, task)
+        driver.offer(queued)
+        watch(task, runtime)
+        runtime.followup(input(texts.openedFor(call.client?.name)))
+        return queued
+    }
+
+    /** Resumes [task] when its run was stopped for a call given up. */
+    private suspend fun revive(task: ClientTask) {
+        if (!task.stopped) return
+        task.stopped = false
+        val runtime = AgentLoop.resume(task.launch.setup, scope)
+        task.runtime = runtime
+        watch(task, runtime)
+        runtime.followup(input(texts.continued))
+    }
+
+    /** Settles [task] once [runtime] stopped, its driver closed, or its turn ended under a running call. */
+    private fun watch(
+        task: ClientTask,
+        runtime: TaskRuntime,
+    ) {
+        latestRun.value = runtime
+        scope.launch {
+            merge(task.driver.changes, runtime.phase).first { task.over(runtime.phase.value) }
+            mutex.withLock { settle(task, runtime.phase.value) }
+        }
+    }
+
+    /**
+     * After [task]'s run ended in [phase]: releases its running call (its result is in the log).
+     * A stop for a call given up keeps the task (resumed now when calls wait); anything else ends
+     * it, a stop by the user pausing the server, and answers the calls still queued.
+     */
+    private suspend fun settle(
+        task: ClientTask,
+        phase: Phase,
+    ) {
+        task.driver.release()
+        val stopped = phase as? Phase.Stopped
+        if (stopped != null && task.stopping && !pausedFlow.value) {
+            task.stopping = false
+            task.stopped = true
+            if (task.driver.hasQueued()) revive(task)
+            return
+        }
+        if (stopped?.cause == StopCause.USER) pausedFlow.value = true
+        task.ended = true
+        val text = if (pausedFlow.value) texts.paused else texts.notRun
+        for (left in task.driver.close()) left.settle(Settled.Refused(text))
+    }
+
+    /** [call]'s client gave it up: out of the queue, or, running, the run stops; else nothing. */
+    internal suspend fun giveUp(call: QueuedCall): Unit =
+        mutex.withLock {
+            val task = call.task
+            if (!task.driver.withdraw(call) && task.driver.running() === call) {
+                task.stopping = true
+                task.runtime.stop(StopCause.USER)
+            }
+        }
+}
+
+/** How a queued call was settled. */
+internal sealed interface Settled {
+    /** It ran as tool call [id]; its result is in the log. */
+    class Ran(
+        val id: ToolCallId,
+    ) : Settled
+
+    /** It did not run: the client gets [text]. */
+    class Refused(
+        val text: String,
+    ) : Settled
+}
+
+/** One task of [ClientTasks]: its driver, its launch, the runtime of its current run. */
+internal class ClientTask(
+    val owner: ClientTasks,
+    val driver: ClientDriver,
+    val launch: ClientLaunch,
+    @Volatile var runtime: TaskRuntime,
+) {
+    /** Over: no more calls go to it. */
+    var ended = false
+
+    /** Its run is being stopped for a call given up. */
+    var stopping = false
+
+    /** Its run was stopped for a call given up; the next call resumes it. */
+    var stopped = false
+
+    private val taskId: TaskId get() = launch.setup.taskId
+
+    /** Whether its current run ended for the tasks' purposes, in [phase]. */
+    fun over(phase: Phase): Boolean =
+        phase is Phase.Stopped ||
+            driver.isClosed() ||
+            (driver.running() != null && (phase == Phase.Idle || phase == Phase.Done))
+
+    /** The answer to the call that ran as [id]: its `tool/result` from the log, projected. */
+    suspend fun resultOf(id: ToolCallId): ClientAnswer {
+        val files = launch.setup.files
+        val records =
+            try {
+                SessionStore.read(files).records
+            } catch (
+                @Suppress("SwallowedException") unreadable: IOException,
+            ) {
+                // A log that cannot be read has no result to show; nothing else may stand in, its
+                // message included (it may name files).
+                null
+            }
+        val record = records?.firstNotNullOfOrNull { (it.event as? ToolResultRecorded)?.takeIf { r -> r.callId == id } }
+        val result = record?.let { project(it) }
+        return result?.let { ClientAnswer.Result(it) } ?: INTERNAL
+    }
+
+    private suspend fun project(record: ToolResultRecorded): CallToolResult? =
+        try {
+            CallToolResult.of(record, taskId) {
+                launch.setup.files.blobs
+                    .get(it)
+            }
+        } catch (
+            @Suppress("SwallowedException") corrupted: IOException,
+        ) {
+            // A blob that no longer matches its hash is as missing as one that is gone.
+            null
+        }
+}
+
+/** A call queued in [task]. */
+internal class QueuedCall(
+    val request: McpOutcome.Call,
+    val task: ClientTask,
+) : ClientCall {
+    /** The arguments as the tool call's raw JSON. */
+    val args: String = request.arguments.toString()
+    private val settled = CompletableDeferred<Settled>()
+
+    override val waitingFor: WaitReason?
+        get() = if (task.driver.running() === this) (task.runtime.phase.value as? Phase.Waiting)?.reason else null
+
+    /** Answers this call [how]; the first settlement counts. */
+    fun settle(how: Settled) {
+        settled.complete(how)
+    }
+
+    override suspend fun answer(): ClientAnswer =
+        when (val how = settled.await()) {
+            is Settled.Ran -> task.resultOf(how.id)
+            is Settled.Refused -> refused(how.text)
+        }
+
+    override suspend fun cancel() {
+        task.owner.giveUp(this)
+    }
+}
+
+/** A call refused before it was queued. */
+private class Refusal(
+    private val text: String,
+) : ClientCall {
+    override val waitingFor: WaitReason? get() = null
+
+    override suspend fun answer(): ClientAnswer = refused(text)
+
+    override suspend fun cancel() {
+        // Answered already: nothing ran, so there is nothing to give up.
+    }
+}
+
+private fun refused(text: String): ClientAnswer =
+    ClientAnswer.Result(CallToolResult(listOf(ContentBlock.Text(text)), isError = true, meta = JsonObject(emptyMap())))
+
+private fun input(text: String): UserInput = UserInput(listOf(Part.Text(text)))
+
+private val INTERNAL = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))

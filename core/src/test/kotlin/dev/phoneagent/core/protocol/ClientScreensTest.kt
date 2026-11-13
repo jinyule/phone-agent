@@ -1,0 +1,154 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.Frame
+import dev.phoneagent.core.ports.ScreenFlag
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.protocol.ClientRig.Companion.call
+import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.testing.Screens
+import dev.phoneagent.core.testing.Screens.box
+import dev.phoneagent.core.testing.Screens.el
+import dev.phoneagent.core.testing.ScriptedScreen
+import dev.phoneagent.core.tools.PhaseOneTools
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.Base64
+
+/**
+ * What of the screen reaches the computer (D12, design §3.5), with the loop assembled as the app
+ * assembles it (the WP05 rules, the phase-1 tools, the presenter built for the driver's vision):
+ * exactly the model view, so a page that forbids capture and a withheld page send no screenshot,
+ * and a withheld page shows nothing of itself (its marks, `MARK…`).
+ */
+class ClientScreensTest {
+    private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
+    private val frame = Frame(byteArrayOf(7, 8, 9), "image/jpeg", 720, 1280, som = true)
+
+    private val look =
+        buildJsonObject {
+            put("image", true)
+            put("reason", "看一下")
+        }
+
+    /** A page of a bank app: everything on it is marked. */
+    private val bank: ScreenSnapshot =
+        Screens
+            .snapshot(
+                "s20",
+                listOf(
+                    el("e1", ElementRole.BUTTON, "返回", box(0, 30, 80, 90), setOf(ElementState.CLICKABLE)),
+                    el("e2", ElementRole.TEXT, "MARK_ELEMENT 余额 12,345.67", box(40, 200, 700, 260)),
+                ),
+            ).copy(pkg = "com.icbc", activity = "com.icbc.MARK_ACTIVITY")
+
+    private fun TestScope.rig(
+        screen: ScriptedScreen,
+        vision: Boolean = true,
+    ) = ClientRig(
+        this,
+        policy = rules.engine,
+        intents = rules.resolver,
+        screen = screen,
+        config = ClientConfig(vision = vision),
+        toolsFor = { seeing ->
+            PhaseOneTools.create(ScreenComponents(lexicon = rules.lexicon, vision = seeing).presenter)
+        },
+    )
+
+    private fun screenOf(page: ScreenSnapshot) = ScriptedScreen(page).apply { frame = this@ClientScreensTest.frame }
+
+    private suspend fun TestScope.observed(
+        page: ScreenSnapshot,
+        vision: Boolean = true,
+    ): Pair<CallToolResult, ScriptedScreen> {
+        val screen = screenOf(page)
+        val rig = rig(screen, vision)
+        val answer = async { rig.tasks.submit(call("phone_observe", arguments = look)).answer() }
+        runCurrent()
+        return ((answer.await() as ClientAnswer.Result).result) to screen
+    }
+
+    /** The answer to an observe of a readable page whose blobs were [damage]d after it ran. */
+    private suspend fun TestScope.damaged(damage: (MutableMap<String, ByteArray>, String) -> Unit): ClientAnswer {
+        val rig = rig(screenOf(Screens.CHAT))
+        val handle = rig.tasks.submit(call("phone_observe", arguments = look))
+        runCurrent()
+        val blobs =
+            rig.storage.files.keys
+                .filter { it.startsWith("sessions/pc1/blobs/") }
+        assertTrue(blobs.isNotEmpty())
+        for (blob in blobs) damage(rig.storage.files, blob)
+        return handle.answer()
+    }
+
+    private fun CallToolResult.images(): List<ContentBlock.Image> = content.filterIsInstance<ContentBlock.Image>()
+
+    private fun CallToolResult.text(): String =
+        content.filterIsInstance<ContentBlock.Text>().joinToString("\n") { it.text }
+
+    @Test
+    fun `with vision a readable page sends its screenshot, as the model would see it`() =
+        runTest {
+            val (result, screen) = observed(Screens.CHAT)
+            val image = result.images().single()
+            assertEquals(Base64.getEncoder().encodeToString(frame.bytes), image.data)
+            assertEquals("image/jpeg", image.mimeType)
+            assertEquals(1, screen.frameRequests.size)
+        }
+
+    @Test
+    fun `a page that forbids capture sends no screenshot, and says so`() =
+        runTest {
+            val (result, screen) = observed(Screens.CHAT.copy(flags = setOf(ScreenFlag.SECURE)))
+            assertEquals(emptyList<ContentBlock.Image>(), result.images())
+            assertTrue(result.text().contains("这一页禁止截屏，没有附截图"), result.text())
+            assertTrue(screen.frameRequests.isEmpty(), "never captured")
+        }
+
+    @Test
+    fun `a withheld page sends no screenshot and nothing of itself`() =
+        runTest {
+            val (result, screen) = observed(bank)
+            assertEquals(emptyList<ContentBlock.Image>(), result.images())
+            assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
+            assertTrue(
+                result.text().contains(
+                    dev.phoneagent.core.agent
+                        .LoopTexts()
+                        .screenWithheld,
+                ),
+                result.text(),
+            )
+            assertTrue(screen.frameRequests.isEmpty(), "never captured")
+        }
+
+    @Test
+    fun `a screenshot whose blob is gone or no longer matches gives no result at all`() =
+        runTest {
+            val internal = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))
+            assertEquals(internal, damaged { files, blob -> files.remove(blob) })
+            assertEquals(internal, damaged { files, blob -> files[blob] = byteArrayOf(1, 2) })
+        }
+
+    @Test
+    fun `without vision no page sends a screenshot`() =
+        runTest {
+            val (result, screen) = observed(Screens.CHAT, vision = false)
+            assertEquals(emptyList<ContentBlock.Image>(), result.images())
+            assertTrue(screen.frameRequests.isEmpty())
+        }
+}
