@@ -372,6 +372,30 @@ class HelperSurfacesTest {
             )
         }
 
+    @Test
+    fun aMuteTheHelperDidNotAnswerIsReportedOnceTheDisplayIsLost() =
+        runTest {
+            // WP14 r3 S-2: a helper that died in the call may have muted it, and one that was killed
+            // does not restore it.
+            val source = FakeSource()
+            val helper = FakeHelperCore(pid = 300)
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(helper)
+            runCurrent()
+            surfaces.ready(task)
+            helper.onCall = { call ->
+                if (call == "setAudioMuted com.mail true") {
+                    throw HelperCallException("$call: the helper is gone", IllegalStateException("gone"))
+                }
+            }
+
+            surfaces.started(task, "com.mail")
+            source.connect(null)
+            runCurrent()
+
+            assertEquals(setOf("com.mail"), surfaces.mutedOnLostDisplays.value)
+        }
+
     // handToUser (C4, C10, C14)
 
     @Test
