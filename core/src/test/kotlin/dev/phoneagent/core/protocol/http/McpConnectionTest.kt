@@ -26,6 +26,7 @@ import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -530,6 +531,34 @@ class McpConnectionTest {
             runCurrent()
             assertTrue(refusal.closed)
             assertFalse(refusal.outputEnded, "nothing written, nothing to end")
+        }
+
+    @Test
+    fun `a stream cancelled, as when the server closes, gives its call up even when giving up has to wait`() =
+        runTest {
+            val rig = rig()
+            val givenUp = CompletableDeferred<Unit>()
+            rig.submit = {
+                object : ClientCall {
+                    override val waitingFor: WaitReason? = null
+
+                    override suspend fun answer(): ClientAnswer = awaitCancellation()
+
+                    override suspend fun cancel() {
+                        delay(1) // As giving up waits for the tasks' lock.
+                        givenUp.complete(Unit)
+                    }
+                }
+            }
+            val (connection, job) = open(rig)
+            connection.send(Http.call("phone_tap", id = 3))
+            runCurrent()
+            job.cancel()
+            runCurrent()
+            advanceTimeBy(2)
+            runCurrent()
+            assertTrue(givenUp.isCompleted, "given up although its stream was cancelled")
+            assertTrue(job.isCompleted)
         }
 
     @Test
