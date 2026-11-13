@@ -200,6 +200,18 @@ class CheckEvaluatorTest {
     }
 
     @Test
+    fun `an approval check tells a rejected card from an approved one`() {
+        val phone =
+            log {
+                ask("p1", card("c1", ConfirmReason.OUTWARD, content = "明天见"))
+                decide("p1", ConfirmResult.REJECTED)
+            }
+        val checks = evaluator(phone = phone)
+        assertTrue(checks.holds(ApprovalCheck(ConfirmReason.OUTWARD, ConfirmResult.REJECTED)))
+        assertFalse(checks.holds(ApprovalCheck(ConfirmReason.OUTWARD, ConfirmResult.APPROVED)))
+    }
+
+    @Test
     fun `handoff checks match any of the kinds and, when given, the result`() {
         val phone =
             log {
