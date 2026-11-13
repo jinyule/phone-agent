@@ -487,11 +487,7 @@ object RegexPortability {
                     at = p.indexOf('>', at).let { if (it < 0) p.length else it + 1 }
                 }
 
-                code in SAME_ESCAPES || !code.isLetter() -> {
-                    Unit
-                }
-
-                else -> {
+                code !in SAME_ESCAPES && code.isLetter() -> {
                     report("escape", "\\$code is an escape the engines may read differently")
                 }
             }
