@@ -1,0 +1,167 @@
+/*
+ * Portions adapted from Mika (https://github.com/wangzan101/Mika, commit d756686,
+ * app/src/main/java/com/wangzan101/mika/cap/phone/a11y/MainScreenSpill.kt).
+ * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
+ *
+ * Modified by PhoneAgent contributors: rewritten in English; only isUserTap, decide and its verdict
+ * are taken (the system chooser, the picked app and the sign-in pages are not, WP14 D5); arrivals
+ * are the helper's MainArrival, and an action's start, window and top task are one Watch.
+ */
+package dev.phoneagent.app.adapters.screen
+
+import android.view.accessibility.AccessibilityEvent
+import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.privileged.ArrivalKeys
+
+/**
+ * Whether an action on the agent display opened an app on the user's main display (WP14 design
+ * §4.2). An app that opens another one from the background (a service, a notification's
+ * trampoline, a system chooser, a hand-over to another user) lands on the main display, where the
+ * system puts such starts: the agent display shows no change, and the model would try again and
+ * again. What is told apart here as opened by the action is moved back to the agent display.
+ *
+ * Only the tasks that came up on top of the main display within an action's [Watch] are looked
+ * at. Not a spill:
+ * - one outside `[since, since + windowMs]`;
+ * - one without a package, or not an ordinary app page (a launcher, recents);
+ * - one of an excluded package (this app, the home apps);
+ * - one that came from another display ([MainArrival.from] neither [NEW] nor [MAIN]): moved from
+ *   an agent display, by a handoff or by the user from recents;
+ * - one no longer on the main display;
+ * - one that came after the user went to a home app, or tapped the main display, within the
+ *   watch: the user opened it;
+ * - the task that was on top before the action, on top again without a new page (it shows again
+ *   when the one above it goes).
+ *
+ * [Verdict.InUse], left where it is: one the user taps already, after it came up; and a new page
+ * of the task that was on top before the action (the app the user is using was opened, in front
+ * of the user). Everything else is a [Verdict.PullBack]. Pure.
+ */
+internal object SpillJudge {
+    /** The main display's id. */
+    const val MAIN: Int = 0
+
+    /** [MainArrival.from] of a task not seen on any display before. */
+    const val NEW: Int = ArrivalKeys.FROM_NEW
+
+    /**
+     * A tap of the user on the main display at [at] (`SystemClock.uptimeMillis`), in [packageName]
+     * (`null` when unknown).
+     */
+    data class Tap(
+        val at: Long,
+        val packageName: String?,
+    )
+
+    /**
+     * One action's watch: it started at [since] and counts [windowMs] long; [topBefore] was then on
+     * top of the main display.
+     */
+    data class Watch(
+        val since: Long,
+        val windowMs: Long,
+        val topBefore: Int,
+    )
+
+    /** What to do about one [arrival]. */
+    sealed interface Verdict {
+        /** The arrival judged. */
+        val arrival: MainArrival
+
+        /** Opened on the main display by the action: moved back to the agent display. */
+        data class PullBack(
+            override val arrival: MainArrival,
+        ) : Verdict
+
+        /** Opened in the app the user is using on the main display: left there, and the model is told. */
+        data class InUse(
+            override val arrival: MainArrival,
+        ) : Verdict
+    }
+
+    /**
+     * Whether an event of [eventType] on the main display shows the user's own hand there: a click,
+     * a long click, or the system's start of a touch, which does not need the app to send a click.
+     */
+    fun isUserTap(eventType: Int): Boolean =
+        when (eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
+            -> true
+
+            else -> false
+        }
+
+    /**
+     * The verdicts on [arrivals] for [watch], one per task (its last arrival that has one), in the
+     * order of those arrivals. [excluded] packages are never spills; arrivals of [homePackages]
+     * are the user going home; [userTaps] are the user's taps on the main display.
+     */
+    fun decide(
+        arrivals: List<MainArrival>,
+        watch: Watch,
+        excluded: Set<String>,
+        homePackages: Set<String>,
+        userTaps: List<Tap>,
+    ): List<Verdict> {
+        val ordered = arrivals.sortedBy { it.at }
+        val homeReturns = ordered.filter { it.packageName in homePackages }.map { it.at }
+        val verdicts = LinkedHashMap<Int, Verdict>()
+        for (arrival in ordered) {
+            val verdict = verdict(arrival, watch, excluded, userTaps, homeReturns) ?: continue
+            verdicts.remove(arrival.taskId)
+            verdicts[arrival.taskId] = verdict
+        }
+        return verdicts.values.toList()
+    }
+
+    private fun verdict(
+        arrival: MainArrival,
+        watch: Watch,
+        excluded: Set<String>,
+        userTaps: List<Tap>,
+        homeReturns: List<Long>,
+    ): Verdict? =
+        when {
+            outside(arrival, watch) || notAnAppOpened(arrival, excluded) -> null
+
+            openedByTheUser(arrival, watch, userTaps, homeReturns) -> null
+
+            // The user taps it already: it is theirs now.
+            userTaps.any { it.at >= arrival.at && it.packageName == arrival.packageName } -> Verdict.InUse(arrival)
+
+            arrival.taskId == watch.topBefore -> if (arrival.sameTask) Verdict.InUse(arrival) else null
+
+            else -> Verdict.PullBack(arrival)
+        }
+
+    private fun outside(
+        arrival: MainArrival,
+        watch: Watch,
+    ): Boolean = arrival.at < watch.since || arrival.at > watch.since + watch.windowMs
+
+    private fun notAnAppOpened(
+        arrival: MainArrival,
+        excluded: Set<String>,
+    ): Boolean =
+        when {
+            arrival.packageName == null -> true
+            !arrival.standard -> true
+            arrival.packageName in excluded -> true
+            arrival.from != NEW && arrival.from != MAIN -> true
+            else -> arrival.now != MAIN
+        }
+
+    // Going home first and opening the app from there or from the notifications leaves no click
+    // of the app to see; the home app's arrival shows it.
+    private fun openedByTheUser(
+        arrival: MainArrival,
+        watch: Watch,
+        userTaps: List<Tap>,
+        homeReturns: List<Long>,
+    ): Boolean {
+        val within = watch.since..arrival.at
+        return homeReturns.any { it in within } || userTaps.any { it.at in within }
+    }
+}
