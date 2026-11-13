@@ -78,6 +78,22 @@ class McpAuditTest {
         }
 
     @Test
+    fun `given no clock, a line is timed by the system's`() =
+        runTest {
+            val before = System.currentTimeMillis()
+            assertTrue(McpAudit(storage).refused(call(7), RefusalText.PAUSED, null))
+            val after = System.currentTimeMillis()
+            val time =
+                Json
+                    .parseToJsonElement(text().trim())
+                    .jsonObject
+                    .getValue("time")
+                    .jsonPrimitive.content
+                    .toLong()
+            assertTrue(time in before..after, "time $time, called between $before and $after")
+        }
+
+    @Test
     fun `past twice its lines the file keeps the last of them`() =
         runTest {
             for (id in 1L..20L) audit.refused(call(id), RefusalText.PAUSED, null)
