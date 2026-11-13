@@ -160,6 +160,7 @@ core/src/test/resources/sessions/<scenario>/
 - 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
 - live 录制（真模型、真机）：WP11。
+- 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
 
 **原则**：修 fixture，不修归一化器。任何非平凡的、模型可见或用户可见的改动，**同一个 PR 里**就要更新相应的 fixture（`record-session` 技能列出要跑的命令）。
 
