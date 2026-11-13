@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.assertThrows
 
 /** The audit file of refusals: what a line holds, how the file rolls over, what a failure does. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -145,6 +146,17 @@ class McpAuditTest {
                     if (holding) awaitCancellation()
                 }
             }
+        }
+    }
+
+    @Test
+    fun `it keeps 10 to 10,000 lines, anything else fails where it is built`() {
+        McpAudit(storage, maxLines = 10)
+        McpAudit(storage, maxLines = 10_000)
+        assertEquals(1_000, McpAudit.DEFAULT_LINES)
+        for (lines in listOf(9, 10_001)) {
+            val failure = assertThrows<IllegalArgumentException> { McpAudit(storage, maxLines = lines) }
+            assertEquals("maxLines must be in 10..10000, got $lines", failure.message)
         }
     }
 

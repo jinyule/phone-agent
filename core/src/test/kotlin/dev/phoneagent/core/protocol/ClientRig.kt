@@ -121,7 +121,10 @@ internal class ClientRig(
             ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
         }
 
-    val tasks = ClientTasks(launcher, loopScope, storage, config, texts, clock)
+    /** The one audit of [storage], as the storage's owner creates it. */
+    val audit = McpAudit(storage, clock)
+
+    val tasks = ClientTasks(launcher, loopScope, audit, config, texts)
 
     /** Task [n]'s files (from 1). */
     fun files(n: Int): SessionFiles = launches[n - 1].setup.files

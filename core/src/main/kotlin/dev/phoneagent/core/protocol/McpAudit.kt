@@ -41,24 +41,38 @@ internal enum class RefusalText(
  * arguments, which may hold what was to be typed. Like the session log, the file stays on the
  * phone (AGENTS.md §6).
  *
- * Size: the file keeps at least the last [maxLines] lines and never more than twice that; past
- * that it is rewritten with the last [maxLines] (a torn last line dropped). A line counts from
- * before it is written, its caller cancelled or not, so a line that failed or was never written
- * only brings the rewrite forward, which counts the file's whole lines anew. A line has reached the
- * OS when [refused] returns (it survives the app being killed), not necessarily the device. Safe
- * to call from any coroutine.
+ * One audit per storage: whoever owns [storage] (the app for its files dir) creates it, gives it to
+ * every [ClientTasks] on that storage and closes it when the process is done with the file. A
+ * second audit over the same storage loses lines: its rewrite replaces the file under the first
+ * one's open handle. [ClientTasks.close] leaves the audit open, so a closed server's late refusals
+ * are written too.
+ *
+ * Size: the file keeps at least the last [maxLines] lines (10–10,000, else
+ * [IllegalArgumentException]) and never more than twice that; past that it is rewritten with the
+ * last [maxLines] (a torn last line dropped). A line counts from before it is written, its caller
+ * cancelled or not, so a line that failed or was never written only brings the rewrite forward,
+ * which counts the file's whole lines anew. A line has reached the OS when [refused] returns (it
+ * survives the app being killed), not necessarily the device. Safe to call from any coroutine.
  */
-internal class McpAudit(
+public class McpAudit(
     private val storage: StoragePort,
-    private val clock: Clock,
-    private val maxLines: Int,
+    private val clock: Clock = Clock.System,
+    private val maxLines: Int = DEFAULT_LINES,
 ) {
+    init {
+        require(maxLines in MIN_LINES..MAX_LINES) { "maxLines must be in $MIN_LINES..$MAX_LINES, got $maxLines" }
+    }
+
     private val mutex = Mutex()
     private var appender: StorageAppender? = null
     private var lines = 0
+    private var closed = false
 
-    /** Appends the line of [call], refused with [text] in [task]; `false` when it could not be written. */
-    suspend fun refused(
+    /**
+     * Appends the line of [call], refused with [text] in [task]; `false` when it could not be
+     * written, or the audit is closed.
+     */
+    internal suspend fun refused(
         call: McpOutcome.Call,
         text: RefusalText,
         task: TaskId?,
@@ -71,8 +85,18 @@ internal class McpAudit(
                 put("text", text.key)
                 put("taskId", task?.value)
             }
-        return mutex.withLock { written("$line\n".encodeToByteArray()) }
+        return mutex.withLock { !closed && written("$line\n".encodeToByteArray()) }
     }
+
+    /**
+     * Closes the file for good, after a line being written: later refusals are not written, so not
+     * sent either. For the owner, once nothing answers through this audit any more. Idempotent.
+     */
+    public suspend fun close(): Unit =
+        mutex.withLock {
+            closed = true
+            dropped()
+        }
 
     private suspend fun written(line: ByteArray): Boolean {
         try {
@@ -106,6 +130,12 @@ internal class McpAudit(
         return storage.openAppender(AUDIT_PATH).also { appender = it }
     }
 
+    /** Defaults. */
+    public companion object {
+        /** The file keeps the last thousand refusals. */
+        public const val DEFAULT_LINES: Int = 1_000
+    }
+
     /** Closes the appender, if one is open. */
     private suspend fun dropped() {
         val open = appender ?: return
@@ -122,3 +152,6 @@ internal class McpAudit(
 
 /** Where the audit file lives in the app's storage. */
 internal val AUDIT_PATH: StoragePath = StoragePath("mcp/audit.jsonl")
+
+private const val MIN_LINES = 10
+private const val MAX_LINES = 10_000

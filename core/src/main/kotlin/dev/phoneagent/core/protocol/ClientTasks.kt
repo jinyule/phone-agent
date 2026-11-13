@@ -11,8 +11,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Part
-import dev.phoneagent.core.ports.Clock
-import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.session.SessionFollower
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
@@ -128,8 +126,9 @@ public interface ClientCall {
  *   was given up just then.
  * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
  * - A call answered [ClientTexts.queueFull], [ClientTexts.paused] or [ClientTexts.notRun] gets
- *   the text only once its line is in the audit file `mcp/audit.jsonl` of [storage] (`McpAudit`,
- *   [ClientConfig.auditLines]); when the line cannot be written it gets an internal error instead.
+ *   the text only once its line is in the audit file of [audit]; when the line cannot be written
+ *   it gets an internal error instead. The audit is the one of its storage, created and closed by
+ *   the storage's owner and shared by every [ClientTasks] on it; [close] leaves it open.
  *
  * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
  * are answered only when their clients give up.
@@ -137,14 +136,12 @@ public interface ClientCall {
 public class ClientTasks(
     private val launcher: ClientLauncher,
     private val scope: CoroutineScope,
-    storage: StoragePort,
+    /** Where refusals are written before they are answered: its storage's one audit, not closed here. */
+    internal val audit: McpAudit,
     private val config: ClientConfig = ClientConfig(),
     /** The fixed texts of the tasks and their calls; the server's progress messages too. */
     public val texts: ClientTexts = ClientTexts(),
-    clock: Clock = Clock.System,
 ) {
-    /** Where refusals are written before they are answered. */
-    internal val audit = McpAudit(storage, clock, config.auditLines)
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
@@ -198,7 +195,10 @@ public class ClientTasks(
         pausedFlow.value = false
     }
 
-    /** The server closes: the task stops with [StopCause.SHUTDOWN], later calls are refused. */
+    /**
+     * The server closes: the task stops with [StopCause.SHUTDOWN], later calls are refused (and
+     * audited: the audit stays open, its owner closes it).
+     */
     public suspend fun close(): Unit =
         mutex.withLock {
             closed = true

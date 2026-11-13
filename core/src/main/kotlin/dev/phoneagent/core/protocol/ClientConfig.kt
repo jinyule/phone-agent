@@ -13,8 +13,6 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property maxSteps calls one task runs before it ends with `LIMIT`, 1–1000 (its `maxStepsPerTurn`).
  * @property waitForUserMs how long a confirmation or a handoff of the task waits for the user on the
  *   phone, 10 seconds to 15 minutes (shorter than in the app: clients time their requests out).
- * @property auditLines the refusals the audit file keeps at least, 10–10,000; it never holds more
- *   than twice that (`McpAudit`).
  */
 public data class ClientConfig(
     val vision: Boolean = true,
@@ -22,7 +20,6 @@ public data class ClientConfig(
     val queueLimit: Int = DEFAULT_QUEUE_LIMIT,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val waitForUserMs: Long = DEFAULT_WAIT_FOR_USER_MS,
-    val auditLines: Int = DEFAULT_AUDIT_LINES,
 ) {
     init {
         require(idleMs in MIN_IDLE_MS..MAX_IDLE_MS) { "idleMs must be in $MIN_IDLE_MS..$MAX_IDLE_MS, got $idleMs" }
@@ -30,9 +27,6 @@ public data class ClientConfig(
         require(maxSteps in 1..MAX_STEPS) { "maxSteps must be in 1..$MAX_STEPS, got $maxSteps" }
         require(waitForUserMs in MIN_WAIT_MS..MAX_WAIT_MS) {
             "waitForUserMs must be in $MIN_WAIT_MS..$MAX_WAIT_MS, got $waitForUserMs"
-        }
-        require(auditLines in MIN_AUDIT_LINES..MAX_AUDIT_LINES) {
-            "auditLines must be in $MIN_AUDIT_LINES..$MAX_AUDIT_LINES, got $auditLines"
         }
     }
 
@@ -53,9 +47,6 @@ public data class ClientConfig(
 
         /** Five minutes for the user on the phone. */
         public const val DEFAULT_WAIT_FOR_USER_MS: Long = 5 * MINUTE_MS
-
-        /** The audit file keeps the last thousand refusals. */
-        public const val DEFAULT_AUDIT_LINES: Int = 1_000
     }
 }
 
@@ -66,5 +57,3 @@ private const val MAX_QUEUE_LIMIT = 16
 private const val MAX_STEPS = 1000
 private const val MIN_WAIT_MS = 10_000L
 private const val MAX_WAIT_MS = 15 * MINUTE_MS
-private const val MIN_AUDIT_LINES = 10
-private const val MAX_AUDIT_LINES = 10_000

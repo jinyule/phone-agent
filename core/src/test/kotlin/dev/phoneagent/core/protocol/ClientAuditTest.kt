@@ -3,7 +3,9 @@
 package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
+import dev.phoneagent.core.storage.FileStoragePort
 import dev.phoneagent.core.testing.FakeTool
+import dev.phoneagent.core.testing.InMemoryStoragePort
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.CompletableDeferred
@@ -24,10 +26,20 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 /** The refusals of the computer's calls, each in the audit file before it is answered (ADR §2). */
 class ClientAuditTest {
     private val texts = ClientTexts()
+
+    @TempDir
+    lateinit var root: Path
+
+    /** Tasks on [audit] that open none: every call here is refused. */
+    private fun TestScope.owner(audit: McpAudit) =
+        ClientTasks(ClientLauncher { error("no task opens while paused or closed") }, backgroundScope, audit)
 
     /** A WRITE tool `phone_tap`, held at [gate]. */
     private fun taps(gate: CompletableDeferred<Unit> = CompletableDeferred(Unit)) =
@@ -140,6 +152,97 @@ class ClientAuditTest {
             assertAudited(rig, 2, ran(rig, tap(2)), RefusalText.PAUSED, null)
         }
 
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `one audit for a storage keeps every server's lines, a closed one's late refusal included`() =
+        runTest {
+            val storage = FileStoragePort(root)
+            val audit = McpAudit(storage)
+            val first = owner(audit)
+            first.pause()
+            val one = first.submit(tap(1)).answer()
+            first.close()
+            val second = owner(audit)
+            second.pause()
+            val two = second.submit(tap(2)).answer()
+            val three = first.submit(tap(3)).answer()
+            val four = second.submit(tap(4)).answer()
+            assertEquals(
+                listOf(texts.paused, texts.paused, texts.notRun, texts.paused),
+                listOf(one, two, three, four).map { it.result().text() },
+            )
+            assertEquals(listOf(1L, 2L, 3L, 4L), ids(storage.read(AUDIT_PATH)), "every answer sent has its line")
+            audit.close()
+        }
+
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `two servers on one audit, refusing in turn past a rewrite of the file, lose no line`() =
+        runTest {
+            val storage = FileStoragePort(root)
+            val audit = McpAudit(storage, maxLines = 10)
+            val servers = List(2) { owner(audit).also { server -> server.pause() } }
+            for (id in 1..25) {
+                val answer = servers[id % 2].submit(tap(id)).answer()
+                assertEquals(texts.paused, answer.result().text())
+            }
+            val ids = ids(storage.read(AUDIT_PATH))
+            assertTrue(ids.size in 10..20, "${ids.size} lines kept")
+            assertEquals((25L - ids.size + 1..25L).toList(), ids, "the last lines, none missing")
+            audit.close()
+        }
+
+    @Test
+    fun `the audit's owner closes it, closing the tasks does not, and a closed audit sends no refusal`() =
+        runTest {
+            val storage = InMemoryStoragePort()
+            val audit = McpAudit(storage)
+            val tasks = owner(audit)
+            tasks.pause()
+            assertEquals(
+                texts.paused,
+                tasks
+                    .submit(tap(1))
+                    .answer()
+                    .result()
+                    .text(),
+            )
+            assertEquals(1, storage.openAppenders)
+            tasks.close()
+            assertEquals(
+                texts.notRun,
+                tasks
+                    .submit(tap(2))
+                    .answer()
+                    .result()
+                    .text(),
+                "audited after closing",
+            )
+            assertEquals(1, storage.openAppenders, "the tasks do not own the audit")
+            audit.close()
+            assertEquals(0, storage.openAppenders, "its owner closed it")
+            assertEquals(INTERNAL_ERROR, tasks.submit(tap(3)).answer(), "no line, so no text")
+            audit.close()
+            assertEquals(listOf(1L, 2L), ids(storage.read(AUDIT_PATH)))
+            assertEquals(0, storage.openAppenders)
+        }
+
+    /** The request ids of the audit file [bytes], in order. */
+    private fun ids(bytes: ByteArray?): List<Long> =
+        bytes
+            ?.decodeToString()
+            .orEmpty()
+            .lines()
+            .filter { it.isNotEmpty() }
+            .map {
+                Json
+                    .parseToJsonElement(it)
+                    .jsonObject
+                    .getValue("id")
+                    .jsonPrimitive.content
+                    .toLong()
+            }
+
     /** The audit file's lines, by request id. */
     private suspend fun audited(rig: ClientRig): Map<JsonElement, JsonObject> =
         rig.storage
@@ -173,5 +276,6 @@ class ClientAuditTest {
         val INTEGER = buildJsonObject { put("type", "integer") }
         val INTERNAL_ERROR = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))
         const val MARK = "MARK_AUDIT_ARGUMENT"
+        const val PROBE_TIMEOUT_S = 30L
     }
 }

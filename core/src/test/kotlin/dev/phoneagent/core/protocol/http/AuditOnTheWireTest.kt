@@ -1,10 +1,10 @@
 package dev.phoneagent.core.protocol.http
 
 import dev.phoneagent.core.protocol.AUDIT_PATH
-import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.ClientRig
 import dev.phoneagent.core.protocol.ClientTasks
+import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.storage.FileStoragePort
 import dev.phoneagent.core.testing.FakeTool
 import kotlinx.coroutines.test.runTest
@@ -25,7 +25,7 @@ class AuditOnTheWireTest {
         runTest {
             val storage = FileStoragePort(root)
             val tasks =
-                ClientTasks(ClientLauncher { error("paused") }, backgroundScope, storage, ClientConfig(auditLines = 10))
+                ClientTasks(ClientLauncher { error("paused") }, backgroundScope, McpAudit(storage, maxLines = 10))
             tasks.pause()
             val rig = HttpRig(this, ClientRig(this, listOf(FakeTool("phone_tap"))))
             rig.submit = { tasks.submit(it) }
