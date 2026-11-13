@@ -37,9 +37,11 @@ internal class ReplyFacts(
 
 /**
  * The [ReplyFacts] of [metadata], a reply to a request for [requested]. A reply records a
- * server-side fallback when it has `fallbacks` or a `fallback_message` round; only then does
- * `served_model` name its key, since without one it is the server's name of the model asked for (a
- * dated name for an alias), and only then are rounds declined.
+ * server-side fallback when `fallbacks` holds `fallback` blocks or `usage_iterations` a
+ * `fallback_message` round; only then does `served_model` name its key, since without one it is the
+ * server's name of the model asked for (a dated name for an alias), and only then are rounds
+ * declined. `fallbacks` absent, JSON null or empty holds no blocks; any other shape than an array
+ * of `fallback` blocks is unreadable and holds none either.
  */
 internal fun replyFacts(
     metadata: JsonObject?,
@@ -47,13 +49,12 @@ internal fun replyFacts(
 ): ReplyFacts {
     val entries = entries(metadata?.get(USAGE_ITERATIONS))
     val dropped = thinkingDropped(metadata?.get(INPUT_TRANSFORMATIONS))
-    val fallbacks = metadata?.get(FALLBACKS)
-    val fallback =
-        (fallbacks != null && fallbacks !is JsonNull) || entries.orEmpty().any { it.type == FALLBACK_MESSAGE }
+    val blocks = entries(metadata?.get(FALLBACKS))?.takeIf { all -> all.all { it.type == FALLBACK } }
+    val fallback = blocks.orEmpty().isNotEmpty() || entries.orEmpty().any { it.type == FALLBACK_MESSAGE }
     val servedBy = metadata?.get(SERVED_MODEL).takeIf { fallback }
     val served = servedBy?.let(::modelId)
     val compaction = entries?.let(::compactionRounds)
-    val firstAsked = firstHopAsked(fallbacks, requested)
+    val firstAsked = firstHopAsked(blocks, requested)
     val declined = entries?.let { if (fallback) declinedRounds(it, served, firstAsked) else emptyList() }
     // An unreadable usage_iterations adds nothing, whichever of its rounds is out of shape.
     return ReplyFacts(
@@ -61,7 +62,8 @@ internal fun replyFacts(
         compaction.takeIf { declined != null } ?: RoundTokens(0, 0),
         declined.takeIf { compaction != null }.orEmpty(),
         dropped == true,
-        compaction != null && declined != null && dropped != null && (servedBy == null || served != null),
+        compaction != null && declined != null && dropped != null && blocks != null &&
+            (servedBy == null || served != null),
     )
 }
 
@@ -69,14 +71,14 @@ internal fun replyFacts(
  * Whether a first declined `message` round is the [requested] model's: the first `fallback` block's
  * `from.model` echoes the model string the request sent when that model declined, so a block naming
  * another model means sticky routing went straight to that one, whose round it is. Without a
- * readable `from.model` (no block, or a block without it) the round is the requested model's.
+ * readable `from.model` (no [blocks], or a first block without it) the round is the requested
+ * model's.
  */
 private fun firstHopAsked(
-    fallbacks: JsonElement?,
+    blocks: List<MetadataEntry>?,
     requested: ModelId,
 ): Boolean {
-    val block = (fallbacks as? JsonArray)?.firstOrNull() as? JsonObject
-    val from = (block?.get("from") as? JsonObject)?.get("model")?.let(::modelId)
+    val from = (blocks?.firstOrNull()?.fields?.get("from") as? JsonObject)?.get("model")?.let(::modelId)
     return from == null || from == requested
 }
 
@@ -200,5 +202,6 @@ private const val COMPACTION = "compaction"
 private const val MESSAGE = "message"
 private const val FALLBACK_MESSAGE = "fallback_message"
 private const val FALLBACKS = "fallbacks"
+private const val FALLBACK = "fallback"
 private const val SERVED_MODEL = "served_model"
 private const val THINKING_DROPPED = "thinking_dropped"

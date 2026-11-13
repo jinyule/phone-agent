@@ -72,10 +72,12 @@ public data class TokenStatsKey(
  * @property compactionOutputTokens output of those compaction rounds; not part of [outputTokens].
  * @property unreadableMetadata complete replies whose `usage_iterations` or `input_transformations`
  *   is there but not in the documented shape (an array of objects, each with a string `type`;
- *   compaction and declined rounds with whole token counts in 0..[Int.MAX_VALUE]), or that record a
- *   fallback with a `served_model` that is not a model name. Nothing of such a field is counted, so
- *   a compaction or declined round may be missing from the sums; the reply counts as usual (under
- *   the requested model when `served_model` is the unreadable field).
+ *   compaction and declined rounds with whole token counts in 0..[Int.MAX_VALUE]), whose `fallbacks`
+ *   is there but not an array of `fallback` blocks (JSON null and `[]` hold no blocks and are
+ *   readable), or that record a fallback with a `served_model` that is not a model name. Nothing of
+ *   such a field is counted, so a compaction or declined round may be missing from the sums; the
+ *   reply counts as usual (under the requested model when `served_model` is the unreadable field,
+ *   or when `fallbacks` is and no `fallback_message` round records the fallback).
  * @property thinkingDropped complete replies whose `input_transformations` holds a
  *   `thinking_dropped` entry: the server left a stale thinking block out of the request.
  * @property declinedRounds rounds this model declined in a server-side fallback of complete
@@ -139,13 +141,13 @@ public data class TokenTally internal constructor(
  *   `step/start` first (attempt numbers start over in each step, so an attempt of the same number
  *   after it is another request), or the end of [records], makes it [TokenTally.interrupted].
  *   A reply is keyed by its own provider and model (the model the request named), except that a
- *   complete one recording a server-side fallback (`fallbacks`, or a `fallback_message` round) is
- *   keyed by the model that served it (`served_model`, as the server names it); the rounds the
- *   fallback declined count apart ([TokenTally.declinedRounds]). Without a fallback `served_model`
- *   is not used: it is the server's name of the model asked for, which for an alias is a dated name,
- *   and one model would make two rows. An `assistant/attempt` is keyed by the latest
- *   `request/header` before it; an attempt with no header before it is not counted (the loop
- *   always writes one first).
+ *   complete one recording a server-side fallback (`fallback` blocks in `fallbacks`, or a
+ *   `fallback_message` round) is keyed by the model that served it (`served_model`, as the server
+ *   names it); the rounds the fallback declined count apart ([TokenTally.declinedRounds]). Without a
+ *   fallback `served_model` is not used: it is the server's name of the model asked for, which for
+ *   an alias is a dated name, and one model would make two rows. An `assistant/attempt` is keyed by
+ *   the latest `request/header` before it; an attempt with no header before it is not counted (the
+ *   loop always writes one first).
  * - Side requests: each `side/request` is one request, keyed by its provider and model. A
  *   completed `side/response` counts by its usage like a reply, a server-side fallback included; a
  *   failed one is [TokenTally.failed]; one with no response is [TokenTally.interrupted], unless it

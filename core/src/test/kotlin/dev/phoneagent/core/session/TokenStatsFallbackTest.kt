@@ -131,4 +131,57 @@ class TokenStatsFallbackTest {
             { assertEquals(unreadable, stats(sticky), "sticky") },
         )
     }
+
+    // What records a fallback: a `fallbacks` array of `fallback` blocks, or a `fallback_message` round.
+    // Without one, served_model is the server's (dated) name of the model asked for and is not used.
+
+    @Test
+    fun `fallbacks absent, null or empty records no fallback and is readable`() {
+        val cells = mapOf("absent" to "", "null" to ""","fallbacks":null""", "[]" to ""","fallbacks":[]""")
+        assertAll(
+            cells.map { (case, field) ->
+                {
+                    val metadata = """{"served_model":"claude-opus-5-5-20261101"$field}"""
+                    assertEquals(mapOf(main() to served), stats(metadata), case)
+                }
+            },
+        )
+    }
+
+    @Test
+    fun `fallbacks of any other shape records no fallback and is unreadable`() {
+        val shapes =
+            listOf(
+                "{}",
+                "false",
+                "0",
+                "\"\"",
+                "\"default\"",
+                "[1]",
+                "[{}]",
+                "[{\"type\":5}]",
+                "[{\"type\":\"text\"}]",
+                "[{\"type\":\"fallback\"},{\"type\":\"text\"}]",
+            )
+        assertAll(
+            shapes.map { shape ->
+                {
+                    val metadata = """{"served_model":"claude-opus-5-5-20261101","fallbacks":$shape}"""
+                    assertEquals(mapOf(main() to served.copy(unreadableMetadata = 1)), stats(metadata), shape)
+                }
+            },
+        )
+    }
+
+    @Test
+    fun `a fallbacks array of fallback blocks records one, with or without from and to`() {
+        val metadata = """{"served_model":"claude-opus-4-8","fallbacks":[{"type":"fallback"}]}"""
+        assertEquals(mapOf(main(opus48) to served), stats(metadata))
+    }
+
+    @Test
+    fun `fallbacks out of shape next to a fallback_message round still records the fallback, as unreadable`() {
+        val metadata = """{"served_model":"claude-opus-4-8","fallbacks":false,"usage_iterations":[$opus48Round]}"""
+        assertEquals(mapOf(main(opus48) to served.copy(unreadableMetadata = 1)), stats(metadata))
+    }
 }
