@@ -58,7 +58,8 @@ public sealed interface McpOutcome {
      * @property tool the tool name, one `tools/list` shows.
      * @property arguments the arguments, not yet checked against the tool's schema (the loop does).
      * @property progressToken the `_meta.progressToken` (a string or an integer), or `null`: progress
-     *   notifications go only to a request that has one.
+     *   notifications go only to a request that has one. A token past the [JsonRpcId] limits is
+     *   `null` too.
      * @property client the caller's self-description from the request `_meta`, cleaned for display;
      *   `null` when it sent none (legacy requests never carry one).
      */

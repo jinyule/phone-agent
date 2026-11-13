@@ -90,6 +90,24 @@ class ModernRequestsTest {
     }
 
     @Test
+    fun `a token of the right type past the id limits gets no progress, and the call still runs`() {
+        val longest = "t".repeat(JsonRpcId.MAX_LENGTH)
+        val kept =
+            mapOf(
+                "\"$longest\"" to JsonRpcId.Text(longest),
+                "-9223372036854775808" to JsonRpcId.Numeric(Long.MIN_VALUE),
+                "9223372036854775807" to JsonRpcId.Numeric(Long.MAX_VALUE),
+            )
+        val past = listOf("\"${longest}t\"", "9223372036854775808", "-9223372036854775809")
+        for ((token, expected) in kept + past.associateWith { null }) {
+            val params = "${meta(extra = ",\"progressToken\":$token")},\"name\":\"phone_observe\""
+            val call = modern("tools/call", params = params, name = "phone_observe") as McpOutcome.Call
+            assertEquals("phone_observe", call.tool, token)
+            assertEquals(expected, call.progressToken, token)
+        }
+    }
+
+    @Test
     fun `a call without a token or client info has neither`() {
         val params =
             """"_meta":{"io.modelcontextprotocol/protocolVersion":"$MODERN",""" +
@@ -132,7 +150,11 @@ class ModernRequestsTest {
                     "progressToken must be a string or an integer",
                 "${meta(extra = ",\"progressToken\":1.5")},\"name\":\"phone_tap\"" to
                     "progressToken must be a string or an integer",
-            )
+            ) +
+                listOf("null", "{}", "[1]", "1e2", "-1.0").associate {
+                    "${meta(extra = ",\"progressToken\":$it")},\"name\":\"phone_tap\"" to
+                        "progressToken must be a string or an integer"
+                }
         for ((params, reason) in cases) {
             val (code, message) = error(200, modern("tools/call", params = params, name = "phone_tap"))
             assertEquals(JsonRpcError.INVALID_PARAMS, code, params)

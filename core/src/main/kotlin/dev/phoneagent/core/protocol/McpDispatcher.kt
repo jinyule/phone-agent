@@ -31,7 +31,9 @@ import kotlinx.serialization.json.JsonPrimitive
  *
  * Served: `server/discover` (modern), `initialize` and `ping` (legacy), `tools/list` (one page; a
  * cursor is INVALID_PARAMS), `tools/call` of a listed tool (any other name is INVALID_PARAMS, as
- * are a non-object `arguments` and a progress token that is neither a string nor an integer).
+ * are a non-object `arguments` and a progress token that is neither a string nor an integer). A
+ * token of the right type past this server's id limits ([JsonRpcId]) gets no progress, and the
+ * call runs: the receiver "is not obligated to provide these notifications" (Progress).
  * Notifications get 202, but one whose version header names a version not served is 400
  * `UnsupportedProtocolVersion` without an id (2025-11-25 and 2025-06-18 §Protocol Version Header:
  * MUST, for every request after the handshake); one without the header is taken. A legacy
@@ -189,7 +191,6 @@ public class McpDispatcher(
         val name = request.params?.get("name").string()
         val arguments = request.params?.get("arguments")
         val token = meta?.get(PROGRESS_TOKEN)
-        val progressToken = token?.let(JsonRpc::idOf)
         return when {
             name == null -> {
                 results.invalidParams(request.id, "params.name must be a string")
@@ -203,7 +204,7 @@ public class McpDispatcher(
                 results.invalidParams(request.id, "params.arguments must be an object")
             }
 
-            token != null && progressToken == null -> {
+            token != null && !token.isStringOrInteger() -> {
                 results.invalidParams(request.id, "progressToken must be a string or an integer")
             }
 
@@ -218,7 +219,7 @@ public class McpDispatcher(
                     version,
                     name,
                     args,
-                    progressToken,
+                    token?.let(JsonRpc::idOf),
                     Implementation.ofClient(meta?.get(CLIENT_INFO)),
                 )
             }
@@ -234,6 +235,13 @@ private const val DISCOVER = "server/discover"
 private const val TOOLS_LIST = "tools/list"
 private const val TOOLS_CALL = "tools/call"
 private const val CANCELLED = "notifications/cancelled"
+
+/** A string, or an integer written as one (no fraction, no exponent), whatever its length. */
+private fun JsonElement.isStringOrInteger(): Boolean {
+    val primitive = this as? JsonPrimitive ?: return false
+    return primitive.isString || primitive.content.removePrefix("-").all { it in '0'..'9' }
+}
+
 private const val META = "_meta"
 private const val PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
 private const val CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
