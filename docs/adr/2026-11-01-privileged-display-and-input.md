@@ -2,6 +2,7 @@
 
 - 日期：2026-11-01
 - 状态：提议（WP12 B 段，待评审）
+- 修订：2026-11-13（WP14 A 段）。Alternatives 里"用 `UiAutomation` 或无障碍手势注入"一条按 WP14 D2 改写：原文说无障碍手势是 WP14（后台屏）的路径、和助手注入并存，D2 定了后台屏上不用无障碍手势，原文和 phase1 §3.3 不一致。决定 1 里 HOME 的拒绝原因写成英文原文（WP14 D16）。
 
 ## 背景
 
@@ -81,7 +82,7 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
 - **由 App 自己启动，让系统做检查**（App 进程调用 `startActivity` 带 `setLaunchDisplayId`，或交给助手一个 App 创建的 `PendingIntent`）。启动方就是 App，系统的检查原样生效，也不存在"启动方是 shell"的差别（见"后果"）。但 App 往 shell 建的虚拟屏上启动，要过系统对显示屏访问的检查，这一点没有验证；而且要改协议和 App 侧的启动流程。现在先在助手里复刻系统检查，并用矩阵钉住。
 - **助手也做 intent 白名单**（Mika 的 `ShellLinks` / `SystemIntents`）。那会出现两份规则，而设计明确要求判定点只有一个（D8）。助手只处理与身份有关的东西：启动边界（只启动 App 自己也能启动的 Activity，清掉 URI 授权标志），拒绝嵌套 intent。
 - **`moveTask` 不做归属检查**（Mika 的做法）。那样 App 一个错误的 taskId 就能把用户正在用的 App 拉进后台屏。代价是跳出回收需要 `watchMainScreen` 的窗口配合，见"后果"。
-- **用 `UiAutomation` 或无障碍手势注入**，而不是 `injectInputEvent`。无障碍手势是 WP14 的路径（`dispatchGesture` + `setDisplayId`），B 段提供的是最底层的回退；两者并存是 §3.3 "点击逐级回退"的要求。
+- **用 `UiAutomation` 或无障碍手势注入**，而不是 `injectInputEvent`。无障碍手势（`dispatchGesture` + `setDisplayId`）只用在主屏模式，照旧是 phase1 §3.3 "点击逐级回退"里的一级。后台屏上不用无障碍手势（WP14 D2）：找不到接点击的元素时的中心按压，以及按坐标点、滑动、滚动，都直接走助手的 `injectStroke`。理由是手势绝不能落到用户的屏上：无障碍手势是否真按 displayId 分发要看 ROM，助手的注入则只往自己的屏去、主屏一律拒绝（决定 1）。所以在后台屏上，助手的注入不是最底层的回退，而是唯一的触摸路径。`ACTION_CLICK` 答 false 时两种屏都不补（ADR 2026-11-12-no-touch-after-refused-press）。
 - **`createDisplay` 用 `VirtualDisplayConfig`**（API 34+ 的新接口，可以设更多属性）。它要求构造隐藏的 builder，收益只有几个暂时用不上的属性，不如 6 参数重载稳。
 - **appops / grant 用反射**。签名在 API 30–36 之间变化多（`setMode` 有 int 和 String 两种 op 形式，`unsafeCheckOpRawNoThrow` 有四个重载），而命令形式是稳定的。真要省掉一次 fork，以后可以在反射成功时优先走反射。
 - **把 `PLAY_AUDIO` 恢复成显式 `default`**。那会让 App 一直没声音（Mika 踩过）；没设置过的恢复成 `allow` 与系统默认一致，`appops get` 也回到"没有设置"的语义。
