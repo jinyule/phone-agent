@@ -64,6 +64,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - `_meta` 只带 `dev.phoneagent/status`、`task`、`call` 三个键；
 - `details` 和 `control` 不出手机；
 - 图片的 blob 读不到时不回结果（`-32603`），也不另编文字。
+- 禁止截屏（SECURE）的页面：结果里有页面的文字（打码照旧），没有图，vision 关着也一样。这和 App 里的模型看到的是同一份投影：D12 只要求截图不发给电脑，不扣下文字。
 
 **屏幕元数据**：等 WP17 B1 的 `screenPart` 合入后，`_meta` 再加 `dev.phoneagent/screen`（D11）。
 

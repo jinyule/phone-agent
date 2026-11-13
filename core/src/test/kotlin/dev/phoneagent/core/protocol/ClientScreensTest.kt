@@ -135,6 +135,17 @@ class ClientScreensTest {
         }
 
     @Test
+    fun `a page that forbids capture still sends its text, with vision or without (D12)`() =
+        runTest {
+            for (vision in listOf(true, false)) {
+                val (result, screen) = observed(Screens.CHAT.copy(flags = setOf(ScreenFlag.SECURE)), vision = vision)
+                assertEquals(emptyList<ContentBlock.Image>(), result.images(), "vision $vision")
+                assertTrue("张三：明天几点到？" in result.text() && "发送" in result.text(), result.text())
+                assertTrue(screen.frameRequests.isEmpty(), "vision $vision: never captured")
+            }
+        }
+
+    @Test
     fun `a withheld page sends no screenshot and nothing of itself`() =
         runTest {
             val (result, screen) = observed(bank)
