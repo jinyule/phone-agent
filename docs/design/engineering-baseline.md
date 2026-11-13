@@ -57,11 +57,16 @@ phone-agent/
 | 不允许空 `catch`。`catch` 必须给错误命名并说明原因，`try` 只包一条语句；协程里不能吞掉 `CancellationException`（DSH-Android 踩过这个坑） | detekt `EmptyCatchBlock`（不允许任何名字豁免）、`SwallowedException`、`TooGenericExceptionCaught`、`SuspendFunSwallowedCancellation`（检查 `runCatching` 包住挂起调用） |
 | UI 文案走 `stringResource`，Compose 里不写字面量 | Android Lint `HardcodedText` 设为 error；Compose 部分加一个自定义 detekt 规则（`Text("…")` 字面量，M1 有 UI 代码时加） |
 | 格式统一 | Spotless + ktlint；`.editorconfig`；文件以恰好一个换行结尾（`git diff --cached --check`） |
-| **正则在 JVM 和 Android 上读法相同**（Android 的 java.util.regex 是 ICU）：空白写成 `core.text` 的 `[$UNICODE_SPACES]`、`[^$UNICODE_SPACES]` 或 `[$ASCII_SPACES]`，数字写 `[0-9]` 或 `\p{Nd}`，词边界写环视；不用 `\s \d \w \b` 这类预定义类、一般类别以外的 `\p{…}`、POSIX 类、`.`、`$`、`\Z`、内联标志和大小写折叠、多行选项；字面的 `{` `}` 要转义（`}` 在 Android 上是语法错误） | build-logic `verifyRegexPortability`（`check` 的一部分）：读 main、debug、release 源码里的每个正则（含 `Scanner` 的模式参数），模式只能由字面量和字符串常量拼成。常量是函数外声明的 `const val`，在同一文件、同一个包或导入里能看到，也可以用对象名限定；同一个文件里函数外的 `val` 也算，别的文件里不是 `const` 的 `val` 读不出；同一文件里同名的参数、局部变量、lambda 和循环变量会让这个名字读不出，`var`、可覆盖的 `val` 和其他写法的值也读不出。选项要写成 `RegexOption.X`、`setOf(…)` 或 `Pattern.X or …`。给正则类起别名的 `typealias`、改名的 import 也会报出。canary 在 `config/regex-portability/canary/`，每一行都要报出东西；例外写在 `config/regex-portability/exceptions.txt`，每条带理由，用不上的条目也会失败 |
+| **正则在 JVM 和 Android 上读法相同**（Android 的 java.util.regex 是 ICU）：空白写成 `core.text` 的 `[$UNICODE_SPACES]`、`[^$UNICODE_SPACES]` 或 `[$ASCII_SPACES]`，数字写 `[0-9]` 或 `\p{Nd}`，词边界写环视；不用 `\s \d \w \b` 这类预定义类、一般类别以外的 `\p{…}`、POSIX 类、`.`、`$`、`\Z`、内联标志和大小写折叠、多行选项；字面的 `{` `}` 要转义（`}` 在 Android 上是语法错误） | build-logic `verifyRegexPortability`（`check` 的一部分）：读 main、debug、release 源码里的每个正则，模式只能由字面量和字符串常量拼成。**读哪些**：`Regex(…)`、`toRegex()`、`toPattern()`、`Pattern.compile(…)`、`Pattern.matches(…)`、`String.matches("…")` 和 `Scanner` 的模式参数，字符串模板 `${…}` 里的代码也读。`Scanner` 的 `hasNext`、`next`、`skip` 不看接收者是什么：只要带一个不是数字的参数，后面也没有 trailing lambda，就当成 Scanner 的模式；`useDelimiter`、`findInLine`、`findWithinHorizon` 读第一个参数。没写接收者的调用（`with(scanner) { next(p) }`、扩展函数里的 `next(p)`）按同样的规则读，除非同一个文件声明了同名的 `fun`。对这些调用的引用（`::Regex`、`scanner::next`、`Pattern::matches`）读不出。**常量**：函数外声明的 `const val`，在同一文件、同一个包或导入里能看到，也可以用对象名限定；同一个文件里函数外的 `val` 也算，别的文件里不是 `const` 的 `val` 读不出。同一文件里同名的参数、局部变量、lambda 和循环变量会让这个名字读不出，`var`、可覆盖的 `val`、带 getter 的 `val`（`get() = …`、`get() { … }`，前面可以有修饰符和注解，包括 `@[…]`）和其他写法的值也读不出。选项要写成 `RegexOption.X`、`setOf(…)` 或 `Pattern.X or …`。给正则类起别名的 `typealias`、改名的 import 也会报出。**代价**：任何类的 `hasNext`、`next`、`skip`，只要带一个读不出的参数就报 unresolved，例如 `input.skip(n)`、带类型参数的声明 `fun <T> next(x: T)`；`w.next(k) { … }` 这种跟 trailing lambda 的不报。碰到误报，改名（EchoGuard 的 `Window.next` 就改成了 `feed`），或者在 `exceptions.txt` 里给这个文件写一条 `unresolved`，带理由。canary 在 `config/regex-portability/canary/`，每一行都要报出东西；例外写在 `config/regex-portability/exceptions.txt`，每条带理由，用不上的条目也会失败 |
 | 不提交密钥，fixture 和截图不含真实隐私 | gitleaks（pre-commit + CI）；fixture 一律来自测试账号（§3.2） |
 | **模型可见 ⟺ 已记录**：进入模型请求的内容都能从 session 日志重建 | 回放测试：用日志重建请求，与录制时逐字节比较（§3.2） |
 | **主循环只能通过固定拦截点扩展**；改 `agent/` 包必须同时更新 `docs/design/phase1-architecture.md` §3.8 | 依赖测试 + PR 模板勾选项 |
 | core 内部的依赖方向：agent 不认识具体能力，能力之间不互相引用 | Konsist 写的 `core` 包依赖测试 `PackageDependencyTest`，带会被拒绝的反例（规则见 ADR `2026-11-01-core-contracts`） |
+
+`verifyRegexPortability` 读不到下面这些入口，里面的正则不会被检查，写的时候要自己按上表的规则写：
+- `Scanner.findAll(…)`：没加进规则，因为 `Regex.findAll(input)` 也叫这个名字，加了全仓会多 13 处误报，其中 1 处在 shipped 代码里；
+- `FileSystem.getPathMatcher("regex:…")`；
+- 没写接收者、而同一个文件又声明了同名 `fun` 的调用：例如同一个文件里有 `fun next(…)` 时，`with(scanner) { next(p) }` 会被当成那个 `fun`，读不到。
 
 ---
 

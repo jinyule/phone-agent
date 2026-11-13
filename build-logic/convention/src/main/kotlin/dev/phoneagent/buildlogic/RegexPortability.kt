@@ -43,6 +43,11 @@ data class RegexAllowance(
  * a `typealias` or an import under which a regex goes by a name this check does not know. A
  * construct a file really needs is listed in `exceptions.txt` with its reason; an entry nothing
  * needs fails too, so the list cannot go stale.
+ *
+ * Not read, so a regex there is not checked: `Scanner.findAll(…)`, a name `Regex.findAll(input)`
+ * has too; `FileSystem.getPathMatcher("regex:…")`; and a call with no receiver written whose name
+ * the file also declares a `fun` by (`with(scanner) { next(p) }` next to a `fun next(…)`), which
+ * is read as that `fun`'s.
  */
 object RegexPortability {
     /** Escapes whose set or meaning differs, and what to write instead. */
