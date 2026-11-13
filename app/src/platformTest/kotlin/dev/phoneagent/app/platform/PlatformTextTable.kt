@@ -90,6 +90,9 @@ object PlatformTextTable {
                 NUMBERED.map { (said, fresh, expected) ->
                     PlatformCell("$path '$said'", expected.getValue(path)) { decide(path, said, fresh) }
                 }
+            } +
+            DIGIT_BEFORE.map { (said, expected) ->
+                PlatformCell("CONTROL '$said'", expected) { decide(Path.CONTROL, said) }
             }
 
     /** A price in digits outside ASCII is unclear: no amount on the card, and an approval does not carry over. */
@@ -376,6 +379,13 @@ private val NUMBERED: List<Numbered> =
             Numbered(said, false, Path.entries.associateWith { SENDS_AND_DELETES })
         }
 
+/**
+ * A digit right before a number keeps it from starting there, also one outside the basic plane (Brahmi,
+ * Osmanya and Adlam zero) or two of them; a letter outside the basic plane (Osmanya alef) does not.
+ */
+private val BEFORE_FIVE: List<String> =
+    listOf(point(0x11066), point(0x104A0), point(0x1E950), arabic("3"), arabic("33"), point(0x10480))
+
 /** Pay buttons: a price in digits outside ASCII is unclear, so the card has no amount and asks again once approved. */
 private val AMOUNTS: List<Pair<String, String>> =
     listOf(
@@ -383,7 +393,30 @@ private val AMOUNTS: List<Pair<String, String>> =
         "立即支付 ¥39" to "confirm SPEND content=null amount=Money(minor=3900, currency=null), then allow",
         "支付 ${arabic("20")}元" to ASKS_AGAIN,
         "支付 20元" to "confirm SPEND content=null amount=Money(minor=2000, currency=CNY), then allow",
-    )
+    ) +
+        BEFORE_FIVE.zip(
+            List(BEFORE_FIVE.size - 1) { NO_AMOUNT } +
+                "confirm SPEND content=null amount=Money(minor=500, currency=CNY), then allow",
+        ) { before, expected ->
+            "立即支付 .${before}5元" to expected
+        }
+
+/**
+ * The labels of core's PlatformTextTest: a prefix, each of [BEFORE_FIVE], then "5元"; and what a tap on
+ * a control gives for each. A label's trailing characters outside the basic plane are trimmed as
+ * punctuation is (`Text.bare` reads UTF-16 units, on every platform), so "订阅 ," before one of them
+ * is the exact word.
+ */
+private val DIGIT_BEFORE: List<Pair<String, String>> =
+    listOf(
+        "删除." to listOf(DELETE_ASKS, DELETE_ASKS, DELETE_ASKS, DELETE_ASKS, DELETE_ASKS, DELETE_ASKS),
+        "订阅 ," to listOf(PAY_ASKS, PAY_ASKS, PAY_ASKS, PASSES, PASSES, PAYS_FIVE),
+        "¥." to listOf(PASSES, PASSES, PASSES, PASSES, PASSES, PASSES),
+        "订阅 " to listOf(PAY_ASKS, PAY_ASKS, PAY_ASKS, PAY_ASKS, PAY_ASKS, PAYS_FIVE),
+    ).flatMap { (prefix, expected) -> BEFORE_FIVE.zip(expected) { before, gives -> "$prefix${before}5元" to gives } }
+
+private const val PAYS_FIVE = "SPEND confirm SPEND content=null amount=Money(minor=500, currency=CNY)"
+private const val NO_AMOUNT = "confirm SPEND content=null amount=null, then allow"
 
 /** Letters the label fold reads: long s, the Kelvin sign, sharp s, dotted and dotless i, ligatures, and lookalikes. */
 private const val LONG_S = 0x17F

@@ -147,7 +147,9 @@ internal object Text {
  *   of spaces inside are bounded, so a match costs time in proportion to what it covers.
  * @property money amounts with a currency mark ("¥20", "20 元", "US$5/月", "¥15起"), after
  *   normalization. Every run of spaces inside is bounded and a number starts only where no digit
- *   precedes, so a match costs time in proportion to what it covers.
+ *   precedes, so a match costs time in proportion to what it covers. The digit before is looked for
+ *   as one or two UTF-16 units (`{1,2}`) because the JVM reads a lookbehind by units and a digit
+ *   outside the basic plane takes two.
  */
 internal enum class Digits(
     val numbers: Regex,
@@ -156,13 +158,16 @@ internal enum class Digits(
     /** `[0-9]`. */
     ASCII(
         Regex(NUMBER_MARK + "[0-9][0-9,.]*" + NUMBER_UNIT),
-        Regex(MONEY_MARK + "[0-9][0-9,.]*" + MONEY_MARKED + "(?<![0-9.,])[0-9][0-9,.]*" + MONEY_WORDED),
+        Regex(MONEY_MARK + "[0-9][0-9,.]*" + MONEY_MARKED + "(?<![.,]|[0-9]{1,2})[0-9][0-9,.]*" + MONEY_WORDED),
     ),
 
     /** `\p{Nd}`: the decimal digits of every script. */
     ANY(
         Regex(NUMBER_MARK + "\\p{Nd}[\\p{Nd},.]*" + NUMBER_UNIT),
-        Regex(MONEY_MARK + "\\p{Nd}[\\p{Nd},.]*" + MONEY_MARKED + "(?<![\\p{Nd}.,])\\p{Nd}[\\p{Nd},.]*" + MONEY_WORDED),
+        Regex(
+            MONEY_MARK + "\\p{Nd}[\\p{Nd},.]*" + MONEY_MARKED + "(?<![.,]|\\p{Nd}{1,2})\\p{Nd}[\\p{Nd},.]*" +
+                MONEY_WORDED,
+        ),
     ),
 }
 

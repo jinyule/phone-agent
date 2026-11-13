@@ -56,11 +56,13 @@ internal object Prices {
 
     // Groups: 1 code before, 2 symbol before, 3 integer part, 4 decimals, 5 万, 6 currency after.
     // Digits are any decimal digits (Nd), so one in another script is found and read as unclear.
+    // The digit before a number is looked for as one or two UTF-16 units: the JVM reads a lookbehind by
+    // units, and a digit outside the basic plane takes two.
     private val AMOUNT =
         Regex(
             "(?:(?<![a-z])(us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy)$AMOUNT_SPACES*)?" +
                 "([$¥€£])?$AMOUNT_SPACES*" +
-                "(?<![\\p{Nd}.,])(\\p{Nd}[\\p{Nd},]*)(?:\\.(\\p{Nd}+))?(?!\\p{Nd})(?![.,]\\p{Nd})" +
+                "(?<![.,]|\\p{Nd}{1,2})(\\p{Nd}[\\p{Nd},]*)(?:\\.(\\p{Nd}+))?(?!\\p{Nd})(?![.,]\\p{Nd})" +
                 "$AMOUNT_SPACES*(万)?$AMOUNT_SPACES*(元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)?" +
                 "(?![a-z])",
         )

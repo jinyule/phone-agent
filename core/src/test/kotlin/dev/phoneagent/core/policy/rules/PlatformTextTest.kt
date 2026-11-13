@@ -233,6 +233,20 @@ class PlatformTextTest {
     }
 
     @Test
+    fun `a digit before a number is one also outside the basic plane, as Android reads it`() {
+        // The JVM reads a lookbehind by UTF-16 units; ICU reads code points, so these give the same on both.
+        val cells =
+            DIGIT_BEFORE.map { (label, without, price) ->
+                val name = shown(label)
+                cell(name) {
+                    assertEquals(without, Text.withoutMoney(label, Digits.ANY), "$name without money")
+                    assertEquals(price, Prices.inLabel(label), "$name price")
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
     fun `an approved pay button in digits outside ASCII asks again, an ASCII one passes`() {
         val cells =
             listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
@@ -316,6 +330,69 @@ private const val VARIATION_SELECTOR_17 = 0xE0100
 
 /** Runs of ten digits in a label: 50 digits, more than contextMax (40). */
 private const val DIGIT_RUNS = 5
+
+/** Decimal digits (Nd) outside the basic plane that normalization keeps (U+1D7CE would become "0"). */
+private const val BRAHMI_ZERO = 0x11066
+private const val OSMANYA_ZERO = 0x104A0
+private const val ADLAM_ZERO = 0x1E950
+
+/** A letter (Lo) outside the basic plane: no digit. */
+private const val OSMANYA_ALEF = 0x10480
+
+/**
+ * Labels with a digit or a letter right before "5元", what both platforms take out of each as money
+ * in the digits of every script ([Digits.ANY], a space in its place) and the price it states. A digit
+ * before the 5, also one outside the basic plane or two of them, keeps a number from starting at the
+ * 5: after "." or "," nothing is money, after a space the number starts at that digit.
+ */
+private val DIGIT_BEFORE: List<Triple<String, String, Price?>> =
+    run {
+        val brahmi = point(BRAHMI_ZERO)
+        val osmanya = point(OSMANYA_ZERO)
+        val adlam = point(ADLAM_ZERO)
+        val three = arabic("3")
+        val threes = arabic("33")
+        val alef = point(OSMANYA_ALEF)
+        val five = Price.Known(Money(500, "CNY"))
+        listOf(
+            Triple("删除.${brahmi}5元", "删除.${brahmi}5元", null),
+            Triple("删除.${osmanya}5元", "删除.${osmanya}5元", null),
+            Triple("删除.${adlam}5元", "删除.${adlam}5元", null),
+            Triple("删除.${three}5元", "删除.${three}5元", null),
+            Triple("删除.${threes}5元", "删除.${threes}5元", null),
+            Triple("删除.${alef}5元", "删除.$alef ", five),
+            Triple("订阅 ,${brahmi}5元", "订阅 ,${brahmi}5元", null),
+            Triple("订阅 ,${osmanya}5元", "订阅 ,${osmanya}5元", null),
+            Triple("订阅 ,${adlam}5元", "订阅 ,${adlam}5元", null),
+            Triple("订阅 ,${three}5元", "订阅 ,${three}5元", null),
+            Triple("订阅 ,${threes}5元", "订阅 ,${threes}5元", null),
+            Triple("订阅 ,${alef}5元", "订阅 ,$alef ", five),
+            Triple("¥.${brahmi}5元", "¥.${brahmi}5元", null),
+            Triple("¥.${osmanya}5元", "¥.${osmanya}5元", null),
+            Triple("¥.${adlam}5元", "¥.${adlam}5元", null),
+            Triple("¥.${three}5元", "¥.${three}5元", null),
+            Triple("¥.${threes}5元", "¥.${threes}5元", null),
+            Triple("¥.${alef}5元", "¥.$alef ", five),
+            Triple("订阅 ${brahmi}5元", "订阅  ", Price.Unclear),
+            Triple("订阅 ${osmanya}5元", "订阅  ", Price.Unclear),
+            Triple("订阅 ${adlam}5元", "订阅  ", Price.Unclear),
+            Triple("订阅 ${three}5元", "订阅  ", Price.Unclear),
+            Triple("订阅 ${threes}5元", "订阅  ", Price.Unclear),
+            Triple("订阅 ${alef}5元", "订阅 $alef ", five),
+        )
+    }
+
+/** [text] with each character outside ASCII and the CJK block written as its code point, for cell names. */
+private fun shown(text: String): String =
+    text.codePoints().toArray().joinToString("") { code ->
+        if (code in 0x20..0x7E ||
+            code in 0x4E00..0x9FFF
+        ) {
+            String(Character.toChars(code))
+        } else {
+            "<U+${code.toString(16).uppercase()}>"
+        }
+    }
 
 /** [code] as a string, so the test data has no escapes. */
 private fun point(code: Int): String = String(Character.toChars(code))
