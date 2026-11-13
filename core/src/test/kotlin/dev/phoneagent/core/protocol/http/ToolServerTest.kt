@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -51,6 +52,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import dev.phoneagent.core.policy.rules.Refusal as PolicyRefusal
 
@@ -569,10 +575,156 @@ class ToolServerTest {
         eventually { exchange(running.port, Http.list(extra = listOf("Connection" to "close"))).single().status == 200 }
     }
 
-    private fun eventually(check: () -> Boolean) {
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `past the connections turned away, one more is closed unanswered, until a turned-away one is done`() {
+        val config = { port: Int -> ToolServerConfig(port = port, maxConnections = 3, maxTurnedAway = 1) }
+        val running = serve(queueLimit = 1, config = config)
+        val held = List(3) { held(running.port) }
+        try {
+            Raw(running.port).use { turned ->
+                assertTrue(turned.streamHead().startsWith("HTTP/1.1 503 "), "the one turned away is told to retry")
+                val dropped = Raw(running.port).use { it.rest() }
+                assertEquals("", dropped, "while it lingers, the next one is closed without a byte")
+            }
+            settles("one is turned away again") {
+                Http.answers(Raw(running.port).use { it.rest() }).singleOrNull()?.status == 503
+            }
+        } finally {
+            held.forEach(Raw::close)
+        }
+    }
+
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `a flood of connections leaves the app's IO threads free and takes no more threads than the server's bound`() {
+        val config = { port: Int -> ToolServerConfig(port = port, maxConnections = 3, maxTurnedAway = 2) }
+        val running = serve(queueLimit = 1, config = config)
+        val bound = running.rig.config.threads
+        val holder = held(running.port)
+        val ioWaitsMs = mutableListOf<Long>()
+        val serverThreads = mutableListOf<Int>()
+        val answersMs = mutableListOf<Long>()
+        Flood(running.port).use { flood ->
+            holder.use {
+                val until = System.nanoTime() + FLOOD.inWholeNanoseconds
+                while (System.nanoTime() < until) {
+                    ioWaitsMs += ioWaitMs()
+                    serverThreads += serverThreads()
+                    val asked = System.nanoTime()
+                    holder.send(Http.list())
+                    assertEquals(200, holder.answer().status, "the client in a slot is still served")
+                    answersMs += (System.nanoTime() - asked) / 1_000_000
+                    Thread.sleep(50)
+                }
+            }
+            assertTrue(flood.opened.get() >= 100, "the flood came: ${flood.opened.get()} connections")
+        }
+        assertTrue(ioWaitsMs.max() < 50, "the app's IO dispatch waited (ms): $ioWaitsMs")
+        assertTrue(serverThreads.max() <= bound, "server threads past its bound of $bound: $serverThreads")
+        assertTrue(answersMs.max() < 1_000, "the held client's answers (ms): $answersMs")
+    }
+
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
+    fun `the server accepts and answers while every IO thread of the app is taken`() {
+        val running = serve()
+        val release = CountDownLatch(1)
+        val ioThreads = maxOf(IO_PARALLELISM, Runtime.getRuntime().availableProcessors())
+        repeat(ioThreads) { scope.launch(Dispatchers.IO) { release.await() } }
+        try {
+            assertTrue(ioWaitMs(within = 300) >= 300, "the app's IO threads are all taken")
+            Raw(running.port).use { raw ->
+                raw.socket.soTimeout = 3_000
+                raw.send(Http.list())
+                assertEquals(200, raw.answer().status)
+            }
+        } finally {
+            release.countDown()
+        }
+    }
+
+    /**
+     * How long the app's IO dispatcher takes to start a call, waiting at most [within] ms. Not with
+     * `withContext`: a call cancelled while queued still waits for a thread to end it.
+     */
+    private fun ioWaitMs(within: Long = 5_000): Long {
+        val ran = CountDownLatch(1)
+        val started = System.nanoTime()
+        scope.launch(Dispatchers.IO) { ran.countDown() }
+        ran.await(within, TimeUnit.MILLISECONDS)
+        return (System.nanoTime() - started) / 1_000_000
+    }
+
+    /** Threads in a server's blocking socket call: a [SocketConnection]'s, or accepting. */
+    private fun serverThreads(): Int =
+        Thread.getAllStackTraces().values.count { stack ->
+            stack.any {
+                it.className.startsWith(SocketConnection::class.java.name) ||
+                    it.className.startsWith(ToolServer::class.java.name + "$")
+            }
+        }
+
+    /**
+     * Silent connections opened about every 2 ms, each held open [FLOOD_HOLD] (past the server's
+     * linger, so a turned-away one lingers all of it) and at most [FLOOD_OPEN] at once, until closed
+     * or [FLOOD_LIFETIME] passed; each waits at most 500 ms to connect.
+     */
+    private inner class Flood(
+        port: Int,
+    ) : AutoCloseable {
+        val opened = AtomicInteger()
+
+        @Volatile private var going = true
+        private val thread =
+            thread(name = "flood") {
+                val open = ArrayDeque<Pair<Long, Socket>>()
+                val until = System.nanoTime() + FLOOD_LIFETIME.inWholeNanoseconds
+                try {
+                    while (going && System.nanoTime() < until) {
+                        val held = System.nanoTime() - FLOOD_HOLD.inWholeNanoseconds
+                        while (open.size >= FLOOD_OPEN || open.firstOrNull()?.let { it.first < held } == true) {
+                            open.removeFirst().second.close()
+                        }
+                        open.addLast(System.nanoTime() to (connected(port) ?: continue))
+                        opened.incrementAndGet()
+                        Thread.sleep(2)
+                    }
+                } finally {
+                    open.forEach { it.second.close() }
+                }
+            }
+
+        private fun connected(port: Int): Socket? {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(loopback, port), 500)
+            } catch (
+                @Suppress("SwallowedException") full: IOException,
+            ) {
+                // The backlog was full: the flood goes on.
+                socket.close()
+                return null
+            }
+            return socket
+        }
+
+        override fun close() {
+            going = false
+            thread.join(FLOOD_LIFETIME.inWholeMilliseconds)
+        }
+    }
+
+    private fun eventually(check: () -> Boolean) = settles("the slot is free again", check)
+
+    /** Waits up to 10 s for [check] to hold, then asserts it does. */
+    private fun settles(
+        what: String,
+        check: () -> Boolean,
+    ) {
         val until = System.nanoTime() + 10_000_000_000
         while (!check() && System.nanoTime() < until) Thread.sleep(20)
-        assertTrue(check(), "the slot is free again")
+        assertTrue(check(), what)
     }
 }
 
@@ -598,4 +750,16 @@ private class FailingAccepts(
 
 /** How long one test connection may stay open: far past every answer here, well short of a hung run. */
 private val CONNECTION_LIMIT = 30.seconds
+
+/** How long the flood is measured, how long its thread may run at most; how long and how many it holds open. */
+private val FLOOD = 2.seconds
+private val FLOOD_LIFETIME = 10.seconds
+private val FLOOD_HOLD = 1500.milliseconds
+private const val FLOOD_OPEN = 600
+
+/** Each test of the server's bounds fails past this, its connections and blocked threads let go. */
+private const val PROBE_TIMEOUT_S = 60L
+
+/** The threads of `Dispatchers.IO` on a machine of 64 cores or fewer (kotlinx.coroutines' default). */
+private const val IO_PARALLELISM = 64
 private const val CHUNK = 4096

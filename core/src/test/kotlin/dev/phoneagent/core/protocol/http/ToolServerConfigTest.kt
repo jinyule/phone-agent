@@ -12,6 +12,8 @@ class ToolServerConfigTest {
         assertEquals(47311, config.port)
         assertEquals(256 * 1024, config.maxBodyBytes)
         assertEquals(6, config.maxConnections, "the default queue of 4, plus 2")
+        assertEquals(6, config.maxTurnedAway)
+        assertEquals(2 * 6 + 6 + 1, config.threads, "a read and a write per served one, one per turned away, accept")
         assertEquals(10.seconds, config.headerDeadline)
         assertEquals(10.seconds, config.bodyDeadline)
         assertEquals(30.seconds, config.keepAlive)
@@ -29,12 +31,14 @@ class ToolServerConfigTest {
                 ToolServerConfig(maxBodyBytes = 4 * 1024 * 1024),
                 ToolServerConfig(maxConnections = 1),
                 ToolServerConfig(maxConnections = 16),
+                ToolServerConfig(maxTurnedAway = 1),
+                ToolServerConfig(maxTurnedAway = 16),
                 ToolServerConfig(headerDeadlineMs = 1_000, bodyDeadlineMs = 1_000, writeDeadlineMs = 1_000),
                 ToolServerConfig(headerDeadlineMs = 60_000, bodyDeadlineMs = 60_000, writeDeadlineMs = 60_000),
                 ToolServerConfig(keepAliveMs = 1_000, streamIntervalMs = 5_000),
                 ToolServerConfig(keepAliveMs = 300_000, streamIntervalMs = 60_000),
             )
-        assertEquals(10, accepted.size)
+        assertEquals(12, accepted.size)
         val refused =
             listOf(
                 { ToolServerConfig(port = 1023) } to "port",
@@ -43,6 +47,8 @@ class ToolServerConfigTest {
                 { ToolServerConfig(maxBodyBytes = 4 * 1024 * 1024 + 1) } to "maxBodyBytes",
                 { ToolServerConfig(maxConnections = 0) } to "maxConnections",
                 { ToolServerConfig(maxConnections = 17) } to "maxConnections",
+                { ToolServerConfig(maxTurnedAway = 0) } to "maxTurnedAway",
+                { ToolServerConfig(maxTurnedAway = 17) } to "maxTurnedAway",
                 { ToolServerConfig(headerDeadlineMs = 999) } to "headerDeadlineMs",
                 { ToolServerConfig(headerDeadlineMs = 60_001) } to "headerDeadlineMs",
                 { ToolServerConfig(bodyDeadlineMs = 999) } to "bodyDeadlineMs",

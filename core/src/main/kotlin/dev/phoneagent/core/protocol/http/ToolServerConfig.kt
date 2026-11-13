@@ -9,9 +9,11 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * @property port the TCP port on 127.0.0.1, 1024–65535.
  * @property maxBodyBytes the largest request body, 4 KiB – 4 MiB; a larger `Content-Length` is 413.
- * @property maxConnections connections served at once, 1–16; one more is answered 503. A server
+ * @property maxConnections connections served at once, 1–16; past them, see [maxTurnedAway]. A server
  *   needs at least its tasks' `queueLimit` + 2: a stream for each queued call, one for the running
  *   call, one for a notification ([ToolServer] fails to construct otherwise).
+ * @property maxTurnedAway connections past [maxConnections] answered 503 at once, 1–16; one more is
+ *   closed without an answer. With them the server's threads are bounded: [threads].
  * @property headerDeadlineMs how long a request's head may take from its first byte, 1–60 s: one
  *   deadline for the whole head, not a timeout per read. A new connection gets as long for that
  *   first byte.
@@ -26,6 +28,7 @@ public data class ToolServerConfig(
     val port: Int = DEFAULT_PORT,
     val maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
     val maxConnections: Int = DEFAULT_MAX_CONNECTIONS,
+    val maxTurnedAway: Int = DEFAULT_MAX_CONNECTIONS,
     val headerDeadlineMs: Long = DEFAULT_DEADLINE_MS,
     val bodyDeadlineMs: Long = DEFAULT_DEADLINE_MS,
     val keepAliveMs: Long = DEFAULT_KEEP_ALIVE_MS,
@@ -40,6 +43,9 @@ public data class ToolServerConfig(
         require(maxConnections in 1..MAX_CONNECTIONS) {
             "maxConnections must be in 1..$MAX_CONNECTIONS, got $maxConnections"
         }
+        require(maxTurnedAway in 1..MAX_CONNECTIONS) {
+            "maxTurnedAway must be in 1..$MAX_CONNECTIONS, got $maxTurnedAway"
+        }
         requireIn("headerDeadlineMs", headerDeadlineMs, SECOND_MS, MINUTE_MS)
         requireIn("bodyDeadlineMs", bodyDeadlineMs, SECOND_MS, MINUTE_MS)
         requireIn("keepAliveMs", keepAliveMs, SECOND_MS, MAX_KEEP_ALIVE_MS)
@@ -52,6 +58,13 @@ public data class ToolServerConfig(
     internal val keepAlive: Duration get() = keepAliveMs.milliseconds
     internal val streamInterval: Duration get() = streamIntervalMs.milliseconds
     internal val writeDeadline: Duration get() = writeDeadlineMs.milliseconds
+
+    /**
+     * The threads the server's blocking socket calls may take at once: a served connection reads
+     * and writes at the same time (a stream watches for its client leaving), a turned-away one
+     * writes then reads, and accepting takes one.
+     */
+    internal val threads: Int get() = 2 * maxConnections + maxTurnedAway + 1
 
     /** Defaults and the fixed limits. */
     public companion object {

@@ -25,8 +25,10 @@ import kotlin.time.TimeSource
  * steps of the computer's task in [tasks]. Hand-written HTTP/1.1 ([McpConnection]): no new
  * dependency, and every limit and deadline is ours (D15).
  *
- * At most [ToolServerConfig.maxConnections] connections are served at once; one more is answered
- * 503 with `Retry-After` and closed. Constructing one fails ([IllegalArgumentException]) unless
+ * At most [ToolServerConfig.maxConnections] connections are served at once; up to
+ * [ToolServerConfig.maxTurnedAway] more are answered 503 with `Retry-After` and closed, and any
+ * past those are closed at once, unanswered: a flood of connections costs no more than that.
+ * Constructing one fails ([IllegalArgumentException]) unless
  * that is at least the tasks' queue limit + 2, so a full queue is answered as such, not with 503.
  * [close] stops listening and drops every connection; the calls they streamed count as given up.
  * Closing [tasks] is the owner's. A connection that fails otherwise than by I/O (a bug, or a
@@ -35,7 +37,9 @@ import kotlin.time.TimeSource
  * table, say) is told to `acceptFailed` and waited out, from [ACCEPT_PAUSE_MS] doubling up to
  * [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
  *
- * The blocking socket calls run on [Dispatchers.IO]: one thread per connection blocks in a read.
+ * The blocking socket calls, accepting included, run on the server's own view of
+ * [Dispatchers.IO], at most [ToolServerConfig.threads] at once: the server never takes the rest of
+ * the app's IO threads, and the app's IO work never keeps the server from accepting.
  */
 public class ToolServer internal constructor(
     config: ToolServerConfig,
@@ -55,7 +59,13 @@ public class ToolServer internal constructor(
         tasks: ClientTasks,
         time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
         acceptFailed: (exceptionClass: String) -> Unit = {},
-    ) : this(config, tokens, dispatcher, tasks, Host(time, Dispatchers.IO, acceptFailed, ::loopback))
+    ) : this(
+        config,
+        tokens,
+        dispatcher,
+        tasks,
+        Host(time, Dispatchers.IO.limitedParallelism(config.threads), acceptFailed, ::loopback),
+    )
 
     /**
      * What the server runs on: [time], the [io] its blocking socket calls run on, where accept
@@ -88,6 +98,7 @@ public class ToolServer internal constructor(
     }
 
     private val slots = Semaphore(config.maxConnections)
+    private val turning = Semaphore(config.maxTurnedAway)
     private val port = config.port
     private var listening: Listening? = null
 
@@ -122,18 +133,36 @@ public class ToolServer internal constructor(
     private suspend fun accept(listening: Listening) {
         while (true) {
             val client = next(listening.socket) ?: break
-            val connection = McpConnection(SocketConnection(client, io), serving)
-            listening.scope.launch {
-                if (slots.tryAcquire()) {
-                    try {
-                        connection.serve()
-                    } finally {
-                        slots.release()
-                    }
-                } else {
-                    connection.turnAway()
-                }
+            when {
+                slots.tryAcquire() -> listening.scope.launch { holding(slots) { connected(client).serve() } }
+                turning.tryAcquire() -> listening.scope.launch { holding(turning) { connected(client).turnAway() } }
+                else -> dropped(client)
             }
+        }
+    }
+
+    private fun connected(client: Socket): McpConnection = McpConnection(SocketConnection(client, io), serving)
+
+    /** Runs [block], then gives back the permit of [permits] it was started with. */
+    private suspend fun holding(
+        permits: Semaphore,
+        block: suspend () -> Unit,
+    ) {
+        try {
+            block()
+        } finally {
+            permits.release()
+        }
+    }
+
+    /** Closes [client] unanswered: past the connections served and turned away. */
+    private fun dropped(client: Socket) {
+        try {
+            client.close()
+        } catch (
+            @Suppress("SwallowedException") gone: IOException,
+        ) {
+            // Closing failed: the socket is gone either way.
         }
     }
 
