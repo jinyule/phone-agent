@@ -161,7 +161,9 @@ class RegexPortabilityTest {
 
     @Test
     fun `a var, an overridable or computed val and an if do not resolve`() {
-        val other = "B.kt" to "val V = \"x\"\nval L = \"x\"\nval G = \"x\"\nval IF = \"x\"\nval O = \"x\"\n"
+        val other =
+            "B.kt" to
+                listOf("V", "L", "G", "IF", "O", "OV", "AC").joinToString("") { "val $it = \"x\"\n" }
         val source =
             """
             var V = "x"
@@ -174,8 +176,12 @@ class RegexPortabilityTest {
             val b = Regex(L)
             val c = Regex(G)
             val d = Regex(IF)
+            class P : K() { override val OV = "x"
+                val p = Regex(OV) }
+            actual val AC = "x"
+            val e = Regex(AC)
             """.trimIndent()
-        assertEquals((6..10).map { "$it unresolved" }, found(source, other))
+        assertEquals((6..10).map { "$it unresolved" } + "12 unresolved" + "14 unresolved", found(source, other))
     }
 
     @Test
