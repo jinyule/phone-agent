@@ -90,7 +90,11 @@ public interface ClientCall {
      */
     public val waitingFor: WaitReason?
 
-    /** Suspends until the call is answered. Cancelling the caller only stops the wait. */
+    /**
+     * Suspends until the call is answered. Cancelling the caller only stops the wait. A call that
+     * ran gives its result once: asked again, it is answered with an internal error, never with
+     * another call's result.
+     */
     public suspend fun answer(): ClientAnswer
 
     /**
@@ -347,17 +351,20 @@ internal class ClientTask(
             driver.isClosed() ||
             (driver.running() != null && (phase == Phase.Idle || phase == Phase.Done))
 
-    /** The answer to the call that ran as [id]: its `tool/result` from the log, projected. */
+    /**
+     * The answer to the call that ran as [id]: its `tool/result` from the log, projected. Given
+     * once: the result is let go, so asking for [id] again is answered with an internal error.
+     */
     suspend fun resultOf(id: ToolCallId): ClientAnswer {
-        val record = reading.withLock { results[id] ?: readOn(id) }
+        val record = reading.withLock { results.remove(id) ?: readOn(id) }
         val result = record?.let { project(it) }
         return result?.let { ClientAnswer.Result(it) } ?: INTERNAL
     }
 
     /**
-     * Reads the log on from where the last read stopped, keeping every `tool/result` read (a
-     * call's answer may be asked after a later call's read went past it): [id]'s, or `null` when
-     * the log cannot be read or lacks it.
+     * Reads the log on from where the last read stopped, keeping every `tool/result` read but
+     * [id]'s until its call is answered (a call's answer may be asked after a later call's read
+     * went past it): [id]'s, or `null` when the log cannot be read or lacks it.
      */
     private suspend fun readOn(id: ToolCallId): ToolResultRecorded? {
         val records =
@@ -374,7 +381,7 @@ internal class ClientTask(
             val recorded = record.event as? ToolResultRecorded ?: continue
             results[recorded.callId] = recorded
         }
-        return results[id]
+        return results.remove(id)
     }
 
     private suspend fun project(record: ToolResultRecorded): CallToolResult? =

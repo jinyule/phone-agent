@@ -86,12 +86,27 @@ class ClientTaskReadsTest {
             assertEquals("点了 2", answeredNow(second).result().text())
             val log = rig.files(1).log.value
             val read = rig.storage.linesRead.getValue(log)
-            assertEquals("点了 1", answeredNow(first).result().text())
+            val answer = answeredNow(first).result()
+            assertEquals("点了 1", answer.text())
             assertEquals(read, rig.storage.linesRead.getValue(log), "nothing read again")
-            assertEquals(
-                CallToolResult.of(rig.resultRecord("mcp-1"), TaskId("pc-1")) { null },
-                answeredNow(first).result(),
-            )
+            assertEquals(CallToolResult.of(rig.resultRecord("mcp-1"), TaskId("pc-1")) { null }, answer)
+        }
+
+    @Test
+    fun `an answered call's result is let go, and asking again gives an internal error, not another call's result`() =
+        runTest {
+            val rig = ClientRig(this, listOf(taps), replay = false)
+            val first = rig.tasks.submit(tap(1))
+            val second = rig.tasks.submit(tap(2))
+            runCurrent()
+            assertEquals("点了 1", answeredNow(first).result().text(), "read from the log, past the second's")
+            val log = rig.files(1).log.value
+            val read = rig.storage.linesRead.getValue(log)
+            assertEquals("点了 2", answeredNow(second).result().text(), "kept from the first's read")
+            assertEquals(INTERNAL_ERROR, answeredNow(first), "the result read from the log is gone")
+            assertEquals(INTERNAL_ERROR, answeredNow(second), "the result kept from an earlier read is gone")
+            assertEquals(read, rig.storage.linesRead.getValue(log), "nothing read again")
+            assertEquals("点了 3", ran(rig, tap(3)).result().text(), "a later call reads on")
         }
 
     @Test
@@ -137,5 +152,6 @@ class ClientTaskReadsTest {
 
     private companion object {
         val INTEGER = buildJsonObject { put("type", "integer") }
+        val INTERNAL_ERROR = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))
     }
 }
