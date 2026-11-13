@@ -55,10 +55,11 @@ internal class Serving(
 /**
  * One connection of the MCP server: requests one after another (keep-alive), each read, checked
  * ([Gate]), dispatched ([McpDispatcher]) and answered before the next is read. A request refused
- * before dispatch is answered without a body and closes the connection; so does one whose next
- * request came along before it was answered (no pipelining, D15). A `tools/call` is answered by
- * [CallStream], and the connection closes after it. A legacy `notifications/cancelled` gives up
- * the call streamed for that request id.
+ * before dispatch is answered without a body (but a header value with a character no header may
+ * hold, whose 400 carries a JSON-RPC `HeaderMismatch`, [INVALID_VALUE]) and closes the
+ * connection; so does one whose next request came along before it was answered (no pipelining,
+ * D15). A `tools/call` is answered by [CallStream], and the connection closes after it. A legacy
+ * `notifications/cancelled` gives up the call streamed for that request id.
  */
 internal class McpConnection(
     private val connection: Connection,

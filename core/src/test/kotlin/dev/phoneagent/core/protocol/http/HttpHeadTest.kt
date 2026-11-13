@@ -1,5 +1,7 @@
 package dev.phoneagent.core.protocol.http
 
+import dev.phoneagent.core.protocol.JsonRpc
+import dev.phoneagent.core.protocol.JsonRpcError
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -68,6 +70,31 @@ class HttpHeadTest {
         for ((line, why) in bad) assertEquals(BAD_REQUEST, status("POST /mcp HTTP/1.1\r\n$line"), why)
         val utf8 = "POST /mcp HTTP/1.1\r\nX: 名字".toByteArray(Charsets.UTF_8)
         assertEquals(BAD_REQUEST, (parse(utf8) as Refusal).status, "UTF-8 bytes in a value")
+    }
+
+    @Test
+    fun `only a value with a character no header may hold is refused with a HeaderMismatch body`() {
+        val values =
+            listOf(
+                "Mcp-Name: phone" + Char(1) + "_tap",
+                "X-A: caf" + Char(0xE9),
+                "X-A: a" + Char(0x7F) + "b",
+            )
+        for (line in values) assertEquals(INVALID_VALUE, parse("POST /mcp HTTP/1.1\r\n$line"), line)
+        val utf8 = ("POST /mcp HTTP/1.1\r\nX: caf" + Char(0xE9)).toByteArray(Charsets.UTF_8)
+        assertEquals(INVALID_VALUE, parse(utf8), "UTF-8 bytes in a value")
+        val message = "Header mismatch: a header value has a character no header may hold"
+        val error = JsonRpcError(JsonRpcError.HEADER_MISMATCH, message)
+        assertEquals(JsonRpc.error(null, error), INVALID_VALUE.json)
+        assertEquals(BAD_REQUEST, INVALID_VALUE.status)
+
+        val malformed = listOf(" Host: h", "Host : h", ": h", "Ho(st: h", "Na" + Char(0xEF) + "ve: h")
+        for (line in malformed) {
+            val refusal = parse("POST /mcp HTTP/1.1\r\n$line") as Refusal
+            assertEquals(BAD_REQUEST, refusal.status, line)
+            assertNull(refusal.json, "a malformed line, not a value: no body")
+        }
+        assertNull((parse("POST /m" + Char(0xE4) + "cp HTTP/1.1") as Refusal).json, "the request line: no body")
     }
 
     @Test

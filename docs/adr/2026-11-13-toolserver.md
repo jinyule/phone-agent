@@ -107,6 +107,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 - **HTTP 服务**：手写 HTTP/1.1，放在 `core.protocol.http`，不新增依赖。
   - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。
+  - **头值里有非法字符**（可见 ASCII、空格、制表符以外的字符）：回 400，正文是不带 id 的 JSON-RPC 错误 `-32020`，文字固定。规格 2026-07-28 Server Validation 的原文是 "When rejecting a request due to header validation failure, servers MUST return HTTP status 400 Bad Request and MUST include a JSON-RPC error response using the following error code"，列出的失败条件里有 "A header value contains invalid characters"，对应的码是 `-32020`。空正文会让两代都支持的客户端以为这是旧版服务器，退回去发 `initialize`。请求行不合格、头名不是 token、折行这些是 HTTP 本身的格式错误，照旧回不带正文的 400。
   - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
   - 只绑 127.0.0.1，默认端口 47311，默认关闭。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。

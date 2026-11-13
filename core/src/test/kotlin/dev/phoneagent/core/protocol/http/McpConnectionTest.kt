@@ -496,6 +496,31 @@ class McpConnectionTest {
         }
 
     @Test
+    fun `a header value with a character no header may hold is a HeaderMismatch with a JSON-RPC error and no id`() =
+        runTest {
+            val nonAscii = String(byteArrayOf(0xC3.toByte(), 0xA9.toByte()), Charsets.UTF_8)
+            val requests =
+                listOf(
+                    Http.list(extra = listOf("X-A" to "caf$nonAscii")),
+                    Http.call("phone_tap").replace("Mcp-Name: phone_tap", "Mcp-Name: phone" + Char(1) + "_tap"),
+                )
+            for (request in requests) {
+                val (connection, _) = open(rig())
+                connection.send(request)
+                runCurrent()
+                val answer = connection.answers().single()
+                assertEquals(400, answer.status)
+                assertEquals("application/json", answer.headers["content-type"])
+                assertEquals("close", answer.headers["connection"])
+                val expected =
+                    """{"jsonrpc":"2.0","error":{"code":-32020,""" +
+                        """"message":"Header mismatch: a header value has a character no header may hold"}}"""
+                assertEquals(expected, answer.body)
+                assertTrue(connection.outputEnded, "then drained and closed, as every refusal")
+            }
+        }
+
+    @Test
     fun `a body cut short goes unanswered, one that comes too slowly is refused`() =
         runTest {
             val (short, _) = open(rig())

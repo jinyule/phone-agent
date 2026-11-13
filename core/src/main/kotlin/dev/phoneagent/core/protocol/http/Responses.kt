@@ -56,9 +56,14 @@ internal object Responses {
             ),
         ).toByteArray(Charsets.US_ASCII)
 
-    /** [refusal] without a body; the connection closes after it. */
-    fun refusal(refusal: Refusal): ByteArray =
-        head(refusal.status, refusal.headers.toList() + EMPTY + CLOSE).toByteArray(Charsets.US_ASCII)
+    /** [refusal], with its JSON body if it has one; the connection closes after it. */
+    fun refusal(refusal: Refusal): ByteArray {
+        val json = refusal.json
+        val body = json.orEmpty().toByteArray(Charsets.UTF_8)
+        val type = if (json == null) emptyList() else listOf(JSON)
+        val headers = refusal.headers.toList() + type + ("Content-Length" to "${body.size}") + CLOSE
+        return head(refusal.status, headers).toByteArray(Charsets.US_ASCII) + body
+    }
 
     /** A JSON-RPC [json] answer with [status]; `Connection: close` when [close]. */
     fun json(
@@ -67,9 +72,7 @@ internal object Responses {
         close: Boolean,
     ): ByteArray {
         val body = json.toByteArray(Charsets.UTF_8)
-        val headers =
-            listOf("Content-Type" to "application/json", "Content-Length" to "${body.size}") +
-                listOfNotNull(CLOSE.takeIf { close })
+        val headers = listOf(JSON, "Content-Length" to "${body.size}") + listOfNotNull(CLOSE.takeIf { close })
         return head(status, headers).toByteArray(Charsets.US_ASCII) + body
     }
 
@@ -84,6 +87,7 @@ internal object Responses {
     val KEEP_ALIVE: ByteArray = ":\n\n".toByteArray(Charsets.US_ASCII)
 
     private val EMPTY = "Content-Length" to "0"
+    private val JSON = "Content-Type" to "application/json"
     private val CLOSE = "Connection" to "close"
 
     private fun head(

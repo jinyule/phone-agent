@@ -1,5 +1,8 @@
 package dev.phoneagent.core.protocol.http
 
+import dev.phoneagent.core.protocol.JsonRpc
+import dev.phoneagent.core.protocol.JsonRpcError
+
 /** What reading a request head gave. */
 internal sealed interface HeadRead {
     /** The head, without its final empty line. */
@@ -35,14 +38,16 @@ internal class Admitted(
 internal data object Gone : HeadRead, BodyRead
 
 /**
- * The request is answered [status] with [headers] and no body, then the connection closes.
+ * The request is answered [status] with [headers], then the connection closes.
  *
  * @property status the HTTP status.
  * @property headers extra headers, such as `Allow` or `WWW-Authenticate`.
+ * @property json the body, a JSON-RPC error without an id; `null` (most refusals) for none.
  */
 internal class Refusal(
     val status: Int,
     vararg val headers: Pair<String, String>,
+    val json: String? = null,
 ) : HeadRead,
     BodyRead,
     HeadParse,
@@ -70,8 +75,10 @@ internal class HttpHead(
         /**
          * Parses [head], whose lines all end in CRLF (the reader refused bare CR and LF). Refused
          * 400: a request line that is not three parts with a token method and a visible target; an
-         * obsolete line folding; a field line without a token name directly before its colon;
-         * anything but visible ASCII, space and tab. 505: another HTTP version. 431: more than
+         * obsolete line folding; a field line without a token name directly before its colon; a
+         * value with anything but visible ASCII, space and tab, whose 400 carries the JSON-RPC
+         * `HeaderMismatch` error [INVALID_VALUE] (Streamable HTTP 2026-07-28 §Server Validation:
+         * a header value with invalid characters). 505: another HTTP version. 431: more than
          * [ToolServerConfig.MAX_HEADERS] field lines. Linear, no regular expressions.
          */
         fun parse(head: ByteArray): HeadParse {
@@ -96,7 +103,13 @@ internal class HttpHead(
                 val colon = line.indexOf(':')
                 val name = line.take(maxOf(colon, 0))
                 val value = line.substring(colon + 1).trim(' ', '\t')
-                if (!name.isToken() || !value.isFieldValue()) return Refusal(BAD_REQUEST)
+                val refusal =
+                    when {
+                        !name.isToken() -> Refusal(BAD_REQUEST)
+                        !value.isFieldValue() -> INVALID_VALUE
+                        else -> null
+                    }
+                if (refusal != null) return refusal
                 fields.getOrPut(name.lowercase()) { mutableListOf() } += value
             }
             return HttpHead(method, target, fields)
@@ -110,6 +123,12 @@ internal class HttpHead(
         private fun String.isFieldValue(): Boolean = all { CLASSES[it.code].toInt() and FIELD != 0 }
     }
 }
+
+/** A field value with a character no header may hold: 400 with a fixed `HeaderMismatch`, no id (none was read). */
+internal val INVALID_VALUE: Refusal =
+    Refusal(BAD_REQUEST, json = JsonRpc.error(null, JsonRpcError(JsonRpcError.HEADER_MISMATCH, INVALID_VALUE_MESSAGE)))
+
+private const val INVALID_VALUE_MESSAGE = "Header mismatch: a header value has a character no header may hold"
 
 /** The classes of each ISO-8859-1 character (a head decodes to nothing else), as [TOKEN] and so on. */
 private val CLASSES = ByteArray(LATIN_1) { classify(it) }

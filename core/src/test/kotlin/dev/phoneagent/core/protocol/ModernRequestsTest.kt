@@ -112,6 +112,15 @@ class ModernRequestsTest {
     }
 
     @Test
+    fun `a plain Mcp-Name with a character no header may hold matches nothing, not even an equal params name`() {
+        // Over HTTP the head refuses such a value first, with the same code (HttpHead INVALID_VALUE).
+        val name = "phone_tap" + Char(0xE9)
+        val (code, message) = error(400, modern("tools/call", params = "${meta()},\"name\":\"$name\"", name = name))
+        assertEquals(JsonRpcError.HEADER_MISMATCH, code, "not the unknown tool it would be if it matched")
+        assertEquals("Header mismatch: Mcp-Name is missing or does not match params.name", message)
+    }
+
+    @Test
     fun `a malformed call is invalid params`() {
         val cases =
             mapOf(
