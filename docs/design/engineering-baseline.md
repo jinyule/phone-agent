@@ -151,11 +151,13 @@ core/src/test/resources/sessions/<scenario>/
 - `anthropic-thinking`：Claude 路径，带 thinking 块和 compaction 块、服务端压缩设置、非默认的 maxOutputTokens 和档位。回复流到一半断网，同一步重试，断掉的前缀只给界面看；签名过期，默认恢复链写 `context/reasoning-dropped`，重试时去掉截止那条回复的 thinking。
 - `cart-cautious`、`cart-autonomous`：谨慎和自主两档下的 DELETE 和 SPEND（带金额）；自主档删除不问。
 - `steer-mid-reply`：回复流到一半被 steer 打断，前缀和 steer 进入下一个请求。authored 刺激带 `after`，就在回复流出的时候给出。
+- `prune-responses`（OpenAI Responses）：客户端裁剪真的生效。主模型能看图、窗口 10 000，五次带截图的 observe，第五条回复报的输入超过窗口的 60%；下一步先写 `compaction/start`、两条 `compaction/prune`、`compaction/end`，下一个请求里最早两条结果的截图和界面换成占位，后三条原样（默认各留 3）。
+- `prune-anthropic-append-only`：同一段会话走 Anthropic。裁剪记录照样写，但每个请求都只在前一个后面追加，没有占位（铁律 7；评审的 D3 变异 `if (appendOnly)` 被它杀死）。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
-- 客户端压缩（带 Replace 的 `compaction/summary`、`compaction/prune`）：这个分支上的 core 还没有生产者，所以"Anthropic 路径不做客户端压缩"（铁律 7）在回放层也没有守护（评审 D3 存活）。由 WP17 B 合入时补：它的 ContextPrune 是第一个生产者，同时补两个 fixture，一个是 OpenAI 路径上真的 prune，一个是 Anthropic 路径上不 prune、只追加（守铁律 7，评审的 D3 变异 `if (appendOnly)` 要被它杀死）。
+- 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 已补（WP17 B 合入时）：ContextPrune 是第一个生产者，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。
 - `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：本轮未做，留给下一轮或 WP11；SurfaceManager 移屏失败的 hand-off 装载即失败。
-- 被扣下的屏（`screen/judged` WITHHELD）、带帧的 observe（vision、`screen/frame`、blobs）、`side/*` 请求：现有场景都不看图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
+- 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
 - live 录制（真模型、真机）：WP11。
 
