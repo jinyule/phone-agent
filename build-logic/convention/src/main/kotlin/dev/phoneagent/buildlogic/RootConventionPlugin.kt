@@ -117,6 +117,7 @@ class RootConventionPlugin : Plugin<Project> {
                 root.set(layout.projectDirectory)
                 exceptions.set(config.file("exceptions.txt"))
                 canary.set(config.file("canary/Canary.kt"))
+                canarySupport.set(config.file("canary/Support.kt"))
                 expected.set(config.file("canary/expected.txt"))
                 marker.set(layout.buildDirectory.file("regex-portability/verified"))
             }

@@ -39,6 +39,11 @@ abstract class VerifyRegexPortabilityTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val canary: RegularFileProperty
 
+    /** Declarations [canary] imports from another file; its own lines need not report anything. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val canarySupport: RegularFileProperty
+
     /** One construct per line; blank lines and `#` comments are ignored. */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -83,6 +88,8 @@ abstract class VerifyRegexPortabilityTask : DefaultTask() {
                 .map { it.substringBefore('#').trim() }
                 .filter { it.isNotEmpty() }
                 .toSet()
-        RegexPortability.canaryProblem(canary.get().asFile.readText(), listed)?.let { throw GradleException(it) }
+        RegexPortability
+            .canaryProblem(canary.get().asFile.readText(), listed, canarySupport.get().asFile.readText())
+            ?.let { throw GradleException(it) }
     }
 }

@@ -101,8 +101,8 @@ class RegexPortabilityTest {
     fun `constants resolve from the file, its package and by object or package, through templates and plus`() {
         val spaces =
             "t/Spaces.kt" to
-                "package t\n\nconst val SP = \" \\t\"\nval ESCAPED = \"$BS$BS\" + \"s\"\n" +
-                "object Marks { val END = \"x$\" }\n"
+                "package t\n\nconst val SP = \" \\t\"\nconst val ESCAPED = \"$BS$BS\" + \"s\"\n" +
+                "object Marks { const val END = \"x$\" }\nval LOOSE = \"a.b\"\n"
         val source =
             """
             package t
@@ -118,22 +118,34 @@ class RegexPortabilityTest {
                 val r = Regex(DOT)
             }
             private val F = Regex(K.DOT)
+            private val OWN = "a.b"
+            private val G = Regex(OWN)
+            private val H = Regex(LOOSE)
             """.trimIndent()
-        assertEquals(listOf("4 $", "6 ${BS}s", "7 ${BS}s", "8 ${BS}s", "11 .", "13 ."), found(source, spaces))
+        assertEquals(
+            listOf("4 $", "6 ${BS}s", "7 ${BS}s", "8 ${BS}s", "11 .", "13 .", "15 .", "16 unresolved"),
+            found(source, spaces),
+        )
     }
 
     @Test
     fun `a constant of another package resolves only where the file imports it`() {
-        val words = "a/Words.kt" to "package a\n\nval WS = \"$BS$BS\" + \"s\"\nobject Words { val DOT = \"a.b\" }\n"
+        val words =
+            "a/Words.kt" to
+                "package a\n\nconst val WS = \"$BS$BS\" + \"s\"\nobject Words { const val DOT = \"a.b\" }\n" +
+                "val LOOSE = \"a.b\"\nobject Loose { val DOT = \"a.b\" }\n"
         val files =
             mapOf(
                 words,
-                "b/B.kt" to "package b\n\nimport a.WS\nimport a.Words.DOT\n\nval x = Regex(WS)\nval y = Regex(DOT)\n",
+                "b/B.kt" to
+                    "package b\n\nimport a.WS\nimport a.Words.DOT\nimport a.LOOSE\n\nval x = Regex(WS)\n" +
+                    "val y = Regex(DOT)\nval z = Regex(LOOSE)\nval w = Regex(a.Loose.DOT)\n",
                 "c/C.kt" to "package c\n\nimport a.*\n\nval x = Regex(WS)\n",
                 "d/D.kt" to "package d\n\nval x = Regex(WS)\nval y = Regex(DOT)\n",
             )
         assertEquals(
-            listOf("b/B.kt:6 ${BS}s", "b/B.kt:7 .", "c/C.kt:5 ${BS}s", "d/D.kt:3 unresolved", "d/D.kt:4 unresolved"),
+            listOf("b/B.kt:7 ${BS}s", "b/B.kt:8 .", "b/B.kt:9 unresolved", "b/B.kt:10 unresolved") +
+                listOf("c/C.kt:5 ${BS}s", "d/D.kt:3 unresolved", "d/D.kt:4 unresolved"),
             RegexPortability.check(files, emptyList()).findings.map { "${it.file}:${it.line} ${it.construct}" },
         )
     }
@@ -141,7 +153,7 @@ class RegexPortabilityTest {
     @Test
     fun `a name the file also binds otherwise does not resolve, though a constant of that name is in scope`() {
         val names = listOf("sep", "cut", "each", "v", "p", "r", "z", "h", "w")
-        val constants = "B.kt" to names.joinToString("\n") { "val $it = \"x\"" } + "\nval OK = \"x\"\n"
+        val constants = "B.kt" to names.joinToString("\n") { "const val $it = \"x\"" } + "\nconst val OK = \"x\"\n"
         val source =
             """
             fun a(sep: String) = Regex(sep)
@@ -163,7 +175,7 @@ class RegexPortabilityTest {
     fun `a var, an overridable or computed val and an if do not resolve`() {
         val other =
             "B.kt" to
-                listOf("V", "L", "G", "IF", "O", "OV", "AC").joinToString("") { "val $it = \"x\"\n" }
+                listOf("V", "L", "G", "IF", "O", "OV", "AC").joinToString("") { "const val $it = \"x\"\n" }
         val source =
             """
             var V = "x"
@@ -316,7 +328,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a name with two values or one that refers back to itself does not resolve`() {
-        val other = "B.kt" to "val SP = \"x\"\n"
+        val other = "B.kt" to "const val SP = \"x\"\n"
         val source =
             """
             val SP = " "
@@ -334,7 +346,7 @@ class RegexPortabilityTest {
             found(
                 source,
                 other,
-                "C.kt" to "val SAME = \"a\"",
+                "C.kt" to "const val SAME = \"a\"",
             ),
         )
     }
@@ -410,6 +422,14 @@ class RegexPortabilityTest {
         val canary = (regexes + options + renames + "val u = Regex(x.y())").joinToString("\n")
         val withoutSpace = canary.lines().filterNot { it.contains("a${BS}sb") }.joinToString("\n")
         assertNull(RegexPortability.canaryProblem(canary, all))
+        assertNull(
+            RegexPortability.canaryProblem(
+                "import s.LOOSE\n$canary\nval c = Regex(LOOSE)",
+                all,
+                "package s\n\nval LOOSE = \"a\"\n",
+            ),
+            "a val of another file is unresolved, so the line reports",
+        )
         assertAll(
             listOf(
                 Triple(
@@ -426,6 +446,15 @@ class RegexPortabilityTest {
                 Triple(
                     "a line that reports nothing",
                     RegexPortability.canaryProblem("import java.util.regex.Pattern\n$canary\nval quiet = 1", all),
+                    "${canary.lines().size + 2}",
+                ),
+                Triple(
+                    "a line on a val of the support file that is a constant there",
+                    RegexPortability.canaryProblem(
+                        "import s.LOOSE\n$canary\nval c = Regex(LOOSE)",
+                        all,
+                        "package s\n\nconst val LOOSE = \"a\"\n",
+                    ),
                     "${canary.lines().size + 2}",
                 ),
             ).map { (case, problem, construct) ->

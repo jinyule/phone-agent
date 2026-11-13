@@ -29,9 +29,10 @@ data class RegexAllowance(
  *
  * Every `Regex(…)`, `toRegex()`, `toPattern()`, `Pattern.compile(…)`, `Pattern.matches(…)`,
  * `String.matches("…")` and pattern argument of a `Scanner` ([SCANNER_CALLS], [SCANNER_STRING_CALLS])
- * must have a pattern made of string literals and string constants: `val`s or `const val`s of
- * literals, templates and `+` declared outside functions, which the regex sees by name in its file,
- * its package or what it imports, or qualified by their object ([Scope]). A name the file also binds
+ * must have a pattern made of string literals and string constants: `const val`s of literals,
+ * templates and `+` declared outside functions, which the regex sees by name in its file, its
+ * package or what it imports, or qualified by their object ([Scope]), and such `val`s of its own
+ * file; a `val` of another file that is no `const val` does not resolve. A name the file also binds
  * as a parameter, a local, or a lambda, loop or catch variable does not resolve, nor does a `var`, an
  * overridable `val` or one with any other value. Options must be named as such (`RegexOption.X`,
  * `setOf(…)`, `Pattern.X or …`). The constructs of [CONSTRUCTS] in a pattern are reported; so is a
@@ -183,13 +184,19 @@ object RegexPortability {
      * Why [canary] and [listed] (`expected.txt`) no longer prove that every construct and every way
      * of writing a regex is reported, `null` when they do: [listed] must be exactly [CONSTRUCTS],
      * [canary] must use each one, and each line of [canary] with code on it must report something,
-     * but its `package` line and imports that hide nothing.
+     * but its `package` line and imports that hide nothing. [support] is another file [canary] may
+     * import from; what it reports does not count.
      */
     fun canaryProblem(
         canary: String,
         listed: Set<String>,
+        support: String = "",
     ): String? {
-        val findings = check(mapOf("canary" to canary), emptyList()).findings
+        val findings =
+            check(mapOf("canary" to canary, "support" to support), emptyList()).findings.filter {
+                it.file ==
+                    "canary"
+            }
         val reported = findings.map { it.construct }.toSet()
         val unlisted = CONSTRUCTS - listed
         val unknown = listed - CONSTRUCTS
@@ -530,12 +537,14 @@ object RegexPortability {
      * the top level; `""`: an anonymous object; a companion's is its class's). [operands] are its value
      * when that is literals and names joined by `+` and nothing may change it; `null` otherwise
      * (a `var`, an `open`, `override` or `abstract` one, a getter, a delegate, any other expression).
+     * Only a [constant] one resolves in another file.
      */
     private class Declaration(
         val name: String,
         val container: String?,
         val source: Source,
         val operands: List<Operand>?,
+        val constant: Boolean,
     )
 
     /** An open `(`, or an open `{` with the class or object it is the body of ([Declaration.container]). */
@@ -656,15 +665,18 @@ object RegexPortability {
                 bound += name
                 return
             }
-            val fixed = tokens.word(i) == "val" && path.size == 1 && !overridable(i)
-            declarations += Declaration(name, open.lastOrNull()?.container, this, value(end).takeIf { fixed })
+            val modifiers = modifiers(i)
+            val fixed = tokens.word(i) == "val" && path.size == 1 && modifiers.none { it in OVERRIDABLE }
+            declarations +=
+                Declaration(name, open.lastOrNull()?.container, this, value(end).takeIf { fixed }, "const" in modifiers)
         }
 
-        /** Whether the `val` at [i] has a modifier that lets something else give its value. */
-        private fun overridable(i: Int): Boolean =
+        /** The modifiers before the `val` or `var` at [i]. */
+        private fun modifiers(i: Int): List<String?> =
             generateSequence(i - 1) { it - 1 }
                 .takeWhile { tokens.word(it) in MODIFIERS }
-                .any { tokens.word(it) in OVERRIDABLE }
+                .map { tokens.word(it) }
+                .toList()
 
         /** `[: Type] = <literals and names joined by +>` at [at], as those operands; `null` if it is anything else. */
         private fun value(at: Int): List<Operand>? {
@@ -749,7 +761,8 @@ object RegexPortability {
      * it outside functions in the file itself, top-level ones of the file's package, and those the
      * file imports; a qualified name (`Words.NAME`, `a.b.NAME`) to those of that object or package.
      * It resolves only when the file binds no such name otherwise and all of them have one value made
-     * of literals and such names, which do not refer back to themselves.
+     * of literals and such names, which do not refer back to themselves; a declaration of another
+     * file counts with its value only when it is a `const val`.
      */
     private class Scope(
         sources: List<Source>,
@@ -824,7 +837,7 @@ object RegexPortability {
             return candidates
                 .map { declaration ->
                     declaration.operands
-                        ?.takeIf { declaration !in seen }
+                        ?.takeIf { declaration !in seen && (declaration.constant || declaration.source === source) }
                         ?.let { resolve(it, declaration.source, seen + declaration) }
                 }.distinct()
                 .singleOrNull()

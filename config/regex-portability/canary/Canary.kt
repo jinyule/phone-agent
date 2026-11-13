@@ -1,9 +1,11 @@
 // Known-bad regexes for verifyRegexPortability (never compiled). Each one uses one construct of
 // expected.txt and nothing else the check reports, so a construct that stops being reported
-// fails the build; so does any line here, but the package and the plain import, that reports
-// nothing. The last ones are ways around the check that it must keep seeing (review r1 S2).
+// fails the build; so does any line here, but the package and the plain imports, that reports
+// nothing. The last ones are ways around the check that it must keep seeing (review r1 S2); one
+// reads a val of Support.kt, which is no constant there.
 package canary
 
+import canary.support.LOOSE
 import java.util.regex.Pattern
 import java.util.regex.Pattern as JPattern
 import java.util.regex.Pattern.compile
@@ -60,3 +62,4 @@ val cut = ","; fun pieces(wide: Boolean) = run { val cut = if (wide) """\s+""" e
 val choice = if (wide) """\s""" else ","; val viaIf = Regex(choice)
 val delimiter = java.util.Scanner("a").useDelimiter("""\s*,""")
 val skipped = java.util.Scanner("a").skip("""\d""")
+val crossFileVal = Regex(LOOSE)
