@@ -227,7 +227,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
   - 任务在等待时被停止，调用被取消（抛 `CancellationException`，不返回结果），日志记 `prompt/withdrawn`。
   - **单提示锁**（`Prompts`）：每个任务同时最多一个待答提示，第二个提示等第一个的锁。从提问记录、等待到终结记录（接管还包括之后的读屏）都在锁里，锁守三条不变式：
     1. 锁只在**日志**已经关掉这个提示以后才释放。关没关按日志判断（和修复路径用同一个推导），不按内存里的标记。不论提示怎么结束（回答；调用被截断，即超出工具预算或者工具内部的取消，比如它自己套了超时；意外异常），释放锁之前都在 `NonCancellable` 里收尾：日志里提示还开着，就写 `prompt/withdrawn`（和修复路径写的是同一种记录）；终结记录已经写进去的（比如截断时它的写入已经开始），不重复写。然后原来的取消或异常照常传播给工具。
-    2. 这样结束的接管，释放锁之前先把任务收回后台屏（ticket 只归还一次；最多等 `LoopConfig.takeBackTimeoutMs`，默认 5 s），否则这次调用以收回失败结束。收回只有 `takeBack` 正常返回才算成功，其余任何结局（任何异常，包括端口自己的取消和超时；超过等待上限）都算收回失败；这时收尾在 `NonCancellable` 里，从端口出来的取消只可能是端口自己的。正常的收回已经开始、又被截断的，也算收回失败，不再归还一次。**交出没有落定的也算收回失败，不论有没有被截断**：交出只在 `SurfaceManager.handToUser` 返回 ticket（已交出），或者抛 `ScreenUnavailableException`（端口只对这一种失败保证什么都没移动）时落定；其余任何结局（别的异常、Error、端口内部的超时、取消）都说不清 App 移没移走，手里也没有 ticket 可以收回（比如在另一个调度器上做的移动，返回时才抛取消）。只看端口怎么结束，不看当前 Job 是否已取消；截断落在调用端口之前的，什么都没移动，不算。没被截断的交出这样结束时不再读屏，随后 `handOff` 抛异常；终结记录看端口怎么结束：端口抛 IOException（没被截断）时记 `handoff/end(FAILED)`。其余不确定的结局（别的异常、端口自己的超时或取消）和截断一样，记 `prompt/withdrawn`。这两种情况下 App 的位置都未知，结果都是 `ERROR` 加 `LoopTexts.screenUnknown`。端口抛 Error 时也记 `prompt/withdrawn`，Error 带着收回失败（suppressed）传播，任务停止，这个调用由停止补成 `CANCELLED`。这是偏保守的一侧，模型看到的和收回失败时一样，会先观察屏幕。用户答完以后的正常收回是个例外：端口抛 IOException（没被截断）时，`handOff` 不抛，记 `handoff/end(NOT_TAKEN_BACK)` 并返回它，之后照常读屏（§7.3 第 4 条）。其余的收回失败（别的异常、超时、被截断）和交出没有落定时，`handOff` 抛 `ScreenUnavailableException`（只写动作名），代替原来的取消或异常；Error 不被代替，照常传播，收回失败作为 suppressed 附在它上面。工具必须让它传播，不能接住以后在 App 还在用户那边时继续操作后台屏。PolicyEngine 判的转交挪动失败时，这次调用没有执行，turn 照常继续，结果分两条路径：`handOff` 返回 `NOT_TAKEN_BACK`（或交出时的 `FAILED`）时记 `REFUSED`（`LoopTexts.handoffFailed`），接管结束后照常读屏，读不到时再附 `LoopTexts.screenUnknown`；`handOff` 抛异常时记 `ERROR`（`LoopTexts.handoffFailed`），不按拒绝处理，这条路径不读屏，所以总是再附 `LoopTexts.screenUnknown`。结局不按截断的来源区分（预算截断时也不重新抛出原来的取消）：工具自己截断的，这次调用记 `ERROR`；外层预算截断的，记 `TIMEOUT`（预算的结局由看门狗定，不看工具最后抛了什么，也没有 `tool/executed`），照样附"可能已经生效"和 `LoopTexts.screenUnknown`；任务停止时不收回，App 留给用户（第 3 条）。被截断的接管不另加 `HandoffResult` 的值，它没有 `handoff/end`。
+    2. 这样结束的接管，释放锁之前先把任务收回后台屏（ticket 只归还一次；最多等 `LoopConfig.takeBackTimeoutMs`，默认 5 s），否则这次调用以收回失败结束。收回只有 `takeBack` 正常返回才算成功，其余任何结局（任何异常，包括端口自己的取消和超时；超过等待上限）都算收回失败；这时收尾在 `NonCancellable` 里，从端口出来的取消只可能是端口自己的。正常的收回已经开始、又被截断的，也算收回失败，不再归还一次。**交出没有落定的也算收回失败，不论有没有被截断**：交出只在 `SurfaceManager.handToUser` 返回 ticket（已交出），或者抛 `ScreenUnavailableException`（端口只对这一种失败保证什么都没移动）时落定；其余任何结局（别的异常、Error、端口内部的超时、取消）都说不清 App 移没移走，手里也没有 ticket 可以收回（比如在另一个调度器上做的移动，返回时才抛取消）。只看端口怎么结束，不看当前 Job 是否已取消；截断落在调用端口之前的，什么都没移动，不算。没被截断的交出这样结束时不再读屏，随后 `handOff` 抛异常；终结记录看端口怎么结束：端口抛 IOException（没被截断）时记 `handoff/end(FAILED)`。其余不确定的结局（别的异常、端口自己的超时或取消）和截断一样，记 `prompt/withdrawn`。这两种情况下 App 的位置都未知，结果都是 `ERROR` 加 `LoopTexts.screenUnknown`。端口抛 Error 时也记 `prompt/withdrawn`，Error 带着收回失败（suppressed）传播，任务停止，这个调用由停止补成 `CANCELLED`。这是偏保守的一侧，模型看到的和收回失败时一样，会先观察屏幕。用户答完以后的正常收回是个例外：端口抛 IOException（没被截断）时，`handOff` 不抛，记 `handoff/end(NOT_TAKEN_BACK)` 并返回它，之后照常读屏（§7.3 第 4 条）。其余的收回失败（别的异常、超时、被截断）和交出没有落定时，`handOff` 抛 `ScreenUnavailableException`（只写动作名），代替原来的取消或异常；Error 不被代替，照常传播，收回失败作为 suppressed 附在它上面。工具必须让它传播，不能接住以后在 App 还在用户那边时继续操作后台屏。PolicyEngine 判的转交挪动失败时，这次调用没有执行，turn 照常继续，结果分两条路径：`handOff` 返回 `NOT_TAKEN_BACK`（或交出时的 `FAILED`）时记 `REFUSED`（`LoopTexts.handoffFailed`），接管结束后照常读屏，读不到时再附 `LoopTexts.screenUnknown`；`handOff` 抛异常时记 `ERROR`（`LoopTexts.handoffFailed`），不按拒绝处理，这条路径不读屏，所以总是再附 `LoopTexts.screenUnknown`。结局不按截断的来源区分（预算截断时也不重新抛出原来的取消）：工具自己截断的，这次调用记 `ERROR`；外层预算截断的，记 `TIMEOUT`（预算的结局由看门狗定，不看工具最后抛了什么，也没有 `tool/executed`），照样附"可能已经生效"和 `LoopTexts.screenUnknown`；任务停止时不收回，App 留给用户（第 3 条）。被截断的接管不另加 `HandoffResult` 的值，它没有 `handoff/end`。App 被留在哪由 `handoff/moved` 记下（§7.3 第 5 条），不用解析结果正文。
     3. 只有两种例外：任务停止时，提示交给修复路径撤回，App 留给用户；日志写入失败时，日志的异常照常传播，任务以 `ERROR` 停止。区分"任务停止"和"调用内部截断"看的是任务的停止状态（stop 已经发出，或者外部 scope 已经取消），不看当前协程。
   - **给工具作者**：非 READ 工具里，`handOff` 抛出的 `IOException`（包括上面的 `ScreenUnavailableException`）不能接住以后继续动作。端口如果不检查取消，接住它的工具在预算截断以后还能再发出一次动作。
   - 提问和结果在方法返回前已写进日志；等待时间不计入 `timeoutMs`。
@@ -569,7 +569,7 @@ data class Envelope(
 sealed interface SessionEvent   // task/start|level-changed、turn/start|end、step/start|end、user/message、
                                 // assistant/message|attempt、request/header|retry、context/reasoning-dropped、
                                 // side/request|response、tool/call|result、policy/verdict、approval/asked|decided、
-                                // handoff/start|end、question/asked|answered、prompt/withdrawn、compaction/*、
+                                // handoff/start|end|moved、question/asked|answered、prompt/withdrawn、compaction/*、
                                 // inbox/spliced、screen/snapshot|action|launch|judged|frame(blobRef)、tool/started|executed、task/stopped、
                                 // policy/rules…
 ```
@@ -815,7 +815,14 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 2. 用 `moveTask` 把任务挪到主屏，同时发通知和悬浮胶囊，提示"请处理：登录 / 验证码 / 付款"；
 3. 用户点"处理好了"后，把任务挪回后台屏，并告诉模型"用户已处理，请核实结果"。每次接管结束（不论结局，也不论是 PolicyEngine 判的转交还是工具自己发起的）、下一次模型请求之前，runtime 都重新读屏（等待上限同复核，`LoopConfig.recheckScreenTimeoutMs`），记成这个调用名下的 `screen/snapshot`，之后的调用就在这一屏上判定。读不到时不报错：接管开始之前的屏一律不再算数，之后的调用以 `screen = null` 判定（§3.8），这个调用的结果末尾加上"读不到屏，先 phone_observe"（`LoopTexts.screenUnknown`）。接管没有正常结束时同样如此：停止、超出工具预算、意外异常都没有 `handoff/end`，也来不及读屏，旧屏从 `handoff/start` 起就已作废；交出没有落定的（§3.2 第 2 条），即使写了 `handoff/end` 也不读屏；补结果的两条路径（正常派发和 `repairOf`）都给这个调用加上同一句提示；接管被调用自己截断或者因为意外异常结束、任务没有在停止时，释放单提示锁之前写 `prompt/withdrawn` 并收回任务（§3.2）；停止、turn 失败和崩溃恢复时由修复路径关掉，停止时 App 留给用户；
 4. 挪动失败：交出时端口抛 `ScreenUnavailableException`（什么都没移动）记 `handoff/end(FAILED)`，App 还在后台屏，用户没有接手；用户答完以后收回时端口抛 IOException，记 `handoff/end(NOT_TAKEN_BACK)`，App 留在主屏，不论用户怎么答。hand_to_user 把两种结局分开告诉模型，卡片分别是 FAILED 和 UNKNOWN；PolicyEngine 判的转交两种都按没有执行处理（`REFUSED` + `LoopTexts.handoffFailed`）。交出时抛别的 IOException 也记 FAILED，但交出没有落定，`handOff` 抛异常（§3.2 第 2 条）。
-5. 同一时间只交一个 App 给用户，多个任务排队。
+5. App 被留在哪：每次挪动落定后记一条 `handoff/moved(promptId, to)`。它是 ignorable 的，没有规则读它，只给轨迹和 UI 用：
+   - 交出返回 ticket，记 `USER`；交出时端口抛 `ScreenUnavailableException`，什么都没移动，不记；
+   - 收回正常返回，记 `AGENT`，只有这时才记 `AGENT`；收回时端口抛 `ScreenUnavailableException`，App 留在主屏，记 `USER`；
+   - 其余结局记 `UNKNOWN`：交出没有落定（别的异常、Error、截断，§3.2 第 2 条），收回抛别的异常或 Error、超过等待上限、被截断；
+   - 写入都在 `NonCancellable` 里。交出和用户答完以后的收回，落点在 `Prompts.Moves.handOver`，在 `handoff/end` 之前；截断后的收回和没有落定的挪动，落点在 `Moves.giveBack`，也就是 `closeIfOpen` 收尾里 `prompt/withdrawn` 之后、抛出收回失败之前；
+   - 停止时不再记：App 留在用户那边的，最后一条 `USER` 仍然成立；停止落在收回途中的，最后一条还是 `USER`，但收回可能已经完成；
+   - UI 按 promptId 取最后一条，就知道 App 在不在用户那边。没有这条、接管又以 `handoff/end` 结束的，App 没离开过后台屏；没有这条、接管被撤回或者还开着的，位置未知。主屏模式不挪动，不记。
+6. 同一时间只交一个 App 给用户，多个任务排队。
 
 ---
 

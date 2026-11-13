@@ -219,19 +219,23 @@ public data class HandoffEnded(
  * `handoff/moved`: where the app of handoff [promptId] is after one of its moves ended (phase1
  * §7.3). Only a handoff over a `SurfaceManager` moves the app; main-display mode writes none.
  *
- * The runtime writes one after every move whose end it saw, under NonCancellable:
+ * Unless the task is stopping, the runtime writes one after every move whose end it saw, under
+ * NonCancellable:
  * - [HandoffPlace.USER] when the hand-over returned its ticket, and when the take-back threw the
  *   port's `ScreenUnavailableException` (the app stays on the main display);
  * - [HandoffPlace.AGENT] when a take-back returned, and only then;
- * - [HandoffPlace.UNKNOWN] when a move ended any other way: a hand-over that did not settle, a
- *   take-back that threw another exception, timed out or was cut off.
+ * - [HandoffPlace.UNKNOWN] when a move ended any other way: a hand-over that did not settle (any
+ *   end but a ticket or `ScreenUnavailableException`, an Error included), a take-back that threw
+ *   anything else (an Error included), timed out or was cut off by its call.
  * A hand-over that threw `ScreenUnavailableException` moved nothing and writes none.
  *
- * Where the app is, as far as the log knows, is the prompt's last `handoff/moved`. Without one,
- * the app never left the agent display when the prompt ended with `handoff/end`; otherwise
- * (withdrawn, or still open) a cut, a stop or a crash may have come during the hand-over, and
- * where it is is unknown. A stop, a crash or an Error from the port writes nothing more, so the
- * last record stands: it never says AGENT unless a take-back returned.
+ * Where the app is, as far as the log knows, is the prompt's last `handoff/moved`; it never says
+ * AGENT unless a take-back returned. Without one, the app never left the agent display when the
+ * prompt ended with `handoff/end`; otherwise (withdrawn, or still open) a cut, a stop or a crash
+ * may have come during the hand-over, and where it is is unknown. A stop or a crash writes
+ * nothing more: a stop while the app is with the user leaves it there, as the last record says;
+ * one that lands during a take-back leaves the last record USER, though the take-back may have
+ * finished.
  *
  * Ignorable: no rule of the run reads it; it is for the trace and the UI.
  *
