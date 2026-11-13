@@ -293,6 +293,25 @@ class TakeBackTest {
             )
         }
 
+    @Test
+    fun aHelperThatChangedIsNotAskedToMuteAgain() =
+        runTest {
+            // Retired, it restores its mutes and exits; one it sets after the restore stays (WP14 r2 B-a).
+            val duringTheMove = takeBackWhileTheHelperChanges({ "moveTask 77 $it" }, destroyed = false)
+            val onceOnTop = takeBackWhileTheHelperChanges({ "topTask $it" }, destroyed = false)
+
+            assertEquals(
+                listOf(
+                    "during the move: IO: IOException, then setAudioMuted calls []",
+                    "once on top: IO: IOException, then setAudioMuted calls []",
+                ),
+                listOf("during the move" to duringTheMove, "once on top" to onceOnTop).map { (at, how) ->
+                    val mutes = how.second.filter { it.startsWith("setAudioMuted") }
+                    "$at: ${how.first}, then setAudioMuted calls $mutes"
+                },
+            )
+        }
+
     private companion object {
         const val NOT_OPEN = "this handoff is not open: taken back already, or not this task's"
     }

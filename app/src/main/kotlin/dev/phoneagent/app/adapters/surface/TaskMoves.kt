@@ -28,7 +28,8 @@ import java.io.IOException
  * Only a move the helper refused while the app is still on top of the main display is a
  * [ScreenUnavailableException] (it stays with the user); any other failure leaves it unknown where
  * the app is (a plain [IOException]). Once the helper answered the move, the app's packages are
- * muted again however the wait ends, a cancellation included.
+ * muted again however the wait ends, a cancellation included, unless that helper is no longer the
+ * connected one: the display, and the app on it, went with it.
  */
 internal class TaskMoves(
     private val io: CoroutineDispatcher,
@@ -70,14 +71,15 @@ internal class TaskMoves(
 
     /**
      * Moves Android task [task] back onto [held]'s display and waits for it on top, then mutes its
-     * packages again. A helper that does not answer the move ([HelperCallException]) may have
-     * moved it: that, a refusal after which [task] left the main display's top ([notBack]), and
-     * any failure once the move was answered (not on top in time, a look the helper did not
-     * answer) are plain [IOException]s.
+     * packages again while [connected] (the display's helper is still the connected one). A helper
+     * that does not answer the move ([HelperCallException]) may have moved it: that, a refusal
+     * after which [task] left the main display's top ([notBack]), and any failure once the move was
+     * answered (not on top in time, a look the helper did not answer) are plain [IOException]s.
      */
     suspend fun bringBack(
         held: HeldDisplay,
         task: Int,
+        connected: () -> Boolean,
     ) {
         val moved = withContext(io + NonCancellable) { held.helper.moveTask(task, held.displayId) }
         if (!moved) throw notBack(held, task)
@@ -93,8 +95,9 @@ internal class TaskMoves(
                 )
             }
         } finally {
-            // Moved back: on the agent display, on top or not, so muted again.
-            held.setAll(muted = true)
+            // Moved back: on the agent display, on top or not, so muted again; a helper that is no
+            // longer connected is shutting down, and a mute it sets now may outlive its restore.
+            if (connected()) held.setAll(muted = true)
         }
     }
 

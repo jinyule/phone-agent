@@ -208,8 +208,9 @@ internal class HelperSurfaces(
      * and keeps its ticket (a take-back cut off by the runtime goes through its own non-cancellable
      * call). Returns only while the helper that made the display is still the connected one: one
      * that changed meanwhile took the display, and the app on it, with it, so where the app is is
-     * unknown (a plain [IOException], not a [ScreenUnavailableException]). `display.gone` cannot
-     * tell yet: [follow] sets it under the lock this holds.
+     * unknown (a plain [IOException], not a [ScreenUnavailableException]), and that helper, being
+     * retired, is not asked to mute the app's packages again. `display.gone` cannot tell yet:
+     * [follow] sets it under the lock this holds.
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
@@ -220,8 +221,9 @@ internal class HelperSurfaces(
                 throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
             }
             display.handed = null
-            moves.bringBack(display, token)
-            if (source.current()?.pid != display.helper.pid) {
+            val connected = { source.current()?.pid == display.helper.pid }
+            moves.bringBack(display, token, connected)
+            if (!connected()) {
                 throw IOException("the helper changed while the app was taken back; the agent display went with it")
             }
             ticket.from
