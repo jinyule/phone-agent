@@ -113,6 +113,14 @@ class ClientTasksTest {
         return answer.await()
     }
 
+    /** [call]'s answer, which must be there already (see [ran]). */
+    private suspend fun TestScope.answeredNow(call: ClientCall): ClientAnswer {
+        val answer = async { call.answer() }
+        runCurrent()
+        assertTrue(answer.isCompleted, "answered without waiting")
+        return answer.await()
+    }
+
     @Test
     fun `the first call opens a task, and its answer is its result in the log`() =
         runTest {
@@ -238,7 +246,7 @@ class ClientTasksTest {
             val third = rig.tasks.submit(tap(3))
             assertNull(third.waitingFor)
             third.cancel()
-            val refused = third.answer().result()
+            val refused = answeredNow(third).result()
             assertEquals(texts.queueFull, refused.text())
             assertTrue(refused.isError)
             assertEquals(emptyMap<String, Any>(), refused.meta)
@@ -520,6 +528,7 @@ class ClientTasksTest {
             gate.complete(Unit)
             runCurrent()
 
+            assertTrue(first.isCompleted && queued.isCompleted, "both answered once the turn ended")
             assertEquals(CallToolResult.of(rig.resultRecord("mcp-1"), TaskId("pc-1")) { null }, first.await().result())
             assertEquals(texts.notRun, queued.await().result().text())
             assertEquals(
