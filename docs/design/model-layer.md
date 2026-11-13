@@ -301,7 +301,7 @@ data class WireProfile(
       - 不造 `{"_raw": …}` 这类字段，免得模型模仿着用。
     - `max_tokens` 和 `model_context_window_exceeded` 报成 `StopReason.MAX_TOKENS`，`refusal` 报成 `ModelError.Refusal`。主循环据此不执行工具。
     - `end_turn` 而回复里有保留下来的客户端调用时，报 `StopReason.TOOL_USE`（转换网关可能把调用那一轮报成 `end_turn`；和 OpenAI 适配器一致）。`providerMetadata.stop_reason` 保留原值。
-- **缓存**：最多 4 个 `cache_control` 断点。建议放在：工具清单末尾、system 末尾、历史里最后一个稳定点。用 `usage.cache_read_input_tokens` 验证是否命中，结果进 Token 统计。
+- **缓存**：最多 4 个 `cache_control` 断点。建议放在：工具清单末尾、system 末尾、历史里最后一个稳定点。用 `usage.cache_read_input_tokens` 验证是否命中，结果进 Token 统计（`core.session.tokenStats`，命中率 = 缓存读 / input，phase1 §3.9 规则 5）。
 - **输出与采样**：
   - 流式请求的 `max_tokens` 给足（约 64K），避免话说到一半被截断。
   - 不发 `temperature`、`top_p`、`top_k`：2026-10-21 的 API 版本起会返回 400。
@@ -413,5 +413,5 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 里程碑 | 内容 |
 |---|---|
 | M1 | 三种协议的 API Key 模式；`ModelRouter` 的三种用途；"测试并保存"；线路格式单测和 SSE 回放；Anthropic SDK 的 Android spike（已完成，结论是不用 SDK，见 ADR `2026-11-01-anthropic-adapter`） |
-| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计 |
+| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计（core 投影 `tokenStats`，WP17；界面在 M4） |
 | M4 | 更多协议（如 Gemini）、更多服务商预设 |
