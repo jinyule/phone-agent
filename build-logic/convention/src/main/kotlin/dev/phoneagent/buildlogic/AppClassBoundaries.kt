@@ -11,13 +11,18 @@ private const val SELF_CHECK = "dev.phoneagent.app.debug.AdbSelfCheck"
 /** The classes compiled from the debug adb self-check, `AdbSelfCheck.kt`, that use the adb client. */
 private val SELF_CHECK_CLASSES = listOf(SELF_CHECK, "${SELF_CHECK}Kt")
 
+private const val SETUP = "dev.phoneagent.app.setup"
+
 /**
- * `:app`'s boundaries around the built-in adb client, which is setup code that must never be
- * reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest keeps core's
- * side):
+ * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
+ * must never be reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest
+ * keeps core's side):
  * - `core.adb` only from the launch package `app.adb` and the debug self-check;
- * - `app.adb` only from the application class (it starts automatic launches) and the self-check,
- *   so a third package that hands on what `app.adb` gives must be added here too.
+ * - `app.adb` only from the application class (it starts automatic launches), the setup package
+ *   `app.setup` (it reads the pairing and the launches, and asks for a launch) and the self-check,
+ *   so a further package that hands on what `app.adb` gives must be added here too;
+ * - `app.setup` only from the setup screens `ui.setup` and the activity that shows them (ADR
+ *   2026-11-14-onboarding): it will write secure settings.
  */
 internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
     listOf(
@@ -28,8 +33,13 @@ internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
         ),
         ClassBoundary(
             target = "dev.phoneagent.app.adb",
-            packages = emptyList(),
+            packages = listOf(SETUP),
             classes = listOf("dev.phoneagent.app.PhoneAgentApplication") + SELF_CHECK_CLASSES,
+        ),
+        ClassBoundary(
+            target = SETUP,
+            packages = listOf("dev.phoneagent.app.ui.setup"),
+            classes = listOf("dev.phoneagent.app.MainActivity", "dev.phoneagent.app.MainActivityKt"),
         ),
     )
 

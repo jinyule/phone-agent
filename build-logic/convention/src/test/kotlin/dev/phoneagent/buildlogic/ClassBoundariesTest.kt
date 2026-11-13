@@ -127,6 +127,7 @@ class ClassBoundariesTest {
                 compiled("dev/phoneagent/app/debug/HelperSelfCheck", "dev/phoneagent/app/adb/BuiltinAdb"),
                 compiled("dev/phoneagent/app/debug/AdbSelfCheckReceiver", "dev/phoneagent/app/adb/BuiltinAdb"),
                 compiled("dev/phoneagent/app/tools/Relay", "dev/phoneagent/app/adb/BuiltinAdb"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
             )
         assertEquals(
             listOf(
@@ -135,6 +136,34 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.debug.AdbSelfCheckReceiver references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.debug.HelperSelfCheck references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.tools.Relay references dev.phoneagent.app.adb",
+            ),
+            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+        )
+    }
+
+    @Test
+    fun `the setup package reads the launch package, and only the setup screens and their activity use the setup`() {
+        val classes =
+            listOf(
+                compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
+                compiled("dev/phoneagent/app/setup/SetupMonitor\$1", "dev/phoneagent/app/adb/HelperAutoLaunch"),
+                compiled("dev/phoneagent/app/ui/setup/SetupScreenKt", "dev/phoneagent/app/setup/SetupView"),
+                compiled("dev/phoneagent/app/MainActivityKt\$AppRoot\$1", "dev/phoneagent/app/setup/SetupView"),
+                compiled("dev/phoneagent/app/MainActivity", "dev/phoneagent/app/setup/SetupView"),
+                compiled("dev/phoneagent/app/setup/Leak", "dev/phoneagent/core/adb/PairingCode"),
+                compiled("dev/phoneagent/app/ui/setup/Shortcut", "dev/phoneagent/app/adb/HelperAutoLaunch"),
+                compiled("dev/phoneagent/app/ui/chat/ChatScreenKt", "dev/phoneagent/app/setup/SetupView"),
+                compiled("dev/phoneagent/app/tools/Writer", "dev/phoneagent/app/setup/SetupSteps"),
+                compiled("dev/phoneagent/app/setupx/Lookalike", "dev/phoneagent/app/setup/SetupSteps"),
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.setup.Leak references dev.phoneagent.core.adb",
+                "dev.phoneagent.app.setupx.Lookalike references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.tools.Writer references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ui.chat.ChatScreenKt references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ui.setup.Shortcut references dev.phoneagent.app.adb",
             ),
             ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
         )
@@ -163,6 +192,12 @@ class ClassBoundariesTest {
                 "dev/phoneagent/app/ui/Constant.java" to
                     "package dev.phoneagent.app.ui;\n" +
                     "class Constant { int port = dev.phoneagent.core.adb.AdbClient.PORT; }\n",
+                "dev/phoneagent/app/setup/Steps.java" to
+                    "package dev.phoneagent.app.setup;\n" +
+                    "public class Steps { Object adb = new dev.phoneagent.app.adb.BuiltinAdb(); }\n",
+                "dev/phoneagent/app/ui/Shortcut.java" to
+                    "package dev.phoneagent.app.ui;\n" +
+                    "class Shortcut { Object steps = new dev.phoneagent.app.setup.Steps(); }\n",
             )
         val out = javac(sources)
         val classes = ClassBoundaries.read(listOf(out), emptyList())
@@ -173,6 +208,7 @@ class ClassBoundariesTest {
                 "dev.phoneagent.app.ui.Direct references dev.phoneagent.core.adb",
                 "dev.phoneagent.app.ui.Relay references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.ui.Relay references dev.phoneagent.core.adb",
+                "dev.phoneagent.app.ui.Shortcut references dev.phoneagent.app.setup",
             ),
             ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
         )
