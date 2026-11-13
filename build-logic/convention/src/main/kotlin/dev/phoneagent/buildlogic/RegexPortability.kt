@@ -109,7 +109,7 @@ object RegexPortability {
     /** Scanner calls whose first argument is a pattern. */
     private val SCANNER_CALLS = setOf("useDelimiter", "findInLine", "findWithinHorizon")
 
-    /** Scanner calls with a pattern as their one argument, whose names other classes use too ([scannerCall]). */
+    /** Scanner calls with a pattern as their one argument, whose names other methods have too ([scannerCall]). */
     private val SCANNER_STRING_CALLS = setOf("hasNext", "next", "skip")
 
     /** Types that make or configure a regex: a `typealias` of one is reported. */
@@ -227,7 +227,7 @@ object RegexPortability {
         scope: Scope,
     ): List<List<RegexFinding>> =
         positions(source.tokens).toList().mapNotNull { (tokens, i) ->
-            val operands = siteAt(source, tokens, i) ?: return@mapNotNull null
+            val operands = siteAt(tokens, i) ?: return@mapNotNull null
             val line = tokens[i].line
             when (val pattern = operands.parts?.let { scope.resolve(it, source) }) {
                 null -> {
@@ -280,9 +280,8 @@ object RegexPortability {
         val parts: List<Operand>?,
     )
 
-    /** The regex that starts at [i] of [tokens], code of [source], `null` when none does. */
+    /** The regex that starts at [i] of [tokens], `null` when none does. */
     private fun siteAt(
-        source: Source,
         tokens: List<KotlinToken>,
         i: Int,
     ): Operands? {
@@ -334,7 +333,7 @@ object RegexPortability {
             }
 
             word in SCANNER_STRING_CALLS && called -> {
-                scannerCall(source, tokens, i)
+                scannerCall(tokens, i)
             }
 
             else -> {
@@ -355,18 +354,19 @@ object RegexPortability {
     }
 
     /**
-     * `hasNext(…)`, `next(…)` or `skip(…)` at [i] with one argument: a pattern when the argument has a
-     * string literal in it, or in a file that names `Scanner`; otherwise another class's method of
-     * that name (`next(fragment)`, `skip(1)`), and no regex.
+     * `hasNext(…)`, `next(…)` or `skip(…)` at [i]: a Scanner's pattern, whatever the receiver is,
+     * unless the call cannot be a Scanner's: no argument, a number (`skip(1)`) or more than one
+     * (`skip(a, b)`). Its pattern is unresolved when it cannot be read.
      */
     private fun scannerCall(
-        source: Source,
         tokens: List<KotlinToken>,
         i: Int,
     ): Operands? {
         if (tokens.mark(i + 2, ')') || tokens.word(i + 2)?.first()?.isDigit() == true) return null
-        val operands = argument(tokens, i + 2)?.takeIf { (_, end) -> tokens.mark(end, ')') }?.first
-        return Operands(operands).takeIf { source.namesScanner || operands.orEmpty().any { it is Literal } }
+        val parsed = argument(tokens, i + 2)
+        val end = parsed?.second
+        val more = end != null && tokens.mark(end, ',') && !tokens.mark(end + 1, ')')
+        return if (more) null else Operands(parsed?.first)
     }
 
     /** The operands of a `a + b + …` argument at [start] and the `,` or `)` after it; `null` if it is anything else. */
@@ -586,9 +586,6 @@ object RegexPortability {
         val imports = mutableListOf<Import>()
         val declarations = mutableListOf<Declaration>()
         val bound = mutableSetOf<String>()
-
-        /** Whether the file names `Scanner`, so a `next(name)` in it may read a pattern. */
-        val namesScanner: Boolean = tokens.any { it is Word && it.text == "Scanner" }
 
         init {
             Reader(tokens, ArrayDeque()).read()

@@ -2,10 +2,13 @@
 // expected.txt and nothing else the check reports, so a construct that stops being reported
 // fails the build; so does any line here, but the package and the plain imports, that reports
 // nothing. The last ones are ways around the check that it must keep seeing (reviews r1 S2 and
-// r2); one reads a val of Support.kt, which is no constant there.
+// r2); one reads a val of Support.kt, which is no constant there, and the Scanners come from
+// Support.kt, so this file never names Scanner.
 package canary
 
 import canary.support.LOOSE
+import canary.support.SEP
+import canary.support.scannerFor
 import java.util.regex.Pattern
 import java.util.regex.Pattern as JPattern
 import java.util.regex.Pattern.compile
@@ -60,8 +63,11 @@ val numericFlag = Pattern.compile("a", 2)
 val sep = ", "; fun splitOn(sep: String) = Regex(sep)
 val cut = ","; fun pieces(wide: Boolean) = run { val cut = if (wide) """\s+""" else ","; Regex(cut) }
 val choice = if (wide) """\s""" else ","; val viaIf = Regex(choice)
-val delimiter = java.util.Scanner("a").useDelimiter("""\s*,""")
-val skipped = java.util.Scanner("a").skip("""\d""")
+val delimiter = scannerFor("a").useDelimiter("""\s*,""")
+val skipped = scannerFor("a").skip("""\d""")
 val crossFileVal = Regex(LOOSE)
 fun inTemplate(s: String) = "${Regex("\\s+").matches(s)}"
 val computed: String = "x"; get() = field + """\s+"""; val viaGetter = Regex(computed)
+val factoryNext = scannerFor("a").next(SEP)
+val factoryHasNext = scannerFor("a").hasNext(SEP)
+val factorySkip = scannerFor("a").skip(SEP)

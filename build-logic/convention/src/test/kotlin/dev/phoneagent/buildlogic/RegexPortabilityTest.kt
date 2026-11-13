@@ -291,7 +291,7 @@ class RegexPortabilityTest {
     }
 
     @Test
-    fun `a Scanner's pattern arguments are read, other classes' methods of the same names are not`() {
+    fun `a Scanner's pattern arguments are read whatever the receiver, calls no Scanner has are not`() {
         val scanner =
             """
             import java.util.Scanner
@@ -305,12 +305,36 @@ class RegexPortabilityTest {
             """.trimIndent()
         val other =
             "val a = window.next(fragment)\nval b = buffer.skip(1)\nval c = calls.skip(it, max)\n" +
-                "val d = it.next(\"a.b\")\n"
+                "val d = it.next(\"a.b\")\nval e = it.next()\nval f = it.hasNext(a.trim())\n"
         val files = mapOf("A.kt" to scanner, "B.kt" to other)
         assertEquals(
             listOf("A.kt:2 ${BS}s", "A.kt:3 .", "A.kt:4 $", "A.kt:5 ${BS}d") +
-                listOf("A.kt:6 unresolved", "A.kt:8 unresolved", "B.kt:4 ."),
+                listOf("A.kt:6 unresolved", "A.kt:8 unresolved", "B.kt:1 unresolved", "B.kt:4 .", "B.kt:6 unresolved"),
             RegexPortability.check(files, emptyList()).findings.map { "${it.file}:${it.line} ${it.construct}" },
+        )
+    }
+
+    @Test
+    fun `a Scanner from another file is read, though the file calling it does not name Scanner`() {
+        // reports/wp-icu/r2/codex-evidence/new-probes/{Factory,ScannerUse}.kt, with hasNext and skip.
+        val factory =
+            "Factory.kt" to
+                "package dev.phoneagent.core.reviewprobe\n" +
+                "internal fun scannerFor(s: String): java.util.Scanner = java.util.Scanner(s)\n" +
+                "internal const val SEP: String = \"$BS$BS\" + \"s+\"\n"
+        val use =
+            """
+            package dev.phoneagent.core.reviewprobe
+            internal fun scannerProbe(s: String): String = scannerFor(s).next(SEP)
+            internal fun hasProbe(s: String): Boolean = scannerFor(s).hasNext(SEP)
+            internal fun skipProbe(s: String) = scannerFor(s).skip(SEP)
+            internal fun named(s: String) = scannerFor(s).next(pattern = SEP)
+            internal fun trailing(s: String) = scannerFor(s).skip(SEP,)
+            internal fun unknown(s: String, sep: String) = scannerFor(s).next(sep)
+            """.trimIndent()
+        assertEquals(
+            listOf(2, 3, 4, 5, 6).map { "$it ${BS}s" } + "7 unresolved",
+            found(use, factory),
         )
     }
 
