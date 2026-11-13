@@ -243,6 +243,56 @@ class TakeBackTest {
             assertEquals("cancelled true, calls [], then back on its own display", onIo)
         }
 
+    /**
+     * A take-back during which another helper connects ([FakeSource.connect], as HelperClient tells
+     * its listeners before it retires the old helper) at the take-back's first call [at] (of the
+     * agent display's id) to the old helper; with [destroyed], the old helper's display, and the app
+     * on it, are gone at once (DESTROY_CONTENT_ON_REMOVAL). How the take-back ended, and the old
+     * helper's calls after that one.
+     */
+    private suspend fun TestScope.takeBackWhileTheHelperChanges(
+        at: (Int) -> String,
+        destroyed: Boolean,
+    ): Pair<String, List<String>> {
+        val source = FakeSource()
+        val old = FakeHelperCore(pid = 100)
+        val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+        source.connect(old)
+        runCurrent()
+        val display = surfaces.ready(task)
+        surfaces.started(task, "com.mail")
+        old.top[display.displayId] = 77
+        val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
+        var changedAt = -1
+        old.onCall = { call ->
+            if (changedAt < 0 && call == at(display.displayId)) {
+                changedAt = old.calls.size
+                source.connect(FakeHelperCore(pid = 101))
+                if (destroyed) {
+                    old.displays.clear()
+                    old.top.remove(display.displayId)
+                }
+            }
+        }
+        val how = ended { surfaces.takeBack(ticket) }
+        assertTrue("the helper changed at ${at(display.displayId)}", changedAt >= 0)
+        return how to old.calls.drop(changedAt)
+    }
+
+    @Test
+    fun aTakeBackDuringWhichTheHelperChangesIsNotUnavailableAndDoesNotReturn() =
+        runTest {
+            // The display goes with the old helper: a return would say the app is on it, an SUE
+            // that it stays with the user. Neither is known (WP14 r2 B).
+            val atTheRemute = takeBackWhileTheHelperChanges({ "setAudioMuted com.mail true" }, destroyed = true)
+            val onceOnTop = takeBackWhileTheHelperChanges({ "topTask $it" }, destroyed = false)
+
+            assertEquals(
+                listOf("at the re-mute: IO: IOException", "once on top: IO: IOException"),
+                listOf("at the re-mute: ${atTheRemute.first}", "once on top: ${onceOnTop.first}"),
+            )
+        }
+
     private companion object {
         const val NOT_OPEN = "this handoff is not open: taken back already, or not this task's"
     }

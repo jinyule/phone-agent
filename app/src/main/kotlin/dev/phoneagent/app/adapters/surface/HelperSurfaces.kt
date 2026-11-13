@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -205,7 +206,10 @@ internal class HelperSurfaces(
     /**
      * Takes [ticket]'s app back ([TaskMoves.bringBack]); a caller already cancelled moves nothing
      * and keeps its ticket (a take-back cut off by the runtime goes through its own non-cancellable
-     * call).
+     * call). Returns only while the helper that made the display is still the connected one: one
+     * that changed meanwhile took the display, and the app on it, with it, so where the app is is
+     * unknown (a plain [IOException], not a [ScreenUnavailableException]). `display.gone` cannot
+     * tell yet: [follow] sets it under the lock this holds.
      */
     override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef {
         currentCoroutineContext().ensureActive()
@@ -217,6 +221,9 @@ internal class HelperSurfaces(
             }
             display.handed = null
             moves.bringBack(display, token)
+            if (source.current()?.pid != display.helper.pid) {
+                throw IOException("the helper changed while the app was taken back; the agent display went with it")
+            }
             ticket.from
         }
     }
