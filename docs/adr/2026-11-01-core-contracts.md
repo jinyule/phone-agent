@@ -222,7 +222,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 
 - `screen/judged`（`ScreenJudged`，ignorable = false）：`callId`、`snapshot`、`purpose`（`TOOL` / `FRAME_PRECHECK`）、`outcome`（`SHOWN` / `WITHHELD`）、`rule?`、`hint?`。扣下时必须有 `rule`（规则名，或者 `confirm`、`hand_off`），只有扣下时才能有 `hint`，加载时校验。两个枚举和其他枚举一样按常量名大写序列化。每次判定都记，不只记被拒的：设备重执行要逐条比判定，"没有记录"也就不能当作放行。
 - `ScreenFlag.WITHHELD`：扣下的屏给工具的副本带它，只留 id、surface、pkg、detail。
-- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 是模型看过的屏时给差分，否则差分会把模型没看过的屏的内容当成"去掉的行"带出来。
+- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 就是模型最近看到的那一屏时给差分，否则给整页（phase1 §3.8"屏幕判定"，WP17 B r2 B1）：基准是模型没看过的屏时，差分会把它的内容当成"去掉的行"带出来；基准是更早看过的屏时，模型会把差分没列出的行当成最近那一屏的样子。
 - `ScreenFrame` 的 `som`、`snapshotId`、`checkedOn` 都必填：截图之前读的 S（编号框按它画）和截图之后核对、给模型看的 S2。只在图随 S2 返回时记。
 - `ToolContext.framedSnapshot` 和 `FramedSnapshot`（`core.tool` 的公共契约，在 WP02b 的授权范围内）：工具要图只走这里，`ToolContext.screen` 的 `frame()` 返回 null。截图前后各读一屏（S、S2），图只在 S2 放行、和 S 同包时随 S2 返回；带编号框的图还要求 S2 的元素编号和位置与 S 一致，因为框是按 S 画的（协调者确认）。接口方法没有默认实现，所有 `ToolContext` 实现都要跟着改。
 - `ToolResult.SCREEN`（`details.screen`）是契约："结果显示的那一屏"。runtime 按它认模型看过的屏、给扣下的屏追加提示。
