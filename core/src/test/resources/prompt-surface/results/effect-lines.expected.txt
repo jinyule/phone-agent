@@ -43,3 +43,10 @@ SECURE_PAGE
 UNKNOWN
 已点击 @e7，但不确定有没有效果。
 （动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+OPENED_FOR_USER, read back on the agent display
+已点击 @e7，但页面开在了用户正在用的主屏 App 里（没有挪动，以免打扰用户）。不要重复这个动作；需要的话 ask_user。
+screen s13 · 与 s12 相比没有可见变化
+状态：键盘已弹出

@@ -366,6 +366,13 @@ object SessionSamples {
                 UiAction.SetWheel(Target.Ref(ElementRef("e4")), "10"),
                 ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.SECURE_PAGE),
             ),
+            // Opened in the app the user has on the main display, and left there.
+            ScreenActed(
+                call,
+                null,
+                UiAction.Tap(Target.Point(500, 500)),
+                ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.OPENED_FOR_USER),
+            ),
             ScreenLaunched(
                 call,
                 LaunchTarget.App("com.example.chat", cold = true),

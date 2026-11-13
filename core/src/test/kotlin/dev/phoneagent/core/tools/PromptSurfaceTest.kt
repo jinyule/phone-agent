@@ -14,6 +14,7 @@ import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.screen.ScreenDiffer
 import dev.phoneagent.core.screen.ScreenFormatter
@@ -275,12 +276,25 @@ class PromptSurfaceTest {
     @Test
     fun `results - every effect of a done tap`() =
         runTest {
-            val text =
+            val tap = """{"screen":"s12","ref":"e7"}"""
+            val effects =
                 ActionOutcome.Effect.entries
                     .map { effect ->
                         val outcome = ActionOutcome(ActionOutcome.Status.Ok, effect)
-                        "$effect\n" + run("phone_tap", """{"screen":"s12","ref":"e7"}""", outcome)
-                    }.joinToString("\n\n=====\n\n")
+                        "$effect\n" + run("phone_tap", tap, outcome)
+                    }
+            // Opened in the user's app, then read back on the agent display, which did not change.
+            val after = Samples.chatWith(id = "s13")
+            assertEquals(SurfaceKind.AGENT, after.surface.kind)
+            val opened =
+                ActionOutcome(
+                    ActionOutcome.Status.Ok,
+                    ActionOutcome.Effect.OPENED_FOR_USER,
+                    after,
+                    ScreenDiffer().diff(Screens.CHAT, after),
+                )
+            val readBack = "OPENED_FOR_USER, read back on the agent display\n" + run("phone_tap", tap, opened)
+            val text = (effects + readBack).joinToString("\n\n=====\n\n")
             Golden.assertMatches("results/effect-lines.expected.txt", text)
         }
 
