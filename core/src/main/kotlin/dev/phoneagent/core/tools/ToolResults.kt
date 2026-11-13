@@ -133,6 +133,10 @@ internal object ToolResults {
                 "$done。App 曾跳到用户正在用的主屏，已经挪回后台屏。"
             }
 
+            ActionOutcome.Effect.OPENED_FOR_USER -> {
+                "$done，但页面开在了用户正在用的主屏 App 里（没有挪动，以免打扰用户）。不要重复这个动作；需要的话 ask_user。"
+            }
+
             ActionOutcome.Effect.RATE_LIMITED -> {
                 "$done，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 end_not_done(cause=blocked)。"
             }

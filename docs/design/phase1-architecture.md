@@ -268,7 +268,7 @@ data class ScreenSnapshot(
 
 data class ActionOutcome(
     val status: Status,                 // OK / FAILED(reason) / REFUSED(policy) / STALE_REF(reason)；reason 可能引用屏幕，回读屏判过放行才原样给模型
-    val effect: Effect,                 // CHANGED / NO_CHANGE / NEW_APP / SPILLED_BACK / RATE_LIMITED / SECURE_PAGE
+    val effect: Effect,                 // CHANGED / NO_CHANGE / NEW_APP / SPILLED_BACK / OPENED_FOR_USER / RATE_LIMITED / SECURE_PAGE / UNKNOWN
     val after: ScreenSnapshot?,         // 动作后自动回读
     val diff: ScreenDiff?,              // 与动作前比，+/-/~；diff.base 是比较的那一屏
 )

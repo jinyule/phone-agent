@@ -121,6 +121,12 @@ public data class ActionOutcome(
         /** The app jumped to the main display and was moved back. */
         SPILLED_BACK,
 
+        /**
+         * The action opened a page in the app the user is using on the main display; it was left
+         * there, not moved, so as not to disturb the user. Only on an agent display.
+         */
+        OPENED_FOR_USER,
+
         /** The app showed a rate-limit or "too fast" notice. */
         RATE_LIMITED,
 

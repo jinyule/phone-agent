@@ -273,6 +273,18 @@ class PromptSurfaceTest {
         }
 
     @Test
+    fun `results - every effect of a done tap`() =
+        runTest {
+            val text =
+                ActionOutcome.Effect.entries
+                    .map { effect ->
+                        val outcome = ActionOutcome(ActionOutcome.Status.Ok, effect)
+                        "$effect\n" + run("phone_tap", """{"screen":"s12","ref":"e7"}""", outcome)
+                    }.joinToString("\n\n=====\n\n")
+            Golden.assertMatches("results/effect-lines.expected.txt", text)
+        }
+
+    @Test
     fun `results - device text with spread-out numbers is masked`() =
         runTest {
             // Reasons and messages come from the device as they are: line breaks, U+0085, space runs.
