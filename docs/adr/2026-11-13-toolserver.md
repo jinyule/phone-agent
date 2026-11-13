@@ -128,7 +128,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 只绑 127.0.0.1，默认端口 47311，默认关闭。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
   - **检查顺序**（`Gate`）：Host → Origin → 限速 → 令牌 → 路径 → 方法 → `Content-Type` → 请求体长度。令牌验过以后才读请求体；没令牌的请求看不出后面哪一项有问题。
-    - 所以不带令牌的 `OPTIONS` 回 401，带令牌的才回 405；不发任何 CORS 头。前提有两条：不支持浏览器里的 MCP 客户端（浏览器要带 `Authorization` 就得先发预检，预检不带令牌，过不了 401）；Origin 检查排在令牌前面，浏览器发来的跨源请求在 403 就停下。
+    - 所以不带令牌的 `OPTIONS` 回 401，带令牌的才回 405；不发任何 CORS 头。依据是 2026-07-28 Streamable HTTP 的 "Security & Endpoint"，原文是 "Servers MUST validate the `Origin` header on all incoming connections to prevent DNS rebinding attacks."、"If the `Origin` header is present and invalid, servers MUST respond with HTTP 403 Forbidden." 和 "Servers SHOULD implement proper authentication for all connections."；2025-11-25 Transports 的 "Security Warning" 是同样的三句。Origin 那句和认证那句说的都是所有连接，没有给 `OPTIONS` 开例外，所以它和别的请求一样先查 Origin，再查令牌。前提有两条：不支持浏览器里的 MCP 客户端（浏览器要带 `Authorization` 就得先发预检，预检不带令牌，过不了 401）；Origin 检查排在令牌前面，浏览器发来的跨源请求在 403 就停下。
   - **限速**：一分钟内认证失败 10 次，之后一分钟所有请求都回 429 + `Retry-After`，正确的令牌也一样。
     - 只有带了 `Authorization` 头、校验又失败的请求才算一次失败。不带的回 401，不计数：网页里的 `<img src>`、链接预取既不带 `Origin` 也不带令牌，要是也计数，手机或电脑上随便一个网页每分钟发 10 个请求，就能把电脑一直挡在 429 外面。浏览器的跨源请求要带 `Authorization`，得先发预检，预检带 `Origin`，在计数前就被 403 挡掉。
     - 本机的恶意 App 故意发错令牌造成锁定，这种情况我们接受。它得先装在手机上；锁定期间令牌也照样猜不出来。
@@ -138,6 +138,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
     - 同时最多 6 个连接，多出的回 503 + `Retry-After`。连接数至少要是排队上限 + 2：每个排队的调用占一条流，正在跑的调用一条，再留一条给通知（比如旧版的取消）；不满足就在构造服务器时失败。默认排队上限是 4，所以连接数默认 6，不然第 5 个并发调用拿到的是 503，走不到"队列已满"。
     - 回 503 的同时也最多 6 个（`maxTurnedAway`，1–16，带校验的配置字段）。回完先结束输出，再读客户端还在发的内容，最多 1 秒，然后关：带着没读的字节关连接会发 RST，客户端可能还没读到 503 就丢了。超过这 6 个的连接直接关，什么也不回。这样一大批连接涌进来，服务器最多也只为它们占 6 个线程、每个至多 1 秒。
     - 1 秒的等待不缩短：有了上一条的上限，它的代价已经有界；缩到 100–200 ms，经 `adb forward` 这类慢一点的路径时，客户端的请求可能还没到齐连接就关了，503 被 RST 冲掉。
+    - 本机的 App 不带令牌也能占满连接槽：每条连接要到读头期限（默认 10 秒）才被关，它关一条就再开一条，电脑的新连接就一直拿到 503。这种情况我们接受，理由和上面的锁定一样：它得先装在手机上，拿不到令牌，也调不了工具。缩短读头期限挡不住它（实测 2 秒时，25 秒里电脑只连进来 1 次），反而会切掉慢一点的合法连接。
     - 阻塞的 socket 调用（accept 也算）跑在服务器自己的 `Dispatchers.IO.limitedParallelism(2 × 连接数 + 回 503 数 + 1)` 上：服务中的流同时有一个读（看客户端走没走）和一个写，回 503 的连接一个，accept 一个。这个视图不占 `Dispatchers.IO` 的 64 个线程，所以服务器占不满 App 的 IO 线程，App 的 IO 线程占满了服务器也照样 accept 和回答。洪泛时 App 的 IO 派发等待在 50 ms 以下、服务器线程不超过这个数，都有常驻测试。
   - **期限**：
     - 请求头从第一个字节算起总共 10 秒，不是每次读 10 秒，所以一秒一个字节的慢连接也会被切断；
@@ -165,7 +166,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **电脑任务跨调用延续，客户端不传 id**：2026-07-28 Statelessness 的原文是 "State that needs to span multiple requests (e.g., long-running tasks, application-level handles) MUST be referenced by an explicit identifier the client passes on each request."。我们的读法：电脑任务是手机这台设备的状态，和前台是哪个 App、屏幕上是什么一样，不是客户端的会话。手机上只有一个任务槽，客户端怎么连都进当前这一个任务。协议层面的上下文（版本、能力、客户端身份）每个请求自带，不靠之前的请求或连接推断。WP11 要让两个用例之间不串任务，用 `task_cancel`（design.md §8）。
 - **静态 Bearer 令牌，不走 MCP 的 OAuth**：Authorization 的原文是 "Authorization is OPTIONAL for MCP implementations."，Base Protocol 的原文是 "clients and servers MAY negotiate their own custom authentication and authorization strategies."。401 只带 `WWW-Authenticate: Bearer`，没有 `resource_metadata`；令牌在路径前检查，所以 `/.well-known/oauth-protected-resource` 也回 401。
 - **没实现的方法先回 404，再查 `Mcp-Name`**：2026-07-28 的 Streamable HTTP 有两条 MUST："If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code `-32601`"；Server Validation 里 "A required standard header (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) is missing" 回 `-32020`。规格没说两条谁先。`resources/read` 这类方法我们不执行，回 `-32601` 对客户端更有用，所以先查方法。
-- **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。规格没有要求服务器把半关闭当作还在等。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。主流客户端（fetch/undici、httpx、Go net/http、curl）都不半关闭。
+- **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。MCP 规范没有相关条文，这是本项目的兼容性决定。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。
 - **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：主流 MCP 客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。
 
 ## Alternatives considered
