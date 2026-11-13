@@ -60,15 +60,17 @@ class PressurePruneTest {
         }
     }
 
-    private fun reply(inputTokens: Int?) =
-        AssistantMessage(
-            1,
-            SessionSamples.provider,
-            SessionSamples.model,
-            listOf(Part.Text("看")),
-            StopReason.TOOL_USE,
-            inputTokens?.let { Usage(it, 1) },
-        )
+    private fun reply(
+        inputTokens: Int?,
+        cacheReadTokens: Int = 0,
+    ) = AssistantMessage(
+        1,
+        SessionSamples.provider,
+        SessionSamples.model,
+        listOf(Part.Text("看")),
+        StopReason.TOOL_USE,
+        inputTokens?.let { Usage(it, 1, cacheReadTokens = cacheReadTokens) },
+    )
 
     /** Call [n]'s observation of `s<n>` with a frame, shown to the model. */
     private fun observed(n: Int): List<SessionEvent> {
@@ -115,6 +117,14 @@ class PressurePruneTest {
             assertEquals(pruned, log.appended)
             assertEquals(1, passed.size)
             assertEquals(SurfaceOp.Replace(2, 2), log.records[log.records.size - 2].surfaceOp)
+        }
+
+    @Test
+    fun `input read from the cache counts towards the threshold`() =
+        runTest {
+            val log = Log(history + reply(threshold, cacheReadTokens = threshold - 1))
+            step(log)
+            assertEquals(pruned, log.appended)
         }
 
     @Test

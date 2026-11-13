@@ -147,6 +147,17 @@ class OverflowPruneTest {
         }
 
     @Test
+    fun `back on a client-side protocol after the Anthropic path an overflow prunes again`() =
+        runTest {
+            for (protocol in listOf(ModelProtocol.OPENAI_RESPONSES, ModelProtocol.OPENAI_CHAT_COMPLETIONS)) {
+                val log = Log(listOf(header(ModelProtocol.ANTHROPIC_MESSAGES)) + history + header(protocol))
+                assertEquals(Recovery.Retry(0), recover(log), "$protocol")
+                assertEquals(forced, log.appended, "$protocol")
+            }
+            assertEquals(emptyList<ModelError>(), passed)
+        }
+
+    @Test
     fun `without a header yet the log is not append-only`() =
         runTest {
             val log = Log(history)
