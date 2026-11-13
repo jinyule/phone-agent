@@ -11,11 +11,13 @@ import java.io.IOException
  * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, or [syncFailures] /
  * [appendFailures] to make only the next n calls throw; [beforeAppend] runs inside every append
  * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time).
- * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet.
+ * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet, [linesRead]
+ * the line ends [read] and [readFrom] returned per path.
  */
 class InMemoryStoragePort : StoragePort {
     val files = linkedMapOf<String, ByteArray>()
     val writes = mutableMapOf<String, Int>()
+    val linesRead = mutableMapOf<String, Int>()
     var failSync = false
     var failAppend = false
     var failWrite = false
@@ -38,7 +40,23 @@ class InMemoryStoragePort : StoragePort {
         return left > 0
     }
 
-    override suspend fun read(path: StoragePath): ByteArray? = files[path.value]?.copyOf()
+    override suspend fun read(path: StoragePath): ByteArray? = files[path.value]?.copyOf()?.also { counted(path, it) }
+
+    override suspend fun readFrom(
+        path: StoragePath,
+        offset: Long,
+    ): ByteArray? {
+        require(offset >= 0) { "offset must be >= 0, got $offset" }
+        val bytes = files[path.value] ?: return null
+        return bytes.copyOfRange(minOf(offset, bytes.size.toLong()).toInt(), bytes.size).also { counted(path, it) }
+    }
+
+    private fun counted(
+        path: StoragePath,
+        bytes: ByteArray,
+    ) {
+        linesRead.merge(path.value, bytes.count { it == '\n'.code.toByte() }, Int::plus)
+    }
 
     override suspend fun exists(path: StoragePath): Boolean = path.value in files
 

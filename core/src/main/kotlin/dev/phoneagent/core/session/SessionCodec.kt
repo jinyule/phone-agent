@@ -122,6 +122,37 @@ public class SessionCodec(
     }
 
     /**
+     * Decodes a log as it grows ([SessionFollower]): each [take] gets the file's next bytes, from
+     * [taken] on, and decodes their whole lines, the header first, with [read]'s checks carried
+     * from one call to the next; a line not ended yet is left for a later call. After [take]
+     * threw, this decoder must not be used again.
+     */
+    internal inner class Follower {
+        /** The bytes taken so far: whole lines only. */
+        var taken: Long = 0
+            private set
+        private var version: Int? = null
+        private var lines = 0
+        private val reader = LogReader()
+
+        /** The records of the whole lines in [bytes], the log from [taken] on. */
+        fun take(bytes: ByteArray): List<SessionRecord> {
+            for (line in splitLines(bytes).lines) {
+                lines++
+                val text = utf8(line, lines)
+                val known = version
+                if (known == null) {
+                    version = decodeHeader(text).version
+                } else {
+                    reader.take(decode(text, known, lines), lines)
+                }
+                taken += line.size + 1
+            }
+            return reader.records.toList().also { reader.records.clear() }
+        }
+    }
+
+    /**
      * Collects decoded lines, checking seq order and the rules that span records with the same
      * `SessionInvariants` the store appends with (an unknown ignorable record included).
      */

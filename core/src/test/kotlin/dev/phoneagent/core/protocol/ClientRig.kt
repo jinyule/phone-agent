@@ -45,10 +45,10 @@ import kotlin.time.TimeSource
 /**
  * [ClientTasks] over the real loop, inside a `runTest` scope (virtual time) or any other (real
  * time), launched the way the app is to launch them (design §3.1): the driver as the plan's model,
- * wrapped in a strict [ReplayChecker] (every request must be rebuilt from the log, AGENTS §3.1),
- * the MCP instructions as system blocks, [ClientConfig.loopConfig], the default interceptors. Task
- * n lives in `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict Allow, intents by
- * risk class.
+ * wrapped in a strict [ReplayChecker] (every request must be rebuilt from the log, AGENTS §3.1;
+ * without [replay], unwrapped, for a test that counts the log's reads), the MCP instructions as
+ * system blocks, [ClientConfig.loopConfig], the default interceptors. Task n lives in
+ * `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict Allow, intents by risk class.
  */
 @Suppress("LongParameterList") // Every parameter has a default; tests name the few they change.
 internal class ClientRig(
@@ -62,6 +62,7 @@ internal class ClientRig(
     val texts: ClientTexts = ClientTexts(),
     /** When given, the tools of each task, built for the driver's vision (as the app builds the presenter). */
     val toolsFor: ((vision: Boolean) -> List<Tool>)? = null,
+    val replay: Boolean = true,
 ) {
     val storage = InMemoryStoragePort()
     val launches = mutableListOf<ClientLaunch>()
@@ -99,7 +100,7 @@ internal class ClientRig(
             val files = SessionFiles(storage, StoragePath("sessions/pc$n"))
             val plan =
                 RequestPlan(
-                    ReplayChecker(files, strict = true).wrap(model),
+                    if (replay) ReplayChecker(files, strict = true).wrap(model) else model,
                     McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT),
                     own.map { it.def },
                 )

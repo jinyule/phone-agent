@@ -73,6 +73,21 @@ class FileStoragePortTest {
         }
 
     @Test
+    fun `reading from an offset returns the rest only, nothing past the end, null for no file`() =
+        runTest {
+            val storage = port(testScheduler)
+            val path = StoragePath("log/y.jsonl")
+            assertNull(storage.readFrom(path, 0))
+            storage.writeAtomically(path, "one\ntwo\n".encodeToByteArray())
+            assertEquals("one\ntwo\n", storage.readFrom(path, 0)?.decodeToString())
+            assertEquals("two\n", storage.readFrom(path, 4)?.decodeToString())
+            assertEquals("", storage.readFrom(path, 8)?.decodeToString(), "at the end")
+            assertEquals("", storage.readFrom(path, 100)?.decodeToString(), "past the end")
+            val negative = assertThrows<IllegalArgumentException> { storage.readFrom(path, -1) }
+            assertEquals("offset must be >= 0, got -1", negative.message)
+        }
+
+    @Test
     fun `list returns sorted files only, and delete reports existence`() =
         runTest {
             val storage = port(testScheduler)

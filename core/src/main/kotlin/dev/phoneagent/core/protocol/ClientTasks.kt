@@ -11,7 +11,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Part
-import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.SessionFollower
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -321,6 +321,9 @@ internal class ClientTask(
     var stopped = false
 
     private val taskId: TaskId get() = launch.setup.taskId
+    private val reading = Mutex()
+    private val log = SessionFollower(launch.setup.files)
+    private val results = mutableMapOf<ToolCallId, ToolResultRecorded>()
 
     /** Whether its current run ended for the tasks' purposes, in [phase]. */
     fun over(phase: Phase): Boolean =
@@ -330,20 +333,32 @@ internal class ClientTask(
 
     /** The answer to the call that ran as [id]: its `tool/result` from the log, projected. */
     suspend fun resultOf(id: ToolCallId): ClientAnswer {
-        val files = launch.setup.files
+        val record = reading.withLock { results[id] ?: readOn(id) }
+        val result = record?.let { project(it) }
+        return result?.let { ClientAnswer.Result(it) } ?: INTERNAL
+    }
+
+    /**
+     * Reads the log on from where the last read stopped, keeping every `tool/result` read (a
+     * call's answer may be asked after a later call's read went past it): [id]'s, or `null` when
+     * the log cannot be read or lacks it.
+     */
+    private suspend fun readOn(id: ToolCallId): ToolResultRecorded? {
         val records =
             try {
-                SessionStore.read(files).records
+                log.next()
             } catch (
                 @Suppress("SwallowedException") unreadable: IOException,
             ) {
                 // A log that cannot be read has no result to show; nothing else may stand in, its
                 // message included (it may name files).
-                null
+                emptyList()
             }
-        val record = records?.firstNotNullOfOrNull { (it.event as? ToolResultRecorded)?.takeIf { r -> r.callId == id } }
-        val result = record?.let { project(it) }
-        return result?.let { ClientAnswer.Result(it) } ?: INTERNAL
+        for (record in records) {
+            val recorded = record.event as? ToolResultRecorded ?: continue
+            results[recorded.callId] = recorded
+        }
+        return results[id]
     }
 
     private suspend fun project(record: ToolResultRecorded): CallToolResult? =

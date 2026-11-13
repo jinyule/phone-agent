@@ -13,6 +13,16 @@ public interface StoragePort {
     /** The whole content of [path], or `null` when it does not exist. */
     public suspend fun read(path: StoragePath): ByteArray?
 
+    /**
+     * The content of [path] from byte [offset] on: empty when the file is no longer than that,
+     * `null` when it does not exist. Reads only those bytes, so a file read on as it grows costs
+     * what it grew. A negative [offset] is a caller's bug ([IllegalArgumentException]).
+     */
+    public suspend fun readFrom(
+        path: StoragePath,
+        offset: Long,
+    ): ByteArray?
+
     /** Whether a file exists at [path]. */
     public suspend fun exists(path: StoragePath): Boolean
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,6 +50,26 @@ public class FileStoragePort internal constructor(
             val file = fileOf(path)
             if (Files.isRegularFile(file)) Files.readAllBytes(file) else null
         }
+
+    override suspend fun readFrom(
+        path: StoragePath,
+        offset: Long,
+    ): ByteArray? {
+        require(offset >= 0) { "offset must be >= 0, got $offset" }
+        return withContext(io) {
+            val file = fileOf(path)
+            // A position past the end reads nothing.
+            if (Files.isRegularFile(file)) {
+                FileChannel
+                    .open(
+                        file,
+                        StandardOpenOption.READ,
+                    ).use { Channels.newInputStream(it.position(offset)).readAllBytes() }
+            } else {
+                null
+            }
+        }
+    }
 
     override suspend fun exists(path: StoragePath): Boolean = withContext(io) { Files.isRegularFile(fileOf(path)) }
 
