@@ -24,7 +24,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
-/** `tokenStats` over a log the loop wrote: each request it sent counts exactly once. */
+/**
+ * `tokenStats` over a log the loop wrote: when every cut request showed some text first, each
+ * request it sent counts exactly once.
+ */
 class TokenStatsLoopTest {
     @Test
     fun `a steered, two failed and three answered requests, as the loop records them`() =

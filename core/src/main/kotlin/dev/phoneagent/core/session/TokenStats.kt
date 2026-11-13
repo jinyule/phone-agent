@@ -27,16 +27,25 @@ public data class TokenStatsKey(
 )
 
 /**
- * What the requests of one [TokenStatsKey] cost. Every request sent is exactly one of [reported],
- * [unreported], [interrupted] or [failed]; only [reported] ones carry token counts, so an average
- * per request divides by [reported], never by [requests]: requests that reported nothing are not
- * zero-token requests.
+ * What the requests of one [TokenStatsKey] that the log records cost. Every request the log records
+ * is exactly one of [reported], [unreported], [interrupted] or [failed]; only [reported] ones carry
+ * token counts, so an average per request divides by [reported], never by [requests]: requests that
+ * reported nothing are not zero-token requests.
+ *
+ * The counts and sums are lower bounds: what the log does not record is not in them.
+ * - A request steered or stopped before its first text arrived: the loop writes no record for it.
+ * - The usage of a reply that broke the reply contract: the loop records it as a failed attempt
+ *   (`BadResponse`) without its usage, so it counts in [failed] and adds no tokens.
+ * - Tokens a failed attempt was billed for: an attempt records no usage.
+ * - The compaction rounds of a `usage_iterations` that the adapter left out whole because masking
+ *   would change it: that reads as no rounds, so it is not [unreadableMetadata] either.
  *
  * @property reported complete replies that reported usage; the token sums below add up theirs.
  * @property unreported complete replies whose provider reported no usage.
- * @property interrupted requests cut before a complete reply (a steer or a stop; a side request
- *   cancelled before its response).
- * @property failed attempts that ended in a model error, with or without a prefix the user saw.
+ * @property interrupted requests cut by a steer or a stop after their first text and before a
+ *   complete reply; side requests cancelled before their response.
+ * @property failed attempts that ended in a model error (a reply that broke the reply contract
+ *   included), with or without a prefix the user saw.
  * @property inputTokens input of the [reported] replies, cache reads and writes included (`Usage.inputTokens`).
  * @property outputTokens output of the [reported] replies, reasoning included.
  * @property cacheReadTokens the part of [inputTokens] read from the cache.
@@ -82,7 +91,9 @@ public data class TokenTally(
 
 /**
  * Token and cache statistics of a session log, per [TokenStatsKey] in the order each key first
- * appears (phase1 §3.9 rule 5: a pure fold over the records; model-layer §3.3 for the cache).
+ * appears (phase1 §3.9 rule 5: a pure fold over the records; model-layer §3.3 for the cache). Only
+ * requests the log records are counted, so the statistics are lower bounds ([TokenTally] says what
+ * they leave out).
  *
  * - Main requests: a complete `assistant/message` is [TokenTally.reported] or
  *   [TokenTally.unreported] by its usage; an interrupted one is [TokenTally.interrupted], unless the
