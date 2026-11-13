@@ -30,7 +30,8 @@ public data class TokenStatsKey(
  * What the requests of one [TokenStatsKey] that the log records cost. Every request the log records
  * is exactly one of [reported], [unreported], [interrupted] or [failed]; only [reported] ones carry
  * token counts, so an average per request divides by [reported], never by [requests]: requests that
- * reported nothing are not zero-token requests.
+ * reported nothing are not zero-token requests. Only [tokenStats] builds one (the constructor and
+ * `copy` are internal), so no count is negative and [cacheReadTokens] never exceeds [inputTokens].
  *
  * The counts and sums are lower bounds: what the log does not record is not in them.
  * - A request steered or stopped before its first text arrived: the loop writes no record for it.
@@ -64,7 +65,8 @@ public data class TokenStatsKey(
  * @property thinkingDropped complete replies whose `input_transformations` holds a
  *   `thinking_dropped` entry: the server left a stale thinking block out of the request.
  */
-public data class TokenTally(
+@ConsistentCopyVisibility
+public data class TokenTally internal constructor(
     val reported: Int = 0,
     val unreported: Int = 0,
     val interrupted: Int = 0,
