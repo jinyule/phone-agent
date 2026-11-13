@@ -329,13 +329,16 @@ private val AMOUNTS: List<Pair<String, String>> =
         "支付 20元" to "confirm SPEND content=null amount=Money(minor=2000, currency=CNY), then allow",
     )
 
-/** Letters the label fold reads: long s, the Kelvin sign, dotted capital I, ligature st, and lookalikes. */
+/** Letters the label fold reads: long s, the Kelvin sign, sharp s, dotted and dotless i, ligatures, and lookalikes. */
 private const val LONG_S = 0x17F
 private const val KELVIN = 0x212A
+private const val SHARP_S = 0xDF
 private const val DOTTED_I = 0x130
+private const val DOTLESS_I = 0x131
 private const val ACUTE = 0x301
 private const val E_ACUTE = 0xE9
 private const val FF = 0xFB00
+private const val FI = 0xFB01
 private const val ST = 0xFB06
 private const val FULL_WIDTH_A = 0xFF41
 
@@ -368,6 +371,16 @@ private val MASKS: List<Pair<String, String>> =
         "vi${point(LONG_S)}a Order No. $CARD" to "vi${point(LONG_S)}a Order No. $CARD_LABEL",
         "ma${point(ST)}ercard $LIGATURES $CARD end" to "ma${point(ST)}ercard $LIGATURES $CARD_LABEL end",
         "$LIGATURES$LIGATURES Order No. $CARD" to "$LIGATURES$LIGATURES Order No. $CARD",
+        "${point(FF)}card Order No. $CARD" to "${point(FF)}card Order No. $CARD_LABEL",
+        "${point(SHARP_S)}visa Order No. $CARD" to "${point(SHARP_S)}visa Order No. $CARD_LABEL",
+        "discard Order No. $CARD" to "discard Order No. $CARD",
+        "${point(LONG_S)}card Order No. $CARD" to "${point(LONG_S)}card Order No. $CARD",
+        "${point(FI)}ban Order No. $CARD" to "${point(FI)}ban Order No. $CARD",
+        "${point(DOTTED_I)}card Order No. $CARD" to "${point(DOTTED_I)}card Order No. $CARD_LABEL",
+        "v${point(DOTLESS_I)}sa Order No. $CARD" to "v${point(DOTLESS_I)}sa Order No. $CARD_LABEL",
+        "V${point(DOTTED_I)}SA Order No. $CARD" to "V${point(DOTTED_I)}SA Order No. $CARD_LABEL",
+        "${point(DOTLESS_I)}order No. $CARD" to "${point(DOTLESS_I)}order No. $CARD_LABEL",
+        "${point(DOTTED_I)}nvoice No. $CARD" to "${point(DOTTED_I)}nvoice No. $CARD_LABEL",
     ) +
         SPACES.map { (name, space) ->
             val label = if (name in LINE_BREAKS) "「已隐藏的号码」" else CARD_LABEL
