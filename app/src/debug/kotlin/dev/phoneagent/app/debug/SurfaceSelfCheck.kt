@@ -46,6 +46,7 @@ import java.util.concurrent.Executors
  *
  * `text` is, for `input`, how the name of the row to open starts (default `Network`) and, for
  * `type`, what to type (default `wifi`): a system in another language names its rows differently.
+ * Besides: `reprobe` with `text` `off` or `on`, and `diag`/`diag-release` ([SurfaceDiagnosis]).
  *
  * The manager and the task's screen port live in this process between broadcasts, so a script can
  * check the main display (`dumpsys`) between two steps. Each step's last line is `PASS` or `FAIL: …`.
@@ -87,6 +88,7 @@ internal object SurfaceSelfCheck {
         when (step) {
             "probe" -> probe(context, steps)
             "diag", "diag-release" -> SurfaceDiagnosis.run(context, step, text, steps)
+            "reprobe" -> SurfaceDiagnosis.reprobe(surfaces, text, steps)
             "open" -> open(context, steps)
             "input", "frame", "type" -> screenStep(step, text, steps)
             "handoff" -> handOff(steps)

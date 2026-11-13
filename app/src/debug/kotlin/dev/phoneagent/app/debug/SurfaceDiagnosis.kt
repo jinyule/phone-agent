@@ -5,15 +5,20 @@ import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.provider.Settings
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.surface.AndroidSurfaceDevice
+import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.helper.ClientHelperSource
 import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 
@@ -21,7 +26,8 @@ import kotlin.time.TimeSource
  * Debug-only diagnosis for scenario 0 (risk ★1), without the capability probe: a display the helper
  * creates with the agent display's flags, Settings started on it, then what accessibility reports
  * there (windows, the overlay window). `diag` keeps the display so a script can read
- * `dumpsys accessibility` and `dumpsys display` meanwhile; `diag-release` releases it.
+ * `dumpsys accessibility` and `dumpsys display` meanwhile; `diag-release` releases it. Also
+ * `reprobe`, the probe again on a new connection of the service.
  */
 internal object SurfaceDiagnosis {
     private const val WIDTH = 720
@@ -29,6 +35,7 @@ internal object SurfaceDiagnosis {
     private const val DPI = 320
     private const val WAIT_MS = 5_000L
     private const val POLL_MS = 100L
+    private const val REPROBE_WAIT_MS = 15_000L
     private val frameThread by lazy { HandlerThread("wp14b-diagnosis").apply { start() } }
     private var held: Triple<HelperCore, Int, FrameSource>? = null
 
@@ -94,6 +101,34 @@ internal object SurfaceDiagnosis {
         shown?.close()
         val ms = start.elapsedNow().inWholeMilliseconds
         return if (shown != null) "shown after $ms ms" else "not shown within $ms ms: $last"
+    }
+
+    /**
+     * `reprobe`: a new connection of the accessibility service is probed again (WP14 B). [text] is
+     * `off` once the script turned the service off (the capability must say it is not connected),
+     * or `on` once it turned it on again (a new probe must pass: after `off` nothing else makes it
+     * Available). The process id tells the script whether [manager] lived on in between.
+     */
+    suspend fun reprobe(
+        manager: HelperSurfaces?,
+        text: String?,
+        steps: SelfCheckSteps,
+    ) {
+        val surfaces = manager ?: return steps.stop("reprobe", "no manager: run probe first")
+        val off = text == "off"
+        steps.note("pid ${Process.myPid()}")
+        val reached =
+            withTimeoutOrNull(REPROBE_WAIT_MS) {
+                surfaces.capability.first {
+                    if (off) {
+                        (it as? SurfaceCapability.Unavailable)?.reason == SurfaceUnavailableReason.PRIVILEGE_NOT_READY
+                    } else {
+                        it is SurfaceCapability.Available
+                    }
+                }
+            }
+        steps.note("window check: ${surfaces.lastWindowCheck}")
+        steps.check("reprobe ${if (off) "off" else "on"}", reached != null, "${surfaces.capability.value}")
     }
 
     private fun release(steps: SelfCheckSteps) {
