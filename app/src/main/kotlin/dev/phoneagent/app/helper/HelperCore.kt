@@ -51,6 +51,19 @@ internal interface HelperCore {
         displayId: Int,
     ): Boolean
 
+    /**
+     * `watchMainScreen`: opens (or extends) the helper's watch of the main display for [windowMs]
+     * and returns the task on top of it now, -1 when there is none.
+     */
+    fun watchMainScreen(windowMs: Int): Int
+
+    /**
+     * `mainArrivals`: the tasks that came up on top of the main display at or after
+     * [sinceUptimeMs] while a watch was open. A reply whose arrays do not line up is not an
+     * answer ([HelperCallException]).
+     */
+    fun mainArrivals(sinceUptimeMs: Long): MainArrivals
+
     /** `injectStroke`: point `i` is (`xs[i]`, `ys[i]`) at `times[i]` ms after the down. */
     fun injectStroke(
         displayId: Int,
@@ -169,6 +182,14 @@ internal class AidlHelperCore(
         displayId: Int,
     ): Boolean = call("moveTask") { core.moveTask(taskId, displayId) }
 
+    override fun watchMainScreen(windowMs: Int): Int = call("watchMainScreen") { core.watchMainScreen(windowMs) }
+
+    override fun mainArrivals(sinceUptimeMs: Long): MainArrivals {
+        val reply = call("mainArrivals") { core.mainArrivals(sinceUptimeMs) } ?: Bundle()
+        return MainArrivals.of(reply)
+            ?: throw HelperCallException("mainArrivals: $MALFORMED_ARRIVALS", IllegalStateException(MALFORMED_ARRIVALS))
+    }
+
     override fun injectStroke(
         displayId: Int,
         xs: IntArray,
@@ -186,24 +207,28 @@ internal class AidlHelperCore(
         muted: Boolean,
     ): Boolean = call("setAudioMuted") { core.setAudioMuted(packageName, muted) }
 
-    // Binder rethrows what the helper threw as that RuntimeException's own type (SecurityException,
-    // IllegalStateException, UnsupportedOperationException for NOT_IMPLEMENTED…): each one is a
-    // call the helper did not answer.
-    @Suppress("TooGenericExceptionCaught")
-    private inline fun <T> call(
-        what: String,
-        block: () -> T,
-    ): T =
-        try {
-            block()
-        } catch (gone: RemoteException) {
-            throw HelperCallException("$what: the helper is gone", gone)
-        } catch (threw: RuntimeException) {
-            throw HelperCallException("$what: the helper threw ${threw.javaClass.name}: ${threw.message}", threw)
-        }
-
     private companion object {
         /** `UserHandle.USER_CURRENT`; the helper takes it as its own user. */
         const val USER_CURRENT = -2
+
+        const val MALFORMED_ARRIVALS = "the helper's reply has no arrivals whose arrays line up"
     }
 }
+
+/**
+ * Runs the helper call [block] named [what] for [AidlHelperCore]. Binder rethrows what the helper
+ * threw as that RuntimeException's own type (SecurityException, IllegalStateException,
+ * UnsupportedOperationException for NOT_IMPLEMENTED…): each one is a call the helper did not answer.
+ */
+@Suppress("TooGenericExceptionCaught")
+private inline fun <T> call(
+    what: String,
+    block: () -> T,
+): T =
+    try {
+        block()
+    } catch (gone: RemoteException) {
+        throw HelperCallException("$what: the helper is gone", gone)
+    } catch (threw: RuntimeException) {
+        throw HelperCallException("$what: the helper threw ${threw.javaClass.name}: ${threw.message}", threw)
+    }

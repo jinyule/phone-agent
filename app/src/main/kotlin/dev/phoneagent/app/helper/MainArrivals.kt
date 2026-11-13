@@ -1,0 +1,65 @@
+package dev.phoneagent.app.helper
+
+import android.os.Bundle
+import dev.phoneagent.privileged.ArrivalKeys
+
+/**
+ * A task the helper saw come up on top of the main display while a watch window was open
+ * (`mainArrivals`, [ArrivalKeys]).
+ *
+ * @property taskId Android task id.
+ * @property packageName package of its top activity, `null` when unknown.
+ * @property userId user the task belongs to, -1 when unknown.
+ * @property at `SystemClock.uptimeMillis` when it was first seen on top.
+ * @property from display it was on before, [ArrivalKeys.FROM_NEW] when it was not seen on any.
+ * @property sameTask the same task stayed on top and only its top activity changed.
+ * @property standard an ordinary app activity (not a launcher, recents or the assistant).
+ * @property now display it is on as the helper answered, -1 when it is gone.
+ */
+internal data class MainArrival(
+    val taskId: Int,
+    val packageName: String?,
+    val userId: Int,
+    val at: Long,
+    val from: Int,
+    val sameTask: Boolean,
+    val standard: Boolean,
+    val now: Int,
+)
+
+/**
+ * What `mainArrivals` answered: [arrivals] oldest first, and whether the window was [listening]
+ * (watched through the task-stack listener) rather than polled.
+ */
+internal data class MainArrivals(
+    val arrivals: List<MainArrival>,
+    val listening: Boolean,
+) {
+    internal companion object {
+        /**
+         * Reads the reply's parallel arrays ([ArrivalKeys]); `null` when one is missing or they
+         * differ in length, so that no entry is read with another one's fields.
+         */
+        fun of(reply: Bundle): MainArrivals? {
+            val tasks = reply.getIntArray(ArrivalKeys.TASK)
+            val packages = reply.getStringArray(ArrivalKeys.PACKAGE)
+            val users = reply.getIntArray(ArrivalKeys.USER)
+            val at = reply.getLongArray(ArrivalKeys.AT)
+            val from = reply.getIntArray(ArrivalKeys.FROM)
+            val same = reply.getBooleanArray(ArrivalKeys.SAME_TASK)
+            val standard = reply.getBooleanArray(ArrivalKeys.STANDARD)
+            val now = reply.getIntArray(ArrivalKeys.NOW)
+            val complete =
+                tasks != null && packages != null && users != null && at != null && from != null && same != null &&
+                    standard != null && now != null &&
+                    listOf(packages.size, users.size, at.size, from.size, same.size, standard.size, now.size)
+                        .all { it == tasks.size }
+            if (!complete) return null
+            val arrivals =
+                tasks.indices.map { i ->
+                    MainArrival(tasks[i], packages[i], users[i], at[i], from[i], same[i], standard[i], now[i])
+                }
+            return MainArrivals(arrivals, reply.getBoolean(ArrivalKeys.LISTENING, false))
+        }
+    }
+}
