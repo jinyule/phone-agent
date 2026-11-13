@@ -155,6 +155,19 @@ class GateTest {
     }
 
     @Test
+    fun `a request without credentials is refused but not counted, so it cannot lock the computer out`() {
+        val bare = replaced("Authorization", null)
+        repeat(ToolServerConfig.AUTH_FAILURES) {
+            assertEquals(UNAUTHORIZED, status(admit(bare, method = "GET")), "an <img> or a prefetch")
+            assertEquals(UNAUTHORIZED, status(admit(bare)))
+        }
+        assertTrue(admit() is Admitted, "the right token after ${2 * ToolServerConfig.AUTH_FAILURES} bare requests")
+        val empty = replaced("Authorization", "")
+        repeat(ToolServerConfig.AUTH_FAILURES) { assertEquals(UNAUTHORIZED, status(admit(empty))) }
+        assertEquals(TOO_MANY_REQUESTS, status(admit()), "an Authorization header sent, even empty, counts")
+    }
+
+    @Test
     fun `failures older than the window do not count`() {
         val wrong = replaced("Authorization", "Bearer x")
         repeat(ToolServerConfig.AUTH_FAILURES - 1) { admit(wrong) }

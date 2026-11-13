@@ -12,8 +12,9 @@ package dev.phoneagent.core.protocol.http
  *   another port included, gets in (DNS rebinding).
  * - Token: 429 with `Retry-After` while [AuthLimiter.blocked]; then exactly one
  *   `Authorization: Bearer <token>` with a well-formed token the [TokenVerifier] accepts, else 401
- *   with `WWW-Authenticate: Bearer`, counted as a failure. A malformed token never reaches the
- *   verifier.
+ *   with `WWW-Authenticate: Bearer`. Only a request that sent `Authorization` counts as a failure:
+ *   one without (a page's `<img>` or prefetch, which sends no `Origin`) cannot lock the computer
+ *   out. A malformed token never reaches the verifier.
  * - Path `/mcp` (else 404), method `POST` (else 405 with `Allow: POST`).
  * - `Content-Type` `application/json`, parameters allowed (else 415).
  * - Framing: `Content-Length` only (D15). With `Transfer-Encoding` 400 when a length is given too,
@@ -55,7 +56,7 @@ internal class Gate(
             }
 
             !verified(head.values(AUTHORIZATION)) -> {
-                limiter.failed()
+                if (head.values(AUTHORIZATION).isNotEmpty()) limiter.failed()
                 Refusal(UNAUTHORIZED, "WWW-Authenticate" to "Bearer")
             }
 
