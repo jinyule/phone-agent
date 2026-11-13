@@ -243,6 +243,25 @@ class TokenStatsTest {
                 failure(1),
             )
         assertEquals(mapOf(main() to TokenTally(interrupted = 1, failed = 1)), failedNextTurn, "the next turn")
+        // claude-c-r3 S-1: any number, not only 1, starts over at the next step.
+        val secondNextTurn =
+            stats(
+                TurnStarted(1),
+                header(),
+                StepStarted(1, 1),
+                cut(2),
+                StepEnded(1, 1, StepOutcome.CANCELLED),
+                TurnEnded(1, TurnEndReason.STOPPED),
+                SessionResumed(0),
+                TurnStarted(2),
+                StepStarted(2, 1),
+                failure(2),
+            )
+        assertEquals(
+            mapOf(main() to TokenTally(interrupted = 1, failed = 1)),
+            secondNextTurn,
+            "attempt 2 of the next turn",
+        )
     }
 
     @Test

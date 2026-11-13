@@ -161,4 +161,45 @@ class TokenStatsLoopTest {
             assertEquals(3, model.requests.size)
             assertEquals(TokenTally(interrupted = 1, failed = 1), tally(harness))
         }
+
+    @Test
+    fun `a prefix of a second attempt cut by a stop is not the failed second attempt of the next turn`() =
+        runTest {
+            // claude-c-r3 S-1 (wp04's L7): in each turn a steer before any text makes the next request attempt 2.
+            val model =
+                FakeChatModel()
+                    .hangs()
+                    .hangs(delivered = "正在")
+                    .hangs()
+                    .fails(ModelError.Server(503, "busy"))
+            val harness = LoopHarness(this, model)
+            val loop = harness.start()
+            loop.followup(text("打开设置"))
+            model.awaitStarted(1)
+            runCurrent()
+            loop.steer(text("换个说法"))
+            model.awaitStarted(2)
+            runCurrent()
+            loop.stop(StopCause.USER)
+            loop.awaitStopped()
+            val resumed = harness.resume()
+            resumed.followup(text("继续"))
+            model.awaitStarted(3)
+            runCurrent()
+            resumed.steer(text("换个说法"))
+            advanceUntilIdle()
+            model.assertConsumed()
+
+            val events = harness.events()
+            val prefixes = events.filterIsInstance<AssistantMessage>().filter { it.interrupted }
+            assertEquals(listOf(2), prefixes.map { it.attempt }, "the stopped request was attempt 2 of turn 1")
+            assertEquals(
+                listOf(2),
+                events.filterIsInstance<AssistantAttempt>().map { it.attempt },
+                "and so is the failure",
+            )
+            // Four sent; the two steered first attempts showed nothing, so the log has no record of them.
+            assertEquals(4, model.requests.size)
+            assertEquals(TokenTally(interrupted = 1, failed = 1), tally(harness))
+        }
 }
