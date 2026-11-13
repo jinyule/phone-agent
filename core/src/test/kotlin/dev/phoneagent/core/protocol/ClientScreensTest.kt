@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.session.ScreenFrame
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
@@ -160,11 +161,21 @@ class ClientScreensTest {
         }
 
     @Test
-    fun `a page that turns withheld after the capture sends no screenshot, though captured`() =
+    fun `a page that turns withheld after the capture sends no screenshot and keeps none, though captured`() =
         runTest {
-            val (result, screen) = observed(settings("s1"), settings("s2"), settings("s3", developer = true))
+            val screen = screenOf(settings("s1"), settings("s2"), settings("s3", developer = true))
+            val rig = rig(screen)
+            val answer = async { rig.tasks.submit(call("phone_observe", arguments = look)).answer() }
+            runCurrent()
+            val result = (answer.await() as ClientAnswer.Result).result
             assertEquals(1, screen.frameRequests.size, "captured while the page was readable")
             assertEquals(emptyList<ContentBlock.Image>(), result.images(), "the read after it withheld: dropped")
+            assertEquals(emptyList<ScreenFrame>(), rig.events().filterIsInstance<ScreenFrame>(), "nor in the log")
+            assertTrue(
+                rig.storage.files.keys
+                    .none { it.startsWith("sessions/pc1/blobs/") },
+                "nor stored",
+            )
             assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
             assertTrue(
                 result.text().contains(
