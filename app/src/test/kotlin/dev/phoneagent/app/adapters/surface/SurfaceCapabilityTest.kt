@@ -2,11 +2,14 @@
 
 package dev.phoneagent.app.adapters.surface
 
+import android.graphics.Rect
 import android.view.Display
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.node
+import dev.phoneagent.app.adapters.screen.window
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.ProbeReport
@@ -121,14 +124,24 @@ class SurfaceCapabilityTest {
         runTest {
             val unseen = FakeHost().apply { showWindow = { ProbeOverlay.Shown {} } }
             val refused = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: not trusted") } }
+            // WP14 r1 B-S11: another app's window there (a Presentation) is not the probe's overlay.
+            val presentation = FakeHost()
+            presentation.showWindow = { displayId ->
+                val root = node("android.widget.FrameLayout", Rect(0, 0, 360, 720))
+                val app = window(root, id = 5, displayId = displayId)
+                presentation.windows += displayId to listOf(app)
+                ProbeOverlay.Shown {}
+            }
+            val noWindow =
+                "accessibility: no window shows on a display the helper created within 2000 ms " +
+                    "(this system may hide other displays from accessibility)"
             val cases =
                 listOf(
                     refused to
                         "accessibility: the service could not put a window on the probe display within 2000 ms: " +
                         "BadTokenException: not trusted",
-                    unseen to
-                        "accessibility: no window shows on a display the helper created within 2000 ms " +
-                        "(this system may hide other displays from accessibility)",
+                    unseen to noWindow,
+                    presentation to noWindow,
                 )
             val surfaces = surfaces()
             val wrong = ArrayList<String>()

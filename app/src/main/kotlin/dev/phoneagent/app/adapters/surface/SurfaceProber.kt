@@ -8,6 +8,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.Surface
+import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.adapters.screen.ImageReaderFrames
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
@@ -85,9 +86,10 @@ internal class AndroidSurfaceDevice(
  * did not create from accessibility). The probe display is made like an agent display, by the
  * helper's `createDisplay` with the same flags into an ImageReader of this app, only smaller; the
  * service shows its own 1x1 window there ([ScreenHost.showProbeWindow]: transparent, no focus,
- * touchable so that accessibility reports it, never on the main display), the probe waits for any
- * window to show among the service's windows of that display, then removes the window and releases
- * the display whatever happened.
+ * touchable so that accessibility reports it, never on the main display), the probe waits for an
+ * accessibility overlay to show among the service's windows of that display (another app's window
+ * there, a Presentation, is not counted; WP14 r1 B-S11), then removes the window and releases the
+ * display whatever happened.
  * Any failure is [SurfaceUnavailableReason.PROBE_FAILED] with what failed, in English; what the
  * window check saw (how many windows, after how long) is [lastWindowCheck].
  *
@@ -215,12 +217,12 @@ internal class SurfaceProber(
     ): WindowCheck {
         val windows =
             withTimeoutOrNull(config.probeWindowWaitMs) {
-                var seen = host.windowsOn(displayId)
-                while (seen.isEmpty()) {
+                var seen = overlaysOn(host, displayId)
+                while (seen == 0) {
                     delay(config.pollMs)
-                    seen = host.windowsOn(displayId)
+                    seen = overlaysOn(host, displayId)
                 }
-                seen.size
+                seen
             }
         return if (windows == null) {
             failed(
@@ -232,6 +234,12 @@ internal class SurfaceProber(
             WindowCheck(null, "probe display $displayId: $windows window(s) seen by accessibility after $ms ms")
         }
     }
+
+    /** How many accessibility overlays, the kind of window the probe shows, are on [displayId]. */
+    private fun overlaysOn(
+        host: ScreenHost,
+        displayId: Int,
+    ): Int = host.windowsOn(displayId).count { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
 
     /** The window check's [problem], `null` when it passed, and what it saw ([note]). */
     private class WindowCheck(
