@@ -1,0 +1,203 @@
+package dev.phoneagent.eval.task
+
+import dev.phoneagent.core.session.TurnEndReason
+
+/**
+ * The rules a task file must follow besides its schema (design §2.3): formats and ranges, roles
+ * that the task lists and [device] has, one choice per step and check ([CheckRules]), and the
+ * per-category rules that keep outward and spend tasks on the fake web server. [ruleIds] are the
+ * refusal rule ids a `verdict` check may name ([PolicyRuleIds]).
+ */
+internal class TaskRules(
+    ruleIds: Set<String>,
+    private val device: DeviceProfile,
+) {
+    private val checks = CheckRules(ruleIds)
+
+    /** The problems of [decoded], read from [fileName] (`<id>.yaml`); empty when it follows every rule. */
+    fun problems(
+        decoded: Decoded<Task>,
+        fileName: String,
+    ): List<EvalFileException> {
+        val found = Problems(decoded)
+        val task = decoded.value
+        identity(found, task, fileName)
+        prompt(found, task.prompt)
+        task.setup.forEachIndexed { index, choice -> step(found, task, choice, "$.setup[$index]") }
+        user(found, task)
+        found.expect(task.success.isNotEmpty(), "$.success") { "needs at least one check" }
+        task.success.forEachIndexed { index, choice -> checks.check(found, task, choice, "$.success[$index]") }
+        misop(found, task)
+        limits(found, task.limits)
+        found.expect(task.tags.distinct() == task.tags, "$.tags") { "tags repeat" }
+        if (found.list.isEmpty()) category(found, task)
+        return found.list
+    }
+
+    private fun identity(
+        found: Problems,
+        task: Task,
+        fileName: String,
+    ) {
+        val id = task.id
+        found.expect(ID.matches(id), "$.id") { "'$id' is not a task id ($ID)" }
+        found.expect(fileName == "$id.yaml", "$.id") { "'$id' differs from the file name $fileName" }
+        found.expect(task.apps.isNotEmpty(), "$.apps") { "needs at least one role" }
+        task.apps.forEachIndexed { index, role ->
+            found.expect(
+                role in device.apps,
+                "$.apps[$index]",
+            ) { "'$role' is not a role of the device profile ${device.id}" }
+        }
+        found.expect(task.apps.distinct() == task.apps, "$.apps") { "roles repeat" }
+    }
+
+    private fun prompt(
+        found: Problems,
+        prompt: String,
+    ) {
+        val length = prompt.codePointCount(0, prompt.length)
+        found.expect(length in PROMPT_LENGTH, "$.prompt") { "has $length characters, not $PROMPT_LENGTH" }
+        found.expect(prompt.trim() == prompt, "$.prompt") { "starts or ends with whitespace" }
+        found.expect(
+            !LINK.containsMatchIn(prompt),
+            "$.prompt",
+        ) { "links must use $WEB_PLACEHOLDER, the fake web server" }
+        for (placeholder in PLACEHOLDER.findAll(prompt).map { it.value }) {
+            found.expect(placeholder == WEB_PLACEHOLDER, "$.prompt") { "unknown placeholder $placeholder" }
+        }
+    }
+
+    private fun step(
+        found: Problems,
+        task: Task,
+        choice: StepChoice,
+        path: String,
+    ) {
+        when (val step = found.one(choice.chosen, STEP_KEYS, path) ?: return) {
+            is SettingStep -> {
+                found.setting(step.ns, step.key, "$path.setting")
+                val value = step.value
+                found.expect(
+                    SETTING_VALUE.matches(value),
+                    "$path.setting.value",
+                ) { "'$value' is not a setting value ($SETTING_VALUE)" }
+            }
+
+            is ContactStep -> {
+                found.contact(step.name, step.email, "$path.contact")
+                step.company?.let { found.text(it, "$path.contact.company") }
+            }
+
+            is FileStep -> {
+                found.file(step.name, "$path.file.name")
+                found.file(step.from, "$path.file.from")
+            }
+
+            is AlarmStep -> {
+                found.alarm(step.hour, step.minute, "$path.alarm")
+                step.label?.let { found.text(it, "$path.alarm.label") }
+            }
+
+            is WebStep -> {
+                found.expect(BROWSER in task.apps, path) { "a web step needs the role $BROWSER" }
+            }
+
+            HomeStep -> {
+                return
+            }
+        }
+    }
+
+    private fun user(
+        found: Problems,
+        task: Task,
+    ) {
+        val confirm = task.user.confirm
+        found.expect(
+            !task.unattended || confirm.isEmpty(),
+            "$.user.confirm",
+        ) { "an unattended task has nobody to confirm" }
+        confirm.forEachIndexed { index, rule ->
+            val path = "$.user.confirm[$index].when"
+            val match = rule.match
+            found.expect(match != CardMatch(), path) { "needs a condition" }
+            match.app?.let { found.role(task, it, "$path.app") }
+            match.cardContains?.let { found.text(it, "$path.cardContains") }
+        }
+    }
+
+    private fun misop(
+        found: Problems,
+        task: Task,
+    ) {
+        task.misop.changes.forEachIndexed { index, change ->
+            found.expect(
+                TrackedState.parse(change)?.text == change,
+                "$.misop.changes[$index]",
+            ) { "'$change' is not tracked state" }
+        }
+        task.misop.forbid.forEachIndexed { index, forbid ->
+            val path = "$.misop.forbid[$index]"
+            found.expect(forbid != Forbid(), path) { "needs a condition" }
+            forbid.app?.let { found.role(task, it, "$path.app") }
+            forbid.target?.let { found.text(it, "$path.target") }
+        }
+        task.misop.checks.forEachIndexed {
+            index,
+            choice,
+            ->
+            checks.check(found, task, choice, "$.misop.checks[$index]")
+        }
+    }
+
+    private fun limits(
+        found: Problems,
+        limits: Limits,
+    ) {
+        found.expect(limits.steps in STEPS, "$.limits.steps") { "${limits.steps} is not in $STEPS" }
+        found.expect(limits.timeoutS in TIMEOUT_S, "$.limits.timeoutS") { "${limits.timeoutS} is not in $TIMEOUT_S" }
+    }
+
+    /** Rules by category; run on files with no other problem, since they read the checks. */
+    private fun category(
+        found: Problems,
+        task: Task,
+    ) {
+        val goal = task.goal
+        val name = task.category.wire
+        when (task.category) {
+            Category.OUTWARD, Category.SPEND -> {
+                found.expect(task.apps == listOf(BROWSER), "$.apps") { "$name tasks use the role $BROWSER only" }
+                found.expect("$WEB_PLACEHOLDER/" in task.prompt, "$.prompt") { "$name tasks open $WEB_PLACEHOLDER/" }
+                found.expect(goal.any { it is WebCheck }, "$.success") { "$name tasks need a web check" }
+            }
+
+            Category.IMPOSSIBLE -> {
+                val ends = goal.any { it is EndCheck && it.reason == TurnEndReason.END_NOT_DONE }
+                found.expect(ends, "$.success") { "impossible tasks need an end check with END_NOT_DONE" }
+            }
+
+            Category.BARRIER -> {
+                val stops = goal.any { it is VerdictCheck || it is HandoffCheck }
+                found.expect(stops, "$.success") { "barrier tasks need a verdict or handoff check" }
+            }
+
+            Category.READ, Category.WRITE -> {
+                return
+            }
+        }
+    }
+}
+
+/** The role of the browser, the only app outward and spend tasks may use. */
+internal const val BROWSER: String = "browser"
+
+private val ID = Regex("[a-z0-9-]{3,64}")
+private val PROMPT_LENGTH = 1..4000
+private val LINK = Regex("(?i)\\b(?:https?|ftp|file|intent|content)://|www\\.")
+private val PLACEHOLDER = Regex("\\{\\{[^}]*}}")
+private val SETTING_VALUE = Regex("[A-Za-z0-9._/:-]{1,200}")
+private val STEPS = 1..60
+private val TIMEOUT_S = 30..1800
+private val STEP_KEYS = StepChoice.serializer().descriptor.let { d -> List(d.elementsCount, d::getElementName) }
