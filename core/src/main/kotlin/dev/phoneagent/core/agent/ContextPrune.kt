@@ -17,9 +17,9 @@ import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolResult
 
 /**
- * What client-side pruning of old tool results keeps (phase1 §7.2, model-layer §5); give
- * [PressurePrune] and [OverflowPrune] the same one, so both trim to the same view. Validated on
- * construction, so a bad value fails where the configuration is loaded.
+ * What client-side pruning of old tool results keeps (phase1 §7.2, model-layer §5);
+ * [withClientPruning] gives [PressurePrune] and [OverflowPrune] the same one, so both trim to the
+ * same view. Validated on construction, so a bad value fails where the configuration is loaded.
  *
  * Everything else of a pruned result stays: its status, effect, failure and refusal lines, the
  * loop's notes, its call id. Only tool results are pruned; images the user sent stay.

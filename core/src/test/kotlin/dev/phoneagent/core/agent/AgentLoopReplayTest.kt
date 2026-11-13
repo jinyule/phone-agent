@@ -231,10 +231,10 @@ class AgentLoopReplayTest {
                 FakeChatModel(info = FakeChatModel.INFO.copy(protocol = ModelProtocol.OPENAI_RESPONSES))
                     .replies(look("c1", 100))
                     .replies(look("c2", 100))
-                    .replies(look("c3", 1_000))
+                    .replies(look("c3", 1_200))
                     .answers("好")
-            val prune = PressurePrune(1_000, PruneConfig(keepImages = 1, keepScreens = 1))
-            val interceptors = Interceptors(requestError = emptyList(), preStep = listOf(prune))
+            // 60 % of a 2 000-token window: c3's reply crosses it.
+            val interceptors = Interceptors().withClientPruning(2_000, PruneConfig(keepImages = 1, keepScreens = 1))
             val harness =
                 LoopHarness(
                     this,
@@ -291,8 +291,7 @@ class AgentLoopReplayTest {
                     .calls(call("c3", "phone_observe", observe))
                     .fails(ModelError.ContextOverflow("too long"))
                     .answers("好")
-            val recovery = OverflowPrune(PruneConfig(keepImages = 1, keepScreens = 1))
-            val interceptors = Interceptors(requestError = listOf(recovery))
+            val interceptors = Interceptors().withClientPruning(1_000_000, PruneConfig(keepImages = 1, keepScreens = 1))
             val harness =
                 LoopHarness(
                     this,

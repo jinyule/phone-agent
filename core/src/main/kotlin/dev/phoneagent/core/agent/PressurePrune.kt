@@ -18,13 +18,15 @@ import dev.phoneagent.core.session.SessionRecord
  * [OverflowPrune]'s). It writes whatever the protocol: `deriveMessages` leaves the prunes out on
  * the Anthropic path (history only appended there), which this step cannot know yet (phase1 §7.2).
  *
- * @param pruneAboveTokens input tokens of a reply that start a prune, > 0; [forWindow] gives the
+ * Added only by [withClientPruning], which gives [OverflowPrune] the same [config].
+ *
+ * @property pruneAboveTokens input tokens of a reply that start a prune, > 0; [forWindow] gives the
  *   phase1 §7.2 value for a window.
- * @param config what pruning keeps.
+ * @property config what pruning keeps.
  */
-public class PressurePrune(
-    private val pruneAboveTokens: Int,
-    private val config: PruneConfig = PruneConfig(),
+internal class PressurePrune(
+    val pruneAboveTokens: Int,
+    val config: PruneConfig = PruneConfig(),
 ) : Interceptor<PreStepInput, PreStepResult> {
     init {
         require(pruneAboveTokens > 0) { "pruneAboveTokens must be > 0, got $pruneAboveTokens" }
@@ -50,12 +52,12 @@ public class PressurePrune(
     }
 
     /** The phase1 §7.2 threshold. */
-    public companion object {
+    companion object {
         /** Pruning starts at this share of the main model's window, in percent. */
-        public const val WINDOW_PERCENT: Int = 60
+        const val WINDOW_PERCENT: Int = 60
 
         /** A prune at [WINDOW_PERCENT] % of a window of [contextTokens], keeping what [config] keeps. */
-        public fun forWindow(
+        fun forWindow(
             contextTokens: Int,
             config: PruneConfig = PruneConfig(),
         ): PressurePrune = PressurePrune((contextTokens.toLong() * WINDOW_PERCENT / PERCENT).toInt(), config)

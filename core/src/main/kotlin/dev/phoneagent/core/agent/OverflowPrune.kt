@@ -17,12 +17,13 @@ import dev.phoneagent.core.session.RequestHeader
  * a second time; and on the Anthropic path (the latest `request/header`, the failed attempt's,
  * says [ModelProtocol.ANTHROPIC_MESSAGES]), where history is only appended, prunes change nothing
  * and a retry would send the same request. Other errors go down the chain untouched. Decided from
- * the log alone.
+ * the log alone. Added only by [withClientPruning], after the `requestError` interceptors already
+ * there.
  *
- * @param config what pruning keeps.
+ * @property config what pruning keeps.
  */
-public class OverflowPrune(
-    private val config: PruneConfig = PruneConfig(),
+internal class OverflowPrune(
+    val config: PruneConfig = PruneConfig(),
 ) : Interceptor<RequestFailure, Recovery> {
     override suspend fun intercept(
         input: RequestFailure,
