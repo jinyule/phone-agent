@@ -54,7 +54,9 @@ public data class ToolCall(
  * texts after the content. [SCREEN_PART] and [SCREEN_FORM] name that text, so projections find
  * the screen by structure, never by reading the text. Checked when built and when read from the
  * log: the two keys come together, the index names a text of [content], the form is a
- * [ScreenForm.value], and [SCREEN] is there exactly when the form is a page or a diff.
+ * [ScreenForm.value], and [SCREEN] is there exactly when the form is a page or a diff. A text
+ * right before an image, other than the screen part, is that image's note: client-side pruning
+ * replaces the two together.
  *
  * @property status how the call ended.
  * @property content what the model reads: text and images only.

@@ -1,0 +1,82 @@
+## an old screenshot, its page still kept (keepImages 1, keepScreens 2)
+
+### c1 before
+--- part 1: screen (page) ---
+screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+状态：键盘已弹出
+[顶部]
+@e1 按钮 "返回" (40,60)
+@e2 "张三"
+@e3 按钮 "更多" (940,60)
+[中部]
+↕ 列表 @e5 "聊天记录"
+  @e6 "张三：明天几点到？"
+  @e7 "我：十点"
+[底部]
+@e9 输入框 (提示:"发送消息") {可编辑,焦点} (480,955)
+@e10 ⚠ 按钮 "发送" (930,955)
+--- part 2: text ---
+附图：带编号框的截图，框上的编号就是元素的 @e 编号。
+--- part 3: image ---
+[图片 image/jpeg 720x1280]
+### c1 after
+--- part 1: text ---
+screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+状态：键盘已弹出
+[顶部]
+@e1 按钮 "返回" (40,60)
+@e2 "张三"
+@e3 按钮 "更多" (940,60)
+[中部]
+↕ 列表 @e5 "聊天记录"
+  @e6 "张三：明天几点到？"
+  @e7 "我：十点"
+[底部]
+@e9 输入框 (提示:"发送消息") {可编辑,焦点} (480,955)
+@e10 ⚠ 按钮 "发送" (930,955)
+--- part 2: text ---
+（这张截图已省略；要看画面，先 phone_observe）
+
+=====
+
+## old screens (keepImages 1, keepScreens 1)
+
+### c1 before
+--- part 1: screen (page) ---
+screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+状态：键盘已弹出
+[顶部]
+@e1 按钮 "返回" (40,60)
+@e2 "张三"
+@e3 按钮 "更多" (940,60)
+[中部]
+↕ 列表 @e5 "聊天记录"
+  @e6 "张三：明天几点到？"
+  @e7 "我：十点"
+[底部]
+@e9 输入框 (提示:"发送消息") {可编辑,焦点} (480,955)
+@e10 ⚠ 按钮 "发送" (930,955)
+--- part 2: text ---
+附图：带编号框的截图，框上的编号就是元素的 @e 编号。
+--- part 3: image ---
+[图片 image/jpeg 720x1280]
+### c1 after
+--- part 1: text ---
+（较早的界面内容已省略；要用其中的编号，先 phone_observe 读最新一屏）
+--- part 2: text ---
+附图：带编号框的截图，框上的编号就是元素的 @e 编号。
+--- part 3: image ---
+[图片 image/jpeg 720x1280]
+
+### c2 before
+--- part 1: text ---
+手机拒绝了这个动作：本 App 的窗口。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: screen (diff) ---
+screen s13 · 与 s12 相比的变化（其余不变）
+状态：键盘已弹出
++ @e11 "我：十点半"
+### c2 after
+--- part 1: text ---
+手机拒绝了这个动作：本 App 的窗口。不要重试同一个动作，换个办法，或者 end_not_done。
+--- part 2: text ---
+（较早的界面内容已省略；要用其中的编号，先 phone_observe 读最新一屏）

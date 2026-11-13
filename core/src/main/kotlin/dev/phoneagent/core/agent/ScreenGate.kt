@@ -118,7 +118,7 @@ internal fun withheldShown(
 }
 
 /** The snapshot id [result] names as the screen it shows, as written; `null` when it names none. */
-private fun shownBy(result: ToolResult): String? =
+internal fun shownBy(result: ToolResult): String? =
     (result.details?.get(ToolResult.SCREEN) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 private const val WITHHELD_FINGERPRINT = "withheld"

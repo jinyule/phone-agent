@@ -220,7 +220,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
 
 工具结果里**带状态、不带描述**："现在做不了"用结果文字说明原因，工具本身不增删，这样能保住 prompt 缓存。
 
-- **界面部分单独一个 Part**（WP17 B1）：结果里显示一屏的那段文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）自成一个 `Part.Text`，工具自己的话（状态行、效果、失败和拒绝的原因、条件行、附图说明）是别的 Text，主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。`details.screenPart` 是这段文字在 `content` 里的下标，`details.screenForm` 是它的形式（`page`、`diff`、`note`，`ScreenPresenter.afterAction` 连同文字一起给出）。`ToolResult` 构造时和从日志读出时都校验：两个键同时出现，下标指向一个 Text，形式是这三种之一；`page`、`diff` 必须有 `details.screen`，`note` 不能有。投影（客户端裁剪）按这两个键认界面，不读文字。轨迹卡片不显示这两个键。
+- **界面部分单独一个 Part**（WP17 B1）：结果里显示一屏的那段文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）自成一个 `Part.Text`，工具自己的话（状态行、效果、失败和拒绝的原因、条件行、附图说明）是别的 Text，主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。`details.screenPart` 是这段文字在 `content` 里的下标，`details.screenForm` 是它的形式（`page`、`diff`、`note`，`ScreenPresenter.afterAction` 连同文字一起给出）。`ToolResult` 构造时和从日志读出时都校验：两个键同时出现，下标指向一个 Text，形式是这三种之一；`page`、`diff` 必须有 `details.screen`，`note` 不能有。投影（客户端裁剪，§3.8"客户端裁剪"）按这两个键认界面，不读文字。轨迹卡片不显示这两个键。一张图前面紧挨着的 Text，如果不是界面部分，就是这张图的说明（observe 的附图说明）：裁剪把图和它的说明一起换成一个占位。
   - 线路上的样子：Anthropic 一个 `tool_result` 里是几个 text 块；Chat Completions 的 tool 消息和 Responses 不带图的输出把几段用空行（`"\n\n"`）连起来，Responses 带图时是几个 `input_text` 项。
 
 - **主循环只认 `ToolResult.control`，不认工具名**：`end_not_done` 返回 `EndTurn`，主循环记下结果后不再开新 step，本 turn 以 `END_NOT_DONE` 结束。
@@ -509,7 +509,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
 | 拦截点 | 时机 | 输入 → 输出 | 能做什么 | 第一阶段的使用者 |
 |---|---|---|---|---|
-| `preStep` | 每个 step 之前（本 step 的输入已写入日志） | `PreStepInput(turn, step, log)` → `Proceed` / `Refuse(detail)` | **拒绝本 step**；追加 runtime-context（前台 App、时间、知识提示）；压缩。`log` 只能写上下文事件（`compaction/*`、`context/reasoning-dropped`、runtime-context），其他事件在写入之前抛 `IllegalArgumentException` | RuntimeContext、Compaction |
+| `preStep` | 每个 step 之前（本 step 的输入已写入日志） | `PreStepInput(turn, step, log)` → `Proceed` / `Refuse(detail)` | **拒绝本 step**；追加 runtime-context（前台 App、时间、知识提示）；压缩。`log` 只能写上下文事件（`compaction/*`、`context/reasoning-dropped`、runtime-context），其他事件在写入之前抛 `IllegalArgumentException` | RuntimeContext、`PressurePrune`（下面"客户端裁剪"，由装配挂上） |
 | `request` | 每次 attempt 之前 | `RequestPlan` → `RequestPlan` | 为主请求选模型、推理档位、缓存断点（线路快照和上下文编辑都不在计划里：链之后由 runtime 调 `model.prepare(reasoning)` 生成，头里记它给的快照、钳制后的档位和 `contextEdits`，所以换了模型，服务端上下文管理也跟着换；model-layer §3.3）；`RequestPlan` 只服务主对话，看图和轻量请求走旁路（`side/*`）；**不能改消息** | ModelRouter |
 | `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、OverflowCompaction、ImageOffload |
 | `toolPreExecute` | 每个通过校验的调用，已写 `tool/call` | `PreExecuteInput(call, tool)` → `Verdict` | allow / refuse / confirm / handoff | **PolicyEngine**（固定排在链后，不可重排、无法绕过） |
@@ -520,6 +520,15 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它在 App 侧后台屏 ScreenPort 的装饰层里，包住 `act` 和 `launch`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
 
 主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
+
+**客户端裁剪（`PressurePrune`，WP17）**：`preStep` 拦截器，不在默认链里，由装配按主模型的窗口挂上（`PressurePrune.forWindow(contextTokens)`，阈值是窗口的 60%）。
+- **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有任何 `compaction/start`，就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。
+- **裁什么**（`PruneConfig`，构造时校验）：只裁工具结果，用户发来的图不裁也不计数。
+  - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
+  - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"），因为差分只列出和前一屏相比的变化；扣下的屏不算这个基准。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不裁界面。
+  - 状态、效果、失败和拒绝的原因、主循环追加的提示、调用 id 都保留。
+- **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。
+- **协议**：不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
 **`requestError` 默认行为**：
 - `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
@@ -787,7 +796,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
   1. 从 inbox 取出输入（turn 开始时：全部 nextStep + 1 条 nextTurn；step 之间：只取 nextStep）
   2. 步数上限 → preStep 链：runtime-context（只在变化时追加用户消息，发过的消息一律不改）
-                → 达到上下文 60% 时压缩，写 compaction/* 记录
+                → 越过上下文 60% 时裁一次旧结果（PressurePrune，§3.8"客户端裁剪"），写 compaction/* 记录
        preStep 不知道这次请求走哪个协议，所以协议的区分不在这里做，而在投影：deriveMessages 看最新 request/header 的协议
        （Responses / Chat Completions：按 compaction 的 Replace 在客户端裁剪旧界面结果、折叠旧往返；
         Anthropic：历史只追加，不应用 Replace，旧内容交给服务端 compaction（官方端点默认开）/ context editing）

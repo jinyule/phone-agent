@@ -1,0 +1,65 @@
+package dev.phoneagent.core.agent
+
+import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.CompactionStarted
+import dev.phoneagent.core.session.CompactionTrigger
+import dev.phoneagent.core.session.SessionRecord
+
+/**
+ * The `preStep` pruning of old tool results under context pressure (phase1 §7.2; "ImagePrune" in
+ * the WP17 inventory): it trims old screenshots and screen texts to what [config] keeps
+ * ([resultPrunes], written as `compaction/…` records with `trigger = PRESSURE`), then the step proceeds.
+ *
+ * It prunes once per crossing of [pruneAboveTokens], decided from the log alone: when the input
+ * of the latest reply that reports usage reached it, and no compaction started since the last reply
+ * below it. Pruning breaks the prompt cache of everything after the first change, so it does not
+ * run every step: a step after a prune that still sends as much waits until a reply drops below the
+ * threshold and the next one crosses it again (a context overflow on the way is the
+ * `requestError` chain's). It writes whatever the protocol: `deriveMessages` leaves the prunes out on
+ * the Anthropic path (history only appended there), which this step cannot know yet (phase1 §7.2).
+ *
+ * @param pruneAboveTokens input tokens of a reply that start a prune, > 0; [forWindow] gives the
+ *   phase1 §7.2 value for a window.
+ * @param config what pruning keeps.
+ */
+public class PressurePrune(
+    private val pruneAboveTokens: Int,
+    private val config: PruneConfig = PruneConfig(),
+) : Interceptor<PreStepInput, PreStepResult> {
+    init {
+        require(pruneAboveTokens > 0) { "pruneAboveTokens must be > 0, got $pruneAboveTokens" }
+    }
+
+    override suspend fun intercept(
+        input: PreStepInput,
+        chain: Chain<PreStepInput, PreStepResult>,
+    ): PreStepResult {
+        due(input.log.records())?.let { input.log.pruneResults(CompactionTrigger.PRESSURE, it, config) }
+        return chain.proceed(input)
+    }
+
+    /** The latest reply's input tokens when a prune is due, else `null`. */
+    private fun due(records: List<SessionRecord>): Int? {
+        val replies =
+            records.withIndex().mapNotNull { (index, record) ->
+                (record.event as? AssistantMessage)?.usage?.let { index to it.inputTokens }
+            }
+        val below = replies.lastOrNull { (_, tokens) -> tokens < pruneAboveTokens }?.first ?: -1
+        val handled = records.drop(below + 1).any { it.event is CompactionStarted }
+        return replies.lastOrNull()?.second?.takeIf { it >= pruneAboveTokens && !handled }
+    }
+
+    /** The phase1 §7.2 threshold. */
+    public companion object {
+        /** Pruning starts at this share of the main model's window, in percent. */
+        public const val WINDOW_PERCENT: Int = 60
+
+        /** A prune at [WINDOW_PERCENT] % of a window of [contextTokens], keeping what [config] keeps. */
+        public fun forWindow(
+            contextTokens: Int,
+            config: PruneConfig = PruneConfig(),
+        ): PressurePrune = PressurePrune((contextTokens.toLong() * WINDOW_PERCENT / PERCENT).toInt(), config)
+    }
+}
+
+private const val PERCENT = 100

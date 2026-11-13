@@ -1,0 +1,174 @@
+package dev.phoneagent.core.agent
+
+import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.session.CompactionEnded
+import dev.phoneagent.core.session.CompactionOutcome
+import dev.phoneagent.core.session.CompactionPrune
+import dev.phoneagent.core.session.CompactionStarted
+import dev.phoneagent.core.session.CompactionTrigger
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.SurfaceOp
+import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.tool.ScreenForm
+import dev.phoneagent.core.tool.ToolResult
+
+/**
+ * What client-side pruning of old tool results keeps (phase1 §7.2, model-layer §5), for
+ * [PressurePrune]. Validated on construction, so a bad value fails where the configuration is
+ * loaded.
+ *
+ * Everything else of a pruned result stays: its status, effect, failure and refusal lines, the
+ * loop's notes, its call id. Only tool results are pruned; images the user sent stay.
+ *
+ * @property keepImages screenshots in tool results kept as they are, counting from the latest,
+ *   1..[MAX_KEEP]. Older ones become [PruneTexts.imageOmitted], together with their note (the text
+ *   right before an image, unless that text is the screen part). At least one: the latest image
+ *   is the one the model just asked for.
+ * @property keepScreens screen texts (`ToolResult.SCREEN_PART` holding a page or a diff) kept as they
+ *   are, counting from the latest, 1..[MAX_KEEP]; and every one back to the latest page whose screen
+ *   the model saw, because a diff lists only what changed since the screen before it (a withheld
+ *   page is no base: the model saw nothing of it). Older ones become [PruneTexts.screenOmitted].
+ *   A note that no screen was read (`ScreenForm.NOTE`) is short and says to observe: never pruned,
+ *   never counted. Three by default, like the images: one step acts on the latest screen, and the
+ *   two before it show how the last actions changed it; the anchor keeps whatever page the diffs
+ *   read against, older screens' refs need a fresh observation anyway, and a `brief` page is up to
+ *   about 3 500 characters, so three stay small against 60 % of any window pruning starts at.
+ * @property texts the placeholders.
+ */
+public data class PruneConfig(
+    val keepImages: Int = DEFAULT_KEEP,
+    val keepScreens: Int = DEFAULT_KEEP,
+    val texts: PruneTexts = PruneTexts(),
+) {
+    init {
+        require(keepImages in 1..MAX_KEEP) { "keepImages must be in 1..$MAX_KEEP, got $keepImages" }
+        require(keepScreens in 1..MAX_KEEP) { "keepScreens must be in 1..$MAX_KEEP, got $keepScreens" }
+    }
+
+    /** Limits. */
+    public companion object {
+        /** Images and screens kept by default. */
+        public const val DEFAULT_KEEP: Int = 3
+
+        /** The most images or screens one may keep. */
+        public const val MAX_KEEP: Int = 20
+    }
+}
+
+/**
+ * The placeholders pruning puts where it removed content; model-visible, so changes need the golden
+ * files updated in the same change (AGENTS.md §5). The defaults are Chinese. Each is a whole text
+ * part of its own.
+ *
+ * @property screenOmitted stands for an old result's screen text.
+ * @property imageOmitted stands for an old screenshot and its note.
+ */
+public data class PruneTexts(
+    val screenOmitted: String = "（较早的界面内容已省略；要用其中的编号，先 phone_observe 读最新一屏）",
+    val imageOmitted: String = "（这张截图已省略；要看画面，先 phone_observe）",
+) {
+    init {
+        require(screenOmitted.isNotBlank()) { "screenOmitted must not be blank" }
+        require(imageOmitted.isNotBlank()) { "imageOmitted must not be blank" }
+    }
+}
+
+/** One `compaction/prune`: from now on the tool result at [seq] shows [parts]. */
+internal data class ResultPrune(
+    val seq: Long,
+    val parts: List<Part>,
+)
+
+/**
+ * The prunes that bring every tool result of [records] to what [config] keeps, in log order: one
+ * per result whose content in the model view (its latest `compaction/prune`, else its own) differs
+ * from what it should show, built from its own content each time. Derived from the log alone.
+ */
+internal fun resultPrunes(
+    records: List<SessionRecord>,
+    config: PruneConfig,
+): List<ResultPrune> {
+    val results =
+        records.mapNotNull { record ->
+            (record.event as? ToolResultRecorded)?.let { record.seq to it.result }
+        }
+    val shown = HashMap<Long, List<Part>>()
+    for (record in records) {
+        // A prune always replaces a single record (SessionInvariants).
+        (record.event as? CompactionPrune)?.let { shown[(record.surfaceOp as SurfaceOp.Replace).startSeq] = it.parts }
+    }
+    val images =
+        results.flatMap { (seq, result) ->
+            result.content.indices
+                .filter { result.content[it] is Part.Image }
+                .map { seq to it }
+        }
+    val oldImages = images.dropLast(config.keepImages).groupBy({ it.first }, { it.second })
+    val oldScreens = oldScreens(results, seenScreens(records).mapTo(HashSet()) { it.value }, config.keepScreens)
+    return results.mapNotNull { (seq, result) ->
+        val oldScreen = result.screenPart.takeIf { seq in oldScreens }
+        val parts = pruned(result, oldImages[seq].orEmpty().toSet(), oldScreen, config.texts)
+        if (parts == (shown[seq] ?: result.content)) null else ResultPrune(seq, parts)
+    }
+}
+
+/**
+ * The seqs of the results whose screen text is older than the latest [keep] and than the latest
+ * page of a screen in [seen].
+ */
+private fun oldScreens(
+    results: List<Pair<Long, ToolResult>>,
+    seen: Set<String>,
+    keep: Int,
+): Set<Long> {
+    val screens =
+        results.filter { (_, result) ->
+            result.screenForm == ScreenForm.PAGE ||
+                result.screenForm == ScreenForm.DIFF
+        }
+    val anchor = screens.indexOfLast { (_, result) -> result.screenForm == ScreenForm.PAGE && shownBy(result) in seen }
+    val kept = minOf(screens.size - keep, anchor.coerceAtLeast(0))
+    return screens.take(kept.coerceAtLeast(0)).mapTo(HashSet()) { it.first }
+}
+
+/**
+ * [result]'s content with the images at [oldImages] (and their notes) and the screen part at
+ * [oldScreen] (`null` when it stays) replaced.
+ */
+private fun pruned(
+    result: ToolResult,
+    oldImages: Set<Int>,
+    oldScreen: Int?,
+    texts: PruneTexts,
+): List<Part> {
+    val content = result.content
+    val screen = result.screenPart
+    val notes = oldImages.map { it - 1 }.filter { it >= 0 && it != screen && content[it] is Part.Text }.toSet()
+    return content.indices.mapNotNull { index ->
+        when {
+            index in notes -> null
+            index in oldImages -> Part.Text(texts.imageOmitted)
+            index == oldScreen -> Part.Text(texts.screenOmitted)
+            else -> content[index]
+        }
+    }
+}
+
+/**
+ * Writes one compaction of [trigger] (phase1 §7.2): `compaction/start` with [inputTokens], a
+ * `compaction/prune` with `Replace(n, n)` for each result [resultPrunes] gives, then
+ * `compaction/end`, COMPLETED, or SKIPPED when there was nothing to prune. Returns whether it
+ * pruned anything. A start without an end means it was cut off midway; the prunes written by then
+ * stand.
+ */
+internal suspend fun StepLog.pruneResults(
+    trigger: CompactionTrigger,
+    inputTokens: Int?,
+    config: PruneConfig,
+): Boolean {
+    append(CompactionStarted(trigger, inputTokens))
+    val prunes = resultPrunes(records(), config)
+    for (prune in prunes) append(CompactionPrune(prune.parts), SurfaceOp.Replace(prune.seq, prune.seq))
+    append(CompactionEnded(if (prunes.isEmpty()) CompactionOutcome.SKIPPED else CompactionOutcome.COMPLETED))
+    return prunes.isNotEmpty()
+}
