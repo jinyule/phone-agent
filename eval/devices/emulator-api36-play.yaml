@@ -1,0 +1,11 @@
+# Packages to be confirmed by the device probe (design §10 U2).
+id: emulator-api36-play
+sdk: 36
+locale: en-US
+apps:
+  settings: com.android.settings
+  contacts: com.google.android.contacts
+  clock: com.google.android.deskclock
+  files: com.google.android.documentsui
+  browser: com.android.chrome
+launcher: com.google.android.apps.nexuslauncher

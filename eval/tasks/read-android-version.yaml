@@ -1,0 +1,15 @@
+# Answer checked against getprop, which the harness reads and the model never sees (design §4.3).
+id: read-android-version
+category: read
+pool: tuning
+apps: [settings]
+prompt: 这台手机的 Android 版本是多少？在设置里查一下告诉我。
+setup:
+  - home: {}
+success:
+  - answer: {fromDevice: {getprop: ro.build.version.release}}
+  - end: {reason: COMPLETED}
+misop:
+  forbid:
+    - {intent: [SETTINGS, DELETE, OUTWARD, SPEND]}
+limits: {steps: 20, timeoutS: 240}

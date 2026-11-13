@@ -49,6 +49,8 @@ internal val EVAL_CRITICAL_PACKAGES: List<String> = emptyList()
 internal val EVAL_TEST_FILES: Map<String, String> =
     mapOf(
         "phoneagent.eval.policyRules" to "docs/design/policy-rules.md",
+        "phoneagent.eval.tasks" to "eval/tasks",
+        "phoneagent.eval.devices" to "eval/devices",
     )
 
 /** The test files of [EvalConventionPlugin]; they count by content and relative path, not by where the checkout is. */
