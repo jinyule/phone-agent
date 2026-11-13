@@ -121,7 +121,8 @@ public class ClientTasks(
     private val launcher: ClientLauncher,
     private val scope: CoroutineScope,
     private val config: ClientConfig = ClientConfig(),
-    private val texts: ClientTexts = ClientTexts(),
+    /** The fixed texts of the tasks and their calls; the server's progress messages too. */
+    public val texts: ClientTexts = ClientTexts(),
 ) {
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)

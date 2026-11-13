@@ -1,10 +1,13 @@
 package dev.phoneagent.core.protocol
 
+import dev.phoneagent.core.agent.WaitReason
+
 /**
- * The fixed texts of a task an MCP client drives (D8, D10). Model-visible: [opened], [continued]
- * and [idleEnd] go into the task's log as its user messages and final answer, the others are what
- * the client's model reads for a call the phone did not run. Changes need the `prompt-surface/mcp/`
- * goldens updated in the same change (AGENTS.md §5).
+ * The fixed texts of a task an MCP client drives (D8, D9, D10). Model-visible: [opened],
+ * [continued] and [idleEnd] go into the task's log as its user messages and final answer;
+ * [queueFull], [paused] and [notRun] are what the client's model reads for a call the phone did
+ * not run; the `waiting` ones are the progress messages of a call waiting on the phone. Changes
+ * need the `prompt-surface/mcp/` goldens updated in the same change (AGENTS.md §5).
  */
 public data class ClientTexts(
     /** Opens the task's first turn; followed by the client's name, then [openedEnd]. */
@@ -23,7 +26,21 @@ public data class ClientTexts(
     val paused: String = "用户在手机上停止了电脑的操作，请在手机上点“允许电脑继续”。",
     /** A queued call whose task ended before it ran (a limit, a failure, the server closing). */
     val notRun: String = "未执行：电脑的这个任务已经结束。如果仍然需要，请重新调用。",
+    /** The progress message while a call waits for the user to confirm (or answer) on the phone. */
+    val waitingUser: String = "等待手机上的用户确认",
+    /** The progress message while a call waits for the user to finish a handed-off step. */
+    val waitingHandoff: String = "等待手机上的用户接手",
+    /** The progress message while a call waits for the phone to be unlocked. */
+    val waitingUnlock: String = "等待手机解锁",
 ) {
+    /** The progress message while a call waits for [reason]: fixed, never what the phone shows. */
+    public fun waiting(reason: WaitReason): String =
+        when (reason) {
+            WaitReason.USER -> waitingUser
+            WaitReason.HANDOFF -> waitingHandoff
+            WaitReason.LOCK -> waitingUnlock
+        }
+
     /** The first user message of a task for the client named [client] (`null`: it gave no name). */
     public fun openedFor(client: String?): String = opened + (client?.takeIf { it.isNotEmpty() } ?: unnamed) + openedEnd
 }

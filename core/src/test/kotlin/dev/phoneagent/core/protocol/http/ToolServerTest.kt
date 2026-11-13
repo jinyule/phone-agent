@@ -1,0 +1,386 @@
+package dev.phoneagent.core.protocol.http
+
+import dev.phoneagent.core.agent.LoopTexts
+import dev.phoneagent.core.agent.UserReply
+import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.protocol.ClientConfig
+import dev.phoneagent.core.protocol.ClientRig
+import dev.phoneagent.core.protocol.ClientTexts
+import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.PolicyVerdictRecorded
+import dev.phoneagent.core.session.PromptWithdrawn
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.testing.Screens
+import dev.phoneagent.core.testing.Screens.box
+import dev.phoneagent.core.testing.Screens.el
+import dev.phoneagent.core.testing.ScriptedScreen
+import dev.phoneagent.core.tool.ToolGroup
+import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tools.PhaseOneTools
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.time.Duration.Companion.seconds
+import dev.phoneagent.core.policy.rules.Refusal as PolicyRefusal
+
+/**
+ * The server on a real loopback socket, over the loop assembled as the app assembles it (WP05
+ * rules, the phase-1 tools the computer is given, a scripted screen), in real time (design §9 B).
+ */
+@Suppress("InjectDispatcher") // Real sockets: the loop and the clients need real threads.
+class ToolServerTest {
+    private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val servers = mutableListOf<ToolServer>()
+    private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
+    private val tools =
+        PhaseOneTools
+            .create(ScreenComponents(lexicon = rules.lexicon, vision = false).presenter)
+            .filter { it.group == ToolGroup.PHONE || it.def.name == "hand_to_user" }
+
+    private val bank: ScreenSnapshot =
+        Screens
+            .snapshot(
+                "s20",
+                listOf(
+                    el("e1", ElementRole.BUTTON, "返回", box(0, 30, 80, 90), setOf(ElementState.CLICKABLE)),
+                    el("e2", ElementRole.TEXT, "MARK_ELEMENT 余额 12,345.67", box(40, 200, 700, 260)),
+                ),
+            ).copy(pkg = "com.icbc", activity = "com.icbc.MARK_ACTIVITY")
+
+    @AfterEach
+    fun stop() {
+        servers.forEach(ToolServer::close)
+        scope.cancel()
+    }
+
+    private class Running(
+        val rig: HttpRig,
+        val port: Int,
+        val address: InetSocketAddress,
+    )
+
+    private fun freePort(): Int = ServerSocket(0, 1, loopback).use { it.localPort }
+
+    private fun serve(
+        screen: ScriptedScreen = ScriptedScreen(Screens.CHAT),
+        unattended: Boolean = false,
+        config: (Int) -> ToolServerConfig = { ToolServerConfig(port = it) },
+    ): Running {
+        val port = freePort()
+        val client =
+            ClientRig(
+                scope,
+                tools,
+                policy = rules.engine,
+                intents = rules.resolver,
+                screen = screen,
+                config = ClientConfig(vision = false),
+                settings = TaskStarted(SecurityLevel.STANDARD, unattended = unattended),
+            )
+        val rig = HttpRig(scope, client, config(port))
+        val server = rig.server()
+        servers += server
+        return Running(rig, port, server.start(scope))
+    }
+
+    /**
+     * A client connection: what it sends (the requests of [Http] name the default port in `Host`;
+     * this one's is put instead), and what it reads.
+     */
+    private inner class Raw(
+        private val port: Int,
+    ) : AutoCloseable {
+        val socket = Socket(loopback, port).apply { soTimeout = 20_000 }
+
+        fun send(text: String) =
+            socket.getOutputStream().write(
+                text.replace("Host: 127.0.0.1:${Http.PORT}", "Host: 127.0.0.1:$port").toByteArray(),
+            )
+
+        /** Reads one answer with a body length. */
+        fun answer(): Http.Answer {
+            val input = socket.getInputStream()
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+            val length = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()
+            return Http.answers(head.toString() + input.readNBytes(length).decodeToString()).single()
+        }
+
+        fun rest(): String = socket.getInputStream().readBytes().decodeToString()
+
+        override fun close() = socket.close()
+    }
+
+    /**
+     * [request] on a new connection, read until the server closes it; with [done] the client says
+     * it sent all (a refused request is then closed without lingering).
+     */
+    private fun exchange(
+        port: Int,
+        request: String,
+        done: Boolean = false,
+    ): List<Http.Answer> =
+        Raw(port).use {
+            it.send(request)
+            if (done) it.socket.shutdownOutput()
+            Http.answers(it.rest())
+        }
+
+    private fun Http.Answer.result(): JsonObject = events().single().getValue("result").jsonObject
+
+    private fun JsonObject.text(): String =
+        getValue("content").jsonArray.joinToString("\n") {
+            it.jsonObject
+                .getValue("text")
+                .jsonPrimitive.content
+        }
+
+    private fun JsonObject.isError(): Boolean = getValue("isError").jsonPrimitive.content == "true"
+
+    private suspend fun eventually(
+        what: String,
+        check: suspend () -> Boolean,
+    ) {
+        withTimeout(10.seconds) { while (!check()) delay(20) }
+        assertTrue(check(), what)
+    }
+
+    private fun tap(
+        ref: String,
+        id: Int,
+        screen: String = "s12",
+    ) = Http.call("phone_tap", """{"screen":"$screen","ref":"$ref","reason":"点 $ref"}""", id)
+
+    @Test
+    fun `it listens on 127·0·0·1 at its port, once, and a taken port fails loudly`() {
+        val running = serve()
+        assertEquals(InetSocketAddress(loopback, running.port), running.address)
+        assertThrows<IllegalStateException> { servers.single().start(scope) }
+        val again = running.rig.server()
+        assertThrows<IOException> { again.start(scope) }
+        again.close()
+        running.rig.server().close()
+
+        val rig = running.rig
+        val defaults = ToolServer(ToolServerConfig(port = freePort()), rig.tokens, rig.dispatcher, rig.client.tasks)
+        servers += defaults
+        val bound = defaults.start(scope)
+        assertEquals(loopback, bound.address)
+        assertEquals(200, exchange(bound.port, Http.list(extra = listOf("Connection" to "close"))).single().status)
+    }
+
+    @Test
+    fun `observe, then tap, each answer what the loop recorded`() =
+        runBlocking {
+            val screen = ScriptedScreen(Screens.CHAT)
+            val running = serve(screen)
+            val observed = exchange(running.port, Http.call("phone_observe", """{"reason":"看"}""")).single().result()
+            assertFalse(observed.isError())
+            assertTrue("s12" in observed.text(), observed.text())
+
+            val tapped = exchange(running.port, tap("e1", 2)).single().result()
+            assertFalse(tapped.isError(), tapped.text())
+            assertEquals(1, screen.actions.size)
+            assertEquals(1, running.rig.client.launches.size, "one task")
+        }
+
+    @Test
+    fun `a tap that lands in a bank app answers its withheld header only`() =
+        runBlocking {
+            val screen = ScriptedScreen(Screens.CHAT)
+            screen.answers(ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.CHANGED, bank))
+            val running = serve(screen)
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val tapped = exchange(running.port, tap("e1", 2)).single()
+            assertFalse("MARK" in tapped.body, tapped.body)
+            assertTrue(LoopTexts().screenWithheld in tapped.result().text(), tapped.body)
+        }
+
+    @Test
+    fun `a send waits for the user on the phone, and runs once approved`() =
+        runBlocking {
+            val running = serve()
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val answer = async(Dispatchers.IO) { exchange(running.port, tap("e10", 2)) }
+            var asked: ApprovalAsked? = null
+            eventually("the card is shown") {
+                asked =
+                    running.rig.client
+                        .events()
+                        .filterIsInstance<ApprovalAsked>()
+                        .singleOrNull()
+                asked != null
+            }
+            assertTrue(
+                running.rig.client.tasks.latest.value!!
+                    .answer(asked!!.promptId, UserReply.Approve),
+            )
+            val sent = answer.await().single().result()
+            assertFalse(sent.isError(), sent.text())
+        }
+
+    @Test
+    fun `unattended, a send is refused at once`() =
+        runBlocking {
+            val running = serve(unattended = true)
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val refused = exchange(running.port, tap("e10", 2)).single().result()
+            assertTrue(refused.isError())
+            assertEquals(LoopTexts().confirmUnavailable, refused.text())
+        }
+
+    @Test
+    fun `a client that leaves while a send waits gives it up, and the next tap must look first`() =
+        runBlocking {
+            val screen = ScriptedScreen(Screens.CHAT)
+            val running = serve(screen)
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val leaving = Raw(running.port)
+            leaving.send(tap("e10", 2))
+            eventually("the card is shown") {
+                running.rig.client
+                    .events()
+                    .any { it is ApprovalAsked }
+            }
+            leaving.close()
+            eventually("the card is withdrawn") {
+                running.rig.client
+                    .events()
+                    .any { it is PromptWithdrawn }
+            }
+            eventually("the call is cancelled") {
+                running.rig.client
+                    .resultRecord("mcp-2")
+                    .result.status == ToolStatus.CANCELLED
+            }
+
+            val next = exchange(running.port, tap("e1", 3)).single().result()
+            assertTrue(next.isError())
+            val verdicts =
+                running.rig.client
+                    .events()
+                    .filterIsInstance<PolicyVerdictRecorded>()
+            assertEquals(PolicyRefusal.NO_SCREEN.reason, (verdicts.last().verdict as Verdict.Refuse).reason)
+            assertEquals(PolicyRefusal.NO_SCREEN.hint, next.text())
+            assertTrue(screen.actions.isEmpty(), "nothing was tapped")
+            assertFalse(running.rig.client.tasks.paused.value)
+        }
+
+    @Test
+    fun `the user stopping the task on the phone pauses the computer`() =
+        runBlocking {
+            val running = serve()
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val answer = async(Dispatchers.IO) { exchange(running.port, tap("e10", 2)) }
+            eventually("the card is shown") {
+                running.rig.client
+                    .events()
+                    .any { it is ApprovalAsked }
+            }
+            running.rig.client.tasks.latest.value!!
+                .stop(StopCause.USER)
+            assertTrue(
+                answer
+                    .await()
+                    .single()
+                    .result()
+                    .isError(),
+            )
+            eventually("paused") { running.rig.client.tasks.paused.value }
+            val paused = exchange(running.port, tap("e1", 3)).single().result()
+            assertEquals(ClientTexts().paused, paused.text())
+        }
+
+    @Test
+    fun `a head sent a byte at a time is cut at its deadline`() =
+        runBlocking {
+            val running = serve(config = { ToolServerConfig(port = it, headerDeadlineMs = 1_000) })
+            Raw(running.port).use { raw ->
+                val writer =
+                    launch(Dispatchers.IO) {
+                        for (b in Http.list().replace("${Http.PORT}", "${running.port}").toByteArray()) {
+                            raw.socket.getOutputStream().write(b.toInt())
+                            delay(100)
+                        }
+                    }
+                val started = System.nanoTime()
+                val answer = raw.answer()
+                val tookMs = (System.nanoTime() - started) / 1_000_000
+                writer.cancelAndJoin()
+                assertEquals(408, answer.status)
+                assertTrue(tookMs in 900..5_000, "$tookMs ms")
+            }
+        }
+
+    @Test
+    fun `wrong hosts, origins, tokens, heads and bodies are refused`() {
+        val running = serve()
+        val port = running.port
+        val noToken = Http.BASE.filterNot { it.first == "Authorization" }
+        val cases =
+            listOf(
+                Http.post("{}", base = listOf("Host" to "evil.example:$port") + Http.BASE.drop(1)) to 403,
+                Http.post("{}", listOf("Origin" to "http://evil.example")) to 403,
+                Http.post("{}", base = noToken) to 401,
+                Http.post("{}", base = noToken + ("Authorization" to "Bearer ${"B" + Http.TOKEN.drop(1)}")) to 401,
+                Http.post("{}", listOf("X-Bad" to "a\u0001b")) to 400,
+                Http.head(Http.BASE + ("Content-Length" to "${ToolServerConfig().maxBodyBytes + 1}")) + "{}" to 413,
+                Http.head(Http.BASE + ("Transfer-Encoding" to "chunked")) + "2\r\n{}\r\n0\r\n\r\n" to 411,
+            )
+        for ((request, status) in cases) {
+            val answer = exchange(port, request, done = true).single()
+            assertEquals(status, answer.status, request.lines().first())
+            assertEquals("close", answer.headers["connection"])
+        }
+    }
+
+    @Test
+    fun `a connection past the limit is told to retry`() {
+        val running = serve(config = { ToolServerConfig(port = it, maxConnections = 1) })
+        Raw(running.port).use { first ->
+            first.send(Http.list())
+            assertEquals(200, first.answer().status, "the first holds the only slot")
+            val busy = exchange(running.port, "", done = true).single()
+            assertEquals(503, busy.status)
+            assertEquals("1", busy.headers["retry-after"])
+        }
+        eventually { exchange(running.port, Http.list(extra = listOf("Connection" to "close"))).single().status == 200 }
+    }
+
+    private fun eventually(check: () -> Boolean) {
+        val until = System.nanoTime() + 10_000_000_000
+        while (!check() && System.nanoTime() < until) Thread.sleep(20)
+        assertTrue(check(), "the slot is free again")
+    }
+}

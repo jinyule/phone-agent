@@ -1,5 +1,6 @@
 package dev.phoneagent.core.protocol
 
+import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.protocol.McpExchanges.meta
 import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.testing.Golden
@@ -109,6 +110,9 @@ class McpSurfaceTest {
                 "queueFull: ${texts.queueFull}",
                 "paused: ${texts.paused}",
                 "notRun: ${texts.notRun}",
+                "waiting(USER): ${texts.waiting(WaitReason.USER)}",
+                "waiting(HANDOFF): ${texts.waiting(WaitReason.HANDOFF)}",
+                "waiting(LOCK): ${texts.waiting(WaitReason.LOCK)}",
             )
         Golden.assertMatches("mcp/client-texts.expected.txt", lines.joinToString("\n"))
     }

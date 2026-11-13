@@ -40,17 +40,19 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.TimeSource
 
 /**
- * [ClientTasks] over the real loop inside a `runTest` scope, launched the way the app is to launch
- * them (design §3.1): the driver as the plan's model, wrapped in a strict [ReplayChecker] (every
- * request must be rebuilt from the log, AGENTS §3.1), the MCP instructions as system blocks,
- * [ClientConfig.loopConfig], the default interceptors. Task n lives in `sessions/pc<n>`, with task id
- * `pc-<n>`. Defaults: every verdict Allow, intents by risk class.
+ * [ClientTasks] over the real loop, inside a `runTest` scope (virtual time) or any other (real
+ * time), launched the way the app is to launch them (design §3.1): the driver as the plan's model,
+ * wrapped in a strict [ReplayChecker] (every request must be rebuilt from the log, AGENTS §3.1),
+ * the MCP instructions as system blocks, [ClientConfig.loopConfig], the default interceptors. Task
+ * n lives in `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict Allow, intents by
+ * risk class.
  */
 @Suppress("LongParameterList") // Every parameter has a default; tests name the few they change.
 internal class ClientRig(
-    scope: TestScope,
+    scope: CoroutineScope,
     val tools: List<Tool> = emptyList(),
     val policy: PolicyEngine = PolicyEngine { _, _, _ -> Verdict.Allow },
     val intents: IntentResolver = IntentResolver { _, risk, seen -> ActionIntent(kindOf(risk), seen?.pkg) },
@@ -66,15 +68,28 @@ internal class ClientRig(
     val models = mutableListOf<ChatModel>()
     val uncaught = mutableListOf<Throwable>()
 
+    /** The loops' scope: on the test scheduler under `runTest`, else a child of the given scope. */
     val loopScope: CoroutineScope =
-        CoroutineScope(
-            SupervisorJob(scope.backgroundScope.coroutineContext.job) +
-                StandardTestDispatcher(scope.testScheduler) +
-                CoroutineExceptionHandler { _, failure ->
-                    uncaught += failure
-                    if (failure is AssertionError) scope.launch { throw failure }
-                },
-        )
+        if (scope is TestScope) {
+            CoroutineScope(
+                SupervisorJob(scope.backgroundScope.coroutineContext.job) +
+                    StandardTestDispatcher(scope.testScheduler) +
+                    CoroutineExceptionHandler { _, failure ->
+                        uncaught += failure
+                        if (failure is AssertionError) scope.launch { throw failure }
+                    },
+            )
+        } else {
+            CoroutineScope(
+                scope.coroutineContext + SupervisorJob(scope.coroutineContext.job) +
+                    CoroutineExceptionHandler { _, failure -> uncaught += failure },
+            )
+        }
+
+    private val timeSource: TimeSource.WithComparableMarks =
+        if (scope is TestScope) scope.testScheduler.timeSource else TimeSource.Monotonic
+    private val clock: Clock =
+        if (scope is TestScope) Clock { scope.testScheduler.currentTime } else Clock { System.currentTimeMillis() }
 
     private val launcher =
         ClientLauncher { model ->
@@ -97,10 +112,10 @@ internal class ClientRig(
                     policy = policy,
                     intents = intents,
                     screen = screen,
-                    clock = Clock { scope.testScheduler.currentTime },
+                    clock = clock,
                     config = config.loopConfig(),
                     interceptors = Interceptors(),
-                    timeSource = scope.testScheduler.timeSource,
+                    timeSource = timeSource,
                 )
             ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
         }
