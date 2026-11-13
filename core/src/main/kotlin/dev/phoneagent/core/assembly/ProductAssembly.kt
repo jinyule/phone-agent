@@ -3,6 +3,7 @@ package dev.phoneagent.core.assembly
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.Interceptors
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.agent.PruneConfig
 import dev.phoneagent.core.agent.RequestPlan
 import dev.phoneagent.core.agent.withClientPruning
@@ -151,8 +152,8 @@ public class ProductAssembly internal constructor(
 /**
  * Assembles the product's agent for one session around its main [model] (built for that session,
  * see `AgentSetup.plan`), by [config]. Pure: no I/O, the same inputs give the same parts. Throws
- * [IllegalArgumentException] when the app's names are invalid (`PolicyRules`), or when 60 % of the
- * main model's context window is no token at all (`withClientPruning`).
+ * [IllegalArgumentException] when the app's names are invalid (`PolicyRules`), or when the main
+ * model's context window is below [MIN_CONTEXT_TOKENS] (`withClientPruning`).
  */
 public fun assemble(
     model: ChatModel,

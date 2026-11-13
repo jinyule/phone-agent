@@ -3,6 +3,7 @@ package dev.phoneagent.core.agent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** [withClientPruning]: where the two prunes go and what they share. */
 class ClientPruningTest {
@@ -40,5 +41,16 @@ class ClientPruningTest {
         assertEquals(600, pressure.pruneAboveTokens)
         assertEquals(PruneConfig(), pressure.config)
         assertSame(pressure.config, overflow.config)
+    }
+
+    @Test
+    fun `the smallest window it takes is the first whose share is a whole token, and one less fails loudly`() {
+        assertEquals(2, MIN_CONTEXT_TOKENS)
+        val smallest = Interceptors().withClientPruning(MIN_CONTEXT_TOKENS)
+        assertEquals(1, (smallest.preStep.single() as PressurePrune).pruneAboveTokens)
+        assertThrows<IllegalArgumentException> { PressurePrune.forWindow(MIN_CONTEXT_TOKENS - 1) }
+        val refused =
+            assertThrows<IllegalArgumentException> { Interceptors().withClientPruning(MIN_CONTEXT_TOKENS - 1) }
+        assertEquals("contextTokens must be >= 2, got 1", refused.message)
     }
 }

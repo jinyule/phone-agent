@@ -5,6 +5,7 @@ package dev.phoneagent.core.assembly
 import dev.phoneagent.core.agent.Interceptors
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.LoopHarness
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.agent.OverflowPrune
 import dev.phoneagent.core.agent.PressurePrune
 import dev.phoneagent.core.agent.PruneConfig
@@ -167,8 +168,12 @@ class ProductAssemblyTest {
 
     @Test
     fun `a main model window too small to prune at fails the assembly loudly`() {
-        assertThrows<IllegalArgumentException> { assemble(model(vision = false, contextTokens = 1), PRODUCT) }
-        assemble(model(vision = false, contextTokens = 2), PRODUCT)
+        val small =
+            assertThrows<IllegalArgumentException> {
+                assemble(model(vision = false, contextTokens = MIN_CONTEXT_TOKENS - 1), PRODUCT)
+            }
+        assertEquals("contextTokens must be >= $MIN_CONTEXT_TOKENS, got ${MIN_CONTEXT_TOKENS - 1}", small.message)
+        assemble(model(vision = false, contextTokens = MIN_CONTEXT_TOKENS), PRODUCT)
     }
 
     @Test

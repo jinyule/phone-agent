@@ -7,14 +7,18 @@ package dev.phoneagent.core.agent
  * `requestError` ones already there (by default [RetryInterceptor] and [ReasoningDropRecovery],
  * which pass a context overflow on), both with the same [config], so they trim to the same view.
  *
- * @param contextTokens the main model's context window, in tokens; 60 % of it must be > 0.
+ * @param contextTokens the main model's context window, in tokens, at least [MIN_CONTEXT_TOKENS].
  * @param config what pruning keeps.
  */
 public fun Interceptors.withClientPruning(
     contextTokens: Int,
     config: PruneConfig = PruneConfig(),
-): Interceptors =
-    copy(
+): Interceptors {
+    require(contextTokens >= MIN_CONTEXT_TOKENS) {
+        "contextTokens must be >= $MIN_CONTEXT_TOKENS, got $contextTokens"
+    }
+    return copy(
         preStep = preStep + PressurePrune.forWindow(contextTokens, config),
         requestError = requestError + OverflowPrune(config),
     )
+}

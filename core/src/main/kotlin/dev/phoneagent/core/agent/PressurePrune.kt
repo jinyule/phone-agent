@@ -70,3 +70,11 @@ internal class PressurePrune(
 }
 
 private const val PERCENT = 100
+
+/**
+ * The smallest main-model context window [withClientPruning] takes, in tokens: the first one whose
+ * [PressurePrune.WINDOW_PERCENT] % is a whole token, so pruning has a threshold. Anything that lets
+ * a user set the main model's window (the app's model settings) checks against this value, and
+ * only this one.
+ */
+public const val MIN_CONTEXT_TOKENS: Int = (PERCENT + PressurePrune.WINDOW_PERCENT - 1) / PressurePrune.WINDOW_PERCENT
