@@ -151,18 +151,44 @@ class ResultPrunesTest {
         val log = Log()
         val afterScreen =
             log.answer("c1", result("s1", ScreenForm.PAGE, 1, Part.Text("done"), Part.Text("screen s1"), png))
-        val first = log.answer("c2", ToolResult(ToolStatus.OK, listOf(png, Part.Text("看图"))))
-        val twice = log.answer("c3", ToolResult(ToolStatus.OK, listOf(Part.Text("两张"), png, png)))
+        val first = log.answer("c2", result("s2", ScreenForm.PAGE, 1, png, Part.Text("screen s2")))
+        val noScreen = Part.Text("（没读到屏）")
+        val twice = log.answer("c3", result(null, ScreenForm.NOTE, 0, noScreen, Part.Text("两张"), png, png))
         assertEquals(
             mapOf(
                 afterScreen to listOf(Part.Text("done"), Part.Text("screen s1"), imageGone),
-                first to listOf(imageGone, Part.Text("看图")),
-                twice to listOf(imageGone, png),
+                first to listOf(imageGone, Part.Text("screen s2")),
+                twice to listOf(noScreen, imageGone, png),
             ),
             prunes(log, PruneConfig(keepImages = 1)),
         )
         log.answer("c4", ToolResult(ToolStatus.OK, listOf(png)))
-        assertEquals(listOf(imageGone, imageGone), prunes(log, PruneConfig(keepImages = 1))[twice], "both old")
+        assertEquals(
+            listOf(noScreen, imageGone, imageGone),
+            prunes(log, PruneConfig(keepImages = 1))[twice],
+            "both old",
+        )
+    }
+
+    @Test
+    fun `a result without a screen part loses only its images, its texts stay`() {
+        val log = Log()
+        // An observe from before B1: the page and the frame's note in one text, no screen part.
+        val page = Part.Text("screen s1 · com.example · agent 屏\n@e1 按钮 \"发送\"\n附图：带编号框的截图。")
+        val old =
+            ToolResult(
+                ToolStatus.OK,
+                listOf(page, png),
+                buildJsonObject {
+                    put(ToolResult.SCREEN, "s1")
+                    put("imageAttached", true)
+                },
+            )
+        val oldSeq = log.answer("c1", old)
+        val plain = log.answer("c2", ToolResult(ToolStatus.OK, listOf(Part.Text("看图"), png)))
+        log.answer("c3", observed("s3"))
+        val expected = mapOf(oldSeq to listOf(page, imageGone), plain to listOf(Part.Text("看图"), imageGone))
+        assertEquals(expected, prunes(log, PruneConfig(keepImages = 1)))
     }
 
     @Test

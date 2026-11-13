@@ -220,7 +220,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
 
 工具结果里**带状态、不带描述**："现在做不了"用结果文字说明原因，工具本身不增删，这样能保住 prompt 缓存。
 
-- **界面部分单独一个 Part**（WP17 B1）：结果里显示一屏的那段文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）自成一个 `Part.Text`，工具自己的话（状态行、效果、失败和拒绝的原因、条件行、附图说明）是别的 Text，主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。`details.screenPart` 是这段文字在 `content` 里的下标，`details.screenForm` 是它的形式（`page`、`diff`、`note`，`ScreenPresenter.afterAction` 连同文字一起给出）。`ToolResult` 构造时和从日志读出时都校验：两个键同时出现，下标指向一个 Text，形式是这三种之一；`page`、`diff` 必须有 `details.screen`，`note` 不能有。投影（客户端裁剪，§3.8"客户端裁剪"）按这两个键认界面，不读文字。轨迹卡片不显示这两个键。一张图前面紧挨着的 Text，如果不是界面部分，就是这张图的说明（observe 的附图说明）：裁剪把图和它的说明一起换成一个占位。
+- **界面部分单独一个 Part**（WP17 B1）：结果里显示一屏的那段文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）自成一个 `Part.Text`，工具自己的话（状态行、效果、失败和拒绝的原因、条件行、附图说明）是别的 Text，主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。`details.screenPart` 是这段文字在 `content` 里的下标，`details.screenForm` 是它的形式（`page`、`diff`、`note`，`ScreenPresenter.afterAction` 连同文字一起给出）。`ToolResult` 构造时和从日志读出时都校验：两个键同时出现，下标指向一个 Text，形式是这三种之一；`page`、`diff` 必须有 `details.screen`，`note` 不能有。投影（客户端裁剪，§3.8"客户端裁剪"）按这两个键认界面，不读文字。轨迹卡片不显示这两个键。在有界面部分的结果里，一张图前面紧挨着的 Text，如果不是界面部分，就是这张图的说明（observe 的附图说明）：裁剪把图和它的说明一起换成一个占位。没有 `screenPart` 的结果（B1 以前写的，那时整页和附图说明在同一个 Text 里；或者本来就不显示屏）不找说明，只换图。
   - 线路上的样子：Anthropic 一个 `tool_result` 里是几个 text 块；Chat Completions 的 tool 消息和 Responses 不带图的输出把几段用空行（`"\n\n"`）连起来，Responses 带图时是几个 `input_text` 项。
 
 - **主循环只认 `ToolResult.control`，不认工具名**：`end_not_done` 返回 `EndTurn`，主循环记下结果后不再开新 step，本 turn 以 `END_NOT_DONE` 结束。
@@ -525,7 +525,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有任何 `compaction/start`，就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。
 - **裁什么**（`PruneConfig`，构造时校验）：只裁工具结果，用户发来的图不裁也不计数。
   - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
-  - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"；扣下的屏不算），再往前保留到每个留下的差分读得懂所需要的整页：差分列出和计划那一屏相比的变化（这次动作或启动的 `screen/action`、`screen/launch` 里 `ScreenDiff.base` 记下的那一屏，可能早于前一屏），那一屏本身是差分时再按它的基准往前推；日志里查不到基准的差分，它之前的界面都保留。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不裁界面。
+  - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"；扣下的屏不算），再往前保留到每个留下的差分读得懂所需要的整页：差分列出和计划那一屏相比的变化（这次动作或启动的 `screen/action`、`screen/launch` 里 `ScreenDiff.base` 记下的那一屏，可能早于前一屏），那一屏本身是差分时再按它的基准往前推；日志里查不到基准的差分，它之前的界面都保留。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不算界面，文字一段都不换（B1 以前的结果整页也留着），只按上一条换图。
   - 状态、效果、失败和拒绝的原因、主循环追加的提示、调用 id 都保留。
 - **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。
 - **溢出时**（`OverflowPrune`）：错误是 `ContextOverflow` 时不看阈值，按同样的规则强制裁一次（`compaction/start(OVERFLOW)`，不带 token 数），有东西被裁就立即重试（`Retry(0)`，占本 step 的重试次数）；没东西可裁（写一对 `SKIPPED`）就交给链的下一环，最后 Fail，所以裁完以后又溢出不会再重试。最近的 `request/header`（失败的那次 attempt 的）是 Anthropic 协议时什么都不写，直接交给下一环：那条路径上 prune 不起作用，重试只会发出同样的请求。其他错误原样交给下一环。

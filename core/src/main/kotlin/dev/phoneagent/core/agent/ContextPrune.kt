@@ -25,9 +25,11 @@ import dev.phoneagent.core.tool.ToolResult
  * loop's notes, its call id. Only tool results are pruned; images the user sent stay.
  *
  * @property keepImages screenshots in tool results kept as they are, counting from the latest,
- *   1..[MAX_KEEP]. Older ones become [PruneTexts.imageOmitted], together with their note (the text
- *   right before an image, unless that text is the screen part). At least one: the latest image
- *   is the one the model just asked for.
+ *   1..[MAX_KEEP]. Older ones become [PruneTexts.imageOmitted], together with their note (in a
+ *   result with a screen part, the text right before an image unless that text is the screen
+ *   part). A result without a screen part (written before screen parts existed, or about no
+ *   screen) has only its images replaced, its texts stay. At least one: the latest image is the
+ *   one the model just asked for.
  * @property keepScreens screen texts (`ToolResult.SCREEN_PART` holding a page or a diff) kept as they
  *   are, counting from the latest, 1..[MAX_KEEP]; and every one back to the latest page whose screen
  *   the model saw (a withheld page is no base: the model saw nothing of it), and further back to
@@ -209,7 +211,12 @@ private fun pruned(
 ): List<Part> {
     val content = result.content
     val screen = result.screenPart
-    val notes = oldImages.map { it - 1 }.filter { it >= 0 && it != screen && content[it] is Part.Text }.toSet()
+    // Only a result with a screen part has notes: before B1 an observe's page and its note were one text.
+    val notes =
+        oldImages
+            .map { it - 1 }
+            .filter { screen != null && it >= 0 && it != screen && content[it] is Part.Text }
+            .toSet()
     return content.indices.mapNotNull { index ->
         when {
             index in notes -> null
