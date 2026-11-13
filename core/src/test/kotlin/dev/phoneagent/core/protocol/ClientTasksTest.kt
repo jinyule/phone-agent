@@ -21,8 +21,10 @@ import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.ConfirmResult
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.ApprovalDecided
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.PromptWithdrawn
@@ -187,6 +189,35 @@ class ClientTasksTest {
             assertTrue(refused.isError)
             assertEquals("这一步不允许。", refused.text())
             assertEquals(listOf(1), taps.order, "the refused call never ran")
+        }
+
+    @Test
+    fun `a confirmation nobody answers expires at the task's wait, and the call answers what the log holds`() =
+        runTest {
+            val send = FakeTool("send", risk = RiskClass.OUTWARD)
+            val wait = ClientConfig.DEFAULT_WAIT_FOR_USER_MS / 30
+            val config = ClientConfig(waitForUserMs = wait)
+            val rig = ClientRig(this, listOf(send), policy = confirmSends(), config = config)
+            val answer = async { rig.tasks.submit(call("send")).answer() }
+            runCurrent()
+            advanceTimeBy(wait - 1)
+            runCurrent()
+            assertFalse(answer.isCompleted, "still waiting for the user")
+
+            advanceTimeBy(2)
+            runCurrent()
+            val expired = answer.await().result()
+            assertEquals(
+                ConfirmResult.EXPIRED,
+                rig
+                    .events()
+                    .filterIsInstance<ApprovalDecided>()
+                    .single()
+                    .result,
+            )
+            assertEquals(CallToolResult.of(rig.resultRecord("mcp-1"), TaskId("pc-1")) { null }, expired)
+            assertTrue(expired.isError)
+            assertTrue(send.calls.isEmpty(), "never sent")
         }
 
     @Test
