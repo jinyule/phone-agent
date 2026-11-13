@@ -240,6 +240,20 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun `a get with no body keeps the value, a getter after an annotation with a use-site target does not`() {
+        val source =
+            """
+            private val bare = "a.b"
+                private get
+            val a = Regex(bare)
+            val targeted = "x"
+                @get:Suppress("x") get() = field + "."
+            val b = Regex(targeted)
+            """.trimIndent()
+        assertEquals(listOf("3 .", "6 unresolved"), found(source))
+    }
+
+    @Test
     fun `options must be named as such, or the regex is unresolved`() {
         val source =
             """
