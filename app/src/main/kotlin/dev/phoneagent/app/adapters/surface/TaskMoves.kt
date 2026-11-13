@@ -24,8 +24,11 @@ import java.io.IOException
  * which the agent display's top changed, leaves it unknown whether the app moved (a plain
  * [IOException]).
  *
- * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]),
- * then muted again. Every failure is a [ScreenUnavailableException]; a cancellation stops the wait.
+ * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]).
+ * Only a move the helper refused while the app is still on top of the main display is a
+ * [ScreenUnavailableException] (it stays with the user); any other failure leaves it unknown where
+ * the app is (a plain [IOException]). Once the helper answered the move, the app's packages are
+ * muted again however the wait ends, a cancellation included.
  */
 internal class TaskMoves(
     private val io: CoroutineDispatcher,
@@ -65,24 +68,46 @@ internal class TaskMoves(
             IOException("the helper refused the move, but another task is on top of the agent display now")
         }
 
-    /** Moves Android task [task] back onto [held]'s display, on top, and mutes its packages again. */
+    /**
+     * Moves Android task [task] back onto [held]'s display and waits for it on top, then mutes its
+     * packages again. A helper that does not answer the move ([HelperCallException]) may have
+     * moved it: that, a refusal after which [task] left the main display's top ([notBack]), and
+     * any failure once the move was answered (not on top in time, a look the helper did not
+     * answer) are plain [IOException]s.
+     */
     suspend fun bringBack(
         held: HeldDisplay,
         task: Int,
     ) {
-        val moved = asked { withContext(io + NonCancellable) { held.helper.moveTask(task, held.displayId) } }
-        if (!moved) throw ScreenUnavailableException("the helper did not move the app back to the agent display")
-        val onTop =
-            withTimeoutOrNull(config.takeBackWaitMs) {
-                while (asked { held.helper.topTask(held.displayId) } != task) delay(config.pollMs)
+        val moved = withContext(io + NonCancellable) { held.helper.moveTask(task, held.displayId) }
+        if (!moved) throw notBack(held, task)
+        try {
+            val onTop =
+                withTimeoutOrNull(config.takeBackWaitMs) {
+                    while (held.helper.topTask(held.displayId) != task) delay(config.pollMs)
+                }
+            if (onTop == null) {
+                throw IOException(
+                    "the helper moved the app back, but it was not on top of the agent display within " +
+                        "${config.takeBackWaitMs} ms",
+                )
             }
-        if (onTop == null) {
-            throw ScreenUnavailableException(
-                "the app was not back on top of the agent display within ${config.takeBackWaitMs} ms",
-            )
+        } finally {
+            // Moved back: on the agent display, on top or not, so muted again.
+            held.setAll(muted = true)
         }
-        held.setAll(muted = true)
     }
+
+    /** Why a move back the helper refused failed: the app stays with the user only if [task] is still on top there. */
+    private fun notBack(
+        held: HeldDisplay,
+        task: Int,
+    ): IOException =
+        if (held.helper.topTask(Display.DEFAULT_DISPLAY) == task) {
+            ScreenUnavailableException("the helper did not move the app back to the agent display")
+        } else {
+            IOException("the helper refused the move back, but the app is no longer on top of the main display")
+        }
 }
 
 /** `topTask` of a display without a task. */

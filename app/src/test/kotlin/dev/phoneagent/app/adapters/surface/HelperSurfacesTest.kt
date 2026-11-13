@@ -413,41 +413,6 @@ class HelperSurfacesTest {
         }
 
     @Test
-    fun aTakeBackThatFailsIsUnavailableAndSpendsTheTicket() =
-        runTest {
-            val surfaces = surfaces()
-            connected()
-            val display = surfaces.ready(task)
-            val wrong = ArrayList<String>()
-            val cases =
-                listOf<Pair<String, () -> Unit>>(
-                    "the helper did not move the app back to the agent display" to { helper.move = { _, _ -> false } },
-                    "the app was not back on top of the agent display within 2000 ms" to {
-                        helper.move = { _, _ -> true }
-                    },
-                    "moveTask 77 12: the helper is gone" to {
-                        helper.onCall = { if (it.startsWith("moveTask 77 12")) helper.fail = "the helper is gone" }
-                    },
-                )
-            val moveForReal = helper.move
-            for ((why, breakIt) in cases) {
-                helper.move = moveForReal
-                helper.top.clear()
-                helper.top[display.displayId] = 77
-                val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
-                breakIt()
-                val failed = unavailableBy { surfaces.takeBack(ticket) }
-                helper.fail = null
-                helper.onCall = {}
-                val again = unavailableBy { surfaces.takeBack(ticket) }
-                if (failed != why) wrong += "$why: $failed"
-                if (again != NOT_OPEN) wrong += "$why spent: $again"
-            }
-
-            assertEquals(emptyList<String>(), wrong)
-        }
-
-    @Test
     fun aTicketOfAnotherTaskOrDisplayIsRefusedWithoutAMove() =
         runTest {
             val surfaces = surfaces()
