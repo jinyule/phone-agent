@@ -327,6 +327,62 @@ class ResultPrunesTest {
     }
 
     @Test
+    fun `a larger keep after a smaller one puts nothing back`() =
+        runTest {
+            val log = Log()
+            (1..4).forEach { log.answer("c$it", observed("s$it")) }
+            assertTrue(
+                log.pruneResults(CompactionTrigger.PRESSURE, 1_000, PruneConfig(keepImages = 1, keepScreens = 1)),
+            )
+            val view = deriveMessages(log.records)
+            assertEquals(emptyList<ResultPrune>(), resultPrunes(log.records, PruneConfig()), "keep 3 after keep 1")
+            assertFalse(
+                log.pruneResults(CompactionTrigger.OVERFLOW, null, PruneConfig(keepImages = 20, keepScreens = 20)),
+            )
+            assertEquals(view, deriveMessages(log.records), "what the model reads is unchanged")
+        }
+
+    @Test
+    fun `placeholders stay as written, and what the current keep adds joins them`() {
+        val log = Log()
+        val seqs = (1..4).map { log.answer("c$it", observed("s$it")) }
+        val old = PruneTexts("（旧的界面占位）", "（旧的截图占位）")
+        val images = PruneConfig(keepImages = 2, keepScreens = 20, texts = old)
+        for ((seq, parts) in prunes(log, images)) log.add(CompactionPrune(parts), SurfaceOp.Replace(seq, seq))
+        assertEquals(
+            emptyMap<Long, List<Part>>(),
+            prunes(log, PruneConfig(keepImages = 2, keepScreens = 20)),
+            "new texts",
+        )
+        val oldImage = Part.Text(old.imageOmitted)
+        assertEquals(
+            mapOf(
+                seqs[0] to listOf(screenGone, oldImage),
+                seqs[1] to listOf(screenGone, oldImage),
+                seqs[2] to listOf(screenGone, boxed, png),
+            ),
+            prunes(log, PruneConfig(keepImages = 3, keepScreens = 1)),
+            "the screens a smaller keepScreens adds, the images keepImages 2 took",
+        )
+    }
+
+    @Test
+    fun `a text an earlier prune left out stays out, whatever the rules for notes say now`() {
+        val log = Log()
+        // Before B1 an observe's page and its note were one text, which an earlier prune took for the image's note.
+        val old =
+            ToolResult(
+                ToolStatus.OK,
+                listOf(Part.Text("screen s1 整页\n附图："), png),
+                buildJsonObject { put(ToolResult.SCREEN, "s1") },
+            )
+        val seq = log.answer("c1", old)
+        log.answer("c2", observed("s2"))
+        log.add(CompactionPrune(listOf(imageGone)), SurfaceOp.Replace(seq, seq))
+        assertEquals(emptyMap<Long, List<Part>>(), prunes(log, PruneConfig(keepImages = 20)))
+    }
+
+    @Test
     fun `a compaction writes its start, a prune per result and its end, and the model reads the placeholders`() =
         runTest {
             val log = Log()

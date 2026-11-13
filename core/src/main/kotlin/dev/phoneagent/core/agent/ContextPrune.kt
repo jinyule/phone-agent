@@ -92,7 +92,14 @@ internal data class ResultPrune(
 /**
  * The prunes that bring every tool result of [records] to what [config] keeps, in log order: one
  * per result whose content in the model view (its latest `compaction/prune`, else its own) differs
- * from what it should show, built from its own content each time. Derived from the log alone.
+ * from what it should show, built from its own content each time.
+ *
+ * Only ever more is pruned: what a result should show is what its view already replaced, as it
+ * shows it, together with what [config] would replace now (the placeholders already there ∪ the
+ * current target). So a later prune with a larger keep, another [PruneConfig] after a resume, or
+ * other placeholder texts never put content back or rewrite a placeholder. Both halves come from
+ * the log alone (the view from its `compaction/prune` records), so the request is still derived
+ * from the log.
  */
 internal fun resultPrunes(
     records: List<SessionRecord>,
@@ -117,10 +124,44 @@ internal fun resultPrunes(
     val oldImages = images.dropLast(config.keepImages).groupBy({ it.first }, { it.second })
     val oldScreens = oldScreens(recorded, records, config.keepScreens)
     return results.mapNotNull { (seq, result) ->
+        val view = shown[seq] ?: result.content
         val oldScreen = result.screenPart.takeIf { seq in oldScreens }
-        val parts = pruned(result, oldImages[seq].orEmpty().toSet(), oldScreen, config.texts)
-        if (parts == (shown[seq] ?: result.content)) null else ResultPrune(seq, parts)
+        val parts = pruned(result, replaced(result, view), oldImages[seq].orEmpty().toSet(), oldScreen, config.texts)
+        if (parts == view) null else ResultPrune(seq, parts)
     }
+}
+
+/**
+ * What [view], [result]'s content as an earlier prune left it, already replaced, by index into the
+ * content: the placeholder it shows there, or `null` where it shows nothing (a note taken along
+ * with its image). A prune keeps the content's order: a part equal to the next one of the view is
+ * kept; another text, unless the screen part, is a note left out; any other part, an image or the
+ * screen part, became the next part of the view.
+ */
+private fun replaced(
+    result: ToolResult,
+    view: List<Part>,
+): Map<Int, Part?> {
+    val replaced = HashMap<Int, Part?>()
+    var at = 0
+    for ((index, part) in result.content.withIndex()) {
+        val shown = view.getOrNull(at)
+        when {
+            shown == part -> {
+                at++
+            }
+
+            part is Part.Text && index != result.screenPart -> {
+                replaced[index] = null
+            }
+
+            else -> {
+                replaced[index] = shown
+                at++
+            }
+        }
+    }
+    return replaced
 }
 
 /**
@@ -200,11 +241,12 @@ private fun diffBases(records: List<SessionRecord>): Map<ToolCallId, SnapshotId?
 }
 
 /**
- * [result]'s content with the images at [oldImages] (and their notes) and the screen part at
- * [oldScreen] (`null` when it stays) replaced.
+ * [result]'s content with what [before] already replaced left as it is, and the images at
+ * [oldImages] (and their notes) and the screen part at [oldScreen] (`null` when it stays) replaced.
  */
 private fun pruned(
     result: ToolResult,
+    before: Map<Int, Part?>,
     oldImages: Set<Int>,
     oldScreen: Int?,
     texts: PruneTexts,
@@ -220,6 +262,7 @@ private fun pruned(
     return content.indices.mapNotNull { index ->
         when {
             index in notes -> null
+            index in before -> before[index]
             index in oldImages -> Part.Text(texts.imageOmitted)
             index == oldScreen -> Part.Text(texts.screenOmitted)
             else -> content[index]
