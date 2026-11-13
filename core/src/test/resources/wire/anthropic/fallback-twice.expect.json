@@ -1,5 +1,5 @@
 {
-  "source": "constructed from the Messages streaming reference; not verified against real Claude; two mid-output fallbacks: everything the first two attempts thought or called is dropped, the served model is the last fallback's target",
+  "source": "constructed from the Messages streaming reference and the refusals-and-fallback page; not verified against real Claude; two mid-output fallbacks in a chain: everything the first two attempts thought or called is dropped, the served model is the last fallback's target, and each declined hop is a message round of its own model",
   "expect": {
     "response": {
       "parts": [
@@ -44,7 +44,7 @@
             "output_tokens": 10
           },
           {
-            "type": "fallback_message",
+            "type": "message",
             "model": "claude-opus-5",
             "input_tokens": 25,
             "output_tokens": 10

@@ -36,12 +36,15 @@ internal class ReplyFacts(
 )
 
 /**
- * The [ReplyFacts] of [metadata]. A reply records a server-side fallback when it has `fallbacks`
- * or a `fallback_message` round; only then does `served_model` name its key, since without one it
- * is the server's name of the model asked for (a dated name for an alias), and only then are
- * rounds declined.
+ * The [ReplyFacts] of [metadata], a reply to a request for [requested]. A reply records a
+ * server-side fallback when it has `fallbacks` or a `fallback_message` round; only then does
+ * `served_model` name its key, since without one it is the server's name of the model asked for (a
+ * dated name for an alias), and only then are rounds declined.
  */
-internal fun replyFacts(metadata: JsonObject?): ReplyFacts {
+internal fun replyFacts(
+    metadata: JsonObject?,
+    requested: ModelId,
+): ReplyFacts {
     val entries = entries(metadata?.get(USAGE_ITERATIONS))
     val dropped = thinkingDropped(metadata?.get(INPUT_TRANSFORMATIONS))
     val fallbacks = metadata?.get(FALLBACKS)
@@ -50,7 +53,8 @@ internal fun replyFacts(metadata: JsonObject?): ReplyFacts {
     val servedBy = metadata?.get(SERVED_MODEL).takeIf { fallback }
     val served = servedBy?.let(::modelId)
     val compaction = entries?.let(::compactionRounds)
-    val declined = entries?.let { if (fallback) declinedRounds(it, served) else emptyList() }
+    val firstAsked = firstHopAsked(fallbacks, requested)
+    val declined = entries?.let { if (fallback) declinedRounds(it, served, firstAsked) else emptyList() }
     // An unreadable usage_iterations adds nothing, whichever of its rounds is out of shape.
     return ReplyFacts(
         served,
@@ -59,6 +63,21 @@ internal fun replyFacts(metadata: JsonObject?): ReplyFacts {
         dropped == true,
         compaction != null && declined != null && dropped != null && (servedBy == null || served != null),
     )
+}
+
+/**
+ * Whether a first declined `message` round is the [requested] model's: the first `fallback` block's
+ * `from.model` echoes the model string the request sent when that model declined, so a block naming
+ * another model means sticky routing went straight to that one, whose round it is. Without a
+ * readable `from.model` (no block, or a block without it) the round is the requested model's.
+ */
+private fun firstHopAsked(
+    fallbacks: JsonElement?,
+    requested: ModelId,
+): Boolean {
+    val block = (fallbacks as? JsonArray)?.firstOrNull() as? JsonObject
+    val from = (block?.get("from") as? JsonObject)?.get("model")?.let(::modelId)
+    return from == null || from == requested
 }
 
 /** The compaction rounds of the `usage_iterations` [entries], summed; `null` when one is unreadable. */
@@ -70,16 +89,27 @@ private fun compactionRounds(entries: List<MetadataEntry>): RoundTokens? {
 /**
  * The rounds a fallback that [served] the reply declined, from the `usage_iterations` [entries]:
  * every `message` and `fallback_message` before the last one, which produced the reply (the
- * top-level usage is that round); `null` when one of them is unreadable. None when that last one
- * is not a `fallback_message` of [served] (or [served] is `null`): which rounds were declined is
- * then not guessed.
+ * top-level usage is that round); `null` when a count or the `model` of one of them cannot be read.
+ * The first is the requested model's, whatever its `model` (it may be the server's dated name for
+ * that model), when it is a `message` round and [firstAsked] says so; the documented shapes never
+ * list that model again. Every other one is its `model`'s. None when that last one is not a
+ * `fallback_message` of [served] (or [served] is `null`): which rounds were declined is then not
+ * guessed.
  */
 private fun declinedRounds(
     entries: List<MetadataEntry>,
     served: ModelId?,
+    firstAsked: Boolean,
 ): List<DeclinedRound>? {
     val rounds = entries.filter { it.type == MESSAGE || it.type == FALLBACK_MESSAGE }
-    val declined = rounds.dropLast(1).map { declinedRound(it) ?: return null }
+    val declined =
+        rounds.dropLast(1).mapIndexed { index, entry ->
+            val tokens = round(entry.fields)
+            val asked = index == 0 && entry.type == MESSAGE && firstAsked
+            val model = if (asked) null else entry.fields["model"]?.let(::modelId)
+            if (tokens == null || (!asked && model == null)) return null
+            DeclinedRound(model, tokens)
+        }
     val producer =
         rounds
             .lastOrNull()
@@ -88,20 +118,6 @@ private fun declinedRounds(
             ?.get("model")
             ?.let(::modelId)
     return if (producer != null && producer == served) declined else emptyList()
-}
-
-/**
- * [entry] as a declined round: a `message` round is the requested model's (its own `model` may be
- * the server's name for it), a `fallback_message` one its `model`'s; `null` when a count or that
- * model cannot be read.
- */
-private fun declinedRound(entry: MetadataEntry): DeclinedRound? {
-    val tokens = round(entry.fields) ?: return null
-    return if (entry.type == MESSAGE) {
-        DeclinedRound(null, tokens)
-    } else {
-        entry.fields["model"]?.let(::modelId)?.let { DeclinedRound(it, tokens) }
-    }
 }
 
 /** [element] as a model name, or `null` when it is not a string `ModelId` accepts. */

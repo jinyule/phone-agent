@@ -82,10 +82,13 @@ public data class TokenStatsKey(
  *   replies, kept under its own key whatever model served the reply: in the `usage_iterations` of a
  *   reply that records a fallback, every `message` and `fallback_message` entry before the last of
  *   them, which is the round that produced the reply and must be a `fallback_message` of
- *   `served_model`. A `message` round is the requested model's (counted under the model the request
- *   named), a `fallback_message` round its `model`'s. Rounds, not requests: not part of [requests].
- *   Counted apart from the top-level usage the same way as the compaction rounds. A declined
- *   `fallback_message` round without a readable `model` makes the whole field unreadable
+ *   `served_model`. The first of them is the requested model's (counted under the model the request
+ *   named, whatever name the round gives it) when it is a `message` round and the first `fallback`
+ *   block does not name another model in `from.model`, which echoes the model the request named
+ *   when that one declined (another name there is a model sticky routing went straight to); every
+ *   other round is its `model`'s. Rounds, not requests: not part of [requests].
+ *   Counted apart from the top-level usage the same way as the compaction rounds. Any other
+ *   declined round without a readable `model` makes the whole field unreadable
  *   ([unreadableMetadata]). The documentation lists every declined hop as a `message` entry with
  *   its own `model` and the last as a `fallback_message`; a declined `fallback_message` is not
  *   documented and counts under its own `model`.
@@ -256,7 +259,7 @@ private class TokenFold {
         usage: Usage?,
         metadata: JsonObject?,
     ) {
-        val facts = replyFacts(metadata)
+        val facts = replyFacts(metadata, key.model)
         add(facts.served?.let { key.copy(model = it) } ?: key) { it.reply(usage, facts) }
         for (round in facts.declined) {
             add(

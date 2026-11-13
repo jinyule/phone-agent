@@ -69,6 +69,7 @@ class FallbackTokenStatsTest {
     fun `two fallbacks in a row`() =
         runTest {
             // The served model calls a tool the harness does not have; text.sse answers the next request.
+            // Each declined hop is a message round of its own model, as the documentation lists a chain.
             assertEquals(
                 mapOf(
                     "claude-opus-4-8" to TokenTally(reported = 1, inputTokens = 25, outputTokens = 10),
@@ -85,6 +86,20 @@ class FallbackTokenStatsTest {
                         TokenTally(declinedRounds = 1, declinedInputTokens = 25, declinedOutputTokens = 10),
                 ),
                 stats("fallback-twice.sse", "text.sse"),
+            )
+        }
+
+    @Test
+    fun `sticky routing to a fallback model that declined`() =
+        runTest {
+            // The model asked for never ran: no row for it.
+            assertEquals(
+                mapOf(
+                    "claude-opus-4-8" to TokenTally(reported = 1, inputTokens = 25, outputTokens = 15),
+                    "claude-opus-5" to
+                        TokenTally(declinedRounds = 1, declinedInputTokens = 30, declinedOutputTokens = 0),
+                ),
+                stats("fallback-sticky-declined.sse"),
             )
         }
 
