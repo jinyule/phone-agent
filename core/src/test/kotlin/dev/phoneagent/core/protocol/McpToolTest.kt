@@ -29,6 +29,19 @@ class McpToolTest {
     }
 
     @Test
+    fun `hand_to_user is neither read-only nor destructive, whatever its risk class`() {
+        val interrupts =
+            Json.parseToJsonElement(
+                """{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}""",
+            )
+        val handOff = FakeTool("hand_to_user", risk = RiskClass.READ)
+        assertEquals(interrupts, McpTool.of(handOff).toJson()["annotations"])
+        // The exception is by name: another READ tool keeps the read-only hints.
+        val observe = FakeTool("phone_observe", risk = RiskClass.READ)
+        assertEquals(ToolAnnotations.of(RiskClass.READ).toJson(), McpTool.of(observe).toJson()["annotations"])
+    }
+
+    @Test
     fun `the listed tool is the registry's definition unchanged`() {
         val tool = FakeTool("phone_tap", risk = RiskClass.WRITE)
         val listed = McpTool.of(tool).toJson()

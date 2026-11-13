@@ -30,10 +30,21 @@ public data class McpTool(
 
     /** Construction. */
     public companion object {
-        /** [tool] with hints derived from its risk class. */
-        public fun of(tool: Tool): McpTool = McpTool(tool.def, ToolAnnotations.of(tool.risk))
+        /**
+         * [tool] with hints derived from its risk class, except `hand_to_user`: its class is READ
+         * (the policy's view: it changes nothing in an app), but it moves the task onto the user's
+         * screen and interrupts them, so it gets [ToolAnnotations.INTERRUPTS_USER]. A client may
+         * call a read-only tool without asking its user; this one it should not.
+         */
+        public fun of(tool: Tool): McpTool =
+            McpTool(
+                tool.def,
+                if (tool.def.name == HAND_TO_USER) ToolAnnotations.INTERRUPTS_USER else ToolAnnotations.of(tool.risk),
+            )
     }
 }
+
+private const val HAND_TO_USER = "hand_to_user"
 
 /**
  * MCP tool annotations. [destructive] and [idempotent] mean something only for a tool that is not
@@ -61,6 +72,13 @@ public data class ToolAnnotations(
 
     /** Construction. */
     public companion object {
+        /**
+         * Hints for a tool that changes nothing in an app but takes the screen from the user: not
+         * read-only, not destructive, not idempotent (a second call interrupts again).
+         */
+        public val INTERRUPTS_USER: ToolAnnotations =
+            ToolAnnotations(readOnly = false, destructive = false, idempotent = false, openWorld = true)
+
         /**
          * Hints for a tool of [risk]. Every tool acts on a phone full of other apps, so all are
          * open-world. A tool that only reads is read-only; any other may change what it touches
