@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
+import dev.phoneagent.core.text.UNICODE_SPACES
 
 /**
  * Enters text into a field with fallbacks (phase1 §3.3, after DSH-Android's TextInput):
@@ -138,16 +139,17 @@ internal object TextEntry {
 
     /**
      * What an app may insert into a field's text as it formats it (phone numbers, card groups); a
-     * request matches what a field shows when the two are equal once it is taken out of both.
+     * request matches what a field shows when the two are equal once it is taken out of both. A
+     * space is any of [UNICODE_SPACES], as on the device: formatters insert U+00A0 and U+202F.
      */
     enum class Formatting(
         private val inserted: Regex,
     ) {
         /** Spaces, dashes and parentheses: phone numbers, dates and times, and text read back. */
-        SEPARATORS(Regex("[\\s\\-()]")),
+        SEPARATORS(Regex("[$UNICODE_SPACES\\-()]")),
 
         /** Spaces only: numbers, whose minus sign is the number's (fix list r4 C2). */
-        SPACES(Regex("\\s")),
+        SPACES(Regex("[$UNICODE_SPACES]")),
         ;
 
         /** Whether [shown] is [expected] up to this formatting. */

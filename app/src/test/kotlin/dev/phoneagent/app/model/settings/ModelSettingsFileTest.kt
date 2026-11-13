@@ -23,6 +23,19 @@ class ModelSettingsFileTest {
     }
 
     @Test
+    fun theLocationReadsPathKeysOfAnyScriptAndAsciiOffsetsOnEveryPlatform() {
+        val key = "名" + String(Character.toChars(0x0301)) + "x_1"
+        val arabicTwelve = String(Character.toChars(0x0661)) + String(Character.toChars(0x0662))
+        val found =
+            listOf(
+                "Unexpected JSON token at offset 12: here at path: $.$key[0].y",
+                "Unexpected JSON token at offset $arabicTwelve at path: $.a",
+                "nothing to locate",
+            ).map { ModelSettingsFile.locate(it) }
+        assertEquals(listOf("$.$key[0].y, offset 12", "$.a", null), found)
+    }
+
+    @Test
     fun aFileThatExistsButCannotBeReadIsBrokenNotMissing() {
         val unreadable = SettingsLoad.Broken(SettingsProblem(SettingsProblemKind.UNREADABLE_FILE, null))
         // Collected first, so each shape shows what it loads as.
