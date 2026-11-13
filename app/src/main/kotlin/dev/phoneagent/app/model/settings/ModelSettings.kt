@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.settings
 
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -75,6 +76,7 @@ internal data class ModelSettings(
             when {
                 capabilities == null -> SettingsProblemKind.UNKNOWN_MODEL
                 role == ModelRole.MAIN && !capabilities.canDrive() -> SettingsProblemKind.MAIN_WITHOUT_TOOLS
+                role == ModelRole.MAIN && !capabilities.fitsTheLoop() -> SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL
                 role == ModelRole.VISION && !capabilities.vision -> SettingsProblemKind.VISION_WITHOUT_IMAGES
                 else -> null
             }
@@ -89,6 +91,9 @@ internal data class ModelSettings(
 
 /** Whether a model may drive tasks: it calls tools, and "test and save" saw it do so. */
 private fun ModelCapabilities.canDrive(): Boolean = tools && VerifiedCapability.TOOL_CALL in verified
+
+/** Whether the agent loop takes this window for the main model (it prunes at a share of it). */
+private fun ModelCapabilities.fitsTheLoop(): Boolean = contextTokens >= MIN_CONTEXT_TOKENS
 
 /**
  * One provider that passed "test and save".
@@ -187,6 +192,9 @@ internal enum class SettingsProblemKind {
 
     /** The vision model does not accept images. */
     VISION_WITHOUT_IMAGES,
+
+    /** The main model's context window is below [MIN_CONTEXT_TOKENS], which the agent loop needs. */
+    MAIN_CONTEXT_TOO_SMALL,
 }
 
 /** The protocols the app has adapters for; Anthropic Messages arrives with its adapter (WP04). */

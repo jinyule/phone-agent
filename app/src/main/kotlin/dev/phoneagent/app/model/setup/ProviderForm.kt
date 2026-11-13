@@ -4,6 +4,7 @@ import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SUPPORTED_PROTOCOLS
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -304,7 +305,7 @@ internal object FormCheck {
             FormProblem.MAIN_MODEL_MISSING.takeIf { form.mainModel.isBlank() },
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
-            FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: 1) <= 0 },
+            FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: MIN_CONTEXT_TOKENS) < MIN_CONTEXT_TOKENS },
             FormProblem.VISION_NEEDS_IMAGES.takeIf { form.visionModel.isNotBlank() && !form.visionImages },
         ) + profileProblems(form)
 

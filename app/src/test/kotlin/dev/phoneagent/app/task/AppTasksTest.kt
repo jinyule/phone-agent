@@ -1,14 +1,21 @@
 package dev.phoneagent.app.task
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.model.settings.SettingsProblem
+import dev.phoneagent.app.model.settings.SettingsProblemKind
+import dev.phoneagent.app.model.settings.StoredModel
+import dev.phoneagent.app.ui.settings.settingsProblemText
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.rules.PolicyTuning
@@ -33,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.Locale
 
 /** How the app starts its tasks: the product's names, the model, the session directory and its log. */
 @RunWith(AndroidJUnit4::class)
@@ -80,6 +88,35 @@ class AppTasksTest {
         File(context.filesDir, ModelSettingsFile.NAME).writeText("{ not json")
         runBlocking { services.reload() }
         assertEquals(TaskProblem.NO_MODEL, problemOfStarting())
+    }
+
+    @Test
+    fun aSavedMainModelWindowTooSmallForTheLoopIsReportedAsThatNotAsAnUnexpectedError() {
+        val tooSmall = SettingsFixtures.verified.copy(contextTokens = MIN_CONTEXT_TOKENS - 1)
+        save(
+            keyless.copy(
+                providers =
+                    listOf(
+                        SettingsFixtures.provider(
+                            profile = SettingsFixtures.local,
+                            models = listOf(StoredModel(SettingsFixtures.MAIN, tooSmall)),
+                        ),
+                    ),
+            ),
+        )
+        assertEquals(TaskProblem.NO_MODEL, problemOfStarting())
+        val broken = services.state.value as SettingsState.Broken
+        assertEquals(SettingsProblem(SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL, "roles.MAIN"), broken.problem)
+        val shown = context.getString(settingsProblemText(broken.problem.kind))
+        assertTrue(shown, shown.contains("context window"))
+        val chinese = Configuration(context.resources.configuration).apply { setLocale(Locale.SIMPLIFIED_CHINESE) }
+        val shownInChinese =
+            context
+                .createConfigurationContext(
+                    chinese,
+                ).getString(settingsProblemText(broken.problem.kind))
+        assertTrue(shownInChinese, shownInChinese.contains("上下文长度"))
+        assertTrue(!sessions.exists() || sessions.list().isNullOrEmpty())
     }
 
     @Test

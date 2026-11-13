@@ -141,6 +141,7 @@ internal fun problemText(problem: FormProblem): Int =
     }
 
 @StringRes
+@Suppress("CyclomaticComplexMethod") // One flat branch per kind, kept exhaustive by the compiler.
 internal fun settingsProblemText(kind: SettingsProblemKind): Int =
     when (kind) {
         SettingsProblemKind.UNREADABLE_FILE -> R.string.settings_problem_unreadable_file
@@ -156,4 +157,5 @@ internal fun settingsProblemText(kind: SettingsProblemKind): Int =
         SettingsProblemKind.UNKNOWN_MODEL -> R.string.settings_problem_unknown_model
         SettingsProblemKind.MAIN_WITHOUT_TOOLS -> R.string.settings_problem_main_without_tools
         SettingsProblemKind.VISION_WITHOUT_IMAGES -> R.string.settings_problem_vision_without_images
+        SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL -> R.string.settings_problem_main_context_too_small
     }
