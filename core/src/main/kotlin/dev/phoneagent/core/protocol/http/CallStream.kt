@@ -9,10 +9,12 @@ import dev.phoneagent.core.protocol.JsonRpcError
 import dev.phoneagent.core.protocol.McpOutcome
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -34,7 +36,9 @@ internal class Outbound(
  * phone and the request has a progress token, a `notifications/progress` with a fixed message
  * ([ClientTexts.waiting], nothing the phone shows); then the answer. Anything the client sends
  * meanwhile, its leaving, or a write that fails or sticks gives the call up ([ClientCall.cancel],
- * D3): in every revision, closing the stream cancels.
+ * D3): in every revision, closing the stream cancels. So does the stream ending any other way
+ * unanswered, the connection's coroutine cancelled included (the server closing). A call given up
+ * (here, or by a legacy `notifications/cancelled`) gets no answer: its stream just ends.
  */
 internal class CallStream(
     private val inbound: Inbound,
@@ -49,11 +53,24 @@ internal class CallStream(
             return
         }
         serving.streams(call.id, handle)
+        var settled = false
         try {
-            if (!(outbound.send(Responses.STREAM) && relay(call, handle))) handle.cancel()
+            settled = outbound.send(Responses.STREAM) && relay(call, handle)
         } finally {
+            end(handle, settled)
             serving.streamed(call.id, handle)
         }
+    }
+
+    /**
+     * Gives [handle] up unless it was [settled] (answered or given up already), even when this
+     * coroutine is cancelled (the server closing): no call outlives its stream.
+     */
+    private suspend fun end(
+        handle: ClientCall,
+        settled: Boolean,
+    ) {
+        if (!settled) withContext(NonCancellable) { handle.cancel() }
     }
 
     private suspend fun submitted(call: McpOutcome.Call): ClientCall? =
@@ -66,7 +83,7 @@ internal class CallStream(
             null
         }
 
-    /** Streams until [handle] is answered (`true`) or the client is gone (`false`). */
+    /** Streams until [handle] is answered or given up (`true`), or the client is gone (`false`). */
     private suspend fun relay(
         call: McpOutcome.Call,
         handle: ClientCall,
@@ -108,7 +125,7 @@ internal class CallStream(
                     }
 
                     is Step.Answered -> {
-                        outbound.send(Responses.event(final(call, step.answer)))
+                        final(call, step.answer)?.let { outbound.send(Responses.event(it)) }
                         true
                     }
                 }
@@ -136,13 +153,15 @@ internal class CallStream(
         }
     }
 
+    /** The final message for [answer]; `null` for a call given up, which gets none. */
     private fun final(
         call: McpOutcome.Call,
         answer: ClientAnswer,
-    ): String =
+    ): String? =
         when (answer) {
             is ClientAnswer.Result -> serving.dispatcher.callResult(call, answer.result)
             is ClientAnswer.Failed -> serving.dispatcher.callError(call, answer.error)
+            ClientAnswer.GivenUp -> null
         }
 
     private sealed interface Step {

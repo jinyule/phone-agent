@@ -74,6 +74,12 @@ public sealed interface ClientAnswer {
     public data class Failed(
         val error: JsonRpcError,
     ) : ClientAnswer
+
+    /**
+     * The client gave the call up ([ClientCall.cancel]): it gets no answer, its stream just ends
+     * (a cancelled request SHOULD get no response, 2025-11-25 cancellation).
+     */
+    public data object GivenUp : ClientAnswer
 }
 
 /** One `tools/call` from [ClientTasks.submit] until it is answered. */
@@ -91,7 +97,8 @@ public interface ClientCall {
      * The client gave the call up (it closed the stream or cancelled the request, D3): a queued
      * call leaves the queue untouched, a running one stops the task's run, so a pending
      * confirmation is withdrawn and the call is recorded CANCELLED; the next call resumes the task.
-     * Nothing happens once the call is answered. Returns once the stop is requested, not done.
+     * Either way [answer] is [ClientAnswer.GivenUp] from then on. Nothing happens once the call is
+     * answered, so calling it again is harmless. Returns once the stop is requested, not done.
      */
     public suspend fun cancel()
 }
@@ -104,8 +111,9 @@ public interface ClientCall {
  *
  * - Opening: [ClientLauncher.launch], `task/start`, and the user message [ClientTexts.openedFor]
  *   with the client's name, so the first turn has the user input the loop needs.
- * - A running call given up ([ClientCall.cancel]) stops the run with [StopCause.USER];
- *   the task stays and the next call resumes it ([AgentLoop.resume], then [ClientTexts.continued]).
+ * - A call given up ([ClientCall.cancel]) is answered [ClientAnswer.GivenUp]: a queued one leaves
+ *   the queue; a running one stops the run with [StopCause.USER], the task stays and the next call
+ *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]).
  *   `session/resumed` makes the policy forget the screen, so a screen action needs an observe first.
  * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
  *   tool ending it, a failure), or any other stop. Calls still queued then are answered
@@ -249,13 +257,23 @@ public class ClientTasks(
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
     }
 
-    /** [call]'s client gave it up: out of the queue, or, running, the run stops; else nothing. */
+    /**
+     * [call]'s client gave it up: out of the queue, or, running, the run stops; either way it is
+     * settled given up. Else (answered already) nothing.
+     */
     internal suspend fun giveUp(call: QueuedCall): Unit =
         mutex.withLock {
             val task = call.task
-            if (!task.driver.withdraw(call) && task.driver.running() === call) {
-                task.stopping = true
-                task.runtime.stop(StopCause.USER)
+            when {
+                task.driver.withdraw(call) -> {
+                    call.settle(Settled.GivenUp)
+                }
+
+                task.driver.running() === call -> {
+                    call.settle(Settled.GivenUp)
+                    task.stopping = true
+                    task.runtime.stop(StopCause.USER)
+                }
             }
         }
 }
@@ -271,6 +289,9 @@ internal sealed interface Settled {
     class Refused(
         val text: String,
     ) : Settled
+
+    /** Its client gave it up: it gets no answer (out of the queue, or its run stopped). */
+    data object GivenUp : Settled
 }
 
 /** One task of [ClientTasks]: its driver, its launch, the runtime of its current run. */
@@ -350,6 +371,7 @@ internal class QueuedCall(
         when (val how = settled.await()) {
             is Settled.Ran -> task.resultOf(how.id)
             is Settled.Refused -> refused(how.text)
+            Settled.GivenUp -> ClientAnswer.GivenUp
         }
 
     override suspend fun cancel() {

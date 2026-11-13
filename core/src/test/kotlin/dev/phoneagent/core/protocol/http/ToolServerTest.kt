@@ -18,6 +18,7 @@ import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
 import dev.phoneagent.core.testing.Screens.el
@@ -96,6 +97,7 @@ class ToolServerTest {
     private fun serve(
         screen: ScriptedScreen = ScriptedScreen(Screens.CHAT),
         unattended: Boolean = false,
+        queueLimit: Int = ClientConfig.DEFAULT_QUEUE_LIMIT,
         config: (Int) -> ToolServerConfig = { ToolServerConfig(port = it) },
     ): Running {
         val port = freePort()
@@ -106,7 +108,7 @@ class ToolServerTest {
                 policy = rules.engine,
                 intents = rules.resolver,
                 screen = screen,
-                config = ClientConfig(vision = false),
+                config = ClientConfig(vision = false, queueLimit = queueLimit),
                 settings = TaskStarted(SecurityLevel.STANDARD, unattended = unattended),
             )
         val rig = HttpRig(scope, client, config(port))
@@ -144,6 +146,19 @@ class ToolServerTest {
             }
             val length = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt()
             return Http.answers(head.toString() + input.readNBytes(length).decodeToString()).single()
+        }
+
+        /** Reads an event stream's head: the stream started, so its call is queued. */
+        fun streamHead(): String {
+            val input = socket.getInputStream()
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) {
+                check(System.nanoTime() < until) { "no whole head within $CONNECTION_LIMIT" }
+                val byte = input.read()
+                check(byte >= 0) { "the server closed the connection inside a head" }
+                head.append(byte.toChar())
+            }
+            return head.toString()
         }
 
         /** Reads until the server closes the connection. */
@@ -202,6 +217,33 @@ class ToolServerTest {
         id: Int,
         screen: String = "s12",
     ) = Http.call("phone_tap", """{"screen":"$screen","ref":"$ref","reason":"点 $ref"}""", id)
+
+    private suspend fun Running.asked(): ApprovalAsked? =
+        rig.client
+            .events()
+            .filterIsInstance<ApprovalAsked>()
+            .singleOrNull()
+
+    private suspend fun Running.status(call: String): ToolStatus? =
+        rig.client
+            .events()
+            .filterIsInstance<ToolResultRecorded>()
+            .singleOrNull { it.callId.value == call }
+            ?.result
+            ?.status
+
+    /** A connection whose `tools/list` is answered 200, kept open: it holds a slot. */
+    private fun held(port: Int): Raw {
+        val until = System.nanoTime() + 10_000_000_000
+        while (true) {
+            val raw = Raw(port)
+            raw.send(Http.list())
+            if (raw.answer().status == 200) return raw
+            raw.close()
+            check(System.nanoTime() < until) { "no free slot within 10 s" }
+            Thread.sleep(20)
+        }
+    }
 
     @Test
     fun `it listens on 127·0·0·1 at its port, once, and a taken port fails loudly`() {
@@ -316,6 +358,66 @@ class ToolServerTest {
             assertEquals(PolicyRefusal.NO_SCREEN.hint, next.text())
             assertTrue(screen.actions.isEmpty(), "nothing was tapped")
             assertFalse(running.rig.client.tasks.paused.value)
+        }
+
+    @Test
+    fun `closing the server gives up a call waiting on the phone, so its card takes no approval`() =
+        runBlocking {
+            val screen = ScriptedScreen(Screens.CHAT)
+            val running = serve(screen)
+            exchange(running.port, Http.call("phone_observe", """{"reason":"看"}"""))
+            Raw(running.port).use { waiting ->
+                waiting.send(tap("e10", 2))
+                eventually("the card is shown") { running.asked() != null }
+                val asked = running.asked()!!
+                servers.single().close()
+                eventually("the call is cancelled") { running.status("mcp-2") == ToolStatus.CANCELLED }
+                val events = running.rig.client.events()
+                assertEquals(1, events.count { it is PromptWithdrawn }, "the card is withdrawn")
+                val run = running.rig.client.tasks.latest.value!!
+                assertFalse(run.answer(asked.promptId, UserReply.Approve), "the old card takes no approval")
+                assertTrue(screen.actions.isEmpty(), "nothing was sent")
+            }
+        }
+
+    @Test
+    fun `a queued call a legacy client cancels ends its stream unanswered at once, freeing its slot`() =
+        runBlocking {
+            val screen = ScriptedScreen(Screens.CHAT)
+            val running =
+                serve(screen, queueLimit = 1, config = { ToolServerConfig(port = it, maxConnections = 3) })
+            val port = running.port
+            exchange(port, Http.call("phone_observe", """{"reason":"看"}"""))
+            Raw(port).use { waiting ->
+                waiting.send(tap("e10", 2))
+                eventually("the card is shown") { running.asked() != null }
+                Raw(port).use { queued ->
+                    val params = """{"name":"phone_observe","arguments":{"reason":"再看"}}"""
+                    queued.send(Http.legacy("""{"jsonrpc":"2.0","id":22,"method":"tools/call","params":$params}"""))
+                    assertTrue(" 200 " in queued.streamHead())
+                    val cancel = """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":22}}"""
+                    assertEquals(202, exchange(port, Http.legacy(cancel), done = true).single().status)
+                    val started = System.nanoTime()
+                    val rest = queued.rest()
+                    val tookMs = (System.nanoTime() - started) / 1_000_000
+                    assertEquals("", rest, "no answer, no keep-alive")
+                    assertTrue(tookMs < 5_000, "$tookMs ms")
+                    // Its slot is free while the client still holds the socket: the send and two more fit.
+                    val closing = Http.list(extra = listOf("Connection" to "close"))
+                    held(port).use { eventually { exchange(port, closing).single().status == 200 } }
+                }
+                val run = running.rig.client.tasks.latest.value!!
+                assertTrue(run.answer(running.asked()!!.promptId, UserReply.Approve))
+                assertFalse(
+                    Http
+                        .answers(waiting.rest())
+                        .single()
+                        .result()
+                        .isError(),
+                )
+            }
+            assertEquals(1, screen.actions.size, "the send")
+            assertEquals(null, running.status("mcp-3"), "the call given up never ran")
         }
 
     @Test

@@ -398,29 +398,58 @@ class McpConnectionTest {
         }
 
     @Test
-    fun `a legacy cancellation gives up the call streamed for that request`() =
+    fun `a legacy cancellation gives up the call streamed for that request, whose stream ends unanswered`() =
         runTest {
             val rig = rig()
-            val (calling, _) = open(rig)
-            val params = """{"name":"send","arguments":{"reason":"x"}}"""
-            calling.send(Http.legacy("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":$params}"""))
+            val (calling, job) = open(rig)
+            calling.send(legacyCall("send", 7))
             runCurrent()
             val (other, _) = open(rig)
-            other.send(Http.legacy("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":8}}"""))
+            other.send(legacyCancel(8))
             runCurrent()
             assertTrue(rig.client.events().none { it is PromptWithdrawn }, "another id")
-            other.send(Http.legacy("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"""))
+            other.send(legacyCancel(7))
             runCurrent()
             assertEquals(listOf(202, 202), other.answers().map { it.status })
             assertGivenUp(rig)
-            val answer =
-                calling
-                    .answers()
-                    .single()
+            val stream = calling.answers().single()
+            assertEquals(200, stream.status)
+            assertEquals(emptyList<JsonObject>(), stream.events(), "a cancelled request gets no response")
+            assertTrue(calling.closed)
+            assertTrue(job.isCompleted)
+        }
+
+    @Test
+    fun `a legacy cancellation of a queued call ends its stream unanswered, and the call never runs`() =
+        runTest {
+            val rig = rig()
+            val (waiting, _) = open(rig)
+            waiting.send(Http.call("send"))
+            runCurrent()
+            val (queued, job) = open(rig)
+            queued.send(legacyCall("phone_tap", 9))
+            runCurrent()
+            assertFalse(queued.closed, "queued behind the send")
+            val (other, _) = open(rig)
+            other.send(legacyCancel(9))
+            runCurrent()
+            assertEquals(202, other.answers().single().status)
+            assertEquals(emptyList<JsonObject>(), queued.answers().single().events())
+            assertTrue(queued.closed, "its stream ends at once")
+            assertTrue(job.isCompleted)
+
+            gate.complete(Unit)
+            val asked =
+                rig.client
                     .events()
+                    .filterIsInstance<ApprovalAsked>()
                     .single()
-            assertEquals(JsonPrimitive(7), answer["id"])
-            assertEquals(JsonPrimitive(true), answer.obj("result")["isError"])
+            val latest = rig.client.tasks.latest.value!!
+            assertTrue(latest.answer(asked.promptId, UserReply.Approve))
+            runCurrent()
+            assertEquals(1, send.calls.size)
+            assertTrue(tap.calls.isEmpty(), "the call given up never runs")
+            assertTrue(waiting.closed)
         }
 
     @Test
@@ -531,6 +560,17 @@ class McpConnectionTest {
         }
 
     /** The call of `send` was given up while it waited: the card withdrawn, the call cancelled, not sent. */
+    private fun legacyCall(
+        tool: String,
+        id: Int,
+    ): String {
+        val params = """{"name":"$tool","arguments":{"reason":"x"}}"""
+        return Http.legacy("""{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":$params}""")
+    }
+
+    private fun legacyCancel(id: Int): String =
+        Http.legacy("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":$id}}""")
+
     private suspend fun assertGivenUp(rig: HttpRig) {
         val events = rig.client.events()
         assertTrue(events.any { it is PromptWithdrawn }, "the card is withdrawn")

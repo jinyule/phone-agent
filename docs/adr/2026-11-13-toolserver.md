@@ -78,6 +78,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **放弃**：客户端断流或发 `notifications/cancelled`。
   - 排队中的调用直接出队，不会执行。
   - 正在执行的调用：这次运行以 `StopCause.USER` 停止，调用记 CANCELLED。任务保留，下一个调用来时 resume；`session/resumed` 让 policy 忘掉屏幕，屏幕动作要先 observe。
+  - 两种情况下，这个调用都不再有回答，它的流直接结束。旧版取消原文是 "SHOULD Not send a response"。这也包括流以别的方式结束、却还没有回答的时候，比如 `ToolServer.close()` 取消了连接：结束前照样放弃这个调用，确认卡撤回。
 - **结束**：空闲（默认 10 分钟，ClientDriver 给出最终回答）、到步数上限（默认 400）、工具结束了这一轮、失败，或别的停止。还在排队的调用回"没有执行"，下一个调用开新任务。
 - **暂停**（D10）：用户在手机上停止电脑任务，或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。
 
