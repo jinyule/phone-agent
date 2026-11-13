@@ -9,6 +9,7 @@ launch com.mail cold; the helper answers IN_USE_BY_AGENT: failed: another task i
 launch com.mail cold; the helper answers REFUSED: failed: the helper refused to open it (an internal page of the app, a permission the app lacks, or data that cannot be passed)
 launch com.mail cold; the helper answers LOCKED: failed: the phone is locked; nothing is opened while the user is away
 launch com.mail cold; the helper answers an unknown code (99): failed: opening it failed on this device
+launch com.mail cold; the helper is gone: unavailable: the background display is gone with the privileged helper
 open a link that several apps and no default can open: failed: several apps can open it and none is the default; open one of them with phone_launch app=… instead
 open a link that no app can open: failed: no app on this device opens it
 HOME: failed: there is no home screen on the background display; use phone_launch to switch apps

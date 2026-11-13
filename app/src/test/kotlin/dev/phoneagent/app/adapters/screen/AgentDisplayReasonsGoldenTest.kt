@@ -10,6 +10,7 @@ import dev.phoneagent.app.testing.AppGolden
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
@@ -105,6 +106,7 @@ class AgentDisplayReasonsGoldenTest {
         }
         helper.onCall = {}
         helper.startAnswer = HelperStart.OK
+        lines += "launch $MAIL cold; the helper is gone: ${launchWithTheHelperGone()}"
         for ((name, resolved) in listOf("several apps and no default" to "android", "no app" to null)) {
             launcher()
             resolves = resolved
@@ -112,6 +114,21 @@ class AgentDisplayReasonsGoldenTest {
             lines += "open a link that $name can open: ${describe(outcome.status)}"
         }
         return lines
+    }
+
+    /** A launch while the helper does not answer, its own text in the failure (WP14 r1 B-S4). */
+    private suspend fun TestScope.launchWithTheHelperGone(): String {
+        launcher()
+        helper.fail = "SecurityException: $HELPER_TEXT"
+        val ended =
+            try {
+                "returned ${describe(port().launch(LaunchTarget.App(MAIL, cold = true)).status)}"
+            } catch (unavailable: ScreenUnavailableException) {
+                "unavailable: ${unavailable.message}"
+            }
+        helper.fail = null
+        check(HELPER_TEXT !in ended) { "the helper's own text reached the reason: $ended" }
+        return ended
     }
 
     private suspend fun TestScope.touches(): List<String> {
@@ -166,5 +183,6 @@ class AgentDisplayReasonsGoldenTest {
         const val LAUNCHER = "com.launcher"
         const val MAIL = "com.mail"
         const val UNKNOWN_CODE = 99
+        const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
     }
 }

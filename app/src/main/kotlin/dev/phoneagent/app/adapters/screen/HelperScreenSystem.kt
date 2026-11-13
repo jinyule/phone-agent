@@ -18,7 +18,8 @@ import dev.phoneagent.privileged.StartResult as HelperStart
  * accepted, before [start] returns, so its sound can be muted (D13). A start the helper did warm
  * although a cold one was asked for is [StartResult.StartedWarm]; it is also logged, since a launch
  * that arrives has no status line to say so. A helper that is gone throws
- * [ScreenUnavailableException]: the display went with it.
+ * [ScreenUnavailableException] with a fixed message (the model sees it), the helper's failure as
+ * its cause and in logcat: the display went with it.
  */
 internal class HelperScreenSystem(
     private val base: ScreenSystem,
@@ -59,8 +60,10 @@ internal class HelperScreenSystem(
         try {
             helper.startActivity(displayId, intent, cold)
         } catch (gone: HelperCallException) {
-            // The helper owned the display; without it nothing can be started there.
-            throw ScreenUnavailableException("the background display is gone: ${gone.message}", gone)
+            // The helper owned the display; without it nothing can be started there. Its own text
+            // goes to logcat only: the message reaches the model.
+            Log.w(TAG, "the helper did not answer the start on display $displayId", gone)
+            throw ScreenUnavailableException(GONE, gone)
         }
 
     private companion object {
@@ -68,6 +71,8 @@ internal class HelperScreenSystem(
         const val CHOOSER_PACKAGE = "android"
 
         const val TAG = "PhoneAgentHelperStart"
+
+        const val GONE = "the background display is gone with the privileged helper"
 
         const val NO_DEFAULT =
             "several apps can open it and none is the default; open one of them with phone_launch app=… instead"
