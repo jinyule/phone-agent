@@ -2,12 +2,14 @@ package dev.phoneagent.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Path
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.PixelPoint
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
 import kotlinx.coroutines.CoroutineStart
@@ -172,5 +174,18 @@ class ServiceScreenHostTest {
                 Screenshot.Failed(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR),
                 host.screenshot(0),
             )
+        }
+
+    @Test
+    fun theProbeWindowIsNeverShownOnTheMainDisplayNorOnAnUnknownOne() =
+        runTest {
+            val main = host.showProbeWindow(Display.DEFAULT_DISPLAY)
+            val unknown = host.showProbeWindow(77)
+
+            assertEquals(
+                ProbeOverlay.Refused("display 0 is the main display; the probe never shows a window there"),
+                main,
+            )
+            assertEquals(ProbeOverlay.Refused("display 77 is unknown"), unknown)
         }
 }

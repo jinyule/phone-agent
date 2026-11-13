@@ -57,12 +57,27 @@ internal interface ScreenHost {
     fun imeConnection(): ImeConnection?
 
     /**
-     * Shows a 1x1 window of the service that takes no touch or focus on [displayId], for the
-     * capability probe to look for among [windowsOn] (WP14: the service must track windows on a
-     * display it did not create); closing the handle removes it. `null`, nothing shown, when the
-     * display is unknown or the window is refused.
+     * Shows a 1x1 transparent window of the service that takes no touch or focus on [displayId],
+     * for the capability probe to look for among [windowsOn] (WP14: the service must see windows on
+     * a display it did not create); closing [ProbeOverlay.Shown] removes it. Never on the main
+     * display. [ProbeOverlay.Refused], nothing shown, when the display is the main one or unknown,
+     * or the system refused the window; never throws but for cancellation, and a window shown after
+     * the caller was cancelled is removed again.
      */
-    suspend fun showProbeWindow(displayId: Int): AutoCloseable?
+    suspend fun showProbeWindow(displayId: Int): ProbeOverlay
+}
+
+/** What [ScreenHost.showProbeWindow] did. */
+internal sealed interface ProbeOverlay {
+    /** The window is on the display; [close] removes it. */
+    fun interface Shown :
+        ProbeOverlay,
+        AutoCloseable
+
+    /** Nothing was shown, because of [reason] (English, for the probe's detail). */
+    data class Refused(
+        val reason: String,
+    ) : ProbeOverlay
 }
 
 /**

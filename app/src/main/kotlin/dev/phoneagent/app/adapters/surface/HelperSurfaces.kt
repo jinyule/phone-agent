@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.surface
 
+import android.util.Log
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
@@ -70,6 +71,12 @@ internal class HelperSurfaces(
     val lost: Flow<TaskId> = lostTasks.asSharedFlow()
 
     private val prober = SurfaceProber(device, config)
+
+    /**
+     * What the last probe's window check saw: how many windows on the probe display, after how
+     * long, or why it failed (also in logcat; [SurfaceCapability.Available] has no detail).
+     */
+    val lastWindowCheck: String? get() = prober.lastWindowCheck
     private val maker = DisplayMaker(device, config)
     private val moves = TaskMoves(io, config)
 
@@ -185,6 +192,7 @@ internal class HelperSurfaces(
             helper.pid != probedPid -> {
                 publish(null, SurfaceCapability.Unknown)
                 publish(helper.pid, prober.probe(helper))
+                Log.i(HeldDisplay.TAG, "helper ${helper.pid}: ${state.value}; ${prober.lastWindowCheck}")
             }
         }
     }

@@ -27,6 +27,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.util.size
 import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.ImeConnection
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
@@ -135,13 +136,28 @@ internal class ServiceScreenHost(
 
     override fun performGlobalAction(action: Int): Boolean = service.performGlobalAction(action)
 
-    override suspend fun showProbeWindow(displayId: Int): AutoCloseable? {
+    override suspend fun showProbeWindow(displayId: Int): ProbeOverlay {
         val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
-        return if (display == null) {
-            null
-        } else {
-            // Windows are added on the service's main thread.
-            suspendCancellableCoroutine { cont -> main.post { cont.resume(ProbeWindow.show(service, display, main)) } }
+        return when {
+            displayId == Display.DEFAULT_DISPLAY -> {
+                ProbeOverlay.Refused("display $displayId is the main display; the probe never shows a window there")
+            }
+
+            display == null -> {
+                ProbeOverlay.Refused("display $displayId is unknown")
+            }
+
+            else -> {
+                // Windows are added on the service's main thread; one shown for a caller that was
+                // cancelled meanwhile is removed at once.
+                suspendCancellableCoroutine { cont ->
+                    main.post {
+                        cont.resume(ProbeWindow.show(service, display, main)) { _, late, _ ->
+                            (late as? ProbeOverlay.Shown)?.close()
+                        }
+                    }
+                }
+            }
         }
     }
 

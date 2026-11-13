@@ -10,6 +10,7 @@ import android.view.Display
 import android.view.Surface
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.adapters.screen.ImageReaderFrames
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
@@ -18,6 +19,8 @@ import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** What [HelperSurfaces] needs from the device besides the helper; a fake in tests. */
 internal interface SurfaceDevice {
@@ -38,6 +41,9 @@ internal interface SurfaceDevice {
 
     /** The connected accessibility service, or `null` when it is not. */
     fun accessibility(): ScreenHost?
+
+    /** The monotonic clock the probe's wait is measured with. */
+    val time: TimeSource
 }
 
 /**
@@ -53,6 +59,8 @@ internal class AndroidSurfaceDevice(
     private val displays = context.applicationContext.getSystemService(DisplayManager::class.java)
 
     override val sdk: Int = Build.VERSION.SDK_INT
+
+    override val time: TimeSource = TimeSource.Monotonic
 
     override fun mainDisplay(): DisplayShape {
         val metrics = DisplayMetrics()
@@ -74,14 +82,28 @@ internal class AndroidSurfaceDevice(
 
 /**
  * The capability probe (design §5.1): the helper's own `probe()` must pass, then the accessibility
- * service must see a window of its own on a small display the helper created (decisions.md: a ROM
- * may hide other displays from accessibility). Any failure is [SurfaceUnavailableReason.PROBE_FAILED]
- * with what failed, in English.
+ * service must see a window on a probe display (decisions.md, risk ★1: a ROM may hide displays it
+ * did not create from accessibility). The probe display is made like an agent display, by the
+ * helper's `createDisplay` with the same flags into an ImageReader of this app, only smaller; the
+ * service shows its own 1x1 window there ([ScreenHost.showProbeWindow]: transparent, no touch, no
+ * focus, never on the main display), the probe waits for any window to show among the service's
+ * windows of that display, then removes the window and releases the display whatever happened.
+ * Any failure is [SurfaceUnavailableReason.PROBE_FAILED] with what failed, in English; what the
+ * window check saw (how many windows, after how long) is [lastWindowCheck].
+ *
+ * The cost, once per helper: one more display created and released, and up to
+ * [SurfaceConfig.probeWindowWaitMs] of waiting. The service must be connected when the helper is:
+ * without it the probe fails, and stays failed until the next helper is probed.
  */
 internal class SurfaceProber(
     private val device: SurfaceDevice,
     private val config: SurfaceConfig,
 ) {
+    /** What the last window check saw, or why it failed; `null` before the first one ran. */
+    @Volatile
+    var lastWindowCheck: String? = null
+        private set
+
     /** The capability [helper] gives; never throws but for cancellation. */
     suspend fun probe(helper: HelperCore): SurfaceCapability {
         val problem = helperProblem(helper) ?: windowProblem(helper)
@@ -105,51 +127,94 @@ internal class SurfaceProber(
 
     private suspend fun windowProblem(helper: HelperCore): String? {
         val frames = device.frames(PROBE.width, PROBE.height)
-        val id = created(helper, frames.surface)
-        return if (id < 0) {
-            frames.close()
-            "accessibility: the helper did not create the probe display ($id)"
-        } else {
+        val check =
             try {
-                seenOn(id)
+                checkOn(helper, created(helper, frames.surface))
             } finally {
-                released(helper, id)
                 frames.close()
             }
-        }
+        lastWindowCheck = check.note
+        return check.problem
     }
 
-    private suspend fun seenOn(displayId: Int): String? {
+    private suspend fun checkOn(
+        helper: HelperCore,
+        displayId: Int,
+    ): WindowCheck =
+        when {
+            displayId == Display.DEFAULT_DISPLAY -> {
+                failed("accessibility: the helper gave the main display ($displayId) as the probe display")
+            }
+
+            displayId < 0 -> {
+                failed("accessibility: the helper did not create the probe display ($displayId)")
+            }
+
+            else -> {
+                try {
+                    seenOn(displayId)
+                } finally {
+                    released(helper, displayId)
+                }
+            }
+        }
+
+    private suspend fun seenOn(displayId: Int): WindowCheck {
         val host = device.accessibility()
-        val window = host?.showProbeWindow(displayId)
-        return when {
-            host == null -> "accessibility: the service is not connected"
-            window == null -> "accessibility: the service could not put a window on the probe display"
-            else -> window.use { awaitWindow(host, displayId) }
+        val start = device.time.markNow()
+        return when (val window = host?.showProbeWindow(displayId)) {
+            null -> {
+                failed("accessibility: the service is not connected")
+            }
+
+            is ProbeOverlay.Refused -> {
+                failed("accessibility: the service could not put a window on the probe display: ${window.reason}")
+            }
+
+            is ProbeOverlay.Shown -> {
+                window.use { awaitWindow(checkNotNull(host), displayId, start) }
+            }
         }
     }
 
     private suspend fun awaitWindow(
         host: ScreenHost,
         displayId: Int,
-    ): String? {
-        val seen =
+        start: TimeMark,
+    ): WindowCheck {
+        val windows =
             withTimeoutOrNull(config.probeWindowWaitMs) {
-                while (host.windowsOn(displayId).isEmpty()) delay(config.pollMs)
+                var seen = host.windowsOn(displayId)
+                while (seen.isEmpty()) {
+                    delay(config.pollMs)
+                    seen = host.windowsOn(displayId)
+                }
+                seen.size
             }
-        return if (seen != null) {
-            null
+        return if (windows == null) {
+            failed(
+                "accessibility: no window shows on a display the helper created within " +
+                    "${config.probeWindowWaitMs} ms (this system may hide other displays from accessibility)",
+            )
         } else {
-            "accessibility: no window shows on a display the helper created within ${config.probeWindowWaitMs} ms " +
-                "(this system may hide other displays from accessibility)"
+            val ms = start.elapsedNow().inWholeMilliseconds
+            WindowCheck(null, "probe display $displayId: $windows window(s) seen by accessibility after $ms ms")
         }
     }
+
+    /** The window check's [problem], `null` when it passed, and what it saw ([note]). */
+    private class WindowCheck(
+        val problem: String?,
+        val note: String,
+    )
 
     private companion object {
         const val TAG = "PhoneAgentSurfaceProbe"
 
         /** The probe display: small, at mdpi. */
         val PROBE = DisplayShape(360, 720, 160)
+
+        fun failed(problem: String) = WindowCheck(problem, problem)
 
         fun created(
             helper: HelperCore,

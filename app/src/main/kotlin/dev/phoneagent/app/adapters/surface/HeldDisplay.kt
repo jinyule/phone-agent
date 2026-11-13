@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.surface
 
 import android.util.Log
+import android.view.Display
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
@@ -110,6 +111,8 @@ internal class DisplayMaker(
         val problem =
             when {
                 id == DisplayResult.REFUSED -> "the helper refused to create the display"
+
+                id == Display.DEFAULT_DISPLAY -> "the helper gave the main display ($id) as the agent display"
 
                 id < 0 -> "creating the display failed in the helper"
 

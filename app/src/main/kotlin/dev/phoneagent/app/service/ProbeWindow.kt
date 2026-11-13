@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.Display
 import android.view.View
 import android.view.WindowManager
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.core.ExcludeFromCoverage
 
 /** The capability probe's window: 1x1, no touch, no focus, an overlay of the accessibility service. */
@@ -20,37 +21,49 @@ internal object ProbeWindow {
         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 
     /**
-     * Shows the window on [display]; must run on [main], the service's main thread, which also
-     * removes it when the handle is closed. `null` when the window manager refused it.
+     * Shows the window on [display], never the main display; must run on [main], the service's
+     * main thread, which also removes it when [ProbeOverlay.Shown] is closed. Whatever the system
+     * throws on the way (a display that is gone or not trusted, a ROM that refuses the overlay) is
+     * [ProbeOverlay.Refused] with it.
      */
+    @Suppress("TooGenericExceptionCaught") // System and vendor code: any refusal is the probe's answer.
     fun show(
         service: AccessibilityService,
         display: Display,
         main: Handler,
-    ): AutoCloseable? {
-        val context = service.createDisplayContext(display).createWindowContext(TYPE, null)
-        val manager = context.getSystemService(WindowManager::class.java)
-        val view = View(context)
-        val shown = manager?.let { added(it, view) } == true
-        return if (shown) AutoCloseable { main.post { remove(checkNotNull(manager), view) } } else null
-    }
+    ): ProbeOverlay =
+        try {
+            added(service, display, main)
+        } catch (refused: RuntimeException) {
+            // BadTokenException, InvalidDisplayException, a vendor's own: the window is not there.
+            Log.w(TAG, "the probe window was not shown on display ${display.displayId}", refused)
+            ProbeOverlay.Refused("$refused")
+        }
 
     private fun added(
-        manager: WindowManager,
-        view: View,
-    ): Boolean =
-        try {
-            manager.addView(view, WindowManager.LayoutParams(1, 1, TYPE, FLAGS, PixelFormat.TRANSLUCENT))
-            true
-        } catch (refused: WindowManager.BadTokenException) {
-            // The display has no room for an overlay of this service (gone, or not trusted).
-            Log.w(TAG, "the probe window was refused on display ${view.display?.displayId}", refused)
-            false
-        } catch (gone: WindowManager.InvalidDisplayException) {
-            // The display went away before the window was added.
-            Log.w(TAG, "the probe window's display is gone", gone)
-            false
+        service: AccessibilityService,
+        display: Display,
+        main: Handler,
+    ): ProbeOverlay {
+        val context = service.createDisplayContext(display).createWindowContext(TYPE, null)
+        val on = context.display.displayId
+        val manager = context.getSystemService(WindowManager::class.java)
+        return when {
+            display.displayId == Display.DEFAULT_DISPLAY || on != display.displayId -> {
+                ProbeOverlay.Refused("the window would be on display $on, not on probe display ${display.displayId}")
+            }
+
+            manager == null -> {
+                ProbeOverlay.Refused("no window manager on display ${display.displayId}")
+            }
+
+            else -> {
+                val view = View(context)
+                manager.addView(view, WindowManager.LayoutParams(1, 1, TYPE, FLAGS, PixelFormat.TRANSLUCENT))
+                ProbeOverlay.Shown { main.post { remove(manager, view) } }
+            }
         }
+    }
 
     private fun remove(
         manager: WindowManager,
