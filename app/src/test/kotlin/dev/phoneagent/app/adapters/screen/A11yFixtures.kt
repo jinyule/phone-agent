@@ -117,6 +117,8 @@ internal class FakeHost(
 
     override fun recentWindowStates(displayId: Int): List<A11yEvent> = windowStates
 
+    override val userTaps: UserTaps = UserTaps(OWN)
+
     override suspend fun dispatchStrokes(
         displayId: Int,
         strokes: List<Stroke>,

@@ -110,6 +110,10 @@ Mika
     app/src/main/java/com/wangzan101/mika/cap/phone/a11y/MainScreenSpill.kt
       (commit d756686555a1a55033089ad9d5d1b02a8e484e49)
       -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/SpillJudge.kt
+    app/src/main/java/com/wangzan101/mika/cap/phone/a11y/AndroidScreen.kt
+      (commit d756686555a1a55033089ad9d5d1b02a8e484e49)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/UserTaps.kt
+         (the recording of the user's taps on the main display, watchUserTaps)
 
   A file taken from another commit than the one above names its commit here
   and in its header.

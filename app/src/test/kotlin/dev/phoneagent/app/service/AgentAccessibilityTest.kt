@@ -6,11 +6,13 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.PixelPoint
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.Screenshot
+import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.adapters.screen.Stroke
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -27,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
+import org.xmlpull.v1.XmlPullParser
 
 @RunWith(AndroidJUnit4::class)
 class AgentAccessibilityTest {
@@ -106,6 +109,41 @@ class ServiceScreenHostTest {
             )
             assertTrue(host.recentWindowStates(0).isEmpty())
         }
+
+    @Test
+    fun eventsCarryTheirTimeAndTheUsersTapsOnTheMainDisplayAreKept() =
+        runTest {
+            val next = async(start = CoroutineStart.UNDISPATCHED) { host.events.first() }
+            host.userTaps.recordUntil(5_000)
+
+            host.onEvent(event(AccessibilityEvent.TYPE_VIEW_CLICKED, displayId = 0).apply { eventTime = 1_000 })
+            host.onEvent(event(AccessibilityEvent.TYPE_VIEW_CLICKED, displayId = 2).apply { eventTime = 1_100 })
+            val own =
+                event(AccessibilityEvent.TYPE_VIEW_CLICKED, displayId = 0).apply {
+                    packageName =
+                        service.packageName
+                }
+            host.onEvent(own.apply { eventTime = 1_200 })
+            host.onEvent(event(AccessibilityEvent.TYPE_VIEW_CLICKED, displayId = 0).apply { eventTime = 5_001 })
+
+            assertEquals(1_000L, next.await().at)
+            assertEquals(listOf(SpillJudge.Tap(1_000, "com.example.app")), host.userTaps.recent())
+        }
+
+    @Test
+    fun theServiceIsToldOfTheUsersTapsAsWellAsOfChanges() {
+        val config = service.resources.getXml(R.xml.agent_accessibility_service)
+        var tag = config.next()
+        while (tag != XmlPullParser.START_TAG) tag = config.next()
+        val types = config.getAttributeIntValue(ANDROID_NS, "accessibilityEventTypes", 0)
+        val taps =
+            AccessibilityEvent.TYPE_VIEW_CLICKED or AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
+                AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+
+        assertEquals(taps, types and taps)
+        val changes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        assertEquals("still told of window changes", changes, types and changes)
+    }
 
     @Test
     fun keepsOnlyTheLatestWindowStates() {
@@ -189,3 +227,5 @@ class ServiceScreenHostTest {
             assertEquals(ProbeOverlay.Refused("display 77 is unknown"), unknown)
         }
 }
+
+private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
