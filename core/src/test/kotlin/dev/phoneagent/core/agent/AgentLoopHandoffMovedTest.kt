@@ -30,6 +30,7 @@ import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -292,6 +293,44 @@ class AgentLoopHandoffMovedTest {
             )
             assertFalse(hand.wentOn, "the tool did not go on acting")
             assertTrue(events.only<HandoffEnded>().isEmpty())
+        }
+
+    @Test
+    fun `the log ends with UNKNOWN while the port takes back after a cut`() =
+        runTest {
+            // The tool's own 1 s cuts the handoff off; the port then holds the take-back at a barrier.
+            val entered = CompletableDeferred<Unit>()
+            val released = CompletableDeferred<Unit>()
+            val surfaces =
+                Surfaces(hand = {}, back = {
+                    entered.complete(Unit)
+                    released.await()
+                })
+            val hand = Hand { handOff -> withTimeoutOrNull(1_000) { handOff() } }
+            val harness =
+                LoopHarness(
+                    this,
+                    FakeChatModel().calls(call("c1", "hand")).answers("好了"),
+                    listOf(hand.tool),
+                    surfaces = surfaces,
+                )
+            val loop = harness.start()
+            loop.followup(text("登录"))
+            val prompt = loop.awaitPrompt().promptId!!
+            entered.await()
+
+            // A stop or a crash now leaves the log saying UNKNOWN, never USER.
+            val held = harness.events()
+            assertEquals(listOf(HandoffMoved(prompt, USER), HandoffMoved(prompt, UNKNOWN)), held.only<HandoffMoved>())
+            assertEquals(HandoffMoved(prompt, UNKNOWN), held.last(), "$held")
+
+            released.complete(Unit)
+            loop.awaitPhase(Phase.Done)
+            assertEquals(
+                listOf(HandoffMoved(prompt, USER), HandoffMoved(prompt, UNKNOWN), HandoffMoved(prompt, AGENT)),
+                harness.events().only<HandoffMoved>(),
+            )
+            assertTrue(hand.wentOn, "taken back, the tool went on")
         }
 
     /** The hand tool: hands off through [cut], then sets [wentOn]. */
