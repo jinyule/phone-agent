@@ -1,0 +1,207 @@
+package dev.phoneagent.app.adb
+
+import dev.phoneagent.core.adb.CommandFailure
+import dev.phoneagent.core.adb.ConnectFailure
+import dev.phoneagent.core.adb.ConnectResult
+import dev.phoneagent.core.adb.PortSearchResult
+import dev.phoneagent.core.adb.PortSource
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.IOException
+
+/** What the setup screens learn of automatic launches; HelperState.Connected holds a Binder: Robolectric. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class LaunchReportTest {
+    private val config =
+        LaunchConfig(
+            orphanResumeMs = LaunchConfig.MAX_WAIT_MS,
+            handoffTimeoutMs = 1_000,
+            minLaunchIntervalMs = INTERVAL_MS,
+            earlyExitWindowMs = 30_000,
+            earlyExitBackoffMs = listOf(INTERVAL_MS),
+            maxEarlyExits = 2,
+        )
+
+    private val reports = MutableStateFlow<LaunchReport?>(null)
+
+    /** What the next launches do, in order: return an outcome or throw; then NoHandoff. */
+    private val next = ArrayDeque<() -> LaunchOutcome>()
+    private var launches = 0
+
+    private fun TestScope.autoLaunch(helper: FakeHelperPort): HelperAutoLaunch {
+        val ignore = CoroutineExceptionHandler { _, _ -> }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + ignore)
+        val launch: suspend () -> LaunchOutcome = {
+            launches++
+            (next.removeFirstOrNull() ?: { LaunchOutcome.NoHandoff(0) })()
+        }
+        return HelperAutoLaunch(helper, launch, scope, config, reports) { testScheduler.currentTime }
+    }
+
+    private fun failed(reason: ConnectFailure?) =
+        LaunchOutcome.NoConnection(
+            PortSearchResult.Failed(reason?.let { ConnectResult.Failed(it, "detail") }, emptyList(), null),
+        )
+
+    @Test
+    fun `every outcome has its kind`() {
+        val expected =
+            listOf(
+                LaunchOutcome.Launched(1, PortSource.MDNS) to LaunchKind.LAUNCHED,
+                LaunchOutcome.AlreadyConnected to LaunchKind.ALREADY_CONNECTED,
+                LaunchOutcome.NotPaired(NotPairedReason.NEVER_PAIRED) to LaunchKind.NEVER_PAIRED,
+                LaunchOutcome.NotPaired(NotPairedReason.IDENTITY_REPLACED) to LaunchKind.IDENTITY_REPLACED,
+                LaunchOutcome.WirelessDebuggingOff to LaunchKind.WIRELESS_DEBUGGING_OFF,
+                LaunchOutcome.Unauthorized to LaunchKind.UNAUTHORIZED,
+                failed(null) to LaunchKind.NO_CONNECTION,
+                failed(ConnectFailure.UNREACHABLE) to LaunchKind.NO_CONNECTION,
+                failed(ConnectFailure.TIMEOUT) to LaunchKind.NO_CONNECTION,
+                failed(ConnectFailure.TLS) to LaunchKind.CONNECTION_ERROR,
+                failed(ConnectFailure.PROTOCOL) to LaunchKind.CONNECTION_ERROR,
+                failed(ConnectFailure.UNAUTHORIZED) to LaunchKind.UNAUTHORIZED,
+                LaunchOutcome.NoNonce("no boot count") to LaunchKind.NO_NONCE,
+                LaunchOutcome.CommandFailed(null, CommandFailure.TOO_LONG, 0) to LaunchKind.COMMAND_TOO_LONG,
+                LaunchOutcome.CommandFailed(null, CommandFailure.REFUSED, 0) to LaunchKind.COMMAND_REFUSED,
+                LaunchOutcome.CommandFailed(null, CommandFailure.CLOSED, 0) to LaunchKind.COMMAND_UNFINISHED,
+                LaunchOutcome.CommandFailed(null, CommandFailure.PROTOCOL, 0) to LaunchKind.COMMAND_UNFINISHED,
+                LaunchOutcome.CommandFailed(null, CommandFailure.OUTPUT_TOO_LARGE, 0) to LaunchKind.COMMAND_UNFINISHED,
+                LaunchOutcome.CommandFailed(null, CommandFailure.TIMEOUT, 0) to LaunchKind.COMMAND_UNFINISHED,
+                LaunchOutcome.CommandFailed(1, null, 3) to LaunchKind.COMMAND_EXIT_STATUS,
+                LaunchOutcome.NoHandoff(15_000) to LaunchKind.NO_HANDOFF,
+                LaunchOutcome.TooManyEarlyExits(5) to LaunchKind.TOO_MANY_EARLY_EXITS,
+            )
+        // Every row is checked before failing, so one wrong row does not hide the others.
+        val wrong =
+            expected
+                .filter { (outcome, kind) -> outcome.kind() != kind }
+                .map { (outcome, _) -> "$outcome -> ${outcome.kind()}" }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test
+    fun `each launch is reported with its time, and runs of the same kind are counted`() =
+        runTest {
+            next += { LaunchOutcome.Unauthorized }
+            next += { LaunchOutcome.Unauthorized }
+            next += { LaunchOutcome.WirelessDebuggingOff }
+            val helper = FakeHelperPort()
+            val auto = autoLaunch(helper)
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.UNAUTHORIZED, 0, 1, 0), reports.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.UNAUTHORIZED, INTERVAL_MS, 2, 0), reports.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.WIRELESS_DEBUGGING_OFF, 2 * INTERVAL_MS, 1, 0), reports.value)
+        }
+
+    @Test
+    fun `a key store that cannot be read is reported, not only logged`() =
+        runTest {
+            next += { throw IOException("key store") }
+            next += { throw IOException("key store") }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.IDENTITY_UNREADABLE, 0, 1, 0), reports.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.IDENTITY_UNREADABLE, INTERVAL_MS, 2, 0), reports.value)
+        }
+
+    @Test
+    fun `the early-exit limit is reported with the count, and trying again launches and starts the count over`() =
+        runTest {
+            val helper = FakeHelperPort()
+            next += { diesSoon(helper) }
+            next += { diesSoon(helper) }
+            val auto = autoLaunch(helper)
+            auto.start()
+            auto.requestLaunch()
+            advanceTimeBy(5 * INTERVAL_MS)
+            runCurrent()
+            assertEquals(2, launches)
+            val limit = LaunchReport(LaunchKind.TOO_MANY_EARLY_EXITS, INTERVAL_MS + DIES_AFTER_MS, 1, 2)
+            assertEquals(limit, reports.value)
+            auto.retryNow()
+            runCurrent()
+            assertEquals(3, launches)
+            assertEquals(LaunchKind.NO_HANDOFF, reports.value?.kind)
+            assertEquals(0, reports.value?.earlyExits)
+        }
+
+    @Test
+    fun `a run that finds a helper connected reports nothing`() =
+        runTest {
+            next += { LaunchOutcome.WirelessDebuggingOff }
+            val helper = FakeHelperPort()
+            val auto = autoLaunch(helper)
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            val first = reports.value
+            helper.set(FakeHelperPort.connected())
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(1, launches)
+            assertEquals(first, reports.value)
+        }
+
+    @Test
+    fun `the slot tries again only once started`() =
+        runTest {
+            val slot = AutoLaunchSlot()
+            assertFalse(slot.retry())
+            slot.startOrRequest { autoLaunch(FakeHelperPort()) }
+            assertTrue(slot.retry())
+            runCurrent()
+            assertEquals(1, launches)
+        }
+
+    @Test
+    fun `nothing is reported before the first launch`() =
+        runTest {
+            autoLaunch(FakeHelperPort()).start()
+            runCurrent()
+            assertNull(reports.value)
+        }
+
+    /** A launch whose helper hands off at once and dies [DIES_AFTER_MS] later, inside the window. */
+    private fun TestScope.diesSoon(helper: FakeHelperPort): LaunchOutcome {
+        helper.set(FakeHelperPort.connected())
+        backgroundScope.launch {
+            delay(DIES_AFTER_MS)
+            helper.set(FakeHelperPort.died())
+        }
+        return LaunchOutcome.Launched(FakeHelperPort.connected().pid, PortSource.MDNS)
+    }
+}
+
+private const val INTERVAL_MS = 10_000L
+private const val DIES_AFTER_MS = 2_000L

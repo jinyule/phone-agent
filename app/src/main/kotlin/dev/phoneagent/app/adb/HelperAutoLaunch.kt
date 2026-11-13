@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -103,13 +105,19 @@ internal data class LaunchConfig(
  * early. Consecutive early exits stretch the time between launch starts
  * ([LaunchConfig.earlyExitBackoffMs]), and at [LaunchConfig.maxEarlyExits] no launch is made: each
  * request is logged as [LaunchOutcome.TooManyEarlyExits] instead. The count starts over when a
- * helper dies after the window, at [paired], and with the process.
+ * helper dies after the window, at [paired] and [retryNow], and with the process.
+ *
+ * Each run that ends without finding a helper connected is also published to [reports], for the
+ * setup screens: the launch's [LaunchKind] (also [LaunchKind.TOO_MANY_EARLY_EXITS] at the limit,
+ * and [LaunchKind.IDENTITY_UNREADABLE] when the key store failed), with how many runs in a row
+ * ended so.
  */
 internal class HelperAutoLaunch(
     private val helper: HelperLauncher.Helper,
     private val launch: suspend () -> LaunchOutcome,
     private val scope: CoroutineScope,
     private val config: LaunchConfig,
+    private val reports: MutableStateFlow<LaunchReport?> = MutableStateFlow(null),
     private val clock: () -> Long,
 ) {
     private val lock = Any()
@@ -162,7 +170,15 @@ internal class HelperAutoLaunch(
     }
 
     /** A pairing succeeded: the early-exit count starts over, and a launch is requested at once. */
-    internal fun paired() {
+    internal fun paired() = startOver()
+
+    /**
+     * The user asked to try again (the setup screen's "try again", after any failed launch): as
+     * after a pairing, the early-exit count starts over and a launch is requested at once.
+     */
+    internal fun retryNow() = startOver()
+
+    private fun startOver() {
         synchronized(lock) { earlyExits = 0 }
         changes.update { it + 1 }
         requestLaunch()
@@ -214,6 +230,7 @@ internal class HelperAutoLaunch(
             val exits = synchronized(lock) { earlyExits }
             if (exits >= config.maxEarlyExits) {
                 Log.w(TAG, "helper launch: ${LaunchOutcome.TooManyEarlyExits(exits)}")
+                report(LaunchKind.TOO_MANY_EARLY_EXITS)
                 return
             }
             if (helper.state is HelperState.Connected) return
@@ -223,7 +240,15 @@ internal class HelperAutoLaunch(
             withTimeoutOrNull(wait) { changes.first { it != seen } }
         }
         lastStart = clock()
-        Log.i(TAG, "helper launch: ${launchLogged()}")
+        val outcome = launchLogged()
+        Log.i(TAG, "helper launch: $outcome")
+        report(outcome?.kind() ?: LaunchKind.IDENTITY_UNREADABLE)
+    }
+
+    private fun report(kind: LaunchKind) {
+        val exits = synchronized(lock) { earlyExits }
+        val at = clock()
+        reports.update { last -> LaunchReport(kind, at, if (last?.kind == kind) last.repeats + 1 else 1, exits) }
     }
 
     private suspend fun launchLogged(): LaunchOutcome? =
@@ -239,6 +264,11 @@ internal class HelperAutoLaunch(
         private const val TAG = "PhoneAgentHelperLaunch"
 
         private val slot = AutoLaunchSlot()
+
+        private val reported = MutableStateFlow<LaunchReport?>(null)
+
+        /** The last automatic launch in this process ([HelperAutoLaunch]), or `null` before the first. */
+        val reports: StateFlow<LaunchReport?> = reported.asStateFlow()
 
         /**
          * When the built-in client is supported and paired: the first call starts automatic launches
@@ -257,6 +287,15 @@ internal class HelperAutoLaunch(
             }
         }
 
+        /**
+         * The user asked to try again: when automatic launches are on, the early-exit count starts
+         * over and a launch is requested at once ([retryNow]); otherwise as [startIfPaired]. Like
+         * that, it may read the pairing record from disk: not on the main thread.
+         */
+        fun retryNow(context: Context) {
+            if (!slot.retry()) startIfPaired(context)
+        }
+
         @RequiresApi(Build.VERSION_CODES.S)
         private fun create(
             app: Context,
@@ -269,7 +308,7 @@ internal class HelperAutoLaunch(
             val launcher = HelperLauncher(adb, helper, command, config.handoffTimeoutMs)
             val logFailures = CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed", failure) }
             val scope = CoroutineScope(SupervisorJob() + dispatcher + logFailures)
-            return HelperAutoLaunch(helper, launcher::launch, scope, config, SystemClock::elapsedRealtime)
+            return HelperAutoLaunch(helper, launcher::launch, scope, config, reported, SystemClock::elapsedRealtime)
         }
 
         /** The app's helper client as the launcher sees it. */
@@ -300,6 +339,14 @@ internal class AutoLaunchSlot {
             return false
         }
         started = create().also { it.start() }
+        return true
+    }
+
+    /** Tells the started instance the user asked to try again ([HelperAutoLaunch.retryNow]); `false` when none is. */
+    @Synchronized
+    fun retry(): Boolean {
+        val auto = started ?: return false
+        auto.retryNow()
         return true
     }
 }
