@@ -1,0 +1,139 @@
+# ToolServer：无状态的双时代 MCP 服务器，电脑当作模型驱动主循环
+
+- 日期：2026-11-13
+- 状态：采纳
+
+## 背景
+
+phase1 D9、§8 要求手机上有一个 ToolServer：电脑上的 agent 和评测 harness 经 MCP（Streamable HTTP）调用手机，分两层接口。
+
+- 工具级：`phone_*`，和 App 内是同一份 ToolRegistry，同样经过 PolicyEngine。
+- 任务级：`task_run`、`task_status`、`task_wait`、`task_cancel`。
+
+约束：
+
+- 只监听 127.0.0.1，要令牌。
+- 铁律 1（模型可见即已记录）、铁律 2（主循环只经固定拦截点扩展）、铁律 3（安全判定只在 PolicyEngine）、铁律 4（不暴露任意 shell）、铁律 5（每次调用带 taskId）都要成立。
+
+MCP 规格在 2026-07-28 版有大改（2026-11-13 核对 modelcontextprotocol.io 和 context7）：
+
+- 协议变成无状态：没有 `initialize` 握手，没有 `Mcp-Session-Id`，没有 GET 流，也没有 `ping`。
+- 每个请求在 `_meta` 和 `MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 几个头里自带版本和身份。
+- HTTP 上关闭响应流就是取消。
+
+在用的客户端里，还有大量只会旧版握手的：2025-11-25、2025-06-18。
+
+设计清单见协调目录 `reports/wp10/design.md`，逐条决定见 `reports/wp10/decisions.md`（D1–D23）。
+
+## 决定
+
+### 1. 协议版本：两代都支持，都不保存状态
+
+- **服务的版本**：2026-07-28（现行），加上旧版 2025-11-25、2025-06-18。
+- **不支持的**：2025-03-26 及更早，以及 2024-11-05 的 HTTP+SSE 传输。
+- **怎么判断一个请求属于哪一代**（`McpDispatcher`）：
+  - `initialize`：只要版本头不是现行版本，就走旧版握手。协商结果是客户端要的旧版本；客户端要的不在服务范围内，就回 2025-11-25。**不发会话号**，规格允许服务器不分配会话。
+  - 版本头是 2026-07-28：按现行版本检查。
+    - `_meta` 里必须有 `protocolVersion` 和 `clientCapabilities`，否则回 400 + `-32602`。
+    - `_meta` 里的版本要和请求头一致；`Mcp-Method` 要和请求体一致；`tools/call` 的 `Mcp-Name` 解码 base64 后要和 `params.name` 一致。任一不符回 400 + `-32020`。
+  - 版本头是服务范围内的旧版本：按那个版本回答。
+  - 没有版本头：400 + `-32020`，这一条按规格 Server Validation。
+  - 其他版本：400 + `-32022`，`data` 里列出服务的版本。
+- **方法不存在**：现行版本回 404，旧版回 200，都是 `-32601`。
+- **批处理**：回 400 + `-32600`。
+- **客户端发来的 response**：回 400。
+- **合法 JSON 的边界检查**：嵌套超过 64 层、对象里有重复的 key，都在解析前用一次线性扫描拒绝，不用正则。
+- **错误信息**：一律是固定的英文文字。除了 `-32022` 规格要求带回的 `requested`，不回显客户端的任何值。
+
+### 2. 工具级：电脑当作模型（ClientDriver，B 段）
+
+core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑发来的一个 `tools/call`。调用照常走 `AgentLoop`：
+
+- 回复校验；
+- `tool/call` → `toolPreExecute`（PolicyEngine 是最后一道）→ 确认或转交（都在手机上）→ `tool/started` → 执行 → `tool/result`。
+
+电脑收到的，是这次调用 `tool/result` 的模型视图（`ToolResult.toPart`，`CallToolResult.of` 投影）。投影规则：
+
+- 逐个 Part 对应，Text 变 text 块，Image 变 base64 的 image 块，顺序不变；
+- `isError` 等于 `status != OK`；
+- `_meta` 只带 `dev.phoneagent/status`、`task`、`call` 三个键；
+- `details` 和 `control` 不出手机；
+- 图片的 blob 读不到时不回结果（`-32603`），也不另编文字。
+
+**屏幕元数据**：等 WP17 B1 的 `screenPart` 合入后，`_meta` 再加 `dev.phoneagent/screen`（D11）。
+
+**agent 包一行不改**。电脑的调用归到一个按令牌建的"电脑任务"：它是普通任务，有自己的 TaskId 和 session 日志，占唯一的任务槽。
+
+**需要确认的动作**：
+
+- 调用阻塞，等手机上的用户点；
+- 客户端断开就停止这次运行，确认卡撤回；
+- 设置成"无人值守"时直接拒绝。
+
+细节在 B、C 段落地，见 design.md §3。
+
+### 3. tools/list 和 instructions：和 App 同一份定义
+
+- **tools/list**：
+  - `name`、`description`、`inputSchema` 就是 `ToolDef` 的原样；
+  - annotations 由 `RiskClass` 推导：READ 只读，其他都标 destructive、非幂等；全部 openWorld；
+  - 结果不分页。现行版本还带 `ttlMs`（24 小时）和 `cacheScope: "private"`。
+- **暴露的工具**：PHONE 组的 10 个，加上 `hand_to_user`。
+- **instructions**：MCP 引导块（`McpInstructions.INTRO`）加上 `SystemPrompt.SCREEN_FORMAT` 原块。这几块同时也是电脑任务的系统提示，所以 `request/header` 记下的就是电脑看到的东西。
+- **金样**：都在 `prompt-surface/mcp/`。
+
+### 4. 包和覆盖
+
+- **`core.protocol` 是能力包**，`core.protocol.http` 也算在它里面（`PackageDependencyTest` 有反例）：
+  - 可以引用契约包，最高到 agent；
+  - 不引用任何别的能力包：工具清单和屏幕格式块都由装配作为值传进来；
+  - agent 等契约包不认识它。
+- **覆盖门槛**：`core.protocol` 和 `core.protocol.http` 都进 `koverVerifyCritical`，要求 100% 分支覆盖。
+
+### 5. HTTP、令牌和服务（B、C 段，这里只记结论）
+
+- **HTTP 服务**：手写 HTTP/1.1，放在 `core.protocol.http`，不新增依赖。
+  - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。
+  - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
+  - 只绑 127.0.0.1，默认端口 47311，默认关闭。
+  - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
+- **令牌**：
+  - 由电脑上的脚本生成，经一个只接受 shell uid 的 ContentProvider，把它的 SHA-256 交给手机；
+  - 手机只存摘要，比较用常量时间；
+  - 令牌和摘要都不进 logcat。
+- **前台服务**：用单独的 `ToolServerService`。
+
+### 6. 旧版里断线也算取消（D3）
+
+旧版规格说，客户端断线 SHOULD NOT 当作取消，要等 `notifications/cancelled`。我们不支持续传：流一断，结果就送不到了。为一个没人会收到结果的 GUI 动作继续执行，比停下更危险，所以旧版的断线也按取消处理：停止这次运行，确认卡撤回，调用记 CANCELLED。这是有意偏离那条 SHOULD NOT。`notifications/cancelled` 照样有效（`McpOutcome.Cancel`）。
+
+## Alternatives considered
+
+- **只做现行版本**：2026-11 还有不少客户端只会旧版握手，接不上。**只做旧版**：现行版本的客户端先发现行请求，旧版服务器回的 400 认不出来，客户端只能自己退回去，有的客户端不会退。所以两代都做。
+- **旧版发会话号、在服务器上保存会话状态**：多出一份连接状态要管（过期、DELETE、404），而规格允许服务器不发。工具调用归哪个任务按令牌定，不按连接定，和现行版本的无状态模型一致。
+- **另写一个派发器，直接调 `Tool.execute`**：PolicyContext 的推导、屏幕判定（WITHHELD）、执行事实、单提示锁、停止和修复都要再写一遍，两份实现迟早不一致，危及铁律 1、3。**给 AgentLoop 加一个"外部步骤"入口**：要改 agent 包和 phase1 §3.8，效果和 ClientDriver 一样，代码更多。
+- **需要确认的动作先回 pending**：主循环里那个调用这时还没有结果，下一个调用照样得等，而且电脑看到的和日志对不上。**用 MCP 的 tasks 扩展**：客户端支持情况不明，M2 以后再评估。**用 elicitation 让电脑那边确认**：违反"花钱确认只能在手机上点"。
+- **用官方 MCP Kotlin SDK（`kotlin-sdk-server` 0.16.0）**：会带上整套 Ktor 3.5.2 和 kotlin-logging；对 2026-07-28 支持到什么程度没核实；边界校验和各项上限也不由我们控制。
+- **用 Ktor server CIO 3.6.1**：依赖树大（ktor-server-core 会拉进 kotlin-reflect、typesafe config、slf4j-api），慢连接和头大小的限制要去查 CIO 的配置。
+- **用 NanoHTTPD 2.3.1**：2016 年以后没有发布，没有 SSE。
+- **令牌的交付方式**：
+  - `run-as` 读文件：release 构建用不了，手机上还得存明文；
+  - 设置页显示：用户得手抄，录屏和截图会带出去；
+  - 打进 logcat：违反隐私规则；
+  - 写到 /sdcard：别的 App 能读。
+
+  所以选 shell 专用的 provider，只交摘要。
+- **把 MCP 类型放进契约包**：只有 assembly 需要组合它们，放进契约包会让 agent 能看到电脑驱动。
+
+## 后果
+
+- **对客户端的要求**：
+  - 要能配 Bearer 请求头。只支持 OAuth 的客户端连不上，我们不实现 MCP 的 OAuth 授权，规格允许自定义认证。
+  - 现行版本的客户端必须发齐 `Mcp-Method`、`Mcp-Name`，不发的会被拒绝。
+- **确认等待可能比客户端默认的工具超时长**（电脑任务默认等 5 分钟）。要在接入说明里写明，让用户调高超时；客户端带了 progressToken 时，等待期间会收到进度通知。
+- **契约变更**：电脑任务的请求头协议记 `ModelProtocol.EXTERNAL`（D7，B 段）。
+- **什么时候重新评估**：
+  - 规格变了（2026-07-28 刚发布几个月）；
+  - 主流客户端都用上了现行版本：可以去掉旧版；
+  - 客户端需要 chunked 请求体：C 段用真客户端实测，结果报给协调者；
+  - 要支持局域网监听：M1 没有这个设置项，要做必须另写 ADR。

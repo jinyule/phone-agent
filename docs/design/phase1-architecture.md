@@ -858,6 +858,18 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 | 工具级 | `phone_*` 系列 | 与 §5 是同一份 ToolRegistry，同样经过 PolicyEngine；花钱确认**只能在手机上点** |
 | 任务级 | `task_run(prompt)`、`task_status`、`task_wait`、`task_cancel` | 把整件事交给手机上的 agent |
 
+**协议**（ADR 2026-11-13-toolserver）
+- 一个端点 `POST /mcp`。现行的 2026-07-28 和旧版 2025-11-25、2025-06-18 都支持，两代都不保存状态：
+  - 旧版的 `initialize` 照常回答，但不发会话号；
+  - 版本按每个请求的头和 `_meta` 判断；
+  - 协议类型和分派在 `core.protocol`，它是能力包，分支覆盖 100%。
+- 工具级调用由 ClientDriver 接进主循环：电脑就是这个任务的"模型"，每个调用都照常经过 PolicyEngine 和屏幕判定。电脑收到的，就是日志里这次调用的 `tool/result`。
+- **取消**：现行版本里，关闭响应流就是取消。旧版规格说断线 SHOULD NOT 当作取消，我们有意偏离，照样当取消：
+  - 我们不支持续传，流一断，结果就送不到了；
+  - 为一个没人会收到结果的 GUI 动作继续执行，比停下更危险。
+
+  所以断线以后会停止这次运行、撤回确认卡，调用记 CANCELLED。
+
 用途：
 - PC 上的 coding agent 可以直接驱动手机；
 - `eval/` 的 PC harness 通过它批量跑任务；
