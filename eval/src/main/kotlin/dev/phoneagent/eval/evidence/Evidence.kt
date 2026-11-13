@@ -4,6 +4,7 @@ import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.task.WebPage
+import java.util.Locale
 
 /**
  * How a run drives the phone (design §5): [A] runs core's loop on the PC with the phone's tools
@@ -13,6 +14,13 @@ internal enum class RunMode {
     A,
     B,
 }
+
+/** The directory of run [n] of task [taskId] in [mode], under the run directory (design §5.7). */
+internal fun evidenceDir(
+    taskId: String,
+    mode: RunMode,
+    n: Int,
+): String = "$taskId/${mode.name.lowercase(Locale.ROOT)}-$n/"
 
 /**
  * Everything the judge reads about one run of [task] (design §5.3).
