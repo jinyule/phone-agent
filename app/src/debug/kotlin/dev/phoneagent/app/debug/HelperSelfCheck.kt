@@ -21,7 +21,8 @@ import kotlin.concurrent.thread
  * ```
  *
  * `handoff` (the default) checks the connection; `display` walks through the display and input
- * capabilities ([DisplaySelfCheck]). Logs each step under the `PhoneAgentSelfCheck` tag and
+ * capabilities ([DisplaySelfCheck]); `surfaces` runs one step of the WP14 B device scenarios
+ * ([SurfaceSelfCheck]) with `--es step …`. Logs each step under the `PhoneAgentSelfCheck` tag and
  * returns the verdict as the broadcast's result data; the broadcast always finishes, with a
  * `FAIL: …` when the helper or the check threw. Exported only to holders of DUMP (shell): `am`
  * cannot reach unexported receivers.
@@ -38,6 +39,8 @@ class HelperSelfCheckReceiver : BroadcastReceiver() {
                 scenario = scenario,
                 expect = intent.getIntExtra("expect", 0),
                 cold = intent.getBooleanExtra("cold", false),
+                step = intent.getStringExtra("step"),
+                text = intent.getStringExtra("text"),
             )
         thread(name = "helper-selfcheck") {
             HelperSelfCheck.report({ HelperSelfCheck.run(context, HelperClient.of(context).state, request) }) {
@@ -61,6 +64,8 @@ internal object HelperSelfCheck {
         val scenario: String,
         val expect: Int = 0,
         val cold: Boolean = false,
+        val step: String? = null,
+        val text: String? = null,
     )
 
     /**
@@ -105,8 +110,15 @@ internal object HelperSelfCheck {
                     capabilities(state) { LaunchGateSelfCheck(state.core, request.expect, request.cold).run() }
             }
 
+            "surfaces" -> {
+                listOf(header) + SurfaceSelfCheck.run(context, request.step.orEmpty(), request.text)
+            }
+
             else -> {
-                listOf("unknown scenario '${request.scenario}'", "FAIL: scenario must be handoff, display or launch")
+                listOf(
+                    "unknown scenario '${request.scenario}'",
+                    "FAIL: scenario must be handoff, display, launch or surfaces",
+                )
             }
         }
     }
