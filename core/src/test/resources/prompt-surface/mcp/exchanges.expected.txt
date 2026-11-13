@@ -1,0 +1,135 @@
+## discover
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: server/discover
+> {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 200
+< {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18"],"capabilities":{"tools":{}},"instructions":"（说明）","ttlMs":86400000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"phoneagent","version":"1.2.3"}}}}
+
+## tool list
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 200
+< {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","tools":[{"name":"phone_observe","description":"Test tool phone_observe.","inputSchema":{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":true}},{"name":"phone_tap","description":"Test tool phone_tap.","inputSchema":{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}],"ttlMs":86400000,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"phoneagent","version":"1.2.3"}}}}
+
+## a call, and the answer to it
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call · Mcp-Name: phone_tap
+> {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"},"progressToken":"pt"},"name":"phone_tap","arguments":{"ref":"e5"}}}
+= call phone_tap {"ref":"e5"} in 2026-07-28, progress token "pt", client Implementation(name=pc-client, version=0.9)
+< {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1","io.modelcontextprotocol/serverInfo":{"name":"phoneagent","version":"1.2.3"}}}}
+
+## unknown tool
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call · Mcp-Name: run_shell
+> {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}},"name":"run_shell"}}
+< 200
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params: Unknown tool"}}
+
+## Mcp-Name differs
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call · Mcp-Name: phone_observe
+> {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}},"name":"phone_tap"}}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch: Mcp-Name is missing or does not match params.name"}}
+
+## Mcp-Method differs
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/call
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch: Mcp-Method is missing or does not match the method"}}
+
+## _meta version differs from the header
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-11-25","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch: MCP-Protocol-Version does not match _meta"}}
+
+## no _meta
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list"}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params: _meta needs io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities"}}
+
+## removed method
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: ping
+> {"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 404
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}
+
+## pagination
+> MCP-Protocol-Version: 2026-07-28 · Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}},"cursor":"c"}}
+< 200
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params: this server does not paginate"}}
+
+## unsupported version
+> MCP-Protocol-Version: 2099-01-01 · Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25","2025-06-18"],"requested":"2099-01-01"}}}
+
+## no version header
+> Mcp-Method: tools/list
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"pc-client","version":"0.9"}}}}
+< 400
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch: MCP-Protocol-Version is missing; served: 2026-07-28, 2025-11-25, 2025-06-18"}}
+
+## legacy initialize
+> (no MCP headers)
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+< 200
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"phoneagent","version":"1.2.3"},"instructions":"（说明）"}}
+
+## legacy ping
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":1,"method":"ping"}
+< 200
+< {"jsonrpc":"2.0","id":1,"result":{}}
+
+## legacy tool list
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":1,"method":"tools/list"}
+< 200
+< {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"phone_observe","description":"Test tool phone_observe.","inputSchema":{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":true}},{"name":"phone_tap","description":"Test tool phone_tap.","inputSchema":{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}]}}
+
+## legacy call
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_observe"}}
+= call phone_observe {} in 2025-11-25, progress token null, client null
+< {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"已点击。"},{"type":"text","text":"screen s5 · …"}],"isError":false,"_meta":{"dev.phoneagent/status":"OK","dev.phoneagent/task":"task-1","dev.phoneagent/call":"mcp-1"}}}
+
+## legacy unknown method
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":1,"method":"server/discover"}
+< 200
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}
+
+## legacy cancellation
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}
+< 202, cancel request 3
+
+## notification
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+< 202
+
+## not JSON
+> MCP-Protocol-Version: 2026-07-28
+> {"jsonrpc"
+< 400
+< {"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}
+
+## batch
+> MCP-Protocol-Version: 2025-11-25
+> [{"jsonrpc":"2.0","id":1,"method":"ping"}]
+< 400
+< {"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request: the body must be one JSON object, not a batch"}}
+
+## null id
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":null,"method":"ping"}
+< 400
+< {"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request: id must be a string of at most 128 characters or an integer"}}
+
+## repeated key
+> MCP-Protocol-Version: 2025-11-25
+> {"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/list"}
+< 400
+< {"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid request: an object repeats a key"}}

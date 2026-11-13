@@ -52,10 +52,13 @@ class PackageDependencyTest {
                 "adb/UsesIds.kt: isolated capability adb must not use contract ids",
                 "agent/KnowsAdapter.kt: contract agent must not use capability model.openai",
                 "agent/KnowsAssembly.kt: contract agent must not use the assembly",
+                "agent/KnowsProtocol.kt: contract agent must not use capability protocol",
                 "agent/TemplateBypass.kt: contract agent must not use capability storage",
                 "assembly/RunsAdb.kt: the assembly must not use isolated capability adb",
                 "model/openai/KnowsScreen.kt: capability model.openai must not use capability screen",
                 "ports/KnowsSession.kt: contract ports (layer 1) must not use session (layer 4)",
+                "protocol/KnowsTools.kt: capability protocol must not use capability tools",
+                "protocol/http/KnowsScreen.kt: capability protocol must not use capability screen",
                 "screen/MarksRisk.kt: capability screen must not use capability policy.rules",
                 "text/UsesIds.kt: contract text (layer 0) must not use ids (layer 0)",
                 "tool/UsesAdb.kt: contract tool must not use capability adb",
@@ -109,6 +112,8 @@ class PackageDependencyTest {
         assertEquals(Unit.Capability("storage"), Unit.of("$BASE.storage"))
         assertEquals(Unit.Assembly, Unit.of("$BASE.assembly"))
         assertEquals(Unit.Assembly, Unit.of("$BASE.assembly.parts"))
+        assertEquals(Unit.Capability("protocol"), Unit.of("$BASE.protocol"))
+        assertEquals(Unit.Capability("protocol"), Unit.of("$BASE.protocol.http"))
         assertEquals(null, Unit.of("kotlinx.serialization"))
         assertEquals("$BASE.model", packageOfImport("$BASE.model.Part.Text", wildcard = false))
         assertEquals("$BASE.model", packageOfImport("$BASE.model.Part", wildcard = true))
