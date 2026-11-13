@@ -11,15 +11,18 @@ import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -179,7 +182,61 @@ class SurfaceFollowTest {
             )
         }
 
+    /**
+     * Every capability published while [change] happens during the probe (as its window is shown),
+     * and how many probes ran, of the first helper and then of whichever is current.
+     */
+    private suspend fun TestScope.changedDuringTheProbe(change: (FakeSource, FakeDevice) -> Unit): String {
+        val source = FakeSource()
+        val device = FakeDevice()
+        val first = FakeHost()
+        val show = first.showWindow
+        first.showWindow = { displayId ->
+            change(source, device)
+            show(displayId)
+        }
+        device.host = first
+        val surfaces = helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler))
+        val published = ArrayList<SurfaceCapability>()
+        val every = UnconfinedTestDispatcher(testScheduler)
+        backgroundScope.launch(every) { surfaces.capability.collect { published += it } }
+        val probing = FakeHelperCore(pid = 100)
+        source.connect(probing)
+        runCurrent()
+        testScheduler.advanceTimeBy(SurfaceConfig().capabilityWaitMs)
+        runCurrent()
+        val probes = (listOf(probing) + listOfNotNull(source.helper as? FakeHelperCore)).distinct()
+        return "$published, probes ${probes.map { helper -> helper.calls.count { it == "probe" } }}"
+    }
+
+    @Test
+    fun aProbeWhoseHelperOrServiceChangedMeanwhileIsNotPublished() =
+        runTest {
+            // Review probe P5, and the helper's own change: nothing of the old pair is ever published.
+            val next = FakeHelperCore(pid = 101)
+            val got =
+                listOf(
+                    changedDuringTheProbe { _, device -> device.host = FakeHost() },
+                    changedDuringTheProbe { _, device -> device.host = null },
+                    changedDuringTheProbe { source, _ -> source.connect(next) },
+                )
+
+            val noHelper = unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_HELPER)
+            val noService = unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_SERVICE)
+            val unknown = SurfaceCapability.Unknown
+            assertEquals(
+                listOf(
+                    "${listOf(noHelper, unknown, available)}, probes [2]",
+                    "${listOf(noHelper, unknown, noService)}, probes [1]",
+                    "${listOf(noHelper, unknown, available)}, probes [1, 1]",
+                ),
+                got,
+            )
+        }
+
     private companion object {
+        const val NO_HELPER = "the privileged helper is not connected"
+        const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
         const val HOUR_MS = 3_600_000L
         const val LATCH_S = 10L
         const val THREADS = 4

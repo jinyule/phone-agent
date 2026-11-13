@@ -50,7 +50,8 @@ import java.util.concurrent.ConcurrentHashMap
  * display; a display is made only with the helper and the service last probed.
  *
  * Each probe runs in its own job on `scope` ([ProbeRuns]). A change to another helper or connection
- * cancels it without waiting for it; a change that leaves both as they are leaves it alone. A
+ * cancels it without waiting for it; a change that leaves both as they are leaves it alone. Its
+ * result is published under the lock, only while its helper and connection are still current. A
  * failure other than cancellation, in the probe or while following a change, is PROBE_FAILED naming
  * only the exception's class ([failedWith]), and the next change is followed as usual.
  * [agentDisplay] waits for a probe under way at most [SurfaceConfig.capabilityWaitMs], then gives
@@ -244,8 +245,16 @@ internal class HelperSurfaces(
             // A helper that starts restores whatever an earlier one left muted.
             leftMuted.value = if (helper == null) leftMuted.value + left else emptySet()
             probes.follow(dueProbe(helper, host)) { probe, result ->
-                publish(probe, result)
-                Log.i(HeldDisplay.TAG, "helper ${probe.helper.pid}: $result; ${prober.lastWindowCheck}")
+                // Only while its helper and connection are still the current ones; else Unknown
+                // stays, and the follow queued for that change goes on from there.
+                val current =
+                    mutex.withLock {
+                        val still = probe.isFor(source.current(), device.accessibility.value)
+                        if (still) publish(probe, result)
+                        still
+                    }
+                val note = if (current) "" else " (not published: the helper or the service changed)"
+                Log.i(HeldDisplay.TAG, "helper ${probe.helper.pid}: $result$note; ${prober.lastWindowCheck}")
             }
         }
     }

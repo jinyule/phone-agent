@@ -16,11 +16,11 @@ internal class Probe(
     val helper: HelperCore,
     val host: ScreenHost,
 ) {
-    /** Whether it was of [other]'s pid and of the very connection [connection]. */
+    /** Whether it was of [other]'s pid and of the very connection [connection]; never of no helper. */
     fun isFor(
-        other: HelperCore,
+        other: HelperCore?,
         connection: ScreenHost?,
-    ): Boolean = other.pid == helper.pid && connection === host
+    ): Boolean = other?.pid == helper.pid && connection === host
 }
 
 /**
