@@ -37,3 +37,4 @@ rootProject.name = "phone-agent"
 include(":core")
 include(":privileged")
 include(":app")
+include(":eval")

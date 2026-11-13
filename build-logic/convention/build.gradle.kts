@@ -49,6 +49,10 @@ gradlePlugin {
             id = "phoneagent.coverage"
             implementationClass = "dev.phoneagent.buildlogic.CoverageConventionPlugin"
         }
+        register("eval") {
+            id = "phoneagent.eval"
+            implementationClass = "dev.phoneagent.buildlogic.EvalConventionPlugin"
+        }
         register("sessionFormat") {
             id = "phoneagent.session-format"
             implementationClass = "dev.phoneagent.buildlogic.SessionFormatConventionPlugin"
