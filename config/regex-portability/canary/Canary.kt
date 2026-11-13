@@ -64,3 +64,4 @@ val delimiter = java.util.Scanner("a").useDelimiter("""\s*,""")
 val skipped = java.util.Scanner("a").skip("""\d""")
 val crossFileVal = Regex(LOOSE)
 fun inTemplate(s: String) = "${Regex("\\s+").matches(s)}"
+val computed: String = "x"; get() = field + """\s+"""; val viaGetter = Regex(computed)

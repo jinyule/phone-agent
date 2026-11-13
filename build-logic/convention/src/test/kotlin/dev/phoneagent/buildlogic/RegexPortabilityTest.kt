@@ -217,6 +217,29 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun `a val with a getter does not resolve, though it has a value`() {
+        // reports/wp-icu/r2/codex-evidence/new-probes/Getter.kt, then the other ways to write a getter.
+        val source =
+            """
+            private val computed: String = "x"
+                get() = field + "${BS}${BS}s+"
+            internal fun getterProbe(): Regex = Regex(computed)
+            val sameLine = "x"; get() = field + "."
+            val a = Regex(sameLine)
+            val annotated = "x"
+                @Suppress("x") get() { return field + "." }
+            val b = Regex(annotated)
+            private val hidden = "x"
+                private get() = field + "."
+            val c = Regex(hidden)
+            val plain = "a.b"
+            @get:JvmName("other") val other = "x"
+            val d = Regex(plain)
+            """.trimIndent()
+        assertEquals(listOf("3 unresolved", "5 unresolved", "8 unresolved", "11 unresolved", "14 ."), found(source))
+    }
+
+    @Test
     fun `options must be named as such, or the regex is unresolved`() {
         val source =
             """

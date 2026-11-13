@@ -550,7 +550,8 @@ object RegexPortability {
      * A `val` or `var` named [name] outside any function, in the class or object [container] (`null`:
      * the top level; `""`: an anonymous object; a companion's is its class's). [operands] are its value
      * when that is literals and names joined by `+` and nothing may change it; `null` otherwise
-     * (a `var`, an `open`, `override` or `abstract` one, a getter, a delegate, any other expression).
+     * (a `var`, an `open`, `override` or `abstract` one, a getter, also one after a value, a delegate,
+     * any other expression).
      * Only a [constant] one resolves in another file.
      */
     private class Declaration(
@@ -706,7 +707,7 @@ object RegexPortability {
 
             /**
              * `[: Type] = <literals and names joined by +>` at [at], as those operands; `null` if it is
-             * anything else.
+             * anything else, or a getter with a body follows ([getterAt]), which may return anything.
              */
             private fun value(at: Int): List<Operand>? {
                 var start = at
@@ -714,7 +715,37 @@ object RegexPortability {
                 if (!tokens.mark(start, '=')) return null
                 val (operands, end) = concatenation(tokens, start + 1) ?: return null
                 val after = tokens.getOrNull(end)
-                return if (after is Mark && after.char in CONTINUATIONS) null else operands
+                return if ((after is Mark && after.char in CONTINUATIONS) || getterAt(end)) null else operands
+            }
+
+            /**
+             * Whether a getter with a body (`get() = …`, `get() { … }`) starts at [at], the end of a
+             * property's value: after a `;`, modifiers and annotations, as the next line may write it.
+             */
+            private fun getterAt(at: Int): Boolean {
+                var i = if (tokens.mark(at, ';')) at + 1 else at
+                while (true) {
+                    i =
+                        when {
+                            tokens.word(i) in MODIFIERS -> i + 1
+                            tokens.mark(i, '@') -> annotationEnd(i)
+                            else -> return tokens.word(i) == "get" && tokens.mark(i + 1, '(')
+                        }
+                }
+            }
+
+            /** The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, `@get:A`, with its arguments. */
+            private fun annotationEnd(at: Int): Int {
+                var i = at + 1
+                while (tokens.word(i) != null && (tokens.mark(i + 1, '.') || tokens.mark(i + 1, ':'))) i += 2
+                i++
+                var depth = 0
+                while (i < tokens.size && (depth > 0 || tokens.mark(i, '('))) {
+                    if (tokens.mark(i, '(')) depth++
+                    if (tokens.mark(i, ')')) depth--
+                    i++
+                }
+                return i
             }
 
             /**
