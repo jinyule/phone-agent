@@ -28,8 +28,9 @@ import java.io.IOException
  * Only a move the helper refused while the app is still on top of the main display is a
  * [ScreenUnavailableException] (it stays with the user); any other failure leaves it unknown where
  * the app is (a plain [IOException]). Once the helper answered the move, the app's packages are
- * muted again however the wait ends, a cancellation included, unless that helper is no longer the
- * connected one: the display, and the app on it, went with it.
+ * muted again however the take-back ends, a cancellation included, even one that comes while the
+ * helper moves it, unless that helper is no longer the connected one: the display, and the app on
+ * it, went with it.
  */
 internal class TaskMoves(
     private val io: CoroutineDispatcher,
@@ -81,9 +82,12 @@ internal class TaskMoves(
         task: Int,
         connected: () -> Boolean,
     ) {
-        val moved = withContext(io + NonCancellable) { held.helper.moveTask(task, held.displayId) }
-        if (!moved) throw notBack(held, task)
+        // Set inside the move's block: a cancellation of a caller off [io] that comes during the
+        // move drops the block's result when the block ends, not this.
+        var moved = false
         try {
+            withContext(io + NonCancellable) { moved = held.helper.moveTask(task, held.displayId) }
+            if (!moved) throw notBack(held, task)
             val onTop =
                 withTimeoutOrNull(config.takeBackWaitMs) {
                     while (held.helper.topTask(held.displayId) != task) delay(config.pollMs)
@@ -97,7 +101,7 @@ internal class TaskMoves(
         } finally {
             // Moved back: on the agent display, on top or not, so muted again; a helper that is no
             // longer connected is shutting down, and a mute it sets now may outlive its restore.
-            if (connected()) held.setAll(muted = true)
+            if (moved && connected()) held.setAll(muted = true)
         }
     }
 

@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -241,6 +242,32 @@ class TakeBackTest {
 
             assertEquals("cancelled true, calls [], then back on its own display", other)
             assertEquals("cancelled true, calls [], then back on its own display", onIo)
+        }
+
+    /**
+     * A take-back whose caller, on [io] or not, is cancelled while the helper moves the app back
+     * (WP14 r2 S1): what is on top of the agent display then, and whether the app is muted again.
+     */
+    private suspend fun TestScope.cancelledWhileTheHelperMovesIt(callerOnIo: Boolean): String {
+        val io = StandardTestDispatcher(testScheduler)
+        val surfaces = surfaces(io)
+        val (display, ticket) = handedOver(surfaces)
+        lateinit var caller: Job
+        helper.onCall = { call -> if (call == "moveTask 77 ${display.displayId}") caller.cancel() }
+        caller = launch(if (callerOnIo) io else EmptyCoroutineContext) { surfaces.takeBack(ticket) }
+        caller.join()
+        helper.onCall = {}
+        return "cancelled ${caller.isCancelled}, on top ${helper.top[display.displayId]}, muted ${helper.muted}"
+    }
+
+    @Test
+    fun aCallerCancelledWhileTheHelperMovesTheAppBackMutesItAgain() =
+        runTest {
+            val offIo = cancelledWhileTheHelperMovesIt(callerOnIo = false)
+            val onIo = cancelledWhileTheHelperMovesIt(callerOnIo = true)
+
+            val back = "cancelled true, on top 77, muted {com.mail=true}"
+            assertEquals(listOf("off io: $back", "on io: $back"), listOf("off io: $offIo", "on io: $onIo"))
         }
 
     /**
