@@ -99,6 +99,17 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun `a name bound in the code of a template inside a template does not resolve`() {
+        // claude-r3 S3 (OWN-B): reports/wp-icu/claude-r3-evidence/probes/N1NestedBinding.kt, with N0Const.kt.
+        val other = "B.kt" to "const val cut = \"x\"\n"
+        val source =
+            """
+            fun n1() = "a${'$'}{"b${'$'}{run { val cut = "${BS}${BS}s+"; Regex(cut) }}"}"
+            """.trimIndent()
+        assertEquals(listOf("1 unresolved"), found(source, other))
+    }
+
+    @Test
     fun `a pattern built any other way is unresolved`() {
         val source =
             """
@@ -272,6 +283,18 @@ class RegexPortabilityTest {
             val d = Regex(plain)
             """.trimIndent()
         assertEquals(listOf("3 unresolved", "6 unresolved", "9 unresolved", "12 ."), found(source))
+    }
+
+    @Test
+    fun `a getter after a qualified annotation does not resolve`() {
+        // claude-r3 S3 (OWN-A): reports/wp-icu/claude-r3-evidence/probes/G10QualifiedAnnotations.kt.
+        val source =
+            """
+            private val g10: String = "x"
+                @kotlin.Suppress("x") @Deprecated("y") private get() = field + "${BS}${BS}s+"
+            val a = Regex(g10)
+            """.trimIndent()
+        assertEquals(listOf("3 unresolved"), found(source))
     }
 
     @Test
