@@ -43,9 +43,12 @@ internal class HeldDisplay(
         setMuted(packageName, true)
     }
 
+    /** The packages muted for the task, in the order they were. */
+    fun mutes(): List<String> = synchronized(muted) { muted.toList() }
+
     /** Sets every remembered package [muted] or not, keeping them remembered. */
     fun setAll(muted: Boolean) {
-        synchronized(this.muted) { this.muted.toList() }.forEach { setMuted(it, muted) }
+        mutes().forEach { setMuted(it, muted) }
     }
 
     /** Unmutes [packageName] and forgets it; false when it was not muted for this task. */

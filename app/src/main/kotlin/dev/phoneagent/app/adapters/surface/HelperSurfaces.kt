@@ -62,7 +62,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
  * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
- * display outside a handoff ([shownOnMain]) is unmuted and forgotten.
+ * display outside a handoff ([shownOnMain]) is unmuted and forgotten. The mutes of displays lost
+ * with a helper that went are [mutedOnLostDisplays] until a helper comes again.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  */
@@ -85,6 +86,16 @@ internal class HelperSurfaces(
 
     /** Tasks whose display went with its helper (app-internal, design §7: the run is ended). */
     val lost: Flow<TaskId> = lostTasks.asSharedFlow()
+
+    private val leftMuted = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * Packages muted on agent displays lost with a helper that went, while no helper has come since
+     * (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that was killed leaves them
+     * set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts again, which restores them
+     * from its ledger. Empty while a helper is connected. For the UI to tell the user (D segment).
+     */
+    val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
 
     private val prober = SurfaceProber(device, config)
 
@@ -229,7 +240,9 @@ internal class HelperSurfaces(
         val helper = source.current()
         val host = device.accessibility.value
         mutex.withLock {
-            held.goneUnless(helper?.pid, lostTasks)
+            val left = held.goneUnless(helper?.pid, lostTasks)
+            // A helper that starts restores whatever an earlier one left muted.
+            leftMuted.value = if (helper == null) leftMuted.value + left else emptySet()
             probes.follow(dueProbe(helper, host)) { probe, result ->
                 publish(probe, result)
                 Log.i(HeldDisplay.TAG, "helper ${probe.helper.pid}: $result; ${prober.lastWindowCheck}")
@@ -299,17 +312,23 @@ internal class HelperSurfaces(
     }
 }
 
-/** Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. */
+/**
+ * Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. The
+ * packages still muted on them.
+ */
 private fun Map<TaskId, HeldDisplay>.goneUnless(
     pid: Int?,
     lost: MutableSharedFlow<TaskId>,
-) {
+): Set<String> {
+    val left = LinkedHashSet<String>()
     for ((task, display) in this) {
         if (display.gone || display.helper.pid == pid) continue
         display.gone = true
         display.frames.close()
+        left += display.mutes()
         lost.tryEmit(task)
     }
+    return left
 }
 
 /** [task]'s display, while the helper that made it is the one connected. */

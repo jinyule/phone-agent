@@ -285,6 +285,38 @@ class HelperSurfacesTest {
             assertNull(surfaces.displayOf(task))
         }
 
+    @Test
+    fun theMutesOfDisplaysLostWithTheirHelperAreKnownUntilAHelperStartsAgain() =
+        runTest {
+            // WP14 r1 B-S6: a helper that is gone may leave its mutes set until a helper starts again.
+            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
+            connected()
+            surfaces.ready(task)
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.music")
+            surfaces.shownOnMain("com.music")
+            surfaces.ready(other)
+            surfaces.started(other, "com.video")
+            surfaces.release(other)
+            val got = mutableListOf(surfaces.mutedOnLostDisplays.value)
+
+            source.connect(null)
+            runCurrent()
+            got += surfaces.mutedOnLostDisplays.value
+            surfaces.release(task)
+            got += surfaces.mutedOnLostDisplays.value
+            val next = FakeHelperCore(pid = 101)
+            connected(next)
+            got += surfaces.mutedOnLostDisplays.value
+            surfaces.ready(task)
+            surfaces.started(task, "com.mail")
+            connected(FakeHelperCore(pid = 102))
+            got += surfaces.mutedOnLostDisplays.value
+
+            val mail = setOf("com.mail")
+            assertEquals(listOf(emptySet(), mail, mail, emptySet(), emptySet<String>()), got)
+        }
+
     // handToUser (C4, C10, C14)
 
     @Test
