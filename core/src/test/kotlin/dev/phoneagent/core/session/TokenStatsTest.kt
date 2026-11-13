@@ -227,6 +227,23 @@ class TokenStatsTest {
     }
 
     @Test
+    fun `a side response counts for the request its source names, not the latest one still open`() {
+        val records =
+            listOf(
+                SessionRecord(1, 0, sideCall(opus)),
+                SessionRecord(2, 0, sideCall(haiku)),
+                SessionRecord(3, 0, answered(Usage(300, 5)), sources = listOf(1)),
+            )
+        assertEquals(
+            mapOf(
+                side(opus) to TokenTally(reported = 1, inputTokens = 300, outputTokens = 5),
+                side(haiku) to TokenTally(interrupted = 1),
+            ),
+            tokenStats(records),
+        )
+    }
+
+    @Test
     fun `a side response whose request is not in the records is not counted`() {
         val records =
             listOf(
