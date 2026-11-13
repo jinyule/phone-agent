@@ -99,6 +99,7 @@ class ToolServerTest {
         unattended: Boolean = false,
         queueLimit: Int = ClientConfig.DEFAULT_QUEUE_LIMIT,
         config: (Int) -> ToolServerConfig = { ToolServerConfig(port = it) },
+        build: (HttpRig) -> ToolServer = HttpRig::server,
     ): Running {
         val port = freePort()
         val client =
@@ -112,7 +113,7 @@ class ToolServerTest {
                 settings = TaskStarted(SecurityLevel.STANDARD, unattended = unattended),
             )
         val rig = HttpRig(scope, client, config(port))
-        val server = rig.server()
+        val server = build(rig)
         servers += server
         return Running(rig, port, server.start(scope))
     }
@@ -489,6 +490,29 @@ class ToolServerTest {
     }
 
     @Test
+    fun `accepts that fail while the socket is open are waited out, and the connection waiting is served`() {
+        val failed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val sockets = mutableListOf<FailingAccepts>()
+        val started = System.nanoTime()
+        val running =
+            serve(build = { rig ->
+                val bind = { port: Int ->
+                    FailingAccepts(ServerSocket(port, 1, loopback), failures = 3).also { sockets += it }
+                }
+                val host = ToolServer.Host(rig.time, Dispatchers.IO, { failed += it }, bind)
+                ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            })
+        assertEquals(200, exchange(running.port, Http.list(extra = listOf("Connection" to "close"))).single().status)
+        val waited = (System.nanoTime() - started) / 1_000_000
+        assertEquals(List(3) { "java.io.IOException" }, failed.toList(), "the class name only, never the message")
+        assertTrue(waited >= ACCEPT_PAUSE_MS * (1 + 2 + 4), "each failure in a row waits twice as long: $waited ms")
+
+        sockets.single().close() // As close() does, though the server's scope goes on.
+        Thread.sleep(ACCEPT_PAUSE_MAX_MS / 2)
+        assertEquals(3, failed.size, "a closed socket ends accepting, it is no failure to wait out")
+    }
+
+    @Test
     fun `a connection past the limit is told to retry`() {
         val running = serve(config = { ToolServerConfig(port = it, maxConnections = 1) })
         Raw(running.port).use { first ->
@@ -505,6 +529,26 @@ class ToolServerTest {
         val until = System.nanoTime() + 10_000_000_000
         while (!check() && System.nanoTime() < until) Thread.sleep(20)
         assertTrue(check(), "the slot is free again")
+    }
+}
+
+/** A listening socket whose first [failures] accepts fail as a full descriptor table does, message and all. */
+private class FailingAccepts(
+    private val real: ServerSocket,
+    private var failures: Int,
+) : ServerSocket() {
+    override fun accept(): Socket {
+        if (failures-- > 0) throw IOException("Too many open files MARK_ACCEPT")
+        return real.accept()
+    }
+
+    override fun isClosed(): Boolean = real.isClosed
+
+    override fun getLocalSocketAddress(): java.net.SocketAddress = real.localSocketAddress
+
+    override fun close() {
+        real.close()
+        super.close()
     }
 }
 

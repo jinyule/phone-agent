@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -28,21 +29,53 @@ import kotlin.time.TimeSource
  * 503 with `Retry-After` and closed. [close] stops listening and drops every connection; the
  * calls they streamed count as given up. Closing [tasks] is the owner's. A connection that fails
  * otherwise than by I/O (a bug, or a launcher that throws more than `IOException`) fails alone, to
- * the exception handler of the scope it was started in.
+ * the exception handler of the scope it was started in. An accept that fails while the socket is
+ * still open (a full descriptor table, say) is told to `acceptFailed` and waited out, from
+ * [ACCEPT_PAUSE_MS] doubling up to [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
  *
- * @param time the clock of the deadlines and the authentication limit (tests pass their own).
- * @param io where the blocking socket calls run: one thread per connection blocks in a read.
+ * The blocking socket calls run on [Dispatchers.IO]: one thread per connection blocks in a read.
  */
-public class ToolServer(
+public class ToolServer internal constructor(
     config: ToolServerConfig,
     tokens: TokenVerifier,
     dispatcher: McpDispatcher,
     tasks: ClientTasks,
-    time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val host: Host,
 ) {
+    /**
+     * @param time the clock of the deadlines and the authentication limit (tests pass their own).
+     * @param acceptFailed told the class name of each accept failure waited out (never its message).
+     */
+    public constructor(
+        config: ToolServerConfig,
+        tokens: TokenVerifier,
+        dispatcher: McpDispatcher,
+        tasks: ClientTasks,
+        time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
+        acceptFailed: (exceptionClass: String) -> Unit = {},
+    ) : this(config, tokens, dispatcher, tasks, Host(time, Dispatchers.IO, acceptFailed, ::loopback))
+
+    /**
+     * What the server runs on: [time], the [io] its blocking socket calls run on, where accept
+     * failures are told ([acceptFailed]), and how its socket is [bind]ed (tests pass their own).
+     */
+    internal class Host(
+        val time: TimeSource.WithComparableMarks,
+        val io: CoroutineDispatcher,
+        val acceptFailed: (exceptionClass: String) -> Unit,
+        val bind: (port: Int) -> ServerSocket,
+    )
+
     private val serving =
-        Serving(config, Gate(config, tokens, AuthLimiter(time)), dispatcher, tasks::submit, tasks.texts, time)
+        Serving(
+            config,
+            Gate(config, tokens, AuthLimiter(host.time)),
+            dispatcher,
+            tasks::submit,
+            tasks.texts,
+            host.time,
+        )
+    private val io = host.io
     private val slots = Semaphore(config.maxConnections)
     private val port = config.port
     private var listening: Listening? = null
@@ -55,7 +88,7 @@ public class ToolServer(
     @Synchronized
     public fun start(scope: CoroutineScope): InetSocketAddress {
         check(listening == null) { "a ToolServer starts once" }
-        val socket = ServerSocket(port, BACKLOG, LOOPBACK)
+        val socket = host.bind(port)
         val started =
             Listening(
                 socket,
@@ -93,22 +126,37 @@ public class ToolServer(
         }
     }
 
-    /** The next connection; `null` once the socket closed. */
-    private suspend fun next(socket: ServerSocket): Socket? =
-        try {
-            withContext(io) { socket.accept() }
-        } catch (
-            @Suppress("SwallowedException") closed: IOException,
-        ) {
-            // close() closed the socket: no more connections.
-            null
+    /** The next connection; `null` once the socket closed. Other failures are told and waited out. */
+    private suspend fun next(socket: ServerSocket): Socket? {
+        var pause = ACCEPT_PAUSE_MS
+        while (true) {
+            try {
+                return withContext(io) { socket.accept() }
+            } catch (
+                @Suppress("SwallowedException") failed: IOException,
+            ) {
+                // close() closed the socket: no more connections. Else (EMFILE, say) it may pass.
+                if (socket.isClosed) return null
+                host.acceptFailed(failed::class.java.name)
+            }
+            delay(pause)
+            pause = minOf(pause * 2, ACCEPT_PAUSE_MAX_MS)
         }
+    }
 
     private class Listening(
         val socket: ServerSocket,
         val scope: CoroutineScope,
     )
 }
+
+/** The first wait after an accept failed while the socket stayed open. */
+internal const val ACCEPT_PAUSE_MS: Long = 50
+
+/** The longest such wait: each failure in a row doubles it up to this. */
+internal const val ACCEPT_PAUSE_MAX_MS: Long = 1_000
+
+private fun loopback(port: Int): ServerSocket = ServerSocket(port, BACKLOG, LOOPBACK)
 
 private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 private const val BACKLOG = 16
