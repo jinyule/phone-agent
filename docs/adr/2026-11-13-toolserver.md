@@ -37,6 +37,7 @@ MCP 规格在 2026-07-28 版有大改（2026-11-13 核对 modelcontextprotocol.i
     - `_meta` 里必须有 `protocolVersion` 和 `clientCapabilities`，否则回 400 + `-32602`。
     - `_meta` 里的版本要和请求头一致；`Mcp-Method` 要和请求体一致；`tools/call` 的 `Mcp-Name` 解码 base64 后要和 `params.name` 一致。任一不符回 400 + `-32020`。
   - 版本头是服务范围内的旧版本：按那个版本回答。
+    - 例外：请求带着现行版本的 `_meta`（里面有 `io.modelcontextprotocol/protocolVersion`）时，回 400 + `-32020`。规格 2026-07-28 Versioning 的 "Backward Compatibility with Initialization-Based Versions" 原文是 "A dual-era server selects its behavior from how the client opens: A request carrying modern per-request `_meta` is served statelessly according to this revision. An `initialize` request selects legacy semantics"。所以这个请求按现行版本处理，头就和 `_meta` 不一致。`initialize` 按同一段照旧走旧版握手。
   - 没有版本头：400 + `-32020`，这一条按规格 Server Validation。
   - 其他版本：400 + `-32022`，`data` 里列出服务的版本。
 - **通知**：回 202。版本头写了、但不是服务的版本时，回 400 + `-32022`，不带 id。旧版规格（2025-11-25、2025-06-18 的 Protocol Version Header）原文是 "If the server receives a request with an invalid or unsupported `MCP-Protocol-Version`, it MUST respond with `400 Bad Request`"，这个头要求出现在握手以后的每个 HTTP 请求上，通知的 POST 也算。没有版本头的通知照旧收下。

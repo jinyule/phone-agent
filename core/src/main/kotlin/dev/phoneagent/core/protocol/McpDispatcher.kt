@@ -17,9 +17,11 @@ import kotlinx.serialization.json.JsonPrimitive
  *   it agrees on the client's version when it is a served legacy one, else on 2025-11-25. No
  *   session id is minted.
  * - Otherwise the `MCP-Protocol-Version` header decides: a served modern version gets the
- *   2026-07-28 checks; a served legacy one is answered as that revision; a missing header is a
- *   `HeaderMismatch` and any other value `UnsupportedProtocolVersion` (both 400, naming the
- *   served versions).
+ *   2026-07-28 checks; a served legacy one is answered as that revision, unless the request
+ *   carries the modern `_meta` (`io.modelcontextprotocol/protocolVersion`), which selects the
+ *   stateless revision (2026-07-28 §Versioning) and so mismatches the header (400
+ *   `HeaderMismatch`); a missing header is a `HeaderMismatch` and any other value
+ *   `UnsupportedProtocolVersion` (both 400, naming the served versions).
  *
  * Modern requests must carry `_meta` with `io.modelcontextprotocol/protocolVersion` equal to the
  * header and `io.modelcontextprotocol/clientCapabilities` (else 400 INVALID_PARAMS), an `Mcp-Method`
@@ -99,9 +101,14 @@ public class McpDispatcher(
             header == null -> results.mismatch(request.id, "MCP-Protocol-Version is missing; served: $SERVED")
             version == null -> results.unsupported(request.id, header)
             version.modern -> modern(request, post, version)
+            request.carriesModernMeta() -> results.mismatch(request.id, "MCP-Protocol-Version does not match _meta")
             else -> legacy(request, version)
         }
     }
+
+    /** The request declares its version the stateless revision's way, in `_meta`. */
+    private fun JsonRpcMessage.Request.carriesModernMeta(): Boolean =
+        (params?.get(META) as? JsonObject)?.containsKey(PROTOCOL_VERSION) == true
 
     private fun initialize(request: JsonRpcMessage.Request): McpOutcome {
         val asked = request.params?.get("protocolVersion").string()

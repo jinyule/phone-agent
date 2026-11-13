@@ -70,6 +70,38 @@ class LegacyRequestsTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["2025-11-25", "2025-06-18"])
+    fun `a request with the modern _meta under a legacy header is a header mismatch`(version: String) {
+        val modern =
+            """"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",""" +
+                """"io.modelcontextprotocol/clientCapabilities":{}}"""
+        val requests =
+            listOf(
+                "tools/list" to modern,
+                "tools/call" to "$modern,\"name\":\"phone_observe\"",
+                "ping" to """"_meta":{"io.modelcontextprotocol/protocolVersion":"$version"}""",
+            )
+        for ((method, params) in requests) {
+            val (code, message) = error(400, legacy(version, method, params))
+            assertEquals(JsonRpcError.HEADER_MISMATCH, code, method)
+            assertEquals("Header mismatch: MCP-Protocol-Version does not match _meta", message)
+        }
+        val legacyMeta =
+            listOf(
+                null,
+                "\"cursor\":null",
+                "\"_meta\":5",
+                "\"_meta\":{\"progressToken\":1}",
+                "\"_meta\":{\"io.modelcontextprotocol/related-task\":{\"taskId\":\"t\"}}",
+            )
+        for (params in legacyMeta) replied(200, legacy(version, "tools/list", params))
+        val initialize = """"protocolVersion":"$version",$modern"""
+        val opening = McpPost(version, null, null, McpExchanges.body("initialize", initialize))
+        val agreed = replied(200, dispatcher.handle(opening))
+        assertEquals(json("\"$version\""), agreed.obj("result")["protocolVersion"], "initialize selects legacy")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["2025-11-25", "2025-06-18"])
     fun `ping answers an empty result`(version: String) {
         assertEquals(json("""{"jsonrpc":"2.0","id":1,"result":{}}"""), replied(200, legacy(version, "ping")))
     }
