@@ -16,6 +16,7 @@ import android.graphics.Path
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
 import android.util.Size
 import android.util.SparseArray
 import android.view.Display
@@ -53,6 +54,7 @@ internal class ServiceScreenHost(
     private val windowStates = HashMap<Int, ArrayDeque<A11yEvent>>()
 
     private val shots = Screenshots(service, convert)
+    private val main = Handler(service.mainLooper)
 
     @Volatile private var closed = false
 
@@ -132,6 +134,16 @@ internal class ServiceScreenHost(
     }
 
     override fun performGlobalAction(action: Int): Boolean = service.performGlobalAction(action)
+
+    override suspend fun showProbeWindow(displayId: Int): AutoCloseable? {
+        val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
+        return if (display == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            null
+        } else {
+            // Windows are added on the service's main thread.
+            suspendCancellableCoroutine { cont -> main.post { cont.resume(ProbeWindow.show(service, display, main)) } }
+        }
+    }
 
     override suspend fun screenshot(displayId: Int): Screenshot = shots.take(displayId)
 

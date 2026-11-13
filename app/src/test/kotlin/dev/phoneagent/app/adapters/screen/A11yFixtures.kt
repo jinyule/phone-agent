@@ -133,6 +133,20 @@ internal class FakeHost(
 
     override suspend fun screenshot(displayId: Int): Screenshot = takeShot()
 
+    /**
+     * How a probe window is shown; by default as a window of this service added to [windows] on
+     * the display, removed again on close.
+     */
+    var showWindow: (Int) -> AutoCloseable? = { displayId ->
+        val overlay = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+        val shown =
+            window(node("android.view.View", Rect(0, 0, 1, 1), OWN), id = 999, type = overlay, displayId = displayId)
+        windows = windows + (displayId to windows[displayId].orEmpty() + shown)
+        AutoCloseable { windows = windows + (displayId to windows[displayId].orEmpty() - shown) }
+    }
+
+    override suspend fun showProbeWindow(displayId: Int): AutoCloseable? = showWindow(displayId)
+
     override suspend fun windowScreenshot(windowId: Int): Screenshot? {
         windowShots += windowId
         return takeWindowShot(windowId)

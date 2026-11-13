@@ -1,0 +1,146 @@
+package dev.phoneagent.app.adapters.surface
+
+import android.util.Log
+import dev.phoneagent.app.adapters.screen.FrameSource
+import dev.phoneagent.app.helper.HelperCallException
+import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import dev.phoneagent.privileged.DisplayResult
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
+ *
+ * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
+ * user while a handoff is open. The packages muted for the task are kept here (D13); a helper call
+ * about them that fails is logged, not thrown: sound is not worth failing a task for, and the
+ * helper restores every mute it set when it goes (its ledger).
+ */
+internal class HeldDisplay(
+    val helper: HelperCore,
+    val displayId: Int,
+    val frames: FrameSource,
+) {
+    val ref: SurfaceRef = SurfaceRef(displayId, SurfaceKind.AGENT)
+
+    @Volatile
+    var gone: Boolean = false
+
+    @Volatile
+    var handed: Int? = null
+
+    /** Guarded by itself. */
+    private val muted = LinkedHashSet<String>()
+
+    /** Mutes [packageName] and remembers it. */
+    fun mute(packageName: String) {
+        synchronized(muted) { muted += packageName }
+        setMuted(packageName, true)
+    }
+
+    /** Sets every remembered package [muted] or not, keeping them remembered. */
+    fun setAll(muted: Boolean) {
+        synchronized(this.muted) { this.muted.toList() }.forEach { setMuted(it, muted) }
+    }
+
+    /** Unmutes [packageName] and forgets it; false when it was not muted for this task. */
+    fun forget(packageName: String): Boolean {
+        val was = synchronized(muted) { muted.remove(packageName) }
+        if (was) setMuted(packageName, false)
+        return was
+    }
+
+    private fun setMuted(
+        packageName: String,
+        muted: Boolean,
+    ) {
+        val done =
+            try {
+                helper.setAudioMuted(packageName, muted)
+            } catch (unanswered: HelperCallException) {
+                // The helper is gone; it restores what it muted itself.
+                Log.w(TAG, "setAudioMuted($packageName, $muted) was not answered", unanswered)
+                true
+            }
+        if (!done) Log.w(TAG, "the helper could not set $packageName muted=$muted")
+    }
+
+    internal companion object {
+        const val TAG = "PhoneAgentSurfaces"
+    }
+}
+
+/**
+ * Creates agent displays: the frames, the helper's `createDisplay`, then a wait (bounded) for the
+ * display manager to know the display. Unavailability is a value: a refusal or failure is
+ * CREATE_FAILED, a helper that did not answer PRIVILEGE_NOT_READY.
+ */
+internal class DisplayMaker(
+    private val device: SurfaceDevice,
+    private val config: SurfaceConfig,
+) {
+    /** A new display of [helper], or why there is none; on [SurfaceAllocation.Ready], [HeldDisplay] is its. */
+    suspend fun make(helper: HelperCore): Pair<SurfaceAllocation, HeldDisplay?> {
+        val shape = DisplayShape.agentFor(device.mainDisplay(), config.maxWidthPx)
+        val frames = device.frames(shape.width, shape.height)
+        val made = made(helper, frames, shape)
+        if (made !is SurfaceAllocation.Ready) frames.close()
+        return made to (made as? SurfaceAllocation.Ready)?.let { HeldDisplay(helper, it.surface.displayId, frames) }
+    }
+
+    private suspend fun made(
+        helper: HelperCore,
+        frames: FrameSource,
+        shape: DisplayShape,
+    ): SurfaceAllocation {
+        val id =
+            try {
+                helper.createDisplay(frames.surface, shape.width, shape.height, shape.dpi)
+            } catch (unanswered: HelperCallException) {
+                // The helper died or threw: there is no helper to create a display with.
+                return SurfaceAllocation.Unavailable(
+                    SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
+                    unanswered.message.orEmpty(),
+                )
+            }
+        val problem =
+            when {
+                id == DisplayResult.REFUSED -> "the helper refused to create the display"
+
+                id < 0 -> "creating the display failed in the helper"
+
+                !appeared(
+                    id,
+                ) -> "display $id did not appear within ${config.appearWaitMs} ms".also { released(helper, id) }
+
+                else -> null
+            }
+        return if (problem == null) {
+            SurfaceAllocation.Ready(SurfaceRef(id, SurfaceKind.AGENT))
+        } else {
+            SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, problem)
+        }
+    }
+
+    private suspend fun appeared(displayId: Int): Boolean =
+        withTimeoutOrNull(config.appearWaitMs) {
+            while (!device.displayExists(displayId)) delay(config.pollMs)
+        } != null
+}
+
+/** Releases [displayId] of [helper]; a helper that does not answer keeps it for its `releaseAll`. */
+internal fun released(
+    helper: HelperCore,
+    displayId: Int,
+) {
+    try {
+        helper.releaseDisplay(displayId)
+    } catch (unanswered: HelperCallException) {
+        // The helper keeps a display it could not release and releases it with releaseAll.
+        Log.w(HeldDisplay.TAG, "display $displayId was not released", unanswered)
+    }
+}

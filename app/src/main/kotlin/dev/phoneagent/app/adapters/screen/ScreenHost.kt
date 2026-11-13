@@ -55,6 +55,14 @@ internal interface ScreenHost {
 
     /** The service's own input connection to the focused editor (API 33+), or `null` when there is none. */
     fun imeConnection(): ImeConnection?
+
+    /**
+     * Shows a 1x1 window of the service that takes no touch or focus on [displayId], for the
+     * capability probe to look for among [windowsOn] (WP14: the service must track windows on a
+     * display it did not create); closing the handle removes it. `null`, nothing shown, when the
+     * display is unknown or the window is refused.
+     */
+    suspend fun showProbeWindow(displayId: Int): AutoCloseable?
 }
 
 /**
