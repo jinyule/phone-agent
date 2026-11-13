@@ -91,7 +91,7 @@ class SensitiveNumbersLabelsTest {
         // ICU's case-insensitive [A-Za-z] held none of these, so the card word counted on Android
         // and on the JVM; written out ("ffcard") it must still count.
         val before = listOf(0xFB00, 0xFB01, 0xFB02, 0xFB03, 0xFB04, 0xFB05, 0xFB06, 0xDF, 0x1E9E).map(::point)
-        val words = listOf("card", "VISA", "account", "ma${ST}ercard")
+        val words = listOf("card", "visa", "VISA", "account", "ma${ST}ercard")
         val cells =
             before.flatMap { b ->
                 words.map { w -> "$b$w Order No. $CARD" to "$b$w Order No. $LABEL" }
@@ -104,14 +104,24 @@ class SensitiveNumbersLabelsTest {
         // ICU's case-insensitive [A-Za-z] held long s and the Kelvin sign: "ſcard" was no card word.
         // A word cannot start inside a character either: "ﬁban" holds no "iban" on any platform.
         val kept =
-            listOf(
-                "discard Order No. $CARD",
-                "${LONG_S}card Order No. $CARD",
-                "${KELVIN}visa Order No. $CARD",
-                "${point(0xFB01)}ban Order No. $CARD",
-                "Note ${point(0xFB01)}ban Order No. $CARD",
-            )
+            listOf("discard", "${point(0xFB01)}ban", "Note ${point(0xFB01)}ban") +
+                listOf(LONG_S, KELVIN).flatMap { b -> listOf("card", "visa", "account").map { w -> "$b$w" } }
+        assertAll(kept.map { "$it Order No. $CARD" }.map { text -> { assertEquals(text, mask(text), text) } })
+    }
+
+    @Test
+    fun `every ASCII letter right before a card word hides it`() {
+        val kept = (('a'..'z') + ('A'..'Z')).map { "${it}card Order No. $CARD" }
         assertAll(kept.map { text -> { assertEquals(text, mask(text), text) } })
+    }
+
+    @Test
+    fun `a character that is no single ASCII letter right before a card word does not hide it`() {
+        // Next to the letters in ASCII (@ [ ` {), digits, the underscore, a precomposed letter, a
+        // Chinese character: none was in the case-insensitive [A-Za-z] on either platform.
+        val before = listOf("0", "9", "_", "@", "[", "`", "{", "-", E_ACUTE, "中")
+        val cells = before.map { b -> "${b}card Order No. $CARD" to "${b}card Order No. $LABEL" }
+        assertAll(cells.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
     }
 
     @Test

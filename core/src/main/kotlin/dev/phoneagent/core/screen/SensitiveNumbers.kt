@@ -47,9 +47,12 @@ import java.util.Locale
  *   folding is ASCII letters written out (ſ, ß, the ligatures ﬀ–ﬆ). A label written with any other
  *   letter that looks like an ASCII one (İ, ı, fullwidth letters) is no label, so its number is
  *   masked; in a card word İ and ı read as `i`. An English card word counts unless the character
- *   right before it is a single ASCII letter once folded (a–z, ſ, K), so ß or ﬀ written out as
- *   letters does not hide it. Screen text is folded first, every space run to one character
- *   (`ElementLines.clean`), so there a long run or blank lines do not push a card word away.
+ *   right before it in the text as given is a single ASCII letter once folded: a–z, A–Z, ſ and K,
+ *   the case closure of the case-insensitive `[A-Za-z]` that hid card words on Android (ICU). On
+ *   the JVM that class also held İ and ı, so a card word counts wherever either platform counted
+ *   it, and ß or ﬀ written out as letters does not hide it. Screen text is folded first, every
+ *   space run to one character (`ElementLines.clean`), so there a long run or blank lines do not
+ *   push a card word away.
  *   Known gap: the other exits (device reasons, exception messages, card summaries) count every
  *   character of a space run, so a card word far enough behind a long run no longer cancels the
  *   exception there.
@@ -359,8 +362,10 @@ internal class Folded(
     /**
      * Whether [at] in [text] is where a word of [source] starts: the start of a code point of the
      * source, after none or after one that is not a single ASCII letter once folded. Those letters
-     * are what ICU's case-insensitive `[A-Za-z]` held (a–z, A–Z, ſ, K); ß, ﬀ (several letters once
-     * folded), accented letters and marks do not join the word after them.
+     * are the case closure of ICU's case-insensitive `[A-Za-z]` (a–z, A–Z, ſ, K), the old lookbehind
+     * on Android; the JVM's also held İ and ı. Blocking only these, a card word is never hidden
+     * where old ICU or the old JVM counted it. ß, ﬀ (several letters once folded), accented letters,
+     * digits, punctuation and marks do not join the word after them.
      */
     private fun startsWord(at: Int): Boolean =
         at == 0 || (origins[at - 1] != origins[at] && !isOneLetter(source.codePointBefore(origins[at])))
