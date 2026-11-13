@@ -525,7 +525,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有走完的 compaction（`compaction/start` 后面跟着 `compaction/end`；只有 start 没有 end 的是中途被截断，下一步补裁，已经写下的 prune 不会重写），就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。
 - **裁什么**（`PruneConfig`，构造时校验）：只裁工具结果，用户发来的图不裁也不计数。
   - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
-  - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"；扣下的屏不算），再往前保留到每个留下的差分读得懂所需要的整页：差分列出和计划那一屏相比的变化（这次动作或启动的 `screen/action`、`screen/launch` 里 `ScreenDiff.base` 记下的那一屏，可能早于前一屏），那一屏本身是差分时再按它的基准往前推；日志里查不到基准的差分，它之前的界面都保留。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不算界面，文字一段都不换（B1 以前的结果整页也留着），只按上一条换图。
+  - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"；扣下的屏不算），再往前保留到每个留下的差分读得懂所需要的整页：计划那一屏（这次动作或启动的 `screen/action`、`screen/launch` 里 `ScreenDiff.base` 记下的那一屏）就是模型最近看到的一屏时才出差分，列出和它相比的变化，否则结果给整页（见下面"屏幕判定"的"差分"）；最近看到的一屏可能早于前一屏（前一屏被扣下时），它本身是差分时再按它的基准往前推；日志里查不到基准的差分，它之前的界面都保留。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不算界面，文字一段都不换（B1 以前的结果整页也留着），只按上一条换图。
   - 状态、效果、失败和拒绝的原因、主循环追加的提示、调用 id 都保留。
 - **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。只裁不放回：目标是"视图里已有的占位 ∪ 按当前配置算出的目标"，已有的占位原样保留，所以换大的 keep、resume 时换了设置、换了占位文字，都不会把内容放回去或重写占位；视图也来自日志（`compaction/prune`），请求仍是日志的纯函数。视图和 content 按顺序对齐：相同的部分是保留的，少掉的非界面 Text 是随图去掉的说明，其他不同的是占位。
 - **溢出时**（`OverflowPrune`）：错误是 `ContextOverflow` 时不看阈值，按同样的规则强制裁一次（`compaction/start(OVERFLOW)`，不带 token 数），有东西被裁就立即重试（`Retry(0)`，占本 step 的重试次数）；没东西可裁（写一对 `SKIPPED`）就交给链的下一环，最后 Fail，所以裁完以后又溢出不会再重试。最近的 `request/header`（失败的那次 attempt 的）是 Anthropic 协议时什么都不写，直接交给下一环：那条路径上 prune 不起作用，重试只会发出同样的请求。其他错误原样交给下一环。
@@ -557,7 +557,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **怎么判**：这一屏的完整 `screen/*` 先记进日志，然后合成一次 `SCREEN_JUDGMENT_TOOL`（即 `phone_observe`，没有参数，id、taskId、sessionId、reason 照抄读屏的调用），在这一屏上按 READ 解析，`PolicyContext` 按到此为止的日志推导（`screen` 就是这一屏，`approved = null`）。只有 Allow 给看；Refuse、Confirm、HandOff 都只是扣下，不问任何人。结论记 `screen/judged{callId, snapshot, purpose, outcome, rule?, hint?}`（ignorable = false），记完才交给工具；记不进去或在这之前被取消，工具拿不到这一屏。
 - **扣下的屏**：日志里留完整屏，下一个调用照样在它上面判；工具拿到的是副本：只留 id、surface、pkg、detail，标 `WITHHELD`，没有元素、OCR、activity 和别的 flag，树是 EMPTY，指纹固定。工具结果的 `details.screen`（`ToolResult.SCREEN`，"结果显示的那一屏"）在本调用里被扣下过时，runtime 在 `toolPostExecute` 之前给结果追加一个 Text：`LoopTexts.screenWithheld` 和那条判定的 hint。
 - **端口的自由文字**：`Failed`、`Refused` 的 reason 只在本调用的回读屏判过放行时原样交给工具，否则换成 `LoopTexts.reasonWithheld`；端口抛的 `ScreenUnavailableException`（读屏、动作、启动、等待）一律换成带这句固定文字、没有 cause 的新异常。不回退到旧的放行屏：失败的新读报的文字不一定来自旧屏。
-- **差分**：回读屏放行、并且 `diff.base` 是模型看过的屏时才给，否则 `diff = null`，工具显示整页。模型看过的屏：判过 `purpose = TOOL, outcome = SHOWN`，并且同一调用的 `tool/result` 的 `details.screen` 指的就是它；只从日志推导，resume 以后一样。扣下的屏、S'、接管后的回读、wait 中途的屏、截图前的预检屏都不算。
+- **差分**：回读屏放行、并且 `diff.base` 就是模型最近看到的那一屏时才给，否则 `diff = null`，工具显示整页。模型最近看到的那一屏：按本调用之前的日志，最近一条指向模型看过的屏的 `tool/result`，它的 `details.screen` 指的那一屏；不指屏、或者指的屏模型没看过的结果跳过。模型看过的屏：判过 `purpose = TOOL, outcome = SHOWN`，并且同一调用的 `tool/result` 的 `details.screen` 指的就是它；只从日志推导，resume 以后一样。扣下的屏、S'、接管后的回读、wait 中途的屏、截图前的预检屏都不算。这条只看日志，和协议、裁剪都无关：模型把差分套在它最近看到的一屏上，基准是更早的屏时，差分没列出的行会被当成最近一屏的样子；Anthropic 路径上更早那一屏的整页虽然还在历史里，一样会误导（WP17 B r2 B1）。坐标动作、不带 ref 的输入和滚动可以按旧屏计划（screenGate 只拒绝带 ref 的），这时结果给整页。
 - **截图**：工具拿到的 `frame()` 不调端口，返回 null；要图只走 `ToolContext.framedSnapshot`：
   1. 读 S，判（`purpose = FRAME_PRECHECK`）。S 被扣下就返回它的副本，不截图，也不读 S2；
   2. 截图 F。端口返回 null、抛 `ScreenUnavailableException`（message 不给看）、图片格式日志不收，都算没有图；取消照常传播；
@@ -639,7 +639,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - 订单号例外：数字**紧跟**在订单号、运单号、交易号、流水号、Order No.、Tracking 这类标签之后（中间只有空白、冒号或 `#`）才不打码，例如 `订单号：…`、`运单号 …`。数字附近出现银行卡语义的词（银行卡、卡号、储蓄卡、信用卡、借记卡、账号、card 等）时一律打码，银行卡语义优先；`订单支付 银行卡 6222…`、`银行卡编号 6222…` 都会打码。"附近"指号码前 32 个、后 12 个字符以内，按传进来的文字数；屏幕文字是先把空白折过再打码的，所以长空白和空行挤不走卡词。已知缺口：其余出口（设备给的失败和拒绝原因、异常信息、卡片摘要）按原文数，卡词隔着足够长的空白时，订单例外会生效。标签词按 ASCII 读，所有平台相同：先转小写（`Locale.ROOT`），再把 ß、ſ、开尔文符号 K 和 ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ 这类连字展开（`ſ`→s、`ﬆ`→st），只在号码前后按原文下标截出的那一段上折叠，所以打码的范围仍是原文里的号码；`Order`、`ORDER`、`Viſa`、`maﬆercard` 都认，非 ASCII 的形近字母（全角的 `ｏｒｄｅｒ`、西里尔字母）不是标签，号码照样打码。英文标签前面紧挨着字母、附加符号或无点的 ı 时不算标签（`iorder`、`İorder`、`ıorder`、`e` 加 U+0301 再接 order 都打码）；`éorder` 写成一个预组合字符时，前面那个字符不是 ASCII 字母，标签照样认、号码不打码，和原来一样。标签里的 İ、ı 不当 i（`İnvoice` 不是标签）；卡词里的 İ、ı 当 i（`vısa` 是卡词），两处都取打码多的一边。英文卡词只看原文里紧挨在前面的那个字符：它折叠后正好是一个 ASCII 字母（a–z、A–Z、ſ、K）时卡词不算（`discard`），其他字符都不挡。这个集合就是 Android（ICU）上原来挡住卡词的、忽略大小写的 `[A-Za-z]` 的大小写闭包；JVM 上那个字符类还多含 İ、ı，所以卡词不比旧 ICU、也不比旧 JVM 松，所以 `ßcard`、`ﬀcard`、`İcard` 仍是卡词；词不能从一个字符的中间开始（`ﬁban` 里没有 iban）。
   - 打码的出口：屏幕文字（名称、值、提示、吸收的文字、OCR）、设备给出的失败和拒绝原因、进入工具结果的异常信息、轨迹卡片的摘要和参数。结果正文里原样保留的：用户在 ask_user 里的回答（用户主动提供，填表要用），以及模型自己写的参数（request_confirmation 的 action、调用的 reason）的回显；轨迹卡片上这些照样打码。
   - 密码框只给 `secret` 标记，不给内容。
-- 动作后的结果默认只给差分（相对动作所依据的那一屏）：
+- 动作后的结果默认只给差分（相对动作所依据的那一屏；那一屏不是模型最近看到的一屏时给完整一屏，§3.8"屏幕判定"）：
 
   ```
   screen s13 · 与 s12 相比的变化（其余不变）

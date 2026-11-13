@@ -101,6 +101,21 @@ internal fun seenScreens(records: List<SessionRecord>): Set<SnapshotId> {
 }
 
 /**
+ * The latest screen the model saw: the screen named ([ToolResult.SCREEN]) by the latest
+ * `tool/result` that names one of [seenScreens]; results naming no screen or one the model did not
+ * see are passed over. `null` when the model saw none. Derived from the log alone.
+ */
+internal fun latestSeenScreen(records: List<SessionRecord>): SnapshotId? {
+    val seen = seenScreens(records)
+    return records.asReversed().firstNotNullOfOrNull { record ->
+        (record.event as? ToolResultRecorded)
+            ?.let { shownBy(it.result) }
+            ?.let(::SnapshotId)
+            ?.takeIf { it in seen }
+    }
+}
+
+/**
  * The withheld judgment, in [callId], of the screen [result] shows ([ToolResult.SCREEN]); `null`
  * when it shows none or that screen was not withheld for the call.
  */

@@ -327,6 +327,47 @@ class RecordingScreenTest {
         }
 
     @Test
+    fun `a diff against a screen the model saw before its latest one is dropped`() =
+        runTest {
+            log.events += ScreenJudged(ToolCallId("c5"), SnapshotId("s1"), JudgmentPurpose.TOOL, JudgmentOutcome.SHOWN)
+            log.events += answered("c5", shows("s1"))
+            log.events += ScreenJudged(ToolCallId("c6"), SnapshotId("s3"), JudgmentPurpose.TOOL, JudgmentOutcome.SHOWN)
+            log.events += answered("c6", shows("s3"))
+            val outcome =
+                ActionOutcome(Status.Ok, Effect.CHANGED, s2, ScreenDiff(SnapshotId("s1"), ocrRemoved = s1.ocr!!))
+
+            val acted = screen(ScriptedScreen(s1).answers(outcome)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"))
+
+            assertEquals(outcome.copy(diff = null), acted)
+        }
+
+    @Test
+    fun `the latest screen the model saw is the one the latest result names among those it saw`() =
+        runTest {
+            // c5 showed s1; c6's s4 was withheld and its result names it; c7's result names no screen.
+            log.events += ScreenJudged(ToolCallId("c5"), SnapshotId("s1"), JudgmentPurpose.TOOL, JudgmentOutcome.SHOWN)
+            log.events += answered("c5", shows("s1"))
+            log.events +=
+                ScreenJudged(
+                    ToolCallId("c6"),
+                    SnapshotId("s4"),
+                    JudgmentPurpose.TOOL,
+                    JudgmentOutcome.WITHHELD,
+                    refuse.reason,
+                )
+            log.events += answered("c6", shows("s4"))
+            log.events += answered("c7")
+            val onS1 = ActionOutcome(Status.Ok, Effect.CHANGED, s2, ScreenDiff(SnapshotId("s1"), ocrRemoved = s1.ocr!!))
+            val onS4 = onS1.copy(diff = ScreenDiff(SnapshotId("s4"), ocrRemoved = s1.ocr))
+
+            val kept = screen(ScriptedScreen(s1).answers(onS1)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"))
+            val dropped = screen(ScriptedScreen(s1).answers(onS4)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s4"))
+
+            assertEquals(onS1, kept)
+            assertEquals(onS4.copy(diff = null), dropped)
+        }
+
+    @Test
     fun `a screen the port cannot use reaches the tool with a fixed message and no cause, whatever was read`() =
         runTest {
             val cause = IllegalStateException("MARK_CAUSE")
