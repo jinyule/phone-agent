@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.task
 
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.serializer
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
@@ -23,7 +24,7 @@ internal class TaskLoader(
         fileName: String,
         text: String,
     ): Task {
-        val decoded = decodeOrThrow(source, text, Task.serializer())
+        val decoded = decodeOrThrow(source, text, serializer<Task>())
         val problems = rules.problems(decoded, fileName)
         if (problems.isNotEmpty()) throw InvalidEvalFilesException(problems)
         return decoded.value

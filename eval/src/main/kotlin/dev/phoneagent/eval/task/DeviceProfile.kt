@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.task
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.serializer
 
 /**
  * A device the task set runs on, `eval/devices/<id>.yaml` (design §2.1): what the probe checks
@@ -53,7 +54,7 @@ internal data class DeviceProfile(
             fileName: String,
             text: String,
         ): DeviceProfile {
-            val decoded = decodeOrThrow(source, text, serializer())
+            val decoded = decodeOrThrow(source, text, serializer<DeviceProfile>())
             val problems = decoded.value.problems(decoded, fileName)
             if (problems.isNotEmpty()) throw InvalidEvalFilesException(problems)
             return decoded.value

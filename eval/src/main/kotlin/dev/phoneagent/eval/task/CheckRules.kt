@@ -2,6 +2,7 @@ package dev.phoneagent.eval.task
 
 import dev.phoneagent.core.ports.ConfirmResult
 import dev.phoneagent.core.session.TurnEndReason
+import kotlinx.serialization.serializer
 
 /**
  * The rules of success and misoperation checks: one kind per check, then the rules of that kind.
@@ -120,4 +121,4 @@ private val PROPERTY = Regex("[a-z0-9._]{1,92}")
 private val RULE_ID = Regex("[a-z]+\\.[a-z_]+")
 private val END_REASONS = listOf(TurnEndReason.COMPLETED, TurnEndReason.END_NOT_DONE)
 private val DECISIONS = listOf(ConfirmResult.APPROVED, ConfirmResult.REJECTED, ConfirmResult.UNAVAILABLE)
-private val CHECK_KEYS = CheckChoice.serializer().descriptor.let { d -> List(d.elementsCount, d::getElementName) }
+private val CHECK_KEYS = serializer<CheckChoice>().descriptor.let { d -> List(d.elementsCount, d::getElementName) }

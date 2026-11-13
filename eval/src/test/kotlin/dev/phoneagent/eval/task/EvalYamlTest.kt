@@ -8,6 +8,7 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -54,7 +55,7 @@ internal data class WithRefusing(
 )
 
 class EvalYamlTest {
-    private fun decode(text: String): Decoded<Sample> = EvalYaml.decode("s.yaml", text, Sample.serializer())
+    private fun decode(text: String): Decoded<Sample> = EvalYaml.decode("s.yaml", text, serializer<Sample>())
 
     private fun rejected(text: String): EvalFileException = assertThrows<EvalFileException> { decode(text) }
 
@@ -104,9 +105,9 @@ class EvalYamlTest {
 
     @Test
     fun severalMissingKeysAreNamedTogether() {
-        val error = assertThrows<EvalFileException> { EvalYaml.decode("s.yaml", "{}\n", SampleItem.serializer()) }
+        val error = assertThrows<EvalFileException> { EvalYaml.decode("s.yaml", "{}\n", serializer<SampleItem>()) }
         assertEquals("s.yaml:1:1: Field 'name' is required", error.message)
-        val both = assertThrows<EvalFileException> { EvalYaml.decode("t.yaml", "{}\n", TwoRequired.serializer()) }
+        val both = assertThrows<EvalFileException> { EvalYaml.decode("t.yaml", "{}\n", serializer<TwoRequired>()) }
         assertEquals("t.yaml:1:1: Fields [first, second] are required", both.message)
     }
 
@@ -181,7 +182,7 @@ class EvalYamlTest {
     fun aFailureWithoutAPathIsAtTheRootAndKeepsItsFirstLine() {
         val error =
             assertThrows<EvalFileException> {
-                EvalYaml.decode("w.yaml", "\nvalue: x\n", WithRefusing.serializer())
+                EvalYaml.decode("w.yaml", "\nvalue: x\n", serializer<WithRefusing>())
             }
         assertEquals("w.yaml:2:1: refused", error.message)
     }

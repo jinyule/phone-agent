@@ -1,6 +1,7 @@
 package dev.phoneagent.eval.task
 
 import dev.phoneagent.core.session.TurnEndReason
+import kotlinx.serialization.serializer
 
 /**
  * The rules a task file must follow besides its schema (design §2.3): formats and ranges, roles
@@ -200,4 +201,4 @@ private val PLACEHOLDER = Regex("\\{\\{[^}]*}}")
 private val SETTING_VALUE = Regex("[A-Za-z0-9._/:-]{1,200}")
 private val STEPS = 1..60
 private val TIMEOUT_S = 30..1800
-private val STEP_KEYS = StepChoice.serializer().descriptor.let { d -> List(d.elementsCount, d::getElementName) }
+private val STEP_KEYS = serializer<StepChoice>().descriptor.let { d -> List(d.elementsCount, d::getElementName) }
