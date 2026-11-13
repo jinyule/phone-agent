@@ -194,20 +194,27 @@ internal class SurfaceProber(
      * The probe window on [displayId], tried again every [SurfaceConfig.pollMs] while refused, for
      * up to [SurfaceConfig.probeWindowWaitMs]: accessibility adds the service's overlay token for a
      * new display a little after the display exists, and until then the window is refused ("token
-     * null", WP14 B run6). The last refusal when the wait ends.
+     * null", WP14 B run6). The last refusal when the wait ends. A window shown is the caller's to
+     * close once this returns it; until then, a cancellation included, this closes it.
      */
     private suspend fun shown(
         host: ScreenHost,
         displayId: Int,
     ): ProbeOverlay {
         var last = host.showProbeWindow(displayId)
-        withTimeoutOrNull(config.probeWindowWaitMs) {
-            while (last is ProbeOverlay.Refused) {
-                delay(config.pollMs)
-                last = host.showProbeWindow(displayId)
+        var handedOver = false
+        try {
+            withTimeoutOrNull(config.probeWindowWaitMs) {
+                while (last is ProbeOverlay.Refused) {
+                    delay(config.pollMs)
+                    last = host.showProbeWindow(displayId)
+                }
             }
+            handedOver = true
+            return last
+        } finally {
+            if (!handedOver) (last as? ProbeOverlay.Shown)?.close()
         }
-        return last
     }
 
     private suspend fun awaitWindow(
