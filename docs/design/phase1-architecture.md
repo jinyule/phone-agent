@@ -527,7 +527,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
   - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
   - 界面正文：保留最近 `keepScreens` 次（默认 3，1–20）界面部分是整页或差分的结果，并且一直往前保留到最近一次模型看过的整页（判过 SHOWN，见下面"屏幕判定"；扣下的屏不算），再往前保留到每个留下的差分读得懂所需要的整页：差分列出和计划那一屏相比的变化（这次动作或启动的 `screen/action`、`screen/launch` 里 `ScreenDiff.base` 记下的那一屏，可能早于前一屏），那一屏本身是差分时再按它的基准往前推；日志里查不到基准的差分，它之前的界面都保留。更早的界面部分换成 `PruneTexts.screenOmitted`。`note` 形式（没读到屏的一行）不裁也不计数；没有 `screenPart` 的结果不算界面，文字一段都不换（B1 以前的结果整页也留着），只按上一条换图。
   - 状态、效果、失败和拒绝的原因、主循环追加的提示、调用 id 都保留。
-- **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。
+- **怎么写**：`compaction/start(PRESSURE, 那条回复的输入 token 数)`，每条要改的 `tool/result` 一条 `compaction/prune`（`Replace(n, n)`，内容从这条结果自己的 content 重新算出，和视图里现在的样子一样就不写），最后 `compaction/end`：有东西被裁是 `COMPLETED`，没有是 `SKIPPED`。只裁不放回：目标是"视图里已有的占位 ∪ 按当前配置算出的目标"，已有的占位原样保留，所以换大的 keep、resume 时换了设置、换了占位文字，都不会把内容放回去或重写占位；视图也来自日志（`compaction/prune`），请求仍是日志的纯函数。视图和 content 按顺序对齐：相同的部分是保留的，少掉的非界面 Text 是随图去掉的说明，其他不同的是占位。
 - **溢出时**（`OverflowPrune`）：错误是 `ContextOverflow` 时不看阈值，按同样的规则强制裁一次（`compaction/start(OVERFLOW)`，不带 token 数），有东西被裁就立即重试（`Retry(0)`，占本 step 的重试次数）；没东西可裁（写一对 `SKIPPED`）就交给链的下一环，最后 Fail，所以裁完以后又溢出不会再重试。最近的 `request/header`（失败的那次 attempt 的）是 Anthropic 协议时什么都不写，直接交给下一环：那条路径上 prune 不起作用，重试只会发出同样的请求。其他错误原样交给下一环。
 - **协议**：`PressurePrune` 不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
