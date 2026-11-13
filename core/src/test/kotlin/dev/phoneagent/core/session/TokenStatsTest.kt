@@ -30,6 +30,8 @@ class TokenStatsTest {
     private val haiku = ModelId("claude-haiku-5-5")
     private val gateway = ProviderId("gateway")
     private val luna = ModelId("gpt-6-luna")
+    private val opus5 = ModelId("claude-opus-5")
+    private val opus48 = ModelId("claude-opus-4-8")
 
     private fun main(
         provider: ProviderId = anthropic,
@@ -306,8 +308,7 @@ class TokenStatsTest {
             """{"usage_iterations":[
               {"type":"compaction","input_tokens":180000,"cache_read_input_tokens":20000,"output_tokens":3500},
               {"type":"compaction","input_tokens":1000,"cache_creation_input_tokens":null,"output_tokens":500},
-              {"type":"message","input_tokens":23000,"output_tokens":1000},
-              {"type":"fallback_message","model":"claude-opus-5","input_tokens":23000,"output_tokens":900}
+              {"type":"message","input_tokens":23000,"output_tokens":1000}
             ]}"""
         val sideRound = """{"type":"compaction","input_tokens":7,"output_tokens":3,"cache_creation_input_tokens":4}"""
         val stats =
@@ -339,6 +340,115 @@ class TokenStatsTest {
                     ),
             ),
             stats,
+        )
+    }
+
+    @Test
+    fun `without a recorded fallback a reply stays under the model the request named, whatever served_model says`() {
+        // An alias asked for: the server names the dated model, and sums every non-compaction round on top.
+        val dated =
+            """{"requested_model":"claude-opus-5-5","served_model":"claude-opus-5-5-20261101","usage_iterations":[
+              {"type":"message","model":"claude-opus-5-5-20261101","input_tokens":4,"output_tokens":1},
+              {"type":"message","model":"claude-opus-5-5-20261101","input_tokens":6,"output_tokens":1}
+            ]}"""
+        val stats = stats(header(), reply(Usage(10, 2), dated), failure(2))
+        assertEquals(mapOf(main() to TokenTally(reported = 1, failed = 1, inputTokens = 10, outputTokens = 2)), stats)
+    }
+
+    @Test
+    fun `a reply a fallback served counts for the model that served it, the declined rounds apart`() {
+        val twice =
+            """{"requested_model":"claude-opus-5-5","served_model":"claude-opus-4-8","usage_iterations":[
+              {"type":"compaction","input_tokens":100,"output_tokens":7},
+              {"type":"message","model":"claude-opus-5-5-20261101","input_tokens":25,"output_tokens":10},
+              {"type":"fallback_message","model":"claude-opus-5","input_tokens":26,"cache_read_input_tokens":4,"output_tokens":11},
+              {"type":"fallback_message","model":"claude-opus-4-8","input_tokens":27,"output_tokens":12}
+            ],"fallbacks":[{"type":"fallback"},{"type":"fallback"}]}"""
+        val stats = stats(header(), reply(Usage(27, 12), twice))
+        assertEquals(listOf(main(model = opus48), main(), main(model = opus5)), stats.keys.toList())
+        assertEquals(
+            mapOf(
+                main(model = opus48) to
+                    TokenTally(
+                        reported = 1,
+                        inputTokens = 27,
+                        outputTokens = 12,
+                        compactionInputTokens = 100,
+                        compactionOutputTokens = 7,
+                    ),
+                main() to TokenTally(declinedRounds = 1, declinedInputTokens = 25, declinedOutputTokens = 10),
+                main(model = opus5) to
+                    TokenTally(declinedRounds = 1, declinedInputTokens = 30, declinedOutputTokens = 11),
+            ),
+            stats,
+        )
+        assertEquals(0, stats.getValue(main()).requests, "declined rounds are not requests")
+    }
+
+    @Test
+    fun `a fallback is recorded by a fallbacks block or by a fallback_message round`() {
+        val served = main(model = opus5) to TokenTally(reported = 1, inputTokens = 5, outputTokens = 1)
+        val recorded =
+            listOf(
+                // A fallback before any output: the block, no usage_iterations.
+                """{"served_model":"claude-opus-5","fallbacks":[{"type":"fallback"}]}""",
+                // A turn routed to the fallback model at once: the round, no block.
+                """{"served_model":"claude-opus-5","usage_iterations":[""" +
+                    """{"type":"fallback_message","model":"claude-opus-5","input_tokens":5,"output_tokens":1}]}""",
+            )
+        for (metadata in recorded) assertEquals(mapOf(served), stats(header(), reply(Usage(5, 1), metadata)), metadata)
+        val none = """{"served_model":"claude-opus-5","fallbacks":null}"""
+        assertEquals(setOf(main()), stats(header(), reply(Usage(5, 1), none)).keys, "fallbacks null records none")
+    }
+
+    @Test
+    fun `a fallback whose rounds or served model cannot be read counts as unreadable`() {
+        val round = """{"type":"fallback_message","model":"claude-opus-4-8","input_tokens":5,"output_tokens":1}"""
+        val compaction = """{"type":"compaction","input_tokens":100,"output_tokens":7}"""
+        val served = """"served_model":"claude-opus-4-8""""
+        val block = """"fallbacks":[{"type":"fallback"}]"""
+        // Each case: why, the metadata, the key the reply counts under. Nothing of an unreadable
+        // usage_iterations counts, its compaction rounds included.
+        val cases =
+            listOf(
+                Triple(
+                    "a declined fallback_message without a model",
+                    """{$served,"usage_iterations":[$compaction,""" +
+                        """{"type":"fallback_message","input_tokens":1,"output_tokens":1},$round]}""",
+                    opus48,
+                ),
+                Triple(
+                    "a declined round without output",
+                    """{$served,"usage_iterations":[$compaction,{"type":"message","input_tokens":1},$round]}""",
+                    opus48,
+                ),
+                Triple("served_model not a string", """{"served_model":5,$block}""", opus),
+                Triple("served_model blank", """{"served_model":" ",$block}""", opus),
+            )
+        for ((case, metadata, model) in cases) {
+            assertEquals(
+                mapOf(
+                    main(model = model) to
+                        TokenTally(reported = 1, inputTokens = 5, outputTokens = 1, unreadableMetadata = 1),
+                ),
+                stats(header(), reply(Usage(5, 1), metadata)),
+                case,
+            )
+        }
+    }
+
+    @Test
+    fun `a side reply a fallback served counts like a main one`() {
+        val metadata =
+            """{"served_model":"claude-opus-5","usage_iterations":[""" +
+                """{"type":"message","input_tokens":3,"output_tokens":1},""" +
+                """{"type":"fallback_message","model":"claude-opus-5","input_tokens":5,"output_tokens":2}]}"""
+        assertEquals(
+            mapOf(
+                side(opus5) to TokenTally(reported = 1, inputTokens = 5, outputTokens = 2),
+                side(haiku) to TokenTally(declinedRounds = 1, declinedInputTokens = 3, declinedOutputTokens = 1),
+            ),
+            stats(sideCall(haiku), answered(Usage(5, 2), metadata)),
         )
     }
 

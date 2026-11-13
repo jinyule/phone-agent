@@ -3,12 +3,7 @@ package dev.phoneagent.core.session
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Usage
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
 
 /** Which conversation a request of [tokenStats] served. */
 public enum class RequestKind {
@@ -19,7 +14,12 @@ public enum class RequestKind {
     SIDE,
 }
 
-/** A row of [tokenStats]: the requests of [kind] that [model] of [provider] served. */
+/**
+ * A row of [tokenStats]: the requests of [kind] that [model] of [provider] served, and the rounds
+ * it declined in a server-side fallback (a model that only declined has a row with no requests).
+ * The model asked for is named as the request named it; a model reached through a fallback, as
+ * the server named it.
+ */
 public data class TokenStatsKey(
     val kind: RequestKind,
     val provider: ProviderId,
@@ -40,6 +40,10 @@ public data class TokenStatsKey(
  * - Tokens a failed attempt was billed for: an attempt records no usage.
  * - The compaction rounds of a `usage_iterations` that the adapter left out whole because masking
  *   would change it: that reads as no rounds, so it is not [unreadableMetadata] either.
+ * - Rounds declined in a server-side fallback that no `usage_iterations` lists: those of a failed
+ *   or interrupted request, and those of a reply that records the fallback without the field (or
+ *   with it left out as above), which counts only the round that produced it, under
+ *   `served_model`. Declined rounds are billed.
  * - A request in flight when the process died: nothing more is written for it, and the log goes on
  *   with `session/resumed`. A main request has no record of its own until its reply or attempt, so
  *   it is not counted; a `side/request` still without a response at a later `session/resumed` is
@@ -65,10 +69,22 @@ public data class TokenStatsKey(
  * @property compactionOutputTokens output of those compaction rounds; not part of [outputTokens].
  * @property unreadableMetadata complete replies whose `usage_iterations` or `input_transformations`
  *   is there but not in the documented shape (an array of objects, each with a string `type`;
- *   compaction rounds with whole token counts in 0..[Int.MAX_VALUE]). Nothing of such a field is
- *   counted, so a compaction round may be missing from the sums; its reply counts as usual.
+ *   compaction and declined rounds with whole token counts in 0..[Int.MAX_VALUE]), or that record a
+ *   fallback with a `served_model` that is not a model name. Nothing of such a field is counted, so
+ *   a compaction or declined round may be missing from the sums; the reply counts as usual (under
+ *   the requested model when `served_model` is the unreadable field).
  * @property thinkingDropped complete replies whose `input_transformations` holds a
  *   `thinking_dropped` entry: the server left a stale thinking block out of the request.
+ * @property declinedRounds rounds this model declined in a server-side fallback of complete
+ *   replies, kept under its own key whatever model served the reply: in the `usage_iterations` of a
+ *   reply that records a fallback, every `message` and `fallback_message` entry before the last of
+ *   them, which is the round that produced the reply. A `message` round is the requested model's
+ *   (counted under the model the request named), a `fallback_message` round its `model`'s. Rounds,
+ *   not requests: not part of [requests]. A declined `fallback_message` round without a readable
+ *   `model` makes the whole field unreadable ([unreadableMetadata]).
+ * @property declinedInputTokens input of those rounds, counted like [inputTokens]. The top-level
+ *   usage describes only the round that produced the reply, so they are not part of [inputTokens].
+ * @property declinedOutputTokens output of those rounds; not part of [outputTokens].
  */
 @ConsistentCopyVisibility
 public data class TokenTally internal constructor(
@@ -85,6 +101,9 @@ public data class TokenTally internal constructor(
     val compactionOutputTokens: Long = 0,
     val unreadableMetadata: Int = 0,
     val thinkingDropped: Int = 0,
+    val declinedRounds: Int = 0,
+    val declinedInputTokens: Long = 0,
+    val declinedOutputTokens: Long = 0,
 ) {
     /** Requests sent: [reported] + [unreported] + [interrupted] + [failed]. */
     val requests: Int get() = reported + unreported + interrupted + failed
@@ -108,16 +127,22 @@ public data class TokenTally internal constructor(
  *   the `assistant/attempt` of the same attempt (the loop writes the prefix a failed attempt showed
  *   before the attempt), the two are one [TokenTally.failed] request; any other one, or the end of
  *   [records], makes it [TokenTally.interrupted].
- *   A reply is keyed by its own provider and model, an `assistant/attempt` by the latest
+ *   A reply is keyed by its own provider and model (the model the request named), except that a
+ *   complete one recording a server-side fallback (`fallbacks`, or a `fallback_message` round) is
+ *   keyed by the model that served it (`served_model`, as the server names it); the rounds the
+ *   fallback declined count apart ([TokenTally.declinedRounds]). Without a fallback `served_model`
+ *   is not used: it is the server's name of the model asked for, which for an alias is a dated name,
+ *   and one model would make two rows. An `assistant/attempt` is keyed by the latest
  *   `request/header` before it; an attempt with no header before it is not counted (the loop
  *   always writes one first).
- * - Side requests: each `side/request` is one request, keyed by its provider and model: a
- *   completed `side/response` by its usage, a failed one [TokenTally.failed], none
- *   [TokenTally.interrupted]; one still open at a `session/resumed` died with the process and is
- *   not counted, like a main request in flight then.
+ * - Side requests: each `side/request` is one request, keyed by its provider and model. A
+ *   completed `side/response` counts by its usage like a reply, a server-side fallback included; a
+ *   failed one is [TokenTally.failed]; one with no response is [TokenTally.interrupted], unless it
+ *   was still open at a `session/resumed`: it died with the process and is not counted, like a
+ *   main request in flight then. A `side/response` whose request is not in [records] is not
+ *   counted.
  * - `providerMetadata` is provider data read at the boundary: whatever its shape, a reply is
- *   counted and the fold does not throw ([TokenTally.unreadableMetadata]). A `side/response` whose request is
- *   not in [records] is not counted.
+ *   counted and the fold does not throw ([TokenTally.unreadableMetadata]).
  */
 public fun tokenStats(records: List<SessionRecord>): Map<TokenStatsKey, TokenTally> {
     val fold = TokenFold()
@@ -182,7 +207,7 @@ private class TokenFold {
         if (message.interrupted) {
             cut = message
         } else {
-            add(main(message.provider, message.model)) { it.reply(message.usage, message.providerMetadata) }
+            complete(main(message.provider, message.model), message.usage, message.providerMetadata)
         }
     }
 
@@ -204,8 +229,26 @@ private class TokenFold {
     ) {
         val key = sources.singleOrNull()?.let(sides::remove) ?: return
         when (outcome) {
-            is SideOutcome.Completed -> add(key) { it.reply(outcome.response.usage, outcome.response.providerMetadata) }
+            is SideOutcome.Completed -> complete(key, outcome.response.usage, outcome.response.providerMetadata)
             is SideOutcome.Failed -> add(key, TokenTally::failedOnce)
+        }
+    }
+
+    /**
+     * A complete reply asked of [key]'s model: counted for the model that served it, its declined
+     * rounds for theirs.
+     */
+    private fun complete(
+        key: TokenStatsKey,
+        usage: Usage?,
+        metadata: JsonObject?,
+    ) {
+        val facts = replyFacts(metadata)
+        add(facts.served?.let { key.copy(model = it) } ?: key) { it.reply(usage, facts) }
+        for (round in facts.declined) {
+            add(
+                round.model?.let { key.copy(model = it) } ?: key,
+            ) { it.declined(round.tokens) }
         }
     }
 
@@ -226,10 +269,10 @@ private fun TokenTally.interruptedOnce(): TokenTally = copy(interrupted = interr
 
 private fun TokenTally.failedOnce(): TokenTally = copy(failed = failed + 1)
 
-/** This tally with one more complete reply that reported [usage] (or none) and [metadata]. */
+/** This tally with one more complete reply that reported [usage] (or none) and [facts]. */
 private fun TokenTally.reply(
     usage: Usage?,
-    metadata: JsonObject?,
+    facts: ReplyFacts,
 ): TokenTally {
     val counted =
         if (usage == null) {
@@ -244,95 +287,18 @@ private fun TokenTally.reply(
                 reasoningTokens = reasoningTokens + (usage.reasoningTokens ?: 0),
             )
         }
-    val rounds = compactionRounds(metadata?.get(USAGE_ITERATIONS))
-    val dropped = thinkingDropped(metadata?.get(INPUT_TRANSFORMATIONS))
     return counted.copy(
-        compactionInputTokens = counted.compactionInputTokens + (rounds?.input ?: 0),
-        compactionOutputTokens = counted.compactionOutputTokens + (rounds?.output ?: 0),
-        unreadableMetadata = counted.unreadableMetadata + if (rounds == null || dropped == null) 1 else 0,
-        thinkingDropped = counted.thinkingDropped + if (dropped == true) 1 else 0,
+        compactionInputTokens = counted.compactionInputTokens + facts.compaction.input,
+        compactionOutputTokens = counted.compactionOutputTokens + facts.compaction.output,
+        unreadableMetadata = counted.unreadableMetadata + if (facts.readable) 0 else 1,
+        thinkingDropped = counted.thinkingDropped + if (facts.thinkingDropped) 1 else 0,
     )
 }
 
-/** Input and output of compaction rounds. */
-private data class CompactionRounds(
-    val input: Long,
-    val output: Long,
-)
-
-/** The compaction rounds of `usage_iterations` [iterations]: none when absent, `null` when unreadable. */
-private fun compactionRounds(iterations: JsonElement?): CompactionRounds? =
-    entries(iterations)?.filter { it.type == COMPACTION }?.let { compactions ->
-        val rounds = compactions.mapNotNull { round(it.fields) }
-        rounds.takeIf { it.size == compactions.size }?.let { readable ->
-            CompactionRounds(readable.sumOf(CompactionRounds::input), readable.sumOf(CompactionRounds::output))
-        }
-    }
-
-/** One compaction round: input counted like `Usage.inputTokens`; `null` when a count is unreadable. */
-private fun round(fields: JsonObject): CompactionRounds? {
-    val counts =
-        listOf(
-            count(fields, "input_tokens"),
-            optionalCount(fields, "cache_read_input_tokens"),
-            optionalCount(fields, "cache_creation_input_tokens"),
-            count(fields, "output_tokens"),
-        )
-    val known = counts.filterNotNull()
-    return if (known.size == counts.size) CompactionRounds(known.dropLast(1).sum(), known.last()) else null
-}
-
-/** Whether `input_transformations` [transformations] holds a `thinking_dropped`; `null` when unreadable. */
-private fun thinkingDropped(transformations: JsonElement?): Boolean? =
-    entries(transformations)?.any { it.type == THINKING_DROPPED }
-
-/** An entry of a metadata array: its `type` and all its fields. */
-private class MetadataEntry(
-    val type: String,
-    val fields: JsonObject,
-)
-
-/** The entries of [element]: none when absent or JSON null, `null` when not an array of typed objects. */
-private fun entries(element: JsonElement?): List<MetadataEntry>? =
-    when (element) {
-        null, JsonNull -> {
-            emptyList()
-        }
-
-        is JsonArray -> {
-            val entries = element.mapNotNull(::entry)
-            entries.takeIf { it.size == element.size }
-        }
-
-        is JsonObject, is JsonPrimitive -> {
-            null
-        }
-    }
-
-/** [item] as a [MetadataEntry], or `null` when it is not an object with a string `type`. */
-private fun entry(item: JsonElement): MetadataEntry? {
-    val fields = item as? JsonObject
-    val type = (fields?.get("type") as? JsonPrimitive)?.takeIf { it.isString }
-    return if (fields != null && type != null) MetadataEntry(type.content, fields) else null
-}
-
-/** The whole token count [key] of [fields] in 0..[Int.MAX_VALUE], else `null`. */
-private fun count(
-    fields: JsonObject,
-    key: String,
-): Long? =
-    (fields[key] as? JsonPrimitive)
-        ?.takeUnless { it.isString }
-        ?.longOrNull
-        ?.takeIf { it in 0..Int.MAX_VALUE }
-
-/** Like [count], but 0 when [key] is absent or JSON null. */
-private fun optionalCount(
-    fields: JsonObject,
-    key: String,
-): Long? = if (fields[key] == null || fields[key] is JsonNull) 0 else count(fields, key)
-
-private const val USAGE_ITERATIONS = "usage_iterations"
-private const val INPUT_TRANSFORMATIONS = "input_transformations"
-private const val COMPACTION = "compaction"
-private const val THINKING_DROPPED = "thinking_dropped"
+/** This tally with one more round declined in a server-side fallback, of [tokens]. */
+private fun TokenTally.declined(tokens: RoundTokens): TokenTally =
+    copy(
+        declinedRounds = declinedRounds + 1,
+        declinedInputTokens = declinedInputTokens + tokens.input,
+        declinedOutputTokens = declinedOutputTokens + tokens.output,
+    )

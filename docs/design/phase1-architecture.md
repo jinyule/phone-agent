@@ -601,7 +601,7 @@ sealed interface SessionEvent   // task/start|level-changed、turn/start|end、s
    - Anthropic：**不在客户端改写历史**，因为 preserved thinking 会让之后的思考块失效。改用服务端 context editing / compaction，Replace 只用于 UI 投影。
 3. **刷盘时机**：模型请求发出前、每个调用执行前（写完 `tool/started` 之后，READ 也算；追加写 + fsync）。**刷盘失败就不执行**。
 4. **格式版本**：用一个整数版本号，每对相邻版本写一个迁移函数；**已提交的旧版本 fixture 永不改写**。
-5. **投影**：轨迹 UI、Token 统计、任务列表都是对事件的纯函数折叠，可以缓存（缓存失效靠 `stateVersion`）。Token 统计是 `core.session.tokenStats(records)`（WP17）：按"主请求/旁路 × provider/model"汇总请求数、input、output、缓存读写、reasoning 和命中率；没报 usage 的回复、中断的请求、失败的 attempt 各自计数，不当成 0 token；Anthropic 服务端 compaction 那几轮的 token 从 `providerMetadata.usage_iterations` 单独加，出现 `thinking_dropped` 的回复单独数；`providerMetadata` 格式不对时记为无法统计，不抛异常。数的只是日志里记下的请求，所以统计是下界，漏掉哪几种情况见 `TokenTally` 的 KDoc。界面展示在 M4。
+5. **投影**：轨迹 UI、Token 统计、任务列表都是对事件的纯函数折叠，可以缓存（缓存失效靠 `stateVersion`）。Token 统计是 `core.session.tokenStats(records)`（WP17）：按"主请求/旁路 × provider/model"汇总请求数、input、output、缓存读写、reasoning 和命中率；没报 usage 的回复、中断的请求、失败的 attempt 各自计数，不当成 0 token；Anthropic 服务端 compaction 那几轮的 token 从 `providerMetadata.usage_iterations` 单独加，出现 `thinking_dropped` 的回复单独数；服务端 fallback 产出的回复记在实际服务它的模型（`served_model`）下，被拒的那几轮按各自的模型单独计 declined，不算请求，也不并进 input/output；没有 fallback 时一律记在请求的模型下；`providerMetadata` 格式不对时记为无法统计，不抛异常。数的只是日志里记下的请求，所以统计是下界，漏掉哪几种情况见 `TokenTally` 的 KDoc。界面展示在 M4。
 6. **隐私**：日志和 blob 都存在 App 私有目录，按保留策略清理；**不上传**（不采用 dsh 默认附带会话日志的做法）。
 
 ---
