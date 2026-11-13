@@ -104,7 +104,10 @@ internal class SurfaceProber(
     var lastWindowCheck: String? = null
         private set
 
-    /** The capability [helper] and the service's connection [host] give; never throws but for cancellation. */
+    /**
+     * The capability [helper] and the service's connection [host] give; a helper call not answered
+     * is PROBE_FAILED, and anything system or vendor code throws is passed on.
+     */
     suspend fun probe(
         helper: HelperCore,
         host: ScreenHost,

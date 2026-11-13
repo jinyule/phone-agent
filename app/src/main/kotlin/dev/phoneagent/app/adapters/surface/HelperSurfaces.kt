@@ -13,6 +13,7 @@ import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceManager
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -46,6 +48,13 @@ import java.util.concurrent.ConcurrentHashMap
  * meanwhile. No probe runs while a task uses an agent display (design §5.1): a service that
  * connects again then leaves it PRIVILEGE_NOT_READY, and the probe runs once no task holds a
  * display; a display is made only with the helper and the service last probed.
+ *
+ * Each probe runs in its own job on `scope` ([ProbeRuns]). A change to another helper or connection
+ * cancels it without waiting for it; a change that leaves both as they are leaves it alone. A
+ * failure other than cancellation, in the probe or while following a change, is PROBE_FAILED naming
+ * only the exception's class ([failedWith]), and the next change is followed as usual.
+ * [agentDisplay] waits for a probe under way at most [SurfaceConfig.capabilityWaitMs], then gives
+ * PRIVILEGE_NOT_READY.
  *
  * Displays belong to the helper that made them: when it goes or another one comes, they are gone
  * with it; their frames are closed, their tasks sent on [lost], every later call for them fails as
@@ -79,6 +88,9 @@ internal class HelperSurfaces(
 
     private val prober = SurfaceProber(device, config)
 
+    /** Guarded by [mutex]. */
+    private val probes = ProbeRuns(scope, io, prober)
+
     /**
      * What the last probe's window check saw: how many windows on the probe display, after how
      * long, or why it failed (also in logcat; [SurfaceCapability.Available] has no detail).
@@ -92,16 +104,24 @@ internal class HelperSurfaces(
     private val held = ConcurrentHashMap<TaskId, HeldDisplay>()
     private val changes = Channel<Unit>(Channel.CONFLATED)
     private val limitReached = "the limit of ${config.maxDisplays} agent display(s) at once is reached"
+    private val stillProbing =
+        SurfaceAllocation.Unavailable(
+            SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
+            "the privileged helper and the accessibility service were still being probed after " +
+                "${config.capabilityWaitMs} ms",
+        )
 
     init {
         source.onChange { changes.trySend(Unit) }
         changes.trySend(Unit)
         scope.launch(io) { device.accessibility.collect { changes.trySend(Unit) } }
-        scope.launch(io) { changes.consumeEach { follow() } }
+        scope.launch(io) { changes.consumeEach { followed() } }
     }
 
     override suspend fun agentDisplay(task: TaskId): SurfaceAllocation {
-        val known = state.first { it != SurfaceCapability.Unknown }
+        val known =
+            withTimeoutOrNull(config.capabilityWaitMs) { state.first { it != SurfaceCapability.Unknown } }
+                ?: return stillProbing
         return mutex.withLock {
             val mine = held[task]
             if (mine != null && !mine.gone) return@withLock SurfaceAllocation.Ready(mine.ref)
@@ -193,16 +213,28 @@ internal class HelperSurfaces(
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
     fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { !it.gone }
 
+    /** Follows one change; a failure other than cancellation is PROBE_FAILED naming its class. */
+    @Suppress("TooGenericExceptionCaught") // Helper, system and vendor code may throw anything; following goes on.
+    private suspend fun followed() {
+        try {
+            follow()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (broken: Exception) {
+            mutex.withLock { publish(null, failedWith("following the helper and the service", broken)) }
+        }
+    }
+
     private suspend fun follow() {
         val helper = source.current()
         val host = device.accessibility.value
-        val due =
-            mutex.withLock {
-                goneUnless(helper?.pid)
-                dueProbe(helper, host)
-            } ?: return
-        publish(due, prober.probe(due.helper, due.host))
-        Log.i(HeldDisplay.TAG, "helper ${due.helper.pid}: ${state.value}; ${prober.lastWindowCheck}")
+        mutex.withLock {
+            held.goneUnless(helper?.pid, lostTasks)
+            probes.follow(dueProbe(helper, host)) { probe, result ->
+                publish(probe, result)
+                Log.i(HeldDisplay.TAG, "helper ${probe.helper.pid}: $result; ${prober.lastWindowCheck}")
+            }
+        }
     }
 
     /**
@@ -242,34 +274,12 @@ internal class HelperSurfaces(
         return due.takeIf { unavailable == null }
     }
 
-    /** Marks the displays of every helper but [pid] gone. */
-    private fun goneUnless(pid: Int?) {
-        for ((task, display) in held) {
-            if (display.gone || display.helper.pid == pid) continue
-            display.gone = true
-            display.frames.close()
-            lostTasks.tryEmit(task)
-        }
-    }
-
     private fun publish(
         probe: Probe?,
         capability: SurfaceCapability,
     ) {
         probed = probe
         state.value = capability
-    }
-
-    /** A probe of [helper] with the service's connection [host]. */
-    private class Probe(
-        val helper: HelperCore,
-        val host: ScreenHost,
-    ) {
-        /** Whether it was of [other]'s pid and of the very connection [connection]. */
-        fun isFor(
-            other: HelperCore,
-            connection: ScreenHost?,
-        ): Boolean = other.pid == helper.pid && connection === host
     }
 
     private companion object {
@@ -286,6 +296,19 @@ internal class HelperSurfaces(
                 "the privileged helper or the accessibility service changed or is not connected; " +
                     "they are probed again first",
             )
+    }
+}
+
+/** Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. */
+private fun Map<TaskId, HeldDisplay>.goneUnless(
+    pid: Int?,
+    lost: MutableSharedFlow<TaskId>,
+) {
+    for ((task, display) in this) {
+        if (display.gone || display.helper.pid == pid) continue
+        display.gone = true
+        display.frames.close()
+        lost.tryEmit(task)
     }
 }
 

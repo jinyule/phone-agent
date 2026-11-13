@@ -5,6 +5,7 @@ package dev.phoneagent.app.adapters.surface
 import dev.phoneagent.app.adapters.screen.FakeFrameQueue
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.FrameSource
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
@@ -15,6 +16,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -63,6 +65,23 @@ internal class FakeDevice : SurfaceDevice {
         width: Int,
         height: Int,
     ): FrameSource = FrameSource(FakeFrameQueue().also { queues += it })
+}
+
+/**
+ * [inner], whose first [hangs] probe windows are never answered (a service whose main thread is
+ * stuck): a probe asking for one waits until it is cancelled.
+ */
+internal class StuckWindows(
+    private val inner: FakeHost = FakeHost(),
+    var hangs: Int = Int.MAX_VALUE,
+) : ScreenHost by inner {
+    override suspend fun showProbeWindow(displayId: Int): ProbeOverlay {
+        if (hangs > 0) {
+            hangs--
+            awaitCancellation()
+        }
+        return inner.showProbeWindow(displayId)
+    }
 }
 
 /** A [HelperSurfaces] over [source] and [device], its clock the test's virtual time, settled. */

@@ -16,6 +16,11 @@ import kotlin.math.roundToInt
  *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which the wiring checks.
  * @property probeWindowWaitMs how long the probe waits for the accessibility service to report its
  *   window on the probe display.
+ * @property helperProbeMs how long the helper's calls of one probe (its own `probe()`, creating and
+ *   releasing the probe display) are given within [capabilityWaitMs]; not a timeout of the calls,
+ *   which as Binder calls cannot be cut off.
+ * @property capabilityWaitMs how long `agentDisplay` waits for a probe under way before it gives
+ *   PRIVILEGE_NOT_READY; at least the longest probe, twice [probeWindowWaitMs] plus [helperProbeMs].
  * @property pollMs time between two looks while waiting; shorter than every wait.
  */
 internal data class SurfaceConfig(
@@ -24,6 +29,8 @@ internal data class SurfaceConfig(
     val appearWaitMs: Long = 2_000,
     val takeBackWaitMs: Long = 2_000,
     val probeWindowWaitMs: Long = 2_000,
+    val helperProbeMs: Long = 2_000,
+    val capabilityWaitMs: Long = 8_000,
     val pollMs: Long = 50,
 ) {
     init {
@@ -39,6 +46,12 @@ internal data class SurfaceConfig(
         require(
             pollMs > 0 && short.isEmpty(),
         ) { "pollMs ($pollMs) must be positive and shorter than every wait: $short" }
+        require(helperProbeMs > 0) { "helperProbeMs must be positive, was $helperProbeMs" }
+        val longestProbe = 2 * probeWindowWaitMs + helperProbeMs
+        require(capabilityWaitMs >= longestProbe) {
+            "capabilityWaitMs ($capabilityWaitMs) must be at least the longest probe, twice probeWindowWaitMs " +
+                "plus helperProbeMs ($longestProbe)"
+        }
     }
 }
 

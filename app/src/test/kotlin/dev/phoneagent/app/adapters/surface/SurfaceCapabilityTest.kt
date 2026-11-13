@@ -6,6 +6,7 @@ import android.view.Display
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
+import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.ProbeReport
@@ -16,6 +17,7 @@ import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.ProbeKeys
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -336,11 +338,48 @@ class SurfaceCapabilityTest {
             assertTrue(surfaces.agentDisplay(task) is SurfaceAllocation.Ready)
         }
 
+    // agentDisplay while a probe is under way (B-S2, B-S3)
+
+    /**
+     * agentDisplay asked while the probe of a new helper over [host] is under way: the capability
+     * then, what it gives and when, given up to the bound ([SurfaceConfig.capabilityWaitMs]).
+     */
+    private suspend fun TestScope.askedDuringTheProbe(host: ScreenHost): String {
+        val source = FakeSource()
+        val device = FakeDevice().apply { this.host = host }
+        val surfaces = helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler))
+        source.connect(FakeHelperCore(pid = 300))
+        runCurrent()
+        val start = testScheduler.currentTime
+        val during = surfaces.capability.value
+        var at = -1L
+        val asked = async { surfaces.agentDisplay(task).also { at = testScheduler.currentTime - start } }
+        testScheduler.advanceTimeBy(SurfaceConfig().capabilityWaitMs)
+        runCurrent()
+        if (!asked.isCompleted) {
+            asked.cancel()
+            return "asked while $during: still waiting after ${testScheduler.currentTime - start} ms"
+        }
+        return "asked while $during: ${asked.getCompleted()} at $at ms"
+    }
+
+    @Test
+    fun agentDisplayAskedWhileTheProbeIsUnderWayWaitsForItsResultButNoLongerThanTheBound() =
+        runTest {
+            val got = listOf(askedDuringTheProbe(StuckWindows()))
+
+            val stillProbing =
+                SurfaceAllocation.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, STILL_PROBING)
+            assertEquals(listOf("asked while Unknown: $stillProbing at 8000 ms"), got)
+        }
+
     private companion object {
         const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
         const val IN_USE =
             "the accessibility service connected again; agent displays are probed again once no task uses one"
         const val NOT_READY =
             "the privileged helper or the accessibility service changed or is not connected; they are probed again first"
+        const val STILL_PROBING =
+            "the privileged helper and the accessibility service were still being probed after 8000 ms"
     }
 }
