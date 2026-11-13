@@ -1,0 +1,248 @@
+package dev.phoneagent.app.setup
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.provider.Settings
+import androidx.test.core.app.ApplicationProvider
+import dev.phoneagent.app.adb.FakeHelperPort
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.LaunchReport
+import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.adb.pairingRecordOf
+import dev.phoneagent.app.service.AgentAccessibilityService
+import dev.phoneagent.core.adb.ConnectFailure
+import dev.phoneagent.core.adb.ConnectResult
+import dev.phoneagent.core.adb.PairedDevice
+import dev.phoneagent.core.adb.PairingResult
+import dev.phoneagent.core.adb.PortSearchResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class AndroidFactsTest {
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val resolver = app.contentResolver
+    private val helper = FakeHelperPort()
+    private val reports = MutableStateFlow<LaunchReport?>(null)
+    private val accessibility = MutableStateFlow<Any?>(null)
+    private val config = SetupConfig(wifiAnswerMs = 1_000)
+    private val facts = AndroidFacts(app, helper, reports, accessibility, config)
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
+    private val watchedUris =
+        listOf(
+            Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            Settings.Global.getUriFor(WirelessDebuggingSetting.NAME),
+            Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
+        )
+
+    /** How many changes [watch] collected so far. */
+    private var changes = 0
+
+    /** Collects [AndroidFacts.changes] for the rest of the test, counting them in [changes]. */
+    private fun TestScope.watch() {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { facts.changes.collect { changes++ } }
+    }
+
+    @Test
+    fun `a phone with nothing set up reads so`() {
+        assertEquals(
+            SetupFacts(
+                sdk = Build.VERSION.SDK_INT,
+                wifi = null,
+                developerOptions = false,
+                wirelessDebugging = null,
+                notPaired = NotPairedReason.NEVER_PAIRED,
+                lastRefused = false,
+                helperConnected = false,
+                launch = null,
+                permissionGranted = false,
+                accessibilityListed = false,
+                accessibilityConnected = false,
+                capability = null,
+            ),
+            facts.read(),
+        )
+    }
+
+    @Test
+    fun `each fact is read from where it is kept`() {
+        Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
+        pairingRecordOf(app).pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
+        helper.set(FakeHelperPort.connected())
+        val launch = LaunchReport(LaunchKind.NO_HANDOFF, 1, 2, 3)
+        reports.value = launch
+        shadowOf(app).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "com.other/.S:$ours")
+        accessibility.value = Any()
+        val read = facts.read()
+        assertRows(
+            listOf(
+                Triple("developer options", read.developerOptions, true),
+                Triple("wireless debugging", read.wirelessDebugging, false),
+                Triple("paired", read.notPaired, null),
+                Triple("helper", read.helperConnected, true),
+                Triple("launch", read.launch, launch),
+                Triple("permission", read.permissionGranted, true),
+                Triple("listed", read.accessibilityListed, true),
+                Triple("connected", read.accessibilityConnected, true),
+            ),
+        )
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
+        assertEquals(true, facts.read().wirelessDebugging)
+    }
+
+    @Test
+    fun `a refusal on record is read`() {
+        val record = pairingRecordOf(app)
+        record.pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
+        record.searchEnded(
+            PortSearchResult.Failed(
+                ConnectResult.Failed(ConnectFailure.UNAUTHORIZED, "refused"),
+                emptyList(),
+                null,
+            ),
+        )
+        assertTrue(facts.read().lastRefused)
+    }
+
+    @Test
+    fun `our service counts only while listed and with accessibility switched on`() {
+        fun listed(
+            enabled: Int,
+            services: String,
+        ): Boolean {
+            Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, enabled)
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, services)
+            return facts.read().accessibilityListed
+        }
+        assertRows(
+            listOf(
+                Triple("on, listed", listed(1, ours), true),
+                Triple("switched off", listed(0, ours), false),
+                Triple("on, another service", listed(1, "com.other/.S"), false),
+            ),
+        )
+    }
+
+    @Test
+    fun `every watched setting reports a change`() =
+        runTest {
+            watch()
+            assertRows(
+                watchedUris.map { uri ->
+                    val before = changes
+                    resolver.notifyChange(uri, null)
+                    runCurrent()
+                    Triple("$uri", changes - before, 1)
+                },
+            )
+        }
+
+    @Test
+    fun `the helper, a launch report and the accessibility connection report a change`() =
+        runTest {
+            watch()
+            runCurrent()
+            val rows =
+                listOf<Pair<String, () -> Unit>>(
+                    "helper" to { helper.set(FakeHelperPort.connected()) },
+                    "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
+                    "accessibility" to { accessibility.value = Any() },
+                ).map { (label, change) ->
+                    val before = changes
+                    change()
+                    runCurrent()
+                    Triple(label, changes - before, 1)
+                }
+            assertRows(rows)
+        }
+
+    @Test
+    fun `Wi-Fi is unknown until the system answered, and any Wi-Fi network counts`() =
+        runTest {
+            watch()
+            runCurrent()
+            assertNull(facts.read().wifi)
+            advanceTimeBy(config.wifiAnswerMs - 1)
+            runCurrent()
+            assertNull(facts.read().wifi)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(false, facts.read().wifi)
+            val network = ShadowNetwork.newInstance(7)
+            val callbacks = shadowOf(connectivity).networkCallbacks
+            assertEquals(1, callbacks.size)
+            callbacks.single().onAvailable(network)
+            assertEquals(true, facts.read().wifi)
+            callbacks.single().onLost(network)
+            assertEquals(false, facts.read().wifi)
+        }
+
+    @Test
+    fun `a Wi-Fi network that answers first makes it known at once`() =
+        runTest {
+            watch()
+            runCurrent()
+            shadowOf(connectivity).networkCallbacks.single().onAvailable(ShadowNetwork.newInstance(3))
+            assertEquals(true, facts.read().wifi)
+        }
+
+    @Test
+    fun `the Wi-Fi request is for any Wi-Fi network, also one without internet`() {
+        assertTrue(WIFI_REQUEST.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+        assertFalse(WIFI_REQUEST.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+    }
+
+    @Test
+    fun `nothing stays registered once nobody watches, and Wi-Fi is unknown again`() =
+        runTest {
+            val watcher = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { facts.changes.collect {} }
+            runCurrent()
+            shadowOf(connectivity).networkCallbacks.single().onAvailable(ShadowNetwork.newInstance(3))
+            val observers = { watchedUris.sumOf { shadowOf(resolver).getContentObservers(it).size } }
+            assertEquals(1, helper.listeners.size)
+            assertEquals(watchedUris.size, observers())
+            watcher.cancel()
+            runCurrent()
+            assertRows(
+                listOf(
+                    Triple("network callbacks", shadowOf(connectivity).networkCallbacks.size, 0),
+                    Triple("helper listeners", helper.listeners.size, 0),
+                    Triple("observers", observers(), 0),
+                    Triple("wifi", facts.read().wifi, null),
+                ),
+            )
+        }
+
+    @Test
+    fun `the version code is the installed package's`() {
+        val installed = app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
+        assertEquals(installed.longVersionCode, versionCode(app as Context))
+    }
+}

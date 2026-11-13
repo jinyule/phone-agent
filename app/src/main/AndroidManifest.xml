@@ -29,6 +29,10 @@
          and finds its port by mDNS, and sockets need INTERNET even for loopback. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The setup screens (app.setup.AndroidFacts): wireless debugging needs a Wi-Fi network, so
+         they watch whether one is connected, by NetworkCallback. Read-only; a normal permission. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- TaskService: a task keeps the process and the CPU up while it has work, and its
          notification (what it does, Stop) is how the user reaches it while the agent drives the
          screen. -->

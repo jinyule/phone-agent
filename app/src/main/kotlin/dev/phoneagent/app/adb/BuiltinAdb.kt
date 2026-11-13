@@ -10,7 +10,9 @@
  */
 package dev.phoneagent.app.adb
 
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -157,12 +159,7 @@ internal class BuiltinAdb(
     }
 
     companion object {
-        private const val TAG = "PhoneAgentBuiltinAdb"
-        private const val PREFS = "builtin_adb"
         private const val PORT_RANGE_FILE = "/proc/sys/net/ipv4/ip_local_port_range"
-
-        /** Settings.Global.ADB_WIFI_ENABLED, which is not public. */
-        private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
 
         @Volatile
         private var instance: BuiltinAdb? = null
@@ -177,11 +174,11 @@ internal class BuiltinAdb(
             val ephemeral = lazy { ephemeralPorts() }
             return BuiltinAdb(
                 store = SealedFileKeyStore(File(app.noBackupFilesDir, "adb/adbkey.sealed"), KeystoreKeyWrap()),
-                record = AdbPairingRecord(app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)),
+                record = pairingRecordOf(app),
                 finder = NsdAdbServiceFinder.of(app),
                 identityName = "phoneagent@${Build.MODEL}",
                 scan = { loopbackScan(ephemeral.value) },
-                wirelessDebugging = { wirelessDebugging(app) },
+                wirelessDebugging = { WirelessDebuggingSetting.read(app.contentResolver) },
             )
         }
 
@@ -199,19 +196,39 @@ internal class BuiltinAdb(
                     null
                 },
             )
-
-        private fun wirelessDebugging(app: Context): Boolean? =
-            try {
-                Settings.Global
-                    .getInt(app.contentResolver, ADB_WIFI_ENABLED, -1)
-                    .takeIf { it >= 0 }
-                    ?.let { it == 1 }
-            } catch (notReadable: SecurityException) {
-                // Apps cannot read every global setting on every release; then try anyway.
-                Log.i(TAG, "cannot read $ADB_WIFI_ENABLED", notReadable)
-                null
-            }
     }
+}
+
+private const val TAG = "PhoneAgentBuiltinAdb"
+private const val PAIRING_PREFS = "builtin_adb"
+
+/**
+ * The pairing record alone, as [BuiltinAdb] keeps it: for reading where no client is needed (the
+ * setup screens), with no identity, key store or mDNS, on any release.
+ */
+internal fun pairingRecordOf(context: Context): AdbPairingRecord =
+    AdbPairingRecord(context.applicationContext.getSharedPreferences(PAIRING_PREFS, Context.MODE_PRIVATE))
+
+/** `Settings.Global.ADB_WIFI_ENABLED`, which is not public: whether wireless debugging is on. */
+internal object WirelessDebuggingSetting {
+    /** The setting's name. */
+    const val NAME: String = "adb_wifi_enabled"
+
+    /** Where it changes, for a ContentObserver. */
+    val uri: Uri get() = Settings.Global.getUriFor(NAME)
+
+    /** Whether it is on; `null` when unset or when this app may not read it. */
+    fun read(resolver: ContentResolver): Boolean? =
+        try {
+            Settings.Global
+                .getInt(resolver, NAME, -1)
+                .takeIf { it >= 0 }
+                ?.let { it == 1 }
+        } catch (notReadable: SecurityException) {
+            // Apps cannot read every global setting on every release; then try anyway.
+            Log.i(TAG, "cannot read $NAME", notReadable)
+            null
+        }
 }
 
 /**
