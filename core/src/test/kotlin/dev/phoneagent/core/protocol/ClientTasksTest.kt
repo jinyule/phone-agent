@@ -99,12 +99,17 @@ class ClientTasksTest {
 
     private fun CallToolResult.text(): String = content.joinToString("") { (it as ContentBlock.Text).text }
 
+    /**
+     * [call]'s answer, which must come without virtual time passing: awaiting one that does not
+     * would let the scheduler run on to whatever timeout comes next.
+     */
     private suspend fun TestScope.ran(
         rig: ClientRig,
         call: McpOutcome.Call,
     ): ClientAnswer {
         val answer = async { rig.tasks.submit(call).answer() }
         runCurrent()
+        assertTrue(answer.isCompleted, "answered without waiting")
         return answer.await()
     }
 

@@ -132,11 +132,12 @@ class ToolServerTest {
                 text.replace("Host: 127.0.0.1:${Http.PORT}", "Host: 127.0.0.1:$port").toByteArray(),
             )
 
-        /** Reads one answer with a body length. */
+        /** Reads one answer with a body length; each read waits at most the socket timeout. */
         fun answer(): Http.Answer {
             val input = socket.getInputStream()
             val head = StringBuilder()
             while (!head.endsWith("\r\n\r\n")) {
+                check(System.nanoTime() < until) { "no whole head within $CONNECTION_LIMIT" }
                 val byte = input.read()
                 check(byte >= 0) { "the server closed the connection inside a head" }
                 head.append(byte.toChar())
