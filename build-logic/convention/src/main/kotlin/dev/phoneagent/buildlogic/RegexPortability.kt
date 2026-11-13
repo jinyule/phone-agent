@@ -785,15 +785,27 @@ object RegexPortability {
                 }
             }
 
-            /** The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, `@get:A`, with its arguments. */
+            /**
+             * The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, `@get:A`, with its arguments,
+             * or the annotations in brackets (`@[A B]`, `@get:[A]`).
+             */
             private fun annotationEnd(at: Int): Int {
                 var i = at + 1
                 while (tokens.word(i) != null && (tokens.mark(i + 1, '.') || tokens.mark(i + 1, ':'))) i += 2
-                i++
+                return if (tokens.mark(i, '[')) after(i, '[', ']') else after(i + 1, '(', ')')
+            }
+
+            /** The index after the [open] at [at] and its matching [close]; [at] when no [open] is there. */
+            private fun after(
+                at: Int,
+                open: Char,
+                close: Char,
+            ): Int {
+                var i = at
                 var depth = 0
-                while (i < tokens.size && (depth > 0 || tokens.mark(i, '('))) {
-                    if (tokens.mark(i, '(')) depth++
-                    if (tokens.mark(i, ')')) depth--
+                while (i < tokens.size && (depth > 0 || tokens.mark(i, open))) {
+                    if (tokens.mark(i, open)) depth++
+                    if (tokens.mark(i, close)) depth--
                     i++
                 }
                 return i

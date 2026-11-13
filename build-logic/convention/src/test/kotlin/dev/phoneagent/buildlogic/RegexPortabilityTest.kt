@@ -254,6 +254,27 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun `a getter after annotations in brackets does not resolve`() {
+        // reports/wp-icu/claude-r3-evidence/probes/G1MultiAnnotation.kt, then a use-site target and brackets inside.
+        val source =
+            """
+            private val g1: String = "x"
+                @[Suppress("x")] get() = field + "${BS}${BS}s+"
+            val a = Regex(g1)
+            val targeted = "x"
+                @get:[Suppress("x") Deprecated("y")] get() = field + "."
+            val b = Regex(targeted)
+            val nested = "x"
+                @[Suppress(names = ["x"])] get() = field + "."
+            val c = Regex(nested)
+            val plain = "a.b"
+            @[JvmField] val other = "x"
+            val d = Regex(plain)
+            """.trimIndent()
+        assertEquals(listOf("3 unresolved", "6 unresolved", "9 unresolved", "12 ."), found(source))
+    }
+
+    @Test
     fun `options must be named as such, or the regex is unresolved`() {
         val source =
             """
