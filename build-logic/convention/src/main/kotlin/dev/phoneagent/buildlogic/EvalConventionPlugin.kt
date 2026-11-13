@@ -16,9 +16,9 @@ import org.gradle.process.CommandLineArgumentProvider
 
 /**
  * `:eval` only, the PC evaluation harness (phase1 §2.1): applies the coverage conventions with the
- * module's own critical packages ([EVAL_CRITICAL_PACKAGES]), and gives the `test` task the files
+ * module's own critical packages ([EVAL_CRITICAL_PACKAGES]), gives the `test` task the files
  * outside `src/test` that its tests check ([EVAL_TEST_FILES]), as inputs and as system properties
- * holding their paths.
+ * holding their paths, and registers `evalJudge` ([registerEvalJudge]) with `-Peval.runDir`.
  */
 class EvalConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -38,6 +38,7 @@ class EvalConventionPlugin : Plugin<Project> {
                 tasks.named<Test>("test") {
                     jvmArgumentProviders.add(arguments)
                 }
+                registerEvalJudge(target, providers.gradleProperty("eval.runDir"))
             }
         }
 }

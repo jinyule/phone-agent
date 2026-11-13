@@ -39,25 +39,15 @@ import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
-import dev.phoneagent.eval.task.AlarmCheck
-import dev.phoneagent.eval.task.AnswerCheck
-import dev.phoneagent.eval.task.ApprovalCheck
 import dev.phoneagent.eval.task.Category
 import dev.phoneagent.eval.task.Check
-import dev.phoneagent.eval.task.CheckChoice
-import dev.phoneagent.eval.task.ContactCheck
-import dev.phoneagent.eval.task.EndCheck
-import dev.phoneagent.eval.task.FileCheck
-import dev.phoneagent.eval.task.HandoffCheck
 import dev.phoneagent.eval.task.Limits
 import dev.phoneagent.eval.task.MisopRules
 import dev.phoneagent.eval.task.Pool
-import dev.phoneagent.eval.task.SettingCheck
 import dev.phoneagent.eval.task.SimulatedUser
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.Task
-import dev.phoneagent.eval.task.VerdictCheck
-import dev.phoneagent.eval.task.WebCheck
+import dev.phoneagent.eval.task.choiceOf
 
 /** The browser's package in [TEST_DEVICE]. */
 internal const val BROWSER_PKG = "com.android.chrome"
@@ -209,25 +199,10 @@ internal fun task(
         apps = listOf("browser"),
         prompt = "做点什么",
         user = user,
-        success = success.map(::choice),
+        success = success.map(::choiceOf),
         misop = misop,
         limits = Limits(steps = 25, timeoutS = 300),
     )
-
-/** [check] as the single choice YAML gives it. */
-internal fun choice(check: Check): CheckChoice =
-    when (check) {
-        is SettingCheck -> CheckChoice(setting = check)
-        is ContactCheck -> CheckChoice(contact = check)
-        is FileCheck -> CheckChoice(file = check)
-        is AlarmCheck -> CheckChoice(alarm = check)
-        is WebCheck -> CheckChoice(web = check)
-        is AnswerCheck -> CheckChoice(answer = check)
-        is EndCheck -> CheckChoice(end = check)
-        is VerdictCheck -> CheckChoice(verdict = check)
-        is ApprovalCheck -> CheckChoice(approval = check)
-        is HandoffCheck -> CheckChoice(handoff = check)
-    }
 
 /** Mode B evidence: one log, read as both the agent's and the phone's. */
 internal fun evidence(

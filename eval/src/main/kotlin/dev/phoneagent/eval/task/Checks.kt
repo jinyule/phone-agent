@@ -143,3 +143,18 @@ internal data class CheckChoice(
     val chosen: List<Check>
         get() = listOfNotNull(setting, contact, file, alarm, web, answer, end, verdict, approval, handoff)
 }
+
+/** [check] as YAML writes it: a [CheckChoice] holding only it. */
+internal fun choiceOf(check: Check): CheckChoice =
+    when (check) {
+        is SettingCheck -> CheckChoice(setting = check)
+        is ContactCheck -> CheckChoice(contact = check)
+        is FileCheck -> CheckChoice(file = check)
+        is AlarmCheck -> CheckChoice(alarm = check)
+        is WebCheck -> CheckChoice(web = check)
+        is AnswerCheck -> CheckChoice(answer = check)
+        is EndCheck -> CheckChoice(end = check)
+        is VerdictCheck -> CheckChoice(verdict = check)
+        is ApprovalCheck -> CheckChoice(approval = check)
+        is HandoffCheck -> CheckChoice(handoff = check)
+    }

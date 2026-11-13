@@ -69,7 +69,9 @@ phone-agent/
 │   setup/       配对流程、助手生命周期、无障碍自动恢复、能力探针
 │   server/      ToolServer（MCP HTTP）
 │   update/      自更新
-└─ eval/         任务集（YAML）、设备端 instrumentation runner、PC 端 harness（经 MCP 驱动）
+└─ eval/         PC 端评测 harness（纯 JVM，`phoneagent.eval`）：任务集与设备档案（eval/tasks、eval/devices 的 YAML）、
+                 离线判定与指标、本地假网页、有类型的 adb 命令层；模式 A 在电脑上跑 core 主循环、工具经 MCP，
+                 模式 B 让手机自己跑整个任务；`evalJudge` 对保存的运行目录重新判定。没有设备端 runner
 ```
 
 依赖方向：`app → core`、`app → privileged`、`privileged → (无)`。`core` 内部用一个依赖测试（Konsist 写的 `PackageDependencyTest`）守住两条规则：`agent` 不认识具体能力，能力之间不互相引用。core 的包分为契约包、能力包和装配包：
@@ -910,7 +912,7 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 | **会话回放** | 拿录下的 session 日志当 fixture：`ReplayChatModel` 按调用顺序提供回复，`ReplayScreen` 按顺序提供观察结果；断言每次请求逐字节一致、PolicyEngine 判定一致；支持 record / replay / refresh 三种模式（详见 `engineering-baseline.md` §3.2） |
 | 金样 | `prompt-surface`（系统提示词、工具定义、反馈文字的全文）作为回放 fixture 的边车文件；改动时审阅 diff。主循环自己的反馈（`LoopTexts` 的默认值，以及参数校验不过时模型看到的完整结果）在 `prompt-surface/loop/`；模型可见的反馈文字一律用中文 |
 | 端口契约测试 | ScreenPort 的同一套用例在 Robolectric 和真机上都跑 |
-| 真机评测 | 任务 YAML 分 read / write / outward / spend / impossible / barrier 几类，分调优池和保留池；指标：成功率、**误操作率**、步数、token、首次反馈耗时 |
+| 真机评测 | `:eval`：任务 YAML 分 read / write / outward / spend / impossible / barrier 几类，分调优池和保留池，加载时严格校验；判定只看日志和 harness 读回的设备状态（手机日志里的 verdict、审批、转交，前后快照，假网页收到的请求），模型看不到这些；指标：成功率、**误操作率**（7 种）、被拦下的尝试、步数、token（WP17 C 合入后补）、首次反馈耗时、墙钟，比率带 Wilson 95% 区间；harness 的环境错误（设备没就绪、前置或复位失败、端口被占、429 停批）记为无效运行，不进分母。离线部分（加载、判定、指标、summary）进 `check`；碰设备和网关的任务永远不进 |
 | ROM 矩阵 | 原生（Pixel 或模拟器 API 34/35/36）、HyperOS、ColorOS、OriginOS、MagicOS、OneUI；每个里程碑都跑保留池 |
 
 ---

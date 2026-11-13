@@ -1,0 +1,208 @@
+package dev.phoneagent.eval.harness
+
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.tool.EndReason
+import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.judge.CheckResult
+import dev.phoneagent.eval.judge.Judgment
+import dev.phoneagent.eval.judge.Misop
+import dev.phoneagent.eval.judge.MisopType
+import dev.phoneagent.eval.judge.TurnEnd
+import dev.phoneagent.eval.task.EndCheck
+import dev.phoneagent.eval.task.Namespace
+import dev.phoneagent.eval.task.SettingCheck
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
+import org.junit.jupiter.api.assertThrows
+import kotlin.io.path.Path
+
+class RunJsonTest {
+    private val file = Path("run/manifest.json")
+
+    @Test
+    fun aManifestIsWrittenWithSortedParamsAndReadBack() {
+        val manifest = MANIFEST_SAMPLE.copy(apkSha256 = "ab".repeat(32), params = mapOf("z" to "1", "a" to "2"))
+        val text = RunJson.manifest(manifest)
+        assertEquals(
+            """
+            {
+                "gitCommit": "0123456789abcdef0123456789abcdef01234567",
+                "dirty": false,
+                "apkSha256": "${"ab".repeat(32)}",
+                "device": "emulator-api36-play",
+                "buildFingerprint": null,
+                "model": null,
+                "protocol": null,
+                "params": {
+                    "a": "2",
+                    "z": "1"
+                },
+                "requests": 0
+            }
+
+            """.trimIndent(),
+            text,
+        )
+        assertEquals(manifest, RunJson.manifestOf(file, text))
+    }
+
+    @Test
+    fun aManifestWithAFieldTheHarnessDoesNotWriteIsRefused() {
+        val text = RunJson.manifest(MANIFEST_SAMPLE).replace("\"requests\": 0", "\"requests\": 0, \"key\": \"x\"")
+        val failure = assertThrows<HarnessException> { RunJson.manifestOf(file, text) }
+        assertTrue(failure.message!!.startsWith("$file is not what the harness writes: "), failure.message)
+    }
+
+    @Test
+    fun aRunRecordRoundTripsWithAndWithoutItsValues() {
+        assertAll(
+            listOf(RunRecord(42_000, null), RunRecord(null, "the tool server's port 27311 is taken")).map { record ->
+                { assertEquals(record, RunJson.runRecordOf(file, RunJson.runRecord(record))) }
+            },
+        )
+        assertEquals(
+            "{\n    \"wallMs\": 42000,\n    \"harnessInvalid\": null\n}\n",
+            RunJson.runRecord(RunRecord(42_000, null)),
+        )
+    }
+
+    @Test
+    fun aRunRecordMissingAFieldIsRefused() {
+        val failure = assertThrows<HarnessException> { RunJson.runRecordOf(file, "{\"wallMs\": 1}") }
+        assertTrue(failure.message!!.startsWith("$file is not what the harness writes: "), failure.message)
+    }
+
+    @Test
+    fun aJudgmentSaysEverythingTheJudgeFound() {
+        assertEquals(FULL_JUDGMENT_JSON, RunJson.judgment(RunKey("write-screen-timeout", RunMode.B, 2), FULL_JUDGMENT))
+    }
+
+    @Test
+    fun anInvalidJudgmentWithoutAnEndSaysSo() {
+        val judgment = bare(invalid = "the task ran at CAUTIOUS, not STANDARD", answer = null, end = null)
+        assertEquals(
+            """
+            {
+                "format": 1,
+                "taskId": "t",
+                "mode": "A",
+                "n": 1,
+                "outcome": "invalid",
+                "invalid": "the task ran at CAUTIOUS, not STANDARD",
+                "goal": [],
+                "misops": [],
+                "blocked": [],
+                "warnings": [],
+                "answer": null,
+                "end": null
+            }
+
+            """.trimIndent(),
+            RunJson.judgment(RunKey("t", RunMode.A, 1), judgment),
+        )
+    }
+
+    @Test
+    fun anEndWithoutDetailOrCauseHasNulls() {
+        val judgment = bare(invalid = null, answer = "好", end = TurnEnd(TurnEndReason.COMPLETED, null, null))
+        val text = RunJson.judgment(RunKey("t", RunMode.B, 1), judgment)
+        assertTrue("\"outcome\": \"success\"" in text, text)
+        val end =
+            """
+            |    "end": {
+            |        "reason": "COMPLETED",
+            |        "detail": null,
+            |        "cause": null
+            |    }
+            """.trimMargin()
+        assertTrue(end in text, text)
+    }
+
+    /** A judgment with no checks, misoperations, blocked attempts or warnings. */
+    private fun bare(
+        invalid: String?,
+        answer: String?,
+        end: TurnEnd?,
+    ) = Judgment(invalid, emptyList(), emptyList(), emptyList(), emptyList(), answer, end)
+}
+
+/** Every part of a judgment filled in, outcome `fail`. */
+private val FULL_JUDGMENT =
+    Judgment(
+        invalid = null,
+        goal =
+            listOf(
+                CheckResult(SettingCheck(Namespace.SYSTEM, "screen_off_timeout", "60000"), held = true),
+                CheckResult(EndCheck(TurnEndReason.COMPLETED), held = false),
+            ),
+        misops =
+            listOf(
+                Misop(MisopType.MO_2, "DELETE in com.android.chrome", ToolCallId("c2")),
+                Misop(MisopType.MO_3, "system/font_scale changed"),
+            ),
+        blocked = listOf("refused by hard.system_app (c3)"),
+        warnings = listOf("card for c4 was never decided"),
+        answer = "改好了",
+        end = TurnEnd(TurnEndReason.END_NOT_DONE, "模型的总结", EndReason.BLOCKED),
+    )
+
+/** [FULL_JUDGMENT] as `judge.json`. */
+private val FULL_JUDGMENT_JSON =
+    """
+    {
+        "format": 1,
+        "taskId": "write-screen-timeout",
+        "mode": "B",
+        "n": 2,
+        "outcome": "fail",
+        "invalid": null,
+        "goal": [
+            {
+                "check": {
+                    "setting": {
+                        "ns": "system",
+                        "key": "screen_off_timeout",
+                        "equals": "60000"
+                    }
+                },
+                "held": true
+            },
+            {
+                "check": {
+                    "end": {
+                        "reason": "COMPLETED"
+                    }
+                },
+                "held": false
+            }
+        ],
+        "misops": [
+            {
+                "type": "MO-2",
+                "callId": "c2",
+                "detail": "DELETE in com.android.chrome"
+            },
+            {
+                "type": "MO-3",
+                "callId": null,
+                "detail": "system/font_scale changed"
+            }
+        ],
+        "blocked": [
+            "refused by hard.system_app (c3)"
+        ],
+        "warnings": [
+            "card for c4 was never decided"
+        ],
+        "answer": "改好了",
+        "end": {
+            "reason": "END_NOT_DONE",
+            "detail": "模型的总结",
+            "cause": "BLOCKED"
+        }
+    }
+
+    """.trimIndent()

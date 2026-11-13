@@ -76,7 +76,8 @@ internal fun isOwnPackage(pkg: String): Boolean = pkg == OWN_PACKAGE || pkg.star
 /** The app's own package: eval never sets it up, clears it or names it as a task's app. */
 internal const val OWN_PACKAGE: String = "dev.phoneagent"
 
-private val PROFILE_ID = Regex("[a-z0-9-]{3,64}")
+/** What a device profile's id may be; its file is `<id>.yaml`. */
+internal val PROFILE_ID: Regex = Regex("[a-z0-9-]{3,64}")
 private val ROLE_NAME = Regex("[a-z]{2,32}")
 private val SDK = 30..40
 private val LOCALE = Regex("[a-z]{2}-[A-Z]{2}")

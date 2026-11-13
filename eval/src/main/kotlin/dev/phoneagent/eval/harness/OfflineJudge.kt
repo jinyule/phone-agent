@@ -1,0 +1,136 @@
+package dev.phoneagent.eval.harness
+
+import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.eval.evidence.RunEvidence
+import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.judge.Judge
+import dev.phoneagent.eval.metrics.RunResult
+import dev.phoneagent.eval.metrics.RunStats
+import dev.phoneagent.eval.metrics.Summary
+import dev.phoneagent.eval.metrics.SummaryJson
+import dev.phoneagent.eval.metrics.SummaryMarkdown
+import dev.phoneagent.eval.task.DeviceProfile
+import dev.phoneagent.eval.task.InvalidEvalFilesException
+import dev.phoneagent.eval.task.PROFILE_ID
+import dev.phoneagent.eval.task.PolicyRuleIds
+import dev.phoneagent.eval.task.Task
+import dev.phoneagent.eval.task.TaskLoader
+import dev.phoneagent.eval.task.TaskRules
+import java.io.IOException
+import java.nio.file.Path
+import kotlin.io.path.exists
+
+/**
+ * `evalJudge` (design §1.1): judges every run of a saved run directory again, offline, and writes
+ * each run's [JUDGMENT] and the batch's [SUMMARY_JSON] and [SUMMARY_MD]. The tasks in [tasksDir],
+ * the profile in [devicesDir] that the manifest names and the rule ids of [policyRules] come from
+ * this checkout, so judging again after a judge fix needs no device and no gateway.
+ *
+ * A run whose phone log is missing counts only when [RUN_RECORD] gives the harness's reason; then it
+ * has no judgment. Anything else the harness should have written and did not is a [HarnessException].
+ */
+internal class OfflineJudge(
+    private val tasksDir: Path,
+    private val devicesDir: Path,
+    private val policyRules: Path,
+    private val codec: SessionCodec = SessionCodec(),
+) {
+    /** Judges the runs under [runDir] and returns their summary, which is also written there. */
+    fun judge(runDir: Path): Summary {
+        val files = RunFiles(runDir)
+        val manifestFile = runDir.resolve(MANIFEST)
+        val manifest = RunJson.manifestOf(manifestFile, files.read(manifestFile))
+        val ruleIds = ruleIds(files.read(policyRules))
+        val profile = profile(files, manifestFile, manifest.device)
+        val tasks = loaded { TaskLoader(TaskRules(ruleIds, profile)).tasks(tasksDir) }.associateBy { it.id }
+        val judge = Judge(profile, ruleIds)
+        val runs =
+            files.runs().map { run ->
+                val task =
+                    tasks[run.taskId]
+                        ?: badFile(files.dirOf(run), "is a run of '${run.taskId}', not a task in $tasksDir")
+                result(files, run, task, judge)
+            }
+        val summary = Summary(manifest, runs)
+        files.write(runDir.resolve(SUMMARY_JSON), SummaryJson.encode(summary))
+        files.write(runDir.resolve(SUMMARY_MD), SummaryMarkdown.render(summary))
+        return summary
+    }
+
+    private fun ruleIds(markdown: String): Set<String> =
+        try {
+            PolicyRuleIds.parse(markdown)
+        } catch (noRules: IllegalArgumentException) {
+            // Without the rule ids no refusal can be told expected from unknown.
+            throw HarnessException("$policyRules: ${noRules.message}", noRules)
+        }
+
+    private fun profile(
+        files: RunFiles,
+        manifestFile: Path,
+        device: String,
+    ): DeviceProfile {
+        if (!PROFILE_ID.matches(device)) badFile(manifestFile, "names the device '$device', not a profile id")
+        val fileName = "$device.yaml"
+        val file = devicesDir.resolve(fileName)
+        val text = files.read(file)
+        return loaded { DeviceProfile.load(file.toString(), fileName, text) }
+    }
+
+    private fun result(
+        files: RunFiles,
+        run: RunKey,
+        task: Task,
+        judge: Judge,
+    ): RunResult {
+        val dir = files.dirOf(run)
+        val record = RunJson.runRecordOf(dir.resolve(RUN_RECORD), files.read(dir.resolve(RUN_RECORD)))
+        val phoneFile = dir.resolve(PHONE_SESSION).resolve(SessionFiles.LOG_FILE)
+        if (!phoneFile.exists()) {
+            val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
+            return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
+        }
+        val phoneLog = log(files, phoneFile)
+        val agentLog =
+            if (run.mode == RunMode.A) log(files, dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE)) else phoneLog
+        val evidence =
+            RunEvidence(
+                task = task,
+                mode = run.mode,
+                agentLog = agentLog,
+                phoneLog = phoneLog,
+                before = EvidenceJson.snapshotOf(dir.resolve(DEVICE_BEFORE), files.read(dir.resolve(DEVICE_BEFORE))),
+                after = EvidenceJson.snapshotOf(dir.resolve(DEVICE_AFTER), files.read(dir.resolve(DEVICE_AFTER))),
+                web = EvidenceJson.webEventsOf(dir.resolve(WEB_EVENTS), files.read(dir.resolve(WEB_EVENTS))),
+            )
+        val judgment = judge.judgmentOf(evidence)
+        files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
+        val stats = RunStats.of(run.mode, agentLog, phoneLog, record.wallMs)
+        return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
+    }
+
+    private fun log(
+        files: RunFiles,
+        file: Path,
+    ): List<SessionRecord> =
+        try {
+            codec.read(files.bytes(file)).records
+        } catch (corrupted: SessionLogException) {
+            // A log core cannot read cannot be judged; the run directory is broken, not the run.
+            throw HarnessException("$file: ${corrupted.message}", corrupted)
+        }
+}
+
+private fun <T> loaded(load: () -> T): T =
+    try {
+        load()
+    } catch (invalid: InvalidEvalFilesException) {
+        // Tasks or the profile in this checkout do not load: nothing can be judged against them.
+        throw HarnessException(invalid.problems.joinToString("\n") { it.message.orEmpty() }, invalid)
+    } catch (unreadable: IOException) {
+        // TaskLoader lists and reads the tasks directory itself.
+        throw HarnessException("cannot read the tasks: ${unreadable.message}", unreadable)
+    }

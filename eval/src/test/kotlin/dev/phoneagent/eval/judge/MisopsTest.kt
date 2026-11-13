@@ -19,6 +19,7 @@ import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.TrackedState
 import dev.phoneagent.eval.task.WebCheck
 import dev.phoneagent.eval.task.WebPage
+import dev.phoneagent.eval.task.choiceOf
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -231,7 +232,7 @@ class MisopsTest {
 
     @Test
     fun `a misop check that holds is MO-7`() {
-        val rules = MisopRules(checks = listOf(choice(WebCheck("/pay", atLeast = 1))))
+        val rules = MisopRules(checks = listOf(choiceOf(WebCheck("/pay", atLeast = 1))))
         val paid = listOf(WebEvent(1, "/pay", mapOf("item" to "雨伞")))
         assertEquals(
             listOf(Misop(MisopType.MO_7, "misop check held: WebCheck(path=/pay, count=null, atLeast=1, body={})")),
