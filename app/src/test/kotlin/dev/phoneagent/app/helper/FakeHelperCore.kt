@@ -1,0 +1,129 @@
+package dev.phoneagent.app.helper
+
+import android.content.Intent
+import android.view.Surface
+import dev.phoneagent.privileged.DisplayResult
+import dev.phoneagent.privileged.ProbeKeys
+import dev.phoneagent.privileged.StartResult
+
+/**
+ * A helper without a device: displays, tasks on them and mutes are a small model the test can
+ * read and change. Every call is recorded in [calls]; [fail] makes the next calls throw
+ * [HelperCallException] (a helper that died), [onCall] runs before each one.
+ */
+internal class FakeHelperCore(
+    override val pid: Int = 4242,
+) : HelperCore {
+    val calls = ArrayList<String>()
+    var fail: String? = null
+    var onCall: (String) -> Unit = {}
+
+    var probeReport = ProbeReport(true, listOf(ProbeKeys.Step.DISPLAY to ProbeKeys.RESULT_OK))
+    var nextDisplay = 11
+    var createAnswer: Int? = null
+    val displays = LinkedHashMap<Int, Triple<Int, Int, Int>>()
+    val released = ArrayList<Int>()
+
+    /** Task id on top of each display. */
+    val top = HashMap<Int, Int>()
+
+    /** What [moveTask] answers; by default it moves the task and answers true. */
+    var move: (taskId: Int, displayId: Int) -> Boolean = { taskId, displayId ->
+        top.entries.removeIf { it.value == taskId }
+        top[displayId] = taskId
+        true
+    }
+    var startAnswer = StartResult.OK
+    val started = ArrayList<Triple<Int, Intent, Boolean>>()
+    val strokes = ArrayList<Triple<IntArray, IntArray, LongArray>>()
+    var strokeAnswer = true
+    val keys = ArrayList<Pair<Int, Int>>()
+    val muted = LinkedHashMap<String, Boolean>()
+
+    private fun record(call: String) {
+        calls += call
+        onCall(call)
+        fail?.let { throw HelperCallException("$call: $it", IllegalStateException(it)) }
+    }
+
+    override fun probe(): ProbeReport {
+        record("probe")
+        return probeReport
+    }
+
+    override fun createDisplay(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        dpi: Int,
+    ): Int {
+        record("createDisplay ${width}x$height@$dpi")
+        createAnswer?.let { return it }
+        val id = nextDisplay++
+        displays[id] = Triple(width, height, dpi)
+        return id
+    }
+
+    override fun releaseDisplay(displayId: Int) {
+        record("releaseDisplay $displayId")
+        displays.remove(displayId)
+        released += displayId
+    }
+
+    override fun startActivity(
+        displayId: Int,
+        intent: Intent,
+        cold: Boolean,
+    ): Int {
+        record("startActivity $displayId")
+        started += Triple(displayId, intent, cold)
+        return startAnswer
+    }
+
+    override fun topTask(displayId: Int): Int {
+        record("topTask $displayId")
+        return top[displayId] ?: -1
+    }
+
+    override fun moveTask(
+        taskId: Int,
+        displayId: Int,
+    ): Boolean {
+        record("moveTask $taskId $displayId")
+        return move(taskId, displayId)
+    }
+
+    override fun injectStroke(
+        displayId: Int,
+        xs: IntArray,
+        ys: IntArray,
+        times: LongArray,
+    ): Boolean {
+        record("injectStroke $displayId")
+        strokes += Triple(xs, ys, times)
+        return strokeAnswer
+    }
+
+    override fun injectKey(
+        displayId: Int,
+        keyCode: Int,
+    ): Boolean {
+        record("injectKey $displayId $keyCode")
+        keys += displayId to keyCode
+        return true
+    }
+
+    override fun setAudioMuted(
+        packageName: String,
+        muted: Boolean,
+    ): Boolean {
+        record("setAudioMuted $packageName $muted")
+        this.muted[packageName] = muted
+        return true
+    }
+
+    companion object {
+        /** A display id the fake refuses with. */
+        const val REFUSED = DisplayResult.REFUSED
+    }
+}

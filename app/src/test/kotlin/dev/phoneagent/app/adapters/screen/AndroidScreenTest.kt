@@ -132,12 +132,13 @@ class AndroidScreenTest {
     private fun TestScope.screen(
         displayId: Int = 0,
         connected: Boolean = true,
+        injector: InputInjector? = null,
     ) = AndroidScreen(
         surface = SurfaceRef(displayId, if (displayId == 0) SurfaceKind.MAIN else SurfaceKind.AGENT),
         connection = { host.takeIf { connected } },
         system = system,
         analyzer = analyzer,
-        options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler)),
+        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
     )
 
     private fun button(
@@ -383,17 +384,49 @@ class AndroidScreenTest {
         }
 
     @Test
-    fun pointsAreTappedWithAGestureOnTheSurfacesDisplay() =
+    fun pointsAreTappedOnTheSurfacesDisplay() =
         runTest {
-            show(button("OK", Rect(0, 1000, 500, 1100)), displayId = 5)
-            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen(displayId = 5).act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             val (display, strokes) = host.gestures.single()
-            assertEquals(5, display)
+            assertEquals(0, display)
             assertEquals(listOf(PixelPoint(250.5f, 1051f)), strokes.single().points)
+        }
+
+    @Test
+    fun onTheAgentDisplayPointsAreTappedThroughTheHelperThere() =
+        runTest {
+            // WP14 D2: no accessibility gesture on the agent display, only the helper's injection.
+            show(button("OK", Rect(0, 1000, 500, 1100)), displayId = 5)
+            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            val injected = ArrayList<Pair<Int, Stroke>>()
+            val injector =
+                object : InputInjector {
+                    override suspend fun stroke(
+                        displayId: Int,
+                        stroke: Stroke,
+                    ): Boolean = injected.add(displayId to stroke)
+
+                    override suspend fun key(
+                        displayId: Int,
+                        key: SystemKey,
+                    ): Boolean = error("no key here")
+                }
+
+            val outcome =
+                screen(
+                    displayId = 5,
+                    injector = injector,
+                ).act(UiAction.Tap(Target.Point(250, 525)), on = null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
+            val (display, stroke) = injected.single()
+            assertEquals(5, display)
+            assertEquals(listOf(PixelPoint(250.5f, 1051f)), stroke.points)
             assertEquals(5, outcome.after?.surface?.displayId)
         }
 

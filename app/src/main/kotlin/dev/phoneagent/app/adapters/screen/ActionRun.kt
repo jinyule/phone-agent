@@ -8,6 +8,7 @@ import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.UiAction
@@ -41,8 +42,11 @@ internal class ActionRun(
     private val timings = parts.timings
     private val before = baseline.read
     private val ownPackage = parts.system.ownPackage
+    private val agentDisplay = parts.surface.kind == SurfaceKind.AGENT
     private val actuator =
-        Actuator(host, displayId, geometry, timings, parts.injector) { Aims.windowPackageAt(before, it) == ownPackage }
+        Actuator(host, parts.surface, geometry, timings, parts.injector) {
+            Aims.windowPackageAt(before, it) == ownPackage
+        }
 
     /** Performs [action] aimed at [aim]. */
     suspend fun perform(
@@ -266,10 +270,16 @@ internal class ActionRun(
         listOf(
             TextEntry.Level.SET_TEXT to EntryLevels.setText(field),
             TextEntry.Level.IME_CONNECTION to
-                EntryLevels.imeConnection(field, host) {
-                    field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    watch.awaitSettled(timings.readbackCapMs)
-                    field.refresh()
+                if (agentDisplay) {
+                    // WP14 D3: the connection goes to the system's input target, never the agent
+                    // display, which cannot take the top focus; it may be the user's field.
+                    TextEntry.Attempt { TextEntry.Sent.Skipped("not used on the background display") }
+                } else {
+                    EntryLevels.imeConnection(field, host) {
+                        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        watch.awaitSettled(timings.readbackCapMs)
+                        field.refresh()
+                    }
                 },
             TextEntry.Level.PASTE to
                 EntryLevels.paste(field, clipboard) {

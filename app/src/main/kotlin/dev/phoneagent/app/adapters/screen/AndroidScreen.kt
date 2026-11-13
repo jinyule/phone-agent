@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
@@ -22,7 +23,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * [ScreenPort] over the accessibility service (phase1 §3.3), for any display: everything is keyed by
- * [surface]'s display id; M1 verifies it on the main display.
+ * [surface]'s display id. On the agent display ([SurfaceKind.AGENT]) input differs (WP14 D2, D3,
+ * D16, see [Actuator]): touches only through [Options.injector], HOME fails, and typing skips the
+ * service's input connection.
  *
  * - snapshots read the display's windows ([ScreenReader]); ids come from [Options.snapshotIds],
  *   refs are carried from screen to screen ([RefCarrier]), quality and fingerprint come from the
@@ -56,7 +59,8 @@ internal class AndroidScreen(
      *
      * @property timings waits and gesture durations.
      * @property snapshotIds source of snapshot ids, unique within the task (seed it when resuming).
-     * @property injector privileged input, the last fallback (M2); `null` without the helper.
+     * @property injector privileged input: the last fallback on the main display, the only touch
+     *   input on the agent display (WP14 D2); `null` without the helper.
      * @property io dispatcher for the blocking accessibility calls.
      */
     class Options(
