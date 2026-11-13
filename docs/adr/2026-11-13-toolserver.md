@@ -66,17 +66,29 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 **需要确认的动作**：
 
-- 调用阻塞，等手机上的用户点；
-- 客户端断开就停止这次运行，确认卡撤回；
+- 调用阻塞，等手机上的用户点，最多 `waitForUserMs`（默认 5 分钟）；
+- 客户端放弃这个调用就停止这次运行，确认卡撤回；
 - 设置成"无人值守"时直接拒绝。
 
-细节在 B、C 段落地，见 design.md §3。
+**电脑任务的生命周期**（`ClientTasks`，B 段）：
+
+- **打开**：同一时刻最多一个，第一个调用来时打开。任务由装配的 `ClientLauncher` 搭好，第一条用户消息是固定文字。
+- **排队**：调用按到达顺序一次跑一个，每个都是这个任务的一步；队列满了（默认 4）立刻回固定的拒绝文字。
+- **回答**：从日志读出这次调用的 `tool/result` 再投影，被 policy 拒的调用回的就是日志里那条。日志读不了、没有这条记录、blob 坏了，都回 `-32603`。
+- **放弃**：客户端断流或发 `notifications/cancelled`。
+  - 排队中的调用直接出队，不会执行。
+  - 正在执行的调用：这次运行以 `StopCause.USER` 停止，调用记 CANCELLED。任务保留，下一个调用来时 resume；`session/resumed` 让 policy 忘掉屏幕，屏幕动作要先 observe。
+- **结束**：空闲（默认 10 分钟，ClientDriver 给出最终回答）、到步数上限（默认 400）、工具结束了这一轮、失败，或别的停止。还在排队的调用回"没有执行"，下一个调用开新任务。
+- **暂停**（D10）：用户在手机上停止电脑任务，或 App 调 `pause()`：任务结束，之后的调用都回"已暂停"，直到用户允许（`allow()`）。
+
+细节见 design.md §3。
 
 ### 3. tools/list 和 instructions：和 App 同一份定义
 
 - **tools/list**：
   - `name`、`description`、`inputSchema` 就是 `ToolDef` 的原样；
   - annotations 由 `RiskClass` 推导：READ 只读，其他都标 destructive、非幂等；全部 openWorld；
+  - 例外是 `hand_to_user`：标 `readOnlyHint=false`、`destructiveHint=false`、非幂等（`ToolAnnotations.INTERRUPTS_USER`）。它不改 App 里的东西，但会把任务挪到用户的屏上、打断用户；标只读的话，客户端可能不问用户就调。它的 `RiskClass` 不变，`RiskClass` 是给 policy 用的；
   - 结果不分页。现行版本还带 `ttlMs`（24 小时）和 `cacheScope: "private"`。
 - **暴露的工具**：PHONE 组的 10 个，加上 `hand_to_user`。
 - **instructions**：MCP 引导块（`McpInstructions.INTRO`）加上 `SystemPrompt.SCREEN_FORMAT` 原块。这几块同时也是电脑任务的系统提示，所以 `request/header` 记下的就是电脑看到的东西。
@@ -97,6 +109,19 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
   - 只绑 127.0.0.1，默认端口 47311，默认关闭。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
+  - **检查顺序**（`Gate`）：Host → Origin → 限速 → 令牌 → 路径 → 方法 → `Content-Type` → 请求体长度。令牌验过以后才读请求体；没令牌的请求看不出后面哪一项有问题。
+  - **限速**：一分钟内认证失败 10 次，之后一分钟所有请求都回 429 + `Retry-After`，正确的令牌也一样。
+  - **上限**：
+    - 请求头最多 16 KiB、64 行；
+    - 请求体默认 256 KiB；
+    - 同时最多 4 个连接，多出的回 503 + `Retry-After`。
+  - **期限**：
+    - 请求头从第一个字节算起总共 10 秒，不是每次读 10 秒，所以一秒一个字节的慢连接也会被切断；
+    - 请求体 10 秒；
+    - 每次写 10 秒；
+    - keep-alive 空闲 30 秒。
+  - **`tools/call` 的回答**：用 SSE 流。等待期间每 15 秒发一个 keep-alive 注释。调用在等手机上的用户，并且请求带了 `progressToken` 时，改发 `notifications/progress`；它的 message 是固定文字，不带确认卡的任何内容。其他请求回 JSON。
+  - **拒绝之后**：先半关输出，再把客户端还在发的内容读 1 秒丢掉。直接关闭会触发 RST，响应可能丢。
 - **令牌**：
   - 由电脑上的脚本生成，经一个只接受 shell uid 的 ContentProvider，把它的 SHA-256 交给手机；
   - 手机只存摘要，比较用常量时间；
@@ -124,6 +149,9 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
   所以选 shell 专用的 provider，只交摘要。
 - **把 MCP 类型放进契约包**：只有 assembly 需要组合它们，放进契约包会让 agent 能看到电脑驱动。
+- **`hand_to_user` 按 RiskClass 标只读**：客户端会当它没有副作用，不问用户就调，可它会打断手机上的用户。**为它改 RiskClass**：会改变 policy 的判定，而 policy 只看它对 App 的影响。所以只在 annotations 映射里开一个例外。
+- **请求头每次读一个超时**：一秒一个字节的连接永远不会超时，一个连接槽就被一直占着。所以从第一个字节起算总期限。
+- **调用放弃后结束整个任务**：客户端断一次线任务就没了，接下来的调用落到新任务、新日志里，同一件事的记录被切成几段。所以保留任务，下一个调用来时 resume，记录还在同一份日志里。
 
 ## 后果
 
