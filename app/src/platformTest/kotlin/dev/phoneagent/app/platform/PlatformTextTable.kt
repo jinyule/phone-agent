@@ -370,6 +370,10 @@ private val NUMBERED: List<Numbered> =
         ) +
         listOf("Comment 23", "Submit 1", "Invite 3", "Call 10086").map { said ->
             Numbered(arabic(said), true, Path.entries.associateWith { SENDS })
+        } +
+        // Each reading finds a risk, one milder than the other's: the more severe is kept.
+        listOf(arabic("Send 删除" + "3张".repeat(39)), "发送 删除${arabic("3")}中").map { said ->
+            Numbered(said, false, Path.entries.associateWith { SENDS_AND_DELETES })
         }
 
 /** Pay buttons: a price in digits outside ASCII is unclear, so the card has no amount and asks again once approved. */

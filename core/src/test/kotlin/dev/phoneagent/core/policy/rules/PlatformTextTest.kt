@@ -144,6 +144,27 @@ class PlatformTextTest {
     }
 
     @Test
+    fun `what one digit reading finds is not hidden by a milder finding of the other`() {
+        // Each reading finds a risk here, one milder than the other's: the more severe is kept, not the
+        // first that is found (WP05 r6 B-1).
+        val sendsAndDeletes = IntentKind.DELETE to Triple("confirm", ConfirmReason.DELETE, "明天见")
+        val labels =
+            listOf(
+                // In ASCII digits only "Send" counts (删除 is in a text too long); in any digits, 删除 too.
+                arabic("Send 删除" + "3张".repeat(39)) to listOf(Path.DIALOG, Path.ROW),
+                // In any digits 删除 is a status (删除中); in ASCII digits a digit keeps it from 中.
+                "发送 删除${arabic("3")}中" to Path.entries,
+            )
+        val cells =
+            labels.flatMap { (said, paths) ->
+                paths.map { path ->
+                    cell("$path $said") { assertEquals(sendsAndDeletes, decide(path, said), "$path $said") }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
     fun `an amount or a count in digits outside ASCII hides no word and lengthens no label, on every path`() {
         // Each label decides as it does in ASCII digits, which both platforms take out: RULES_VERSION 8
         // reads digits both ways and keeps the more severe. The paths where the ASCII form asks are
