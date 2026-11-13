@@ -85,9 +85,10 @@ internal class AndroidSurfaceDevice(
  * service must see a window on a probe display (decisions.md, risk ★1: a ROM may hide displays it
  * did not create from accessibility). The probe display is made like an agent display, by the
  * helper's `createDisplay` with the same flags into an ImageReader of this app, only smaller; the
- * service shows its own 1x1 window there ([ScreenHost.showProbeWindow]: transparent, no touch, no
- * focus, never on the main display), the probe waits for any window to show among the service's
- * windows of that display, then removes the window and releases the display whatever happened.
+ * service shows its own 1x1 window there ([ScreenHost.showProbeWindow]: transparent, no focus,
+ * touchable so that accessibility reports it, never on the main display), the probe waits for any
+ * window to show among the service's windows of that display, then removes the window and releases
+ * the display whatever happened.
  * Any failure is [SurfaceUnavailableReason.PROBE_FAILED] with what failed, in English; what the
  * window check saw (how many windows, after how long) is [lastWindowCheck].
  *

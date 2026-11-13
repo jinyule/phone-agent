@@ -10,15 +10,23 @@ import android.view.WindowManager
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.core.ExcludeFromCoverage
 
-/** The capability probe's window: 1x1, no touch, no focus, an overlay of the accessibility service. */
+/**
+ * The capability probe's window: 1x1, transparent, no focus, an overlay of the accessibility
+ * service, on the probe display only. It takes touches: the system reports to accessibility only
+ * the windows that can be touched (WindowsForAccessibility), so an untouchable window would never
+ * show among the service's windows and the probe could never pass (WP14 B, device run3 and
+ * experiment-touchable-overlay). Nothing touches it: the probe display is not the user's screen,
+ * the probe injects nothing, and the window goes within the probe's wait.
+ */
 @ExcludeFromCoverage(
-    reason = "needs a display the system's window manager knows; checked on the device (WP14 B scenario 1)",
+    reason =
+        "the refusals come from the system's window manager; layout and placement are in ProbeWindowTest, " +
+            "the refusals checked on the device (WP14 B scenario 0)",
 )
 internal object ProbeWindow {
     private const val TAG = "PhoneAgentProbeWindow"
     private const val TYPE = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-    private const val FLAGS =
-        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    private const val FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 
     /**
      * Shows the window on [display], never the main display; must run on [main], the service's
