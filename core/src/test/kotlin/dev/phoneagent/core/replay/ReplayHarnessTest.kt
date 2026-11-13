@@ -2,6 +2,9 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.Interceptors
+import dev.phoneagent.core.agent.OverflowPrune
+import dev.phoneagent.core.agent.PressurePrune
+import dev.phoneagent.core.agent.withClientPruning
 import dev.phoneagent.core.assembly.ProductAssembly
 import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
@@ -98,15 +101,20 @@ class ReplayHarnessTest {
     }
 
     @Test
-    fun `every interception point runs the product's default chain`() =
+    fun `every interception point runs the product's chain, the defaults with client pruning`() =
         runTest {
-            val defaults = chains(Interceptors())
+            val scenario = ReplaySamples.scenario
+            val product = chains(Interceptors().withClientPruning(scenario.model.capabilities.contextTokens))
             assertTrue(
-                defaults.keys.containsAll(listOf("preStep", "requestError", "toolPreExecute", "turnStopping")),
-                "${defaults.keys}",
+                product.keys.containsAll(listOf("preStep", "requestError", "toolPreExecute", "turnStopping")),
+                "${product.keys}",
             )
-            assertTrue(defaults.getValue("requestError").isNotEmpty(), "$defaults")
-            assertEquals(defaults, chains(harness(ReplaySamples.scenario).setup.interceptors))
+            assertEquals(listOf(PressurePrune::class.java), product.getValue("preStep"), "$product")
+            assertEquals(OverflowPrune::class.java, product.getValue("requestError").last(), "$product")
+            val setup = harness(scenario).setup
+            assertEquals(product, chains(setup.interceptors))
+            val pressure = setup.interceptors.preStep.single() as PressurePrune
+            assertEquals(scenario.model.capabilities.contextTokens * 3 / 5, pressure.pruneAboveTokens)
         }
 
     @Test

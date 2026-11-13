@@ -29,14 +29,15 @@
   - `PackageDependencyTest` 守住这几条，并带反例。
 - `assemble(model, ProductConfig)` 是纯函数，不做 I/O：
   - vision 只从会话主模型的 `info.capabilities` 取；
-  - `ProductConfig` 包括本 App 的包名和名称，以及 `PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`；
+  - `ProductConfig` 包括本 App 的包名和名称，以及 `PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`；
   - 每个配置在它自己的类型构造时校验，本 App 的名称由 `PolicyRules` 校验，不合法就抛 `IllegalArgumentException`。
 - 返回的 `ProductAssembly` 在一个会话里固定不变，内容包括：
   - 给 ScreenPort 用的 `analyzer`；
   - `presenter`、`policy`、`intents`；
   - 按 PHONE、GENERAL 两组排好的 `registry`；
   - 主对话的 `plan`：主模型、`SystemPrompt.BLOCKS` 和工具清单；
-  - 默认拦截器（失败的请求会重试，思考签名失效时丢掉旧的思考块再试）、循环配置；
+  - 拦截器：默认的那些（失败的请求会重试，思考签名失效时丢掉旧的思考块再试），加上客户端裁剪。裁剪只通过 `withClientPruning` 挂（WP17 B），窗口取主模型 `info.capabilities` 的 `contextTokens`，保留多少按 `ProductConfig.prune`；
+  - 循环配置；
   - `policyRules`：`RULES_VERSION` 加上 `PolicyTuning` 的全部字段。
 - `setup(taskId, files, screen, surfaces, apps, clock, timeSource)` 再补上任务和设备的部分，得到 `AgentSetup`。
 - 主模型每个会话一个，因为它的 BlobSource 读的是这个会话的 blob。所以装配也是每个会话做一次。

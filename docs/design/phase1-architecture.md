@@ -76,7 +76,7 @@ phone-agent/
 
 - **契约包**：`ids`、`text`、`model`、`ports`、`tool`、`policy`、`session`、`agent`，分层排列，只能引用更低的层。`text` 是共用的空白字符集，自己不引用任何包；
 - **能力包**：其余所有包，例如 `model.openai`、`model.anthropic`、`policy.rules`、`screen`、`tools`、`storage`。能力包只引用契约包和自己。
-- **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、默认拦截器和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
+- **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 和上下文窗口只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、拦截器（默认的那些加上客户端裁剪：`withClientPruning(主模型的 capabilities.contextTokens, ProductConfig.prune)`，§3.8"客户端裁剪"）和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
 - **隔离能力包**：`adb`（内置无线 ADB 客户端）。它是 App 的设置代码，只用来配对、连接，并运行 App 写死的命令（拉起助手、自检），永远不是工具（AGENTS.md §3.4）。所以它和别的包互不引用：core 里其他包都不能用它，它自己也不引用任何契约包（包括 `tool`，免得被实现成工具）。唯一的例外是 `text`：那里只有字符集，没有工具契约（ADR `2026-11-01-core-contracts` 第 18 节）。公开 API 里没有交互式 shell，也没有任意 adb 服务，只有 `AdbSession.run(AdbCommand)`：跑完一条命令，返回输出和退出码。`PackageDependencyTest` 守住这两个方向，并带反例。
 
 分层和理由见 ADR `2026-11-01-core-contracts`。
@@ -521,7 +521,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
 主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
 
-**客户端裁剪（`PressurePrune`、`OverflowPrune`，WP17）**：`PressurePrune` 是 `preStep` 拦截器，`OverflowPrune` 是 `requestError` 拦截器，都不在默认链里，两个类是 internal，装配只能用 `Interceptors.withClientPruning(contextTokens, config)` 一起挂上：`PressurePrune` 按主模型的窗口定阈值（窗口的 60%），追加到现有 `preStep` 链的末尾；`OverflowPrune` 追加到现有 `requestError` 链的末尾，默认就排在 `RetryInterceptor`、`ReasoningDropRecovery` 之后。两者拿到同一个 `PruneConfig`。
+**客户端裁剪（`PressurePrune`、`OverflowPrune`，WP17）**：`PressurePrune` 是 `preStep` 拦截器，`OverflowPrune` 是 `requestError` 拦截器，都不在默认链里，两个类是 internal，装配只能用 `Interceptors.withClientPruning(contextTokens, config)` 一起挂上；产品装配（§2.1）就这样挂，`contextTokens` 是主模型的 `capabilities.contextTokens`，`config` 是 `ProductConfig.prune`：`PressurePrune` 按主模型的窗口定阈值（窗口的 60%），追加到现有 `preStep` 链的末尾；`OverflowPrune` 追加到现有 `requestError` 链的末尾，默认就排在 `RetryInterceptor`、`ReasoningDropRecovery` 之后。两者拿到同一个 `PruneConfig`。
 - **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有走完的 compaction（`compaction/start` 后面跟着 `compaction/end`；只有 start 没有 end 的是中途被截断，下一步补裁，已经写下的 prune 不会重写），就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。
 - **裁什么**（`PruneConfig`，构造时校验）：只裁工具结果，用户发来的图不裁也不计数。
   - 截图：保留最近 `keepImages` 张（默认 3，1–20），更早的图连同它的说明换成 `PruneTexts.imageOmitted`；
