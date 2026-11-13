@@ -79,6 +79,26 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun `a regex in the code of a template is read, with the names that code binds`() {
+        // reports/wp-icu/r2/codex-evidence/new-probes/Template.kt, then nested, raw and binding forms.
+        val other = "B.kt" to "const val cut = \"x\"\nconst val each = \"x\"\nconst val DOT = \"a.b\"\n"
+        val source =
+            """
+            internal fun templateProbe(s: String): String = "${'$'}{Regex("${BS}${BS}s+").matches(s)}"
+            val b = "x${'$'}{"y${'$'}{Regex("a.b")}"}"
+            val c = ""${'"'}${'$'}{Regex("x$", RegexOption.IGNORE_CASE)}""${'"'}
+            fun d() = "${'$'}{run { val cut = "${BS}${BS}s"; Regex(cut) }}"
+            fun e() = "${'$'}{listOf("a").map { each -> Regex(each) }}"
+            fun f(import: String) = "${'$'}import"
+            val g = Regex(DOT)
+            """.trimIndent()
+        assertEquals(
+            listOf("1 ${BS}s", "2 .", "3 $", "4 unresolved", "5 unresolved", "7 .", "3 RegexOption.IGNORE_CASE"),
+            found(source, other),
+        )
+    }
+
+    @Test
     fun `a pattern built any other way is unresolved`() {
         val source =
             """
