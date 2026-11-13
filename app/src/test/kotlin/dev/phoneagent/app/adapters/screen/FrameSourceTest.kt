@@ -131,6 +131,30 @@ class FrameSourceTest {
         }
 
     @Test
+    fun anImageClosedUnderTheFrameThreadIsNoFrame() =
+        runTest {
+            // WP14 r1 B-S5: the frame thread must not throw; the frame held, or the wait, stays.
+            val unfedQueue = FakeFrameQueue()
+            val unfed = FrameSource(unfedQueue)
+            val pending = async { unfed.capture() }
+            runCurrent()
+            unfedQueue.closedUnder = true
+            unfedQueue.deliver(FakeFrameImage(2, 2))
+            runCurrent()
+            val stillWaiting = !pending.isCompleted
+            pending.cancel()
+            val held = FakeFrameImage(2, 2)
+            queue.deliver(held)
+            queue.closedUnder = true
+            queue.deliver(FakeFrameImage(2, 2))
+
+            assertTrue("no first frame yet", stillWaiting)
+            assertTrue(source.capture() is Screenshot.Captured)
+            assertSame(held, copied.single())
+            assertFalse(held.closed)
+        }
+
+    @Test
     fun theAgentDisplaysScreenshotsComeFromItsFramesAndEveryOtherOneFromTheService() =
         runTest {
             val host = FakeHost()

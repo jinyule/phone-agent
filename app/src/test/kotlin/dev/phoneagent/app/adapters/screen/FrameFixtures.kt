@@ -55,6 +55,12 @@ internal class FakeFrameQueue : FrameQueue {
     private var listener: (() -> Unit)? = null
     var closed = false
 
+    /**
+     * Whether the reader was closed under the frame thread: [latest] then closes what is waiting
+     * and throws IllegalStateException, as `Image.getPlanes` does on an image closed meanwhile.
+     */
+    var closedUnder = false
+
     override val surface: Surface by lazy { Surface(SurfaceTexture(0)) }
 
     override fun onFrame(listener: () -> Unit) {
@@ -62,6 +68,11 @@ internal class FakeFrameQueue : FrameQueue {
     }
 
     override fun latest(): FrameImage? {
+        if (closedUnder) {
+            waiting.forEach { it.close() }
+            waiting.clear()
+            error("Image is already closed")
+        }
         val newest = waiting.removeLastOrNull()
         waiting.forEach { it.close() }
         waiting.clear()

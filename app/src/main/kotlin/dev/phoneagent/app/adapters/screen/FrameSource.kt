@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
+import android.util.Log
 import android.view.Surface
 import androidx.core.graphics.createBitmap
 import dev.phoneagent.core.ExcludeFromCoverage
@@ -19,7 +20,8 @@ import java.nio.ByteBuffer
  * [bitmapOf] but in tests).
  *
  * Threading: [queue] calls back on its own thread; [capture] and [close] may be called from any
- * other.
+ * other. An image closed under that thread (the queue going) is no frame: what is held, or the
+ * wait for the first one, stays.
  */
 internal class FrameSource(
     private val queue: FrameQueue,
@@ -38,7 +40,14 @@ internal class FrameSource(
     }
 
     private fun take() {
-        val newest = queue.latest() ?: return
+        val newest =
+            try {
+                queue.latest()
+            } catch (closedMeanwhile: IllegalStateException) {
+                // The reader or the image was closed while it was taken: the display is going.
+                Log.d(TAG, "no frame: ${closedMeanwhile.message}")
+                null
+            } ?: return
         val older =
             synchronized(lock) {
                 if (closed) {
@@ -78,6 +87,7 @@ internal class FrameSource(
     }
 
     internal companion object {
+        private const val TAG = "PhoneAgentFrames"
         private val GONE = Screenshot.Failed(AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY)
 
         /** [image]'s pixels as an ARGB_8888 bitmap of its size ([pixelsOf]). */
@@ -118,7 +128,10 @@ internal interface FrameQueue : AutoCloseable {
     /** Calls [listener] on the queue's own thread each time a new image may be waiting. */
     fun onFrame(listener: () -> Unit)
 
-    /** The newest image waiting, the older waiting ones closed; `null` when none is. */
+    /**
+     * The newest image waiting, the older waiting ones closed; `null` when none is. Throws
+     * IllegalStateException for an image closed while it was taken.
+     */
     fun latest(): FrameImage?
 }
 
@@ -134,11 +147,19 @@ internal interface FrameImage : AutoCloseable {
 /**
  * [FrameQueue] over an [ImageReader] of [width] x [height] RGBA_8888 images, at most two held:
  * the newest one [FrameSource] keeps and the one being taken.
+ *
+ * Every reader call runs on [handler]'s thread: the listener, and [close], posted there (closing
+ * the reader closes every image taken from it, so a close from another thread could close one the
+ * listener is reading). With one image held, `acquireLatestImage` has room for one more only: it
+ * takes the oldest image waiting, not the newest. Each image brings its own callback, so the one
+ * held is the newest again once the thread has caught up (a frame or so); a third image, about
+ * 10 MB at 1080x2340, was not worth it.
  */
 @ExcludeFromCoverage(
     reason =
         "Robolectric's ImageReader gives images without planes (legacy) or loops (native graphics); " +
-            "checked on the device (WP14 B scenario 3)",
+            "its calls run on the frame thread only, close posted there; checked on the device " +
+            "(WP14 B scenario 3)",
 )
 internal class ImageReaderFrames(
     width: Int,
@@ -156,7 +177,8 @@ internal class ImageReaderFrames(
     override fun latest(): FrameImage? = reader.acquireLatestImage()?.let(::ImageFrame)
 
     override fun close() {
-        reader.close()
+        // A thread that already quit runs no listener either: closed here then.
+        if (!handler.post { reader.close() }) reader.close()
     }
 
     private class ImageFrame(
