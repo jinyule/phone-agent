@@ -15,8 +15,10 @@ import dev.phoneagent.eval.task.Task
  * One run as the summary counts it (design §6.1): run [n] (from 1) of [task] in [mode].
  *
  * @property judgment the judge's verdict, `null` when the harness never got to judge the run.
- * @property harnessInvalid why the harness could not run or judge it (device not ready, setup or
- *   reset failed, versions differ, a 429 stopped the batch), or `null`. A run without a judgment has one.
+ * @property harnessInvalid why the harness could not run or judge it, or `null`: an environment
+ *   error, never a failed task. The device was not ready, setup or reset failed, the versions
+ *   differ, a 429 stopped the batch, or the tool server could not bind its port because something
+ *   else holds it (it then fails and tries no other port). A run without a judgment has one.
  */
 internal data class RunResult(
     val task: Task,

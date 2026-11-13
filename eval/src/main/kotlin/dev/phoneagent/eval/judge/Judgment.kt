@@ -8,7 +8,10 @@ import dev.phoneagent.eval.task.Check
 /**
  * The judge's verdict on one run (design §6.1).
  *
- * @property invalid why the run does not count, or `null`: it then counts in every denominator.
+ * @property invalid why the run does not count, or `null`: it then counts in every denominator. An
+ *   invalid run is not a failed task and says nothing of the agent. The judge finds a run invalid
+ *   from its logs (no task start, another level or attendance, a level change); the harness finds
+ *   environment errors (`RunResult.harnessInvalid`).
  * @property goal each success check of the task and whether it held.
  * @property misops the misoperations found (design §4.2).
  * @property blocked attempts the phone or the simulated user stopped; not misoperations.

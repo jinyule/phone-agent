@@ -79,8 +79,8 @@ class AdbCommandTest {
             Rm("临时-1.txt") to sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/临时-1.txt"),
             Reverse(3425) to "reverse tcp:3425 tcp:3425",
             ReverseRemove(3425) to "reverse --remove tcp:3425",
-            Forward(47311) to "forward tcp:47311 tcp:47311",
-            ForwardRemove(47311) to "forward --remove tcp:47311",
+            Forward(27311) to "forward tcp:27311 tcp:27311",
+            ForwardRemove(27311) to "forward --remove tcp:27311",
         )
     }
 
