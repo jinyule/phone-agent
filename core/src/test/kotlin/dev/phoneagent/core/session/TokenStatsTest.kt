@@ -189,6 +189,32 @@ class TokenStatsTest {
     }
 
     @Test
+    fun `a cut prefix waits for the next main-request record, whatever comes between`() {
+        val requests =
+            listOf(
+                listOf(cut(1)),
+                listOf(failure(1)),
+                listOf(cut(2)),
+                listOf(failure(3)),
+                listOf(cut(4)),
+                listOf(reply(Usage(100, 10), attempt = 5)),
+                listOf(cut(6)),
+            )
+        val between =
+            listOf(
+                UserMessage(UserMessageKind.USER, listOf(Part.Text("等等"))),
+                header(),
+                sideCall(haiku),
+                answered(Usage(10, 1)),
+            )
+        val close = stats(header(), *requests.flatten().toTypedArray())
+        val apart = stats(header(), *requests.flatMap { it + between }.toTypedArray())
+        val expected = TokenTally(reported = 1, interrupted = 3, failed = 2, inputTokens = 100, outputTokens = 10)
+        assertEquals(expected, close.getValue(main()), "one right after the other")
+        assertEquals(expected, apart.getValue(main()), "other records between")
+    }
+
+    @Test
     fun `a failed attempt is keyed by the latest header, and one before any header is not counted`() {
         val stats = stats(failure(1), header(), header(gateway, luna), failure(1))
         assertEquals(mapOf(main(gateway, luna) to TokenTally(failed = 1)), stats)

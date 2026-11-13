@@ -98,9 +98,11 @@ public data class TokenTally internal constructor(
  * they leave out).
  *
  * - Main requests: a complete `assistant/message` is [TokenTally.reported] or
- *   [TokenTally.unreported] by its usage; an interrupted one is [TokenTally.interrupted], unless the
- *   record right after it is the `assistant/attempt` of the same attempt (the loop writes the prefix
- *   a failed attempt showed just before the attempt): the two are one [TokenTally.failed] request.
+ *   [TokenTally.unreported] by its usage. An interrupted one waits for the next main-request record
+ *   (`assistant/attempt` or `assistant/message`; records in between do not decide): when that is
+ *   the `assistant/attempt` of the same attempt (the loop writes the prefix a failed attempt showed
+ *   before the attempt), the two are one [TokenTally.failed] request; any other one, or the end of
+ *   [records], makes it [TokenTally.interrupted].
  *   A reply is keyed by its own provider and model, an `assistant/attempt` by the latest
  *   `request/header` before it; an attempt with no header before it is not counted (the loop
  *   always writes one first).
@@ -113,7 +115,7 @@ public data class TokenTally internal constructor(
  */
 public fun tokenStats(records: List<SessionRecord>): Map<TokenStatsKey, TokenTally> {
     val fold = TokenFold()
-    records.forEachIndexed { index, record -> fold.accept(record, records.getOrNull(index + 1)?.event) }
+    records.forEach(fold::accept)
     return fold.result()
 }
 
@@ -125,40 +127,63 @@ private class TokenFold {
     private val sides = LinkedHashMap<Long, TokenStatsKey>()
     private var header: RequestHeader? = null
 
-    /** Takes in [record]; [next] is the event of the record after it, if any. */
-    fun accept(
-        record: SessionRecord,
-        next: SessionEvent?,
-    ) {
+    /** An interrupted `assistant/message` not counted yet: the next main-request record decides. */
+    private var cut: AssistantMessage? = null
+
+    /** Takes in [record]. */
+    fun accept(record: SessionRecord) {
         when (val event = record.event) {
-            is RequestHeader -> header = event
-            is AssistantMessage -> reply(event, next)
-            is AssistantAttempt -> header?.let { add(main(it.provider, it.model), TokenTally::failedOnce) }
-            is SideRequest -> sides[record.seq] = TokenStatsKey(RequestKind.SIDE, event.provider, event.model)
-            is SideResponse -> sideResponse(record.sources, event.outcome)
-            else -> Unit
+            is RequestHeader -> {
+                header = event
+            }
+
+            is AssistantMessage -> {
+                settle(null)
+                reply(event)
+            }
+
+            is AssistantAttempt -> {
+                settle(event)
+                header?.let { add(main(it.provider, it.model), TokenTally::failedOnce) }
+            }
+
+            is SideRequest -> {
+                sides[record.seq] = TokenStatsKey(RequestKind.SIDE, event.provider, event.model)
+            }
+
+            is SideResponse -> {
+                sideResponse(record.sources, event.outcome)
+            }
+
+            // Other records count nothing and decide no cut prefix.
+            else -> {}
         }
     }
 
-    /** The tallies; side requests still without a response count as interrupted. */
+    /** The tallies; a cut prefix still waiting and side requests still without a response count as interrupted. */
     fun result(): Map<TokenStatsKey, TokenTally> {
+        settle(null)
         for (key in sides.values) add(key, TokenTally::interruptedOnce)
         return tallies.toMap()
     }
 
-    private fun reply(
-        message: AssistantMessage,
-        next: SessionEvent?,
-    ) {
-        val key = main(message.provider, message.model)
-        when {
-            !message.interrupted -> add(key) { it.reply(message.usage, message.providerMetadata) }
-
-            // The failed attempt right after it counts this request.
-            next is AssistantAttempt && next.attempt == message.attempt -> Unit
-
-            else -> add(key, TokenTally::interruptedOnce)
+    private fun reply(message: AssistantMessage) {
+        if (message.interrupted) {
+            cut = message
+        } else {
+            add(main(message.provider, message.model)) { it.reply(message.usage, message.providerMetadata) }
         }
+    }
+
+    /**
+     * Counts the cut prefix waiting, if any, now that the next main-request record came: nothing
+     * when it is [attempt] of the same number (that failed attempt counts the request), else
+     * interrupted; [attempt] is `null` for an `assistant/message` or the end of the log.
+     */
+    private fun settle(attempt: AssistantAttempt?) {
+        val prefix = cut ?: return
+        cut = null
+        if (attempt?.attempt != prefix.attempt) add(main(prefix.provider, prefix.model), TokenTally::interruptedOnce)
     }
 
     /** A side response; its only source is the `side/request` it answers (SessionInvariants). */
