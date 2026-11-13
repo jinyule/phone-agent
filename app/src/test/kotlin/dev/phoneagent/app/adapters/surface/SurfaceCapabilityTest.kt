@@ -120,7 +120,7 @@ class SurfaceCapabilityTest {
             val cases =
                 listOf(
                     refused to
-                        "accessibility: the service could not put a window on the probe display: " +
+                        "accessibility: the service could not put a window on the probe display within 2000 ms: " +
                         "BadTokenException: not trusted",
                     unseen to
                         "accessibility: no window shows on a display the helper created within 2000 ms " +
@@ -167,6 +167,33 @@ class SurfaceCapabilityTest {
             assertEquals(SurfaceCapability.Available(concurrentTasks = false), surfaces.capability.value)
             assertEquals(
                 "probe display 11: 1 window(s) seen by accessibility after 150 ms",
+                surfaces.lastWindowCheck,
+            )
+            assertTrue("the probe window is removed", host.windowsOn(11).isEmpty())
+        }
+
+    @Test
+    fun aWindowRefusedWhileAccessibilityHasNoTokenForTheNewDisplayYetIsTriedAgainWithinTheWait() =
+        runTest {
+            // Accessibility adds the service's overlay token for a new display a little after the
+            // display exists (WP14 B, run6: refused 3 ms after the helper created it).
+            val host = FakeHost()
+            val show = host.showWindow
+            var tries = 0
+            host.showWindow = { displayId ->
+                tries++
+                if (tries <= 2) ProbeOverlay.Refused("BadTokenException: token null") else show(displayId)
+            }
+            device.host = host
+            val surfaces = surfaces()
+            connected()
+            testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs)
+            runCurrent()
+
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), surfaces.capability.value)
+            assertEquals("tried every 50 ms until it was taken", 3, tries)
+            assertEquals(
+                "probe display 11: 1 window(s) seen by accessibility after 100 ms",
                 surfaces.lastWindowCheck,
             )
             assertTrue("the probe window is removed", host.windowsOn(11).isEmpty())
@@ -250,6 +277,8 @@ class SurfaceCapabilityTest {
             // Like a service the system restarted after the app was killed (WP14 B, finding 1): no token.
             device.host = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: token null") } }
             runCurrent()
+            testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs + 1)
+            runCurrent()
             val restarted = surfaces.capability.value
             device.host = FakeHost()
             runCurrent()
@@ -259,7 +288,7 @@ class SurfaceCapabilityTest {
                     SurfaceCapability.Available(concurrentTasks = false),
                     unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_SERVICE),
                     probeFailed(
-                        "accessibility: the service could not put a window on the probe display: " +
+                        "accessibility: the service could not put a window on the probe display within 2000 ms: " +
                             "BadTokenException: token null",
                     ),
                     SurfaceCapability.Available(concurrentTasks = false),

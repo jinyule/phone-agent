@@ -92,8 +92,8 @@ internal class AndroidSurfaceDevice(
  * window check saw (how many windows, after how long) is [lastWindowCheck].
  *
  * The cost, once per helper and per connection of the service ([HelperSurfaces] probes again
- * when either changes): one more display created and released, and up to
- * [SurfaceConfig.probeWindowWaitMs] of waiting.
+ * when either changes): one more display created and released, and up to twice
+ * [SurfaceConfig.probeWindowWaitMs] of waiting (for the window to be taken, then to show).
  */
 internal class SurfaceProber(
     private val device: SurfaceDevice,
@@ -171,15 +171,38 @@ internal class SurfaceProber(
         displayId: Int,
     ): WindowCheck {
         val start = device.time.markNow()
-        return when (val window = host.showProbeWindow(displayId)) {
+        return when (val window = shown(host, displayId)) {
             is ProbeOverlay.Refused -> {
-                failed("accessibility: the service could not put a window on the probe display: ${window.reason}")
+                failed(
+                    "accessibility: the service could not put a window on the probe display within " +
+                        "${config.probeWindowWaitMs} ms: ${window.reason}",
+                )
             }
 
             is ProbeOverlay.Shown -> {
                 window.use { awaitWindow(host, displayId, start) }
             }
         }
+    }
+
+    /**
+     * The probe window on [displayId], tried again every [SurfaceConfig.pollMs] while refused, for
+     * up to [SurfaceConfig.probeWindowWaitMs]: accessibility adds the service's overlay token for a
+     * new display a little after the display exists, and until then the window is refused ("token
+     * null", WP14 B run6). The last refusal when the wait ends.
+     */
+    private suspend fun shown(
+        host: ScreenHost,
+        displayId: Int,
+    ): ProbeOverlay {
+        var last = host.showProbeWindow(displayId)
+        withTimeoutOrNull(config.probeWindowWaitMs) {
+            while (last is ProbeOverlay.Refused) {
+                delay(config.pollMs)
+                last = host.showProbeWindow(displayId)
+            }
+        }
+        return last
     }
 
     private suspend fun awaitWindow(
