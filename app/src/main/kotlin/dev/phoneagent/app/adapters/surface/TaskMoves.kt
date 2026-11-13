@@ -28,7 +28,7 @@ import java.io.IOException
  * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]).
  * Only a move the helper refused while the app is still on top of the main display is a
  * [ScreenUnavailableException] (it stays with the user); any other failure leaves it unknown where
- * the app is (a plain [IOException]). Once the helper answered the move, the app's packages are
+ * the app is (a plain [IOException]). Once the helper moved it back, the app's packages are
  * muted again however the take-back ends, a cancellation included, even one that comes while the
  * helper moves it, unless that helper is no longer the connected one: the display, and the app on
  * it, went with it.
