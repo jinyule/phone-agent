@@ -7,7 +7,9 @@ import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.release
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
@@ -65,7 +67,9 @@ internal object SurfaceScreenChecks {
         val top = port?.snapshot()
         val row = top?.find { it.name?.startsWith(rowName) == true }
         if (port == null || row == null) {
-            steps.fail("input", "no screen or no row named '$rowName…': ${top?.let(::describeScreen)}")
+            val rows = top?.let { clickableNames(it.elements) }
+            val seen = top?.let(::describeScreen)
+            steps.fail("input", "no screen or no row named '$rowName…': $seen; clickable rows: $rows")
             return
         }
         val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id)
@@ -163,6 +167,21 @@ private fun ScreenSnapshot.find(predicate: (UiElement) -> Boolean): UiElement? =
 
 private fun centerOf(element: UiElement): Target.Point =
     Target.Point((element.bounds.left + element.bounds.right) / 2, (element.bounds.top + element.bounds.bottom) / 2)
+
+/**
+ * The names in [elements] that are clickable or inside a clickable one (a row and its texts), in
+ * screen order, each once: what a `--row` prefix can be taken from when none matched.
+ */
+internal fun clickableNames(elements: List<UiElement>): List<String> {
+    val byRef = elements.associateBy { it.ref }
+    val clickable = HashMap<ElementRef, Boolean>()
+
+    fun inClickable(element: UiElement): Boolean =
+        clickable.getOrPut(element.ref) {
+            ElementState.CLICKABLE in element.states || element.parent?.let(byRef::get)?.let(::inClickable) == true
+        }
+    return elements.filter(::inClickable).mapNotNull { it.name }.distinct()
+}
 
 internal fun describeScreen(snapshot: ScreenSnapshot): String =
     "screen ${snapshot.id} pkg=${snapshot.pkg} activity=${snapshot.activity} elements=${snapshot.elements.size}"
