@@ -13,6 +13,8 @@ import dev.phoneagent.app.helper.ProbeReport
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.ProbeKeys
@@ -146,20 +148,25 @@ class SurfaceCapabilityTest {
             assertTrue("every probe display's frames closed", device.queues.all { it.closed })
         }
 
+    /** A service whose probe window shows 120 ms after it is added; the probe looks every 50 ms. */
+    private fun TestScope.windowShownLate(): FakeHost {
+        val host = FakeHost()
+        val show = host.showWindow
+        host.showWindow = { displayId ->
+            var overlay: ProbeOverlay? = null
+            backgroundScope.launch {
+                delay(120)
+                overlay = show(displayId)
+            }
+            ProbeOverlay.Shown { (overlay as? ProbeOverlay.Shown)?.close() }
+        }
+        return host
+    }
+
     @Test
     fun aProbeRecordsHowManyWindowsAccessibilitySawOnTheProbeDisplayAndAfterHowLong() =
         runTest {
-            val host = FakeHost()
-            val show = host.showWindow
-            // The window shows 120 ms after it is added; the probe looks every 50 ms.
-            host.showWindow = { displayId ->
-                var overlay: ProbeOverlay? = null
-                backgroundScope.launch {
-                    delay(120)
-                    overlay = show(displayId)
-                }
-                ProbeOverlay.Shown { (overlay as? ProbeOverlay.Shown)?.close() }
-            }
+            val host = windowShownLate()
             device.host = host
             val surfaces = surfaces()
             connected()
@@ -366,11 +373,16 @@ class SurfaceCapabilityTest {
     @Test
     fun agentDisplayAskedWhileTheProbeIsUnderWayWaitsForItsResultButNoLongerThanTheBound() =
         runTest {
-            val got = listOf(askedDuringTheProbe(StuckWindows()))
+            // Review probe P8: the window shows 120 ms after it is added, seen at the look at 150 ms.
+            val got = listOf(askedDuringTheProbe(windowShownLate()), askedDuringTheProbe(StuckWindows()))
 
+            val ready = SurfaceAllocation.Ready(SurfaceRef(12, SurfaceKind.AGENT))
             val stillProbing =
                 SurfaceAllocation.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, STILL_PROBING)
-            assertEquals(listOf("asked while Unknown: $stillProbing at 8000 ms"), got)
+            assertEquals(
+                listOf("asked while Unknown: $ready at 150 ms", "asked while Unknown: $stillProbing at 8000 ms"),
+                got,
+            )
         }
 
     private companion object {
