@@ -46,7 +46,7 @@ internal object SurfaceDiagnosis {
         steps: SelfCheckSteps,
     ) {
         val helper = ClientHelperSource(HelperClient.of(context)).current() ?: return steps.stop("diag", "no helper")
-        val device = AndroidSurfaceDevice(context, Handler(frameThread.looper)) { AgentAccessibility.host.value }
+        val device = AndroidSurfaceDevice(context, Handler(frameThread.looper), AgentAccessibility.host)
         val frames = device.frames(WIDTH, HEIGHT)
         val id = helper.createDisplay(frames.surface, WIDTH, HEIGHT, DPI)
         held = Triple(helper, id, frames)

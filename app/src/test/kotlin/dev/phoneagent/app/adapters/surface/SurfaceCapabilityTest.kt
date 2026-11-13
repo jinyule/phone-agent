@@ -119,7 +119,6 @@ class SurfaceCapabilityTest {
             val refused = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: not trusted") } }
             val cases =
                 listOf(
-                    null to "accessibility: the service is not connected",
                     refused to
                         "accessibility: the service could not put a window on the probe display: " +
                         "BadTokenException: not trusted",
@@ -219,4 +218,100 @@ class SurfaceCapabilityTest {
             )
             assertTrue(device.queues.single().closed)
         }
+
+    // Capability and the accessibility service
+
+    @Test
+    fun aHelperConnectedBeforeTheServiceIsProbedOnlyOnceTheServiceConnects() =
+        runTest {
+            device.host = null
+            val surfaces = surfaces()
+            connected()
+            val waiting = surfaces.capability.value
+            val probesWhileWaiting = helper.calls.count { it == "probe" }
+            device.host = FakeHost()
+            runCurrent()
+
+            assertEquals(unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_SERVICE), waiting)
+            assertEquals(0, probesWhileWaiting)
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), surfaces.capability.value)
+            assertEquals(1, helper.calls.count { it == "probe" })
+        }
+
+    @Test
+    fun eachNewConnectionOfTheServiceIsProbedAgainAndADisconnectedServiceMakesItUnavailable() =
+        runTest {
+            val surfaces = surfaces()
+            connected()
+            val first = surfaces.capability.value
+            device.host = null
+            runCurrent()
+            val disconnected = surfaces.capability.value
+            // Like a service the system restarted after the app was killed (WP14 B, finding 1): no token.
+            device.host = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: token null") } }
+            runCurrent()
+            val restarted = surfaces.capability.value
+            device.host = FakeHost()
+            runCurrent()
+
+            assertEquals(
+                listOf(
+                    SurfaceCapability.Available(concurrentTasks = false),
+                    unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_SERVICE),
+                    probeFailed(
+                        "accessibility: the service could not put a window on the probe display: " +
+                            "BadTokenException: token null",
+                    ),
+                    SurfaceCapability.Available(concurrentTasks = false),
+                ),
+                listOf(first, disconnected, restarted, surfaces.capability.value),
+            )
+            assertEquals("probed on each connection", 3, helper.calls.count { it == "probe" })
+        }
+
+    @Test
+    fun aServiceThatReconnectsWhileATaskUsesAnAgentDisplayIsProbedOnceNoTaskDoes() =
+        runTest {
+            val surfaces = surfaces()
+            connected()
+            val mine = surfaces.ready(task)
+            device.host = FakeHost()
+            runCurrent()
+            val whileUsed = surfaces.capability.value
+            val probesWhileUsed = helper.calls.count { it == "probe" }
+            val stillMine = surfaces.agentDisplay(task)
+            surfaces.release(task)
+            runCurrent()
+
+            assertEquals(unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, IN_USE), whileUsed)
+            assertEquals("not probed while a task uses an agent display", 1, probesWhileUsed)
+            assertEquals(SurfaceAllocation.Ready(mine), stillMine)
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), surfaces.capability.value)
+            assertEquals(2, helper.calls.count { it == "probe" })
+        }
+
+    @Test
+    fun noAgentDisplayIsMadeWithAServiceThatWasNotProbed() =
+        runTest {
+            val surfaces = surfaces()
+            connected()
+            device.host = FakeHost()
+            // The new connection is not followed yet: the capability still says Available.
+            val unprobed = surfaces.agentDisplay(task)
+            runCurrent()
+
+            assertEquals(
+                SurfaceAllocation.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NOT_READY),
+                unprobed,
+            )
+            assertTrue(surfaces.agentDisplay(task) is SurfaceAllocation.Ready)
+        }
+
+    private companion object {
+        const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
+        const val IN_USE =
+            "the accessibility service connected again; agent displays are probed again once no task uses one"
+        const val NOT_READY =
+            "the privileged helper or the accessibility service changed or is not connected; they are probed again first"
+    }
 }

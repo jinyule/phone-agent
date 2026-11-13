@@ -111,7 +111,7 @@ internal object SurfaceSelfCheck {
     private fun surfaces(context: Context): HelperSurfaces =
         surfaces ?: HelperSurfaces(
             ClientHelperSource(HelperClient.of(context)),
-            AndroidSurfaceDevice(context, Handler(frameThread.looper)) { AgentAccessibility.host.value },
+            AndroidSurfaceDevice(context, Handler(frameThread.looper), AgentAccessibility.host),
             scope,
             SurfaceConfig(maxDisplays = 2),
         ).also { surfaces = it }

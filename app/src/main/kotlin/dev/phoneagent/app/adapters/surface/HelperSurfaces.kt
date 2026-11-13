@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.surface
 
 import android.util.Log
+import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
@@ -38,11 +39,17 @@ import java.util.concurrent.ConcurrentHashMap
  * [SurfaceManager] over the privileged helper (WP14 design §1): one agent display per task, made on
  * first use ([DisplayMaker]) and kept until [release], at most [SurfaceConfig.maxDisplays] at once.
  *
- * [capability] follows [source], watched on [scope]: before Android 14 it is API_TOO_OLD whatever
- * the helper; without a helper PRIVILEGE_NOT_READY; each helper connected anew is probed once
- * ([SurfaceProber]), Unknown meanwhile. Displays belong to the helper that made them: when it goes
- * or another one comes, they are gone with it; their frames are closed, their tasks sent on [lost],
- * every later call for them fails as unavailable, and [release] only forgets them.
+ * [capability] follows [source] and the accessibility service ([SurfaceDevice.accessibility]),
+ * watched on [scope]: before Android 14 it is API_TOO_OLD whatever the helper; without a helper, or
+ * without the service, PRIVILEGE_NOT_READY; each new helper and each new connection of the service
+ * (bound anew, or back after the system restarted it) is probed once ([SurfaceProber]), Unknown
+ * meanwhile. No probe runs while a task uses an agent display (design §5.1): a service that
+ * connects again then leaves it PRIVILEGE_NOT_READY, and the probe runs once no task holds a
+ * display; a display is made only with the helper and the service last probed.
+ *
+ * Displays belong to the helper that made them: when it goes or another one comes, they are gone
+ * with it; their frames are closed, their tasks sent on [lost], every later call for them fails as
+ * unavailable, and [release] only forgets them. A service that goes leaves them alone.
  *
  * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
  * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
@@ -60,9 +67,9 @@ internal class HelperSurfaces(
     private val state = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
     override val capability: StateFlow<SurfaceCapability> = state.asStateFlow()
 
-    /** Pid of the helper [state] was probed with; `null` when [state] is not about a helper. */
+    /** The helper and the service [state] was probed with; `null` when [state] is not a probe's result. */
     @Volatile
-    private var probedPid: Int? = null
+    private var probed: Probe? = null
 
     private val lostTasks =
         MutableSharedFlow<TaskId>(extraBufferCapacity = LOST_KEPT, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -89,6 +96,7 @@ internal class HelperSurfaces(
     init {
         source.onChange { changes.trySend(Unit) }
         changes.trySend(Unit)
+        scope.launch(io) { device.accessibility.collect { changes.trySend(Unit) } }
         scope.launch(io) { changes.consumeEach { follow() } }
     }
 
@@ -104,7 +112,7 @@ internal class HelperSurfaces(
                     SurfaceAllocation.Unavailable(known.reason, known.detail)
                 }
 
-                helper == null || helper.pid != probedPid -> {
+                helper == null || probed?.isFor(helper, device.accessibility.value) != true -> {
                     NOT_READY
                 }
 
@@ -129,6 +137,8 @@ internal class HelperSurfaces(
             display.frames.close()
             if (live) display.setAll(muted = false)
         }
+        // A probe put off while this display was in use may be due now.
+        changes.trySend(Unit)
     }
 
     override suspend fun handToUser(
@@ -178,23 +188,51 @@ internal class HelperSurfaces(
 
     private suspend fun follow() {
         val helper = source.current()
-        mutex.withLock { goneUnless(helper?.pid) }
-        when {
-            device.sdk < MIN_SDK -> {
-                val tooOld = "agent displays need Android 14 (API $MIN_SDK); this device runs API ${device.sdk}"
-                publish(null, SurfaceCapability.Unavailable(SurfaceUnavailableReason.API_TOO_OLD, tooOld))
-            }
+        val host = device.accessibility.value
+        val due =
+            mutex.withLock {
+                goneUnless(helper?.pid)
+                dueProbe(helper, host)
+            } ?: return
+        publish(due, prober.probe(due.helper, due.host))
+        Log.i(HeldDisplay.TAG, "helper ${due.helper.pid}: ${state.value}; ${prober.lastWindowCheck}")
+    }
 
-            helper == null -> {
-                publish(null, SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, NO_HELPER))
-            }
+    /**
+     * Publishes what [helper] and [host] give, under [mutex]: the reason when no probe may run, or
+     * Unknown when one is due, which it returns; `null` and nothing published when they were probed.
+     */
+    private fun dueProbe(
+        helper: HelperCore?,
+        host: ScreenHost?,
+    ): Probe? {
+        val due = if (helper != null && host != null) Probe(helper, host) else null
+        val unavailable =
+            when {
+                device.sdk < MIN_SDK -> {
+                    val tooOld = "agent displays need Android 14 (API $MIN_SDK); this device runs API ${device.sdk}"
+                    SurfaceCapability.Unavailable(SurfaceUnavailableReason.API_TOO_OLD, tooOld)
+                }
 
-            helper.pid != probedPid -> {
-                publish(null, SurfaceCapability.Unknown)
-                publish(helper.pid, prober.probe(helper))
-                Log.i(HeldDisplay.TAG, "helper ${helper.pid}: ${state.value}; ${prober.lastWindowCheck}")
+                due == null -> {
+                    val missing = if (helper == null) NO_HELPER else NO_SERVICE
+                    SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, missing)
+                }
+
+                probed?.isFor(due.helper, due.host) == true -> {
+                    return null
+                }
+
+                held.values.any { !it.gone } -> {
+                    SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, IN_USE)
+                }
+
+                else -> {
+                    null
+                }
             }
-        }
+        publish(null, unavailable ?: SurfaceCapability.Unknown)
+        return due.takeIf { unavailable == null }
     }
 
     /** Marks the displays of every helper but [pid] gone. */
@@ -208,11 +246,23 @@ internal class HelperSurfaces(
     }
 
     private fun publish(
-        pid: Int?,
+        probe: Probe?,
         capability: SurfaceCapability,
     ) {
-        probedPid = pid
+        probed = probe
         state.value = capability
+    }
+
+    /** A probe of [helper] with the service's connection [host]. */
+    private class Probe(
+        val helper: HelperCore,
+        val host: ScreenHost,
+    ) {
+        /** Whether it was of [other]'s pid and of the very connection [connection]. */
+        fun isFor(
+            other: HelperCore,
+            connection: ScreenHost?,
+        ): Boolean = other.pid == helper.pid && connection === host
     }
 
     private companion object {
@@ -220,10 +270,14 @@ internal class HelperSurfaces(
         const val MIN_SDK = 34
         const val LOST_KEPT = 16
         const val NO_HELPER = "the privileged helper is not connected"
+        const val NO_SERVICE = "the accessibility service is not connected; agent displays are probed again once it is"
+        const val IN_USE =
+            "the accessibility service connected again; agent displays are probed again once no task uses one"
         val NOT_READY =
             SurfaceAllocation.Unavailable(
                 SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
-                "the privileged helper changed or is not connected; it is probed again first",
+                "the privileged helper or the accessibility service changed or is not connected; " +
+                    "they are probed again first",
             )
     }
 }

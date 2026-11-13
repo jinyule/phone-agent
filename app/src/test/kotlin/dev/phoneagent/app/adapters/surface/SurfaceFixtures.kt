@@ -15,6 +15,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,7 +44,14 @@ internal class FakeDevice : SurfaceDevice {
     override var sdk: Int = 36
     var main = DisplayShape(1440, 3120, 560)
     var exists: (Int) -> Boolean = { true }
-    var host: ScreenHost? = FakeHost()
+    override val accessibility = MutableStateFlow<ScreenHost?>(FakeHost())
+
+    /** The connected service; setting another one is a new connection. */
+    var host: ScreenHost?
+        get() = accessibility.value
+        set(value) {
+            accessibility.value = value
+        }
     val queues = ArrayList<FakeFrameQueue>()
     override var time: TimeSource = TimeSource.Monotonic
 
@@ -55,8 +63,6 @@ internal class FakeDevice : SurfaceDevice {
         width: Int,
         height: Int,
     ): FrameSource = FrameSource(FakeFrameQueue().also { queues += it })
-
-    override fun accessibility(): ScreenHost? = host
 }
 
 /** A [HelperSurfaces] over [source] and [device], its clock the test's virtual time, settled. */
