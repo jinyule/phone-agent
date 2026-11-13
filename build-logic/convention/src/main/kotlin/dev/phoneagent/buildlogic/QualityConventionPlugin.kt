@@ -6,7 +6,8 @@ import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
 
 /**
- * detekt for every Kotlin module, plus reproducible dependency resolution.
+ * detekt for every Kotlin module, plus reproducible dependency resolution and the module
+ * boundaries ([ModuleBoundariesPlugin]).
  *
  * `check` runs the type-resolution tasks (`detektMain`, `detektTest`, and `detektTestFixtures`
  * in a module with test fixtures, [TestFixturesConventionPlugin]): rules such as
@@ -30,6 +31,7 @@ class QualityConventionPlugin : Plugin<Project> {
             }
             checkTestFixturesWithDetekt()
             rejectNonReproducibleVersions()
+            pluginManager.apply(ModuleBoundariesPlugin::class.java)
         }
 }
 

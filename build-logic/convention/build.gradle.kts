@@ -41,6 +41,10 @@ gradlePlugin {
             id = "phoneagent.quality"
             implementationClass = "dev.phoneagent.buildlogic.QualityConventionPlugin"
         }
+        register("moduleBoundaries") {
+            id = "phoneagent.module-boundaries"
+            implementationClass = "dev.phoneagent.buildlogic.ModuleBoundariesPlugin"
+        }
         register("coverage") {
             id = "phoneagent.coverage"
             implementationClass = "dev.phoneagent.buildlogic.CoverageConventionPlugin"
