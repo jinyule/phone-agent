@@ -79,6 +79,8 @@ class AndroidScreenTest {
 
         override fun pickerPackages(): Set<String> = setOf("com.android.permissioncontroller")
 
+        override fun homePackages(): Set<String> = emptySet()
+
         override fun isActivity(
             packageName: String,
             className: String,

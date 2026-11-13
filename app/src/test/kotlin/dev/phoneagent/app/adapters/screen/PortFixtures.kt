@@ -50,6 +50,11 @@ internal class TestSystem : ScreenSystem {
 
     override fun pickerPackages(): Set<String> = emptySet()
 
+    /** What [homePackages] answers. */
+    var homes: Set<String> = setOf(HOME_PACKAGE)
+
+    override fun homePackages(): Set<String> = homes
+
     override fun isActivity(
         packageName: String,
         className: String,
@@ -139,6 +144,9 @@ internal fun button(
 
 /** Height of a [Feed] row in pixels. */
 internal const val ROW_PX = 100
+
+/** The home app of [TestSystem]. */
+internal const val HOME_PACKAGE = "com.launcher"
 
 /**
  * A scrollable list of people, one row each: the name and a "Like" button that every row has

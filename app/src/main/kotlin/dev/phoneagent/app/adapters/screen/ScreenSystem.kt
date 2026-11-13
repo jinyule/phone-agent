@@ -5,6 +5,12 @@
  * system picker intents resolved to packages (AndroidScreenSystem.resolvePickers).
  * Modified by PhoneAgent contributors: rewritten in English, merged into PhoneAgent's own
  * classes, deprecated PackageManager calls replaced on API 33+.
+ *
+ * Portions adapted from Mika (commit d756686,
+ * app/src/main/java/com/wangzan101/mika/cap/phone/a11y/AndroidScreen.kt), same copyright and
+ * license: the home apps resolved from the HOME intent (AndroidScreenSystem.resolveHomes).
+ * Modified by PhoneAgent contributors: rewritten in English, home activities of negative priority
+ * left out.
  */
 package dev.phoneagent.app.adapters.screen
 
@@ -45,6 +51,9 @@ internal interface ScreenSystem {
 
     /** Packages that host system pickers: permission dialogs, choosers, document and photo pickers. */
     fun pickerPackages(): Set<String>
+
+    /** Packages of the home apps (launchers), as the HOME intent resolves them; none is written in. */
+    fun homePackages(): Set<String>
 
     /** Whether [className] is an activity of [packageName]. */
     fun isActivity(
@@ -131,6 +140,7 @@ internal class AndroidScreenSystem(
     private val pm: PackageManager = app.packageManager
     private val activities = ConcurrentHashMap<String, Boolean>()
     private val pickers: Set<String> by lazy(::resolvePickers)
+    private val homes: Set<String> by lazy(::resolveHomes)
 
     override val ownPackage: String = app.packageName
 
@@ -145,6 +155,8 @@ internal class AndroidScreenSystem(
     }
 
     override fun pickerPackages(): Set<String> = pickers
+
+    override fun homePackages(): Set<String> = homes
 
     override fun isActivity(
         packageName: String,
@@ -212,6 +224,21 @@ internal class AndroidScreenSystem(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Intent(MediaStore.ACTION_PICK_IMAGES))
             }
         return intents.mapNotNull(::resolvedPackage).toSet() + SYSTEM_PACKAGE
+    }
+
+    // Adapted from Mika's AndroidScreen.homeApps (Apache-2.0, see NOTICE). Modified by PhoneAgent
+    // contributors: a HOME activity of negative priority is not a home app (Settings' FallbackHome
+    // is one at -1000, shown only until the real home app is up after a boot).
+    private fun resolveHomes(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val found =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(home, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(home, 0)
+            }
+        return found.filter { it.priority >= 0 }.map { it.activityInfo.packageName }.toSet()
     }
 
     private companion object {

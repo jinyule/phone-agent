@@ -104,6 +104,30 @@ class AndroidScreenSystemTest {
     }
 
     @Test
+    fun theHomeAppsAreWhatTheHomeIntentResolvesToButNotAFallbackHome() {
+        fun home(
+            pkg: String,
+            priority: Int,
+        ) {
+            val activity = ComponentName(pkg, "$pkg.Home")
+            shadowOf(context.packageManager).addActivityIfNotPresent(activity)
+            val filter =
+                IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    this.priority = priority
+                }
+            shadowOf(context.packageManager).addIntentFilterForActivity(activity, filter)
+        }
+        home("com.launcher", 0)
+        home("com.other.launcher", 1)
+        // Settings' FallbackHome, there only until the home app is up after a boot.
+        home("com.android.settings", -1_000)
+
+        assertEquals(setOf("com.launcher", "com.other.launcher"), system.homePackages())
+    }
+
+    @Test
     fun startsOnTheRequestedDisplay() {
         val intent = Intent(Intent.ACTION_VIEW).setPackage("com.mail")
 
