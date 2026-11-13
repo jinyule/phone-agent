@@ -421,6 +421,54 @@ class McpConnectionTest {
         }
 
     @Test
+    fun `a cancellation of an id two calls share stops neither, and a closing stream ends its own`() =
+        runTest {
+            val rig = rig()
+            val cancelled = mutableListOf<String>()
+            var calls = 0
+            rig.submit = {
+                val name = "call-${++calls}"
+                object : ClientCall {
+                    override val waitingFor: WaitReason? = null
+
+                    override suspend fun answer(): ClientAnswer = awaitCancellation()
+
+                    override suspend fun cancel() {
+                        cancelled += name
+                    }
+                }
+            }
+            val (a, aStream) = open(rig)
+            a.send(legacyCall("send", 1))
+            runCurrent()
+            val (b, bStream) = open(rig)
+            b.send(legacyCall("phone_tap", 1))
+            runCurrent()
+            assertEquals(listOf(200, 200), listOf(a, b).map { it.answers().single().status }, "both streamed")
+            val (other, _) = open(rig)
+            other.send(legacyCancel(1))
+            runCurrent()
+            assertEquals(202, other.answers().single().status)
+            assertEquals(emptyList<String>(), cancelled, "either may be the one meant: neither is cancelled")
+
+            a.end()
+            runCurrent()
+            assertEquals(listOf("call-1"), cancelled, "A's client leaving gives A up")
+            assertTrue(aStream.isCompleted)
+            assertFalse(bStream.isCompleted, "B goes on")
+            other.send(legacyCancel(1))
+            runCurrent()
+            assertEquals(listOf("call-1", "call-2"), cancelled, "B is now the only call under that id")
+            assertTrue(
+                b
+                    .answers()
+                    .single()
+                    .events()
+                    .isEmpty(),
+            )
+        }
+
+    @Test
     fun `a legacy cancellation of a queued call ends its stream unanswered, and the call never runs`() =
         runTest {
             val rig = rig()

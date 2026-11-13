@@ -27,15 +27,15 @@ internal class Serving(
     val texts: ClientTexts,
     val time: TimeSource.WithComparableMarks,
 ) {
-    private val streaming = mutableMapOf<JsonRpcId, ClientCall>()
+    private val streaming = mutableMapOf<JsonRpcId, MutableList<ClientCall>>()
 
-    /** [call] is streamed as the answer to request [id]. */
+    /** [call] is streamed as the answer to request [id]; other calls may be too, under the same id. */
     @Synchronized
     fun streams(
         id: JsonRpcId,
         call: ClientCall,
     ) {
-        streaming[id] = call
+        streaming.getOrPut(id) { mutableListOf() } += call
     }
 
     /** [call]'s stream ended. */
@@ -44,12 +44,17 @@ internal class Serving(
         id: JsonRpcId,
         call: ClientCall,
     ) {
-        streaming.remove(id, call)
+        streaming.computeIfPresent(id) { _, calls -> calls.apply { remove(call) }.takeIf { it.isNotEmpty() } }
     }
 
-    /** The call streamed as the answer to request [id], if any. */
+    /**
+     * The call streamed as the answer to request [id] when it is the only one; `null` when there
+     * is none or several. A legacy id is unique per client only, and a cancellation names no
+     * client (it is another POST, on another connection): cancelling none beats cancelling
+     * another client's call. The others still end by closing their streams, or on the phone.
+     */
     @Synchronized
-    fun streamedAs(id: JsonRpcId): ClientCall? = streaming[id]
+    fun streamedAs(id: JsonRpcId): ClientCall? = streaming[id]?.singleOrNull()
 }
 
 /**
@@ -59,7 +64,8 @@ internal class Serving(
  * hold, whose 400 carries a JSON-RPC `HeaderMismatch`, [INVALID_VALUE]) and closes the
  * connection; so does one whose next request came along before it was answered (no pipelining,
  * D15). A `tools/call` is answered by [CallStream], and the connection closes after it. A legacy
- * `notifications/cancelled` gives up the call streamed for that request id.
+ * `notifications/cancelled` gives up the call streamed for that request id, unless several are
+ * ([Serving.streamedAs]).
  */
 internal class McpConnection(
     private val connection: Connection,
