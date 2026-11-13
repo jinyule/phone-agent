@@ -74,8 +74,8 @@ public data class PruneConfig(
  * @property imageOmitted stands for an old screenshot and its note.
  */
 public data class PruneTexts(
-    val screenOmitted: String = "（较早的界面内容已省略；要用其中的编号，先 phone_observe 读最新一屏）",
-    val imageOmitted: String = "（这张截图已省略；要看画面，先 phone_observe）",
+    val screenOmitted: String = "（较早的界面内容已省略；编号以后面最近的一屏为准）",
+    val imageOmitted: String = "（较早的截图已省略；要看现在的画面再 phone_observe）",
 ) {
     init {
         require(screenOmitted.isNotBlank()) { "screenOmitted must not be blank" }
