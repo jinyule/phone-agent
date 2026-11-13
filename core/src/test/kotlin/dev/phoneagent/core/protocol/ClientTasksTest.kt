@@ -206,6 +206,7 @@ class ClientTasksTest {
 
             advanceTimeBy(2)
             runCurrent()
+            assertTrue(answer.isCompleted, "expired at the wait")
             val expired = answer.await().result()
             assertEquals(
                 ConfirmResult.EXPIRED,
