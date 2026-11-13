@@ -339,5 +339,10 @@ class DeriveMessagesTest {
             deriveMessages(records(ModelProtocol.OPENAI_RESPONSES)),
             "other protocols apply them",
         )
+        assertEquals(
+            deriveMessages(records(ModelProtocol.OPENAI_RESPONSES)),
+            deriveMessages(records(ModelProtocol.EXTERNAL)),
+            "an MCP client's task (EXTERNAL) is trimmed on the client like them",
+        )
     }
 }

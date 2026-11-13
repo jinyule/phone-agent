@@ -428,7 +428,7 @@ internal object WireNegotiation {
         return when (protocol) {
             ModelProtocol.OPENAI_CHAT_COMPLETIONS -> chat(options, param, message)
             ModelProtocol.OPENAI_RESPONSES -> responses(options, param)
-            ModelProtocol.ANTHROPIC_MESSAGES -> null
+            ModelProtocol.ANTHROPIC_MESSAGES, ModelProtocol.EXTERNAL -> null
         }
     }
 

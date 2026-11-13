@@ -62,6 +62,8 @@ class ProviderProfileTest {
                 { base.copy(headers = mapOf("bad header" to "x")) },
                 { base.copy(credential = Credential.ChatGptPlan(SecretRef("s"))) },
                 { base.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES, reasoningField = "r") },
+                // EXTERNAL names the MCP client of a task, never a provider (D7).
+                { base.copy(protocol = ModelProtocol.EXTERNAL) },
                 { base.copy(echoReasoning = true) },
                 { SecretRef(" ") },
             )

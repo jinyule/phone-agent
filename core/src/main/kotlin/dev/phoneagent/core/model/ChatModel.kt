@@ -161,6 +161,14 @@ public enum class ModelProtocol {
 
     /** Anthropic Messages. */
     ANTHROPIC_MESSAGES,
+
+    /**
+     * No model: the calls come from a client outside the app (MCP, `core.protocol`'s
+     * `ClientDriver`). No provider profile has it and no adapter serves it; it appears only in the
+     * `request/header` of a task such a client drives, whose history is trimmed client-side like
+     * every protocol but [ANTHROPIC_MESSAGES].
+     */
+    EXTERNAL,
 }
 
 /** What a model is used for (phase1 §3.1). Vision and light models run as side requests. */

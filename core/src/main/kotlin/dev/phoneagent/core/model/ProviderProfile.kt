@@ -44,6 +44,7 @@ public data class ProviderProfile(
         require(displayName.isNotBlank()) { "Provider $id: displayName must not be blank" }
         baseUrlProblem(baseUrl)?.let { throw IllegalArgumentException("Provider $id: $it") }
         headerProblem(headers)?.let { throw IllegalArgumentException("Provider $id: $it") }
+        require(protocol != ModelProtocol.EXTERNAL) { "Provider $id: EXTERNAL is not a provider protocol" }
         require(credential !is Credential.ChatGptPlan || protocol == ModelProtocol.OPENAI_RESPONSES) {
             "Provider $id: ChatGPT plan sign-in only works with the Responses protocol"
         }
