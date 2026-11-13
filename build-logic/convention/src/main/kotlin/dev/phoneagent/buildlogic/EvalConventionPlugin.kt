@@ -51,6 +51,7 @@ internal val EVAL_TEST_FILES: Map<String, String> =
         "phoneagent.eval.policyRules" to "docs/design/policy-rules.md",
         "phoneagent.eval.tasks" to "eval/tasks",
         "phoneagent.eval.devices" to "eval/devices",
+        "phoneagent.eval.sources" to "eval/src/main/kotlin",
     )
 
 /** The test files of [EvalConventionPlugin]; they count by content and relative path, not by where the checkout is. */

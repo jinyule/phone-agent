@@ -8,4 +8,5 @@ plugins {
 dependencies {
     implementation(project(":core"))
     implementation(libs.snakeyaml.engine)
+    testImplementation(libs.konsist)
 }
