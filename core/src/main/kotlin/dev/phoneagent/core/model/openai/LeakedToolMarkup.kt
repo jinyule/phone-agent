@@ -8,10 +8,12 @@
  * nothing but complete calls of declared tools in one enabled format, and otherwise keeps the text
  * untouched instead of stripping markup; DSML only inside its function_calls wrapper; no pipe
  * variant of the tool_call tag; leaves reasoning text alone; pairs each open tag with the first
- * close tag after it in one pass instead of a lazy pattern per block; English comments.
+ * close tag after it in one pass instead of a lazy pattern per block; whitespace inside tags is
+ * ASCII whitespace on every platform; English comments.
  */
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.text.ASCII_SPACES
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -175,21 +177,24 @@ internal object LeakedToolMarkup {
 
 /** Bars come full-width (`｜`) or ASCII (`|`), one or two of them. */
 private const val BAR = "[｜|]"
-private const val DSML = BAR + "{1,2}\\s*DSML\\s*" + BAR + "{1,2}"
+
+/** Whitespace inside a tag: ASCII only, on every platform, so other spaces keep the text as text. */
+private const val SP = "[$ASCII_SPACES]"
+private const val DSML = BAR + "{1,2}" + SP + "*DSML" + SP + "*" + BAR + "{1,2}"
 
 /** A tag of the markup: the open tag (its attributes as groups) and the close tag. */
 internal enum class Tag(
     val open: Regex,
     val close: Regex,
 ) {
-    FUNCTION_CALLS(Regex("<" + DSML + "\\s*function_calls\\s*>"), Regex("</" + DSML + "\\s*function_calls\\s*>")),
+    FUNCTION_CALLS(Regex("<" + DSML + "$SP*function_calls$SP*>"), Regex("</" + DSML + "$SP*function_calls$SP*>")),
     INVOKE(
-        Regex("<" + DSML + "\\s*invoke\\s+name\\s*=\\s*\"([^\"]*)\"\\s*>"),
-        Regex("</" + DSML + "\\s*invoke\\s*>"),
+        Regex("<" + DSML + "$SP*invoke$SP+name$SP*=$SP*\"([^\"]*)\"$SP*>"),
+        Regex("</" + DSML + "$SP*invoke$SP*>"),
     ),
     PARAMETER(
-        Regex("<" + DSML + "\\s*parameter\\s+name\\s*=\\s*\"([^\"]*)\"(?:\\s+string\\s*=\\s*\"(true|false)\")?\\s*>"),
-        Regex("</" + DSML + "\\s*parameter\\s*>"),
+        Regex("<" + DSML + "$SP*parameter$SP+name$SP*=$SP*\"([^\"]*)\"(?:$SP+string$SP*=$SP*\"(true|false)\")?$SP*>"),
+        Regex("</" + DSML + "$SP*parameter$SP*>"),
     ),
     TOOL_CALL(Regex("<tool_call>"), Regex("</tool_call>")),
 }

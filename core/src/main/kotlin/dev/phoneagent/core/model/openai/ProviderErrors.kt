@@ -1,6 +1,7 @@
 package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.text.ASCII_SPACES
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -290,9 +291,15 @@ internal object ProviderErrors {
     private const val MS_PER_SECOND = 1000.0
     private const val LOCATION_LIMIT = 300
 
-    /** "try again in 11.054s", "retry after 7 seconds", "try again after 20 seconds". */
+    /**
+     * "try again in 11.054s", "retry after 7 seconds", "try again after 20 seconds": ASCII spaces
+     * and digits, and a unit that ends the word, on every platform.
+     */
     private val WAIT_PHRASE =
-        Regex("""(?:try again|retry)\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b""")
+        Regex(
+            """(?:try again|retry)[$ASCII_SPACES]+(?:in|after)[$ASCII_SPACES]+([0-9]+(?:\.[0-9]+)?)""" +
+                """[$ASCII_SPACES]*(ms|milliseconds?|s|secs?|seconds?)(?![A-Za-z0-9_])""",
+        )
 
     /** First match wins, so the order is part of the mapping. */
     private val CODE_RULES: List<CodeRule> =

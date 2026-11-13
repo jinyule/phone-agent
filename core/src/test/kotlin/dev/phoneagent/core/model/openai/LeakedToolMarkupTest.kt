@@ -6,8 +6,10 @@ import dev.phoneagent.core.model.openai.LeakedToolMarkup.Invocation
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.util.Locale
 
 class LeakedToolMarkupTest {
     private val tools = setOf("get_weather", "tap", "a", "b")
@@ -181,5 +183,27 @@ class LeakedToolMarkupTest {
     @Test
     fun `a call is recovered whatever whitespace surrounds it`() {
         assertEquals(listOf(Invocation("tap", "{}")), recover(" \n\t$tapCall\n\n"))
+    }
+
+    @Test
+    fun `whitespace inside a DSML tag is ASCII whitespace, on every platform`() {
+        val block = { space: String ->
+            "<｜DSML｜function_calls$space>\n<｜DSML｜invoke${space}name=\"tap\"></｜DSML｜invoke>\n</｜DSML｜function_calls>"
+        }
+        val ascii =
+            listOf(" ", "\t", "\n", " \r\n").map { space ->
+                val tap = listOf(Invocation("tap", "{}"))
+                val name = "ASCII ${space.length}"
+                val check: () -> Unit = { assertEquals(tap, recover(block(space), setOf(DSML)), name) }
+                check
+            }
+        val other =
+            listOf(0x85, 0xA0, 0x2028, 0x3000).map { code ->
+                val space = String(Character.toChars(code))
+                val name = "U+%04X keeps the text".format(Locale.ROOT, code)
+                val check: () -> Unit = { assertNull(recover(block(space), setOf(DSML)), name) }
+                check
+            }
+        assertAll(ascii + other)
     }
 }

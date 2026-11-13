@@ -1,5 +1,7 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.text.ASCII_SPACES
+import dev.phoneagent.core.text.UNICODE_SPACES
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -7,9 +9,9 @@ import kotlin.random.Random
 /**
  * The Bearer rule of [Redactor.text] (model-layer §2 rule 4) on runs longer than any error body,
  * on a run with nothing after it, and on random text against the regular expression fix-list r10
- * S1 gave for the rule: the same result for every text, without the stack that expression takes
- * for a long run of bearer words. The pieces hold no `sk-` or JWT shape, so only the Bearer rule
- * changes the text.
+ * S1 gave for the rule, with the whitespace of WP-ICU N3: the same result for every text, without
+ * the stack that expression takes for a long run of bearer words. The pieces hold no `sk-` or JWT
+ * shape, so only the Bearer rule changes the text.
  */
 class BearerRunTest {
     @Test
@@ -42,14 +44,25 @@ class BearerRunTest {
     }
 
     private companion object {
-        /** The rule as fix-list r10 S1 wrote it; the stack it takes grows with the run. */
-        val RULE = Regex("""(?i)(bearer\s+)(?:[^\s"',;]*bearer\s+)*[^\s"',;]+""")
+        /**
+         * The rule as fix-list r10 S1 wrote it, with the whitespace of WP-ICU N3: after a bearer word
+         * any of [UNICODE_SPACES], skipped whole; a word ends at ASCII whitespace or `"',;` and is
+         * taken whole. The stack it takes grows with the run.
+         */
+        val RULE =
+            Regex(
+                "(?i)(bearer[$UNICODE_SPACES]++)" +
+                    "(?:$WORD*+(?<=bearer)(?=[$ASCII_SPACES])[$UNICODE_SPACES]++)*$WORD++",
+            )
 
         /** Every way to spell the word, parts of it, each character that ends a word, and text. */
         val PIECES =
             listOf("bearer", "Bearer", "BEARER", "bEaReR", "bear", "er", "for", "forbearer", "x", "tok", ":", "é") +
                 listOf(" ", "  ", "\t", "\n", "\r", Char(VT).toString(), Char(FF).toString(), "\\n") +
-                listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), "\"", "'", ",", ";")
+                listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), Char(NEL).toString(), "\"", "'", ",", ";")
+
+        /** A character of a word: none of ASCII whitespace and `"',;`. */
+        const val WORD = "[^$ASCII_SPACES\"',;]"
 
         const val SEED = 10
         const val CASES = 300_000
@@ -60,9 +73,10 @@ class BearerRunTest {
         const val VT = 0x0B
         const val FF = 0x0C
 
-        /** Not whitespace to the rule: they belong to the word. */
+        /** Whitespace after a bearer word, but part of a word (WP-ICU N3). */
         const val NBSP = 0xA0
         const val EM_SPACE = 0x2003
+        const val NEL = 0x85
 
         /** The token after `Bearer`, of no credential shape. */
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"

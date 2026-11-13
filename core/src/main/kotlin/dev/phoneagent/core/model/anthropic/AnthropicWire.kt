@@ -500,8 +500,8 @@ internal data class WireRules(
     }
 }
 
-/** The shape of an `anthropic-version` value. */
-private val VERSION_SHAPE = Regex("\\d{4}-\\d{2}-\\d{2}")
+/** The shape of an `anthropic-version` value, in ASCII digits on every platform. */
+private val VERSION_SHAPE = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 /** Throws [ModelError.InvalidRequest]: the request cannot be sent as it is. */
 internal fun invalid(

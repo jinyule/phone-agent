@@ -146,6 +146,23 @@ class RedactorTest {
     }
 
     @Test
+    fun `a bearer token follows any White_Space and ends only at ASCII whitespace`() {
+        val nbsp = String(Character.toChars(0xA0))
+        val wide = String(Character.toChars(0x3000))
+        val nel = String(Character.toChars(0x85))
+        val shapes = Redactor.SHAPES_ONLY
+        assertAll(
+            { assertEquals("Bearer$nbsp***", shapes.text("Bearer${nbsp}abc"), "NBSP after the word") },
+            { assertEquals("Bearer$wide***", shapes.text("Bearer${wide}abc"), "U+3000 after the word") },
+            { assertEquals("Bearer$nel***", shapes.text("Bearer${nel}abc"), "NEL after the word") },
+            { assertEquals("Bearer ***", shapes.text("Bearer abc${nbsp}def"), "NBSP inside the token") },
+            { assertEquals("Bearer ***", shapes.text("Bearer abc${nel}def"), "NEL inside the token") },
+            { assertEquals("Bearer ***\tdef", shapes.text("Bearer abc\tdef"), "a tab ends the token") },
+            { assertEquals("Bearer *** def", shapes.text("Bearer abc def"), "a space ends the token") },
+        )
+    }
+
+    @Test
     fun `clean causes are kept as they are`() {
         val error = IOException("connection reset", IllegalStateException("inner"))
         assertSame(error, Redactor(listOf(secret)).cause(error))
