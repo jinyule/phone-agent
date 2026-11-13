@@ -69,13 +69,15 @@ class ClientScreensTest {
         },
     )
 
-    private fun screenOf(page: ScreenSnapshot) = ScriptedScreen(page).apply { frame = this@ClientScreensTest.frame }
+    private fun screenOf(vararg pages: ScreenSnapshot) =
+        ScriptedScreen(*pages).apply { frame = this@ClientScreensTest.frame }
 
+    /** An observe with a screenshot asked for, the screen reading [pages] in turn. */
     private suspend fun TestScope.observed(
-        page: ScreenSnapshot,
+        vararg pages: ScreenSnapshot,
         vision: Boolean = true,
     ): Pair<CallToolResult, ScriptedScreen> {
-        val screen = screenOf(page)
+        val screen = screenOf(*pages)
         val rig = rig(screen, vision)
         val answer = async { rig.tasks.submit(call("phone_observe", arguments = look)).answer() }
         runCurrent()
@@ -133,6 +135,15 @@ class ClientScreensTest {
                 ),
                 result.text(),
             )
+            assertTrue(screen.frameRequests.isEmpty(), "never captured")
+        }
+
+    @Test
+    fun `a page that turns withheld between the look and the capture is never captured`() =
+        runTest {
+            val (result, screen) = observed(Screens.CHAT, bank)
+            assertEquals(emptyList<ContentBlock.Image>(), result.images())
+            assertFalse("MARK" in result.toJson().toString(), result.toJson().toString())
             assertTrue(screen.frameRequests.isEmpty(), "never captured")
         }
 
