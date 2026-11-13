@@ -34,7 +34,8 @@ public data class TokenStatsKey(
  * `copy` are internal), so no count is negative and [cacheReadTokens] never exceeds [inputTokens].
  *
  * The counts and sums are lower bounds: what the log does not record is not in them.
- * - A request steered or stopped before its first text arrived: the loop writes no record for it.
+ * - A request steered or stopped before its first text arrived, or whose turn a bug (a failure
+ *   that is no model error, such as an interceptor's) ended by then: the loop writes no record for it.
  * - The usage of a reply that broke the reply contract: the loop records it as a failed attempt
  *   (`BadResponse`) without its usage, so it counts in [failed] and adds no tokens.
  * - Tokens a failed attempt was billed for: an attempt records no usage.
@@ -54,9 +55,9 @@ public data class TokenStatsKey(
  *
  * @property reported complete replies that reported usage; the token sums below add up theirs.
  * @property unreported complete replies whose provider reported no usage.
- * @property interrupted requests cut by a steer or a stop after their first text and before a
- *   complete reply; side requests cancelled before their response (still without one at the end
- *   of the log, with no `session/resumed` after them).
+ * @property interrupted requests cut by a steer, a stop or a bug that ended the turn after their
+ *   first text and before a complete reply; side requests cancelled before their response (still
+ *   without one at the end of the log, with no `session/resumed` after them).
  * @property failed attempts that ended in a model error (a reply that broke the reply contract
  *   included), with or without a prefix the user saw.
  * @property inputTokens input of the [reported] replies, cache reads and writes included (`Usage.inputTokens`).
