@@ -37,6 +37,14 @@ class SensitiveNumbersLabelsTest {
     }
 
     @Test
+    fun `a dotless i before a label is a letter to the JVM, so the label is no label and the number is masked`() {
+        // The JVM's case-insensitive [a-z] held ı (U+0131); ICU's did not. The stricter reading wins.
+        val labels = listOf("order No. ", "tracking number ", "serial no ", "invoice id ")
+        val masked = labels.map { label -> "$DOTLESS_I$label$CARD" to "$DOTLESS_I$label$LABEL" }
+        assertAll(masked.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
+    }
+
+    @Test
     fun `a label spelt with a dotted or dotless i is no label, so the number is masked`() {
         // Pinned: the JVM read İ and ı as i in labels, ICU did not; the stricter reading wins.
         val masked =

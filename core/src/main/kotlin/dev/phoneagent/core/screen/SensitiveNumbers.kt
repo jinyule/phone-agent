@@ -288,12 +288,13 @@ public object SensitiveNumbers {
 
     /**
      * An order, tracking, serial or invoice label at the end of the [Folded] text before a
-     * number. An English label is a word of its own: no ASCII letter and no combining mark before it,
-     * so neither `iorder` nor `İorder` (lower-cased: i, U+0307, order) is a label.
+     * number. An English label is a word of its own: no ASCII letter, no combining mark and no
+     * dotless ı (a letter `i` to the JVM's case-insensitive regexes) before it, so neither `iorder`,
+     * `İorder` (lower-cased: i, U+0307, order) nor `ıorder` is a label.
      */
     private val ORDER_LABEL =
         Regex(
-            "(?:(?<![a-z\\p{M}])(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
+            "(?:(?<![a-z\\p{M}\u0131])(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
                 "|订单编号|运单编号|单号|订单|交易号|流水号|序列号|条形码|条码|发票号码|发票代码|发票号)\\z",
         )
 
