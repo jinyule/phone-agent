@@ -142,6 +142,9 @@ public class ClientTasks(
     private var current: ClientTask? = null
     private var closed = false
 
+    /** Calls that may wait behind the running one ([ClientConfig.queueLimit]). */
+    internal val queueLimit: Int get() = config.queueLimit
+
     /** Whether the user on the phone paused the computer's calls. */
     public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
 

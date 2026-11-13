@@ -26,12 +26,14 @@ import kotlin.time.TimeSource
  * dependency, and every limit and deadline is ours (D15).
  *
  * At most [ToolServerConfig.maxConnections] connections are served at once; one more is answered
- * 503 with `Retry-After` and closed. [close] stops listening and drops every connection; the
- * calls they streamed count as given up. Closing [tasks] is the owner's. A connection that fails
- * otherwise than by I/O (a bug, or a launcher that throws more than `IOException`) fails alone, to
- * the exception handler of the scope it was started in. An accept that fails while the socket is
- * still open (a full descriptor table, say) is told to `acceptFailed` and waited out, from
- * [ACCEPT_PAUSE_MS] doubling up to [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
+ * 503 with `Retry-After` and closed. Constructing one fails ([IllegalArgumentException]) unless
+ * that is at least the tasks' queue limit + 2, so a full queue is answered as such, not with 503.
+ * [close] stops listening and drops every connection; the calls they streamed count as given up.
+ * Closing [tasks] is the owner's. A connection that fails otherwise than by I/O (a bug, or a
+ * launcher that throws more than `IOException`) fails alone, to the exception handler of the
+ * scope it was started in. An accept that fails while the socket is still open (a full descriptor
+ * table, say) is told to `acceptFailed` and waited out, from [ACCEPT_PAUSE_MS] doubling up to
+ * [ACCEPT_PAUSE_MAX_MS]; only [close] ends accepting.
  *
  * The blocking socket calls run on [Dispatchers.IO]: one thread per connection blocks in a read.
  */
@@ -76,6 +78,15 @@ public class ToolServer internal constructor(
             host.time,
         )
     private val io = host.io
+
+    init {
+        val needed = tasks.queueLimit + STREAMS_BESIDE_THE_QUEUE
+        require(config.maxConnections >= needed) {
+            "maxConnections must be at least queueLimit + $STREAMS_BESIDE_THE_QUEUE ($needed): a stream for each " +
+                "queued call, one for the running call and one for a notification; got ${config.maxConnections}"
+        }
+    }
+
     private val slots = Semaphore(config.maxConnections)
     private val port = config.port
     private var listening: Listening? = null
@@ -149,6 +160,9 @@ public class ToolServer internal constructor(
         val scope: CoroutineScope,
     )
 }
+
+/** The running call's stream and one for a notification (a legacy cancellation, say). */
+private const val STREAMS_BESIDE_THE_QUEUE = 2
 
 /** The first wait after an accept failed while the socket stayed open. */
 internal const val ACCEPT_PAUSE_MS: Long = 50

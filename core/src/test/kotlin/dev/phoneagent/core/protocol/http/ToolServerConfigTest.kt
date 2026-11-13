@@ -11,7 +11,7 @@ class ToolServerConfigTest {
         val config = ToolServerConfig()
         assertEquals(47311, config.port)
         assertEquals(256 * 1024, config.maxBodyBytes)
-        assertEquals(4, config.maxConnections)
+        assertEquals(6, config.maxConnections, "the default queue of 4, plus 2")
         assertEquals(10.seconds, config.headerDeadline)
         assertEquals(10.seconds, config.bodyDeadline)
         assertEquals(30.seconds, config.keepAlive)

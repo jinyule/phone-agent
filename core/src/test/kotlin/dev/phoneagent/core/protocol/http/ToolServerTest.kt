@@ -421,6 +421,46 @@ class ToolServerTest {
         }
 
     @Test
+    fun `by default a full queue is answered as such, not with 503`() =
+        runBlocking {
+            val running = serve()
+            val port = running.port
+            exchange(port, Http.call("phone_observe", """{"reason":"看"}"""))
+            val streams = mutableListOf<Raw>()
+            try {
+                val waiting = Raw(port).also { streams += it }
+                waiting.send(tap("e10", 2))
+                eventually("the card is shown") { running.asked() != null }
+                repeat(ClientConfig.DEFAULT_QUEUE_LIMIT) { n ->
+                    val queued = Raw(port).also { streams += it }
+                    queued.send(Http.call("phone_observe", """{"reason":"再看"}""", id = 3 + n))
+                    assertTrue(" 200 " in queued.streamHead(), "queued")
+                }
+                val full = exchange(port, Http.call("phone_observe", """{"reason":"又看"}""", id = 9)).single()
+                assertEquals(200, full.status, "call ${ClientConfig.DEFAULT_QUEUE_LIMIT + 2} is within the connections")
+                assertEquals(ClientTexts().queueFull, full.result().text())
+                assertTrue(full.result().isError())
+            } finally {
+                streams.forEach(Raw::close)
+            }
+        }
+
+    @Test
+    fun `a server whose connections cannot hold its queue, the running call and a notification fails to build`() {
+        val rig = serve(queueLimit = 1, config = { ToolServerConfig(port = it, maxConnections = 3) }).rig
+        val tight = ToolServerConfig(port = freePort(), maxConnections = 2)
+        val failed =
+            assertThrows<IllegalArgumentException> {
+                ToolServer(tight, rig.tokens, rig.dispatcher, rig.client.tasks)
+            }
+        assertEquals(
+            "maxConnections must be at least queueLimit + 2 (3): a stream for each queued call, " +
+                "one for the running call and one for a notification; got 2",
+            failed.message,
+        )
+    }
+
+    @Test
     fun `the user stopping the task on the phone pauses the computer`() =
         runBlocking {
             val running = serve()
@@ -513,13 +553,18 @@ class ToolServerTest {
 
     @Test
     fun `a connection past the limit is told to retry`() {
-        val running = serve(config = { ToolServerConfig(port = it, maxConnections = 1) })
-        Raw(running.port).use { first ->
-            first.send(Http.list())
-            assertEquals(200, first.answer().status, "the first holds the only slot")
+        val running = serve(queueLimit = 1, config = { ToolServerConfig(port = it, maxConnections = 3) })
+        val held = List(3) { Raw(running.port) }
+        try {
+            for (raw in held) {
+                raw.send(Http.list())
+                assertEquals(200, raw.answer().status, "each holds a slot")
+            }
             val busy = exchange(running.port, "", done = true).single()
             assertEquals(503, busy.status)
             assertEquals("1", busy.headers["retry-after"])
+        } finally {
+            held.forEach(Raw::close)
         }
         eventually { exchange(running.port, Http.list(extra = listOf("Connection" to "close"))).single().status == 200 }
     }
