@@ -18,15 +18,19 @@ internal object AppGolden {
     /** The acceptance step, run from the repository root after reviewing the actual files. */
     const val ACCEPT: String = "cp -R app/build/prompt-surface-actual/. app/src/test/resources/prompt-surface/"
 
-    /** Compares [text] with the golden at [path] under the app's `src/test/resources/prompt-surface`. */
+    /**
+     * Compares [text] with the golden at [path] under the app's `src/test/resources/prompt-surface`;
+     * a mismatch leaves the actual file under [actualDir].
+     */
     fun assertMatches(
         path: String,
         text: String,
+        actualDir: Path = actualRoot,
     ) {
         val actual = text + "\n"
         val expectedFile = Path.of(EXPECTED, path)
         val expected = if (Files.exists(expectedFile)) Files.readString(expectedFile) else null
-        val kept = actualRoot.resolve(path)
+        val kept = actualDir.resolve(path)
         if (expected == actual) {
             Files.deleteIfExists(kept)
             return
