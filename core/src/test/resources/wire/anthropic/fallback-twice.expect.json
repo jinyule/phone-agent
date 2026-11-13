@@ -29,7 +29,7 @@
       "stopReason": "TOOL_USE",
       "usage": {
         "inputTokens": 25,
-        "outputTokens": 30
+        "outputTokens": 10
       },
       "providerMetadata": {
         "id": "msg_01Test",
