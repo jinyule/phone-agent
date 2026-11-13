@@ -36,11 +36,11 @@ import dev.phoneagent.core.tool.ToolResult
  *   the model saw (a withheld page is no base: the model saw nothing of it), and further back to
  *   what every kept diff reads against. A diff lists what changed since the screen its action was
  *   planned on (`ScreenDiff.base` of the call's `screen/action` or `screen/launch` that read back
- *   the screen the result shows, the last such one; a diff is kept only when that base is the latest
- *   screen the model saw), which may be older than the screen before it (a withheld one); that
- *   screen's text, when a diff, reads against its own base in turn, down to a page. A diff whose
- *   base the log does not name, or none of whose call's moves read back its screen, keeps every
- *   screen before it.
+ *   the screen the result shows, the last such one; the runtime shows a diff only when that base is
+ *   the latest screen the model saw ([RecordingScreen])), which may be older than the screen before
+ *   it (a withheld one); that screen's text, when a diff, reads against its own base in turn, down
+ *   to a page. A diff whose base the log does not name, or none of whose call's moves read back its
+ *   screen, keeps every screen before it.
  *   Older ones become [PruneTexts.screenOmitted]. A note that no screen was read
  *   (`ScreenForm.NOTE`) is short and says to observe: never pruned, never counted. Three by
  *   default, like the images: one step acts on the latest screen, and the two before it show how
