@@ -316,8 +316,10 @@ internal object BoundsProbe {
             lexicon.ofControl(text)
             lexicon.isGeneric(text)
             lexicon.isEscape(text)
-            Phrases.strong(text, complete = true)
-            Phrases.leading(text, complete = true)
+            for (digits in Digits.entries) {
+                Phrases.strong(text, complete = true, digits)
+                Phrases.leading(text, complete = true, digits)
+            }
             Prices.scan(text)
             Text.isPackage(text)
             val ask =

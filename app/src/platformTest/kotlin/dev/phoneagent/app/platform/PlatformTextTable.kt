@@ -77,11 +77,20 @@ object PlatformTextTable {
             }
         }
 
-    /** Digits outside ASCII are no size or number the rules take out, so a delete still asks. */
+    /**
+     * Digits outside ASCII: a size in them is no size, so a delete still asks; amounts and counts in
+     * them hide no word and lengthen no label, so each label decides as it does in ASCII digits, on
+     * every path (English ones where no send was confirmed yet).
+     */
     private fun digits(): List<PlatformCell> =
         listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
             DIGITS.map { (said, expected) -> PlatformCell("$path '$said'", expected) { decide(path, said) } }
-        }
+        } +
+            Path.entries.flatMap { path ->
+                NUMBERED.map { (said, fresh, expected) ->
+                    PlatformCell("$path '$said'", expected.getValue(path)) { decide(path, said, fresh) }
+                }
+            }
 
     /** A price in digits outside ASCII is unclear: no amount on the card, and an approval does not carry over. */
     private fun amounts(): List<PlatformCell> =
@@ -94,15 +103,17 @@ object PlatformTextTable {
     private fun masks(): List<PlatformCell> =
         MASKS.map { (text, expected) -> PlatformCell("mask '$text'", expected) { SensitiveNumbers.mask(text) } }
 
-    /** The risk the tapped element is marked with, and the verdict for the tap. */
+    /** The risk the tapped element is marked with, and the verdict for the tap; [fresh]: no send confirmed yet. */
     private fun decide(
         path: Path,
         said: String,
+        fresh: Boolean = false,
     ): String {
         val (s, tapped) = ChatScreens.on(path, said)
         val call = ChatScreens.tap(tapped.ref.value)
         val kind = rules.lexicon.activationRisk(tapped, s)?.kind
-        val verdict = rules.engine.evaluate(call, rules.resolver.resolve(call, RiskClass.WRITE, s), ChatScreens.sent(s))
+        val context = ChatScreens.sent(s).let { if (fresh) it.copy(outwardConfirmedPackages = emptySet()) else it }
+        val verdict = rules.engine.evaluate(call, rules.resolver.resolve(call, RiskClass.WRITE, s), context)
         return "${kind ?: "-"} ${shown(verdict)}"
     }
 
@@ -254,8 +265,9 @@ private fun point(code: Int): String = String(Character.toChars(code))
 /** ARABIC-INDIC DIGIT ZERO; the other nine follow it. */
 private const val ARABIC_ZERO = 0x0660
 
-/** [ascii] digits written in Arabic-Indic digits (U+0660–U+0669). */
-private fun arabic(ascii: String): String = ascii.map { point(ARABIC_ZERO + (it - '0')) }.joinToString("")
+/** [ascii] with its digits written in Arabic-Indic digits (U+0660–U+0669). */
+private fun arabic(ascii: String): String =
+    ascii.map { if (it in '0'..'9') point(ARABIC_ZERO + (it - '0')) else it.toString() }.joinToString("")
 
 /** The White_Space characters outside ASCII that NFKC keeps, and two it makes a space. */
 private val SPACES: List<Pair<String, String>> =
@@ -309,7 +321,7 @@ private val LONG_DIGITS: List<Pair<String, Map<Path, String>>> =
         }
     }
 
-/** Sizes and numbers: in digits outside ASCII they stay in the label, so the delete asks; ASCII ones are taken out. */
+/** Sizes and numbers: the ASCII reading leaves those in other digits in the label, so the delete asks. */
 private val DIGITS: List<Pair<String, String>> =
     listOf(
         "清空缓存 ${arabic("128")}MB" to DELETE_ASKS,
@@ -319,6 +331,46 @@ private val DIGITS: List<Pair<String, String>> =
         "删除缓存 128MB" to PASSES,
         "清空缓存 128" to PASSES,
     )
+
+private const val PAYS_FOR_DRAFT = "SPEND confirm SPEND content=明天见 amount=null"
+private const val SENDS = "OUTWARD confirm OUTWARD content=明天见 amount=null"
+
+/** A label in Arabic-Indic digits, whether it is read before any send was confirmed, and what a tap gives where. */
+private data class Numbered(
+    val said: String,
+    val fresh: Boolean,
+    val expected: Map<Path, String>,
+)
+
+/**
+ * An exact word with an amount around it, units that would lengthen a text past its limit, an
+ * exact English phrase with a count: each decides as its ASCII form does (policy-rules.md §3.2).
+ */
+private val NUMBERED: List<Numbered> =
+    listOf(
+        "订阅 ¥20" to PAY_ASKS,
+        "开通会员 ¥15/月" to PAY_ASKS,
+        "开通 20 元" to PAY_ASKS,
+        "预订 ¥200" to PAY_ASKS,
+        "发红包 ¥5" to PAYS_FOR_DRAFT,
+        "红包 8.88 元" to PAYS_FOR_DRAFT,
+        "立即开通 ¥15起" to PAY_ASKS,
+        "订阅 US$5/月" to PAY_ASKS,
+        "确认预订 ¥1,299.00" to PAY_ASKS,
+        "开通会员 15元/月" to PAY_ASKS,
+        "删除" + "3张".repeat(39) to DELETE_ASKS,
+        "全部" + "3张".repeat(11) + "删除" to DELETE_ASKS,
+        "照片3张视频3个文件3份记录3项全部删除" to DELETE_ASKS,
+        "本次将向对方转账" + " ¥3,000.00".repeat(6) to PAYS_FOR_DRAFT,
+    ).map { (said, asks) -> Numbered(arabic(said), false, Path.entries.associateWith { asks }) } +
+        Numbered(
+            arabic("将删除" + "、照片3张".repeat(12)),
+            false,
+            mapOf(Path.CONTROL to DELETE_ASKS, Path.DIALOG to DELETE_ASKS, Path.ROW to PASSES),
+        ) +
+        listOf("Comment 23", "Submit 1", "Invite 3", "Call 10086").map { said ->
+            Numbered(arabic(said), true, Path.entries.associateWith { SENDS })
+        }
 
 /** Pay buttons: a price in digits outside ASCII is unclear, so the card has no amount and asks again once approved. */
 private val AMOUNTS: List<Pair<String, String>> =

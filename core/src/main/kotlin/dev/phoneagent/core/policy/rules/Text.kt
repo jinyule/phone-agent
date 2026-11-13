@@ -21,30 +21,6 @@ internal object Text {
     private val CAMEL = Regex("([a-z0-9])([A-Z])")
     private val ID_SEPARATORS = Regex("[_.\\-]+")
 
-    /**
-     * Amounts and counts ("¥1,299.00", "123.45 元", "3件"), after [normalize]. Runs of spaces
-     * inside are bounded, so a match costs time in proportion to what it covers. Digits are ASCII
-     * on every platform: a number in other digits stays in the text.
-     */
-    private val NUMBERS =
-        Regex(
-            "(?:us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])?$SPACES{0,8}[0-9][0-9,.]*" +
-                "$SPACES{0,8}万?$SPACES{0,8}(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy|件|个|份|项|张|次)?",
-        )
-
-    /**
-     * Amounts with a currency mark ("¥20", "20 元", "US$5/月", "¥15起"), after [normalize]. Every
-     * run of spaces inside is bounded and a number starts only where no digit precedes, so a
-     * match costs time in proportion to what it covers. Digits are ASCII, as in [NUMBERS].
-     */
-    private val MONEY =
-        Regex(
-            "(?:(?:(?:us|hk|nt|s|a|c)\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])$SPACES{0,8}[0-9][0-9,.]*" +
-                "(?:$SPACES{0,8}万)?(?:$SPACES{0,8}$CURRENCY_WORDS)?" +
-                "|(?<![0-9.,])[0-9][0-9,.]*(?:$SPACES{0,8}万)?$SPACES{0,8}$CURRENCY_WORDS)" +
-                "(?:$SPACES{0,8}(?:/|每)$SPACES{0,8}(?:月|年|季|周|天|month|year|mo|yr))?(?:$SPACES{0,8}起)?",
-        )
-
     /** Traditional characters of the vocabulary and their simplified forms, in pairs. */
     private const val TRADITIONAL_PAIRS =
         "萬万與与買买價价會会協协單单歷历曆历發发號号後后員员唄呗圖图塊块備备復复實实寶宝帳账賬账應应開开強强" +
@@ -103,16 +79,28 @@ internal object Text {
     /** [compact] without trailing punctuation or symbols ("发送！" → "发送", "ok." → "ok"). */
     fun bare(raw: String): String = compact(raw).trimEnd { !it.isLetterOrDigit() }
 
-    /** [raw] in [normalize] form with its amounts that carry a currency mark replaced by a space. */
-    fun withoutMoney(raw: String): String = normalize(raw).replace(MONEY, " ")
+    /** [raw] in [normalize] form with its amounts that carry a currency mark, in [digits], replaced by a space. */
+    fun withoutMoney(
+        raw: String,
+        digits: Digits,
+    ): String = normalize(raw).replace(digits.money, " ")
 
-    /** What a label says without its bracketed notes, amounts and counts, in [compact] form. */
-    fun words(raw: String): String = stripped(raw).filterNot(Char::isWhitespace)
+    /** What a label says without its bracketed notes, amounts and counts (in [digits]), in [compact] form. */
+    fun words(
+        raw: String,
+        digits: Digits,
+    ): String = stripped(raw, digits).filterNot(Char::isWhitespace)
 
     /** [words] in [spaced] form, for English phrases. */
-    fun phrase(raw: String): String = stripped(raw).trim().replace(WHITESPACE, " ")
+    fun phrase(
+        raw: String,
+        digits: Digits,
+    ): String = stripped(raw, digits).trim().replace(WHITESPACE, " ")
 
-    private fun stripped(raw: String): String = withoutNotes(normalize(raw)).replace(NUMBERS, " ")
+    private fun stripped(
+        raw: String,
+        digits: Digits,
+    ): String = withoutNotes(normalize(raw)).replace(digits.numbers, " ")
 
     /** Words of a resource id's last segment: split at `_`, `-`, `.` and camel case, lower case. */
     fun idWords(resourceId: String): List<String> =
@@ -147,6 +135,60 @@ internal object Text {
         }
     }
 }
+
+/**
+ * How the digits of amounts and counts are read ([Text.words], [Text.phrase], [Text.withoutMoney]):
+ * ASCII ones only, as `\d` reads them on the JVM, or those of every script, as it does on Android
+ * (ICU). Digits left in a text may hide a word or lengthen a label; neither reading is the stricter
+ * on every text, so [Lexicon] reads each text both ways and keeps the more severe finding
+ * (policy-rules.md §3.2). The two differ in their digits only.
+ *
+ * @property numbers amounts and counts ("¥1,299.00", "123.45 元", "3件"), after normalization. Runs
+ *   of spaces inside are bounded, so a match costs time in proportion to what it covers.
+ * @property money amounts with a currency mark ("¥20", "20 元", "US$5/月", "¥15起"), after
+ *   normalization. Every run of spaces inside is bounded and a number starts only where no digit
+ *   precedes, so a match costs time in proportion to what it covers.
+ */
+internal enum class Digits(
+    val numbers: Regex,
+    val money: Regex,
+) {
+    /** `[0-9]`. */
+    ASCII(
+        Regex(NUMBER_MARK + "[0-9][0-9,.]*" + NUMBER_UNIT),
+        Regex(MONEY_MARK + "[0-9][0-9,.]*" + MONEY_MARKED + "(?<![0-9.,])[0-9][0-9,.]*" + MONEY_WORDED),
+    ),
+
+    /** `\p{Nd}`: the decimal digits of every script. */
+    ANY(
+        Regex(NUMBER_MARK + "\\p{Nd}[\\p{Nd},.]*" + NUMBER_UNIT),
+        Regex(MONEY_MARK + "\\p{Nd}[\\p{Nd},.]*" + MONEY_MARKED + "(?<![\\p{Nd}.,])\\p{Nd}[\\p{Nd},.]*" + MONEY_WORDED),
+    ),
+}
+
+/** One whitespace character in a regex: any of the 25 White_Space characters, on every platform. */
+private const val SPACES = "[$UNICODE_SPACES]"
+
+/** Currency words after an amount, in [Text.compact] form, as one regex group. */
+private const val CURRENCY_WORDS = "(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)"
+
+/** What may come before the number of [Digits.numbers]: a currency mark, then spaces. */
+private const val NUMBER_MARK = "(?:us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])?$SPACES{0,8}"
+
+/** What may come after the number of [Digits.numbers]: 万, then a currency word or a counter. */
+private const val NUMBER_UNIT =
+    "$SPACES{0,8}万?$SPACES{0,8}(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy|件|个|份|项|张|次)?"
+
+/** The start of [Digits.money], up to the number of its first form: a currency mark, then spaces. */
+private const val MONEY_MARK = "(?:(?:(?:us|hk|nt|s|a|c)\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])$SPACES{0,8}"
+
+/** After the number of [Digits.money]'s first form, then the start of its second (a number and a word). */
+private const val MONEY_MARKED = "(?:$SPACES{0,8}万)?(?:$SPACES{0,8}$CURRENCY_WORDS)?|"
+
+/** After the number of [Digits.money]'s second form: the currency word, then a period and 起. */
+private const val MONEY_WORDED =
+    "(?:$SPACES{0,8}万)?$SPACES{0,8}$CURRENCY_WORDS)" +
+        "(?:$SPACES{0,8}(?:/|每)$SPACES{0,8}(?:月|年|季|周|天|month|year|mo|yr))?(?:$SPACES{0,8}起)?"
 
 /**
  * [point] shows nothing and may sit inside a word: a format character (zero-width ones, also
@@ -203,12 +245,6 @@ private fun withoutNotes(text: String): String {
     }
     return out.toString()
 }
-
-/** One whitespace character in a regex: any of the 25 White_Space characters, on every platform. */
-private const val SPACES = "[$UNICODE_SPACES]"
-
-/** Currency words after an amount, in [Text.compact] form, as one regex group. */
-private const val CURRENCY_WORDS = "(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)"
 
 private fun isSegment(segment: String): Boolean =
     segment.isNotEmpty() && segment[0].isAsciiLetter() &&

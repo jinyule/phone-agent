@@ -26,15 +26,20 @@ class PlatformTextTest {
     private val policy = Fx.rules()
     private val paths = TextPaths(policy)
 
-    /** What a tap on [path] saying [said] is read as, and what the engine shows for it once resolved. */
+    /**
+     * What a tap on [path] saying [said] is read as, and what the engine shows for it once resolved;
+     * with [fresh], in an app that has had no send confirmed yet.
+     */
     private fun decide(
         path: Path,
         said: String,
+        fresh: Boolean = false,
     ): Pair<IntentKind?, Any> {
         val (s, tapped) = paths.on(path, said)
         val call = tap(tapped.ref.value)
+        val context = paths.sent(s).let { if (fresh) it.copy(outwardConfirmedPackages = emptySet()) else it }
         return policy.lexicon.activationRisk(tapped, s)?.kind to
-            paths.shown(policy.engine.evaluate(call, policy.resolver.resolve(call, RiskClass.WRITE, s), paths.sent(s)))
+            paths.shown(policy.engine.evaluate(call, policy.resolver.resolve(call, RiskClass.WRITE, s), context))
     }
 
     @Test
@@ -107,9 +112,30 @@ class PlatformTextTest {
             Path.entries.flatMap { path ->
                 labels.map { (said, reason) ->
                     cell("$path $said") {
-                        assertTrue(Text.words(said).length > PolicyTuning().contextMax, "over contextMax: $said")
+                        assertTrue(
+                            Text.words(said, Digits.ASCII).length > PolicyTuning().contextMax,
+                            "over contextMax: $said",
+                        )
                         val shown = decide(path, said).second
                         assertTrue(shown is Triple<*, *, *> && shown.second == reason, "$path $said: $shown")
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `an amount or a count in digits outside ASCII hides no word and lengthens no label, on every path`() {
+        // Each label decides as it does in ASCII digits, which both platforms take out: RULES_VERSION 8
+        // reads digits both ways and keeps the more severe. The paths where the ASCII form asks are
+        // checked to ask, so none of them passes for want of a risk.
+        val cells =
+            NUMBERED.flatMap { (said, asks, fresh) ->
+                Path.entries.map { path ->
+                    cell("$path $said") {
+                        val ascii = decide(path, said, fresh)
+                        if (path in asks) assertTrue(ascii.second is Triple<*, *, *>, "$path $said asks: $ascii")
+                        assertEquals(ascii, decide(path, arabic(said), fresh), "$path ${arabic(said)}")
                     }
                 }
             }
@@ -201,14 +227,57 @@ class PlatformTextTest {
     }
 }
 
+/**
+ * A label with amounts or counts in ASCII digits ([arabic] writes them otherwise), the paths where
+ * a tap on it asks (where the review found the Android reading of RULES_VERSION 8 before its fix
+ * passing), and whether it is read in an app that has had no send confirmed yet.
+ */
+private data class Numbered(
+    val said: String,
+    val asks: Set<Path>,
+    val fresh: Boolean = false,
+)
+
+/**
+ * An exact word with an amount around it, units that lengthen a text past its limit, an exact
+ * English phrase with a count (policy-rules.md §3.2).
+ */
+private val NUMBERED: List<Numbered> =
+    listOf(
+        "订阅 ¥20",
+        "开通会员 ¥15/月",
+        "开通 20 元",
+        "预订 ¥200",
+        "发红包 ¥5",
+        "红包 8.88 元",
+        "立即开通 ¥15起",
+        "订阅 US$5/月",
+        "确认预订 ¥1,299.00",
+        "开通会员 15元/月",
+    ).map { Numbered(it, Path.entries.toSet()) } +
+        listOf(
+            Numbered("将删除" + "、照片3张".repeat(12), setOf(Path.DIALOG)),
+            Numbered("删除" + "3张".repeat(39), setOf(Path.DIALOG, Path.ROW)),
+            Numbered("全部" + "3张".repeat(11) + "删除", setOf(Path.ROW)),
+            Numbered("照片3张视频3个文件3份记录3项全部删除", setOf(Path.ROW)),
+            Numbered("本次将向对方转账" + " ¥3,000.00".repeat(6), setOf(Path.ROW)),
+        ) +
+        listOf(
+            "Comment 23",
+            "Submit 1",
+            "Invite 3",
+            "Call 10086",
+        ).map { Numbered(it, Path.entries.toSet(), fresh = true) }
+
 /** Runs of ten digits in a label: 50 digits, more than contextMax (40). */
 private const val DIGIT_RUNS = 5
 
 /** [code] as a string, so the test data has no escapes. */
 private fun point(code: Int): String = String(Character.toChars(code))
 
-/** [ascii] digits written in Arabic-Indic digits (U+0660–U+0669). */
-private fun arabic(ascii: String): String = ascii.map { point(0x0660 + (it - '0')) }.joinToString("")
+/** [ascii] with its digits written in Arabic-Indic digits (U+0660–U+0669). */
+private fun arabic(ascii: String): String =
+    ascii.map { if (it in '0'..'9') point(0x0660 + (it - '0')) else it.toString() }.joinToString("")
 
 /** The White_Space characters outside ASCII that NFKC keeps; every other one it makes a space. */
 private val SURVIVING_SPACES: List<Pair<String, String>> =
