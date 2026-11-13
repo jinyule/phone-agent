@@ -29,7 +29,7 @@ internal class BlockedApps private constructor(
         private const val RESOURCE = "blocked-apps.txt"
         private const val FIELDS = 3
 
-        /** Fields are separated by ASCII whitespace; the shipped file holds no other (BlockedAppsTest). */
+        /** Fields are separated by ASCII whitespace; the shipped file holds no other (PlatformTextTest). */
         private val SEPARATOR = Regex("[$ASCII_SPACES]+")
 
         /** The list shipped with core. Fails loudly when the resource is missing or malformed. */
