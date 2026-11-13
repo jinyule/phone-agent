@@ -72,7 +72,9 @@ internal fun replyFacts(
  * `from.model` echoes the model string the request sent when that model declined, so a block naming
  * another model means sticky routing went straight to that one, whose round it is. Without a
  * readable `from.model` (no [blocks], or a first block without it) the round is the requested
- * model's.
+ * model's. A `from` that is no object, or a `from.model` that is no model name (a number, a blank
+ * string), reads the same as none: the round is the requested model's, and the reply does not count
+ * in [TokenTally.unreadableMetadata] for it.
  */
 private fun firstHopAsked(
     blocks: List<MetadataEntry>?,
