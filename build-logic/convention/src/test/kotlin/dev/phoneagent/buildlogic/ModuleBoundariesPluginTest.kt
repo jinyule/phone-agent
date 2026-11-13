@@ -68,26 +68,41 @@ class ModuleBoundariesPluginTest {
 
     @Test
     fun evalItselfMayDependOnOtherProjects() {
+        eval("implementation project(':other')")
+        val output = evalDependencies("runtimeClasspath")
+        assertTrue("project ':other'" in output, output)
+    }
+
+    /** Kover adds a dependency of every module on itself, in its `kover` configuration. */
+    @Test
+    fun evalMayDependOnItself() {
+        eval("self project(':eval')")
+        val output = evalDependencies("self")
+        assertTrue("project ':eval'" in output, output)
+    }
+
+    private fun eval(dependency: String) {
         File(dir, "eval/build.gradle").writeText(
             """
             plugins {
                 id 'java'
                 id 'phoneagent.module-boundaries'
             }
+            configurations { self }
             dependencies {
-                implementation project(':other')
+                $dependency
             }
             """.trimIndent(),
         )
         lib("")
-        val output =
-            GradleRunner
-                .create()
-                .withProjectDir(dir)
-                .withPluginClasspath()
-                .withArguments(":eval:dependencies", "--configuration", "runtimeClasspath", "--stacktrace")
-                .build()
-                .output
-        assertTrue("project ':other'" in output, output)
     }
+
+    private fun evalDependencies(configuration: String): String =
+        GradleRunner
+            .create()
+            .withProjectDir(dir)
+            .withPluginClasspath()
+            .withArguments(":eval:dependencies", "--configuration", configuration, "--stacktrace")
+            .build()
+            .output
 }
