@@ -13,6 +13,9 @@ import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 
 /** The [SurfaceSelfCheck] steps that drive the task's screen port on the agent display. */
 internal object SurfaceScreenChecks {
@@ -20,7 +23,35 @@ internal object SurfaceScreenChecks {
     private const val LARGEST_FRAME = 4_096
     private const val RGB = 0xFFFFFF
     private const val MAX_BACKS = 3
+    private const val READ_WAIT_MS = 5_000L
+    private const val READ_POLL_MS = 100L
     private val SEARCH_NAMES = listOf("Search", "搜索")
+
+    /**
+     * Observes again after the take-back, as its caller must: accessibility may list the app's
+     * window on the agent display a little after the helper has it on top (seen once under load,
+     * run9), so the first read that is not Settings is noted and the read repeated for [READ_WAIT_MS].
+     */
+    suspend fun readAgain(
+        screen: AndroidScreen?,
+        steps: SelfCheckSteps,
+    ) {
+        val port = screen ?: return steps.stop("read again", "no screen")
+        val start = TimeSource.Monotonic.markNow()
+        val first = port.snapshot()
+        if (first.pkg != SETTINGS) steps.note("first read after the take-back: ${describeScreen(first)}")
+        val settled =
+            withTimeoutOrNull(READ_WAIT_MS) {
+                var snapshot = first
+                while (snapshot.pkg != SETTINGS) {
+                    delay(READ_POLL_MS)
+                    snapshot = port.snapshot()
+                }
+                snapshot
+            }
+        val ms = start.elapsedNow().inWholeMilliseconds
+        steps.check("read again", settled != null, "${settled?.let(::describeScreen)} after $ms ms")
+    }
 
     /**
      * Scenario 2: a click by ref on the row named [rowName]… opens the next page, a tap by point is

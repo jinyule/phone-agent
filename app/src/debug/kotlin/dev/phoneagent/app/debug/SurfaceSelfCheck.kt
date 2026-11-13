@@ -194,8 +194,7 @@ internal object SurfaceSelfCheck {
             val back = manager.takeBack(handed)
             ticket = null
             steps.check("takeBack", back == handed.from, "$back")
-            val snapshot = screen?.snapshot()
-            steps.check("read again", snapshot?.pkg == SETTINGS, snapshot?.let(::describeScreen) ?: "no screen")
+            SurfaceScreenChecks.readAgain(screen, steps)
         }
     }
 
