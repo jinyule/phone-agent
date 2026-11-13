@@ -43,10 +43,12 @@ import java.util.Locale
  *   `Order No. …`) is left alone, unless a card word (银行卡, 卡号, 储蓄卡, 信用卡, 借记卡, 账号,
  *   card, …) is near the number: card words always win. Near is within 32 characters before the
  *   number or 12 after it, counted on the text as given. English labels and card words are read
- *   in ASCII on every platform ([foldForLabels]): in lower case, with the few letters whose case
+ *   in ASCII on every platform ([Folded]): in lower case, with the few letters whose case
  *   folding is ASCII letters written out (ſ, ß, the ligatures ﬀ–ﬆ). A label written with any other
- *   letter that looks like an ASCII one (İ, fullwidth letters) is no label, so its number is
- *   masked. Screen text is folded first, every space run to one character
+ *   letter that looks like an ASCII one (İ, ı, fullwidth letters) is no label, so its number is
+ *   masked; in a card word İ and ı read as `i`. An English card word counts unless the character
+ *   right before it is a single ASCII letter once folded (a–z, ſ, K), so ß or ﬀ written out as
+ *   letters does not hide it. Screen text is folded first, every space run to one character
  *   (`ElementLines.clean`), so there a long run or blank lines do not push a card word away.
  *   Known gap: the other exits (device reasons, exception messages, card summaries) count every
  *   character of a space run, so a card word far enough behind a long run no longer cancels the
@@ -218,7 +220,11 @@ public object SensitiveNumbers {
     ): Boolean {
         val before = plain.substring(maxOf(0, span.first - CARD_WORD_BEFORE), span.first)
         val after = plain.substring(span.last + 1, minOf(plain.length, span.last + 1 + CARD_WORD_AFTER))
-        val cardWord = listOf(before, after).any { CARD_WORDS.containsMatchIn(foldForLabels(it)) }
+        val cardWord =
+            listOf(before, after).any { window ->
+                val folded = Folded(window, CARD_LETTERS)
+                CARD_NAMES.containsMatchIn(folded.text) || folded.hasWord(CARD_WORDS)
+            }
         return !cardWord && followsOrderLabel(plain, span.first)
     }
 
@@ -233,7 +239,7 @@ public object SensitiveNumbers {
     ): Boolean {
         var end = start
         while (end > 0 && plain[end - 1] in LABEL_SEPARATORS) end--
-        return ORDER_LABEL.containsMatchIn(foldForLabels(plain.substring(maxOf(0, end - LABEL_WINDOW), end)))
+        return ORDER_LABEL.containsMatchIn(Folded(plain.substring(maxOf(0, end - LABEL_WINDOW), end)).text)
     }
 
     private fun hasValidBirthDate(id: String): Boolean {
@@ -281,7 +287,7 @@ public object SensitiveNumbers {
     private const val LABEL_WINDOW = 16
 
     /**
-     * An order, tracking, serial or invoice label at the end of the [foldForLabels] text before a
+     * An order, tracking, serial or invoice label at the end of the [Folded] text before a
      * number. An English label is a word of its own: no ASCII letter and no combining mark before it,
      * so neither `iorder` nor `İorder` (lower-cased: i, U+0307, order) is a label.
      */
@@ -292,34 +298,83 @@ public object SensitiveNumbers {
         )
 
     /**
-     * Words that make a nearby number a card or account number, whatever label precedes it; read in
-     * [foldForLabels] text.
+     * İ and dotless ı, which the JVM's case-insensitive regexes read as `i` and ICU's did not: read
+     * as `i` in card words, so "vısa" stays a card word on every platform. Order labels keep the
+     * stricter reading, where they are no `i`.
      */
-    private val CARD_WORDS =
-        Regex(
-            "银行卡|卡号|储蓄卡|信用卡|借记卡|银联|账号|帐号|账户|帐户" +
-                "|(?<![a-z])(?:card|visa|mastercard|unionpay|debit|credit|account|acct|iban)",
-        )
+    private val CARD_LETTERS: Map<Int, String> = mapOf(0x130 to "i", 0x131 to "i")
+
+    /** Chinese words that make a nearby number a card or account number, whatever label precedes it. */
+    private val CARD_NAMES = Regex("银行卡|卡号|储蓄卡|信用卡|借记卡|银联|账号|帐号|账户|帐户")
+
+    /**
+     * English words that do the same, in [Folded] text, where each counts only at the start of a
+     * word ([Folded.hasWord]): not in "discard", but in "ßcard".
+     */
+    private val CARD_WORDS = Regex("card|visa|mastercard|unionpay|debit|credit|account|acct|iban")
 }
 
 /**
- * [text] as the label regexes read it, the same on every platform: lower case by
- * [Locale.ROOT] (which also makes K, the Kelvin sign, a `k`), then each letter whose case
- * folding is several ASCII letters written out ([EXPANSIONS]), as ICU's case-insensitive
- * matching did on Android. Only windows of the text are folded, and only to answer yes or no:
- * no index into the folded text is used, so a fold that changes the length moves no masked span.
+ * [source] as the label regexes read it, the same on every platform: each code point as [letters]
+ * writes it, else in lower case by [Locale.ROOT] (which also makes K, the Kelvin sign, a `k`), then
+ * each letter whose case folding is several ASCII letters written out ([EXPANSIONS]), as ICU's
+ * case-insensitive matching did on Android. Only windows of a text are folded, and only to answer
+ * yes or no: no index into [text] reaches a masked span, which is cut from the original. For each
+ * character of [text] the fold keeps the index in [source] of the code point it was written from,
+ * to tell where a word starts there.
  */
-internal fun foldForLabels(text: String): String {
-    val lower = text.lowercase(Locale.ROOT)
-    return buildString(lower.length) {
-        for (c in lower) {
-            val expanded = EXPANSIONS[c]
-            if (expanded == null) append(c) else append(expanded)
+internal class Folded(
+    private val source: String,
+    private val letters: Map<Int, String> = emptyMap(),
+) {
+    /** The folded text. */
+    val text: String
+
+    /** For each character of [text], the index in [source] of the code point it was written from. */
+    private val origins: IntArray
+
+    init {
+        val folded = StringBuilder(source.length)
+        val from = IntArray(source.length * MAX_WRITTEN)
+        var at = 0
+        while (at < source.length) {
+            val point = source.codePointAt(at)
+            for (c in letters[point] ?: String(Character.toChars(point)).lowercase(Locale.ROOT)) {
+                for (written in EXPANSIONS[c] ?: c.toString()) {
+                    from[folded.length] = at
+                    folded.append(written)
+                }
+            }
+            at += Character.charCount(point)
         }
+        text = folded.toString()
+        origins = from.copyOf(text.length)
+    }
+
+    /** Whether [word] matches somewhere in [text] where a word of [source] starts ([startsWord]). */
+    fun hasWord(word: Regex): Boolean =
+        generateSequence(word.find(text)) { word.find(text, it.range.first + 1) }.any { startsWord(it.range.first) }
+
+    /**
+     * Whether [at] in [text] is where a word of [source] starts: the start of a code point of the
+     * source, after none or after one that is not a single ASCII letter once folded. Those letters
+     * are what ICU's case-insensitive `[A-Za-z]` held (a–z, A–Z, ſ, K); ß, ﬀ (several letters once
+     * folded), accented letters and marks do not join the word after them.
+     */
+    private fun startsWord(at: Int): Boolean =
+        at == 0 || (origins[at - 1] != origins[at] && !isOneLetter(source.codePointBefore(origins[at])))
+
+    /** Whether [point] folds to exactly one ASCII letter. */
+    private fun isOneLetter(point: Int): Boolean {
+        val folded = Folded(String(Character.toChars(point))).text
+        return folded.length == 1 && folded[0] in 'a'..'z'
     }
 }
 
-/** Letters written out by [foldForLabels]: ß (and ẞ, lower-cased), long s, the Latin ligatures ﬀ–ﬆ. */
+/** The most characters one character of the source is written as: ﬃ and ﬄ are three letters. */
+private const val MAX_WRITTEN = 3
+
+/** Letters written out by [Folded]: ß (and ẞ, lower-cased), long s, the Latin ligatures ﬀ–ﬆ. */
 private val EXPANSIONS: Map<Char, String> =
     mapOf(
         '\u00DF' to "ss",

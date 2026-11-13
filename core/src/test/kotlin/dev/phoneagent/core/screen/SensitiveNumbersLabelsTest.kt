@@ -37,6 +37,18 @@ class SensitiveNumbersLabelsTest {
     }
 
     @Test
+    fun `a label spelt with a dotted or dotless i is no label, so the number is masked`() {
+        // Pinned: the JVM read İ and ı as i in labels, ICU did not; the stricter reading wins.
+        val masked =
+            listOf(
+                "${DOTTED_I}nvoice No. $CARD" to "${DOTTED_I}nvoice No. $LABEL",
+                "${DOTLESS_I}nvoice No. $CARD" to "${DOTLESS_I}nvoice No. $LABEL",
+                "ser${DOTLESS_I}al no. $CARD" to "ser${DOTLESS_I}al no. $LABEL",
+            )
+        assertAll(masked.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
+    }
+
+    @Test
     fun `a precomposed letter before a label is neither ASCII nor a mark, so the label still exempts`() {
         // Unchanged: é (U+00E9) is no a-z and no combining mark, so the label starts after it.
         val text = "${E_ACUTE}order No. $CARD"
@@ -67,6 +79,67 @@ class SensitiveNumbersLabelsTest {
     }
 
     @Test
+    fun `a character written out as several letters right before a card word does not hide it`() {
+        // ICU's case-insensitive [A-Za-z] held none of these, so the card word counted on Android
+        // and on the JVM; written out ("ffcard") it must still count.
+        val before = listOf(0xFB00, 0xFB01, 0xFB02, 0xFB03, 0xFB04, 0xFB05, 0xFB06, 0xDF, 0x1E9E).map(::point)
+        val words = listOf("card", "VISA", "account", "ma${ST}ercard")
+        val cells =
+            before.flatMap { b ->
+                words.map { w -> "$b$w Order No. $CARD" to "$b$w Order No. $LABEL" }
+            }
+        assertAll(cells.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
+    }
+
+    @Test
+    fun `a letter right before a card word hides it, also one that is a single letter written another way`() {
+        // ICU's case-insensitive [A-Za-z] held long s and the Kelvin sign: "ſcard" was no card word.
+        // A word cannot start inside a character either: "ﬁban" holds no "iban" on any platform.
+        val kept =
+            listOf(
+                "discard Order No. $CARD",
+                "${LONG_S}card Order No. $CARD",
+                "${KELVIN}visa Order No. $CARD",
+                "${point(0xFB01)}ban Order No. $CARD",
+                "Note ${point(0xFB01)}ban Order No. $CARD",
+            )
+        assertAll(kept.map { text -> { assertEquals(text, mask(text), text) } })
+    }
+
+    @Test
+    fun `a dotted or dotless i inside a card word reads as i, so the card word wins over an order label`() {
+        // The JVM's case-insensitive regexes read İ and ı as i; ICU's did not. The stricter reading wins.
+        val words =
+            listOf(
+                "v${DOTLESS_I}sa",
+                "V${DOTTED_I}SA",
+                "deb${DOTLESS_I}t",
+                "CRED${DOTTED_I}T",
+                "un${DOTLESS_I}onpay",
+                "${DOTLESS_I}ban",
+                "${DOTTED_I}BAN",
+            )
+        val cells =
+            words.flatMap { w ->
+                listOf(
+                    "$w Order No. $CARD" to "$w Order No. $LABEL",
+                    "Order No. $CARD $w" to "Order No. $LABEL $w",
+                )
+            }
+        assertAll(cells.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
+    }
+
+    @Test
+    fun `a dotted or dotless i right before a card word does not hide it`() {
+        // Pinned: ICU's case-insensitive [A-Za-z] held neither, so the card word counted on Android.
+        val cells =
+            listOf("${DOTTED_I}card", "${DOTLESS_I}card", "${DOTLESS_I}visa").map { w ->
+                "$w Order No. $CARD" to "$w Order No. $LABEL"
+            }
+        assertAll(cells.map { (text, shown) -> { assertEquals(shown, mask(text), text) } })
+    }
+
+    @Test
     fun `ligatures before the number move nothing, the masked span is exactly the number`() {
         // A fold that writes ligatures out is longer than the text: no index of it is used.
         val ligatures = (0xFB00..0xFB06).joinToString("") { String(Character.toChars(it)) }
@@ -79,7 +152,7 @@ class SensitiveNumbersLabelsTest {
     }
 
     @Test
-    fun `the fold writes out each letter whose case folding is ASCII letters`() {
+    fun `the fold writes out each letter whose case folding is ASCII letters, code point by code point`() {
         val cases =
             listOf(
                 SHARP_S to "ss",
@@ -95,8 +168,10 @@ class SensitiveNumbersLabelsTest {
                 ST to "st",
                 "Order No. 订单" to "order no. 订单",
                 DOTTED_I to "i$DOT_ABOVE",
+                // Outside the basic plane: DESERET CAPITAL LETTER LONG I and its small letter.
+                "${point(0x10400)}card" to "${point(0x10428)}card",
             )
-        assertAll(cases.map { (text, folded) -> { assertEquals(folded, foldForLabels(text), text) } })
+        assertAll(cases.map { (text, folded) -> { assertEquals(folded, Folded(text).text, text) } })
     }
 }
 
@@ -112,6 +187,7 @@ private val LONG_S = point(0x17F)
 private val KELVIN = point(0x212A)
 private val SHARP_S = point(0xDF)
 private val DOTTED_I = point(0x130)
+private val DOTLESS_I = point(0x131)
 private val ACUTE = point(0x301)
 private val DOT_ABOVE = point(0x307)
 private val E_ACUTE = point(0xE9)
