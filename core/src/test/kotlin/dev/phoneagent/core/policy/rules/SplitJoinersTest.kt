@@ -1,5 +1,6 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.text.UNICODE_SPACES
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -50,22 +51,26 @@ class SplitJoinersTest {
     }
 }
 
-/** The regex [splitJoiners] replaced, the reference on short inputs only. */
-private val ORIGINAL = Regex("\\b(?:and|then)\\b|(?<=\\s)[&+/](?=\\s)")
+/**
+ * The regex [splitJoiners] replaced, with the JVM's word boundaries and the spaces of Android
+ * (White_Space, RULES_VERSION 8): the reference on short inputs only.
+ */
+private val ORIGINAL = Regex("\\b(?:and|then)\\b|(?<=[$UNICODE_SPACES])[&+/](?=[$UNICODE_SPACES])")
 
 /** [code points][points] as a string: marks and characters beyond the basic plane written as numbers. */
 private fun points(vararg points: Int): String = points.joinToString("") { String(Character.toChars(it)) }
 
 /**
- * What the differential test builds strings of: the joiners and near misses, the signs, every space
- * `\s` is and three characters it is not (one a control character below them), ASCII and other
- * letters, a digit, `_`, punctuation, marks of each kind (non-spacing, also beyond the basic plane;
- * spacing; enclosing), a letter beyond the basic plane, and the halves of one alone.
+ * What the differential test builds strings of: the joiners and near misses, the signs, every ASCII
+ * space, White_Space ones beyond ASCII and a control character below them that is none, ASCII and
+ * other letters, a digit, `_`, punctuation, marks of each kind (non-spacing, also beyond the basic
+ * plane; spacing; enclosing), a letter beyond the basic plane, and the halves of one alone.
  */
 private val FRAGMENTS: List<String> =
     listOf("and", "and", "then", "then", "an", "nd", "the", "andthen", "and and") +
         listOf("&", "+", "/", "&&") +
         listOf(" ", "  ", "\t", "\n", points(0x0B), points(0x0C), "\r", points(0x08), points(0xA0), points(0x3000)) +
+        listOf(points(0x85), points(0x2028), points(0x1C)) +
         listOf("a", "d", "s", "x", "X", "é", "删", "1", "_", "-", ".", ",") +
         listOf(points(0x0332), points(0x1D167), points(0x0903), points(0x20DD), points(0x1D400)) +
         listOf(Char(0xD835).toString(), Char(0xDC00).toString())

@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.text.UNICODE_SPACES
 import java.util.EnumMap
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
@@ -153,8 +154,8 @@ private fun signOnce(word: String): String {
     return if (sign in Words.ENGLISH_SIGNS && word.all { it == sign }) "$sign" else word
 }
 
-/** A run of characters other than spaces. */
-private val WORD = Regex("\\S+")
+/** A run of characters other than spaces ([UNICODE_SPACES]). */
+private val WORD = Regex("[^$UNICODE_SPACES]+")
 
 /** What is left out at the end of a word before its sign is looked for ([spacedSigns]). */
 private val WORD_ENDS: Set<Char> = Words.ENGLISH_WORD_WRAPPERS + Words.ENGLISH_WORD_STOPS
@@ -234,8 +235,17 @@ internal object Phrases {
     /** The place of each [Words.EXACT] word in its list: the first one listed wins. */
     private val EXACT_RANKS: Map<String, Int> = Words.EXACT.withIndex().associate { (i, entry) -> entry.first to i }
 
-    /** How long [label] is for the length limits: its [Text.words] without names that are not actions. */
-    fun length(label: String): Int = clean(Text.words(label)).length
+    /**
+     * How long [label] is for the length limits: the code points of its [Text.words] without names
+     * that are not actions, digits of any script not counted. [Text.words] removes numbers in ASCII
+     * digits only, so digits it leaves ("删除٣") would otherwise make a label too long to count.
+     */
+    fun length(label: String): Int =
+        clean(Text.words(label))
+            .codePoints()
+            .filter { !Character.isDigit(it) }
+            .count()
+            .toInt()
 
     /**
      * The first [Words.STRONG] word that acts somewhere in [label] (not as a status), unless

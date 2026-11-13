@@ -1,0 +1,215 @@
+package dev.phoneagent.core.policy.rules
+
+import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.policy.rules.Fx.tap
+import dev.phoneagent.core.policy.rules.TextPaths.Path
+import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.Money
+import dev.phoneagent.core.text.ASCII_SPACES
+import dev.phoneagent.core.text.UNICODE_SPACES
+import dev.phoneagent.core.tool.RiskClass
+import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.Locale
+
+/**
+ * Whitespace and digits read the same on every platform (RULES_VERSION 8, policy-rules.md §8):
+ * whitespace is the 25 White_Space characters, a digit the rules read is an ASCII one, and an
+ * amount written in other digits is unclear. The JVM's `\s` and `\d` are ASCII and Android's
+ * (ICU) Unicode, so the same label could ask on one and pass on the other.
+ */
+class PlatformTextTest {
+    private val policy = Fx.rules()
+    private val paths = TextPaths(policy)
+
+    /** What a tap on [path] saying [said] is read as, and what the engine shows for it once resolved. */
+    private fun decide(
+        path: Path,
+        said: String,
+    ): Pair<IntentKind?, Any> {
+        val (s, tapped) = paths.on(path, said)
+        val call = tap(tapped.ref.value)
+        return policy.lexicon.activationRisk(tapped, s)?.kind to
+            paths.shown(policy.engine.evaluate(call, policy.resolver.resolve(call, RiskClass.WRITE, s), paths.sent(s)))
+    }
+
+    @Test
+    fun `a White_Space character outside ASCII reads as a space, on a control and in a dialog`() {
+        val labels =
+            listOf(
+                "Yes, delete",
+                "Send & delete",
+                "Send / delete",
+                "Send code",
+                "Send the code",
+                "Resend code",
+                "Pay now",
+                "支付 20 元",
+            )
+        val cells =
+            listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
+                labels.flatMap { label ->
+                    val spaced = decide(path, label)
+                    SURVIVING_SPACES.map { (name, space) ->
+                        val said = label.replace(" ", space)
+                        cell("$path '$label' with $name") { assertEquals(spaced, decide(path, said), "$path $said") }
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `the scans split at a White_Space character outside ASCII`() {
+        val cells =
+            SURVIVING_SPACES.flatMap { (name, space) ->
+                listOf(
+                    cell("sign $name") {
+                        assertEquals(listOf("send$space", "${space}delete"), splitJoiners("send$space&${space}delete"))
+                    },
+                    cell("pause $name") {
+                        assertEquals(listOf("yes", "${space}delete"), "yes,${space}delete".split(Words.ENGLISH_PAUSES))
+                    },
+                )
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `sizes and numbers in digits outside ASCII are not taken out, so the delete asks`() {
+        val deletes = IntentKind.DELETE to Triple("confirm", ConfirmReason.DELETE, null)
+        val asks = listOf("清空缓存 ${arabic("128")}MB", "删除缓存 ${arabic("128")}MB", "清空缓存 ${arabic("128")}")
+        val passes = listOf("清空缓存 128MB", "删除缓存 128MB", "清空缓存 128")
+        val cells =
+            listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
+                asks.map { said -> cell("$path $said") { assertEquals(deletes, decide(path, said), "$path $said") } } +
+                    passes.map { said ->
+                        cell("$path $said") { assertEquals(null to Verdict.Allow, decide(path, said), "$path $said") }
+                    }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `a strong word in a label made long by digits outside ASCII still asks, on every path`() {
+        // Longer than contextMax too, so the dialog's text is over its limit as well; a control's own
+        // label has none (policy-rules.md §3.1), so that path passes with or without the rule.
+        val digits = arabic("1234567890".repeat(DIGIT_RUNS))
+        val labels =
+            listOf("删除" to ConfirmReason.DELETE, "支付" to ConfirmReason.SPEND).flatMap { (word, reason) ->
+                listOf("$word $digits", "$digits $word", "$word$digits", "$digits$word").map { it to reason }
+            } + ("Delete $digits" to ConfirmReason.DELETE)
+        val cells =
+            Path.entries.flatMap { path ->
+                labels.map { (said, reason) ->
+                    cell("$path $said") {
+                        assertTrue(Text.words(said).length > PolicyTuning().contextMax, "over contextMax: $said")
+                        val shown = decide(path, said).second
+                        assertTrue(shown is Triple<*, *, *> && shown.second == reason, "$path $said: $shown")
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `a label that starts with NEL reads as one that starts with its word`() {
+        val nel = point(0x85)
+        val labels =
+            listOf(
+                "Pay now" to IntentKind.SPEND,
+                "Delete" to IntentKind.DELETE,
+                "Send" to IntentKind.OUTWARD,
+                "Transfer" to IntentKind.SPEND,
+            ).map { (word, kind) -> Triple("$nel$word", word, kind) } +
+                Triple("删${nel}除", "删除", IntentKind.DELETE)
+        val cells =
+            listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
+                labels.map { (said, plain, kind) ->
+                    cell("$path ${said.replace(nel, "<NEL>")}") {
+                        val expected = decide(path, plain)
+                        assertEquals(kind, expected.first, "$path $plain")
+                        assertEquals(expected, decide(path, said), "$path ${said.replace(nel, "<NEL>")}")
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `a link with whitespace of either kind is not allowed`() {
+        val cells =
+            listOf("NEL" to 0x85, "NBSP" to 0xA0, "LS" to 0x2028, "FS" to 0x1C, "space" to 0x20).map { (name, code) ->
+                val link = "https://example.com/${point(code)}a"
+                cell("link with $name") { assertFalse(Launches.linkAllowed(link), name) }
+            } + cell("link without") { assertTrue(Launches.linkAllowed("https://example.com/a")) }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `an amount in digits outside ASCII is unclear, never absent or read`() {
+        val cells =
+            listOf("立即支付 ¥${arabic("39")}", "立即支付 ¥1,2${arabic("3")}4", "支付 ${arabic("20")}元").map { label ->
+                cell(label) { assertEquals(Price.Unclear, Prices.inLabel(label), label) }
+            } +
+                listOf(
+                    cell("bare") { assertEquals(Price.Unclear, Prices.stated(arabic("39"))) },
+                    cell("ascii") { assertEquals(Price.Known(Money(3900, null)), Prices.inLabel("立即支付 ¥39")) },
+                    cell("line separator") {
+                        assertEquals(Price.Known(Money(2000, "CNY")), Prices.inLabel("支付 20${point(0x2028)}元"))
+                    },
+                )
+        assertAll(cells)
+    }
+
+    @Test
+    fun `an approved pay button in digits outside ASCII asks again, an ASCII one passes`() {
+        val cells =
+            listOf(Path.CONTROL, Path.DIALOG).flatMap { path ->
+                listOf(
+                    "立即支付 ¥${arabic("39")}" to false,
+                    "立即支付 ¥39" to true,
+                ).map { (said, passes) ->
+                    cell("$path $said") {
+                        val (s, tapped) = paths.on(path, said)
+                        val call = tap(tapped.ref.value)
+                        val intent = policy.resolver.resolve(call, RiskClass.WRITE, s)
+                        val asked = policy.engine.evaluate(call, intent, paths.sent(s))
+                        assertTrue(asked is Verdict.Confirm, "$path $said: $asked")
+                        val again =
+                            policy.engine.evaluate(
+                                call,
+                                intent,
+                                paths.sent(s).copy(approved = (asked as Verdict.Confirm).card),
+                            )
+                        assertEquals(passes, again == Verdict.Allow, "$path $said once approved: $again")
+                    }
+                }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `the shipped block list has no whitespace but ASCII`() {
+        val text = requireNotNull(BlockedApps::class.java.getResource("blocked-apps.txt")).readText()
+        val other = text.filter { (it.isWhitespace() || it in UNICODE_SPACES) && it !in ASCII_SPACES }
+        assertEquals("", other.map { "U+%04X".format(Locale.ROOT, it.code) }.joinToString())
+    }
+}
+
+/** Runs of ten digits in a label: 50 digits, more than contextMax (40). */
+private const val DIGIT_RUNS = 5
+
+/** [code] as a string, so the test data has no escapes. */
+private fun point(code: Int): String = String(Character.toChars(code))
+
+/** [ascii] digits written in Arabic-Indic digits (U+0660–U+0669). */
+private fun arabic(ascii: String): String = ascii.map { point(0x0660 + (it - '0')) }.joinToString("")
+
+/** The White_Space characters outside ASCII that NFKC keeps; every other one it makes a space. */
+private val SURVIVING_SPACES: List<Pair<String, String>> =
+    listOf("NEL" to 0x85, "OGHAM" to 0x1680, "LS" to 0x2028, "PS" to 0x2029).map { (name, code) -> name to point(code) }

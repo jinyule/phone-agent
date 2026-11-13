@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.text.UNICODE_SPACES
 import java.math.BigDecimal
 
 /** What a spend is about (policy-rules.md §4): one amount, none at all, or amounts that cannot be told apart. */
@@ -37,7 +38,7 @@ internal object Prices {
     /**
      * One amount as written; [minor] is `null` when it cannot be read: thousands separators not in
      * groups of three ("12,34"), more than two decimals ("20.000"), more than [MAX_DIGITS] integer
-     * digits, or too large to fit.
+     * digits, too large to fit, or a digit other than an ASCII one ("¥٣٩", on every platform).
      */
     data class Found(
         val minor: Long?,
@@ -54,11 +55,14 @@ internal object Prices {
     private val LARGEST = BigDecimal.valueOf(Long.MAX_VALUE)
 
     // Groups: 1 code before, 2 symbol before, 3 integer part, 4 decimals, 5 万, 6 currency after.
+    // Digits are any decimal digits (Nd), so one in another script is found and read as unclear.
     private val AMOUNT =
         Regex(
-            "(?:(?<![a-z])(us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy)\\s*)?([$¥€£])?\\s*" +
-                "(?<![\\d.,])(\\d[\\d,]*)(?:\\.(\\d+))?(?!\\d)(?![.,]\\d)" +
-                "\\s*(万)?\\s*(元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)?(?![a-z])",
+            "(?:(?<![a-z])(us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy)$AMOUNT_SPACES*)?" +
+                "([$¥€£])?$AMOUNT_SPACES*" +
+                "(?<![\\p{Nd}.,])(\\p{Nd}[\\p{Nd},]*)(?:\\.(\\p{Nd}+))?(?!\\p{Nd})(?![.,]\\p{Nd})" +
+                "$AMOUNT_SPACES*(万)?$AMOUNT_SPACES*(元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)?" +
+                "(?![a-z])",
         )
     private const val CODE = 1
     private const val SYMBOL = 2
@@ -149,7 +153,9 @@ internal object Prices {
         val groups = g[INT].trimEnd(',').split(',')
         val grouped = groups.size == 1 || (groups[0].length <= GROUP && groups.drop(1).all { it.length == GROUP })
         val digits = groups.joinToString("")
-        val readable = grouped && g[FRACTION].length <= MAX_FRACTION && digits.length <= MAX_DIGITS
+        // Every character here is a decimal digit (Nd), and all those outside ASCII come after '9'.
+        val ascii = (digits + g[FRACTION]).all { it <= '9' }
+        val readable = ascii && grouped && g[FRACTION].length <= MAX_FRACTION && digits.length <= MAX_DIGITS
         val minor = if (readable) minor(digits, g[FRACTION], g[WAN].isNotEmpty()) else null
         return Found(minor, currency(g), g[CODE].isNotEmpty() || g[SYMBOL].isNotEmpty() || g[SUFFIX].isNotEmpty())
     }
@@ -174,6 +180,9 @@ internal object Prices {
         return if (minor > LARGEST) null else minor.toLong()
     }
 }
+
+/** Whitespace in the amount regex: any of [UNICODE_SPACES], on every platform. */
+private const val AMOUNT_SPACES = "[$UNICODE_SPACES]"
 
 /** Amounts on a screen: what a spend there is about (policy-rules.md §4). */
 internal class Amounts(

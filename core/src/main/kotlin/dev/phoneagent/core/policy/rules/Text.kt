@@ -1,5 +1,7 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.text.UNICODE_SPACES
+import dev.phoneagent.core.text.isUnicodeSpace
 import java.text.Normalizer
 import java.util.Locale
 
@@ -14,30 +16,33 @@ internal object Text {
     /** Android package names are at most this long; anything longer is not one. */
     private const val PACKAGE_MAX = 255
 
-    private val WHITESPACE = Regex("\\s+")
+    /** A run of whitespace: the 25 White_Space characters on every platform. */
+    private val WHITESPACE = Regex("[$UNICODE_SPACES]+")
     private val CAMEL = Regex("([a-z0-9])([A-Z])")
     private val ID_SEPARATORS = Regex("[_.\\-]+")
 
     /**
      * Amounts and counts ("¥1,299.00", "123.45 元", "3件"), after [normalize]. Runs of spaces
-     * inside are bounded, so a match costs time in proportion to what it covers.
+     * inside are bounded, so a match costs time in proportion to what it covers. Digits are ASCII
+     * on every platform: a number in other digits stays in the text.
      */
     private val NUMBERS =
         Regex(
-            "(?:us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])?\\s{0,8}\\d[\\d,.]*" +
-                "\\s{0,8}万?\\s{0,8}(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy|件|个|份|项|张|次)?",
+            "(?:us\\$|hk\\$|nt\\$|s\\$|a\\$|c\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])?$SPACES{0,8}[0-9][0-9,.]*" +
+                "$SPACES{0,8}万?$SPACES{0,8}(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy|件|个|份|项|张|次)?",
         )
 
     /**
      * Amounts with a currency mark ("¥20", "20 元", "US$5/月", "¥15起"), after [normalize]. Every
      * run of spaces inside is bounded and a number starts only where no digit precedes, so a
-     * match costs time in proportion to what it covers.
+     * match costs time in proportion to what it covers. Digits are ASCII, as in [NUMBERS].
      */
     private val MONEY =
         Regex(
-            "(?:(?:(?:us|hk|nt|s|a|c)\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])\\s{0,8}\\d[\\d,.]*(?:\\s{0,8}万)?" +
-                "(?:\\s{0,8}$CURRENCY_WORDS)?|(?<![\\d.,])\\d[\\d,.]*(?:\\s{0,8}万)?\\s{0,8}$CURRENCY_WORDS)" +
-                "(?:\\s{0,8}(?:/|每)\\s{0,8}(?:月|年|季|周|天|month|year|mo|yr))?(?:\\s{0,8}起)?",
+            "(?:(?:(?:us|hk|nt|s|a|c)\\$|rmb|cny|usd|hkd|eur|gbp|jpy|[$¥€£])$SPACES{0,8}[0-9][0-9,.]*" +
+                "(?:$SPACES{0,8}万)?(?:$SPACES{0,8}$CURRENCY_WORDS)?" +
+                "|(?<![0-9.,])[0-9][0-9,.]*(?:$SPACES{0,8}万)?$SPACES{0,8}$CURRENCY_WORDS)" +
+                "(?:$SPACES{0,8}(?:/|每)$SPACES{0,8}(?:月|年|季|周|天|month|year|mo|yr))?(?:$SPACES{0,8}起)?",
         )
 
     /** Traditional characters of the vocabulary and their simplified forms, in pairs. */
@@ -119,8 +124,9 @@ internal object Text {
             .filter(String::isNotEmpty)
 
     /**
-     * NFKC, lower case, simplified, and without invisible code points ([invisible]); one pass over
-     * the code points.
+     * NFKC, lower case, simplified, every White_Space character a space (NFKC keeps U+0085, U+1680,
+     * U+2028 and U+2029, which [Char.isWhitespace] and `trim` do not all know), and without
+     * invisible code points ([invisible]); one pass over the code points.
      */
     private fun normalize(raw: String): String {
         Work.characters.add(raw.length.toLong())
@@ -132,6 +138,7 @@ internal object Text {
                 val c = folded[at]
                 when {
                     invisible(point) -> Unit
+                    c.isUnicodeSpace() -> append(' ')
                     Character.isBmpCodePoint(point) -> append(SIMPLIFIED[c] ?: c)
                     else -> appendCodePoint(point)
                 }
@@ -196,6 +203,9 @@ private fun withoutNotes(text: String): String {
     }
     return out.toString()
 }
+
+/** One whitespace character in a regex: any of the 25 White_Space characters, on every platform. */
+private const val SPACES = "[$UNICODE_SPACES]"
 
 /** Currency words after an amount, in [Text.compact] form, as one regex group. */
 private const val CURRENCY_WORDS = "(?:元|块|美元|港元|港币|欧元|英镑|日元|rmb|cny|usd|hkd|eur|gbp|jpy)"
