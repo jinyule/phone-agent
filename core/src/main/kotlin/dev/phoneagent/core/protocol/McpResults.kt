@@ -47,9 +47,9 @@ internal class McpResults(
         what: String,
     ): McpOutcome.Reply = error(HTTP_OK, id, JsonRpcError.INVALID_PARAMS, "Invalid params: $what")
 
-    /** `UnsupportedProtocolVersion` for [requested] (400). */
+    /** `UnsupportedProtocolVersion` for [requested] (400); [id] is `null` for a notification. */
     fun unsupported(
-        id: JsonRpcId,
+        id: JsonRpcId?,
         requested: String,
     ): McpOutcome.Reply {
         val data =

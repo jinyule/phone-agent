@@ -30,7 +30,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * Served: `server/discover` (modern), `initialize` and `ping` (legacy), `tools/list` (one page; a
  * cursor is INVALID_PARAMS), `tools/call` of a listed tool (any other name is INVALID_PARAMS, as
  * are a non-object `arguments` and a progress token that is neither a string nor an integer).
- * Notifications get 202; a legacy `notifications/cancelled` naming a request becomes [McpOutcome.Cancel].
+ * Notifications get 202, but one whose version header names a version not served is 400
+ * `UnsupportedProtocolVersion` without an id (2025-11-25 and 2025-06-18 §Protocol Version Header:
+ * MUST, for every request after the handshake); one without the header is taken. A legacy
+ * `notifications/cancelled` naming a request becomes [McpOutcome.Cancel].
  * Error messages are fixed texts; none quotes a client value but the version it asked for.
  */
 public class McpDispatcher(
@@ -76,7 +79,10 @@ public class McpDispatcher(
         message: JsonRpcMessage.Notification,
         post: McpPost,
     ): McpOutcome {
-        val legacy = post.protocolVersion?.let(McpVersion::of)?.modern == false
+        val header = post.protocolVersion
+        val version = header?.let(McpVersion::of)
+        if (header != null && version == null) return results.unsupported(null, header)
+        val legacy = version?.modern == false
         val requestId = message.params?.get("requestId")?.let(JsonRpc::idOf)
         val cancels = legacy && message.method == CANCELLED && requestId != null
         return if (cancels) McpOutcome.Cancel(requestId) else McpOutcome.Accepted

@@ -487,6 +487,29 @@ class McpConnectionTest {
         }
 
     @Test
+    fun `a notification with a version header naming no served version is 400, one without the header is taken`() =
+        runTest {
+            val (connection, _) = open(rig())
+            val initialized = """{"jsonrpc":"2.0","method":"notifications/initialized"}"""
+            connection.send(Http.post(initialized))
+            runCurrent()
+            assertEquals(202, connection.answers().single().status)
+            connection.send(Http.post(initialized, listOf("MCP-Protocol-Version" to "1999-01-01")))
+            runCurrent()
+            val refused = connection.answers().last()
+            assertEquals(400, refused.status)
+            assertEquals(
+                -32022,
+                refused
+                    .json()
+                    .obj("error")
+                    .getValue("code")
+                    .jsonPrimitive.int,
+            )
+            assertEquals(setOf("jsonrpc", "error"), refused.json().keys, "no id: a notification has none")
+        }
+
+    @Test
     fun `a head the parser refuses is answered so`() =
         runTest {
             val (connection, _) = open(rig())

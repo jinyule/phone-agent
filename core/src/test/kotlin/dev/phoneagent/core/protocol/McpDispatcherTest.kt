@@ -41,8 +41,29 @@ class McpDispatcherTest {
                 """{"jsonrpc":"2.0","method":"notifications/roots/list_changed","params":{}}""",
                 """{"jsonrpc":"2.0","method":"notifications/progress","params":{"requestId":1}}""",
             )
-        for (header in listOf(null, MODERN, "2025-11-25", "2099-01-01")) {
+        for (header in listOf(null, MODERN, "2025-11-25", "2025-06-18")) {
             for (body in bodies) assertEquals(McpOutcome.Accepted, post(header, body), "$header $body")
+        }
+    }
+
+    @Test
+    fun `a notification whose version header is not served is 400 UnsupportedProtocolVersion without an id`() {
+        val bodies =
+            listOf(
+                """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
+                cancelled("4"),
+            )
+        for (header in listOf("1999-01-01", "2099-01-01", "2025-03-26", "")) {
+            for (body in bodies) {
+                val expected =
+                    json(
+                        """
+                        {"jsonrpc":"2.0","error":{"code":-32022,"message":"Unsupported protocol version",
+                         "data":{"supported":["2026-07-28","2025-11-25","2025-06-18"],"requested":"$header"}}}
+                        """.trimIndent(),
+                    )
+                assertEquals(expected, replied(400, post(header, body)), "$header $body")
+            }
         }
     }
 
@@ -56,7 +77,7 @@ class McpDispatcherTest {
 
     @Test
     fun `a cancellation outside a legacy exchange, or without a request id, cancels nothing`() {
-        for (header in listOf(null, MODERN, "2099-01-01")) {
+        for (header in listOf(null, MODERN)) {
             assertEquals(McpOutcome.Accepted, post(header, cancelled("4")), "$header")
         }
         assertEquals(McpOutcome.Accepted, post("2025-11-25", cancelled("true")))
