@@ -121,7 +121,7 @@ internal class ClientRig(
             ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
         }
 
-    val tasks = ClientTasks(launcher, loopScope, config, texts)
+    val tasks = ClientTasks(launcher, loopScope, storage, config, texts, clock)
 
     /** Task [n]'s files (from 1). */
     fun files(n: Int): SessionFiles = launches[n - 1].setup.files

@@ -11,6 +11,8 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.Clock
+import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.session.SessionFollower
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
@@ -125,6 +127,9 @@ public interface ClientCall {
  *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
  *   was given up just then.
  * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
+ * - A call answered [ClientTexts.queueFull], [ClientTexts.paused] or [ClientTexts.notRun] gets
+ *   the text only once its line is in the audit file `mcp/audit.jsonl` of [storage] (`McpAudit`,
+ *   [ClientConfig.auditLines]); when the line cannot be written it gets an internal error instead.
  *
  * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
  * are answered only when their clients give up.
@@ -132,10 +137,14 @@ public interface ClientCall {
 public class ClientTasks(
     private val launcher: ClientLauncher,
     private val scope: CoroutineScope,
+    storage: StoragePort,
     private val config: ClientConfig = ClientConfig(),
     /** The fixed texts of the tasks and their calls; the server's progress messages too. */
     public val texts: ClientTexts = ClientTexts(),
+    clock: Clock = Clock.System,
 ) {
+    /** Where refusals are written before they are answered. */
+    internal val audit = McpAudit(storage, clock, config.auditLines)
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
@@ -163,8 +172,8 @@ public class ClientTasks(
         mutex.withLock {
             val task = live()
             when {
-                closed -> Refusal(texts.notRun)
-                pausedFlow.value -> Refusal(texts.paused)
+                closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
+                pausedFlow.value -> Refusal(this, call, RefusalText.PAUSED, task)
                 task == null -> open(call)
                 else -> offer(task, call)
             }
@@ -203,7 +212,7 @@ public class ClientTasks(
         call: McpOutcome.Call,
     ): ClientCall {
         val queued = QueuedCall(call, task)
-        if (!task.driver.offer(queued)) return Refusal(texts.queueFull)
+        if (!task.driver.offer(queued)) return Refusal(this, call, RefusalText.QUEUE_FULL, task)
         revive(task)
         return queued
     }
@@ -263,7 +272,7 @@ public class ClientTasks(
         }
         if (stopped?.cause == StopCause.USER) pausedFlow.value = true
         task.ended = true
-        val text = if (pausedFlow.value) texts.paused else texts.notRun
+        val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
     }
 
@@ -288,6 +297,13 @@ public class ClientTasks(
         }
 }
 
+/** [text] for [call] in [task], once its line is in the audit file; an internal error when it cannot be. */
+private suspend fun ClientTasks.refuse(
+    call: McpOutcome.Call,
+    text: RefusalText,
+    task: ClientTask?,
+): ClientAnswer = if (audit.refused(call, text, task?.taskId)) refused(text.of(texts)) else INTERNAL
+
 /** How a queued call was settled. */
 internal sealed interface Settled {
     /** It ran as tool call [id]; its result is in the log. */
@@ -297,7 +313,7 @@ internal sealed interface Settled {
 
     /** It did not run: the client gets [text]. */
     class Refused(
-        val text: String,
+        val text: RefusalText,
     ) : Settled
 
     /** Its client gave it up: it gets no answer (out of the queue, or its run stopped). */
@@ -320,7 +336,7 @@ internal class ClientTask(
     /** Its run was stopped for a call given up; the next call resumes it. */
     var stopped = false
 
-    private val taskId: TaskId get() = launch.setup.taskId
+    val taskId: TaskId get() = launch.setup.taskId
     private val reading = Mutex()
     private val log = SessionFollower(launch.setup.files)
     private val results = mutableMapOf<ToolCallId, ToolResultRecorded>()
@@ -395,7 +411,7 @@ internal class QueuedCall(
     override suspend fun answer(): ClientAnswer =
         when (val how = settled.await()) {
             is Settled.Ran -> task.resultOf(how.id)
-            is Settled.Refused -> refused(how.text)
+            is Settled.Refused -> task.owner.refuse(request, how.text, task)
             Settled.GivenUp -> ClientAnswer.GivenUp
         }
 
@@ -404,13 +420,16 @@ internal class QueuedCall(
     }
 }
 
-/** A call refused before it was queued. */
+/** [call] refused with [text] before it was queued, in [task] (`null`: none was open). */
 private class Refusal(
-    private val text: String,
+    private val tasks: ClientTasks,
+    private val call: McpOutcome.Call,
+    private val text: RefusalText,
+    private val task: ClientTask?,
 ) : ClientCall {
     override val waitingFor: WaitReason? get() = null
 
-    override suspend fun answer(): ClientAnswer = refused(text)
+    override suspend fun answer(): ClientAnswer = tasks.refuse(call, text, task)
 
     override suspend fun cancel() {
         // Answered already: nothing ran, so there is nothing to give up.

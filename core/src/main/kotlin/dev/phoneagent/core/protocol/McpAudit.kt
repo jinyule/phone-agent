@@ -1,0 +1,120 @@
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.Clock
+import dev.phoneagent.core.ports.StorageAppender
+import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.IOException
+
+/**
+ * A fixed text a call the phone did not run is answered with, by its [key] in the audit file: the
+ * name of its [ClientTexts] field.
+ */
+internal enum class RefusalText(
+    val key: String,
+) {
+    QUEUE_FULL("queueFull"),
+    PAUSED("paused"),
+    NOT_RUN("notRun"),
+    ;
+
+    /** The text itself, in [texts]. */
+    fun of(texts: ClientTexts): String =
+        when (this) {
+            QUEUE_FULL -> texts.queueFull
+            PAUSED -> texts.paused
+            NOT_RUN -> texts.notRun
+        }
+}
+
+/**
+ * The server's audit file of the fixed refusals it answers calls with, [AUDIT_PATH] in the app's
+ * storage (ADR 2026-11-13-toolserver §5), apart from any session log: [refused] appends a line
+ * before the answer is sent, and an answer whose line could not be written is not sent. A line is
+ * a JSON object: `time` (epoch ms), `id` (the request's JSON-RPC id), `tool`, `text` (the
+ * [RefusalText.key], never the text) and `taskId` (`null` with no task); never the call's
+ * arguments, which may hold what was to be typed. Like the session log, the file stays on the
+ * phone (AGENTS.md §6).
+ *
+ * Size: the file keeps at least the last [maxLines] lines and never more than twice that; past
+ * that it is rewritten with the last [maxLines] (a torn last line dropped). A line has reached the
+ * OS when [refused] returns (it survives the app being killed), not necessarily the device. Safe
+ * to call from any coroutine.
+ */
+internal class McpAudit(
+    private val storage: StoragePort,
+    private val clock: Clock,
+    private val maxLines: Int,
+) {
+    private val mutex = Mutex()
+    private var appender: StorageAppender? = null
+    private var lines = 0
+
+    /** Appends the line of [call], refused with [text] in [task]; `false` when it could not be written. */
+    suspend fun refused(
+        call: McpOutcome.Call,
+        text: RefusalText,
+        task: TaskId?,
+    ): Boolean {
+        val line =
+            buildJsonObject {
+                put("time", clock.epochMillis())
+                put("id", call.id.toJson())
+                put("tool", call.tool)
+                put("text", text.key)
+                put("taskId", task?.value)
+            }
+        return mutex.withLock { written("$line\n".encodeToByteArray()) }
+    }
+
+    private suspend fun written(line: ByteArray): Boolean {
+        try {
+            append(line)
+        } catch (
+            @Suppress("SwallowedException") failed: IOException,
+        ) {
+            // Reported as `false`: the refusal is not sent. The appender's state is unknown now,
+            // so the next line opens the file anew.
+            dropped()
+            return false
+        }
+        return true
+    }
+
+    private suspend fun append(line: ByteArray) {
+        val open = appender?.takeIf { lines < 2 * maxLines } ?: reopened()
+        open.append(line)
+        lines++
+    }
+
+    /** The file opened anew for appending, with its last [maxLines] whole lines only. */
+    private suspend fun reopened(): StorageAppender {
+        dropped()
+        val text = storage.read(AUDIT_PATH)?.decodeToString().orEmpty()
+        val kept = text.split('\n').dropLast(1).takeLast(maxLines)
+        storage.writeAtomically(AUDIT_PATH, kept.joinToString("") { "$it\n" }.encodeToByteArray())
+        lines = kept.size
+        return storage.openAppender(AUDIT_PATH).also { appender = it }
+    }
+
+    /** Closes the appender, if one is open. */
+    private suspend fun dropped() {
+        val open = appender ?: return
+        appender = null
+        try {
+            open.close()
+        } catch (
+            @Suppress("SwallowedException") failed: IOException,
+        ) {
+            // A handle that fails to close is as done with as one that closed.
+        }
+    }
+}
+
+/** Where the audit file lives in the app's storage. */
+internal val AUDIT_PATH: StoragePath = StoragePath("mcp/audit.jsonl")

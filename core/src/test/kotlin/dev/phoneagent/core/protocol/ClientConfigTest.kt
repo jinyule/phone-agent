@@ -19,8 +19,10 @@ class ClientConfigTest {
                 ClientConfig(maxSteps = 1000),
                 ClientConfig(waitForUserMs = 10_000),
                 ClientConfig(waitForUserMs = 15 * minute),
+                ClientConfig(auditLines = 10),
+                ClientConfig(auditLines = 10_000),
             )
-        assertEquals(8, accepted.size)
+        assertEquals(10, accepted.size)
         val refused =
             listOf(
                 { ClientConfig(idleMs = minute - 1) } to "idleMs",
@@ -31,6 +33,8 @@ class ClientConfigTest {
                 { ClientConfig(maxSteps = 1001) } to "maxSteps",
                 { ClientConfig(waitForUserMs = 9_999) } to "waitForUserMs",
                 { ClientConfig(waitForUserMs = 15 * minute + 1) } to "waitForUserMs",
+                { ClientConfig(auditLines = 9) } to "auditLines",
+                { ClientConfig(auditLines = 10_001) } to "auditLines",
             )
         for ((build, field) in refused) {
             val failure = assertThrows<IllegalArgumentException> { build() }

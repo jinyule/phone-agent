@@ -8,7 +8,8 @@ import java.io.IOException
 /**
  * In-memory [StoragePort] for tests, with fault injection. Shared by all core tests.
  *
- * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, or [syncFailures] /
+ * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, [failing] for the
+ * writes and appends of some paths only, or [syncFailures] /
  * [appendFailures] to make only the next n calls throw; [beforeAppend] runs inside every append
  * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time).
  * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet, [linesRead]
@@ -21,6 +22,7 @@ class InMemoryStoragePort : StoragePort {
     var failSync = false
     var failAppend = false
     var failWrite = false
+    val failing = mutableSetOf<String>()
     var syncFailures = 0
     var appendFailures = 0
     var beforeAppend: suspend () -> Unit = {}
@@ -64,7 +66,7 @@ class InMemoryStoragePort : StoragePort {
         path: StoragePath,
         bytes: ByteArray,
     ) {
-        if (failWrite) throw IOException("injected write failure")
+        if (failWrite || path.value in failing) throw IOException("injected write failure")
         files[path.value] = bytes.copyOf()
         writes.merge(path.value, 1, Int::plus)
     }
@@ -75,7 +77,7 @@ class InMemoryStoragePort : StoragePort {
         return object : StorageAppender {
             override suspend fun append(bytes: ByteArray) {
                 beforeAppend()
-                if (failAppend || consume(::appendFailures)) {
+                if (failAppend || path.value in failing || consume(::appendFailures)) {
                     // A torn write: half of the bytes reach the file before the failure.
                     files[path.value] = files.getValue(path.value) + bytes.copyOf(bytes.size / 2)
                     throw IOException("injected append failure")
