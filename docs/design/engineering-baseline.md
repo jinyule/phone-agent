@@ -88,7 +88,7 @@ phone-agent/
 | L9 性能 | kotlinx-benchmark 测 core 的格式化和压缩；Macrobenchmark 测冷启动 | 主干 | P2 |
 
 **覆盖率（Kover）**：
-- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent` 两个包要求分支覆盖 100%（安全判定和主循环是最不能出错的地方）。
+- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent`、`core.protocol`（含 `core.protocol.http`）要求分支覆盖 100%（安全判定、主循环和 ToolServer 的边界校验是最不能出错的地方）。
 - `app` 不设门槛，只出报告。
 - 豁免必须用注解 `@ExcludeFromCoverage(reason = "...")`，reason 不能为空，由测试检查。
 
@@ -289,7 +289,7 @@ core/src/test/resources/sessions/<scenario>/
 | 版本号公式与单测 | ✅ | `AppVersion.kt`、`AppVersionTest` |
 | 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors | `config/detekt/` |
 | "至少一个会被拒绝的反例" | ✅ `verifyDetektCanary`；手动验证过 explicitApi、Kover 两条规则、detekt 在真实模块里都会拦截。Android 模块的 detekt 类型解析要带上本模块 javac 的输出（AIDL 生成的 Java 只作为 Kotlin 的源码出现，不在编译任务的 libraries 里）；`:privileged:verifyDetektCanary` 在这一点失效时报错 | `config/detekt/canary/`、`config/detekt/canary-aidl/`、`AndroidConventions.kt` |
-| Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
+| Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent/protocol 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
 | 依赖可复现 | ✅ 校验文件 + 禁止动态版本 | `gradle/verification-metadata.xml` |
 | lefthook、gitleaks、.editorconfig、.gitattributes | ✅ | 仓库根目录 |
 | CI：`ci.yml` + `all-checks-passed`、Dependabot、PR 模板 | ✅ 2026-11-01 在 GitHub 上首次跑通（前两次失败暴露了校验文件的冷缓存和 aapt2 平台问题，见 ADR）；main 已设为必须通过 `all-checks-passed` | `.github/` |

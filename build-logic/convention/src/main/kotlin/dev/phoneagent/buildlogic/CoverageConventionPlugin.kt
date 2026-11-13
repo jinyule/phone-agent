@@ -10,8 +10,9 @@ import org.gradle.kotlin.dsl.configure
 
 /**
  * Kover gates for `:core` (docs/design/engineering-baseline.md §3.1):
- * every class ≥ 90 % line coverage; classes under `core.policy` and `core.agent`
- * 100 % branch coverage, verified by the extra `critical` variant (`koverVerifyCritical`).
+ * every class ≥ 90 % line coverage; classes under `core.policy`, `core.agent` and `core.protocol`
+ * (with `core.protocol.http`) 100 % branch coverage, verified by the extra `critical` variant
+ * (`koverVerifyCritical`).
  */
 class CoverageConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -40,7 +41,7 @@ class CoverageConventionPlugin : Plugin<Project> {
                             includes { packages(*CRITICAL_PACKAGES) }
                         }
                         verifyAppend {
-                            rule("core.policy and core.agent: branch coverage = 100%") {
+                            rule("core.policy, core.agent and core.protocol: branch coverage = 100%") {
                                 groupBy.set(GroupingEntityType.CLASS)
                                 bound {
                                     minValue.set(100)
@@ -60,6 +61,7 @@ class CoverageConventionPlugin : Plugin<Project> {
     private companion object {
         const val CRITICAL_VARIANT = "critical"
         const val EXCLUDE_ANNOTATION = "dev.phoneagent.core.ExcludeFromCoverage"
-        val CRITICAL_PACKAGES = arrayOf("dev.phoneagent.core.policy", "dev.phoneagent.core.agent")
+        val CRITICAL_PACKAGES =
+            arrayOf("dev.phoneagent.core.policy", "dev.phoneagent.core.agent", "dev.phoneagent.core.protocol")
     }
 }
