@@ -227,6 +227,36 @@ class HelperSurfacesTest {
         }
 
     @Test
+    fun releaseAlsoUnmutesAForgottenPackageWhoseUnmuteTheHelperRefused() =
+        runTest {
+            // WP14 r3 N-1: the display is released, not lost, so nothing else reports or retries it.
+            val surfaces = surfaces()
+            connected()
+            surfaces.ready(task)
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.maps")
+            var refusals = 1
+            helper.muteAnswer = { packageName, muted -> muted || packageName != "com.mail" || refusals-- <= 0 }
+            surfaces.shownOnMain("com.mail")
+            val mutedBefore = helper.muted.toMap()
+
+            surfaces.release(task)
+
+            assertEquals(mapOf("com.mail" to true, "com.maps" to true), mutedBefore)
+            assertEquals(
+                listOf(
+                    "setAudioMuted com.mail true",
+                    "setAudioMuted com.maps true",
+                    "setAudioMuted com.mail false",
+                    "setAudioMuted com.mail false",
+                    "setAudioMuted com.maps false",
+                ),
+                helper.calls.filter { it.startsWith("setAudioMuted") },
+            )
+            assertEquals(mapOf("com.mail" to false, "com.maps" to false), helper.muted)
+        }
+
+    @Test
     fun duringAHandoffAnAppShownOnTheMainDisplayIsStillMutedAgainOnTheTakeBack() =
         runTest {
             val surfaces = surfaces()

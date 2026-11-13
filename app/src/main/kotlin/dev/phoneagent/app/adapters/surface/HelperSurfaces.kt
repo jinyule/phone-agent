@@ -65,9 +65,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
  * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
- * display outside a handoff ([shownOnMain]) is unmuted and forgotten. The packages that may still
- * be muted on displays lost with a helper that went are [mutedOnLostDisplays] until a helper comes
- * again.
+ * display outside a handoff ([shownOnMain]) is unmuted and forgotten. [release] unmutes every one
+ * whose sound may still be off, a forgotten one whose unmute was not confirmed too. The packages
+ * that may still be muted on displays lost with a helper that went are [mutedOnLostDisplays] until
+ * a helper comes again.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  */
@@ -187,7 +188,7 @@ internal class HelperSurfaces(
             val live = !display.gone && source.current()?.pid == display.helper.pid
             if (live) released(display.helper, display.displayId)
             display.frames.close()
-            if (live) display.setAll(muted = false)
+            if (live) display.unmuteAll()
         }
         // A probe put off while this display was in use may be due now.
         changes.trySend(Unit)

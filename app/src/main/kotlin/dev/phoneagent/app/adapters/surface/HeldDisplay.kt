@@ -63,6 +63,14 @@ internal class HeldDisplay(
     }
 
     /**
+     * Unmutes every package whose sound may still be off ([maybeMuted]), forgotten ones whose
+     * unmute the helper did not confirm included.
+     */
+    fun unmuteAll() {
+        maybeMuted().forEach { setMuted(it, false) }
+    }
+
+    /**
      * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
      * it stays in [maybeMuted] until the helper confirms the unmute.
      */
