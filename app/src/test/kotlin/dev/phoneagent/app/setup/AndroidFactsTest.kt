@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adb.FakeHelperPort
+import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.LaunchReport
 import dev.phoneagent.app.adb.NotPairedReason
@@ -48,7 +49,7 @@ class AndroidFactsTest {
     private val reports = MutableStateFlow<LaunchReport?>(null)
     private val accessibility = MutableStateFlow<Any?>(null)
     private val config = SetupConfig(wifiAnswerMs = 1_000)
-    private val facts = AndroidFacts(app, helper, reports, accessibility, config)
+    private val facts = AndroidFacts(app, lazyOf(helper), reports, accessibility, config)
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -65,6 +66,15 @@ class AndroidFactsTest {
     /** Collects [AndroidFacts.changes] for the rest of the test, counting them in [changes]. */
     private fun TestScope.watch() {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { facts.changes.collect { changes++ } }
+    }
+
+    @Test
+    fun `making one does not reach the helper, reading does`() {
+        val later = lazy<HelperLauncher.Helper> { helper }
+        val made = AndroidFacts(app, later, reports, accessibility, config)
+        assertFalse(later.isInitialized())
+        made.read()
+        assertTrue(later.isInitialized())
     }
 
     @Test

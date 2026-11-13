@@ -38,16 +38,20 @@ import java.util.concurrent.ConcurrentHashMap
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
  * - the helper, the launch reports and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
+ *
+ * Making one touches no disk, as the screens make it on the main thread: the pairing record and
+ * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
+ * which run on the monitor's io dispatcher.
  */
 internal class AndroidFacts(
     private val app: Context,
-    private val helper: HelperLauncher.Helper,
+    private val helper: Lazy<HelperLauncher.Helper>,
     private val reports: StateFlow<LaunchReport?>,
     private val accessibility: StateFlow<Any?>,
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
-    private val pairing = pairingRecordOf(app)
+    private val pairing by lazy { pairingRecordOf(app) }
     private val wifiNetworks: MutableSet<Network> = ConcurrentHashMap.newKeySet()
 
     @Volatile
@@ -66,7 +70,7 @@ internal class AndroidFacts(
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
             lastRefused = pairing.lastRefused,
-            helperConnected = helper.state is HelperState.Connected,
+            helperConnected = helper.value.state is HelperState.Connected,
             launch = reports.value,
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
@@ -107,7 +111,7 @@ internal class AndroidFacts(
                     }
                 }
             connectivity.registerNetworkCallback(WIFI_REQUEST, wifi)
-            val listening = helper.addListener { trySend(Unit) }
+            val listening = helper.value.addListener { trySend(Unit) }
             launch {
                 delay(config.wifiAnswerMs)
                 wifiAnswered = true
@@ -138,7 +142,7 @@ internal class AndroidFacts(
         ): AndroidFacts =
             AndroidFacts(
                 app,
-                HelperAutoLaunch.helperOf(HelperClient.of(app)),
+                lazy { HelperAutoLaunch.helperOf(HelperClient.of(app)) },
                 HelperAutoLaunch.reports,
                 AgentAccessibility.host,
                 config,
