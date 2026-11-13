@@ -1,5 +1,6 @@
 package dev.phoneagent.core.session
 
+import dev.phoneagent.core.ports.StoragePort
 import java.io.FileNotFoundException
 import java.io.IOException
 
@@ -8,6 +9,12 @@ import java.io.IOException
  * stopped and returns the records of the lines ended since, checked as [SessionStore.read] checks
  * a whole log; a line still being written comes with a later call. A log read on after every
  * record so costs what it holds, not that many times over.
+ *
+ * Reads go on from the bytes of whole lines taken so far ([StoragePort.readFrom]'s contract): the
+ * bytes after the last line end are neither decoded nor counted until their line has ended. This
+ * relies on the bytes before that point staying as they were, which holds for a session log: the
+ * store only appends, and a reopen's repair ([SessionStore.open]) cuts only a line not ended, which
+ * this never took.
  *
  * Failure: a missing log throws [FileNotFoundException], an unreadable one the storage's
  * [IOException]; neither changes anything, so a later call reads the same bytes again. A log that

@@ -14,6 +14,11 @@ import java.io.IOException
  * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time).
  * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet, [linesRead]
  * the line ends [read] and [readFrom] returned per path.
+ *
+ * [readFrom] keeps nothing between calls, as the port's contract has it: it reads what [files] holds
+ * at the call. An append here is seen in part only when it is made to fail (half its bytes stay);
+ * a test stands for a line still being written, a file cut back or a file replaced by setting
+ * [files] itself.
  */
 class InMemoryStoragePort : StoragePort {
     val files = linkedMapOf<String, ByteArray>()

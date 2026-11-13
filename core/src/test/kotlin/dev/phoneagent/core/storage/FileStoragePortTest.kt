@@ -88,6 +88,25 @@ class FileStoragePortTest {
         }
 
     @Test
+    fun `reading from an offset reads the file as it is now, cut back, replaced or with a line not ended`() =
+        runTest {
+            val storage = port(testScheduler)
+            val path = StoragePath("log/z.jsonl")
+            storage.writeAtomically(path, "one\ntwo\n".encodeToByteArray())
+            assertEquals("two\n", storage.readFrom(path, 4)?.decodeToString())
+            storage.writeAtomically(path, "one\n".encodeToByteArray())
+            assertEquals("", storage.readFrom(path, 8)?.decodeToString(), "cut back to the offset or less: no growth")
+            storage.writeAtomically(path, "uno\ndos\ntres\n".encodeToByteArray())
+            assertEquals("tres\n", storage.readFrom(path, 8)?.decodeToString(), "replaced: the new file's bytes")
+            val appender = storage.openAppender(path)
+            appender.append("cuatro".encodeToByteArray())
+            assertEquals("tres\ncuatro", storage.readFrom(path, 8)?.decodeToString(), "a line not ended, as it is")
+            appender.close()
+            assertTrue(storage.delete(path))
+            assertNull(storage.readFrom(path, 8), "deleted")
+        }
+
+    @Test
     fun `list returns sorted files only, and delete reports existence`() =
         runTest {
             val storage = port(testScheduler)

@@ -58,7 +58,8 @@ public class FileStoragePort internal constructor(
         require(offset >= 0) { "offset must be >= 0, got $offset" }
         return withContext(io) {
             val file = fileOf(path)
-            // A position past the end reads nothing.
+            // Opened anew on every call, so a file cut back or replaced since is read as it is now.
+            // A position past the end reads nothing; the bytes read run to the end found while reading.
             if (Files.isRegularFile(file)) {
                 FileChannel
                     .open(

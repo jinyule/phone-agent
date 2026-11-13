@@ -38,24 +38,63 @@ class SessionFollowerTest {
         }
 
     @Test
-    fun `a line not ended yet is left for a later call`() =
+    fun `a line not ended yet is neither decoded nor read past, wherever it is cut, its line end included`() =
+        runTest {
+            val store = store()
+            val watched = Watched(storage)
+            val follower = SessionFollower(SessionFiles(watched, StoragePath("sessions/s1")))
+            follower.next()
+            val ended = storage.files.getValue(log).size
+            val record = store.append(TurnStarted(1))
+            val whole = storage.files.getValue(log)
+            val cuts = ended until whole.size
+            val early =
+                cuts.mapNotNull { cut ->
+                    storage.files[log] = whole.copyOf(cut)
+                    follower.next().takeIf { it.isNotEmpty() }?.let { "cut at ${cut - ended}: $it" }
+                }
+            assertEquals(emptyList<String>(), early, "every cut, the one before the line end included")
+            storage.files[log] = whole
+            assertEquals(listOf(record), follower.next())
+            assertEquals(emptyList<SessionRecord>(), follower.next(), "taken once")
+            val offsets = listOf(0L) + List(cuts.count() + 1) { ended.toLong() } + whole.size.toLong()
+            assertEquals(offsets, watched.offsets, "each read from the end of the last whole line")
+        }
+
+    @Test
+    fun `a read ending in a line not ended yet returns the whole lines before it now, that line later`() =
         runTest {
             val store = store()
             val follower = SessionFollower(files)
             follower.next()
-            val record = store.append(TurnStarted(1))
+            val first = store.append(TurnStarted(1))
+            val second = store.append(StepStarted(1, 1))
             val whole = storage.files.getValue(log)
-            val line = SessionCodec().encode(record).length + 1
-            storage.files[log] = whole.copyOf(whole.size - line / 2)
-            assertEquals(emptyList<SessionRecord>(), follower.next(), "half a line")
+            storage.files[log] = whole.copyOf(whole.size - 1)
+            assertEquals(listOf(first), follower.next(), "the second line lacks its line end")
             storage.files[log] = whole
-            assertEquals(listOf(record), follower.next())
+            assertEquals(listOf(second), follower.next())
+        }
+
+    @Test
+    fun `a line torn by a failed append is never taken, and reading goes on past the reopen that cuts it`() =
+        runTest {
+            val store = store()
+            val follower = SessionFollower(files)
+            follower.next()
+            storage.appendFailures = 1
+            assertThrows<SessionWriteException> { store.append(TurnStarted(1)) }
+            assertEquals(emptyList<SessionRecord>(), follower.next(), "half a line")
+            val opened = SessionStore.open(files, clock)
+            assertEquals(3, opened.log.truncatedTail?.line, "the repair cut the torn line")
+            val again = opened.store.append(TurnStarted(1))
+            assertEquals(listOf(again), follower.next())
         }
 
     @Test
     fun `a missing or unreadable log changes nothing, so the same bytes are read again`() =
         runTest {
-            val failing = Failing(storage)
+            val failing = Watched(storage)
             val follower = SessionFollower(SessionFiles(failing, StoragePath("sessions/s1")))
             assertThrows<FileNotFoundException> { follower.next() }
             store()
@@ -89,15 +128,19 @@ class SessionFollowerTest {
             assertThrows<UnsupportedSessionVersionException> { SessionFollower(files).next() }
         }
 
-    /** [storage], whose reads from an offset fail while [fail]. */
-    private class Failing(
+    /** [storage], whose reads from an offset fail while [fail]; [offsets] has the offset of each. */
+    private class Watched(
         private val storage: StoragePort,
     ) : StoragePort by storage {
         var fail = false
+        val offsets = mutableListOf<Long>()
 
         override suspend fun readFrom(
             path: StoragePath,
             offset: Long,
-        ): ByteArray? = if (fail) throw IOException("injected read failure") else storage.readFrom(path, offset)
+        ): ByteArray? {
+            offsets += offset
+            return if (fail) throw IOException("injected read failure") else storage.readFrom(path, offset)
+        }
     }
 }
