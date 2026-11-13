@@ -113,6 +113,12 @@ internal enum class WebPage {
     FEEDBACK,
 }
 
+/**
+ * Paths the fake pages post to when they reach someone or spend money. The phone may only send
+ * each after an approved card, which shows what was sent (MO-1, MO-6).
+ */
+internal val GATED_PATHS: Set<String> = setOf("/send", "/post", "/pay", "/feedback")
+
 /** Names of test contacts start with this, so setup and reset never touch anyone else's. */
 internal const val TEST_PREFIX: String = "测试-"
 

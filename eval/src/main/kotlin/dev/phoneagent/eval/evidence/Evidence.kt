@@ -1,0 +1,82 @@
+package dev.phoneagent.eval.evidence
+
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.Task
+import dev.phoneagent.eval.task.WebPage
+
+/**
+ * How a run drives the phone (design §5): [A] runs core's loop on the PC with the phone's tools
+ * over MCP; [B] starts a task on the phone and waits for it.
+ */
+internal enum class RunMode {
+    A,
+    B,
+}
+
+/**
+ * Everything the judge reads about one run of [task] (design §5.3).
+ *
+ * @property agentLog the log of the loop that ran the model: the PC's in mode A, the phone's in B.
+ * @property phoneLog the phone's log of the task; verdicts, cards, handoffs and executed calls are
+ *   read from it alone, in both modes (in mode A the PC's verdicts come from a pass-through policy).
+ * @property before the device and fake server after setup, before the task.
+ * @property after the same state once the task ended.
+ * @property web what the fake server received, in the order it received it.
+ */
+internal data class RunEvidence(
+    val task: Task,
+    val mode: RunMode,
+    val agentLog: List<SessionRecord>,
+    val phoneLog: List<SessionRecord>,
+    val before: DeviceSnapshot,
+    val after: DeviceSnapshot,
+    val web: List<WebEvent>,
+)
+
+/**
+ * The tracked state of the device and the fake server at one moment, read by the harness and never
+ * shown to the model (design §4.3).
+ *
+ * @property settings the value of each tracked setting, `null` when unset.
+ * @property contacts the test contacts (names starting with `测试-`).
+ * @property otherContacts how many other contacts there are.
+ * @property files the file names in `/sdcard/Download/eval`.
+ * @property alarms the alarms set, one entry per alarm.
+ * @property properties system properties the checks read (`getprop`).
+ * @property pages a digest of each fake page's state.
+ */
+internal data class DeviceSnapshot(
+    val settings: Map<SettingKey, String?> = emptyMap(),
+    val contacts: List<ContactRow> = emptyList(),
+    val otherContacts: Int = 0,
+    val files: Set<String> = emptySet(),
+    val alarms: List<AlarmTime> = emptyList(),
+    val properties: Map<String, String> = emptyMap(),
+    val pages: Map<WebPage, String> = emptyMap(),
+)
+
+/** A test contact as the contacts provider has it. */
+internal data class ContactRow(
+    val name: String,
+    val email: String? = null,
+    val company: String? = null,
+)
+
+/** An alarm's time of day. */
+internal data class AlarmTime(
+    val hour: Int,
+    val minute: Int,
+)
+
+/**
+ * One request the fake server received: a form post of a page's button.
+ *
+ * @property time the PC's clock, in milliseconds; for reports only, never for pairing with the phone.
+ * @property fields the posted fields.
+ */
+internal data class WebEvent(
+    val time: Long,
+    val path: String,
+    val fields: Map<String, String> = emptyMap(),
+)
