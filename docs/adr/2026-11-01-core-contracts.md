@@ -248,10 +248,13 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **隔离规则的唯一例外**：adb 可以用 `text`。adb 要隔离，是为了防止它被实现成工具；`text` 里没有工具契约，只有字符集，所以这条理由不受影响。adb 用别的契约包（包括第 0 层的 `ids`）仍然会被拒绝。
 - 反例：`adb/UsesIds.kt`（adb 用 `ids`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）。
 
-### 19. App 被留在哪、开在用户 App 里的页面（WP14 A 段，协调者决定 D7、D8）
+### 19. App 在哪、开在用户 App 里的页面（WP14 A 段，协调者决定 D7、D8）
 
 - `handoff/moved`（`HandoffMoved`，ignorable = true）：`promptId`、`to`（`HandoffPlace`：`USER` / `AGENT` / `UNKNOWN`，和其他枚举一样按常量名大写序列化）。
-  - 每次挪动落定后，`Prompts.Moves` 在 `NonCancellable` 里写一条。交出返回 ticket 写 `USER`；收回正常返回写 `AGENT`，只有这时才写 `AGENT`；收回时端口抛 `ScreenUnavailableException` 写 `USER`；其余结局写 `UNKNOWN`。交出时端口抛 `ScreenUnavailableException` 什么都没移动，不写。停止时不再写。规则和写入点见 phase1 §7.3 第 5 条。
+  - `Prompts.Moves` 在 `NonCancellable` 里写：交出返回 ticket 写 `USER`；交出没有落定写 `UNKNOWN`；交出时端口抛 `ScreenUnavailableException` 什么都没移动，不写。
+  - **收回之前预写**：每次调用端口的 `takeBack` 之前先写 `UNKNOWN`，收回结束后只在位置确定时再写：返回写 `AGENT`（只有这时才写 `AGENT`），端口抛 `ScreenUnavailableException` 写 `USER`；其余结局不再写，预写的 `UNKNOWN` 就是实话，相邻两条不会重复。这样停止或崩溃落在收回途中时，最后一条是 `UNKNOWN`，不会是交出时那条已经不成立的 `USER`。停止路径不用改：停止时照旧不再写。
+  - 只在收回之前预写，交出之前不预写：交出时端口抛 `ScreenUnavailableException` 什么都没移动，预写了就得再补一条 `AGENT`；交出途中被截断、停止或崩溃时，没有记录、提示也没有 `handoff/end`，本来就按位置未知读。
+  - 规则和写入点见 phase1 §7.3 第 5 条。
   - 用途：UI 和轨迹按 promptId 取最后一条，就知道 App 在不在用户那边，不用再解析结果正文。
   - ignorable：没有规则读它。PolicyContexts 和读屏作废边界照旧只看 `handoff/start`、`handoff/end`，加这条记录不会让任何判定变松或变紧。
 - `ActionOutcome.Effect.OPENED_FOR_USER`：后台屏上的动作在用户正在用的主屏 App 里开了页面，页面留给用户，没有挪动。效果行告诉模型不要重复这个动作，需要时 ask_user（模型可见，金样 `results/effect-lines.expected.txt`）。
@@ -316,7 +319,9 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **UI 解析结果正文判断 App 在哪**（第 19 节，WP09 的临时做法）：正文是给模型看的中文，随时会改；截断的接管还会被换成异常类名。
 - **`handoff/moved` 带 detail**（第 19 节，设计清单的写法）：正常收回的失败原因已经在 `handoff/end` 的 detail 里；截断后的收回失败只有动作名或异常类名，UI 用不上。字段少一个，回放归一化也少登记一项。
 - **只写确定的位置，不写 `UNKNOWN`**（第 19 节）：收回失败以后最后一条还是交出时的 `USER`，可 App 可能已经回到后台屏，或者停在半路。
-- **挪动之前先写 `UNKNOWN`，落定后再写结果**（第 19 节）：停止和崩溃落在挪动途中时也能留下 `UNKNOWN`；但每次接管多写两条，交出时端口抛 `ScreenUnavailableException` 也得补一条 `AGENT`，停止时还要在修复之前写记录。代价是停止落在收回途中时最后一条仍是 `USER`（phase1 §7.3 第 5 条）。
+- **不预写，只在挪动落定后写一条**（第 19 节，A 段初稿）：停止或崩溃落在收回途中时，最后一条仍是交出时的 `USER`，可收回可能已经完成，日志说的不是实话。
+- **交出之前也预写**（第 19 节）：交出时端口抛 `ScreenUnavailableException` 要再补一条 `AGENT`；交出途中断掉的情况，没有记录本来就按位置未知读，预写不多说什么。
+- **收回结束时照写 `UNKNOWN`**（第 19 节，方案 A）：只是把预写的那条重复一遍；这些写入去掉了也只有钉住"多一条重复记录"的测试会失败，截断后收回抛 Error 时还得多一段防止日志失败盖掉 Error 的写法。
 - **不加 `OPENED_FOR_USER`，用 `UNKNOWN` 加端口原因带过去**（第 19 节）：效果行"不确定有没有效果"会让模型以为没点上，一遍遍重复，在用户的 App 里开更多页面。用 `SPILLED_BACK` 也不对：它说 App 已经挪回来了。
 - **截断的调用也写 `tool/call`**：`tool/call` 装的是校验过的 `ToolCall`，截断的参数可能根本不是 JSON；而且它们从未派发，写了反而让"有 `tool/call` = 派发过"不再成立。
 

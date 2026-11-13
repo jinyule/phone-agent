@@ -3,6 +3,7 @@
 package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.HandoffTicket
@@ -15,15 +16,19 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffMoved
 import dev.phoneagent.core.session.HandoffPlace
+import dev.phoneagent.core.session.HandoffPlace.AGENT
+import dev.phoneagent.core.session.HandoffPlace.UNKNOWN
+import dev.phoneagent.core.session.HandoffPlace.USER
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.SessionEvent
-import dev.phoneagent.core.session.SessionWriteException
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -39,6 +44,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -46,13 +52,16 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.io.IOException
 
 /**
- * `handoff/moved` records where each move of a handoff left the app (phase1 §7.3): USER when the
- * hand-over returned its ticket or the take-back threw the port's ScreenUnavailableException,
- * AGENT only when a take-back returned, UNKNOWN when a move ended any other way. A hand-over that
- * threw ScreenUnavailableException moved nothing and writes none; a stop while handed over writes
- * nothing more.
+ * `handoff/moved` records where the app of a handoff is (phase1 §7.3): USER once the hand-over
+ * returned its ticket; UNKNOWN right before every take-back, so a stop or a crash during it leaves
+ * UNKNOWN; after it only a place it made known (AGENT when it returned, USER when it threw the
+ * port's ScreenUnavailableException), else the UNKNOWN stands; UNKNOWN for a hand-over that did not
+ * settle. A hand-over that threw ScreenUnavailableException moved nothing and writes none. No record
+ * repeats the one before it.
  */
 class AgentLoopHandoffMovedTest {
+    private val texts = LoopTexts()
+
     /** Hands over after [hand], takes back after [back]; either may take time or throw. */
     private class Surfaces(
         private val hand: suspend () -> Unit,
@@ -92,6 +101,9 @@ class AgentLoopHandoffMovedTest {
 
         /** The user stops the task while it is handed over. */
         STOPPED,
+
+        /** The user answers at once and stops the task 1 s later, while it is being taken back. */
+        STOPPED_TAKING_BACK,
     }
 
     enum class Case(
@@ -100,45 +112,29 @@ class AgentLoopHandoffMovedTest {
         val back: suspend () -> Unit,
         val moved: List<HandoffPlace>,
     ) {
-        TAKEN_BACK(Flow.ANSWERED, {}, {}, listOf(HandoffPlace.USER, HandoffPlace.AGENT)),
-        TAKE_BACK_UNAVAILABLE(Flow.ANSWERED, {}, { throw unavailable() }, listOf(HandoffPlace.USER, HandoffPlace.USER)),
-        TAKE_BACK_IO(
-            Flow.ANSWERED,
-            {},
-            { throw IOException("binder") },
-            listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN),
-        ),
+        TAKEN_BACK(Flow.ANSWERED, {}, {}, listOf(USER, UNKNOWN, AGENT)),
+        TAKE_BACK_UNAVAILABLE(Flow.ANSWERED, {}, { throw unavailable() }, listOf(USER, UNKNOWN, USER)),
+        TAKE_BACK_IO(Flow.ANSWERED, {}, { throw IOException("binder") }, listOf(USER, UNKNOWN)),
         TAKE_BACK_OWN_CANCELLATION(
             Flow.ANSWERED,
             {},
-            { throw CancellationException("port scope cancelled") },
-            listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN),
+            { throw CancellationException("port scope") },
+            listOf(USER, UNKNOWN),
         ),
-        TAKE_BACK_ERROR(Flow.ANSWERED, {
-        }, { throw NotImplementedError("port bug") }, listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN)),
+        TAKE_BACK_ERROR(Flow.ANSWERED, {}, { throw NotImplementedError("port bug") }, listOf(USER, UNKNOWN)),
         HAND_OVER_UNAVAILABLE(Flow.ANSWERED, { throw unavailable() }, {}, emptyList()),
-        HAND_OVER_IO(Flow.ANSWERED, { throw IOException("binder") }, {}, listOf(HandoffPlace.UNKNOWN)),
-        HAND_OVER_ILLEGAL_STATE(
-            Flow.ANSWERED,
-            { throw IllegalStateException("port bug") },
-            {},
-            listOf(HandoffPlace.UNKNOWN),
-        ),
-        HAND_OVER_ERROR(Flow.ANSWERED, { throw NotImplementedError("port bug") }, {}, listOf(HandoffPlace.UNKNOWN)),
-        HAND_OVER_CUT(Flow.CUT, ::movedThenCut, {}, listOf(HandoffPlace.UNKNOWN)),
-        CUT_TAKEN_BACK(Flow.CUT, {}, {}, listOf(HandoffPlace.USER, HandoffPlace.AGENT)),
-        CUT_TAKE_BACK_UNAVAILABLE(Flow.CUT, {}, { throw unavailable() }, listOf(HandoffPlace.USER, HandoffPlace.USER)),
-        CUT_TAKE_BACK_IO(
-            Flow.CUT,
-            {},
-            { throw IOException("binder") },
-            listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN),
-        ),
-        CUT_TAKE_BACK_HANGS(Flow.CUT, {}, { delay(60_000) }, listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN)),
-        CUT_TAKE_BACK_ERROR(Flow.CUT, {
-        }, { throw NotImplementedError("port bug") }, listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN)),
-        TAKE_BACK_CUT_BY_BUDGET(Flow.BUDGET, {}, { delay(60_000) }, listOf(HandoffPlace.USER, HandoffPlace.UNKNOWN)),
-        STOPPED_WHILE_HANDED_OVER(Flow.STOPPED, {}, {}, listOf(HandoffPlace.USER)),
+        HAND_OVER_IO(Flow.ANSWERED, { throw IOException("binder") }, {}, listOf(UNKNOWN)),
+        HAND_OVER_ILLEGAL_STATE(Flow.ANSWERED, { throw IllegalStateException("port bug") }, {}, listOf(UNKNOWN)),
+        HAND_OVER_ERROR(Flow.ANSWERED, { throw NotImplementedError("port bug") }, {}, listOf(UNKNOWN)),
+        HAND_OVER_CUT(Flow.CUT, ::movedThenCut, {}, listOf(UNKNOWN)),
+        CUT_TAKEN_BACK(Flow.CUT, {}, {}, listOf(USER, UNKNOWN, AGENT)),
+        CUT_TAKE_BACK_UNAVAILABLE(Flow.CUT, {}, { throw unavailable() }, listOf(USER, UNKNOWN, USER)),
+        CUT_TAKE_BACK_IO(Flow.CUT, {}, { throw IOException("binder") }, listOf(USER, UNKNOWN)),
+        CUT_TAKE_BACK_HANGS(Flow.CUT, {}, { delay(60_000) }, listOf(USER, UNKNOWN)),
+        CUT_TAKE_BACK_ERROR(Flow.CUT, {}, { throw NotImplementedError("port bug") }, listOf(USER, UNKNOWN)),
+        TAKE_BACK_CUT_BY_BUDGET(Flow.BUDGET, {}, { delay(60_000) }, listOf(USER, UNKNOWN)),
+        STOPPED_WHILE_HANDED_OVER(Flow.STOPPED, {}, {}, listOf(USER)),
+        STOPPED_WHILE_TAKING_BACK(Flow.STOPPED_TAKING_BACK, {}, { delay(60_000) }, listOf(USER, UNKNOWN)),
     }
 
     /** Runs [case]'s handoff (c1, budget 5 s) to its end and returns the log. */
@@ -164,9 +160,25 @@ class AgentLoopHandoffMovedTest {
             loop.phase.collect { phase ->
                 if (phase is Phase.Waiting && phase.reason == WaitReason.HANDOFF) {
                     when (case.flow) {
-                        Flow.ANSWERED, Flow.BUDGET -> loop.answer(phase.promptId!!, UserReply.HandoffDone)
-                        Flow.STOPPED -> loop.stop(StopCause.USER)
-                        Flow.CUT -> Unit
+                        Flow.ANSWERED, Flow.BUDGET -> {
+                            loop.answer(phase.promptId!!, UserReply.HandoffDone)
+                        }
+
+                        Flow.STOPPED -> {
+                            loop.stop(StopCause.USER)
+                        }
+
+                        Flow.STOPPED_TAKING_BACK -> {
+                            loop.answer(phase.promptId!!, UserReply.HandoffDone)
+                            launch {
+                                delay(1_000)
+                                loop.stop(StopCause.USER)
+                            }
+                        }
+
+                        Flow.CUT -> {
+                            // Nobody answers: the tool's own timeout cuts the handoff off.
+                        }
                     }
                 }
             }
@@ -183,11 +195,18 @@ class AgentLoopHandoffMovedTest {
             val events = played(case)
 
             val prompt = events.only<HandoffStarted>().single().promptId
-            assertEquals(case.moved.map { HandoffMoved(prompt, it) }, events.only<HandoffMoved>(), "$events")
+            val moved = events.only<HandoffMoved>()
+            assertEquals(case.moved.map { HandoffMoved(prompt, it) }, moved, "$events")
+            assertTrue(
+                moved.zipWithNext().none { (before, after) ->
+                    before == after
+                },
+                "a record repeats the one before it: $moved",
+            )
         }
 
     @Test
-    fun `the take-back's place comes before the handoff's end, and the log says USER while the port takes back`() =
+    fun `the take-back's place comes before the handoff's end, and the log says UNKNOWN while the port takes back`() =
         runTest {
             var seenWhileTakingBack: List<SessionEvent> = emptyList()
             lateinit var harness: LoopHarness
@@ -210,52 +229,83 @@ class AgentLoopHandoffMovedTest {
             assertTrue(loop.answer(prompt, UserReply.HandoffDone))
             loop.awaitPhase(Phase.Done)
 
-            assertEquals(listOf(HandoffMoved(prompt, HandoffPlace.USER)), seenWhileTakingBack.only<HandoffMoved>())
+            // A stop or a crash while the port takes back leaves the log saying UNKNOWN, never USER.
+            assertEquals(
+                listOf(HandoffMoved(prompt, USER), HandoffMoved(prompt, UNKNOWN)),
+                seenWhileTakingBack.only<HandoffMoved>(),
+            )
             val events = harness.events()
             val start = events.indexOf(events.only<HandoffStarted>().single())
             assertEquals(
                 listOf(
-                    HandoffMoved(prompt, HandoffPlace.USER),
-                    HandoffMoved(prompt, HandoffPlace.AGENT),
+                    HandoffMoved(prompt, USER),
+                    HandoffMoved(prompt, UNKNOWN),
+                    HandoffMoved(prompt, AGENT),
                     HandoffEnded(prompt, HandoffResult.DONE),
                 ),
-                events.subList(start + 1, start + 4),
+                events.subList(start + 1, start + 5),
             )
         }
 
     @Test
-    fun `a log that fails while an Error comes out of the take-back leaves the Error as it is`() =
+    fun `a cut between the UNKNOWN before the take-back and the port's call ends as a failed take-back`() =
         runTest {
-            val bug = NotImplementedError("port bug")
-            lateinit var harness: LoopHarness
+            // The cut (the tool's own 1 s) lands while the UNKNOWN is being written; the port then
+            // sees a cancelled call and, as a real one does, gives up at once.
+            var takenBack = 0
             val surfaces =
                 Surfaces(hand = {}, back = {
-                    harness.storage.failAppend = true
-                    throw bug
+                    takenBack++
+                    currentCoroutineContext().ensureActive()
                 })
-            val hand =
-                FakeTool("hand", RiskClass.WRITE) { _, ctx ->
-                    withTimeoutOrNull(1_000) { ctx.interaction.handOff(HandoffKind.LOGIN, "请登录") }
-                    ToolResult.ok("接着做")
-                }
-            harness =
+            val hand = Hand { handOff -> withTimeoutOrNull(1_000) { handOff() } }
+            val harness =
                 LoopHarness(
                     this,
                     FakeChatModel().calls(call("c1", "hand")).answers("好了"),
-                    listOf(hand),
+                    listOf(hand.tool),
                     surfaces = surfaces,
                 )
             val loop = harness.start()
             loop.followup(text("登录"))
+            val prompt = loop.awaitPrompt().promptId!!
+            assertTrue(loop.answer(prompt, UserReply.HandoffDone))
+            // The next append is that UNKNOWN: it takes 2 s, to its end despite the cut.
+            harness.storage.beforeAppend = {
+                harness.storage.beforeAppend = {}
+                delay(2_000)
+            }
             advanceUntilIdle()
 
-            val escaped = harness.uncaught.single()
-            assertTrue(generateSequence(escaped) { it.cause }.any { it === bug }, "not replaced: $escaped")
+            val events = harness.events()
             assertEquals(
-                listOf(ScreenUnavailableException::class.java, SessionWriteException::class.java),
-                bug.suppressed.map { it.javaClass },
+                listOf(HandoffMoved(prompt, USER), HandoffMoved(prompt, UNKNOWN)),
+                events.only<HandoffMoved>(),
+                "$events",
             )
+            assertEquals(1, takenBack, "called once, on a cancelled call, and not again")
+            val result = events.only<ToolResultRecorded>().single { it.callId == ToolCallId("c1") }.result
+            assertEquals(ToolStatus.ERROR, result.status, "a failed take-back, not as if the app were back")
+            assertEquals(
+                "${texts.toolError}${ScreenUnavailableException::class.java.name}\n${texts.screenUnknown}",
+                result.text(),
+            )
+            assertFalse(hand.wentOn, "the tool did not go on acting")
+            assertTrue(events.only<HandoffEnded>().isEmpty())
         }
+
+    /** The hand tool: hands off through [cut], then sets [wentOn]. */
+    private class Hand(
+        cut: suspend (suspend () -> Unit) -> Unit,
+    ) {
+        var wentOn = false
+        val tool =
+            FakeTool("hand", RiskClass.WRITE) { _, ctx ->
+                cut { ctx.interaction.handOff(HandoffKind.LOGIN, "请登录") }
+                wentOn = true
+                ToolResult.ok("接着做")
+            }
+    }
 
     @Test
     fun `control - main-display mode and an unattended task write none`() =

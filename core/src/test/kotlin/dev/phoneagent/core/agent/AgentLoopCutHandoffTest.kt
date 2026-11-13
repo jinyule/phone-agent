@@ -149,8 +149,13 @@ class AgentLoopCutHandoffTest {
             val started = events.only<HandoffStarted>().single()
             val id = started.promptId
             assertEquals(
-                listOf(HandoffMoved(id, HandoffPlace.USER), PromptWithdrawn(id), HandoffMoved(id, HandoffPlace.AGENT)),
-                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 4),
+                listOf(
+                    HandoffMoved(id, HandoffPlace.USER),
+                    PromptWithdrawn(id),
+                    HandoffMoved(id, HandoffPlace.UNKNOWN),
+                    HandoffMoved(id, HandoffPlace.AGENT),
+                ),
+                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 5),
             )
             assertTrue(events.only<HandoffEnded>().isEmpty())
             assertEquals(1, events.only<PromptWithdrawn>().size)
@@ -214,10 +219,11 @@ class AgentLoopCutHandoffTest {
             assertEquals(
                 listOf(
                     HandoffMoved(handoff, HandoffPlace.USER),
+                    HandoffMoved(handoff, HandoffPlace.UNKNOWN),
                     HandoffMoved(handoff, HandoffPlace.AGENT),
                     PromptWithdrawn(handoff),
                 ),
-                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 4),
+                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 5),
             )
             assertTrue(events.only<HandoffEnded>().isEmpty())
             assertEquals(1, surfaces.takenBack, "taken back once, not again")

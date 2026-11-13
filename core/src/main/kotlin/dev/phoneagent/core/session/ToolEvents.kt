@@ -216,31 +216,33 @@ public data class HandoffEnded(
 }
 
 /**
- * `handoff/moved`: where the app of handoff [promptId] is after one of its moves ended (phase1
+ * `handoff/moved`: where the app of handoff [promptId] is, as one of its moves made known (phase1
  * §7.3). Only a handoff over a `SurfaceManager` moves the app; main-display mode writes none.
  *
- * Unless the task is stopping, the runtime writes one after every move whose end it saw, under
- * NonCancellable:
- * - [HandoffPlace.USER] when the hand-over returned its ticket, and when the take-back threw the
- *   port's `ScreenUnavailableException` (the app stays on the main display);
- * - [HandoffPlace.AGENT] when a take-back returned, and only then;
- * - [HandoffPlace.UNKNOWN] when a move ended any other way: a hand-over that did not settle (any
- *   end but a ticket or `ScreenUnavailableException`, an Error included), a take-back that threw
- *   anything else (an Error included), timed out or was cut off by its call.
- * A hand-over that threw `ScreenUnavailableException` moved nothing and writes none.
+ * The runtime writes them under NonCancellable:
+ * - [HandoffPlace.USER] when the hand-over returned its ticket;
+ * - [HandoffPlace.UNKNOWN] right before every call to the port's take-back (after the user's
+ *   answer, or after a cut), so a stop or a crash during it leaves UNKNOWN;
+ * - after the take-back, only a place it made known: [HandoffPlace.AGENT] when it returned (and
+ *   only then), [HandoffPlace.USER] when it threw the port's `ScreenUnavailableException` (the app
+ *   stays on the main display); any other end (another exception, an Error, a timeout, a cut)
+ *   writes none, and the UNKNOWN before it stands;
+ * - [HandoffPlace.UNKNOWN] for a hand-over that did not settle (any end but a ticket or
+ *   `ScreenUnavailableException`, an Error included), unless the task is stopping.
+ * A hand-over that threw `ScreenUnavailableException` moved nothing and writes none. No record
+ * repeats the one before it.
  *
  * Where the app is, as far as the log knows, is the prompt's last `handoff/moved`; it never says
- * AGENT unless a take-back returned. Without one, the app never left the agent display when the
- * prompt ended with `handoff/end`; otherwise (withdrawn, or still open) a cut, a stop or a crash
- * may have come during the hand-over, and where it is is unknown. A stop or a crash writes
- * nothing more: a stop while the app is with the user leaves it there, as the last record says;
- * one that lands during a take-back leaves the last record USER, though the take-back may have
- * finished.
+ * AGENT unless a take-back returned, nor USER while a take-back may be under way. Without one, the
+ * app never left the agent display when the prompt ended with `handoff/end`; otherwise
+ * (withdrawn, or still open) a cut, a stop or a crash may have come during the hand-over, and
+ * where it is is unknown. A stop while the app is with the user writes nothing more: it stays
+ * there, as the last record says.
  *
  * Ignorable: no rule of the run reads it; it is for the trace and the UI.
  *
  * @property promptId the handoff.
- * @property to where the move left the app.
+ * @property to where the app is.
  */
 @Serializable
 @SerialName("handoff/moved")
