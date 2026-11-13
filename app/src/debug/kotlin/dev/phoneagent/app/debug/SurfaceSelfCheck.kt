@@ -86,10 +86,9 @@ internal object SurfaceSelfCheck {
     ) {
         when (step) {
             "probe" -> probe(context, steps)
+            "diag", "diag-release" -> SurfaceDiagnosis.run(context, step, text, steps)
             "open" -> open(context, steps)
-            "input" -> SurfaceScreenChecks.input(screen, steps, text ?: "Network")
-            "frame" -> SurfaceScreenChecks.frame(screen, surfaces?.displayOf(task)?.displayId, steps)
-            "type" -> SurfaceScreenChecks.type(screen, steps, text ?: "wifi")
+            "input", "frame", "type" -> screenStep(step, text, steps)
             "handoff" -> handOff(steps)
             "takeback" -> takeBack(steps)
             "release" -> release(context, steps)
@@ -97,6 +96,16 @@ internal object SurfaceSelfCheck {
             "cleanup" -> cleanup(steps)
             else -> steps.stop("step", "unknown step '$step'")
         }
+    }
+
+    private suspend fun screenStep(
+        step: String,
+        text: String?,
+        steps: SelfCheckSteps,
+    ) = when (step) {
+        "input" -> SurfaceScreenChecks.input(screen, steps, text ?: "Network")
+        "frame" -> SurfaceScreenChecks.frame(screen, surfaces?.displayOf(task)?.displayId, steps)
+        else -> SurfaceScreenChecks.type(screen, steps, text ?: "wifi")
     }
 
     private fun surfaces(context: Context): HelperSurfaces =
