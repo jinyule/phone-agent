@@ -4,6 +4,7 @@ package dev.phoneagent.app.adapters.surface
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
@@ -315,6 +316,60 @@ class HelperSurfacesTest {
 
             val mail = setOf("com.mail")
             assertEquals(listOf(emptySet(), mail, mail, emptySet(), emptySet<String>()), got)
+        }
+
+    /**
+     * com.mail started on [task]'s display of a helper of its own, then [unmuted] through
+     * [HelperSurfaces] after [breakIt] changed how the helper answers, then the helper disconnects:
+     * what [HelperSurfaces.mutedOnLostDisplays] reports, and whether com.mail is muted in the end.
+     */
+    private suspend fun TestScope.reportedOnceLost(
+        breakIt: FakeHelperCore.() -> Unit,
+        unmuted: suspend HelperSurfaces.() -> Unit,
+    ): String {
+        val source = FakeSource()
+        val helper = FakeHelperCore(pid = 300)
+        val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+        source.connect(helper)
+        runCurrent()
+        val display = surfaces.ready(task)
+        surfaces.started(task, "com.mail")
+        helper.top[display.displayId] = 77
+        helper.apply(breakIt)
+        surfaces.unmuted()
+        source.connect(null)
+        runCurrent()
+        return "reported ${surfaces.mutedOnLostDisplays.value}, muted ${helper.muted["com.mail"]}"
+    }
+
+    @Test
+    fun aLostDisplayReportsEveryPackageNotConfirmedUnmuted() =
+        runTest {
+            // WP14 r2 S4: one unmuted for the handoff is not reported; one whose unmute the helper
+            // refused or did not answer is, though forgotten.
+            val refused: FakeHelperCore.() -> Unit = { muteAnswer = { _, muted -> muted } }
+            val unanswered: FakeHelperCore.() -> Unit = {
+                onCall = { call ->
+                    if (call == "setAudioMuted com.mail false") {
+                        throw HelperCallException("$call: the helper is gone", IllegalStateException("gone"))
+                    }
+                }
+            }
+            val got =
+                listOf(
+                    "handed to the user: " + reportedOnceLost({}) { handToUser(task, HandoffKind.LOGIN) },
+                    "shown on main, refused: " + reportedOnceLost(refused) { shownOnMain("com.mail") },
+                    "shown on main, not answered: " + reportedOnceLost(unanswered) { shownOnMain("com.mail") },
+                )
+
+            assertEquals(
+                listOf(
+                    "handed to the user: reported [], muted false",
+                    "shown on main, refused: reported [com.mail], muted true",
+                    "shown on main, not answered: reported [com.mail], muted true",
+                ),
+                got,
+            )
         }
 
     // handToUser (C4, C10, C14)

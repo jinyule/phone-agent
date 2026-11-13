@@ -17,9 +17,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
  *
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
- * user while a handoff is open. The packages muted for the task are kept here (D13); a helper call
- * about them that fails is logged, not thrown: sound is not worth failing a task for, and the
- * helper restores every mute it set when it goes (its ledger).
+ * user while a handoff is open. The packages muted for the task are kept here (D13), and for each
+ * package muted or unmuted through this display, what the helper last confirmed of its sound
+ * ([MuteState]). A helper call about them that fails is logged, not thrown: sound is not worth
+ * failing a task for, and the helper restores every mute it set when it goes (its ledger).
  */
 internal class HeldDisplay(
     val helper: HelperCore,
@@ -34,8 +35,11 @@ internal class HeldDisplay(
     @Volatile
     var handed: Int? = null
 
-    /** Guarded by itself. */
+    /** Guarded by itself: the packages muted for the task, in the order they were. */
     private val muted = LinkedHashSet<String>()
+
+    /** Guarded by [muted]: per package, what the helper last confirmed, forgotten packages too. */
+    private val states = LinkedHashMap<String, MuteState>()
 
     /** Mutes [packageName] and remembers it. */
     fun mute(packageName: String) {
@@ -46,18 +50,29 @@ internal class HeldDisplay(
     /** The packages muted for the task, in the order they were. */
     fun mutes(): List<String> = synchronized(muted) { muted.toList() }
 
+    /**
+     * The packages whose sound may still be off, in the order they were first muted: muted, or
+     * [MuteState.UNKNOWN], forgotten ones included, until an unmute of them is confirmed.
+     */
+    fun maybeMuted(): List<String> =
+        synchronized(muted) { states.filterValues { it != MuteState.UNMUTED }.keys.toList() }
+
     /** Sets every remembered package [muted] or not, keeping them remembered. */
     fun setAll(muted: Boolean) {
         mutes().forEach { setMuted(it, muted) }
     }
 
-    /** Unmutes [packageName] and forgets it; false when it was not muted for this task. */
+    /**
+     * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
+     * it stays in [maybeMuted] until the helper confirms the unmute.
+     */
     fun forget(packageName: String): Boolean {
         val was = synchronized(muted) { muted.remove(packageName) }
         if (was) setMuted(packageName, false)
         return was
     }
 
+    /** Asks the helper to set [packageName] [muted] and records what it confirmed. */
     private fun setMuted(
         packageName: String,
         muted: Boolean,
@@ -66,17 +81,27 @@ internal class HeldDisplay(
             try {
                 helper.setAudioMuted(packageName, muted)
             } catch (unanswered: HelperCallException) {
-                // The helper is gone; it restores what it muted itself.
+                // The helper died or threw: whether the sound is off is not known.
                 Log.w(TAG, "setAudioMuted($packageName, $muted) was not answered", unanswered)
-                true
+                false
             }
-        if (!done) Log.w(TAG, "the helper could not set $packageName muted=$muted")
+        if (!done) Log.w(TAG, "the helper did not set $packageName muted=$muted")
+        val state =
+            when {
+                !done -> MuteState.UNKNOWN
+                muted -> MuteState.MUTED
+                else -> MuteState.UNMUTED
+            }
+        synchronized(this.muted) { states[packageName] = state }
     }
 
     internal companion object {
         const val TAG = "PhoneAgentSurfaces"
     }
 }
+
+/** What the helper last confirmed of a package's sound: off, on, or neither (refused, not answered). */
+internal enum class MuteState { MUTED, UNMUTED, UNKNOWN }
 
 /**
  * Creates agent displays: the frames, the helper's `createDisplay`, then a wait (bounded) for the

@@ -40,6 +40,9 @@ internal class FakeHelperCore(
     val keys = ArrayList<Pair<Int, Int>>()
     val muted = LinkedHashMap<String, Boolean>()
 
+    /** What [setAudioMuted] answers; a refusal leaves the package's sound as it was. */
+    var muteAnswer: (packageName: String, muted: Boolean) -> Boolean = { _, _ -> true }
+
     private fun record(call: String) {
         calls += call
         onCall(call)
@@ -118,6 +121,7 @@ internal class FakeHelperCore(
         muted: Boolean,
     ): Boolean {
         record("setAudioMuted $packageName $muted")
+        if (!muteAnswer(packageName, muted)) return false
         this.muted[packageName] = muted
         return true
     }

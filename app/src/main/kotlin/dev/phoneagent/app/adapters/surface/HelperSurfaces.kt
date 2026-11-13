@@ -65,8 +65,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
  * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
- * display outside a handoff ([shownOnMain]) is unmuted and forgotten. The mutes of displays lost
- * with a helper that went are [mutedOnLostDisplays] until a helper comes again.
+ * display outside a handoff ([shownOnMain]) is unmuted and forgotten. The packages that may still
+ * be muted on displays lost with a helper that went are [mutedOnLostDisplays] until a helper comes
+ * again.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  */
@@ -93,10 +94,13 @@ internal class HelperSurfaces(
     private val leftMuted = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * Packages muted on agent displays lost with a helper that went, while no helper has come since
-     * (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that was killed leaves them
-     * set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts again, which restores them
-     * from its ledger. Empty while a helper is connected. For the UI to tell the user (D segment).
+     * Packages that may still be muted on agent displays lost with a helper that went, while no
+     * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
+     * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
+     * again, which restores them from its ledger. A package is in it while the helper last
+     * confirmed it muted, or confirmed neither (a refusal, a call not answered; WP14 r2 S4), also
+     * after it was forgotten; one confirmed unmuted is not. Empty while a helper is connected. For
+     * the UI to tell the user (D segment).
      */
     val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
 
@@ -347,7 +351,7 @@ internal class HelperSurfaces(
 
 /**
  * Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. The
- * packages still muted on them.
+ * packages whose sound may still be off on them ([HeldDisplay.maybeMuted]).
  */
 private fun Map<TaskId, HeldDisplay>.goneUnless(
     pid: Int?,
@@ -358,7 +362,7 @@ private fun Map<TaskId, HeldDisplay>.goneUnless(
         if (display.gone || display.helper.pid == pid) continue
         display.gone = true
         display.frames.close()
-        left += display.mutes()
+        left += display.maybeMuted()
         lost.tryEmit(task)
     }
     return left
