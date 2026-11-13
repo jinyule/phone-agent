@@ -1,6 +1,8 @@
 package dev.phoneagent.core.screen
 
+import dev.phoneagent.core.text.UNICODE_SPACES
 import java.time.YearMonth
+import java.util.Locale
 
 /**
  * Masks bank-card and PRC resident-id numbers in text that leaves the device (phase1 §4): screen
@@ -40,11 +42,15 @@ import java.time.YearMonth
  *   invoice label (only spaces, colons or `#` in between, e.g. `订单号：…`, `运单号 …`,
  *   `Order No. …`) is left alone, unless a card word (银行卡, 卡号, 储蓄卡, 信用卡, 借记卡, 账号,
  *   card, …) is near the number: card words always win. Near is within 32 characters before the
- *   number or 12 after it, counted on the text as given. Screen text is folded first, every space
- *   run to one character (`ElementLines.clean`), so there a long run or blank lines do not push a
- *   card word away. Known gap: the other exits (device reasons, exception messages, card
- *   summaries) count every character of a space run, so a card word far enough behind a long run
- *   no longer cancels the exception there.
+ *   number or 12 after it, counted on the text as given. English labels and card words are read
+ *   in ASCII on every platform ([foldForLabels]): in lower case, with the few letters whose case
+ *   folding is ASCII letters written out (ſ, ß, the ligatures ﬀ–ﬆ). A label written with any other
+ *   letter that looks like an ASCII one (İ, fullwidth letters) is no label, so its number is
+ *   masked. Screen text is folded first, every space run to one character
+ *   (`ElementLines.clean`), so there a long run or blank lines do not push a card word away.
+ *   Known gap: the other exits (device reasons, exception messages, card summaries) count every
+ *   character of a space run, so a card word far enough behind a long run no longer cancels the
+ *   exception there.
  *
  * A masked span is replaced as a whole, in place; everything around it is kept as it was. Its
  * label is a guess from the number's shape, and says so:
@@ -212,7 +218,7 @@ public object SensitiveNumbers {
     ): Boolean {
         val before = plain.substring(maxOf(0, span.first - CARD_WORD_BEFORE), span.first)
         val after = plain.substring(span.last + 1, minOf(plain.length, span.last + 1 + CARD_WORD_AFTER))
-        val cardWord = CARD_WORDS.containsMatchIn(before) || CARD_WORDS.containsMatchIn(after)
+        val cardWord = listOf(before, after).any { CARD_WORDS.containsMatchIn(foldForLabels(it)) }
         return !cardWord && followsOrderLabel(plain, span.first)
     }
 
@@ -227,7 +233,7 @@ public object SensitiveNumbers {
     ): Boolean {
         var end = start
         while (end > 0 && plain[end - 1] in LABEL_SEPARATORS) end--
-        return ORDER_LABEL.containsMatchIn(plain.substring(maxOf(0, end - LABEL_WINDOW), end))
+        return ORDER_LABEL.containsMatchIn(foldForLabels(plain.substring(maxOf(0, end - LABEL_WINDOW), end)))
     }
 
     private fun hasValidBirthDate(id: String): Boolean {
@@ -274,19 +280,55 @@ public object SensitiveNumbers {
     /** The longest order label ("tracking number") and the character before it, for the letter check. */
     private const val LABEL_WINDOW = 16
 
-    /** An order, tracking, serial or invoice label at the end of the text before a number. */
+    /**
+     * An order, tracking, serial or invoice label at the end of the [foldForLabels] text before a
+     * number. An English label is a word of its own: no ASCII letter and no combining mark before it,
+     * so neither `iorder` nor `İorder` (lower-cased: i, U+0307, order) is a label.
+     */
     private val ORDER_LABEL =
         Regex(
-            "(?:(?<![A-Za-z])(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
-                "|订单编号|运单编号|单号|订单|交易号|流水号|序列号|条形码|条码|发票号码|发票代码|发票号)$",
-            RegexOption.IGNORE_CASE,
+            "(?:(?<![a-z\\p{M}])(?:order|tracking|serial|invoice)(?: ?(?:no\\.?|number|id))?" +
+                "|订单编号|运单编号|单号|订单|交易号|流水号|序列号|条形码|条码|发票号码|发票代码|发票号)\\z",
         )
 
-    /** Words that make a nearby number a card or account number, whatever label precedes it. */
+    /**
+     * Words that make a nearby number a card or account number, whatever label precedes it; read in
+     * [foldForLabels] text.
+     */
     private val CARD_WORDS =
         Regex(
             "银行卡|卡号|储蓄卡|信用卡|借记卡|银联|账号|帐号|账户|帐户" +
-                "|(?<![A-Za-z])(?:card|visa|mastercard|unionpay|debit|credit|account|acct|iban)",
-            RegexOption.IGNORE_CASE,
+                "|(?<![a-z])(?:card|visa|mastercard|unionpay|debit|credit|account|acct|iban)",
         )
 }
+
+/**
+ * [text] as the label regexes read it, the same on every platform: lower case by
+ * [Locale.ROOT] (which also makes K, the Kelvin sign, a `k`), then each letter whose case
+ * folding is several ASCII letters written out ([EXPANSIONS]), as ICU's case-insensitive
+ * matching did on Android. Only windows of the text are folded, and only to answer yes or no:
+ * no index into the folded text is used, so a fold that changes the length moves no masked span.
+ */
+internal fun foldForLabels(text: String): String {
+    val lower = text.lowercase(Locale.ROOT)
+    return buildString(lower.length) {
+        for (c in lower) {
+            val expanded = EXPANSIONS[c]
+            if (expanded == null) append(c) else append(expanded)
+        }
+    }
+}
+
+/** Letters written out by [foldForLabels]: ß (and ẞ, lower-cased), long s, the Latin ligatures ﬀ–ﬆ. */
+private val EXPANSIONS: Map<Char, String> =
+    mapOf(
+        '\u00DF' to "ss",
+        '\u017F' to "s",
+        '\uFB00' to "ff",
+        '\uFB01' to "fi",
+        '\uFB02' to "fl",
+        '\uFB03' to "ffi",
+        '\uFB04' to "ffl",
+        '\uFB05' to "st",
+        '\uFB06' to "st",
+    )

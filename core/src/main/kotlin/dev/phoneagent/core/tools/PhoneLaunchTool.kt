@@ -3,6 +3,7 @@ package dev.phoneagent.core.tools
 import dev.phoneagent.core.ports.AppCatalog
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.isPackageName
+import dev.phoneagent.core.text.UNICODE_SPACES
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ScreenPresenter
 import dev.phoneagent.core.tool.ToolCall
@@ -17,7 +18,8 @@ import dev.phoneagent.core.tool.ToolStatus
  * [ToolContext.apps] the package must be a launchable app there (matched case-insensitively and
  * named by its label in the result); without a catalog it is launched as given. `cold` is
  * [LaunchTarget.App.cold]. `link` must have a scheme of [LaunchTarget.Link.SCHEMES] (web pages,
- * geo, mailto, market); anything else is refused at the boundary, the same way the adapter would.
+ * geo, mailto, market) and no whitespace ([Links.allowed]); anything else is refused at the
+ * boundary, the same way the adapter would.
  */
 internal class PhoneLaunchTool(
     private val presenter: ScreenPresenter,
@@ -154,13 +156,18 @@ internal object Links {
         "`link` 只能是网址（https://…、http://…）或 geo:、mailto:、market: 链接；" +
             "App 深链、intent:、file: 这类链接不能打开。打开 App 用 `app`"
 
-    private val SCHEME = Regex("^([A-Za-z][A-Za-z0-9+.-]*):\\S+$")
+    /** A scheme, then one or more characters, none of them whitespace. */
+    private val SCHEME = Regex("([A-Za-z][A-Za-z0-9+.-]*):[^$UNICODE_SPACES]+")
 
-    /** Whether [uri] has no whitespace and a scheme of [LaunchTarget.Link.SCHEMES]. */
+    /**
+     * Whether [uri] has a scheme of [LaunchTarget.Link.SCHEMES] and something after it, and no
+     * whitespace anywhere: none of the 25 White_Space characters, on every platform. A line break
+     * at the end refuses it too.
+     */
     fun allowed(uri: String): Boolean {
         val scheme =
             SCHEME
-                .find(uri)
+                .matchEntire(uri)
                 ?.groupValues
                 ?.get(1)
                 ?.lowercase()

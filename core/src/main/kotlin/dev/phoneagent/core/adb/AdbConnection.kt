@@ -322,7 +322,7 @@ internal class AdbHandshake(
  * on Android 11 also `…:TLSV1_CERTIFICATE_REQUIRED`) or not (`…:SSL routines:OPENSSL_internal:reason(1109)`).
  */
 private val BORINGSSL_PEER_ALERT =
-    Regex("""\b(?:SSLV3|TLSV1)_[A-Z_]+|SSL routines:OPENSSL_internal:reason\(1\d{3}\)""")
+    Regex("""(?<![A-Za-z0-9_])(?:SSLV3|TLSV1)_[A-Z_]+|SSL routines:OPENSSL_internal:reason\(1[0-9]{3}\)""")
 
 /** The JDK's diagnostic for a received fatal alert (sun.security.ssl.Alert). */
 private val JDK_PEER_ALERT = Regex("""Received fatal alert: |Unknown alert description \(""")

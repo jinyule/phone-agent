@@ -8,6 +8,7 @@
  */
 package dev.phoneagent.core.adb
 
+import dev.phoneagent.core.text.ASCII_SPACES
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -185,11 +186,11 @@ public class LocalPortScan internal constructor(
         public val FALLBACK_RANGE: IntRange = 30_000..MAX_PORT
 
         /**
-         * The range in `/proc/sys/net/ipv4/ip_local_port_range` (two numbers separated by
-         * whitespace), or [FALLBACK_RANGE] when [text] is `null`, malformed or implausible.
+         * The range in `/proc/sys/net/ipv4/ip_local_port_range` (two numbers separated by ASCII
+         * whitespace, as the kernel writes it), or [FALLBACK_RANGE] when [text] is `null`, malformed or implausible.
          */
         public fun parseRange(text: String?): IntRange {
-            val numbers = text?.trim()?.split(Regex("\\s+"))?.map { it.toIntOrNull() }
+            val numbers = text?.trim()?.split(Regex("[$ASCII_SPACES]+"))?.map { it.toIntOrNull() }
             val low = numbers?.getOrNull(0)
             val high = numbers?.getOrNull(1)
             return when {
