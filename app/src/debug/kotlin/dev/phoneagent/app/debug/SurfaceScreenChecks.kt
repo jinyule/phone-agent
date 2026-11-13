@@ -19,6 +19,7 @@ internal object SurfaceScreenChecks {
     private const val SAMPLE_EVERY = 16
     private const val LARGEST_FRAME = 4_096
     private const val RGB = 0xFFFFFF
+    private const val MAX_BACKS = 3
     private val SEARCH_NAMES = listOf("Search", "搜索")
 
     /**
@@ -102,8 +103,18 @@ internal object SurfaceScreenChecks {
         )
         val read = port.snapshot().find { it.role == ElementRole.INPUT }
         steps.check("read back", read?.value == text, "field value ${read?.value}")
-        port.act(UiAction.Key(SystemKey.BACK), null)
-        port.act(UiAction.Key(SystemKey.BACK), null)
+        backTo(port, top.pkg)
+    }
+
+    /** BACK until [pkg] is on top again, at most [MAX_BACKS] times: one more would leave the app. */
+    private suspend fun backTo(
+        port: AndroidScreen,
+        pkg: String?,
+    ) {
+        repeat(MAX_BACKS) {
+            if (port.snapshot().pkg == pkg) return
+            port.act(UiAction.Key(SystemKey.BACK), null)
+        }
     }
 }
 
