@@ -253,6 +253,27 @@ class TokenStatsTest {
     }
 
     @Test
+    fun `a side request still open when the process died is not counted, like a main request`() {
+        val stats =
+            stats(
+                header(),
+                sideCall(opus),
+                answered(Usage(300, 5)),
+                sideCall(haiku),
+                SessionResumed(0),
+                reply(Usage(1000, 10)),
+                sideCall(opus),
+            )
+        assertEquals(
+            mapOf(
+                side(opus) to TokenTally(reported = 1, interrupted = 1, inputTokens = 300, outputTokens = 5),
+                main() to TokenTally(reported = 1, inputTokens = 1000, outputTokens = 10),
+            ),
+            stats,
+        )
+    }
+
+    @Test
     fun `a side response counts for the request its source names, not the latest one still open`() {
         val records =
             listOf(

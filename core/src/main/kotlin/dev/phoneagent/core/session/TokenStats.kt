@@ -40,11 +40,16 @@ public data class TokenStatsKey(
  * - Tokens a failed attempt was billed for: an attempt records no usage.
  * - The compaction rounds of a `usage_iterations` that the adapter left out whole because masking
  *   would change it: that reads as no rounds, so it is not [unreadableMetadata] either.
+ * - A request in flight when the process died: nothing more is written for it, and the log goes on
+ *   with `session/resumed`. A main request has no record of its own until its reply or attempt, so
+ *   it is not counted; a `side/request` still without a response at a later `session/resumed` is
+ *   not counted either, the same way.
  *
  * @property reported complete replies that reported usage; the token sums below add up theirs.
  * @property unreported complete replies whose provider reported no usage.
  * @property interrupted requests cut by a steer or a stop after their first text and before a
- *   complete reply; side requests cancelled before their response.
+ *   complete reply; side requests cancelled before their response (still without one at the end
+ *   of the log, with no `session/resumed` after them).
  * @property failed attempts that ended in a model error (a reply that broke the reply contract
  *   included), with or without a prefix the user saw.
  * @property inputTokens input of the [reported] replies, cache reads and writes included (`Usage.inputTokens`).
@@ -108,7 +113,8 @@ public data class TokenTally internal constructor(
  *   always writes one first).
  * - Side requests: each `side/request` is one request, keyed by its provider and model: a
  *   completed `side/response` by its usage, a failed one [TokenTally.failed], none
- *   [TokenTally.interrupted].
+ *   [TokenTally.interrupted]; one still open at a `session/resumed` died with the process and is
+ *   not counted, like a main request in flight then.
  * - `providerMetadata` is provider data read at the boundary: whatever its shape, a reply is
  *   counted and the fold does not throw ([TokenTally.unreadableMetadata]). A `side/response` whose request is
  *   not in [records] is not counted.
@@ -153,6 +159,11 @@ private class TokenFold {
 
             is SideResponse -> {
                 sideResponse(record.sources, event.outcome)
+            }
+
+            // The side requests still open died with the process: not counted, like main ones.
+            is SessionResumed -> {
+                sides.clear()
             }
 
             // Other records count nothing and decide no cut prefix.
