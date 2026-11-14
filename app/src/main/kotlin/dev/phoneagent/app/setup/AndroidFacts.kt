@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
- * - the helper, the launch reports and the accessibility connection.
+ * - the helper, the launch reports and rounds, and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  *
  * Making one touches no disk, as the screens make it on the main thread: the pairing record and
@@ -47,6 +47,7 @@ internal class AndroidFacts(
     private val app: Context,
     private val helper: Lazy<HelperLauncher.Helper>,
     private val reports: StateFlow<LaunchReport?>,
+    private val rounds: StateFlow<Long>,
     private val accessibility: StateFlow<Any?>,
     private val config: SetupConfig,
 ) : FactSource {
@@ -86,7 +87,9 @@ internal class AndroidFacts(
             capability = null,
         )
 
-    override val changes: Flow<Unit> = merge(system(), reports.map {}, accessibility.map {})
+    override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
+
+    override val changes: Flow<Unit> = merge(system(), reports.map {}, rounds.map {}, accessibility.map {})
 
     private fun system(): Flow<Unit> =
         callbackFlow {
@@ -135,7 +138,7 @@ internal class AndroidFacts(
         )
 
     companion object {
-        /** The app's facts: its helper client, launch reports and accessibility connection. */
+        /** The app's facts: its helper client, launch reports and rounds, and accessibility connection. */
         fun of(
             app: Context,
             config: SetupConfig,
@@ -144,6 +147,7 @@ internal class AndroidFacts(
                 app,
                 lazy { HelperAutoLaunch.helperOf(HelperClient.of(app)) },
                 HelperAutoLaunch.reports,
+                HelperAutoLaunch.rounds,
                 AgentAccessibility.host,
                 config,
             )

@@ -47,9 +47,10 @@ class AndroidFactsTest {
     private val resolver = app.contentResolver
     private val helper = FakeHelperPort()
     private val reports = MutableStateFlow<LaunchReport?>(null)
+    private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
     private val config = SetupConfig(wifiAnswerMs = 1_000)
-    private val facts = AndroidFacts(app, lazyOf(helper), reports, accessibility, config)
+    private val facts = AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, config)
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -71,7 +72,7 @@ class AndroidFactsTest {
     @Test
     fun `making one does not reach the helper, reading does`() {
         val later = lazy<HelperLauncher.Helper> { helper }
-        val made = AndroidFacts(app, later, reports, accessibility, config)
+        val made = AndroidFacts(app, later, reports, rounds, accessibility, config)
         assertFalse(later.isInitialized())
         made.read()
         assertTrue(later.isInitialized())
@@ -128,6 +129,14 @@ class AndroidFactsTest {
     }
 
     @Test
+    fun `the launches are read from memory, as they are now`() {
+        val launch = LaunchReport(LaunchKind.NO_HANDOFF, 1, 2, 3)
+        reports.value = launch
+        rounds.value = 4
+        assertEquals(LaunchMark(launch, 4), facts.launches())
+    }
+
+    @Test
     fun `the refusals on record are read`() {
         val record = pairingRecordOf(app)
         record.pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
@@ -176,7 +185,7 @@ class AndroidFactsTest {
         }
 
     @Test
-    fun `the helper, a launch report and the accessibility connection report a change`() =
+    fun `the helper, a launch report, a round of launches and the accessibility connection report a change`() =
         runTest {
             watch()
             runCurrent()
@@ -184,6 +193,7 @@ class AndroidFactsTest {
                 listOf<Pair<String, () -> Unit>>(
                     "helper" to { helper.set(FakeHelperPort.connected()) },
                     "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
+                    "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
                 ).map { (label, change) ->
                     val before = changes

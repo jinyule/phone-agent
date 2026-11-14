@@ -44,6 +44,7 @@ class LaunchReportTest {
         )
 
     private val reports = MutableStateFlow<LaunchReport?>(null)
+    private val rounds = MutableStateFlow(0L)
 
     /** What the next launches do, in order: return an outcome or throw; then NoHandoff. */
     private val next = ArrayDeque<() -> LaunchOutcome>()
@@ -59,7 +60,7 @@ class LaunchReportTest {
             launches++
             (next.removeFirstOrNull() ?: { LaunchOutcome.NoHandoff(0) })()
         }
-        return HelperAutoLaunch(helper, launch, scope, config, reports) { testScheduler.currentTime }
+        return HelperAutoLaunch(helper, launch, scope, config, reports, rounds) { testScheduler.currentTime }
     }
 
     private fun failed(reason: ConnectFailure?) =
@@ -160,6 +161,37 @@ class LaunchReportTest {
             assertEquals(emptyList<String>(), logged.filter { ADDRESS in it })
             assertTrue(logged.toString(), logged.any { IllegalArgumentException::class.java.name in it })
             assertTrue(logged.toString(), logged.any { IllegalStateException::class.java.name in it })
+        }
+
+    @Test
+    fun `every round of launches that ends counts, however it ended, and a request during one joins it`() =
+        runTest {
+            val helper = FakeHelperPort()
+            next += { LaunchOutcome.NoHandoff(0) }
+            next += { throw NoClassDefFoundError("a class this ROM lacks") }
+            next += { LaunchOutcome.WirelessDebuggingOff }
+            next += { LaunchOutcome.NoHandoff(0) }
+            val auto = autoLaunch(helper)
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(1L, rounds.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(1, crashes.size)
+            assertEquals(2L, rounds.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            auto.requestLaunch()
+            advanceTimeBy(2 * INTERVAL_MS)
+            assertEquals(4, launches)
+            assertEquals(3L, rounds.value)
+            helper.set(FakeHelperPort.connected())
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(4, launches)
+            assertEquals(4L, rounds.value)
         }
 
     @Test

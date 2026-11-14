@@ -70,7 +70,8 @@ class RefusalsAcrossProcessesTest {
         val reports = MutableStateFlow<LaunchReport?>(null)
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(test.testScheduler))
         val auto = HelperAutoLaunch(helper, launch, scope, launches, reports) { test.testScheduler.currentTime }
-        private val facts = AndroidFacts(app, lazyOf(helper), reports, MutableStateFlow(null), config)
+        private val facts =
+            AndroidFacts(app, lazyOf(helper), reports, MutableStateFlow(0L), MutableStateFlow(null), config)
 
         /** The helper step as the setup shows it now: its status and issue. */
         fun helper(): Pair<StepStatus, SetupIssue?> {

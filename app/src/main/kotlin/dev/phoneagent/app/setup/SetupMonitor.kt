@@ -20,12 +20,21 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** Where the automatic launches stand: the last [report], and how many [rounds] of them ended. */
+internal data class LaunchMark(
+    val report: LaunchReport?,
+    val rounds: Long,
+)
+
 /** Where the setup's facts come from. */
 internal interface FactSource {
     /** The facts now; may read the disk, so never on the main thread. */
     fun read(): SetupFacts
 
-    /** Emits when a fact may have changed; while collected, it watches what has a callback. */
+    /** The launches now, from memory only: on any thread. */
+    fun launches(): LaunchMark
+
+    /** Emits when a fact or [launches] may have changed; while collected, it watches what has a callback. */
     val changes: Flow<Unit>
 }
 
@@ -61,12 +70,12 @@ internal class SetupMonitor(
     private val refreshes =
         MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** The launch report seen when the user asked to retry, until a later one or a helper came. */
+    /** The launches when the user asked to retry, until a round ended, a report came or a helper. */
     @Volatile
     private var retry: Retry? = null
 
     private class Retry(
-        val before: LaunchReport?,
+        val before: LaunchMark,
     )
 
     /** The setup now, or `null` before the first read. */
@@ -74,13 +83,18 @@ internal class SetupMonitor(
         merge(source.changes, refreshes)
             .onStart { emit(Unit) }
             .conflate()
-            .map { source.read().let { facts -> SetupState(facts, steps.evaluate(facts), retrying(facts)) } }
-            .flowOn(io)
+            .map {
+                val facts = source.read()
+                SetupState(facts, steps.evaluate(facts), retrying(facts, source.launches()))
+            }.flowOn(io)
             .stateIn(scope, SharingStarted.WhileSubscribed(config.keepWatchingMs), null)
 
-    private fun retrying(facts: SetupFacts): Boolean {
+    private fun retrying(
+        facts: SetupFacts,
+        launches: LaunchMark,
+    ): Boolean {
         val asked = retry ?: return false
-        val waiting = !facts.helperConnected && facts.launch == asked.before
+        val waiting = !facts.helperConnected && launches == asked.before
         if (!waiting) retry = null
         return waiting
     }
@@ -92,10 +106,12 @@ internal class SetupMonitor(
 
     /**
      * [SetupAction.RETRY_LAUNCH]: the user asked for a helper launch now; returns at once. The
-     * state is [SetupState.retrying] until that launch reports or a helper connects.
+     * state is [SetupState.retrying] until a round of launches ends or reports (not every end
+     * reports), or a helper connects. It waits from the launches as they are now, which the state
+     * last read may lag.
      */
     fun retry() {
-        retry = Retry(state.value?.facts?.launch)
+        retry = Retry(source.launches())
         refresh()
         scope.launch(io) { retryLaunch() }
     }

@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.setup.FactSource
+import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupConfig
@@ -50,6 +51,8 @@ class SetupDestinationTest {
             reads++
             return facts
         }
+
+        override fun launches(): LaunchMark = LaunchMark(facts.launch, 0)
 
         override val changes: Flow<Unit> = MutableSharedFlow()
     }

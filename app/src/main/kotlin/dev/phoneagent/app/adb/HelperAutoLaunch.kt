@@ -112,13 +112,17 @@ internal data class LaunchConfig(
  * setup screens: the launch's [LaunchKind] (also [LaunchKind.TOO_MANY_EARLY_EXITS] at the limit,
  * [LaunchKind.IDENTITY_UNREADABLE] when the key store failed, and [LaunchKind.UNEXPECTED_FAILURE]
  * when the launch threw anything else but a cancellation), with how many runs in a row ended so.
+ * Every round of runs that ends, however it ended (a request that found one running joins its
+ * round), counts in [rounds]: the setup's retry waits for one, since not every end reports.
  */
+@Suppress("LongParameterList") // The parts the companion wires; the two flows are what the setup reads.
 internal class HelperAutoLaunch(
     private val helper: HelperLauncher.Helper,
     private val launch: suspend () -> LaunchOutcome,
     private val scope: CoroutineScope,
     private val config: LaunchConfig,
     private val reports: MutableStateFlow<LaunchReport?> = MutableStateFlow(null),
+    private val rounds: MutableStateFlow<Long> = MutableStateFlow(0),
     private val clock: () -> Long,
 ) {
     private val lock = Any()
@@ -221,6 +225,7 @@ internal class HelperAutoLaunch(
                         again = false
                     }
                 }
+                rounds.update { it + 1 }
             }
         }
     }
@@ -281,6 +286,11 @@ internal class HelperAutoLaunch(
         /** The last automatic launch in this process ([HelperAutoLaunch]), or `null` before the first. */
         val reports: StateFlow<LaunchReport?> = reported.asStateFlow()
 
+        private val ended = MutableStateFlow(0L)
+
+        /** How many rounds of automatic launches ended in this process, however they ended. */
+        val rounds: StateFlow<Long> = ended.asStateFlow()
+
         /**
          * When the built-in client is supported and paired: the first call starts automatic launches
          * in this process, and every later one requests a launch at once ([paired], so still
@@ -321,7 +331,15 @@ internal class HelperAutoLaunch(
             val launcher = HelperLauncher(adb, helper, command, config.handoffTimeoutMs)
             val logFailures = CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed", failure) }
             val scope = CoroutineScope(SupervisorJob() + dispatcher + logFailures)
-            return HelperAutoLaunch(helper, launcher::launch, scope, config, reported, SystemClock::elapsedRealtime)
+            return HelperAutoLaunch(
+                helper,
+                launcher::launch,
+                scope,
+                config,
+                reported,
+                ended,
+                SystemClock::elapsedRealtime,
+            )
         }
 
         /** The app's helper client as the launcher sees it. */

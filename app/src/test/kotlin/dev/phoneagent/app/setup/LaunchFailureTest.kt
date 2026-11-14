@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -41,6 +42,7 @@ class LaunchFailureTest {
 
     private val config = LaunchConfig()
     private val reports = MutableStateFlow<LaunchReport?>(null)
+    private val rounds = MutableStateFlow(0L)
     private val helper = FakeHelperPort()
 
     /** What the next launches do, in order; then NoHandoff. */
@@ -59,14 +61,17 @@ class LaunchFailureTest {
             launches++
             (next.removeFirstOrNull() ?: { LaunchOutcome.NoHandoff(0) })()
         }
-        return HelperAutoLaunch(helper, launch, scope, config, reports) { testScheduler.currentTime }
+        return HelperAutoLaunch(helper, launch, scope, config, reports, rounds) { testScheduler.currentTime }
     }
 
     private inner class Source : FactSource {
         override fun read(): SetupFacts =
             NO_HELPER.copy(helperConnected = helper.state is HelperState.Connected, launch = reports.value)
 
-        override val changes: Flow<Unit> = reports.map {}
+        override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
+
+        // As AndroidFacts watches them.
+        override val changes: Flow<Unit> = merge(reports.map {}, rounds.map {})
     }
 
     private fun TestScope.monitor(auto: HelperAutoLaunch): SetupMonitor =
@@ -149,6 +154,25 @@ class LaunchFailureTest {
                     ?.view
                     ?.current,
             )
+        }
+
+    @Test
+    fun `a retry whose round of launches ends with no report stops retrying too`() =
+        runTest {
+            next += { LaunchOutcome.NoHandoff(config.handoffTimeoutMs) }
+            next += { throw NoClassDefFoundError("a class this ROM lacks") }
+            val auto = started()
+            val monitor = monitor(auto)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            val before = reports.value
+            advanceTimeBy(config.minLaunchIntervalMs)
+            monitor.retry()
+            runCurrent()
+            assertEquals(2, launches)
+            assertEquals(1, crashes.size)
+            assertEquals(before, reports.value)
+            assertEquals(false, monitor.state.value?.retrying)
         }
 }
 
