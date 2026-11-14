@@ -125,6 +125,21 @@ class AdbPairingRecordTest {
     }
 
     @Test
+    fun `a listener hears each change written until it is closed`() {
+        var heard = 0
+        val listening = record.addListener { heard++ }
+        record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY)
+        val afterPairing = heard
+        assertTrue(afterPairing > 0)
+        record.searchEnded(failed(ConnectFailure.UNAUTHORIZED))
+        assertTrue(heard > afterPairing)
+        listening.close()
+        val afterClose = heard
+        record.searchEnded(failed(ConnectFailure.UNAUTHORIZED))
+        assertEquals(afterClose, heard)
+    }
+
+    @Test
     fun `refusals in a row add up, other failures leave them, a connection or a pairing starts them over`() {
         val refused = failed(ConnectFailure.UNAUTHORIZED)
         repeat(3) { record.searchEnded(refused) }

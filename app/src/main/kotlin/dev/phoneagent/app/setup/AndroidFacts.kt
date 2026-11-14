@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
+ * - the pairing record, by its preferences' change listener;
  * - the helper, the launch reports and rounds, and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes].
@@ -90,7 +91,8 @@ internal class AndroidFacts(
 
     override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
 
-    override val changes: Flow<Unit> = merge(system(), reports.map {}, rounds.map {}, accessibility.map {})
+    override val changes: Flow<Unit> =
+        merge(system(), pairingChanges(), reports.map {}, rounds.map {}, accessibility.map {})
 
     private fun system(): Flow<Unit> =
         callbackFlow {
@@ -139,6 +141,14 @@ internal class AndroidFacts(
                 wifiNetworks.clear()
                 wifiAnswered = false
             }
+        }.conflate()
+
+    /** The pairing record's changes; registering opens its preferences, so where [changes] runs. */
+    private fun pairingChanges(): Flow<Unit> =
+        callbackFlow {
+            // Referenced until closed: it holds the listener the preferences hold weakly.
+            val listening = pairing.addListener { trySend(Unit) }
+            awaitClose { listening.close() }
         }.conflate()
 
     private fun watched() =

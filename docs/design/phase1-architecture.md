@@ -792,7 +792,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - `Application.onCreate` 不在主线程上读配对记录和身份：`startIfPaired` 在后台线程执行。
 - 设置界面（`app.setup`、`ui.setup`，WP15；取舍见 `docs/adr/2026-11-14-onboarding.md`）：
   - `SetupSteps` 是纯函数，从系统现状（`SetupFacts`）推出每一步的状态，不存"走到第几步"。Android 14 起走完整路径；14 以下只看无障碍，用主屏模式。
-  - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。
+  - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，配对记录用它那份 SharedPreferences 的变化监听（监听者由 flow 强引用：SharedPreferences 只弱引用它），助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。
   - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页，或者重试拉起。
   - "复制诊断信息"只放枚举名、数字和布尔值，只进剪贴板。
   - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；只有 `ui.setup` 和 `MainActivity` 引用 `app.setup`，只有 `MainActivity` 引用 `ui.setup`。

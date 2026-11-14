@@ -61,6 +61,17 @@ internal class AdbPairingRecord(
     val lastRefused: Boolean get() = refusals > 0
 
     /**
+     * Calls [changed] after each change written to the record (on the main thread), until the
+     * result is closed. The result holds the listener, which the preferences hold only weakly: it
+     * stops when the result is no longer reachable.
+     */
+    fun addListener(changed: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changed() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    /**
      * The cache `AdbConnectPort` reads; what it saves there (its first connection) is dropped, since
      * [connectionEnded] caches a port only once a helper handed off through it.
      */
