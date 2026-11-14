@@ -285,6 +285,25 @@ class SpillWatchTest {
         }
 
     @Test
+    fun anotherTaskOfTheAgentsAppTheUserOpensOnTheMainDisplayLeavesItMuted() =
+        runTest {
+            held.mute(MAIL)
+            // A new task of the app, opened by the user from the launcher: not the agent's task taken.
+            comingUp(spill.copy(packageName = MAIL))
+            val during = inner.during
+            inner.during = {
+                userTap(SINCE + 100, OTHER)
+                during()
+            }
+
+            watch().act(tap, null)
+
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(listOf(MAIL), held.mutes())
+            assertEquals(emptyList<String>(), helper.calls.filter { it == "setAudioMuted $MAIL false" })
+        }
+
+    @Test
     fun anAppTakenThatWasNotMutedForTheTaskIsNotUnmuted() =
         runTest {
             // Muted by another task's display, or not at all: not this display's to unmute.
