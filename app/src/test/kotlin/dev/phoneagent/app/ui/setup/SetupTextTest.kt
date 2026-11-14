@@ -4,11 +4,15 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.setup.NO_HELPER
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupIssue
 import dev.phoneagent.app.setup.SetupMode
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.setup.StepStatus
+import dev.phoneagent.app.setup.report
+import dev.phoneagent.app.setup.step
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -73,6 +77,44 @@ class SetupTextTest {
     fun `in Chinese a refusal that persists names the seven-day expiry and the switch that stops it`() {
         val text = context.getString(issueText(SetupIssue.UNAUTHORIZED_PERSISTENT))
         assertTrue(text, "7 天" in text && "停用 adb 授权超时" in text)
+    }
+
+    /**
+     * The helper step after each launch kind, and before the first launch after a refusal: only a
+     * step the app is at may say it is retrying; one the user must act on names the button.
+     */
+    private fun assertOnlyWorkingSaysRetrying(
+        retrying: String,
+        button: (String) -> String,
+    ) {
+        val views =
+            LaunchKind.entries.map { NO_HELPER.copy(launch = report(it)).step(SetupStep.HELPER) } +
+                NO_HELPER.copy(lastRefused = true).step(SetupStep.HELPER)
+        val retry = button(context.getString(actionText(SetupAction.RETRY_LAUNCH)))
+        val wrong =
+            views.mapNotNull { view ->
+                val issue = view.issue ?: return@mapNotNull null
+                val text = context.getString(issueText(issue))
+                when {
+                    view.status == StepStatus.WORKING && retrying !in text -> "$issue working: $text"
+                    view.status != StepStatus.WORKING && retrying in text -> "$issue ${view.status}: $text"
+                    issue == SetupIssue.UNAUTHORIZED_RETRY && retry !in text -> "$issue no button: $text"
+                    else -> null
+                }
+            }
+        assertEquals(emptyList<String>(), wrong)
+        assertTrue(views.any { it.status == StepStatus.WORKING && it.issue != null })
+    }
+
+    @Test
+    fun `only a helper step the app is at says it is retrying, a refusal asks for Retry`() {
+        assertOnlyWorkingSaysRetrying("Retrying") { "Tap $it" }
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese only a helper step the app is at says it is retrying, a refusal asks for Retry`() {
+        assertOnlyWorkingSaysRetrying("正在重试") { "请点“$it”" }
     }
 
     @Test

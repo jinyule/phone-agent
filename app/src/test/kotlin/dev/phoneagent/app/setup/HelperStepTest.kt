@@ -12,7 +12,7 @@ class HelperStepTest {
     fun `before the first launch the helper step is working, and says a refusal from before may be retried`() {
         assertEquals(StepView(SetupStep.HELPER, StepStatus.WORKING), helper(NO_HELPER))
         assertEquals(
-            StepView(SetupStep.HELPER, StepStatus.WORKING, SetupIssue.UNAUTHORIZED_RETRY),
+            StepView(SetupStep.HELPER, StepStatus.WORKING, SetupIssue.UNAUTHORIZED_RETRYING),
             helper(NO_HELPER.copy(lastRefused = true)),
         )
     }
@@ -209,6 +209,7 @@ class HelperStepTest {
                 SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.NOT_PAIRED to emptyList(),
                 SetupIssue.IDENTITY_REPLACED to emptyList(),
+                SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
                 SetupIssue.UNAUTHORIZED_PERSISTENT to retry,
                 SetupIssue.HELPER_STOPPED to retry,

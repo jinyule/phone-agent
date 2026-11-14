@@ -63,6 +63,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
         SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
         SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
+        SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
         SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,
         SetupIssue.HELPER_STOPPED to R.string.setup_issue_helper_stopped,

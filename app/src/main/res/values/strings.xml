@@ -265,7 +265,8 @@
     <string name="setup_issue_wireless_debugging_unreadable">This app cannot read whether wireless debugging is on. Check it in the developer options.</string>
     <string name="setup_issue_not_paired">This app is not paired with wireless debugging yet.</string>
     <string name="setup_issue_identity_replaced">This app\'s pairing key was lost (for example, the system credentials were cleared). Pair once more.</string>
-    <string name="setup_issue_unauthorized_retry">Wireless debugging may not have authorised this app. Retrying.</string>
+    <string name="setup_issue_unauthorized_retrying">Wireless debugging may not have authorized this app. Retrying.</string>
+    <string name="setup_issue_unauthorized_retry">The system may not have authorized this app. Tap Retry.</string>
     <string name="setup_issue_unauthorized_persistent">Wireless debugging keeps refusing this app\'s key. Most often the system forgot the pairing: by default it forgets a wireless pairing 7 days after it was made, unless Disable adb authorization timeout is on in the developer options. The pairing may also have been removed in the system settings, or another app may be posing as wireless debugging. Pair again.</string>
     <string name="setup_issue_helper_stopped">The enhanced service is not running.</string>
     <string name="setup_issue_no_connection">Cannot reach wireless debugging. It may have been turned off, or the network just changed.</string>

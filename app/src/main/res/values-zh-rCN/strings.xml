@@ -263,7 +263,8 @@
     <string name="setup_issue_wireless_debugging_unreadable">本 App 读不到无线调试是否打开，请在开发者选项里确认一下。</string>
     <string name="setup_issue_not_paired">本 App 还没有和无线调试配对。</string>
     <string name="setup_issue_identity_replaced">本 App 的配对密钥丢失了（例如清除了系统凭据），需要重新配对一次。</string>
-    <string name="setup_issue_unauthorized_retry">无线调试可能没有授权本 App，正在重试。</string>
+    <string name="setup_issue_unauthorized_retrying">无线调试可能没有授权本 App，正在重试。</string>
+    <string name="setup_issue_unauthorized_retry">系统可能没有授权本 App，请点“重试”。</string>
     <string name="setup_issue_unauthorized_persistent">无线调试一直拒绝本 App 的密钥。最常见的原因是系统忘掉了这次配对：默认在无线配对 7 天以后就会忘掉，除非在开发者选项里打开了“停用 adb 授权超时”。也可能是在系统设置里取消了配对，或者有别的应用在冒充无线调试。请重新配对。</string>
     <string name="setup_issue_helper_stopped">增强服务没有在运行。</string>
     <string name="setup_issue_no_connection">连不上无线调试。它可能已经关了，或者刚换了网络。</string>

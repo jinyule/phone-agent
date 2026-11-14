@@ -48,7 +48,16 @@ internal enum class SetupIssue {
     NOT_PAIRED,
     IDENTITY_REPLACED,
 
-    /** adbd may have refused our key ([LaunchKind.UNAUTHORIZED] fewer than [SetupConfig.unauthorizedRepeats] times). */
+    /**
+     * adbd refused our key last time, and the launch this process has asked for has no outcome yet:
+     * a hint on a step the app is at.
+     */
+    UNAUTHORIZED_RETRYING,
+
+    /**
+     * adbd may have refused our key ([LaunchKind.UNAUTHORIZED] fewer than
+     * [SetupConfig.unauthorizedRepeats] times in a row): try again.
+     */
     UNAUTHORIZED_RETRY,
 
     /** adbd refused our key [SetupConfig.unauthorizedRepeats] launches in a row: pair again. */
@@ -236,7 +245,7 @@ internal class SetupSteps(
             else -> {
                 val issue = launchIssue(facts)
                 if (issue == null) {
-                    val hint = if (facts.launch == null && facts.lastRefused) SetupIssue.UNAUTHORIZED_RETRY else null
+                    val hint = if (facts.launch == null && facts.lastRefused) SetupIssue.UNAUTHORIZED_RETRYING else null
                     StepView(step, StepStatus.WORKING, hint)
                 } else {
                     view(step, StepStatus.TODO, issue)
@@ -423,8 +432,10 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
         }
 
-        // Pairing comes with the pairing notification; these are reported, not retried.
+        // Pairing comes with the pairing notification, a refusal from before waits for the launch
+        // under way, and the rest are reported, not retried.
         SetupIssue.NOT_PAIRED,
+        SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.IDENTITY_REPLACED,
         SetupIssue.NO_NONCE,
         SetupIssue.COMMAND_TOO_LONG,
