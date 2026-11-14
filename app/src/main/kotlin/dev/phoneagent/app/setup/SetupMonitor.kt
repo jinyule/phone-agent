@@ -2,8 +2,10 @@ package dev.phoneagent.app.setup
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.LaunchReport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -53,7 +55,8 @@ internal data class SetupState(
  * collection and again at every change [source] reports or [refresh] asks for, and derives the
  * steps with [SetupSteps] under [config]. It watches only while collected, and
  * [SetupConfig.keepWatchingMs] after the last collector left. Reads that pile up while one runs
- * collapse into one. [diagnose] makes "copy diagnostics" of a state.
+ * collapse into one. A read that fails is logged by its class and leaves the state as it was; the
+ * next change or refresh reads again. [diagnose] makes "copy diagnostics" of a state.
  *
  * None of what the user can do from here writes a setting: [retry] asks for a helper launch.
  */
@@ -83,11 +86,24 @@ internal class SetupMonitor(
         merge(source.changes, refreshes)
             .onStart { emit(Unit) }
             .conflate()
-            .map {
-                val facts = source.read()
+            .mapNotNull {
+                val facts = readOrNull() ?: return@mapNotNull null
                 SetupState(facts, steps.evaluate(facts), retrying(facts, source.launches()))
             }.flowOn(io)
             .stateIn(scope, SharingStarted.WhileSubscribed(config.keepWatchingMs), null)
+
+    /** The facts now, or `null` when reading them failed: in the screens' scope it would end the process. */
+    @Suppress("TooGenericExceptionCaught") // System services may throw anything; the next read may work.
+    private fun readOrNull(): SetupFacts? =
+        try {
+            source.read()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            // Its message may hold a setting's value: only its class.
+            Log.w(TAG, "cannot read the setup: ${failed.javaClass.name}")
+            null
+        }
 
     private fun retrying(
         facts: SetupFacts,
@@ -141,3 +157,5 @@ internal class SetupMonitor(
         }
     }
 }
+
+private const val TAG = "PhoneAgentSetup"

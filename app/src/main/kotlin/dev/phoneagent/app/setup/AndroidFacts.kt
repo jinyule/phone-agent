@@ -38,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
  * - the helper, the launch reports and rounds, and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
+ * A registration that fails undoes those made before it, and the failure ends [changes].
  *
  * Making one touches no disk, as the screens make it on the main thread: the pairing record and
  * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
@@ -99,7 +100,6 @@ internal class AndroidFacts(
                         trySend(Unit)
                     }
                 }
-            for (uri in watched()) resolver.registerContentObserver(uri, false, observer)
             val connectivity = app.getSystemService(ConnectivityManager::class.java)
             val wifi =
                 object : ConnectivityManager.NetworkCallback() {
@@ -113,17 +113,29 @@ internal class AndroidFacts(
                         trySend(Unit)
                     }
                 }
-            connectivity.registerNetworkCallback(WIFI_REQUEST, wifi)
-            val listening = helper.value.addListener { trySend(Unit) }
+            val observing =
+                watched().map { uri ->
+                    {
+                        resolver.registerContentObserver(uri, false, observer)
+                        AutoCloseable { resolver.unregisterContentObserver(observer) }
+                    }
+                }
+            val watching =
+                registered(
+                    observing +
+                        {
+                            connectivity.registerNetworkCallback(WIFI_REQUEST, wifi)
+                            AutoCloseable { connectivity.unregisterNetworkCallback(wifi) }
+                        } +
+                        { helper.value.addListener { trySend(Unit) } },
+                )
             launch {
                 delay(config.wifiAnswerMs)
                 wifiAnswered = true
                 trySend(Unit)
             }
             awaitClose {
-                listening.close()
-                connectivity.unregisterNetworkCallback(wifi)
-                resolver.unregisterContentObserver(observer)
+                watching.close()
                 wifiNetworks.clear()
                 wifiAnswered = false
             }
@@ -152,6 +164,20 @@ internal class AndroidFacts(
                 config,
             )
     }
+}
+
+/**
+ * Makes [registrations] in order, each returning how to undo it, and returns what undoes them all,
+ * the last first. When one throws, those made before it are undone and the failure goes on.
+ */
+internal fun registered(registrations: List<() -> AutoCloseable>): AutoCloseable {
+    val made = ArrayDeque<AutoCloseable>()
+    try {
+        for (registration in registrations) made.addFirst(registration())
+    } finally {
+        if (made.size < registrations.size) made.forEach(AutoCloseable::close)
+    }
+    return AutoCloseable { made.forEach(AutoCloseable::close) }
 }
 
 /** Any Wi-Fi network, also one without internet: wireless debugging needs none. */
