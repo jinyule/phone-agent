@@ -110,7 +110,7 @@ class RegexPortabilityReceiverTest {
     }
 
     @Test
-    fun `a call with no receiver of a fun its file declares is that fun's`() {
+    fun `a call with no receiver named as a fun of its file is no finding when its pattern cannot be read`() {
         // The shape of ToolServer.accept on wp/10-toolserver (b373773c), and one in a template's code.
         val source =
             """
@@ -124,5 +124,22 @@ class RegexPortabilityReceiverTest {
             internal val own = "a".run { toPattern() }
             """.trimIndent()
         assertEquals(emptyList<String>(), found(source))
+    }
+
+    @Test
+    fun `a call with no receiver named as a fun of its file is checked when its pattern can be read`() {
+        // claude-r4.md S2: reports/wp-icu/claude-r4-evidence/probes-miss/{V07UnrelatedFun,V10IteratorOverScanner}.kt.
+        val source =
+            """
+            package dev.phoneagent.core.reviewprobe
+            private fun next(x: Any): String = x.toString()
+            internal fun v7(s: String): String = with(scannerFor(s)) { next(SEP) }
+            internal fun v7b(): String = next(1)
+            internal fun java.util.Scanner.words(): Iterator<String> = object : Iterator<String> {
+                override fun hasNext(): Boolean = hasNext(SEP)
+                override fun next(): String = next(SEP)
+            }
+            """.trimIndent()
+        assertEquals(listOf("3 ${BS}s", "6 ${BS}s", "7 ${BS}s"), found(source))
     }
 }
