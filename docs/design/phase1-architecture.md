@@ -362,7 +362,7 @@ interface IPrivilegedCore {
   - `createDisplay` → 非负是 displayId，`DisplayResult.REFUSED`(-2) 是参数不合规或 API 34 以下，`DisplayResult.FAILED`(-1) 是系统拒绝，或者 IME 策略设不成 LOCAL、回读不是 LOCAL、回读不了（屏已被释放，释放失败时进待清理集合；后几条协议 3 起，"回读不了"协议 4 起）；
   - `grantSelf` → `GrantResult`：0 已授予、1 不在白名单、2 失败；
   - `probe` → `ProbeKeys`：`steps`/`results` 两个平行数组，每项是 `ok` 或失败原因，外加 `ok` 总判定；协议 4 起多一步 `lock`，锁屏状态读得到就是 `ok`（锁没锁都算），读不到写原因、`ok` 为 false；协议 5 起 `release` 一步如实报告释放失败；
-  - `mainArrivals` → `ArrivalKeys`：任务、包名、页面、用户、时间、来自哪块屏、是否同一任务、是否普通页面、此刻在哪块屏（Bundle 里没有对象列表，所以用平行数组）。
+  - `mainArrivals` → `ArrivalKeys`：任务、包名、页面、用户、时间、来自哪块屏、是否同一任务、是否普通页面、此刻在哪块屏（Bundle 里没有对象列表，所以用平行数组）；协议 8 起还有任务本身的包名（`BASE_PACKAGE`，任务最早那一页的；顶上可能是别的 App 的页面，比如权限框）。回答之前助手再读一次主屏，到窗口结束后 2 s 为止都读，读到的变化照样记下（协议 8 起；之前窗口最后 2 s 和窗口结束以后都不读）。
 
 **助手自己保证的几条**（无论 App 传什么，WP12 B 段）：
 - 只往自己建的屏启动、注入；主屏和别人的屏一律拒绝。
@@ -373,7 +373,7 @@ interface IPrivilegedCore {
 - 解除静音只恢复本助手账本里记过的包；没记过的包什么都不做，也不执行 `appops`。静音前的原模式写不进账本文件就不静音；启动时恢复账本只认格式合法的行。
 - 锁屏时什么都不启动（`StartResult.LOCKED`）。锁屏状态读自 `IWindowManager.isKeyguardLocked()`，读不到就当作锁屏，`probe()` 的 lock 一项报出原因（协议 4 起）；不用 `KeyguardManager`，它在调用失败时会回答"没锁"。
 - 冷启动只在"这个 App 的任务全在这块屏上"时才 force-stop，否则降级为普通启动并返回 `COLD_IGNORED`。
-- `moveTask` 只认 agent 自己启动的任务，以及盯主屏期间冒上来的任务（跳出回收）；用户自己的任务不会被拉进后台屏。
+- `moveTask` 只认 agent 自己启动的任务，以及盯主屏期间冒上来的任务（跳出回收；协议 8 起含窗口结束后 2 s 内 `mainArrivals` 最后一眼看到的）；用户自己的任务不会被拉进后台屏。
 - `injectKey` 只放行导航和编辑键；音量、电源、Home、最近任务、助手、相机、媒体键作用于整机，一律拒绝。
 - `injectStroke` 校验点数、时间单调、总时长和坐标是否在本屏内。
 - `grantSelf` 只接受 `WRITE_SECURE_SETTINGS`，写完回读确认。
