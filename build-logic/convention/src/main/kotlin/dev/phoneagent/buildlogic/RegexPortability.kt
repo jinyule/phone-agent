@@ -418,8 +418,9 @@ object RegexPortability {
 
     /**
      * Whether the name at [i] is one a `fun` declares (`fun next(`, `fun Scanner.next(`), not a call.
-     * One with type parameters (`fun <T> next(`) is not seen, so it is read as a call: reported,
-     * never missed.
+     * One with type parameters (`fun <T> next(`), a nullable receiver (`fun Scanner?.skip(`) or a
+     * receiver with type arguments (`fun List<String>.next(`) is not seen, so it is read as a call:
+     * reported, never missed.
      */
     private fun declared(
         tokens: List<KotlinToken>,
