@@ -800,8 +800,9 @@ object RegexPortability {
             }
 
             /**
-             * The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, `@get:A`, with its arguments,
-             * or the annotations in brackets (`@[A B]`, `@get:[A]`).
+             * The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, with its arguments, or the
+             * annotations in brackets (`@[A B]`). One with a use-site target (`@get:A`, `@get:[A]`) is read
+             * the same way; code that compiles has it before a property, never before a getter.
              */
             private fun annotationEnd(at: Int): Int {
                 var i = at + 1

@@ -252,6 +252,8 @@ class RegexPortabilityTest {
 
     @Test
     fun `a get with no body keeps the value, a getter after an annotation with a use-site target does not`() {
+        // `@get:` before a getter does not compile (claude-r4 N2): the second half pins only that the getter
+        // check reads past a use-site target, which code that compiles has before a property alone.
         val source =
             """
             private val bare = "a.b"
@@ -266,15 +268,17 @@ class RegexPortabilityTest {
 
     @Test
     fun `a getter after annotations in brackets does not resolve`() {
-        // reports/wp-icu/claude-r3-evidence/probes/G1MultiAnnotation.kt, then a use-site target and brackets inside.
+        // reports/wp-icu/claude-r3-evidence/probes/G1MultiAnnotation.kt, then two annotations in brackets
+        // (claude-r4-evidence/probes-s2/G16BracketsTwo.kt) and brackets inside. `@get:[…]` before a getter
+        // does not compile ("'@get:' annotations can only be applied to property declarations", claude-r4 N2).
         val source =
             """
             private val g1: String = "x"
                 @[Suppress("x")] get() = field + "${BS}${BS}s+"
             val a = Regex(g1)
-            val targeted = "x"
-                @get:[Suppress("x") Deprecated("y")] get() = field + "."
-            val b = Regex(targeted)
+            val two = "x"
+                @[Suppress("x") Synchronized] get() = field + "."
+            val b = Regex(two)
             val nested = "x"
                 @[Suppress(names = ["x"])] get() = field + "."
             val c = Regex(nested)
