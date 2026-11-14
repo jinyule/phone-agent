@@ -305,17 +305,18 @@ object RegexPortability {
         val member = tokens.word(i + 2)
         val call = next.isMark('(') && !declared(tokens, i)
         val called = call && before.isMark('.')
+        // `::`, not an elvis's `?:`, before the name.
+        val reference = before.isMark(':') && tokens.getOrNull(i - 2).isMark(':')
         // No receiver written: an extension's own, or a scope function's (`with(scanner) { next(SEP) }`).
-        val bare = call && !before.isMark('.') && !before.isMark(':') && word !in functions
+        val bare = call && !before.isMark('.') && !reference && word !in functions
         return when {
             // A reference (`::Regex`, `Pattern::compile`, `scanner::next`).
-            before.isMark(':') && tokens.getOrNull(i - 2).isMark(':') && word in REFERENCED -> {
+            reference && word in REFERENCED -> {
                 Operands(null)
             }
 
             // `Pattern::matches`; `Regex::matches` takes no pattern.
-            before.isMark(':') && tokens.getOrNull(i - 2).isMark(':') && word == "matches" &&
-                tokens.word(i - 3) == PATTERN -> {
+            reference && word == "matches" && tokens.word(i - 3) == PATTERN -> {
                 Operands(null)
             }
 

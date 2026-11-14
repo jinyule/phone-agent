@@ -73,5 +73,6 @@ val factoryHasNext = scannerFor("a").hasNext(SEP)
 val factorySkip = scannerFor("a").skip(SEP)
 val implicitNext = with(scannerFor("a")) { next(SEP) }
 val implicitToRegex = with("a") { toRegex() }
+val elvisNext = with(scannerFor("a")) { null ?: next(SEP) }
 val nextReference = listOf(SEP).map(scannerFor("a")::next)
 val matchesReference = listOf("a").any { Pattern::matches.invoke(it, "a") }

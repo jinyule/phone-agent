@@ -48,6 +48,22 @@ class RegexPortabilityReceiverTest {
     }
 
     @Test
+    fun `a call on an implicit receiver after an elvis is read as one`() {
+        // claude-r4.md S1: reports/wp-icu/claude-r4-evidence/probes-miss/{V05ElvisNext,V06ElvisToRegex,V17ElvisNewline}.kt.
+        val source =
+            """
+            package dev.phoneagent.core.reviewprobe
+            internal fun v5(s: String, cached: String?): String = with(scannerFor(s)) { cached ?: next(SEP) }
+            internal fun v6(cached: Regex?): Regex = with("${BS}${BS}s+") { cached ?: toRegex() }
+            internal fun v17(s: String, cached: String?): String = with(scannerFor(s)) {
+                cached
+                    ?: next(SEP)
+            }
+            """.trimIndent()
+        assertEquals(listOf("2 ${BS}s", "3 unresolved", "6 ${BS}s"), found(source))
+    }
+
+    @Test
     fun `a reference to a Scanner's pattern call or to Pattern's matches is unresolved`() {
         // reports/wp-icu/claude-r3-evidence/probes/{S1NextRef,S2DelimiterRef,S9HasNextRef,R6PatternMatchesRef}.kt,
         // then each name once.
