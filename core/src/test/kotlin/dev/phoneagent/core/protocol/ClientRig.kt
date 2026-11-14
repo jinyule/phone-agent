@@ -48,7 +48,7 @@ import kotlin.time.TimeSource
  * time), launched the way the app is to launch them (design §3.1): the driver as the plan's model,
  * wrapped in a strict [ReplayChecker] (every request must be rebuilt from the log, AGENTS §3.1;
  * without [replay], unwrapped, for a test that counts the log's reads), the MCP instructions as
- * system blocks, [ClientConfig.loopConfig], the default interceptors. Task n lives in
+ * system blocks, [ClientConfig.loopConfig], [interceptors] (the defaults). Task n lives in
  * `sessions/pc<n>`, with task id `pc-<n>`. Defaults: every verdict Allow, intents by risk class.
  */
 @Suppress("LongParameterList") // Every parameter has a default; tests name the few they change.
@@ -64,6 +64,10 @@ internal class ClientRig(
     /** When given, the tools of each task, built for the driver's vision (as the app builds the presenter). */
     val toolsFor: ((vision: Boolean) -> List<Tool>)? = null,
     val replay: Boolean = true,
+    /** The loop's extensions of every task. */
+    val interceptors: Interceptors = Interceptors(),
+    /** Stands in for each task's model (the driver), inside the replay check. */
+    val wrapModel: (ChatModel) -> ChatModel = { it },
     /** What the tasks' session files are read and written through, over [storage]. */
     sessionStorage: (StoragePort) -> StoragePort = { it },
 ) {
@@ -104,7 +108,7 @@ internal class ClientRig(
             val files = SessionFiles(sessions, StoragePath("sessions/pc$n"))
             val plan =
                 RequestPlan(
-                    if (replay) ReplayChecker(files, strict = true).wrap(model) else model,
+                    if (replay) ReplayChecker(files, strict = true).wrap(wrapModel(model)) else wrapModel(model),
                     McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT),
                     own.map { it.def },
                 )
@@ -119,7 +123,7 @@ internal class ClientRig(
                     screen = screen,
                     clock = clock,
                     config = config.loopConfig(),
-                    interceptors = Interceptors(),
+                    interceptors = interceptors,
                     timeSource = timeSource,
                 )
             ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
