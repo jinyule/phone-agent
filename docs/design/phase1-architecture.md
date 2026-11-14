@@ -517,7 +517,12 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 | `toolPostExecute` | 每个调用有结果之后（执行、拒绝、转交都算） | `PostExecuteInput(call, tool, result)` → `PostExecuteResult(result, context)` | 替换结果；附加上下文（进 nextStep） | LoopGuard（含重复调用提醒）、OutwardPacing、KnowledgeNotice |
 | `turnStopping` | 有最终回答且 nextStep 里没有 steer 时 | `TurnStoppingInput(turn, step, continuations, reply)` → `End` / `Continue(context)` | 继续本 turn（受续跑上限约束） | TodoContinuation（M3） |
 
-跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它在 App 侧后台屏 ScreenPort 的装饰层里，包住 `act` 和 `launch`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
+跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它是 App 侧后台屏 ScreenPort 的装饰层 `SpillWatch`，包住 `act`、`launch` 和 `snapshot`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件（用户在主屏上的点按）、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
+- 每个动作：开一个观察窗口（`SurfaceConfig.spillWindowMs`，默认 6 s，范围 1–30 s，加载时校验），动作后用 `SpillJudge`（移植 Mika 的 MainScreenSpill）判这段时间冒到主屏的任务。不是用户打开的，挪回后台屏、静音，重新读屏作为 `after`，effect 是 `SPILLED_BACK`；落在用户正在用的 App 里的不挪，effect 是 `OPENED_FOR_USER`（两种都有时报后者）。本 App 和按 HOME 解析出来的桌面不算跳出。
+- 迟到（D6）：下一个 `act` / `launch` 和 `snapshot` 之前，上一个窗口还没结束就再判一次，判过的不再判。有要挪回的，挪回以后这个动作不执行，返回 `Failed` 加 `SPILLED_BACK` 和新读的屏：动作是按换掉之前的那一屏判的 policy。`snapshot` 就读挪回以后的屏。窗口结束以后不再查：用户的点按只记到窗口结束。
+- 接管：`handToUser` 结束当前观察，交出到收回之间不开新的观察，用户在主屏上的操作不会被当成跳出。
+- 反方向：用户把后台屏上的 App 拿到主屏（从最近任务或桌面打开），只解除静音，不挪，不加新的 effect。
+- 挪回来的屏照常经过运行时的屏幕判定（下面"屏幕判定"）：名单里的 App 也挪回，屏被扣下（D17）。
 
 主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
 
@@ -819,9 +824,13 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
                  → 批准后读新屏、在新屏上复核（读不到就以 screen=null 复核；再要确认最多再问 1 次）
        Allow   ↓
   6. 工具超时内跑 toolExecute 链：[写 tool/started → 刷盘 → ScreenPort.act → awaitChange → 回读快照 → 写 tool/executed]
-       后台屏上，ScreenPort.act / launch 内部（§3.8，不是拦截器）：watchMainScreen(跳出窗口，配置项，默认 6 s，范围 1–30 s)
-       → 动作 → mainArrivals：期间有非用户打开的任务冒到主屏 → moveTask 挪回 → 重新读屏作为 after → effect = SPILLED_BACK
-       → 跳出落在用户正在用的 App 里（同一个任务换了一页，或者用户已经在点它）：不挪 → effect = OPENED_FOR_USER
+       后台屏上，ScreenPort 的装饰层 SpillWatch 里（§3.8，不是拦截器）：
+         迟到检查：上一个跳出窗口还没结束 → mainArrivals → 有没判过的跳出 → moveTask 挪回 → 重新读屏
+           → 这个动作不执行：Failed + effect = SPILLED_BACK（snapshot 之前也查，挪回以后再读）
+         watchMainScreen(跳出窗口 spillWindowMs，默认 6 s，范围 1–30 s)，主屏上的用户点按记到窗口结束；接管期间不开窗口
+         → 动作 → mainArrivals：期间有非用户打开的任务冒到主屏 → moveTask 挪回、静音 → 重新读屏作为 after → effect = SPILLED_BACK
+         → 跳出落在用户正在用的 App 里（同一个任务换了一页，或者用户已经在点它）：不挪 → effect = OPENED_FOR_USER
+         → 用户把后台屏上的 App 拿到了主屏：只解除静音
   7. toolPostExecute 链：计算差分与效果 → LoopGuard → 节奏控制 → 知识提示 → 写 tool/result
   8. 附加的上下文进 nextStep → step/end → 下一个 step
 ```
