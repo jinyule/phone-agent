@@ -55,12 +55,12 @@ internal enum class SetupIssue {
     UNAUTHORIZED_RETRYING,
 
     /**
-     * adbd may have refused our key ([LaunchKind.UNAUTHORIZED] fewer than
-     * [SetupConfig.unauthorizedRepeats] times in a row): try again.
+     * adbd may have refused our key ([LaunchKind.UNAUTHORIZED], fewer than
+     * [SetupConfig.unauthorizedRepeats] refusals in a row on record): try again.
      */
     UNAUTHORIZED_RETRY,
 
-    /** adbd refused our key [SetupConfig.unauthorizedRepeats] launches in a row: pair again. */
+    /** adbd refused our key [SetupConfig.unauthorizedRepeats] times in a row, across processes: pair again. */
     UNAUTHORIZED_PERSISTENT,
 
     /** The helper is not running and the last launch says nothing that still holds: try again. */
@@ -137,9 +137,10 @@ internal data class SetupView(
 /**
  * Tunables of the setup, validated on construction (AGENTS §4).
  *
- * @property unauthorizedRepeats after this many launches in a row that adbd refused, the user is
- *   asked to pair again rather than to try again: one refusal may be adbd going away right after
- *   the handshake (m2-notes, WP13 r1 S1). 1..[MAX_REPEATS].
+ * @property unauthorizedRepeats after this many searches in a row that adbd refused, counted across
+ *   processes by the pairing record ([SetupFacts.refusals]), the user is asked to pair again rather
+ *   than to try again: one refusal may be adbd going away right after the handshake (m2-notes,
+ *   WP13 r1 S1). 1..[MAX_REPEATS].
  * @property wifiAnswerMs how long after the setup starts watching the system gets to report a
  *   connected Wi-Fi network before none counts as no Wi-Fi (until then Wi-Fi is unknown).
  *   1..[MAX_WAIT_MS].
@@ -245,7 +246,8 @@ internal class SetupSteps(
             else -> {
                 val issue = launchIssue(facts)
                 if (issue == null) {
-                    val hint = if (facts.launch == null && facts.lastRefused) SetupIssue.UNAUTHORIZED_RETRYING else null
+                    val refusedBefore = facts.launch == null && facts.refusals > 0
+                    val hint = if (refusedBefore) SetupIssue.UNAUTHORIZED_RETRYING else null
                     StepView(step, StepStatus.WORKING, hint)
                 } else {
                     view(step, StepStatus.TODO, issue)
@@ -271,8 +273,10 @@ internal class SetupSteps(
                 if (facts.wirelessDebugging == true) SetupIssue.HELPER_STOPPED else SetupIssue.WIRELESS_DEBUGGING_OFF
             }
 
+            // Counted by the pairing record, across processes: each process starts a run of
+            // reports over (the launch's repeats, for the diagnostics only).
             LaunchKind.UNAUTHORIZED -> {
-                val persists = launch.repeats >= config.unauthorizedRepeats
+                val persists = facts.refusals >= config.unauthorizedRepeats
                 if (persists) SetupIssue.UNAUTHORIZED_PERSISTENT else SetupIssue.UNAUTHORIZED_RETRY
             }
 

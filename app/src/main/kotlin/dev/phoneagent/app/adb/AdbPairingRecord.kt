@@ -24,9 +24,10 @@ internal enum class NotPairedReason {
 
 /**
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
- * identity is paired and, when not, why, and the fingerprint of the identity that paired; whether
- * adbd refused it the last time; and the port a helper last handed off through. All are written
- * with `apply`: a lost write only makes the next search longer, or asks for one pairing more.
+ * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
+ * times in a row adbd refused it; and the port a helper last handed off through. All are written
+ * with `apply`: a lost write only makes the next search longer, asks for one pairing more, or
+ * counts one refusal less.
  *
  * Anything on this device can pose as adbd (ADR 2026-11-03-adb-trust-model), so nothing it can
  * answer is taken as final: a refusal keeps the pairing, and a port is cached only after a helper,
@@ -50,10 +51,14 @@ internal class AdbPairingRecord(
         }
 
     /**
-     * Whether a search ended on UNAUTHORIZED, with no launch connecting and no pairing succeeding
-     * since. Searches that fail otherwise say nothing about our key and leave it.
+     * How many searches in a row ended on UNAUTHORIZED, with no launch connecting and no pairing
+     * succeeding since: 0 when none did. Searches that fail otherwise say nothing about our key and
+     * leave it. Kept across processes, where a launch report's run starts over (design §8.2).
      */
-    val lastRefused: Boolean get() = prefs.getBoolean(KEY_REFUSED, false)
+    val refusals: Int get() = prefs.getInt(KEY_REFUSALS, 0)
+
+    /** Whether the last search ended on UNAUTHORIZED, with nothing connecting since: [refusals] > 0. */
+    val lastRefused: Boolean get() = refusals > 0
 
     /**
      * The cache `AdbConnectPort` reads; what it saves there (its first connection) is dropped, since
@@ -100,7 +105,7 @@ internal class AdbPairingRecord(
                 putBoolean(KEY_PAIRED, true)
                 putString(KEY_FINGERPRINT, fingerprint)
                 remove(KEY_NOT_PAIRED)
-                putBoolean(KEY_REFUSED, false)
+                putRefusals(0)
             }
         }
     }
@@ -129,7 +134,7 @@ internal class AdbPairingRecord(
      * A failed search: one that tried the cached port forgets it. One that ended on UNAUTHORIZED
      * (already tried twice by `AdbConnectPort`): adbd no longer knows our key, or something posing
      * as adbd answered first. The pairing is kept and the next request tries again; the refusal is
-     * recorded, and the cached port is forgotten too.
+     * counted, and the cached port is forgotten too.
      */
     private fun failed(failed: PortSearchResult.Failed) {
         val cached = portCache.load()
@@ -138,7 +143,7 @@ internal class AdbPairingRecord(
         if (refused) Log.w(TAG, "adbd refused our key twice; the pairing is kept")
         if (triedCached || refused) {
             prefs.edit {
-                if (refused) putBoolean(KEY_REFUSED, true)
+                if (refused) putRefusals(refusals + 1)
                 remove(KEY_PORT)
             }
         }
@@ -146,7 +151,7 @@ internal class AdbPairingRecord(
 
     /**
      * A launch on a connection to [port] ended with [outcome]: something took our key, so the
-     * refusal is cleared. A handoff caches [port]; no handoff, or a command that failed, forgets the
+     * refusals start over. A handoff caches [port]; no handoff, or a command that failed, forgets the
      * cached port (something posing as adbd may hold it), so the next search asks mDNS and the
      * scan. Other outcomes leave the cache.
      */
@@ -155,7 +160,7 @@ internal class AdbPairingRecord(
         outcome: LaunchOutcome,
     ) {
         prefs.edit {
-            putBoolean(KEY_REFUSED, false)
+            putRefusals(0)
             when (outcome) {
                 is LaunchOutcome.Launched -> putInt(KEY_PORT, port)
 
@@ -171,10 +176,20 @@ internal class AdbPairingRecord(
     }
 }
 
+/**
+ * Records [count] refusals in a row, none as no entry. The boolean that builds before the count
+ * kept (never released) is dropped here, not read.
+ */
+private fun SharedPreferences.Editor.putRefusals(count: Int) {
+    if (count == 0) remove(KEY_REFUSALS) else putInt(KEY_REFUSALS, count)
+    remove(KEY_REFUSED_BEFORE)
+}
+
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val KEY_PAIRED = "paired"
 private const val KEY_NOT_PAIRED = "not_paired"
 private const val KEY_FINGERPRINT = "fingerprint"
-private const val KEY_REFUSED = "refused"
+private const val KEY_REFUSALS = "refusals"
+private const val KEY_REFUSED_BEFORE = "refused"
 private const val KEY_PORT = "port"
 private const val MAX_PORT = 65_535

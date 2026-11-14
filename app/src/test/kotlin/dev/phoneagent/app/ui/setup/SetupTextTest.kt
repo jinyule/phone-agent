@@ -89,7 +89,7 @@ class SetupTextTest {
     ) {
         val views =
             LaunchKind.entries.map { NO_HELPER.copy(launch = report(it)).step(SetupStep.HELPER) } +
-                NO_HELPER.copy(lastRefused = true).step(SetupStep.HELPER)
+                NO_HELPER.copy(refusals = 1).step(SetupStep.HELPER)
         val retry = button(context.getString(actionText(SetupAction.RETRY_LAUNCH)))
         val wrong =
             views.mapNotNull { view ->

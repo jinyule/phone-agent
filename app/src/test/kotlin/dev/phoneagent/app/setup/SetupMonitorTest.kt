@@ -169,7 +169,7 @@ class SetupMonitorTest {
     fun `the steps follow the configured tunables`() =
         runTest {
             val strict = SetupConfig(unauthorizedRepeats = 1)
-            source.facts = NO_HELPER.copy(launch = report(LaunchKind.UNAUTHORIZED))
+            source.facts = NO_HELPER.copy(refusals = 1, launch = report(LaunchKind.UNAUTHORIZED))
             val monitor =
                 SetupMonitor(source, backgroundScope, StandardTestDispatcher(testScheduler), strict, {}, { "" })
             watch(monitor)

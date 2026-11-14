@@ -69,7 +69,7 @@ internal class AndroidFacts(
             developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
-            lastRefused = pairing.lastRefused,
+            refusals = pairing.refusals,
             helperConnected = helper.value.state is HelperState.Connected,
             launch = reports.value,
             permissionGranted =

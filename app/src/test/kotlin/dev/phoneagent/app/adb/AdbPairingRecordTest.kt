@@ -121,6 +121,44 @@ class AdbPairingRecordTest {
         val next = AdbPairingRecord(prefs)
         assertTrue(next.isPaired)
         assertTrue(next.lastRefused)
+        assertEquals(1, next.refusals)
+    }
+
+    @Test
+    fun `refusals in a row add up, other failures leave them, a connection or a pairing starts them over`() {
+        val refused = failed(ConnectFailure.UNAUTHORIZED)
+        repeat(3) { record.searchEnded(refused) }
+        record.searchEnded(failed(ConnectFailure.TIMEOUT))
+        record.pairingEnded(PairingResult.Failed(PairingFailure.WRONG_CODE, "x"), KEY)
+        assertEquals(3, AdbPairingRecord(prefs).refusals)
+        record.connectionEnded(PORT, LaunchOutcome.AlreadyConnected)
+        assertEquals(0, AdbPairingRecord(prefs).refusals)
+        assertFalse(record.lastRefused)
+        record.searchEnded(refused)
+        assertEquals(1, record.refusals)
+        record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY)
+        assertEquals(0, AdbPairingRecord(prefs).refusals)
+    }
+
+    @Test
+    fun `the refusal boolean of builds before the count is not read, and goes when the count is written`() {
+        val writes =
+            listOf<Pair<String, AdbPairingRecord.() -> Unit>>(
+                "refused" to { searchEnded(failed(ConnectFailure.UNAUTHORIZED)) },
+                "connected" to { connectionEnded(PORT, LaunchOutcome.AlreadyConnected) },
+                "paired" to { pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY) },
+            )
+        for ((label, write) in writes) {
+            prefs
+                .edit()
+                .clear()
+                .putBoolean("refused", true)
+                .commit()
+            assertEquals(label, 0, record.refusals)
+            assertFalse(label, record.lastRefused)
+            record.write()
+            assertFalse(label, prefs.contains("refused"))
+        }
     }
 
     @Test

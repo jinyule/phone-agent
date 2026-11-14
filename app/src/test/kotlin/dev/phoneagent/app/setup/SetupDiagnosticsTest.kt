@@ -19,7 +19,7 @@ class SetupDiagnosticsTest {
     fun `the diagnostics list every step, the last launch and the capability`() {
         val facts =
             NO_HELPER.copy(
-                lastRefused = true,
+                refusals = 2,
                 launch = LaunchReport(LaunchKind.UNAUTHORIZED, 1_000, 2, 1),
                 capability = SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, "detail"),
             )
@@ -37,7 +37,7 @@ class SetupDiagnosticsTest {
             ACCESSIBILITY=DONE
             BACKGROUND_SCREEN=WORKING
             launch=UNAUTHORIZED repeats=2 early_exits=1 ago_s=12
-            refused=true capability=PRIVILEGE_NOT_READY
+            refusals=2 capability=PRIVILEGE_NOT_READY
 
             """.trimIndent(),
             text(facts, nowMs = 13_999),
@@ -48,7 +48,7 @@ class SetupDiagnosticsTest {
     fun `without a launch or a capability source they say NONE`() {
         val lines = text(SET_UP).lines()
         assertTrue(lines.contains("launch=NONE"))
-        assertTrue(lines.contains("refused=false capability=NONE"))
+        assertTrue(lines.contains("refusals=0 capability=NONE"))
     }
 
     @Test
@@ -71,7 +71,7 @@ class SetupDiagnosticsTest {
         assertRows(
             rows.map { (capability, name) ->
                 val text = text(SET_UP.copy(capability = capability))
-                Triple("$capability", text.lines().last { it.isNotEmpty() }, "refused=false capability=$name")
+                Triple("$capability", text.lines().last { it.isNotEmpty() }, "refusals=0 capability=$name")
             },
         )
         assertFalse(text(SET_UP.copy(capability = rows[3].first)).contains("SecurityException"))

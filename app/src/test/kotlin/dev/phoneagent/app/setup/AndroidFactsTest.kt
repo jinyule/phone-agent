@@ -86,7 +86,7 @@ class AndroidFactsTest {
                 developerOptions = false,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
-                lastRefused = false,
+                refusals = 0,
                 helperConnected = false,
                 launch = null,
                 permissionGranted = false,
@@ -128,17 +128,18 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `a refusal on record is read`() {
+    fun `the refusals on record are read`() {
         val record = pairingRecordOf(app)
         record.pairingEnded(PairingResult.Paired(PairedDevice("guid")), "fingerprint")
-        record.searchEnded(
+        val refused =
             PortSearchResult.Failed(
                 ConnectResult.Failed(ConnectFailure.UNAUTHORIZED, "refused"),
                 emptyList(),
                 null,
-            ),
-        )
-        assertTrue(facts.read().lastRefused)
+            )
+        record.searchEnded(refused)
+        record.searchEnded(refused)
+        assertEquals(2, facts.read().refusals)
     }
 
     @Test

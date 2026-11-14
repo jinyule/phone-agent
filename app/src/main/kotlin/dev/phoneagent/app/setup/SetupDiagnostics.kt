@@ -37,7 +37,7 @@ internal object SetupDiagnostics {
                     "launch=${launch.kind} repeats=${launch.repeats} early_exits=${launch.earlyExits} ago_s=$agoS",
                 )
             }
-            appendLine("refused=${facts.lastRefused} capability=${capabilityName(facts.capability)}")
+            appendLine("refusals=${facts.refusals} capability=${capabilityName(facts.capability)}")
         }
 
     private fun capabilityName(capability: SurfaceCapability?): String =

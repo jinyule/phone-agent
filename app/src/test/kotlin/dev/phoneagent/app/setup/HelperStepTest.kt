@@ -13,13 +13,13 @@ class HelperStepTest {
         assertEquals(StepView(SetupStep.HELPER, StepStatus.WORKING), helper(NO_HELPER))
         assertEquals(
             StepView(SetupStep.HELPER, StepStatus.WORKING, SetupIssue.UNAUTHORIZED_RETRYING),
-            helper(NO_HELPER.copy(lastRefused = true)),
+            helper(NO_HELPER.copy(refusals = 1)),
         )
     }
 
     @Test
     fun `a launch in this process speaks for itself over the refusal from before`() {
-        val facts = NO_HELPER.copy(lastRefused = true, launch = report(LaunchKind.NO_HANDOFF))
+        val facts = NO_HELPER.copy(refusals = 1, launch = report(LaunchKind.NO_HANDOFF))
         assertEquals(SetupIssue.NO_HANDOFF, helper(facts).issue)
     }
 
@@ -88,22 +88,27 @@ class HelperStepTest {
     }
 
     @Test
-    fun `a refusal asks to pair again only after the configured run of them`() {
+    fun `a refusal asks to pair again only after the configured run of them on record`() {
         fun issue(
-            repeats: Int,
+            refusals: Int,
             config: SetupConfig = SetupConfig(),
+            repeats: Int = 1,
         ) = SetupSteps(config)
-            .evaluate(NO_HELPER.copy(launch = report(LaunchKind.UNAUTHORIZED, repeats)))
+            .evaluate(NO_HELPER.copy(refusals = refusals, launch = report(LaunchKind.UNAUTHORIZED, repeats)))
             .steps
             .single { it.step == SetupStep.HELPER }
             .issue
+        val three = SetupConfig(unauthorizedRepeats = 3)
         assertRows(
             listOf(
                 Triple("1 of 2", issue(1), SetupIssue.UNAUTHORIZED_RETRY),
                 Triple("2 of 2", issue(2), SetupIssue.UNAUTHORIZED_PERSISTENT),
                 Triple("3 of 2", issue(3), SetupIssue.UNAUTHORIZED_PERSISTENT),
-                Triple("2 of 3", issue(2, SetupConfig(unauthorizedRepeats = 3)), SetupIssue.UNAUTHORIZED_RETRY),
-                Triple("3 of 3", issue(3, SetupConfig(unauthorizedRepeats = 3)), SetupIssue.UNAUTHORIZED_PERSISTENT),
+                Triple("2 of 3", issue(2, three), SetupIssue.UNAUTHORIZED_RETRY),
+                Triple("3 of 3", issue(3, three), SetupIssue.UNAUTHORIZED_PERSISTENT),
+                // The run in this process is only for the diagnostics.
+                Triple("1 of 2, 5 in this process", issue(1, repeats = 5), SetupIssue.UNAUTHORIZED_RETRY),
+                Triple("2 of 2, 1 in this process", issue(2, repeats = 1), SetupIssue.UNAUTHORIZED_PERSISTENT),
             ),
         )
     }

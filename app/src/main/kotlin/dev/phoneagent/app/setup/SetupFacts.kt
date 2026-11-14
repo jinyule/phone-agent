@@ -21,8 +21,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property developerOptions `development_settings_enabled`.
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
- * @property lastRefused adbd refused our key in a search, and no launch connected and no pairing
- *   succeeded since (kept across processes, unlike [launch]).
+ * @property refusals how many searches in a row adbd refused our key, with no launch connecting and
+ *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
  * @property launch the last automatic launch in this process, or `null` before the first.
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
@@ -38,7 +38,7 @@ internal data class SetupFacts(
     val developerOptions: Boolean,
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,
-    val lastRefused: Boolean,
+    val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,
     val permissionGranted: Boolean,
