@@ -13,8 +13,10 @@ import dev.phoneagent.app.adapters.screen.TestSystem
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
+import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenDiff
 import dev.phoneagent.core.ports.ScreenPort
@@ -31,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,7 +43,8 @@ import org.junit.runner.RunWith
 
 /**
  * What the agent display's port does about the main display around an action (WP14 design §4.2,
- * D4, D7, D13): over a fake helper, a fake port under it, in virtual time. Which arrivals are
+ * §4.3, D4, D6, D7, D13), late and around a handoff too: over a fake helper, a fake port under it,
+ * in virtual time. Which arrivals are
  * spills is [dev.phoneagent.app.adapters.screen.SpillJudgeTest]'s; here, that the watch feeds the
  * judge what it needs and acts on each verdict.
  */
@@ -58,10 +62,13 @@ class SpillWatchTest {
 
     private val tap = UiAction.Tap(Target.Point(500, 500))
 
-    private fun TestScope.watch(config: SurfaceConfig = SurfaceConfig()): SpillWatch {
+    private fun TestScope.watch(
+        config: SurfaceConfig = SurfaceConfig(),
+        display: HeldDisplay = held,
+    ): SpillWatch {
         inner.clock = { testScheduler.currentTime }
         val options = SpillWatch.Options(config = config, io = StandardTestDispatcher(testScheduler))
-        return SpillWatch(inner, held, { host }, system, options)
+        return SpillWatch(inner, display, { host }, system, options)
     }
 
     /** While the next action runs, [arrivals] come up on the main display, the last one on top. */
@@ -519,6 +526,52 @@ class SpillWatchTest {
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf("act", "act"), inner.calls)
+        }
+
+    // Handoffs (design §4.3)
+
+    @Test
+    fun whileAnAppIsWithTheUserNoWatchIsOpened() =
+        runTest {
+            held.handed = 9
+            comingUp(spill)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(inner.done, outcome)
+            assertEquals(emptyList<String>(), helper.calls)
+        }
+
+    @Test
+    fun whatTheUserOpensDuringAHandoffIsNotTakenForASpillOnceTheAppIsBack() =
+        runTest {
+            val source = FakeSource()
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(helper)
+            runCurrent()
+            val task = TaskId("t1")
+            val display = surfaces.ready(task).displayId
+            // The user's app 3 on the main display, the agent's app 9 on its own.
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            helper.top[display] = 9
+            val watch = watch(display = checkNotNull(surfaces.displayOf(task)))
+            watch.act(tap, null)
+
+            val ticket = surfaces.handToUser(task, HandoffKind.LOGIN)
+            // With the app, the user opens app 5 and comes back to it.
+            val taken = spill.copy(taskId = 9, packageName = MAIL, from = display, at = SINCE + 500)
+            val back = taken.copy(from = SpillJudge.MAIN, at = SINCE + 1_500)
+            helper.arrivals += listOf(taken, spill.copy(taskId = 5, at = SINCE + 1_000), back)
+            system.now = SINCE + 2_000
+            surfaces.takeBack(ticket)
+            // App 5 shows again on the main display once the agent's app left it.
+            helper.arrivals += spill.copy(taskId = 5, from = SpillJudge.MAIN, at = SINCE + 2_100)
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 5
+            system.now = SINCE + 2_500
+
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf("moveTask 9 0", "moveTask 9 $display"), moves)
         }
 
     /**

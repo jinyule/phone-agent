@@ -64,6 +64,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * it was planned on a screen another app has replaced. A snapshot is simply of the screen after
  * the move.
  *
+ * Handoffs (design §4.3): handing an app to the user ends the last watch ([SpillLedger.clear]),
+ * and no watch opens while one is with the user ([HeldDisplay.handed]); nothing the user opens on
+ * the main display meanwhile, or as the app comes back, is taken for a spill.
+ *
  * A helper call that is not answered ([HelperCallException]) is logged and leaves the outcome as
  * the step before it left it: nothing more of the main display is known then. Logs name tasks, not
  * packages.
@@ -160,8 +164,12 @@ private class MainDisplayWatch(
     @Volatile
     private var excluded: Pair<Set<String>, Set<String>>? = null
 
-    /** Starts the watch of one action, the user's taps recorded up to its end; `null` without an answer. */
+    /**
+     * Starts the watch of one action, the user's taps recorded up to its end; `null` while an app is
+     * with the user, or without an answer.
+     */
     suspend fun open(): SpillJudge.Watch? {
+        if (held.handed != null) return null
         val since = system.uptimeMs()
         connection()?.userTaps?.recordUntil(since + windowMs)
         val top =
@@ -278,6 +286,11 @@ internal class SpillLedger {
     /** [watch] is the last action's from now on. */
     fun watching(watch: SpillJudge.Watch) {
         synchronized(this) { this.watch = watch }
+    }
+
+    /** Ends the last action's watch: an app goes to the user (design §4.3). */
+    fun clear() {
+        synchronized(this) { watch = null }
     }
 
     /** Marks the arrivals up to [at] judged (none when `null`); how far they were judged before. */
