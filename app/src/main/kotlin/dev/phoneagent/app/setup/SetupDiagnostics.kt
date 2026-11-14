@@ -3,10 +3,10 @@ package dev.phoneagent.app.setup
 import dev.phoneagent.core.ports.SurfaceCapability
 
 /**
- * "Copy diagnostics" (design §8.4): the setup in enum names, numbers and `true`/`false` only, one
- * `key=value` per token. It never holds free text: no setting value, no capability detail, no port,
- * code, nonce, path or command output, so the user can paste it anywhere. Nothing is uploaded; the
- * screen puts it on the clipboard.
+ * "Copy diagnostics" (design §8.4), one `key=value` per token. Only enum names and version numbers,
+ * and counts, relative seconds and booleans of fixed meaning; no free text, codes, ports, addresses
+ * or names. So no setting value, capability detail, nonce, path or command output either, and the
+ * user can paste it anywhere. Nothing is uploaded; the screen puts it on the clipboard.
  */
 internal object SetupDiagnostics {
     /** The first line, with the format's version. */

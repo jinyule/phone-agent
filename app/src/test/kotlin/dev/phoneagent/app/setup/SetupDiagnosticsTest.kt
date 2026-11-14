@@ -78,8 +78,9 @@ class SetupDiagnosticsTest {
     }
 
     @Test
-    fun `every token after the header is a key with an enum name, a number or a boolean`() {
+    fun `every token after the header is an enum name, a number or a boolean, and only fixed keys count`() {
         val token = Regex("""([a-z_]+|[A-Z_]+)=([A-Z][A-Z0-9_]*|\d+|true|false)""")
+        val detail = "SecurityException at /data/app/~~x==/base.apk:5555 code 123456"
         val samples =
             listOf(
                 SET_UP,
@@ -89,18 +90,24 @@ class SetupDiagnosticsTest {
                     launch = report(LaunchKind.TOO_MANY_EARLY_EXITS, 3, 10),
                 ),
                 NO_HELPER.copy(sdk = 30, accessibilityListed = false, capability = SurfaceCapability.Unknown),
+                NO_HELPER.copy(
+                    refusals = 4,
+                    launch = LaunchReport(LaunchKind.UNEXPECTED_FAILURE, 1_000, 2, 1),
+                    capability = SurfaceCapability.Unavailable(SurfaceUnavailableReason.PROBE_FAILED, detail),
+                ),
             )
-        val stray =
+        val tokens =
             samples.flatMap { facts ->
                 text(facts, nowMs = 99_000)
                     .lines()
                     .drop(1)
-                    .filter {
-                        it.isNotEmpty()
-                    }.flatMap { it.split(' ') }
-                    .filterNot(token::matches)
+                    .filter { it.isNotEmpty() }
+                    .flatMap { it.split(' ') }
             }
-        assertEquals(emptyList<String>(), stray)
+        assertEquals(emptyList<String>(), tokens.filterNot(token::matches))
+        // Counts, relative seconds and versions; a new number needs its meaning fixed here first.
+        val counted = tokens.filter { it.substringAfter('=').all(Char::isDigit) }.map { it.substringBefore('=') }
+        assertEquals(setOf("app", "sdk", "repeats", "early_exits", "ago_s", "refusals"), counted.toSet())
     }
 
     private companion object {
