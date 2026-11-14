@@ -2,7 +2,9 @@ package dev.phoneagent.app.setup
 
 import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -10,7 +12,9 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -24,6 +28,19 @@ class SettingsLinksTest {
 
     /** The setup screens open the settings from their activity. */
     private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+    /** [activity] whose starts throw what [fail] makes of the intent, if anything; records each start's action. */
+    private class Starts(
+        base: Activity,
+        private val fail: (Intent) -> RuntimeException?,
+    ) : ContextWrapper(base) {
+        val tried = mutableListOf<String?>()
+
+        override fun startActivity(intent: Intent) {
+            tried += intent.action
+            fail(intent)?.let { throw it }
+        }
+    }
 
     @Test
     fun `each action opens its settings page, and a retry opens none`() {
@@ -48,23 +65,53 @@ class SettingsLinksTest {
     @Test
     fun `a page this phone has opens as it is`() {
         handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
     }
 
     @Test
     fun `a page this phone lacks opens the settings home instead`() {
         handles(Settings.ACTION_SETTINGS)
-        SettingsLinks.open(activity, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_DEVELOPER_OPTIONS))
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Settings.ACTION_SETTINGS, started.action)
         assertNull(started.extras)
     }
 
     @Test
+    fun `a page that resolves but is gone when started opens the settings home instead`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS)
+        val starts = Starts(activity) { if (it.action == DEVELOPMENT) ActivityNotFoundException("gone") else null }
+        assertTrue(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(DEVELOPMENT, Settings.ACTION_SETTINGS), starts.tried)
+    }
+
+    @Test
+    fun `a page the system does not let this app start opens the settings home instead`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS)
+        val starts = Starts(activity) { if (it.action == DEVELOPMENT) SecurityException("not exported") else null }
+        assertTrue(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(DEVELOPMENT, Settings.ACTION_SETTINGS), starts.tried)
+    }
+
+    @Test
+    fun `when the settings home fails to start too, nothing opened`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS)
+        val starts =
+            Starts(activity) {
+                if (it.action == DEVELOPMENT) SecurityException("not exported") else ActivityNotFoundException("gone")
+            }
+        assertFalse(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(DEVELOPMENT, Settings.ACTION_SETTINGS), starts.tried)
+    }
+
+    @Test
     fun `without even a settings home nothing opens, and nothing breaks`() {
         shadowOf(app).checkActivities(true)
-        SettingsLinks.open(activity, SetupAction.OPEN_WIFI_SETTINGS)
+        assertFalse(SettingsLinks.open(activity, SetupAction.OPEN_WIFI_SETTINGS))
         assertNull(shadowOf(activity).nextStartedActivity)
         val logged = ShadowLog.getLogsForTag("PhoneAgentSetup").map { it.msg }
         assertEquals(listOf("cannot open ${Settings.ACTION_SETTINGS} for OPEN_WIFI_SETTINGS"), logged)
@@ -73,7 +120,7 @@ class SettingsLinksTest {
     @Test
     fun `a retry opens nothing`() {
         handles(Settings.ACTION_SETTINGS)
-        SettingsLinks.open(activity, SetupAction.RETRY_LAUNCH)
+        assertTrue(SettingsLinks.open(activity, SetupAction.RETRY_LAUNCH))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
@@ -90,6 +137,7 @@ class SettingsLinksTest {
 
     private companion object {
         const val PACKAGE = "dev.phoneagent.test"
+        const val DEVELOPMENT = Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
 
         val PAGES: Map<SetupAction, Pair<String, Uri?>?> =
             mapOf(

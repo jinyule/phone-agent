@@ -32,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.Executor
 
 /** The setup page over a view model: what its buttons and "copy diagnostics" do. */
@@ -96,6 +97,16 @@ class SetupDestinationTest {
         val started = shadowOf(app).nextStartedActivity
         assertEquals(Settings.ACTION_SETTINGS, started.action)
         assertEquals(0, launches)
+    }
+
+    @Test
+    fun `a settings button whose page cannot be opened at all says so`() {
+        shadowOf(app).checkActivities(true)
+        show()
+        val open = SetupTags.action(SetupStep.HELPER, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        scrollTo(open)
+        compose.onNodeWithTag(open).performClick()
+        assertEquals(app.getString(R.string.setup_settings_unavailable), ShadowToast.getTextOfLatestToast())
     }
 
     @Test

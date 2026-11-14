@@ -57,23 +57,37 @@ internal object SettingsLinks {
 
     /**
      * Opens [action]'s page from [context], an activity; the settings home when this phone has no
-     * such page. Opens nothing for an action that opens no page, or when not even the settings
-     * home can be opened.
+     * such page or it fails to start. Returns `false` when not even the settings home opens, for
+     * the screen to tell the user; `true` otherwise, also for an action that opens no page.
      */
     fun open(
         context: Context,
         action: SetupAction,
-    ) {
-        val wanted = intentFor(action, context.packageName) ?: return
-        val intent =
-            wanted.takeIf { it.resolveActivity(context.packageManager) != null } ?: Intent(Settings.ACTION_SETTINGS)
+    ): Boolean {
+        val wanted = intentFor(action, context.packageName) ?: return true
+        val page = wanted.takeIf { it.resolveActivity(context.packageManager) != null }
+        return (page != null && started(context, page, action)) ||
+            started(context, Intent(Settings.ACTION_SETTINGS), action)
+    }
+
+    /** Starts [intent] for [action]; `false` when the system cannot or will not. */
+    private fun started(
+        context: Context,
+        intent: Intent,
+        action: SetupAction,
+    ): Boolean =
         try {
             context.startActivity(intent)
-        } catch (noSettings: ActivityNotFoundException) {
-            // A ROM without a settings app at all: the screen stays as it is.
-            Log.w(TAG, "cannot open ${intent.action} for $action", noSettings)
+            true
+        } catch (gone: ActivityNotFoundException) {
+            // Resolved yet gone (disabled meanwhile), or a ROM without a settings app at all.
+            Log.w(TAG, "cannot open ${intent.action} for $action", gone)
+            false
+        } catch (refused: SecurityException) {
+            // The page is not exported to apps, or the ROM guards it; started from a tap, it would crash.
+            Log.w(TAG, "may not open ${intent.action} for $action", refused)
+            false
         }
-    }
 
     private fun highlighted() = Bundle().apply { putString(FRAGMENT_ARGS_KEY, WIRELESS_DEBUGGING_KEY) }
 }

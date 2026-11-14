@@ -290,6 +290,7 @@
     <string name="setup_action_app_info">打开应用信息</string>
     <string name="setup_action_retry">重试</string>
     <string name="setup_retrying">正在重试…</string>
+    <string name="setup_settings_unavailable">打不开系统设置，请自己打开设置。</string>
     <string name="setup_mode_background_screen">任务在后台屏上执行，不占用你眼前的屏幕。</string>
     <string name="setup_mode_main_screen">任务在主屏上执行：你会看到它操作手机，执行时请不要同时使用手机。</string>
     <string name="setup_mode_reason_api_too_old">后台屏需要 Android 14 或更高版本。</string>

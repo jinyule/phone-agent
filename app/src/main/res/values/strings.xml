@@ -292,6 +292,7 @@
     <string name="setup_action_app_info">Open app info</string>
     <string name="setup_action_retry">Retry</string>
     <string name="setup_retrying">Retrying…</string>
+    <string name="setup_settings_unavailable">The system settings cannot be opened from here. Please open Settings yourself.</string>
     <string name="setup_mode_background_screen">Tasks run on a background screen, out of your way.</string>
     <string name="setup_mode_main_screen">Tasks run on the main screen: you see them operate the phone, and should not use it meanwhile.</string>
     <string name="setup_mode_reason_api_too_old">The background screen needs Android 14 or later.</string>
