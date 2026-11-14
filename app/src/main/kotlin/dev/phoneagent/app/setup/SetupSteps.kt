@@ -145,8 +145,8 @@ internal data class SetupView(
  *   than to try again: one refusal may be adbd going away right after the handshake (m2-notes,
  *   WP13 r1 S1). 1..[MAX_REPEATS].
  * @property wifiAnswerMs how long after the setup starts watching the system gets to report a
- *   connected Wi-Fi network before none counts as no Wi-Fi (until then Wi-Fi is unknown).
- *   1..[MAX_WAIT_MS].
+ *   connected Wi-Fi network before none counts as no Wi-Fi (until then Wi-Fi is unknown, and its
+ *   step in progress). 1..[MAX_WAIT_MS].
  * @property keepWatchingMs how long the setup keeps watching the system after its last observer
  *   left (a configuration change, a quick switch to another app). 0..[MAX_WAIT_MS].
  */
@@ -198,7 +198,7 @@ internal class SetupSteps(
         val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
         val steps =
             listOf(
-                launchPath(SetupStep.WIFI, facts, facts.wifi, SetupIssue.NO_WIFI, null),
+                wifi(facts),
                 launchPath(SetupStep.DEVELOPER_OPTIONS, facts, facts.developerOptions, developerOptions, null),
                 launchPath(
                     SetupStep.WIRELESS_DEBUGGING,
@@ -218,6 +218,17 @@ internal class SetupSteps(
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
         return SetupView(steps, mode, reason)
     }
+
+    /**
+     * Wi-Fi, unknown only until the system answers ([SetupConfig.wifiAnswerMs]): the app is at it
+     * then, which holds the setup up, so the current step does not move on and come back.
+     */
+    private fun wifi(facts: SetupFacts): StepView =
+        if (facts.wifi == null && !facts.helperConnected) {
+            StepView(SetupStep.WIFI, StepStatus.WORKING)
+        } else {
+            launchPath(SetupStep.WIFI, facts, facts.wifi, SetupIssue.NO_WIFI, null)
+        }
 
     /** A step on the way to a helper: [met] (`null`: cannot be told), or not needed while a helper runs. */
     private fun launchPath(
