@@ -3,12 +3,17 @@ package dev.phoneagent.app.adapters.screen
 import android.content.Intent
 import android.graphics.Rect
 import android.util.Size
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.surface.HeldDisplay
+import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.app.testing.AppGolden
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceKind
@@ -26,8 +31,9 @@ import dev.phoneagent.privileged.StartResult as HelperStart
 /**
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
  * launch for each answer of the helper, links, HOME, touches without the helper or refused by it, a
- * refused click, typing no level could do. Produced by the real port over a fake helper; core's
- * goldens pin how a tool result frames a reason.
+ * refused click, typing no level could do; the effects of an app coming up on the main display
+ * (WP14 C). Produced by the real port, in its [SpillWatch], over a fake helper; core's goldens pin
+ * how a tool result frames a reason and an effect.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayReasonsGoldenTest {
@@ -170,10 +176,44 @@ class AgentDisplayReasonsGoldenTest {
         return "type into a field that refuses SET_TEXT: ${describe(outcome.status)}"
     }
 
+    /** A tap of a point while an app comes up on the main display, as [SpillWatch] tells it (D7). */
+    private suspend fun TestScope.spills(): List<String> {
+        val lines = ArrayList<String>()
+        val point = UiAction.Tap(Target.Point(500, 500))
+        val cases =
+            listOf(
+                "an app comes up on the main display" to false,
+                "an app comes up on the main display and the user taps it" to true,
+            )
+        for ((name, tapped) in cases) {
+            launcher()
+            helper.arrivals.clear()
+            helper.top.remove(SpillJudge.MAIN)
+            helper.onCall = { call ->
+                if (call.startsWith("injectStroke")) {
+                    helper.arrivals += SPILL
+                    helper.top[SpillJudge.MAIN] = SPILL.taskId
+                    if (tapped) {
+                        host.userTaps.offer(
+                            A11yEvent(SpillJudge.MAIN, CLICKED, SPILL.packageName, null, at = 400),
+                        )
+                    }
+                }
+            }
+            val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+            val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
+            val watched: ScreenPort = SpillWatch(port(), held, { host }, base, options)
+            val outcome = watched.act(point, null)
+            lines += "tap a point; $name: ${describe(outcome.status)}; effect ${outcome.effect}"
+        }
+        helper.onCall = {}
+        return lines
+    }
+
     @Test
     fun theReasonsTheAgentDisplayGivesTheModel() =
         runTest {
-            val lines = launches() + touches() + typing()
+            val lines = launches() + touches() + typing() + spills()
 
             AppGolden.assertMatches("agent-display/reasons.expected.txt", lines.joinToString("\n"))
         }
@@ -184,5 +224,10 @@ class AgentDisplayReasonsGoldenTest {
         const val MAIL = "com.mail"
         const val UNKNOWN_CODE = 99
         const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
+        const val CLICKED = AccessibilityEvent.TYPE_VIEW_CLICKED
+
+        /** A new task on top of the main display, 300 ms into the action (which starts at 0). */
+        val SPILL =
+            MainArrival(7, "com.chat", 0, at = 300, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
     }
 }

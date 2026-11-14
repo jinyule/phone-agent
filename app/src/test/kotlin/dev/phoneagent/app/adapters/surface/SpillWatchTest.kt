@@ -1,0 +1,423 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.adapters.surface
+
+import android.view.accessibility.AccessibilityEvent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.A11yEvent
+import dev.phoneagent.app.adapters.screen.FakeFrameQueue
+import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.FrameSource
+import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.adapters.screen.TestSystem
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.Frame
+import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenDiff
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SnapshotOptions
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TreeQuality
+import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * What the agent display's port does about the main display around an action (WP14 design §4.2,
+ * D4, D7, D13): over a fake helper, a fake port under it, in virtual time. Which arrivals are
+ * spills is [dev.phoneagent.app.adapters.screen.SpillJudgeTest]'s; here, that the watch feeds the
+ * judge what it needs and acts on each verdict.
+ */
+@RunWith(AndroidJUnit4::class)
+class SpillWatchTest {
+    private val helper = FakeHelperCore()
+    private val host = FakeHost()
+    private val system = TestSystem().apply { now = SINCE }
+    private val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+    private val inner = FakePort()
+
+    /** A new task of [CHAT] on top of the main display while the action runs: a spill. */
+    private val spill =
+        MainArrival(7, CHAT, 0, at = SINCE + 300, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+
+    private val tap = UiAction.Tap(Target.Point(500, 500))
+
+    private fun TestScope.watch(config: SurfaceConfig = SurfaceConfig()): SpillWatch {
+        inner.clock = { testScheduler.currentTime }
+        val options = SpillWatch.Options(config = config, io = StandardTestDispatcher(testScheduler))
+        return SpillWatch(inner, held, { host }, system, options)
+    }
+
+    /** While the next action runs, [arrivals] come up on the main display, the last one on top. */
+    private fun comingUp(vararg arrivals: MainArrival) {
+        inner.during = {
+            helper.arrivals += arrivals
+            arrivals.lastOrNull()?.let { helper.top[FakeHelperCore.MAIN_DISPLAY] = it.taskId }
+        }
+    }
+
+    private fun userTap(
+        at: Long,
+        pkg: String?,
+    ) = host.userTaps.offer(A11yEvent(SpillJudge.MAIN, AccessibilityEvent.TYPE_VIEW_CLICKED, pkg, null, at = at))
+
+    @Test
+    fun anAppThatCameUpOnTheMainDisplayDuringAnActionIsMovedBackMutedAndTheScreenReadAgain() =
+        runTest {
+            comingUp(spill)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(7, helper.top[AGENT])
+            assertEquals(listOf(CHAT), held.mutes())
+            assertEquals(true, helper.muted[CHAT])
+            // The action's screen was read at FULL; the one read again is at the same detail.
+            assertEquals(listOf("act", "snapshot FULL r1"), inner.calls)
+            assertEquals(SnapshotId("r1"), outcome.after?.id)
+            assertNull("another app is on the display: no diff against the screen before", outcome.diff)
+        }
+
+    @Test
+    fun aLaunchIsWatchedLikeAnAction() =
+        runTest {
+            comingUp(spill)
+
+            val outcome = watch().launch(LaunchTarget.App(MAIL, cold = false))
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(listOf("launch", "snapshot FULL r1"), inner.calls)
+        }
+
+    @Test
+    fun theWatchAndTheTapsRecordedLastTheConfiguredWindowFromTheActionsStart() =
+        runTest {
+            watch(SurfaceConfig(spillWindowMs = 2_500)).act(tap, null)
+
+            assertEquals(listOf(2_500), helper.watches)
+            assertEquals("the watch opens before the action", "watchMainScreen 2500", helper.calls.first())
+            userTap(SINCE + 2_500, OTHER)
+            userTap(SINCE + 2_501, OTHER)
+            assertEquals(listOf(SpillJudge.Tap(SINCE + 2_500, OTHER)), host.userTaps.recent())
+        }
+
+    @Test
+    fun withNothingNewOnTheMainDisplayTheOutcomeIsTheActions() =
+        runTest {
+            val outcome = watch().act(tap, null)
+
+            assertEquals(inner.done, outcome)
+            assertEquals(listOf("watchMainScreen 6000", "mainArrivals $SINCE"), helper.calls)
+        }
+
+    @Test
+    fun anArrivalBeforeTheActionStartedIsNotLookedAt() =
+        runTest {
+            helper.arrivals += spill.copy(at = SINCE - 1)
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 7
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
+    @Test
+    fun anAppTheUserOpenedByTappingTheMainDisplayIsNotMoved() =
+        runTest {
+            comingUp(spill)
+            val during = inner.during
+            inner.during = {
+                userTap(SINCE + 100, OTHER)
+                during()
+            }
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(emptyList<String>(), held.mutes())
+        }
+
+    @Test
+    fun aHomeAppComingUpIsNotMovedBack() =
+        runTest {
+            system.homes = setOf(OTHER)
+            comingUp(spill.copy(packageName = OTHER))
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
+    @Test
+    fun thisAppComingUpIsNotMovedBack() =
+        runTest {
+            comingUp(spill.copy(packageName = system.ownPackage))
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
+    @Test
+    fun theUserTappingTheAppThatCameUpLeavesItThereAndTellsTheModel() =
+        runTest {
+            comingUp(spill)
+            val during = inner.during
+            inner.during = {
+                during()
+                userTap(SINCE + 400, CHAT)
+            }
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
+            assertSame("the action's own screen and diff", inner.done.after, outcome.after)
+            assertEquals(inner.done.diff, outcome.diff)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(emptyList<String>(), held.mutes())
+        }
+
+    @Test
+    fun aPageOpenedInTheAppTheUserIsUsingIsLeftThereAndTellsTheModel() =
+        runTest {
+            // The user's app is on top of the main display when the action starts.
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            comingUp(spill.copy(taskId = 3, from = SpillJudge.MAIN, sameTask = true))
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
+    @Test
+    fun openedForTheUserWinsOverAMoveBack() =
+        runTest {
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            comingUp(spill.copy(taskId = 3, from = SpillJudge.MAIN, sameTask = true, at = SINCE + 200), spill)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
+            assertEquals(listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(SnapshotId("r1"), outcome.after?.id)
+            assertNull(outcome.diff)
+        }
+
+    @Test
+    fun theUserTakingAnAppOfTheAgentDisplayOnlyUnmutesIt() =
+        runTest {
+            held.mute(MAIL)
+            // From recents, or from the launcher: the system brings the agent's task to the user.
+            comingUp(spill.copy(taskId = 9, packageName = MAIL, from = AGENT))
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(emptyList<String>(), held.mutes())
+            assertEquals(false, helper.muted[MAIL])
+        }
+
+    @Test
+    fun anAppTakenThatWasNotMutedForTheTaskIsNotUnmuted() =
+        runTest {
+            // Muted by another task's display, or not at all: not this display's to unmute.
+            comingUp(spill.copy(taskId = 9, packageName = MAIL, from = AGENT))
+
+            watch().act(tap, null)
+
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("setAudioMuted") })
+        }
+
+    @Test
+    fun aSpillTheHelperDidNotMoveIsNotSpilledBack() =
+        runTest {
+            helper.move = { _, _ -> false }
+            comingUp(spill)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(inner.done, outcome)
+            assertEquals(emptyList<String>(), held.mutes())
+        }
+
+    @Test
+    fun theAppMovedBackIsWaitedForOnTopAndTheDisplayToSettleBeforeTheScreenIsReadAgain() =
+        runTest {
+            helper.move = { _, _ -> true }
+            var looks = 0
+            helper.onCall = { call ->
+                if (call == "topTask $AGENT" && ++looks == 3) helper.top[AGENT] = 7
+            }
+            comingUp(spill)
+            backgroundScope.launch {
+                delay(150)
+                host.flow.emit(A11yEvent(AGENT, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, CHAT, null))
+            }
+
+            watch().act(tap, null)
+
+            assertEquals(3, looks)
+            // On top after two polls (100 ms); its event at 150 ms, then 300 ms of quiet.
+            assertEquals(450L, inner.readAt)
+        }
+
+    @Test
+    fun anAppMovedBackThatDoesNotComeOnTopIsWaitedForAtMostTheTakeBackWait() =
+        runTest {
+            helper.move = { _, _ -> true }
+            comingUp(spill)
+
+            val outcome = watch(SurfaceConfig(takeBackWaitMs = 1_000)).act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            // The wait on top, then the settle cap of a display without events.
+            assertEquals(1_000L + 3_000L, inner.readAt)
+        }
+
+    @Test
+    fun aWatchTheHelperDoesNotOpenLeavesTheActionAsItIs() =
+        runTest {
+            comingUp(spill)
+            helper.fail = "gone"
+
+            assertEquals(inner.done, watch().act(tap, null))
+            assertEquals(listOf("act"), inner.calls)
+        }
+
+    @Test
+    fun arrivalsTheHelperDoesNotGiveLeaveTheActionAsItIs() =
+        runTest {
+            comingUp(spill)
+            helper.onCall = { call -> if (call.startsWith("mainArrivals")) helper.fail = "gone" }
+
+            assertEquals(inner.done, watch().act(tap, null))
+        }
+
+    @Test
+    fun aMoveTheHelperDoesNotAnswerIsNoMoveBack() =
+        runTest {
+            comingUp(spill)
+            helper.onCall = { call -> if (call.startsWith("moveTask")) helper.fail = "gone" }
+
+            assertEquals(inner.done, watch().act(tap, null))
+            assertEquals("it was asked", listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(emptyList<String>(), held.mutes())
+        }
+
+    @Test
+    fun aScreenReadAgainWithoutTheActionsScreenIsAtTheDetailLastRead() =
+        runTest {
+            val watch = watch()
+            watch.snapshot(SnapshotOptions(SnapshotDetail.FULL))
+            inner.after = false
+            comingUp(spill)
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(listOf("snapshot FULL r1", "act", "snapshot FULL r2"), inner.calls)
+            assertEquals(SnapshotId("r2"), outcome.after?.id)
+        }
+
+    /**
+     * The agent display's own port: each action runs [during] and gives [done], whose screen `s1` is
+     * read at FULL ([after] false: none); the screens it reads are `r1`, `r2` and so on. [calls]
+     * lists what it was asked, with the id of each screen read.
+     */
+    private class FakePort : ScreenPort {
+        override val surface = SurfaceRef(AGENT, SurfaceKind.AGENT)
+        val calls = ArrayList<String>()
+        var during: () -> Unit = {}
+        var after = true
+        var clock: () -> Long = { 0 }
+
+        /** When the last screen was read. */
+        var readAt = -1L
+        private var reads = 0
+
+        val done: ActionOutcome
+            get() =
+                ActionOutcome(
+                    ActionOutcome.Status.Ok,
+                    ActionOutcome.Effect.CHANGED,
+                    if (after) actionScreen else null,
+                    if (after) ScreenDiff(SnapshotId("s0")) else null,
+                )
+
+        private val actionScreen = screen("s1", SnapshotDetail.FULL)
+
+        private fun screen(
+            id: String,
+            detail: SnapshotDetail,
+        ) = ScreenSnapshot(
+            SnapshotId(id),
+            surface,
+            MAIL,
+            null,
+            emptyList(),
+            null,
+            TreeQuality.GOOD,
+            emptySet(),
+            id,
+            detail,
+        )
+
+        override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot {
+            val read = screen("r${++reads}", options.detail)
+            readAt = clock()
+            calls += "snapshot ${options.detail} ${read.id.value}"
+            return read
+        }
+
+        override suspend fun act(
+            action: UiAction,
+            on: SnapshotId?,
+        ): ActionOutcome = acted("act")
+
+        override suspend fun launch(target: LaunchTarget): ActionOutcome = acted("launch")
+
+        private fun acted(what: String): ActionOutcome {
+            calls += what
+            during()
+            return done
+        }
+
+        override suspend fun frame(
+            maxEdge: Int,
+            som: Boolean,
+        ): Frame? = null
+
+        override suspend fun awaitChange(timeoutMs: Long): Boolean = false
+    }
+
+    private companion object {
+        const val AGENT = 11
+        const val SINCE = 10_000L
+        const val CHAT = "com.chat"
+        const val MAIL = "com.mail"
+        const val OTHER = "com.other"
+    }
+}

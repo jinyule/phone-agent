@@ -1,0 +1,232 @@
+/*
+ * Portions adapted from Mika (https://github.com/wangzan101/Mika, commit d756686,
+ * app/src/main/java/com/wangzan101/mika/cap/phone/a11y/AndroidScreen.kt).
+ * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
+ *
+ * Modified by PhoneAgent contributors: the watch of the main display around an action
+ * (armSpillWatch, takeSpill, pullBack) rewritten in English as a decorator of the agent display's
+ * ScreenPort; a watch's arrivals are judged as a whole; what is moved back is muted; the user
+ * taking the agent's app is only unmuted.
+ */
+package dev.phoneagent.app.adapters.surface
+
+import android.util.Log
+import dev.phoneagent.app.adapters.screen.ChangeWatch
+import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.ScreenSystem
+import dev.phoneagent.app.adapters.screen.ScreenTimings
+import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.helper.HelperCallException
+import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SnapshotOptions
+import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The agent display's [ScreenPort] with what spills onto the main display moved back (WP14 design
+ * §4, D4): a decorator around [port], the port of [held]'s display, and no interception point of
+ * the loop. Everything but [act], [launch] and [snapshot] is [port]'s as it is.
+ *
+ * Around each action: its start (`since`, [ScreenSystem.uptimeMs]) and the task then on top of the
+ * main display (the helper's `watchMainScreen`, which keeps watching for
+ * [SurfaceConfig.spillWindowMs]); the user's taps on the main display are recorded up to
+ * `since + window` ([ScreenHost.userTaps]). After the action, the helper's arrivals since `since`
+ * are judged together ([SpillJudge]; this app and the home apps are never spills):
+ * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and its package muted
+ *   (D13). The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
+ *   as the outcome's `after`, without a diff: another app is on it now. Effect
+ *   [ActionOutcome.Effect.SPILLED_BACK].
+ * - a [SpillJudge.Verdict.InUse] is left with the user. Effect
+ *   [ActionOutcome.Effect.OPENED_FOR_USER] (D7), which wins over a move: the model must not repeat
+ *   what opened a page in the user's app.
+ * - an arrival from the agent display itself is the user taking the app (design §4.3): its package
+ *   is unmuted and forgotten, never moved, and the effect stays.
+ * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
+ * judgment of the screen withholds them.
+ *
+ * A helper call that is not answered ([HelperCallException]) is logged and leaves the outcome as
+ * the step before it left it: nothing more of the main display is known then. Logs name tasks, not
+ * packages.
+ */
+internal class SpillWatch(
+    private val port: ScreenPort,
+    held: HeldDisplay,
+    connection: () -> ScreenHost?,
+    system: ScreenSystem,
+    options: Options = Options(),
+) : ScreenPort by port {
+    /**
+     * Construction options.
+     *
+     * @property config the window, the wait for a task moved back and the time between two looks.
+     * @property timings how long the display may take to settle after a move (the port's own).
+     * @property io dispatcher for the helper's blocking calls and the package manager.
+     */
+    class Options(
+        val config: SurfaceConfig = SurfaceConfig(),
+        val timings: ScreenTimings = ScreenTimings(),
+        val io: CoroutineDispatcher = Dispatchers.IO,
+    )
+
+    private val main = MainDisplayWatch(held, connection, system, options)
+
+    /** Detail of the latest screen this port gave: a screen read again after a move is read at it. */
+    @Volatile
+    private var latest = SnapshotDetail.BRIEF
+
+    override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =
+        port.snapshot(options).also { latest = it.detail }
+
+    override suspend fun act(
+        action: UiAction,
+        on: SnapshotId?,
+    ): ActionOutcome = watched { port.act(action, on) }
+
+    override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
+
+    private suspend fun watched(action: suspend () -> ActionOutcome): ActionOutcome {
+        val watch = main.open()
+        val outcome = action()
+        outcome.after?.let { latest = it.detail }
+        return if (watch == null) outcome else settled(watch, outcome)
+    }
+
+    private suspend fun settled(
+        watch: SpillJudge.Watch,
+        outcome: ActionOutcome,
+    ): ActionOutcome {
+        val verdicts = main.verdicts(watch)
+        val moved = main.movedBack(verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>())
+        val effect =
+            when {
+                verdicts.any { it is SpillJudge.Verdict.InUse } -> ActionOutcome.Effect.OPENED_FOR_USER
+                moved -> ActionOutcome.Effect.SPILLED_BACK
+                else -> outcome.effect
+            }
+        return if (moved) {
+            val after = port.snapshot(SnapshotOptions(outcome.after?.detail ?: latest))
+            latest = after.detail
+            outcome.copy(effect = effect, after = after, diff = null)
+        } else {
+            outcome.copy(effect = effect)
+        }
+    }
+}
+
+/**
+ * The main display as [SpillWatch] watches it for [held]'s display: the watch of one action
+ * ([open]), the verdicts on what came up during it ([verdicts]), the move back ([movedBack]). A
+ * helper call that is not answered is logged and answers as if nothing more were known.
+ */
+private class MainDisplayWatch(
+    private val held: HeldDisplay,
+    private val connection: () -> ScreenHost?,
+    private val system: ScreenSystem,
+    private val options: SpillWatch.Options,
+) {
+    private val windowMs = options.config.spillWindowMs
+
+    /** The home apps, and what is never a spill (them and this app); read on the io dispatcher when first needed. */
+    @Volatile
+    private var excluded: Pair<Set<String>, Set<String>>? = null
+
+    /** Starts the watch of one action, the user's taps recorded up to its end; `null` without an answer. */
+    suspend fun open(): SpillJudge.Watch? {
+        val since = system.uptimeMs()
+        connection()?.userTaps?.recordUntil(since + windowMs)
+        val top =
+            withContext(options.io) { asked("watchMainScreen") { held.helper.watchMainScreen(windowMs.toInt()) } }
+        return top?.let { SpillJudge.Watch(since, windowMs, it) }
+    }
+
+    /** The verdicts on the arrivals of [watch]; the user taking the agent's app among them is unmuted here. */
+    suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
+        val arrivals =
+            withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
+                ?: return emptyList()
+        val (homes, never) = withContext(options.io) { excluded() }
+        withContext(options.io) { unmuteTaken(arrivals) }
+        val taps = connection()?.userTaps?.recent().orEmpty()
+        return SpillJudge.decide(arrivals, watch, never, homes, taps)
+    }
+
+    /** Moves [spills] back, then waits for the last one moved on top and the display to settle; whether any moved. */
+    suspend fun movedBack(spills: List<SpillJudge.Verdict.PullBack>): Boolean {
+        if (spills.isEmpty()) return false
+        val events = connection()?.events ?: emptyFlow()
+        return ChangeWatch.watching(events, held.displayId, options.timings) { watch ->
+            val last = withContext(options.io) { moved(spills) }
+            if (last != null) {
+                onTop(last)
+                watch.awaitSettled(options.timings.settleCapMs)
+            }
+            last != null
+        }
+    }
+
+    private fun excluded(): Pair<Set<String>, Set<String>> =
+        excluded ?: system.homePackages().let { homes -> homes to homes + system.ownPackage }.also { excluded = it }
+
+    /** The user took an app of the agent display onto the main one: its sound comes back. */
+    private fun unmuteTaken(arrivals: List<MainArrival>) {
+        arrivals
+            .filter { it.from == held.displayId }
+            .mapNotNull { it.packageName }
+            .distinct()
+            .forEach(held::forget)
+    }
+
+    /** Moves each of [spills] to the agent display and mutes its package; the task moved last, `null` for none. */
+    private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Int? {
+        var last: Int? = null
+        for (spill in spills) {
+            val task = spill.arrival.taskId
+            if (asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true) {
+                spill.arrival.packageName?.let(held::mute)
+                Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
+                last = task
+            } else {
+                Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+            }
+        }
+        return last
+    }
+
+    private suspend fun onTop(task: Int) {
+        val config = options.config
+        val back =
+            withTimeoutOrNull(config.takeBackWaitMs) {
+                while (withContext(options.io) { asked("topTask") { held.helper.topTask(held.displayId) } } != task) {
+                    delay(config.pollMs)
+                }
+            }
+        if (back == null) Log.w(TAG, "task $task not on top of ${held.displayId} within ${config.takeBackWaitMs} ms")
+    }
+}
+
+private const val TAG = "PhoneAgentSpills"
+
+/** [call], a helper call; `null`, logged, when the helper does not answer it. */
+private inline fun <T> asked(
+    what: String,
+    call: () -> T,
+): T? =
+    try {
+        call()
+    } catch (unanswered: HelperCallException) {
+        // Nothing more is known of the main display then; the outcome stands as it is.
+        Log.w(TAG, "$what was not answered", unanswered)
+        null
+    }

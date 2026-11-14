@@ -116,6 +116,9 @@ Mika
          (the recording of the user's taps on the main display, watchUserTaps)
       -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/ScreenSystem.kt
          (the home apps resolved from the HOME intent, AndroidScreenSystem.resolveHomes)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/surface/SpillWatch.kt
+         (the watch of the main display around an action and the move back,
+         armSpillWatch, takeSpill and pullBack)
 
   A file taken from another commit than the one above names its commit here
   and in its header.

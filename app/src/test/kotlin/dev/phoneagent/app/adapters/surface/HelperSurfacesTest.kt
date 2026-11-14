@@ -634,12 +634,16 @@ class HelperSurfacesTest {
                 { SurfaceConfig(helperProbeMs = 0) },
                 { SurfaceConfig(capabilityWaitMs = 5_999) },
                 { SurfaceConfig(probeWindowWaitMs = 3_001) },
+                { SurfaceConfig(spillWindowMs = 999) },
+                { SurfaceConfig(spillWindowMs = 30_001) },
             )
         val accepted = bad.withIndex().filter { (_, make) -> runCatching(make).isSuccess }.map { it.index }
 
         assertEquals(emptyList<Int>(), accepted)
         SurfaceConfig(maxDisplays = 2, maxWidthPx = 64, pollMs = 1)
         SurfaceConfig(capabilityWaitMs = 6_000)
+        SurfaceConfig(spillWindowMs = 1_000)
+        SurfaceConfig(spillWindowMs = 30_000)
     }
 
     private companion object {

@@ -19,3 +19,5 @@ tap a point, the helper does not inject: failed: the privileged helper did not i
 swipe, the helper does not inject: failed: the privileged helper did not inject the swipe
 tap by ref, the app answers the click false: failed: the app refused the click and nothing changed; it was not made up for with a touch. If it still needs pressing, tap its coordinates instead: that tap is checked for what lies at that point
 type into a field that refuses SET_TEXT: failed: the field did not accept the text (ime_connection: not used on the background display; paste: the clipboard cannot be restored afterwards)
+tap a point; an app comes up on the main display: ok; effect SPILLED_BACK
+tap a point; an app comes up on the main display and the user taps it: ok; effect OPENED_FOR_USER
