@@ -77,6 +77,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.NO_HANDOFF to R.string.setup_issue_no_handoff,
         SetupIssue.TOO_MANY_EARLY_EXITS to R.string.setup_issue_too_many_early_exits,
         SetupIssue.IDENTITY_UNREADABLE to R.string.setup_issue_identity_unreadable,
+        SetupIssue.UNEXPECTED_FAILURE to R.string.setup_issue_unexpected_failure,
         SetupIssue.PERMISSION_MISSING to R.string.setup_issue_permission_missing,
         SetupIssue.ACCESSIBILITY_OFF to R.string.setup_issue_accessibility_off,
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to R.string.setup_issue_accessibility_off_restricted,

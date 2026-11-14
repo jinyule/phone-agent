@@ -58,6 +58,8 @@ class HelperStepTest {
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.TOO_MANY_EARLY_EXITS, retry),
                 LaunchKind.IDENTITY_UNREADABLE to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.IDENTITY_UNREADABLE, retry),
+                LaunchKind.UNEXPECTED_FAILURE to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.UNEXPECTED_FAILURE, retry),
             )
         assertEquals(LaunchKind.entries.toSet(), expected.keys)
         assertRows(
@@ -228,6 +230,7 @@ class HelperStepTest {
                 SetupIssue.NO_HANDOFF to retry,
                 SetupIssue.TOO_MANY_EARLY_EXITS to retry,
                 SetupIssue.IDENTITY_UNREADABLE to retry,
+                SetupIssue.UNEXPECTED_FAILURE to retry,
                 SetupIssue.PERMISSION_MISSING to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to

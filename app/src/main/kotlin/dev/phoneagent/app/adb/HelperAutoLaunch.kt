@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -109,8 +110,8 @@ internal data class LaunchConfig(
  *
  * Each run that ends without finding a helper connected is also published to [reports], for the
  * setup screens: the launch's [LaunchKind] (also [LaunchKind.TOO_MANY_EARLY_EXITS] at the limit,
- * and [LaunchKind.IDENTITY_UNREADABLE] when the key store failed), with how many runs in a row
- * ended so.
+ * [LaunchKind.IDENTITY_UNREADABLE] when the key store failed, and [LaunchKind.UNEXPECTED_FAILURE]
+ * when the launch threw anything else but a cancellation), with how many runs in a row ended so.
  */
 internal class HelperAutoLaunch(
     private val helper: HelperLauncher.Helper,
@@ -240,9 +241,7 @@ internal class HelperAutoLaunch(
             withTimeoutOrNull(wait) { changes.first { it != seen } }
         }
         lastStart = clock()
-        val outcome = launchLogged()
-        Log.i(TAG, "helper launch: $outcome")
-        report(outcome?.kind() ?: LaunchKind.IDENTITY_UNREADABLE)
+        report(launchLogged())
     }
 
     private fun report(kind: LaunchKind) {
@@ -251,13 +250,25 @@ internal class HelperAutoLaunch(
         reports.update { last -> LaunchReport(kind, at, if (last?.kind == kind) last.repeats + 1 else 1, exits) }
     }
 
-    private suspend fun launchLogged(): LaunchOutcome? =
+    /**
+     * Launches, and says how it ended, logged. A failure is a kind too, so the setup shows it and
+     * offers to try again: an IOException is the identity store's; anything else but cancellation
+     * is unexpected. The next request tries again either way; cancellation goes on.
+     */
+    @Suppress("TooGenericExceptionCaught") // System code below the launcher may throw anything.
+    private suspend fun launchLogged(): LaunchKind =
         try {
-            launch()
+            launch().also { Log.i(TAG, "helper launch: $it") }.kind()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failed: IOException) {
-            // The identity store failed; the next request tries again.
             Log.e(TAG, "helper launch failed", failed)
-            null
+            LaunchKind.IDENTITY_UNREADABLE
+        } catch (unexpected: Exception) {
+            // Left to the scope, it would leave the last report standing. Its message may hold an
+            // address or a port: only its class is logged.
+            Log.e(TAG, "helper launch failed: ${unexpected.javaClass.name}")
+            LaunchKind.UNEXPECTED_FAILURE
         }
 
     companion object {

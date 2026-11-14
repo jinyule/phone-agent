@@ -56,6 +56,12 @@ internal enum class LaunchKind {
 
     /** The identity could not be read (an IOException from the key store); no launch was tried. */
     IDENTITY_UNREADABLE,
+
+    /**
+     * The launch failed with neither an outcome nor cancellation: a bug, or a failure of the
+     * system below the launcher (NsdManager, a TLS provider). Only its class is logged.
+     */
+    UNEXPECTED_FAILURE,
 }
 
 /**

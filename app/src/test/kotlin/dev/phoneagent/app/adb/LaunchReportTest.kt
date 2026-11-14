@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -24,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 import java.io.IOException
 
 /** What the setup screens learn of automatic launches; HelperState.Connected holds a Binder: Robolectric. */
@@ -46,9 +49,12 @@ class LaunchReportTest {
     private val next = ArrayDeque<() -> LaunchOutcome>()
     private var launches = 0
 
+    /** What reached the scope's handler: failures no report says anything about. */
+    private val crashes = mutableListOf<Throwable>()
+
     private fun TestScope.autoLaunch(helper: FakeHelperPort): HelperAutoLaunch {
-        val ignore = CoroutineExceptionHandler { _, _ -> }
-        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + ignore)
+        val crashed = CoroutineExceptionHandler { _, failure -> crashes += failure }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + crashed)
         val launch: suspend () -> LaunchOutcome = {
             launches++
             (next.removeFirstOrNull() ?: { LaunchOutcome.NoHandoff(0) })()
@@ -135,6 +141,48 @@ class LaunchReportTest {
         }
 
     @Test
+    fun `any other failure but cancellation is reported as unexpected, and only its class is logged`() =
+        runTest {
+            ShadowLog.clear()
+            next += { throw IllegalArgumentException("listener already in use for $ADDRESS") }
+            next += { error("launcher bug at $ADDRESS") }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(emptyList<Throwable>(), crashes)
+            assertEquals(LaunchReport(LaunchKind.UNEXPECTED_FAILURE, 0, 1, 0), reports.value)
+            advanceTimeBy(INTERVAL_MS)
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.UNEXPECTED_FAILURE, INTERVAL_MS, 2, 0), reports.value)
+            val logged = ShadowLog.getLogsForTag("PhoneAgentHelperLaunch").map { "${it.msg} ${it.throwable}" }
+            assertEquals(emptyList<String>(), logged.filter { ADDRESS in it })
+            assertTrue(logged.toString(), logged.any { IllegalArgumentException::class.java.name in it })
+            assertTrue(logged.toString(), logged.any { IllegalStateException::class.java.name in it })
+        }
+
+    @Test
+    fun `a launch cancelled with its scope reports nothing`() =
+        runTest {
+            val crashed = CoroutineExceptionHandler { _, failure -> crashes += failure }
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + crashed)
+            val launch: suspend () -> LaunchOutcome = {
+                launches++
+                awaitCancellation()
+            }
+            val auto = HelperAutoLaunch(FakeHelperPort(), launch, scope, config, reports) { testScheduler.currentTime }
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(1, launches)
+            scope.cancel()
+            runCurrent()
+            assertNull(reports.value)
+            assertEquals(emptyList<Throwable>(), crashes)
+        }
+
+    @Test
     fun `the early-exit limit is reported with the count, and trying again launches and starts the count over`() =
         runTest {
             val helper = FakeHelperPort()
@@ -204,4 +252,7 @@ class LaunchReportTest {
 }
 
 private const val INTERVAL_MS = 10_000L
+
+/** A documentation address (RFC 5737) with a port, as an exception's message may hold one. */
+private const val ADDRESS = "192.0.2.7:37000"
 private const val DIES_AFTER_MS = 2_000L

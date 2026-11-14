@@ -277,6 +277,7 @@
     <string name="setup_issue_no_handoff">增强服务启动了，但没有连上本 App。请再试一次；一直不行，可能是系统限制了后台进程，请查看本机型的说明。</string>
     <string name="setup_issue_too_many_early_exits">增强服务连续几次启动后很快就退出了，已经暂停自动启动。可以点“重试”，并查看本机型的后台限制说明。</string>
     <string name="setup_issue_identity_unreadable">读不出本 App 的配对密钥（系统密钥库出错）。这可能只是暂时的，请再试一次；一直不行就重新配对，重新配对会换一把新密钥。</string>
+    <string name="setup_issue_unexpected_failure">启动增强服务时出了意外的错误，请再试一次。一直不行的话，可以复制诊断信息反馈给我们。</string>
     <string name="setup_issue_permission_missing">本 App 还没有修改安全设置的权限，没法自己打开无障碍服务。请在无障碍设置里手动打开。</string>
     <string name="setup_issue_accessibility_off">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。</string>
     <string name="setup_issue_accessibility_off_restricted">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。如果系统提示这是受限制的设置，先打开本 App 的应用信息，在菜单里选“允许受限制的设置”。</string>

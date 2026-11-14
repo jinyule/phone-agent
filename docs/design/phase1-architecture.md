@@ -788,7 +788,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - 两次拉起的开始时间至少相隔 `minLaunchIntervalMs`（默认 10 s）；失败只记日志，等下一次请求。
   - 助手交接以后 `earlyExitWindowMs`（默认 30 s）之内就死，算一次早退。连续早退时，拉起间隔按 `earlyExitBackoffMs` 拉长（默认 10 s → 30 s → 2 min）；连续早退达到 `maxEarlyExits`（默认 5 次）就不再自己拉起，每次请求记成 `LaunchOutcome.TooManyEarlyExits`。有助手活过窗口、重新配对、进程重启，计数都清零。正在等间隔的拉起，在助手状态变化和重新配对时醒来，重新看上限、计数和间隔，所以等待期间到了上限就不再拉，重新配对以后按清零后的间隔拉。
 - 拉起命令和 `scripts/start-helper.sh` 同形，口令只走 stdin。
-- 每次拉起的结果发布在 `HelperAutoLaunch.reports`（`LaunchReport`：结果的种类、时间、同种结果连续几次、早退次数），读身份时的 IOException 也算一种（`IDENTITY_UNREADABLE`）。到了早退上限，每次请求报一次 `TOO_MANY_EARLY_EXITS`；`HelperAutoLaunch.retryNow` 是用户的"重试"：清零早退计数，重新拉起。
+- 每次拉起的结果发布在 `HelperAutoLaunch.reports`（`LaunchReport`：结果的种类、时间、同种结果连续几次、早退次数），读身份时的 IOException 也算一种（`IDENTITY_UNREADABLE`），拉起时抛出的其他异常（取消除外）也算一种（`UNEXPECTED_FAILURE`，日志只记异常的类名，不记 message）。到了早退上限，每次请求报一次 `TOO_MANY_EARLY_EXITS`；`HelperAutoLaunch.retryNow` 是用户的"重试"：清零早退计数，重新拉起。
 - `Application.onCreate` 不在主线程上读配对记录和身份：`startIfPaired` 在后台线程执行。
 - 设置界面（`app.setup`、`ui.setup`，WP15；取舍见 `docs/adr/2026-11-14-onboarding.md`）：
   - `SetupSteps` 是纯函数，从系统现状（`SetupFacts`）推出每一步的状态，不存"走到第几步"。Android 14 起走完整路径；14 以下只看无障碍，用主屏模式。

@@ -279,6 +279,7 @@
     <string name="setup_issue_no_handoff">The enhanced service started but did not connect to this app. Try again; if it keeps failing, the system may limit background processes: see the notes for your phone model.</string>
     <string name="setup_issue_too_many_early_exits">The enhanced service quit soon after starting several times in a row, so automatic starts are paused. Tap Retry, and see the notes on background limits for your phone model.</string>
     <string name="setup_issue_identity_unreadable">This app\'s pairing key cannot be read (the system key store failed). This may pass: try again. If it keeps failing, pair again, which makes a new key.</string>
+    <string name="setup_issue_unexpected_failure">Starting the enhanced service failed unexpectedly. Try again. If it keeps failing, you can copy the diagnostics and send them to us.</string>
     <string name="setup_issue_permission_missing">This app may not change secure settings yet, so it cannot turn its accessibility service on by itself. Turn it on by hand in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off">The accessibility service is off. Turn on PhoneAgent in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off_restricted">The accessibility service is off. Turn on PhoneAgent in the accessibility settings. If the system says the setting is restricted, first open this app\'s info, open its menu and allow restricted settings.</string>

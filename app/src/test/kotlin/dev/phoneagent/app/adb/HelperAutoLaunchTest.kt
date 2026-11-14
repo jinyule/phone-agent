@@ -39,7 +39,7 @@ class HelperAutoLaunchTest {
     private var launchMs = 0L
     private var inListener = false
     private var launchedInListener = false
-    private var failNext: Exception? = null
+    private var failNext: Throwable? = null
 
     /** What the next launches return, in order; then NoHandoff. */
     private val outcomes = ArrayDeque<LaunchOutcome>()
@@ -197,12 +197,26 @@ class HelperAutoLaunchTest {
         }
 
     @Test
-    fun `a launch that throws drops the requests queued behind it`() =
+    fun `a launch that throws an exception is a run like any other, the request queued behind it follows`() =
         runTest {
             launchMs = 3_000
             val helper = FakeHelperPort()
             autoLaunch(helper).start()
             failNext = IllegalStateException("bug")
+            helper.needsLaunch()
+            advanceTimeBy(1_000)
+            helper.needsLaunch()
+            advanceTimeBy(2 * INTERVAL_MS)
+            assertEquals(listOf(0L, INTERVAL_MS), starts)
+        }
+
+    @Test
+    fun `a launch that fails with an error drops the requests queued behind it`() =
+        runTest {
+            launchMs = 3_000
+            val helper = FakeHelperPort()
+            autoLaunch(helper).start()
+            failNext = NoClassDefFoundError("a class this ROM lacks")
             helper.needsLaunch()
             advanceTimeBy(1_000)
             helper.needsLaunch()

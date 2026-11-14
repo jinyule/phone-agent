@@ -76,6 +76,9 @@ internal enum class SetupIssue {
     TOO_MANY_EARLY_EXITS,
     IDENTITY_UNREADABLE,
 
+    /** The launch failed in a way this app did not foresee: try again, or report it with the diagnostics. */
+    UNEXPECTED_FAILURE,
+
     /** The helper runs but the app may not write secure settings: accessibility must be turned on by hand. */
     PERMISSION_MISSING,
     ACCESSIBILITY_OFF,
@@ -290,6 +293,7 @@ internal class SetupSteps(
             LaunchKind.NO_HANDOFF,
             LaunchKind.TOO_MANY_EARLY_EXITS,
             LaunchKind.IDENTITY_UNREADABLE,
+            LaunchKind.UNEXPECTED_FAILURE,
             -> {
                 REPORTED.getValue(launch.kind)
             }
@@ -381,6 +385,7 @@ private val REPORTED: Map<LaunchKind, SetupIssue> =
         LaunchKind.NO_HANDOFF to SetupIssue.NO_HANDOFF,
         LaunchKind.TOO_MANY_EARLY_EXITS to SetupIssue.TOO_MANY_EARLY_EXITS,
         LaunchKind.IDENTITY_UNREADABLE to SetupIssue.IDENTITY_UNREADABLE,
+        LaunchKind.UNEXPECTED_FAILURE to SetupIssue.UNEXPECTED_FAILURE,
     )
 
 /** Why the main screen, for an agent display that is [reason]. */
@@ -424,6 +429,7 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.NO_HANDOFF,
         SetupIssue.TOO_MANY_EARLY_EXITS,
         SetupIssue.IDENTITY_UNREADABLE,
+        SetupIssue.UNEXPECTED_FAILURE,
         -> {
             listOf(SetupAction.RETRY_LAUNCH)
         }
