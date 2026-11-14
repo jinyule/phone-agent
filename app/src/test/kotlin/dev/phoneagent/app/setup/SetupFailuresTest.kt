@@ -8,6 +8,7 @@ import dev.phoneagent.app.adb.FakeHelperPort
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
 import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.helper.HelperState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -17,9 +18,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -100,6 +104,31 @@ class SetupFailuresTest {
         override val changes: Flow<Unit> = emitted
     }
 
+    /** A source whose watching fails, with what [failure] makes, the first [failing] times it starts. */
+    private class FailingWatch(
+        val failing: Int,
+        val failure: () -> Throwable,
+    ) : FactSource {
+        val emitted = MutableSharedFlow<Unit>()
+        var facts = SET_UP
+        var watches = 0
+
+        override fun read(): SetupFacts = facts
+
+        override fun launches(): LaunchMark = LaunchMark(null, 0)
+
+        override val changes: Flow<Unit> =
+            flow {
+                if (watches++ < failing) throw failure()
+                emitAll(emitted)
+            }
+    }
+
+    private fun TestScope.monitor(
+        source: FactSource,
+        scope: CoroutineScope,
+    ): SetupMonitor = SetupMonitor(source, scope, StandardTestDispatcher(testScheduler), config, {}, { "" })
+
     @Test
     fun `registrations are undone the last first, and one that fails undoes those before it`() {
         val log = mutableListOf<String>()
@@ -168,6 +197,88 @@ class SetupFailuresTest {
             runCurrent()
             assertEquals(2, source.count)
             assertEquals(0, source.emitted.subscriptionCount.value)
+            assertEquals(emptyList<Throwable>(), failures)
+            scope.cancel()
+        }
+
+    @Test
+    fun `a watch that fails is logged by its class only, and the next refresh watches again`() =
+        runTest {
+            ShadowLog.clear()
+            val source = FailingWatch(1) { IllegalStateException("cannot register at $SECRET") }
+            val scope = failingScope()
+            val monitor = monitor(source, scope)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            assertEquals(emptyList<Throwable>(), failures)
+            assertEquals(SET_UP, monitor.state.value?.facts)
+            monitor.refresh()
+            runCurrent()
+            assertEquals(2, source.watches)
+            source.facts = NO_HELPER
+            source.emitted.emit(Unit)
+            runCurrent()
+            assertEquals(NO_HELPER, monitor.state.value?.facts)
+            val logged = ShadowLog.getLogs().map { "${it.msg} ${it.throwable}" }
+            assertEquals(emptyList<String>(), logged.filter { SECRET in it })
+            assertTrue(logged.toString(), logged.any { IllegalStateException::class.java.name in it })
+            scope.cancel()
+        }
+
+    @Test
+    fun `after a watch that failed, leaving and coming back watches again`() =
+        runTest {
+            val source = FailingWatch(1) { IllegalStateException("cannot register") }
+            val scope = failingScope()
+            val monitor = monitor(source, scope)
+            val watcher = backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            watcher.cancel()
+            advanceTimeBy(config.keepWatchingMs + 1)
+            runCurrent()
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            assertEquals(2, source.watches)
+            source.facts = NO_HELPER
+            source.emitted.emit(Unit)
+            runCurrent()
+            assertEquals(emptyList<Throwable>(), failures)
+            assertEquals(NO_HELPER, monitor.state.value?.facts)
+            scope.cancel()
+        }
+
+    @Test
+    fun `a watch that is cancelled is no failed watch, a refresh does not watch again`() =
+        runTest {
+            val source = FailingWatch(1) { CancellationException("gone") }
+            val scope = failingScope()
+            val monitor = monitor(source, scope)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            monitor.refresh()
+            runCurrent()
+            assertEquals(1, source.watches)
+            assertEquals(emptyList<Throwable>(), failures)
+            scope.cancel()
+        }
+
+    @Test
+    fun `the app's facts whose registration failed once register all again at the next refresh`() =
+        runTest {
+            var adds = 0
+            val flaky =
+                object : HelperLauncher.Helper by helper {
+                    override fun addListener(listener: (HelperState) -> Unit): AutoCloseable =
+                        if (adds++ == 0) error("helper listener failed") else helper.addListener(listener)
+                }
+            val scope = failingScope()
+            val monitor = monitor(facts(lazyOf(flaky)), scope)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            assertEquals(listOf(0, 0, 0), counts())
+            monitor.refresh()
+            runCurrent()
+            assertEquals(listOf(1, uris.size, 1), counts())
             assertEquals(emptyList<Throwable>(), failures)
             scope.cancel()
         }

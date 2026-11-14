@@ -15,10 +15,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -56,7 +58,9 @@ internal data class SetupState(
  * steps with [SetupSteps] under [config]. It watches only while collected, and
  * [SetupConfig.keepWatchingMs] after the last collector left. Reads that pile up while one runs
  * collapse into one. A read that fails is logged by its class and leaves the state as it was; the
- * next change or refresh reads again. [diagnose] makes "copy diagnostics" of a state.
+ * next change or refresh reads again. Watching that fails is logged by its class too; the next
+ * refresh, or the next collector after the last one left, watches again. [diagnose] makes "copy
+ * diagnostics" of a state.
  *
  * None of what the user can do from here writes a setting: [retry] asks for a helper launch.
  */
@@ -83,7 +87,7 @@ internal class SetupMonitor(
 
     /** The setup now, or `null` before the first read. */
     val state: StateFlow<SetupState?> =
-        merge(source.changes, refreshes)
+        merge(watched(), refreshes)
             .onStart { emit(Unit) }
             .conflate()
             .mapNotNull {
@@ -91,6 +95,21 @@ internal class SetupMonitor(
                 SetupState(facts, steps.evaluate(facts), retrying(facts, source.launches()))
             }.flowOn(io)
             .stateIn(scope, SharingStarted.WhileSubscribed(config.keepWatchingMs), null)
+
+    /**
+     * [source]'s changes. When watching fails (a registration threw: in the screens' scope it would
+     * end the process), they wait for the next refresh and watch again.
+     */
+    private fun watched(): Flow<Unit> =
+        source.changes.retryWhen { failed, _ ->
+            val again = failed is Exception && failed !is CancellationException
+            if (again) {
+                // Its message may hold a setting's value: only its class.
+                Log.w(TAG, "cannot watch the setup: ${failed.javaClass.name}")
+                refreshes.first()
+            }
+            again
+        }
 
     /** The facts now, or `null` when reading them failed: in the screens' scope it would end the process. */
     @Suppress("TooGenericExceptionCaught") // System services may throw anything; the next read may work.
