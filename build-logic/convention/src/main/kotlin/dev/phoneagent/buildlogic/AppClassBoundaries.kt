@@ -13,6 +13,11 @@ private val SELF_CHECK_CLASSES = listOf(SELF_CHECK, "${SELF_CHECK}Kt")
 
 private const val SETUP = "dev.phoneagent.app.setup"
 
+private const val SETUP_SCREENS = "dev.phoneagent.app.ui.setup"
+
+/** The classes compiled from `MainActivity.kt`, the activity that shows the setup screens. */
+private val ACTIVITY_CLASSES = listOf("dev.phoneagent.app.MainActivity", "dev.phoneagent.app.MainActivityKt")
+
 /**
  * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
  * must never be reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest
@@ -22,7 +27,10 @@ private const val SETUP = "dev.phoneagent.app.setup"
  *   `app.setup` (it reads the pairing and the launches, and asks for a launch) and the self-check,
  *   so a further package that hands on what `app.adb` gives must be added here too;
  * - `app.setup` only from the setup screens `ui.setup` and the activity that shows them (ADR
- *   2026-11-14-onboarding): it will write secure settings.
+ *   2026-11-14-onboarding): it will write secure settings;
+ * - `ui.setup` only from that activity, so no other class reaches the setup through a named class
+ *   of the screens either. A capability handed on as a function value, an interface or a
+ *   CompositionLocal names no class of the setup: review keeps that out (code-review skill).
  */
 internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
     listOf(
@@ -38,8 +46,13 @@ internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
         ),
         ClassBoundary(
             target = SETUP,
-            packages = listOf("dev.phoneagent.app.ui.setup"),
-            classes = listOf("dev.phoneagent.app.MainActivity", "dev.phoneagent.app.MainActivityKt"),
+            packages = listOf(SETUP_SCREENS),
+            classes = ACTIVITY_CLASSES,
+        ),
+        ClassBoundary(
+            target = SETUP_SCREENS,
+            packages = emptyList(),
+            classes = ACTIVITY_CLASSES,
         ),
     )
 

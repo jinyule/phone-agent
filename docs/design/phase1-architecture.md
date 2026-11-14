@@ -795,7 +795,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。
   - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页，或者重试拉起。
   - "复制诊断信息"只放枚举名、数字和布尔值，只进剪贴板。
-  - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；只有 `ui.setup` 和 `MainActivity` 引用 `app.setup`。
+  - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；只有 `ui.setup` 和 `MainActivity` 引用 `app.setup`，只有 `MainActivity` 引用 `ui.setup`。
 - App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），扫描时退回 30000..65535，覆盖 Linux 默认的 32768..60999。
 - 已知限制：
   - 缓存状态的 App 进程会被系统冻结（cached apps freezer），冻结期间收不到助手的死亡通知，重新拉起要等进程下次运行；

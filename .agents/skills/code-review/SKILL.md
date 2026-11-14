@@ -24,6 +24,7 @@ description: Use when reviewing a phone-agent diff or PR; lists the project-spec
 8. **按协议区分的上下文处理**：Anthropic 路径没有改写旧消息（preserved thinking）；ChatGPT 套餐模式的 Responses 请求没有带被禁止的字段。
 9. **隐私**：fixture、截图、日志里没有真实个人数据；没有默认上传。
 10. **文档同步**：改了主循环 → 架构文档 §3.8；新决策 → ADR。
+11. **设置能力不外交**：`app.setup` 和 `ui.setup` 的能力，不能以函数值、接口或 CompositionLocal 的形式交到 `ui.setup` 和 `MainActivity` 以外。类边界只查按名字的引用，这种交法查不到（ADR 2026-11-14-onboarding 决定 3）。
 
 ## 输出
 
