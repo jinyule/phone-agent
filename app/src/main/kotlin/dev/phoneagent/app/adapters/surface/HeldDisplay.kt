@@ -35,6 +35,9 @@ internal class HeldDisplay(
     @Volatile
     var handed: Int? = null
 
+    /** The last action's watch of the main display and how far its arrivals were judged ([SpillWatch]). */
+    val spills: SpillLedger = SpillLedger()
+
     /** Guarded by itself: the packages muted for the task, in the order they were. */
     private val muted = LinkedHashSet<String>()
 

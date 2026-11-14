@@ -342,6 +342,185 @@ class SpillWatchTest {
             assertEquals(SnapshotId("r2"), outcome.after?.id)
         }
 
+    // Late (D6, design §4.3)
+
+    /** [spill], but 2 s into the watch: after the action returned. */
+    private val late = spill.copy(at = SINCE + 2_000)
+
+    /** The first action, nothing coming up while it runs; then [arrivals] come up and it is [at] into its watch. */
+    private suspend fun SpillWatch.thenComingUp(
+        at: Long,
+        vararg arrivals: MainArrival,
+    ) {
+        act(tap, null)
+        helper.arrivals += arrivals
+        arrivals.lastOrNull()?.let { helper.top[FakeHelperCore.MAIN_DISPLAY] = it.taskId }
+        system.now = SINCE + at
+    }
+
+    private val moves get() = helper.calls.filter { it.startsWith("moveTask") }
+
+    @Test
+    fun anAppThatCameUpAfterTheLastActionIsMovedBackAndTheNextActionIsNotDone() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), outcome.status)
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(listOf("moveTask 7 $AGENT"), moves)
+            assertEquals(listOf(CHAT), held.mutes())
+            // Read at the detail of the last screen the port gave, the first action's.
+            assertEquals(listOf("act", "snapshot FULL r1"), inner.calls)
+            assertEquals(SnapshotId("r1"), outcome.after?.id)
+            assertNull(outcome.diff)
+            assertEquals("no watch for an action not done", listOf(6_000), helper.watches)
+        }
+
+    @Test
+    fun aLaunchAfterALateSpillIsNotDoneEither() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+
+            val outcome = watch.launch(LaunchTarget.App(MAIL, cold = false))
+
+            assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), outcome.status)
+            assertEquals(listOf("act", "snapshot FULL r1"), inner.calls)
+        }
+
+    @Test
+    fun aLookAtTheScreenAfterALateSpillIsOfTheScreenWithTheAppMovedBack() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+            helper.onCall = { call -> if (call.startsWith("moveTask")) inner.calls += call }
+
+            val screen = watch.snapshot(SnapshotOptions(SnapshotDetail.BRIEF))
+
+            assertEquals(listOf("act", "moveTask 7 $AGENT", "snapshot BRIEF r1"), inner.calls)
+            assertEquals(SnapshotId("r1"), screen.id)
+        }
+
+    @Test
+    fun theActionAfterTheOneALateSpillStoppedIsDone() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+            watch.act(tap, null)
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(listOf("act", "snapshot FULL r1", "act"), inner.calls)
+            assertEquals(listOf("moveTask 7 $AGENT"), moves)
+        }
+
+    @Test
+    fun aLateSpillIsLookedForUntilTheWindowEnds() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(6_000, late)
+
+            assertEquals(ActionOutcome.Status.Failed(LATE_SPILL), watch.act(tap, null).status)
+        }
+
+    @Test
+    fun afterTheWindowNothingIsLookedForLate() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(6_001, late)
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(emptyList<String>(), moves)
+            assertEquals(listOf("act", "act"), inner.calls)
+        }
+
+    @Test
+    fun beforeAnyActionALookChecksNothing() =
+        runTest {
+            helper.arrivals += late
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 7
+
+            watch().snapshot(SnapshotOptions())
+
+            assertEquals(emptyList<String>(), helper.calls)
+        }
+
+    @Test
+    fun anAppTheUserOpenedAfterTheActionIsNotMovedLate() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+            userTap(SINCE + 1_500, OTHER)
+
+            assertEquals(ActionOutcome.Status.Ok, watch.act(tap, null).status)
+            assertEquals(emptyList<String>(), moves)
+        }
+
+    @Test
+    fun anAppTheUserIsTappingIsLeftAndTheActionDone() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+            userTap(SINCE + 2_500, CHAT)
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(emptyList<String>(), moves)
+            assertEquals(listOf("act", "act"), inner.calls)
+        }
+
+    @Test
+    fun aSpillJudgedAfterAnActionIsNotActedOnAgain() =
+        runTest {
+            // The helper could not move it: the next action does not try again and is done.
+            helper.move = { _, _ -> false }
+            comingUp(spill)
+            val watch = watch()
+            watch.act(tap, null)
+            inner.during = {}
+            system.now = SINCE + 1_000
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(listOf("moveTask 7 $AGENT"), moves)
+            assertEquals(listOf("act", "act"), inner.calls)
+        }
+
+    @Test
+    fun theUserTakingTheAgentsAppAfterTheActionIsUnmutedByTheNextLook() =
+        runTest {
+            held.mute(MAIL)
+            val watch = watch()
+            watch.thenComingUp(3_000, spill.copy(taskId = 9, packageName = MAIL, from = AGENT, at = SINCE + 2_000))
+
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(emptyList<String>(), moves)
+            assertEquals(emptyList<String>(), held.mutes())
+            assertEquals(false, helper.muted[MAIL])
+        }
+
+    @Test
+    fun aLateLookTheHelperDoesNotAnswerLeavesTheActionToBeDone() =
+        runTest {
+            val watch = watch()
+            watch.thenComingUp(3_000, late)
+            helper.fail = "gone"
+
+            val outcome = watch.act(tap, null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(listOf("act", "act"), inner.calls)
+        }
+
     /**
      * The agent display's own port: each action runs [during] and gives [done], whose screen `s1` is
      * read at FULL ([after] false: none); the screens it reads are `r1`, `r2` and so on. [calls]
@@ -419,5 +598,8 @@ class SpillWatchTest {
         const val CHAT = "com.chat"
         const val MAIL = "com.mail"
         const val OTHER = "com.other"
+        const val LATE_SPILL =
+            "an app opened on the user's screen after the last action and was moved here; " +
+                "nothing was done, observe first"
     }
 }

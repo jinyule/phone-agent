@@ -43,8 +43,11 @@ class AgentDisplayReasonsGoldenTest {
     /** What a link without a package resolves to; "android" is the chooser, `null` nothing. */
     private var resolves: String? = "com.browser"
 
+    /** The uptime clock. */
+    private val clock = TestSystem()
+
     private val base =
-        object : ScreenSystem by TestSystem() {
+        object : ScreenSystem by clock {
             override fun resolvedPackage(intent: Intent): String? = intent.`package` ?: resolves
         }
 
@@ -176,36 +179,62 @@ class AgentDisplayReasonsGoldenTest {
         return "type into a field that refuses SET_TEXT: ${describe(outcome.status)}"
     }
 
-    /** A tap of a point while an app comes up on the main display, as [SpillWatch] tells it (D7). */
+    /** The agent display's port in its [SpillWatch], on a display of its own. */
+    private fun TestScope.watched(): ScreenPort {
+        val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+        return SpillWatch(port(), held, { host }, base, SpillWatch.Options(io = StandardTestDispatcher(testScheduler)))
+    }
+
+    /** [SPILL] comes up on the main display at [at]; with [tapped], the user taps it right after. */
+    private fun spillAt(
+        at: Long,
+        tapped: Boolean = false,
+    ) {
+        helper.arrivals += SPILL.copy(at = at)
+        helper.top[SpillJudge.MAIN] = SPILL.taskId
+        if (tapped) host.userTaps.offer(A11yEvent(SpillJudge.MAIN, CLICKED, SPILL.packageName, null, at = at + 100))
+    }
+
+    /** Nothing on the main display, no task moved, the launcher on the agent display, the clock at 0. */
+    private fun calm() {
+        launcher()
+        helper.arrivals.clear()
+        helper.top.remove(SpillJudge.MAIN)
+        helper.on.clear()
+        helper.onCall = {}
+        clock.now = 0
+    }
+
+    /** Runs [then] when the helper injects a tap. */
+    private fun whenTapped(then: () -> Unit) {
+        helper.onCall = { call -> if (call.startsWith("injectStroke")) then() }
+    }
+
+    /** Taps of a point while, or after, an app comes up on the main display, as [SpillWatch] tells them (D6, D7). */
     private suspend fun TestScope.spills(): List<String> {
         val lines = ArrayList<String>()
         val point = UiAction.Tap(Target.Point(500, 500))
-        val cases =
-            listOf(
-                "an app comes up on the main display" to false,
-                "an app comes up on the main display and the user taps it" to true,
-            )
-        for ((name, tapped) in cases) {
-            launcher()
-            helper.arrivals.clear()
-            helper.top.remove(SpillJudge.MAIN)
-            helper.onCall = { call ->
-                if (call.startsWith("injectStroke")) {
-                    helper.arrivals += SPILL
-                    helper.top[SpillJudge.MAIN] = SPILL.taskId
-                    if (tapped) {
-                        host.userTaps.offer(
-                            A11yEvent(SpillJudge.MAIN, CLICKED, SPILL.packageName, null, at = 400),
-                        )
-                    }
-                }
-            }
-            val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
-            val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
-            val watched: ScreenPort = SpillWatch(port(), held, { host }, base, options)
-            val outcome = watched.act(point, null)
-            lines += "tap a point; $name: ${describe(outcome.status)}; effect ${outcome.effect}"
-        }
+
+        fun line(
+            what: String,
+            outcome: ActionOutcome,
+        ) = "tap a point$what: ${describe(outcome.status)}; effect ${outcome.effect}"
+
+        calm()
+        whenTapped { spillAt(300) }
+        lines += line("; an app comes up on the main display", watched().act(point, null))
+
+        calm()
+        val screen = watched()
+        screen.act(point, null)
+        spillAt(2_000)
+        clock.now = 3_000
+        lines += line(" after an app came up on the main display after the last tap", screen.act(point, null))
+
+        // Last: the user's tap stays recorded.
+        calm()
+        whenTapped { spillAt(300, tapped = true) }
+        lines += line("; an app comes up on the main display and the user taps it", watched().act(point, null))
         helper.onCall = {}
         return lines
     }
@@ -226,8 +255,8 @@ class AgentDisplayReasonsGoldenTest {
         const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
         const val CLICKED = AccessibilityEvent.TYPE_VIEW_CLICKED
 
-        /** A new task on top of the main display, 300 ms into the action (which starts at 0). */
+        /** A new task on top of the main display; its time is the test's. */
         val SPILL =
-            MainArrival(7, "com.chat", 0, at = 300, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+            MainArrival(7, "com.chat", 0, at = 0, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
     }
 }
