@@ -136,6 +136,12 @@ public object ArrivalKeys {
     /** `String[]` package of the task's top activity; an entry may be null. */
     public const val PACKAGE: String = "package"
 
+    /**
+     * `String[]` package of the task's base activity, the one it was started with: another app's
+     * page (a permission dialog) may be on top of it. An entry may be null.
+     */
+    public const val BASE_PACKAGE: String = "basePackage"
+
     /** `String[]` class name of the task's top activity; an entry may be null. */
     public const val ACTIVITY: String = "activity"
 

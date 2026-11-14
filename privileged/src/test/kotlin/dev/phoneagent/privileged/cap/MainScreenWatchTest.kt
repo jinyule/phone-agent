@@ -110,6 +110,18 @@ class MainScreenWatchTest {
     }
 
     @Test
+    fun eachArrivalNamesItsTopAndItsBasePackage() {
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        val grant = ComponentName("com.google.android.permissioncontroller", "com.android.permissioncontroller.Grant")
+        bridge.atm.tasks.add(0, CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, grant, base = shop))
+        now = 1_000
+        val arrivals = watch.arrivals(0)
+        assertEquals(listOf(grant.packageName), arrivals.getStringArray(ArrivalKeys.PACKAGE)?.toList())
+        assertEquals(listOf(shop.packageName), arrivals.getStringArray(ArrivalKeys.BASE_PACKAGE)?.toList())
+    }
+
+    @Test
     fun noLastLookOnceTheGraceIsOver() {
         assertEquals(emptyList<Int>() to emptyList<Long>(), lastLookAt(WINDOW_MS + GRACE_MS))
     }

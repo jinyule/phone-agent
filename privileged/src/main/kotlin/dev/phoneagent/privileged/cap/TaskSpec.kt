@@ -21,6 +21,8 @@ internal data class TaskRow(
     val visible: Boolean = false,
     /** An ordinary app activity, not the launcher, recents or an assistant. */
     val standard: Boolean = true,
+    /** Package of the task's base activity, the one it was started with; `null` when unknown. */
+    val basePackage: String? = null,
 ) {
     companion object {
         const val UNKNOWN_USER = -1

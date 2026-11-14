@@ -16,7 +16,7 @@ class MainScreenLogTest {
         pkg: String = "com.example.shop",
         activity: String = "$pkg.Main",
         standard: Boolean = true,
-    ) = TaskRow(taskId, displayId, listOf(pkg), topActivity = activity, userId = 0, standard = standard)
+    ) = TaskRow(taskId, displayId, listOf(pkg), activity, userId = 0, standard = standard, basePackage = pkg)
 
     @Test
     fun nothingIsRecordedBeforeTheWindowOpens() {
@@ -43,6 +43,24 @@ class MainScreenLogTest {
         assertEquals(ArrivalKeys.FROM_NEW, arrival.from)
         assertFalse(arrival.sameTask)
         assertTrue(arrival.standard)
+    }
+
+    @Test
+    fun anArrivalNamesTheAppItsTaskWasStartedWithBelowAnotherAppsPage() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        val asked =
+            TaskRow(
+                2,
+                TaskRow.MAIN_DISPLAY,
+                listOf(PERMISSIONS, CONTACTS),
+                topActivity = "$PERMISSIONS.Grant",
+                userId = 0,
+                basePackage = CONTACTS,
+            )
+        log.scan(listOf(asked), now = 100)
+        val arrival = log.since(0).single()
+        assertEquals(PERMISSIONS, arrival.packageName)
+        assertEquals(CONTACTS, arrival.basePackage)
     }
 
     @Test
@@ -169,5 +187,10 @@ class MainScreenLogTest {
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
         log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY, standard = false)), now = 10)
         assertFalse(log.since(0).single().standard)
+    }
+
+    private companion object {
+        const val PERMISSIONS = "com.google.android.permissioncontroller"
+        const val CONTACTS = "com.google.android.contacts"
     }
 }

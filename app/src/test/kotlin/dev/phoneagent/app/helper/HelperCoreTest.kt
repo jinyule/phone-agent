@@ -196,33 +196,32 @@ class HelperCoreTest {
     private fun arrivalsReply(
         drop: String? = null,
         short: String? = null,
-    ): Bundle {
-        fun <T> two(
-            key: String,
-            all: T,
-            cut: T,
-        ): T? =
-            when (key) {
-                drop -> null
-                short -> cut
-                else -> all
+    ): Bundle =
+        Bundle().apply {
+            fun <T> two(
+                key: String,
+                all: T,
+                cut: T,
+                put: (String, T) -> Unit,
+            ) {
+                when (key) {
+                    drop -> Unit
+                    short -> put(key, cut)
+                    else -> put(key, all)
+                }
             }
-        return Bundle().apply {
-            two(ArrivalKeys.TASK, intArrayOf(7, 8), intArrayOf(7))?.let { putIntArray(ArrivalKeys.TASK, it) }
-            two(ArrivalKeys.PACKAGE, arrayOf("com.chat", null), arrayOf<String?>("com.chat"))
-                ?.let { putStringArray(ArrivalKeys.PACKAGE, it) }
-            two(ArrivalKeys.USER, intArrayOf(0, 10), intArrayOf(0))?.let { putIntArray(ArrivalKeys.USER, it) }
-            two(ArrivalKeys.AT, longArrayOf(1_500, 1_900), longArrayOf(1_500))?.let { putLongArray(ArrivalKeys.AT, it) }
-            two(ArrivalKeys.FROM, intArrayOf(ArrivalKeys.FROM_NEW, 0), intArrayOf(-1))
-                ?.let { putIntArray(ArrivalKeys.FROM, it) }
-            two(ArrivalKeys.SAME_TASK, booleanArrayOf(false, true), booleanArrayOf(false))
-                ?.let { putBooleanArray(ArrivalKeys.SAME_TASK, it) }
-            two(ArrivalKeys.STANDARD, booleanArrayOf(true, false), booleanArrayOf(true))
-                ?.let { putBooleanArray(ArrivalKeys.STANDARD, it) }
-            two(ArrivalKeys.NOW, intArrayOf(0, 12), intArrayOf(0))?.let { putIntArray(ArrivalKeys.NOW, it) }
+            two(ArrivalKeys.TASK, intArrayOf(7, 8), intArrayOf(7), ::putIntArray)
+            two(ArrivalKeys.PACKAGE, arrayOf("com.chat", null), arrayOf<String?>("com.chat"), ::putStringArray)
+            val bases = arrayOf<String?>("com.chat", "com.mail")
+            two(ArrivalKeys.BASE_PACKAGE, bases, arrayOf<String?>("com.chat"), ::putStringArray)
+            two(ArrivalKeys.USER, intArrayOf(0, 10), intArrayOf(0), ::putIntArray)
+            two(ArrivalKeys.AT, longArrayOf(1_500, 1_900), longArrayOf(1_500), ::putLongArray)
+            two(ArrivalKeys.FROM, intArrayOf(ArrivalKeys.FROM_NEW, 0), intArrayOf(-1), ::putIntArray)
+            two(ArrivalKeys.SAME_TASK, booleanArrayOf(false, true), booleanArrayOf(false), ::putBooleanArray)
+            two(ArrivalKeys.STANDARD, booleanArrayOf(true, false), booleanArrayOf(true), ::putBooleanArray)
+            two(ArrivalKeys.NOW, intArrayOf(0, 12), intArrayOf(0), ::putIntArray)
             putBoolean(ArrivalKeys.LISTENING, true)
         }
-    }
 
     @Test
     fun theMainDisplayIsWatchedAndItsArrivalsReadEntryByEntry() {
@@ -246,8 +245,19 @@ class HelperCoreTest {
                         sameTask = false,
                         standard = true,
                         now = 0,
+                        basePackage = "com.chat",
                     ),
-                    MainArrival(8, null, 10, 1_900, 0, sameTask = true, standard = false, now = 12),
+                    MainArrival(
+                        8,
+                        null,
+                        10,
+                        1_900,
+                        0,
+                        sameTask = true,
+                        standard = false,
+                        now = 12,
+                        basePackage = "com.mail",
+                    ),
                 ),
                 listening = true,
             ),
@@ -265,6 +275,7 @@ class HelperCoreTest {
             listOf(
                 ArrivalKeys.TASK,
                 ArrivalKeys.PACKAGE,
+                ArrivalKeys.BASE_PACKAGE,
                 ArrivalKeys.USER,
                 ArrivalKeys.AT,
                 ArrivalKeys.FROM,

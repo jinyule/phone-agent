@@ -215,6 +215,7 @@ internal class MainScreenWatch(
             Bundle().apply {
                 putIntArray(ArrivalKeys.TASK, arrivals.map { it.taskId }.toIntArray())
                 putStringArray(ArrivalKeys.PACKAGE, arrivals.map { it.packageName }.toTypedArray())
+                putStringArray(ArrivalKeys.BASE_PACKAGE, arrivals.map { it.basePackage }.toTypedArray())
                 putStringArray(ArrivalKeys.ACTIVITY, arrivals.map { it.topActivity }.toTypedArray())
                 putIntArray(ArrivalKeys.USER, arrivals.map { it.userId }.toIntArray())
                 putLongArray(ArrivalKeys.AT, arrivals.map { it.at }.toLongArray())

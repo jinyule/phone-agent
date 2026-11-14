@@ -15,6 +15,8 @@ import dev.phoneagent.privileged.ArrivalKeys
  * @property sameTask the same task stayed on top and only its top activity changed.
  * @property standard an ordinary app activity (not a launcher, recents or the assistant).
  * @property now display it is on as the helper answered, -1 when it is gone.
+ * @property basePackage package of the activity the task was started with, `null` when unknown;
+ *   another app's page may be on top of it ([packageName]), such as a permission dialog.
  */
 internal data class MainArrival(
     val taskId: Int,
@@ -25,6 +27,7 @@ internal data class MainArrival(
     val sameTask: Boolean,
     val standard: Boolean,
     val now: Int,
+    val basePackage: String? = null,
 )
 
 /**
@@ -43,6 +46,7 @@ internal data class MainArrivals(
         fun of(reply: Bundle): MainArrivals? {
             val tasks = reply.getIntArray(ArrivalKeys.TASK)
             val packages = reply.getStringArray(ArrivalKeys.PACKAGE)
+            val bases = reply.getStringArray(ArrivalKeys.BASE_PACKAGE)
             val users = reply.getIntArray(ArrivalKeys.USER)
             val at = reply.getLongArray(ArrivalKeys.AT)
             val from = reply.getIntArray(ArrivalKeys.FROM)
@@ -50,14 +54,14 @@ internal data class MainArrivals(
             val standard = reply.getBooleanArray(ArrivalKeys.STANDARD)
             val now = reply.getIntArray(ArrivalKeys.NOW)
             val complete =
-                tasks != null && packages != null && users != null && at != null && from != null && same != null &&
-                    standard != null && now != null &&
-                    listOf(packages.size, users.size, at.size, from.size, same.size, standard.size, now.size)
-                        .all { it == tasks.size }
+                tasks != null && packages != null && bases != null && users != null && at != null &&
+                    from != null && same != null && standard != null && now != null &&
+                    listOf(packages, bases).all { it.size == tasks.size } &&
+                    listOf(users.size, at.size, from.size, same.size, standard.size, now.size).all { it == tasks.size }
             if (!complete) return null
             val arrivals =
                 tasks.indices.map { i ->
-                    MainArrival(tasks[i], packages[i], users[i], at[i], from[i], same[i], standard[i], now[i])
+                    MainArrival(tasks[i], packages[i], users[i], at[i], from[i], same[i], standard[i], now[i], bases[i])
                 }
             return MainArrivals(arrivals, reply.getBoolean(ArrivalKeys.LISTENING, false))
         }

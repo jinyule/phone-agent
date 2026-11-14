@@ -104,6 +104,30 @@ class SpillWatchTest {
         }
 
     @Test
+    fun aSpillUnderAnotherAppsPageMutesThatPageAndTheAppTheTaskWasStartedWith() =
+        runTest {
+            // The app's first page asks for a permission: the system's dialog is on top of its task.
+            comingUp(spill.copy(packageName = PERMISSIONS, basePackage = CHAT))
+
+            watch().act(tap, null)
+
+            assertEquals(listOf(PERMISSIONS, CHAT), held.mutes())
+            assertEquals(true, helper.muted[PERMISSIONS])
+            assertEquals(true, helper.muted[CHAT])
+        }
+
+    @Test
+    fun anAppWhosePageIsOnTopOfItsOwnTaskIsMutedOnce() =
+        runTest {
+            comingUp(spill.copy(basePackage = CHAT))
+
+            watch().act(tap, null)
+
+            assertEquals(listOf(CHAT), held.mutes())
+            assertEquals(1, helper.calls.count { it.startsWith("setAudioMuted $CHAT") })
+        }
+
+    @Test
     fun aLaunchIsWatchedLikeAnAction() =
         runTest {
             comingUp(spill)
@@ -244,6 +268,18 @@ class SpillWatchTest {
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+            assertEquals(emptyList<String>(), held.mutes())
+            assertEquals(false, helper.muted[MAIL])
+        }
+
+    @Test
+    fun theUserTakingAnAppUnderAnotherAppsPageUnmutesTheAppTheTaskWasStartedWith() =
+        runTest {
+            held.mute(MAIL)
+            comingUp(spill.copy(taskId = 9, packageName = PERMISSIONS, basePackage = MAIL, from = AGENT))
+
+            watch().act(tap, null)
+
             assertEquals(emptyList<String>(), held.mutes())
             assertEquals(false, helper.muted[MAIL])
         }
@@ -651,6 +687,7 @@ class SpillWatchTest {
         const val CHAT = "com.chat"
         const val MAIL = "com.mail"
         const val OTHER = "com.other"
+        const val PERMISSIONS = "com.google.android.permissioncontroller"
         const val LATE_SPILL =
             "an app opened on the user's screen after the last action and was moved here; " +
                 "nothing was done, observe first"

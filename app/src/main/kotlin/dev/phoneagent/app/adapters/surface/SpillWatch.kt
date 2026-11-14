@@ -44,16 +44,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [SurfaceConfig.spillWindowMs]); the user's taps on the main display are recorded up to
  * `since + window` ([ScreenHost.userTaps]). After the action, the helper's arrivals since `since`
  * are judged together ([SpillJudge]; this app and the home apps are never spills):
- * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and its package muted
- *   (D13). The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and muted (D13): the app of
+ *   its top page and the app it was started with, which differ when another app's page (a
+ *   permission dialog) is on top. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
  *   [ActionOutcome.Effect.SPILLED_BACK].
  * - a [SpillJudge.Verdict.InUse] is left with the user. Effect
  *   [ActionOutcome.Effect.OPENED_FOR_USER] (D7), which wins over a move: the model must not repeat
  *   what opened a page in the user's app.
- * - an arrival from the agent display itself is the user taking the app (design §4.3): its package
- *   is unmuted and forgotten, never moved, and the effect stays.
+ * - an arrival from the agent display itself is the user taking the app (design §4.3): its packages
+ *   are unmuted and forgotten, never moved, and the effect stays.
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
  * judgment of the screen withholds them.
  *
@@ -219,18 +220,18 @@ private class MainDisplayWatch(
     private fun unmuteTaken(arrivals: List<MainArrival>) {
         arrivals
             .filter { it.from == held.displayId }
-            .mapNotNull { it.packageName }
+            .flatMap(::packagesOf)
             .distinct()
             .forEach(held::forget)
     }
 
-    /** Moves each of [spills] to the agent display and mutes its package; the task moved last, `null` for none. */
+    /** Moves each of [spills] to the agent display and mutes its packages; the task moved last, `null` for none. */
     private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Int? {
         var last: Int? = null
         for (spill in spills) {
             val task = spill.arrival.taskId
             if (asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true) {
-                spill.arrival.packageName?.let(held::mute)
+                packagesOf(spill.arrival).forEach(held::mute)
                 Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
                 last = task
             } else {
@@ -253,6 +254,10 @@ private class MainDisplayWatch(
 }
 
 private const val TAG = "PhoneAgentSpills"
+
+/** The apps of [arrival]: its top page's and the one its task was started with, each once. */
+private fun packagesOf(arrival: MainArrival): List<String> =
+    listOfNotNull(arrival.packageName, arrival.basePackage).distinct()
 
 /** Why an action was not done after a late spill moved back (model-visible, agent-display golden). */
 private const val LATE_SPILL =

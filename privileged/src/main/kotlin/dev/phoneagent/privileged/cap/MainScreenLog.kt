@@ -31,6 +31,7 @@ internal class MainScreenLog(
     data class Arrival(
         val taskId: Int,
         val packageName: String?,
+        val basePackage: String?,
         val topActivity: String?,
         val userId: Int,
         val at: Long,
@@ -103,6 +104,7 @@ internal class MainScreenLog(
             Arrival(
                 taskId = task.taskId,
                 packageName = task.packages.firstOrNull(),
+                basePackage = task.basePackage,
                 topActivity = task.topActivity,
                 userId = task.userId,
                 at = now,
