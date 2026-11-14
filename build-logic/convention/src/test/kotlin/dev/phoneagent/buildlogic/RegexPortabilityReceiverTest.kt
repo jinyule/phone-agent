@@ -111,7 +111,8 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a call with no receiver named as a fun of its file is no finding when its pattern cannot be read`() {
-        // The shape of ToolServer.accept on wp/10-toolserver (b373773c), and one in a template's code.
+        // The shape of ToolServer.accept on wp/10-toolserver (b373773c), one in a template's code, and
+        // one by a name whose Scanner call reads its first argument, findInLine (claude-r4 N1).
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -119,6 +120,8 @@ class RegexPortabilityReceiverTest {
                 private fun next(socket: Socket): Socket? = socket
                 internal fun accept(listening: Listening): Socket? = next(listening.socket)
                 internal fun said(listening: Listening): String = "${'$'}{next(listening.socket)}"
+                private fun findInLine(key: Key): Key = key
+                internal fun line(listening: Listening): Key = findInLine(listening.key)
             }
             internal fun String.toPattern(): String = this
             internal val own = "a".run { toPattern() }
