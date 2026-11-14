@@ -3,7 +3,9 @@ package dev.phoneagent.privileged.cap
 import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
+import dev.phoneagent.privileged.ArrivalKeys
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,7 +16,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
 import java.time.Duration
 
-/** The watch's own thread: work that fails there is logged, and the watch keeps going. */
+/**
+ * The watch's own thread: work that fails there is logged, and the watch keeps going. And the last
+ * look `arrivals` takes, up to [GRACE_MS] after the window closed.
+ */
 @RunWith(RobolectricTestRunner::class)
 class MainScreenWatchTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -23,10 +28,11 @@ class MainScreenWatchTest {
     private val shop = ComponentName("com.example.shop", "com.example.shop.Main")
     private lateinit var watch: MainScreenWatch
     private lateinit var looper: Looper
+    private var now = 0L
 
-    private fun start() {
+    private fun start(clock: () -> Long = SystemClock::uptimeMillis) {
         val before = ShadowLooper.getAllLoopers().toSet()
-        watch = MainScreenWatch(bridge, TaskTable(bridge))
+        watch = MainScreenWatch(bridge, TaskTable(bridge), clock = clock)
         looper = (ShadowLooper.getAllLoopers() - before).single { it.thread.name == "phoneagent-main-watch" }
         bridge.atm.tasks += CapabilityHarness.task(1, TaskRow.MAIN_DISPLAY, home)
         watch.watch(WINDOW_MS)
@@ -73,6 +79,41 @@ class MainScreenWatchTest {
         assertTrue(watch.start())
     }
 
+    /**
+     * The window opens at 0 and closes at [WINDOW_MS]. The listener is registered, so nothing is
+     * polled, and no signal is sent: what is recorded is what the last look saw.
+     */
+    private fun lastLookAt(at: Long): Pair<List<Int>, List<Long>> {
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        shopArrives()
+        now = at
+        val arrivals = watch.arrivals(0)
+        return checkNotNull(arrivals.getIntArray(ArrivalKeys.TASK)).toList() to
+            checkNotNull(arrivals.getLongArray(ArrivalKeys.AT)).toList()
+    }
+
+    @Test
+    fun theLastLookRecordsAChangeInsideTheWindow() {
+        assertEquals(listOf(2) to listOf(4_000L), lastLookAt(4_000))
+    }
+
+    @Test
+    fun theLastLookRecordsAChangeInTheLastSecondsOfTheWindow() {
+        assertEquals(listOf(2) to listOf(WINDOW_MS - 1_000L), lastLookAt(WINDOW_MS - 1_000L))
+    }
+
+    @Test
+    fun theLastLookStillRecordsJustBeforeTheGraceRunsOut() {
+        val at = WINDOW_MS + GRACE_MS - 1
+        assertEquals(listOf(2) to listOf(at), lastLookAt(at))
+    }
+
+    @Test
+    fun noLastLookOnceTheGraceIsOver() {
+        assertEquals(emptyList<Int>() to emptyList<Long>(), lastLookAt(WINDOW_MS + GRACE_MS))
+    }
+
     /** What the system does when a task moves: one `ITaskStackListener` call. */
     private fun signal(listener: Any) {
         listener.javaClass.getMethod("onTaskStackChanged").invoke(listener)
@@ -82,5 +123,6 @@ class MainScreenWatchTest {
         const val WINDOW_MS = 10_000
         const val POLL_MS = 100L
         const val COALESCE_MS = 30L
+        const val GRACE_MS = 2_000L
     }
 }

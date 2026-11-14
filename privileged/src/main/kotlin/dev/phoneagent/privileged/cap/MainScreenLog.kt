@@ -62,16 +62,18 @@ internal class MainScreenLog(
     }
 
     /**
-     * Feeds a snapshot. Arrivals are only recorded while the window is open: outside it there is
-     * no way to tell when a change happened, so the snapshot only becomes the new baseline.
+     * Feeds a snapshot. By default arrivals are only recorded while the window is open: outside it
+     * there is no way to tell when a change happened, so the snapshot only becomes the new
+     * baseline. [recording] overrides that for the caller's last look just after the window.
      */
     fun scan(
         tasks: List<TaskRow>,
         now: Long,
+        recording: Boolean = watching(now),
     ) {
         val mainTop = tasks.firstOrNull { it.displayId == TaskRow.MAIN_DISPLAY }
         val previous = top
-        if (watching(now) && mainTop != null && previous != null) record(mainTop, previous, now)
+        if (recording && mainTop != null && previous != null) record(mainTop, previous, now)
         top = mainTop
         displays = tasks.associate { it.taskId to it.displayId }
         while (arrivals.isNotEmpty() && now - arrivals.first().at > keepMs) arrivals.removeFirst()

@@ -108,12 +108,15 @@ internal class MainScreenWatch(
         return top
     }
 
-    /** Arrivals at or after [since]; see [ArrivalKeys]. */
+    /**
+     * Arrivals at or after [since]; see [ArrivalKeys]. Until [GRACE_MS] after the window closed,
+     * the main screen is read once more first and what changed is recorded, so a change just
+     * before the call (or just after the window) is not missed.
+     */
     fun arrivals(since: Long): Bundle =
         synchronized(log) {
             val now = clock()
-            // One last look, so a change just before the call is not missed.
-            if (log.watching(now + GRACE_MS)) log.scan(snapshot(), now)
+            if (log.watching(now - GRACE_MS)) log.scan(snapshot(), now, recording = true)
             bundle(log.since(since), log::displayOf, listening == true)
         }
 

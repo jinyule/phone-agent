@@ -89,6 +89,22 @@ class MainScreenLogTest {
     }
 
     @Test
+    fun aScanAskedToRecordRecordsAfterTheWindow() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 100)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 150, recording = true)
+        assertEquals(listOf(2 to 150L), log.since(0).map { it.taskId to it.at })
+        assertFalse("the window itself stays closed", log.watching(150))
+    }
+
+    @Test
+    fun aScanAskedNotToRecordOnlyMovesTheBaseline() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 50, recording = false)
+        assertEquals(emptyList<MainScreenLog.Arrival>(), log.since(0))
+        assertEquals(2, log.topTaskId)
+    }
+
+    @Test
     fun aSecondWatchExtendsTheWindowButNeverShortensIt() {
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 5_000)
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 10, windowMs = 100)
