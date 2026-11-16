@@ -111,7 +111,9 @@ internal class MainScreenWatch(
     /**
      * Arrivals at or after [since]; see [ArrivalKeys]. Until [GRACE_MS] after the window closed,
      * the main screen is read once more first and what changed is recorded, so a change just
-     * before the call (or just after the window) is not missed.
+     * before the call (or just after the window) is not missed. The last look may so be up to
+     * [GRACE_MS] after the window: the app moves back only what came up within an action's window,
+     * and unmutes a task the user took whenever that came.
      */
     fun arrivals(since: Long): Bundle =
         synchronized(log) {
