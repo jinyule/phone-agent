@@ -61,7 +61,10 @@ internal object SpillJudge {
         val since: Long,
         val windowMs: Long,
         val topBefore: Int,
-    )
+    ) {
+        /** Whether [at] is within the watch, `[since, since + windowMs]`. */
+        fun covers(at: Long): Boolean = at in since..since + windowMs
+    }
 
     /** What to do about one [arrival]. */
     sealed interface Verdict {
@@ -139,7 +142,7 @@ internal object SpillJudge {
     private fun outside(
         arrival: MainArrival,
         watch: Watch,
-    ): Boolean = arrival.at < watch.since || arrival.at > watch.since + watch.windowMs
+    ): Boolean = !watch.covers(arrival.at)
 
     private fun notAnAppOpened(
         arrival: MainArrival,

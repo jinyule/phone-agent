@@ -519,7 +519,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 
 跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它是 App 侧后台屏 ScreenPort 的装饰层 `SpillWatch`，包住 `act`、`launch` 和 `snapshot`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件（用户在主屏上的点按）、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
 - 每个动作：开一个观察窗口（`SurfaceConfig.spillWindowMs`，默认 6 s，范围 1–30 s，加载时校验），动作后用 `SpillJudge`（移植 Mika 的 MainScreenSpill）判这段时间冒到主屏的任务。不是用户打开的，挪回后台屏、静音（任务顶上那一页的 App 和任务本身的 App 都静音：App 第一次打开时，顶上常是系统的权限框），重新读屏作为 `after`，effect 是 `SPILLED_BACK`；落在用户正在用的 App 里的不挪，effect 是 `OPENED_FOR_USER`（两种都有时报后者）。本 App 和按 HOME 解析出来的桌面不算跳出。
-- 迟到（D6）：下一个 `act` / `launch` 和 `snapshot` 之前，上一个窗口还没结束就再判一次，判过的不再判。有要挪回的，挪回以后这个动作不执行，返回 `Failed` 加 `SPILLED_BACK` 和新读的屏：动作是按换掉之前的那一屏判的 policy。`snapshot` 就读挪回以后的屏。窗口结束以后不再查：用户的点按只记到窗口结束。
+- 迟到（D6）：下一个 `act` / `launch` 先开自己的观察窗口，再趁上一个窗口还没结束，用上一个窗口把冒上来的再判一次；`snapshot` 之前也这样判一次，不开新窗口。动作开始时冒上来的，总落在两个窗口之一里。每条到达只判一次：按到达本身记，不按毫秒，同一毫秒里的、后记下而时间戳更早的都照样判；只有落在被判的那个窗口里的才记成判过，窗口外的留给它所在窗口的观察。有要挪回的，挪回以后这个动作不执行，返回 `Failed` 加 `SPILLED_BACK` 和新读的屏：动作是按换掉之前的那一屏判的 policy。这时新开的窗口不留，下一次迟到检查仍用上一个窗口：挪走以后重新露出来的，是上一个动作之前就在顶上的任务，不算跳出；用户的点按照样记到新窗口结束。`snapshot` 就读挪回以后的屏。窗口结束以后不再查：用户的点按只记到窗口结束。
 - 接管：`handToUser` 结束当前观察，交出到收回之间不开新的观察，用户在主屏上的操作不会被当成跳出。
 - 反方向：用户把后台屏上的 App 拿到主屏（从最近任务或桌面打开），只解除静音，不挪，不加新的 effect。
 - 挪回来的屏照常经过运行时的屏幕判定（下面"屏幕判定"）：名单里的 App 也挪回，屏被扣下（D17）。
@@ -825,9 +825,9 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
        Allow   ↓
   6. 工具超时内跑 toolExecute 链：[写 tool/started → 刷盘 → ScreenPort.act → awaitChange → 回读快照 → 写 tool/executed]
        后台屏上，ScreenPort 的装饰层 SpillWatch 里（§3.8，不是拦截器）：
-         迟到检查：上一个跳出窗口还没结束 → mainArrivals → 有没判过的跳出 → moveTask 挪回 → 重新读屏
-           → 这个动作不执行：Failed + effect = SPILLED_BACK（snapshot 之前也查，挪回以后再读）
          watchMainScreen(跳出窗口 spillWindowMs，默认 6 s，范围 1–30 s)，主屏上的用户点按记到窗口结束；接管期间不开窗口
+         迟到检查：上一个跳出窗口还没结束 → mainArrivals → 有上一个窗口里没判过的跳出 → moveTask 挪回 → 重新读屏
+           → 这个动作不执行：Failed + effect = SPILLED_BACK，新开的窗口不留（snapshot 之前也查，不开窗口，挪回以后再读）
          → 动作 → mainArrivals：期间有非用户打开的任务冒到主屏 → moveTask 挪回、静音 → 重新读屏作为 after → effect = SPILLED_BACK
          → 跳出落在用户正在用的 App 里（同一个任务换了一页，或者用户已经在点它）：不挪 → effect = OPENED_FOR_USER
          → 用户把后台屏上的 App 拿到了主屏：只解除静音

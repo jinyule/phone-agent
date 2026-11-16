@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * How [SpillLedger] tells the arrivals judged before from the others (WP14 C r2, C-S2): by the
- * arrival itself, not by its millisecond, and without the display its task is on when read.
+ * arrival itself, not by its millisecond, and without the display its task is on when read; and
+ * that a watch judges only the arrivals in its window (C-S1).
  */
 class SpillLedgerTest {
     private val ledger = SpillLedger()
@@ -19,55 +20,80 @@ class SpillLedgerTest {
     fun anArrivalIsJudgedOnce() {
         ledger.watching(first)
 
-        assertEquals(listOf(arrival), ledger.notJudged(listOf(arrival)))
-        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival)))
+        assertEquals(listOf(arrival), ledger.notJudged(listOf(arrival), first))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival), first))
     }
 
     @Test
     fun anArrivalReadAgainWhileItsTaskIsOnAnotherDisplayIsTheSameArrival() {
         // L1: the helper reads where each task is at every call.
         ledger.watching(first)
-        ledger.notJudged(listOf(arrival))
+        ledger.notJudged(listOf(arrival), first)
 
-        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival.copy(now = AGENT))))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival.copy(now = AGENT)), first))
     }
 
     @Test
     fun anotherArrivalAtTheSameMillisecondIsNotJudgedYet() {
         ledger.watching(first)
-        ledger.notJudged(listOf(arrival))
+        ledger.notJudged(listOf(arrival), first)
         val same = arrival.copy(taskId = 8)
 
-        assertEquals(listOf(same), ledger.notJudged(listOf(arrival, same)))
+        assertEquals(listOf(same), ledger.notJudged(listOf(arrival, same), first))
     }
 
     @Test
     fun anArrivalRecordedLaterWithAnEarlierStampIsNotJudgedYet() {
         ledger.watching(first)
-        ledger.notJudged(listOf(arrival))
+        ledger.notJudged(listOf(arrival), first)
         val earlier = arrival.copy(taskId = 8, at = arrival.at - 1)
 
-        assertEquals(listOf(earlier), ledger.notJudged(listOf(earlier, arrival)))
+        assertEquals(listOf(earlier), ledger.notJudged(listOf(earlier, arrival), first))
     }
 
     @Test
     fun arrivalsBeforeTheNextWatchAreForgotten() {
         ledger.watching(first)
-        ledger.notJudged(listOf(arrival))
+        ledger.notJudged(listOf(arrival), first)
+        val next = first.copy(since = arrival.at + 1)
 
-        ledger.watching(first.copy(since = arrival.at + 1))
+        ledger.watching(next)
 
-        assertEquals(listOf(arrival), ledger.notJudged(listOf(arrival)))
+        assertEquals(listOf(arrival), ledger.notJudged(listOf(arrival), next))
     }
 
     @Test
     fun anArrivalAtTheNextWatchsStartIsKept() {
         ledger.watching(first)
-        ledger.notJudged(listOf(arrival))
+        ledger.notJudged(listOf(arrival), first)
+        val next = first.copy(since = arrival.at)
 
-        ledger.watching(first.copy(since = arrival.at))
+        ledger.watching(next)
 
-        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival)))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival), next))
+    }
+
+    @Test
+    fun anArrivalAfterTheWatchIsLeftToTheWatchItIsIn() {
+        // The late check of the first watch reads it after the second watch opened.
+        val after = arrival.copy(at = first.since + first.windowMs + 1)
+        val second = first.copy(since = after.at - 2)
+        ledger.watching(first)
+
+        assertEquals(listOf(after), ledger.notJudged(listOf(after), first))
+        assertEquals(listOf(after), ledger.notJudged(listOf(after), first))
+        ledger.watching(second)
+        assertEquals(listOf(after), ledger.notJudged(listOf(after), second))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(after), second))
+    }
+
+    @Test
+    fun anArrivalAtTheEndOfTheWatchIsJudgedByIt() {
+        val last = arrival.copy(at = first.since + first.windowMs)
+        ledger.watching(first)
+        ledger.notJudged(listOf(last), first)
+
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(last), first))
     }
 
     private companion object {

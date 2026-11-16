@@ -6,8 +6,8 @@
  * Modified by PhoneAgent contributors: the watch of the main display around an action
  * (armSpillWatch, takeSpill, pullBack) rewritten in English as a decorator of the agent display's
  * ScreenPort; a watch's arrivals are judged as a whole and only those not judged before are acted
- * on; the late check (lateSpill) only while the last watch's window is open; what is moved back is
- * muted; the user taking the agent's app is only unmuted.
+ * on; the late check (lateSpill) only while the last watch's window is open, and after the next
+ * watch opened; what is moved back is muted; the user taking the agent's app is only unmuted.
  */
 package dev.phoneagent.app.adapters.surface
 
@@ -58,12 +58,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
  * judgment of the screen withholds them.
  *
- * Late (D6, design §4.3): before an action, and before a [snapshot], the last action's arrivals are
- * judged again while its window is open, with the taps recorded since; arrivals judged before are
- * not acted on again ([SpillLedger]). A spill found then is moved back as above; the action is not
- * done and gives [ActionOutcome.Status.Failed] with effect SPILLED_BACK and the screen read again:
- * it was planned on a screen another app has replaced. A snapshot is simply of the screen after
- * the move.
+ * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
+ * window is open, that action's arrivals are judged again, with the taps recorded since. So they
+ * are before a [snapshot], which opens no watch. Each arrival is judged once, by the watch whose
+ * window it is in ([SpillLedger]): what comes up as the action starts is in one of the two. A
+ * spill found then is moved back as above; the action is not done and gives
+ * [ActionOutcome.Status.Failed] with effect SPILLED_BACK and the screen read again: it was planned
+ * on a screen another app has replaced. The watch opened for it is dropped and the next look is
+ * again the last action's, whose top task before it is what shows again once the spill is gone;
+ * the taps stay recorded to the dropped watch's end. A snapshot is simply of the screen after the
+ * move.
  *
  * Handoffs (design §4.3): handing an app to the user ends the last watch ([SpillLedger.clear]),
  * and no watch opens while one is with the user ([HeldDisplay.handed]); nothing the user opens on
@@ -100,7 +104,7 @@ internal class SpillWatch(
     private var latest = SnapshotDetail.BRIEF
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot {
-        main.lateMoved()
+        main.lateMoved(main.last())
         return port.snapshot(options).also { latest = it.detail }
     }
 
@@ -112,8 +116,10 @@ internal class SpillWatch(
     override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
 
     private suspend fun watched(action: suspend () -> ActionOutcome): ActionOutcome {
-        if (main.lateMoved()) return lateSpill()
+        val last = main.last()
         val watch = main.open()
+        if (main.lateMoved(last)) return lateSpill()
+        watch?.let(main::watching)
         val outcome = action()
         outcome.after?.let { latest = it.detail }
         return if (watch == null) outcome else settled(watch, outcome)
@@ -165,9 +171,12 @@ private class MainDisplayWatch(
     @Volatile
     private var excluded: Pair<Set<String>, Set<String>>? = null
 
+    /** The last action's watch while its window is open; `null` after it, or before any action. */
+    fun last(): SpillJudge.Watch? = held.spills.open(system.uptimeMs())
+
     /**
      * Starts the watch of one action, the user's taps recorded up to its end; `null` while an app is
-     * with the user, or without an answer.
+     * with the user, or without an answer. It is the last action's once [watching].
      */
     suspend fun open(): SpillJudge.Watch? {
         if (held.handed != null) return null
@@ -175,28 +184,34 @@ private class MainDisplayWatch(
         connection()?.userTaps?.recordUntil(since + windowMs)
         val top =
             withContext(options.io) { asked("watchMainScreen") { held.helper.watchMainScreen(windowMs.toInt()) } }
-        return top?.let { SpillJudge.Watch(since, windowMs, it) }?.also(held.spills::watching)
+        return top?.let { SpillJudge.Watch(since, windowMs, it) }
+    }
+
+    /** [watch] is the last action's from now on: the one looked at late. */
+    fun watching(watch: SpillJudge.Watch) {
+        held.spills.watching(watch)
     }
 
     /**
      * The verdicts on the arrivals of [watch] not judged before, judged with all of them; the user
-     * taking the agent's app among them is unmuted here.
+     * taking the agent's app among them is unmuted here. One after [watch]'s window is left to the
+     * watch it is in.
      */
     suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
         val arrivals =
             withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
                 ?: return emptyList()
         val (homes, never) = withContext(options.io) { excluded() }
-        val fresh = held.spills.notJudged(arrivals)
+        val fresh = held.spills.notJudged(arrivals, watch)
         withContext(options.io) { unmuteTaken(fresh) }
         val taps = connection()?.userTaps?.recent().orEmpty()
         return SpillJudge.decide(arrivals, watch, never, homes, taps).filter { it.arrival in fresh }
     }
 
-    /** Moves back what spilled since the last action's verdicts while its window is open; whether any moved. */
-    suspend fun lateMoved(): Boolean {
-        val watch = held.spills.open(system.uptimeMs()) ?: return false
-        return movedBack(verdicts(watch).filterIsInstance<SpillJudge.Verdict.PullBack>())
+    /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
+    suspend fun lateMoved(last: SpillJudge.Watch?): Boolean {
+        if (last == null) return false
+        return movedBack(verdicts(last).filterIsInstance<SpillJudge.Verdict.PullBack>())
     }
 
     /** Moves [spills] back, then waits for the last one moved on top and the display to settle; whether any moved. */
@@ -295,8 +310,8 @@ internal class SpillLedger {
     fun open(now: Long): SpillJudge.Watch? = synchronized(this) { watch?.takeIf { now <= it.since + it.windowMs } }
 
     /**
-     * [watch] is the last action's from now on. The arrivals judged before its start are forgotten:
-     * none is asked for again.
+     * [watch] is the last action's from now on, once the late check of the one before it is done.
+     * The arrivals judged before its start are forgotten: none is asked for again.
      */
     fun watching(watch: SpillJudge.Watch) {
         synchronized(this) {
@@ -305,9 +320,20 @@ internal class SpillLedger {
         }
     }
 
-    /** The ones of [arrivals] not judged before, in their order; all of them are judged from now on. */
-    fun notJudged(arrivals: List<MainArrival>): List<MainArrival> =
-        synchronized(this) { arrivals.filter { judged.add(it.copy(now = 0)) } }
+    /**
+     * The ones of [arrivals] not judged before, in their order. Those in [watch]'s window are judged
+     * from now on; one after it is left to the watch whose window it is in.
+     */
+    fun notJudged(
+        arrivals: List<MainArrival>,
+        watch: SpillJudge.Watch,
+    ): List<MainArrival> =
+        synchronized(this) {
+            arrivals.filter { arrival ->
+                val id = arrival.copy(now = 0)
+                if (watch.covers(arrival.at)) judged.add(id) else id !in judged
+            }
+        }
 
     /** Ends the last action's watch: an app goes to the user (design §4.3). */
     fun clear() {

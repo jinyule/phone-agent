@@ -431,7 +431,7 @@ class SpillWatchTest {
             assertEquals(listOf("act", "snapshot FULL r1"), inner.calls)
             assertEquals(SnapshotId("r1"), outcome.after?.id)
             assertNull(outcome.diff)
-            assertEquals("no watch for an action not done", listOf(6_000), helper.watches)
+            assertEquals("the next watch opens before the late look", listOf(6_000, 6_000), helper.watches)
         }
 
     @Test
