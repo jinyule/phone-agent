@@ -5,7 +5,8 @@
  *
  * Modified by PhoneAgent contributors: rewritten in English; only isUserTap, decide and its verdict
  * are taken (the system chooser, the picked app and the sign-in pages are not, WP14 D5); arrivals
- * are the helper's MainArrival, and an action's start, window and top task are one Watch.
+ * are the helper's MainArrival, and an action's start, window and top task are one Watch; a task
+ * started with this app is not a spill, nor the user's app in use.
  */
 package dev.phoneagent.app.adapters.screen
 
@@ -24,7 +25,8 @@ import dev.phoneagent.privileged.ArrivalKeys
  * at. Not a spill:
  * - one outside `[since, since + windowMs]`;
  * - one without a package, or not an ordinary app page (a launcher, recents);
- * - one of an excluded package (this app, the home apps);
+ * - one of this app or a home app, and one whose task was started with this app (its page opening
+ *   another app's page, without a new task);
  * - one that came from another display ([MainArrival.from] neither [NEW] nor [MAIN]): moved from
  *   an agent display, by a handoff or by the user from recents;
  * - one no longer on the main display;
@@ -98,20 +100,23 @@ internal object SpillJudge {
 
     /**
      * The verdicts on [arrivals] for [watch], one per task (its last arrival that has one), in the
-     * order of those arrivals. [excluded] packages are never spills; arrivals of [homePackages]
-     * are the user going home; [userTaps] are the user's taps on the main display.
+     * order of those arrivals. [ownPackage], this app, and [homePackages] are never spills, nor is
+     * a task started with this app; arrivals of [homePackages] are the user going home; [userTaps]
+     * are the user's taps on the main display.
      */
     fun decide(
         arrivals: List<MainArrival>,
         watch: Watch,
-        excluded: Set<String>,
+        ownPackage: String,
         homePackages: Set<String>,
         userTaps: List<Tap>,
     ): List<Verdict> {
         val ordered = arrivals.sortedBy { it.at }
         val homeReturns = ordered.filter { it.packageName in homePackages }.map { it.at }
+        val excluded = homePackages + ownPackage
         val verdicts = LinkedHashMap<Int, Verdict>()
-        for (arrival in ordered) {
+        // A task started with this app: its page opened another app's in its own task, the user's link.
+        for (arrival in ordered.filter { it.basePackage != ownPackage }) {
             val verdict = verdict(arrival, watch, excluded, userTaps, homeReturns) ?: continue
             verdicts.remove(arrival.taskId)
             verdicts[arrival.taskId] = verdict

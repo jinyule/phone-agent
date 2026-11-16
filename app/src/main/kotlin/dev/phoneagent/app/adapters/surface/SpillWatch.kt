@@ -167,9 +167,9 @@ private class MainDisplayWatch(
 ) {
     private val windowMs = options.config.spillWindowMs
 
-    /** The home apps, and what is never a spill (them and this app); read on the io dispatcher when first needed. */
+    /** The home apps; read on the io dispatcher when first needed. */
     @Volatile
-    private var excluded: Pair<Set<String>, Set<String>>? = null
+    private var homes: Set<String>? = null
 
     /** The last action's watch while its window is open; `null` after it, or before any action. */
     fun last(): SpillJudge.Watch? = held.spills.open(system.uptimeMs())
@@ -201,11 +201,11 @@ private class MainDisplayWatch(
         val arrivals =
             withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
                 ?: return emptyList()
-        val (homes, never) = withContext(options.io) { excluded() }
+        val homes = withContext(options.io) { homes() }
         val fresh = held.spills.notJudged(arrivals, watch)
         withContext(options.io) { unmuteTaken(fresh) }
         val taps = connection()?.userTaps?.recent().orEmpty()
-        return SpillJudge.decide(arrivals, watch, never, homes, taps).filter { it.arrival in fresh }
+        return SpillJudge.decide(arrivals, watch, system.ownPackage, homes, taps).filter { it.arrival in fresh }
     }
 
     /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
@@ -228,8 +228,7 @@ private class MainDisplayWatch(
         }
     }
 
-    private fun excluded(): Pair<Set<String>, Set<String>> =
-        excluded ?: system.homePackages().let { homes -> homes to homes + system.ownPackage }.also { excluded = it }
+    private fun homes(): Set<String> = homes ?: system.homePackages().also { homes = it }
 
     /** The user took an app of the agent display onto the main one: its sound comes back. */
     private fun unmuteTaken(arrivals: List<MainArrival>) {

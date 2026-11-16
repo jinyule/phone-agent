@@ -18,7 +18,6 @@ import org.junit.Test
 class SpillJudgeTest {
     private val since = 10_000L
     private val watch = SpillJudge.Watch(since, windowMs = 6_000, topBefore = 3)
-    private val excluded = setOf(HOME, OWN)
     private val homes = setOf(HOME)
 
     /** A new task of [CHAT] on top of the main display, half a second into the watch: a spill. */
@@ -29,7 +28,7 @@ class SpillJudgeTest {
         vararg arrivals: MainArrival,
         watch: SpillJudge.Watch = this.watch,
         taps: List<Tap> = emptyList(),
-    ) = SpillJudge.decide(arrivals.toList(), watch, excluded, homes, taps)
+    ) = SpillJudge.decide(arrivals.toList(), watch, OWN, homes, taps)
 
     @Test
     fun aNewTaskOnTheMainDisplayRightAfterTheActionIsPulledBack() {
@@ -71,6 +70,27 @@ class SpillJudgeTest {
     fun anExcludedPackageIsNotASpill() {
         assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill.copy(packageName = OWN)))
         assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill.copy(packageName = HOME)))
+    }
+
+    @Test
+    fun aPageOnTopOfThisAppsOwnTaskIsLeftAloneNotInUse() {
+        // This app's page on top before the action starts another app's page in its own task.
+        val settings =
+            spill.copy(taskId = 3, packageName = SETTINGS, basePackage = OWN, from = SpillJudge.MAIN, sameTask = true)
+
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(settings))
+    }
+
+    @Test
+    fun aTaskStartedWithThisAppIsNotASpill() {
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill.copy(packageName = SETTINGS, basePackage = OWN)))
+    }
+
+    @Test
+    fun aTaskStartedWithAHomeAppIsStillASpill() {
+        val started = spill.copy(basePackage = HOME)
+
+        assertEquals(listOf(PullBack(started)), decide(started))
     }
 
     @Test
@@ -155,5 +175,6 @@ class SpillJudgeTest {
         const val HOME = "com.home"
         const val OTHER = "com.other"
         const val OWN = "dev.phoneagent"
+        const val SETTINGS = "com.android.settings"
     }
 }

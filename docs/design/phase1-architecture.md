@@ -518,7 +518,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 | `turnStopping` | 有最终回答且 nextStep 里没有 steer 时 | `TurnStoppingInput(turn, step, continuations, reply)` → `End` / `Continue(context)` | 继续本 turn（受续跑上限约束） | TodoContinuation（M3） |
 
 跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它是 App 侧后台屏 ScreenPort 的装饰层 `SpillWatch`，包住 `act`、`launch` 和 `snapshot`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件（用户在主屏上的点按）、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
-- 每个动作：开一个观察窗口（`SurfaceConfig.spillWindowMs`，默认 6 s，范围 1–30 s，加载时校验），动作后用 `SpillJudge`（移植 Mika 的 MainScreenSpill）判这段时间冒到主屏的任务。不是用户打开的，挪回后台屏、静音（任务顶上那一页的 App 和任务本身的 App 都静音：App 第一次打开时，顶上常是系统的权限框），重新读屏作为 `after`，effect 是 `SPILLED_BACK`；落在用户正在用的 App 里的不挪，effect 是 `OPENED_FOR_USER`（两种都有时报后者）。本 App 和按 HOME 解析出来的桌面不算跳出。
+- 每个动作：开一个观察窗口（`SurfaceConfig.spillWindowMs`，默认 6 s，范围 1–30 s，加载时校验），动作后用 `SpillJudge`（移植 Mika 的 MainScreenSpill）判这段时间冒到主屏的任务。不是用户打开的，挪回后台屏、静音（任务顶上那一页的 App 和任务本身的 App 都静音：App 第一次打开时，顶上常是系统的权限框），重新读屏作为 `after`，effect 是 `SPILLED_BACK`；落在用户正在用的 App 里的不挪，effect 是 `OPENED_FOR_USER`（两种都有时报后者）。本 App 和按 HOME 解析出来的桌面不算跳出；本 App 的页面不新开任务、在自己的任务里打开的别的 App 页面，既不算跳出，也不算用户在用。本 App 替用户打开别的 App 的那一刻记成用户的点按（`UserTaps.ownLaunch`，启动失败撤销），判法和窗口里在主屏上点过一样；本 App 自己的按钮点击照旧不记，agent 的启动一律不记。
 - 迟到（D6）：下一个 `act` / `launch` 先开自己的观察窗口，再趁上一个窗口还没结束，用上一个窗口把冒上来的再判一次；`snapshot` 之前也这样判一次，不开新窗口。动作开始时冒上来的，总落在两个窗口之一里。每条到达只判一次：按到达本身记，不按毫秒，同一毫秒里的、后记下而时间戳更早的都照样判；只有落在被判的那个窗口里的才记成判过，窗口外的留给它所在窗口的观察。有要挪回的，挪回以后这个动作不执行，返回 `Failed` 加 `SPILLED_BACK` 和新读的屏：动作是按换掉之前的那一屏判的 policy。这时新开的窗口不留，下一次迟到检查仍用上一个窗口：挪走以后重新露出来的，是上一个动作之前就在顶上的任务，不算跳出；用户的点按照样记到新窗口结束。`snapshot` 就读挪回以后的屏。窗口结束以后不再查：用户的点按只记到窗口结束。
 - 接管：`handToUser` 结束当前观察，交出到收回之间不开新的观察，用户在主屏上的操作不会被当成跳出。
 - 反方向：用户把后台屏上的 App 拿到主屏（从最近任务或桌面打开），只解除静音，不挪，不加新的 effect。

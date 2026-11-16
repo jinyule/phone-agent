@@ -51,6 +51,46 @@ class UserTapsTest {
     }
 
     @Test
+    fun thisAppStartingAnotherAppForTheUserIsKeptAsTheUsersHand() {
+        taps.recordUntil(5_000)
+
+        taps.ownLaunch(1_000)
+
+        assertEquals(listOf(Tap(1_000, OWN)), taps.recent())
+    }
+
+    @Test
+    fun aStartForTheUserAfterTheEndAWatchAskedForIsNotKept() {
+        taps.recordUntil(5_000)
+
+        taps.ownLaunch(5_001)
+
+        assertEquals(emptyList<Tap>(), taps.recent())
+    }
+
+    @Test
+    fun aStartForTheUserThatFailedIsRevoked() {
+        taps.recordUntil(5_000)
+        taps.ownLaunch(1_000)
+
+        taps.revokeOwnLaunch(1_000)
+
+        assertEquals(emptyList<Tap>(), taps.recent())
+    }
+
+    @Test
+    fun revokingAStartForTheUserLeavesTheUsersTaps() {
+        taps.recordUntil(5_000)
+        taps.offer(event(at = 1_000))
+        taps.offer(event(AccessibilityEvent.TYPE_TOUCH_INTERACTION_START, pkg = OWN, at = 1_500))
+        taps.ownLaunch(1_500)
+
+        taps.revokeOwnLaunch(1_500)
+
+        assertEquals(listOf(Tap(1_000, CHAT), Tap(1_500, OWN)), taps.recent())
+    }
+
+    @Test
     fun onlyTapsUpToTheEndAWatchAskedForAreKept() {
         taps.offer(event(at = 900))
         taps.recordUntil(2_000)
