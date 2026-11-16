@@ -348,6 +348,18 @@ class ModelSetupTest {
         )
     }
 
+    @Test
+    fun aListedWindowAtTheLoopsMinimumIsSavedAsListedForAnyModel() {
+        provider.listing =
+            "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$MIN_CONTEXT_TOKENS}," +
+            "{\"id\":\"small\",\"context_length\":$MIN_CONTEXT_TOKENS}]}"
+        val saved = save(form.copy(lightModel = "small")) as SetupOutcome.Saved
+        assertEquals(
+            mapOf("main-model" to MIN_CONTEXT_TOKENS, "small" to MIN_CONTEXT_TOKENS),
+            capabilities(saved).mapValues { it.value.contextTokens },
+        )
+    }
+
     private fun ModelServices.settingsNow() = checkNotNull((state.value as SettingsState.Ready).settings)
 
     private fun capabilities(saved: SetupOutcome.Saved) =
