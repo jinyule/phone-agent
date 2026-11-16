@@ -16,18 +16,27 @@ import java.io.File
  *   (eval reads the verdicts in the logs and never recomputes one);
  * - the model side (`remote`, `mcp`) uses neither `device` nor `judge`, so the model's tools cannot
  *   reach adb and what the device reads cannot reach a request (iron rule 4, design §4.3);
- * - `ProcessBuilder` is only in `device`, `PassThroughPolicy` only in `remote`.
+ * - `ProcessBuilder`, `Runtime` and `ProcessHandle` are only in `device`, `PassThroughPolicy` only
+ *   in `remote`.
  *
  * In production code, besides: `task`, `evidence`, `judge` and `metrics` use no OkHttp; in `judge`,
  * the agent's log goes only into `AgentFacts`, which reads none of the records only the phone's log
- * is trusted for (verdicts, cards, handoffs, executed calls, design §4.1); `@ExcludeFromCoverage`
- * is only on `device.ProcessAdb` and `cli.Main`, with a literal reason that is not blank.
+ * is trusted for (verdicts, cards, handoffs, executed calls, design §4.1), and no `componentN` is
+ * used; a `PhoneLog` or an `AgentLog` is made only in `harness`; `@ExcludeFromCoverage` is only on
+ * `device.ProcessAdb` and `cli.Main`, with a literal reason that is not blank; no import is renamed
+ * and no typealias is declared, so each name the rules look for is spelt as it is declared.
  *
- * A use is any `dev.phoneagent.core…` or `dev.phoneagent.eval…` name in the file's text, imports and
- * qualified names alike, with backticks dropped and the dots of a name split over lines joined.
- * Comments and strings count too: a mention is taken as a use, which errs on the side of a false
- * alarm. A core name belongs to the longest core package it starts with. Nothing may depend on
- * `:eval` either; `ModuleBoundariesPlugin` checks that while Gradle configures the build.
+ * A use is an import, by the name Konsist parses for it, or a `dev.phoneagent.core…` or
+ * `dev.phoneagent.eval…` name in the file's code: its text with comments dropped
+ * ([withoutComments]) and backticks too, the dots of a name split over lines or comments joined. A
+ * core name belongs to the longest core package it starts with. Strings count: a mention in one is
+ * taken as a use, which errs on the side of a false alarm. Nothing may depend on `:eval` either;
+ * `ModuleBoundariesPlugin` checks that while Gradle configures the build.
+ *
+ * The rules read names, not resolved types, so they can be got round, by reflection or by a name
+ * built at run time for one. They are a second line: the compiler keeps the two logs apart by type
+ * ([dev.phoneagent.eval.evidence.PhoneLog] for [dev.phoneagent.eval.judge.PhoneFacts]), and the
+ * judge's tests check the mode A runs.
  */
 class EvalPackageDependencyTest {
     @Test
@@ -61,17 +70,25 @@ class EvalPackageDependencyTest {
                 "device/ProcessAdb.kt: @ExcludeFromCoverage needs a literal reason that is not blank",
                 "device/UsesCoreAdb.kt: eval.device must not use core.adb",
                 "judge/AgentFacts.kt: AgentFacts must not read PolicyVerdictRecorded",
+                "judge/ComponentAgentLog.kt: eval.judge uses component3, which reads a field without naming it",
                 "judge/PassThrough.kt: PassThroughPolicy outside eval.remote",
                 "judge/ReadsAgentLog.kt: eval.judge reads agentLog other than through AgentFacts",
                 "judge/UsesOkHttp.kt: eval.judge is pure and must not use OkHttp",
                 "judge/UsesPolicyRules.kt: eval.judge must not use core.policy.rules",
+                "judge/WrapsLog.kt: eval.judge wraps records as PhoneLog, which only the harness does",
                 "mcp/UsesJudge.kt: eval.mcp must not use eval.judge",
+                "metrics/CommentInImport.kt: eval.metrics must not use eval.device",
+                "metrics/CommentInName.kt: eval.metrics must not use eval.device",
+                "metrics/LogReference.kt: eval.metrics wraps records as AgentLog, which only the harness does",
                 "metrics/UsesHarness.kt: eval.metrics must not use eval.harness",
                 "misc/Unknown.kt: eval.misc is not in the package table",
                 "remote/UsesDevice.kt: eval.remote must not use eval.device",
                 "task/UsesDevice.kt: eval.task must not use eval.device",
                 "web/Excluded.kt: @ExcludeFromCoverage only on eval.device.ProcessAdb and eval.cli.Main",
+                "web/ImportAlias.kt: eval.web imports dev.phoneagent.core.ExcludeFromCoverage as Skip",
+                "web/RuntimeExec.kt: Runtime outside eval.device",
                 "web/SpawnsProcess.kt: ProcessBuilder outside eval.device",
+                "web/TypeAlias.kt: eval.web declares the typealias Skip",
                 "web/UsesCoreTool.kt: eval.web must not use core.tool",
             ),
             violations(Konsist.scopeFromDirectory(root).files, root, production = true),
@@ -85,6 +102,19 @@ class EvalPackageDependencyTest {
         assertEquals(listOf("core"), uses("@dev.phoneagent.core.ExcludeFromCoverage(reason = \"r\")"))
         assertEquals(listOf("core.model.openai"), uses("val a = dev.phoneagent.core.model.openai.X()"))
         assertEquals(emptyList<String>(), uses("val p = \"dev.phoneagent\"; val q = \"dev.phoneagent.eval\""))
+    }
+
+    @Test
+    fun `comments are not uses and do not split names`() {
+        val cells =
+            listOf(
+                "import dev.phoneagent.eval./* boundary */device.Getprop" to listOf("eval.device"),
+                "val g = dev.phoneagent.eval.// split\n    device.Getprop" to listOf("eval.device"),
+                "val g = dev/* a */./* b */phoneagent.core/**/.adb.Pairing" to listOf("core.adb"),
+                "// dev.phoneagent.eval.device\n/** [dev.phoneagent.core.adb.X] */ val x = 1" to emptyList(),
+                "val s = \"dev.phoneagent.eval.web // not a comment\"" to listOf("eval.web"),
+            )
+        assertEquals(cells.map { it.second }, cells.map { (code, _) -> uses(withoutComments(code)) })
     }
 
     private fun violations(
@@ -105,13 +135,13 @@ class EvalPackageDependencyTest {
         file: KoFileDeclaration,
         unit: String,
     ): List<String> {
-        val code = normalized(file.text)
+        val code = codeOf(file)
         return buildList {
-            for (target in uses(code)) {
+            for (target in usesOf(file, code)) {
                 val forbidden = FORBIDDEN_CORE.any { target == it || target.startsWith("$it.") }
                 if (forbidden || (unit in MODEL_SIDE && target in DEVICE_SIDE)) add("eval.$unit must not use $target")
             }
-            if (unit != "device" && PROCESS_BUILDER.containsMatchIn(code)) add("ProcessBuilder outside eval.device")
+            if (unit != "device") PROCESS.findAll(code).forEach { add("${it.value} outside eval.device") }
             if (unit != "remote" && PASS_THROUGH.containsMatchIn(code)) add("PassThroughPolicy outside eval.remote")
         }
     }
@@ -120,11 +150,11 @@ class EvalPackageDependencyTest {
         file: KoFileDeclaration,
         unit: String,
     ): List<String> {
-        val code = normalized(file.text)
+        val code = codeOf(file)
         val allowedEval = ALLOWED_EVAL[unit] ?: return listOf("eval.$unit is not in the package table")
         val allowedCore = ALLOWED_CORE.getValue(unit)
         return buildList {
-            for (target in uses(code)) {
+            for (target in usesOf(file, code)) {
                 val allowed =
                     if (target.startsWith("eval.")) {
                         target == "eval.$unit" || target.removePrefix("eval.") in allowedEval
@@ -135,7 +165,14 @@ class EvalPackageDependencyTest {
             }
             if (unit in PURE && OKHTTP.containsMatchIn(code)) add("eval.$unit is pure and must not use OkHttp")
             if (unit == "judge") addAll(judgeReadsPhoneLog(file, code))
+            if (unit != "harness") {
+                for (made in LOG_MADE.findAll(code)) {
+                    val type = made.groupValues[1] + made.groupValues[2]
+                    add("eval.$unit wraps records as $type, which only the harness does")
+                }
+            }
             addAll(exclusions(file, unit, code))
+            addAll(renames(file, unit))
         }
     }
 
@@ -147,8 +184,13 @@ class EvalPackageDependencyTest {
             if (AGENT_LOG.findAll(code).count() != INTO_AGENT_FACTS.findAll(code).count()) {
                 add("eval.judge reads agentLog other than through AgentFacts")
             }
+            COMPONENT
+                .findAll(
+                    code,
+                ).forEach { add("eval.judge uses ${it.value}, which reads a field without naming it") }
             for (agentFacts in file.classes().filter { it.name == "AgentFacts" }) {
-                PHONE_ONLY.filter { Regex("\\b$it\\b").containsMatchIn(agentFacts.text) }.forEach {
+                val facts = withoutComments(agentFacts.text)
+                PHONE_ONLY.filter { Regex("\\b$it\\b").containsMatchIn(facts) }.forEach {
                     add("AgentFacts must not read $it")
                 }
             }
@@ -168,7 +210,24 @@ class EvalPackageDependencyTest {
                 },
             )
         }
+
+    /** Renamed imports and typealiases, which would hide a name from the rules that look for it. */
+    private fun renames(
+        file: KoFileDeclaration,
+        unit: String,
+    ): List<String> =
+        file.imports.mapNotNull { import -> import.alias?.let { "eval.$unit imports ${import.name} as ${it.name}" } } +
+            file.typeAliases.map { "eval.$unit declares the typealias ${it.name}" }
 }
+
+/** The code of [file] the rules read: no comments, no backticks, names joined (see the class). */
+private fun codeOf(file: KoFileDeclaration): String = normalized(withoutComments(file.text))
+
+/** What [file] uses: its imports, as Konsist parses them, and the names in its [code]. */
+private fun usesOf(
+    file: KoFileDeclaration,
+    code: String,
+): List<String> = (file.imports.flatMap { uses(it.name) } + uses(code)).distinct()
 
 /** The units and core packages [code] uses, in order of first use: `eval.<unit>`, or `core[.<package>]`. */
 private fun uses(code: String): List<String> =
@@ -199,11 +258,15 @@ private const val CORE = "dev.phoneagent.core"
 private const val EVAL = "dev.phoneagent.eval."
 private const val THIS_PACKAGE = "dev.phoneagent.eval.architecture"
 private val NAME = Regex("\\bdev\\.phoneagent\\.(?:core|eval)\\b(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
-private val PROCESS_BUILDER = Regex("\\bProcessBuilder\\b")
+private val PROCESS = Regex("\\b(?:ProcessBuilder|Runtime|ProcessHandle)\\b")
 private val PASS_THROUGH = Regex("\\bPassThroughPolicy\\b")
 private val OKHTTP = Regex("\\bokhttp3\\b")
 private val AGENT_LOG = Regex("\\bagentLog\\b")
 private val INTO_AGENT_FACTS = Regex("\\bAgentFacts\\(\\s*\\w+\\.agentLog\\s*\\)")
+private val COMPONENT = Regex("\\bcomponent[0-9]+\\b")
+
+/** A reference to the constructor of a log type or a call of it; a declaration (`class PhoneLog(`) is neither. */
+private val LOG_MADE = Regex("::\\s*(PhoneLog|AgentLog)\\b|(?<!\\bclass\\s{1,8})\\b(PhoneLog|AgentLog)\\s*\\(")
 private const val EXCLUDE = "@(?:dev\\.phoneagent\\.core\\.)?ExcludeFromCoverage"
 private val EXCLUSION = Regex("$EXCLUDE\\b")
 private val LITERAL_REASON = Regex("$EXCLUDE\\s*\\(\\s*(?:reason\\s*=\\s*)?\"([^\"]*)\"\\s*\\)")
