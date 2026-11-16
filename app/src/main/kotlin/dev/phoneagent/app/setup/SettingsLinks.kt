@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.util.AndroidRuntimeException
 import android.util.Log
 
 /**
@@ -70,7 +71,10 @@ internal object SettingsLinks {
             started(context, Intent(Settings.ACTION_SETTINGS), action)
     }
 
-    /** Starts [intent] for [action]; `false` when the system cannot or will not. */
+    /**
+     * Starts [intent] for [action]; `false` when the system cannot or will not. The three failures
+     * are unrelated classes (each a RuntimeException of its own), so their order changes nothing.
+     */
     private fun started(
         context: Context,
         intent: Intent,
@@ -86,6 +90,11 @@ internal object SettingsLinks {
         } catch (refused: SecurityException) {
             // The page is not exported to apps, or the ROM guards it; started from a tap, it would crash.
             Log.w(TAG, "may not open ${intent.action} for $action", refused)
+            false
+        } catch (notStarted: AndroidRuntimeException) {
+            // The system did not start it (START_CANCELED, or a result this release does not know).
+            // Only the class: the message holds the intent.
+            Log.w(TAG, "did not open ${intent.action} for $action: ${notStarted.javaClass.name}")
             false
         }
 

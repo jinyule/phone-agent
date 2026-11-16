@@ -2,6 +2,7 @@ package dev.phoneagent.app.setup
 
 import android.app.Activity
 import android.app.Application
+import android.app.Instrumentation
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.ContextWrapper
@@ -10,6 +11,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.util.AndroidRuntimeException
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +23,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
+import java.lang.reflect.InvocationTargetException
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsLinksTest {
@@ -109,6 +112,32 @@ class SettingsLinksTest {
     }
 
     @Test
+    fun `a page the system cancels opens the settings home instead, and only the failure's class is logged`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS)
+        val starts = Starts(activity) { if (it.action == DEVELOPMENT) canceled(it) else null }
+        assertTrue(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(DEVELOPMENT, Settings.ACTION_SETTINGS), starts.tried)
+        val logged = ShadowLog.getLogsForTag("PhoneAgentSetup").map { it.msg to it.throwable }
+        assertEquals(
+            listOf(
+                "did not open $DEVELOPMENT for OPEN_DEVELOPER_OPTIONS: ${AndroidRuntimeException::class.java.name}" to
+                    null,
+            ),
+            logged,
+        )
+    }
+
+    @Test
+    fun `when the system cancels the settings home too, nothing opened`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS)
+        val starts = Starts(activity) { canceled(it) }
+        assertFalse(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(DEVELOPMENT, Settings.ACTION_SETTINGS), starts.tried)
+    }
+
+    @Test
     fun `without even a settings home nothing opens, and nothing breaks`() {
         shadowOf(app).checkActivities(true)
         assertFalse(SettingsLinks.open(activity, SetupAction.OPEN_WIFI_SETTINGS))
@@ -122,6 +151,26 @@ class SettingsLinksTest {
         handles(Settings.ACTION_SETTINGS)
         assertTrue(SettingsLinks.open(activity, SetupAction.RETRY_LAUNCH))
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    /**
+     * What the framework makes of a start the system cancelled (ActivityManager.START_CANCELED, as
+     * Codex's SettingsCanceledProbeTest): Instrumentation's own conversion of the result.
+     */
+    private fun canceled(intent: Intent): RuntimeException {
+        val check =
+            Instrumentation::class.java.getDeclaredMethod(
+                "checkStartActivityResult",
+                Int::class.javaPrimitiveType,
+                Any::class.java,
+            )
+        try {
+            check.invoke(null, START_CANCELED, intent)
+        } catch (thrown: InvocationTargetException) {
+            // The conversion throws; that is what a start would.
+            return thrown.targetException as? RuntimeException ?: throw thrown
+        }
+        error("START_CANCELED threw nothing")
     }
 
     /** Makes this phone have an activity for [action]. */
@@ -138,6 +187,9 @@ class SettingsLinksTest {
     private companion object {
         const val PACKAGE = "dev.phoneagent.test"
         const val DEVELOPMENT = Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+
+        /** ActivityManager.START_CANCELED, which apps cannot name. */
+        const val START_CANCELED = -96
 
         val PAGES: Map<SetupAction, Pair<String, Uri?>?> =
             mapOf(
