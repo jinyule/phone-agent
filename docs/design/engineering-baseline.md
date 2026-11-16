@@ -67,7 +67,7 @@ phone-agent/
 - `Scanner.findAll(…)`：没加进规则，因为 `Regex.findAll(input)` 也叫这个名字，加了全仓会多 13 处误报，其中 1 处在 shipped 代码里；
 - `FileSystem.getPathMatcher("regex:…")`；
 - 没写接收者的 `java.lang.String.matches(p)`（`with(s) { matches(p) }`），以及对它的引用（`::matches`、`s::matches`、`java.lang.String::matches`）。Kotlin 自己的 `String` 没有 `matches(String)`，这种写法要把类型显式写成 `java.lang.String`，还要压掉 `PLATFORM_CLASS_MAPPED_TO_KOTLIN` 才能编译，很少见。写出接收者的 `s.matches("…")` 照样检查；
-- 没写接收者、同一个文件又声明了同名 `fun`、模式又读不出的调用：可能是那个 `fun` 的调用，所以不报 unresolved。例如同一个文件里有 `fun next(…)` 时的 `with(scanner) { next(p) }`，或者在 Scanner 上实现 Iterator 时的 `override fun next() = next(p)`，p 是参数。模式读得出来的（`next(SEP)`）照样检查。
+- 没写接收者、同一个文件又声明了同名 `fun`、模式又读不出的调用：可能是那个 `fun` 的调用，所以不报 unresolved。例如同一个文件里有 `fun next(…)` 时的 `with(scanner) { next(p) }`，或者在 Scanner 上实现 Iterator 时的 `override fun next() = next(p)`，p 是参数。模式读得出来的（`next(SEP)`）照样检查。字符串模板 `${…}` 的代码里声明的 `fun` 不算这个文件声明的：同名的调用照样按 Scanner 的模式读，读不出就报 unresolved，例如 `"${run { fun next(s: String): String { return s }; next(input) }}"` 里的 `next(input)`。这是误报，碰到了就改名，或者在 `exceptions.txt` 里写一条例外。
 
 ---
 

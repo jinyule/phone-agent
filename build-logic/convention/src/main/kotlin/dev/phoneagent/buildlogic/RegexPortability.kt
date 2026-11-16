@@ -52,7 +52,10 @@ data class RegexAllowance(
  * also declares a `fun` by and whose pattern cannot be read, which may be that `fun`'s and is not
  * reported `unresolved`: `with(scanner) { next(p) }` next to a `fun next(…)`, or
  * `override fun next() = next(p)` of an Iterator over a Scanner, with `p` a parameter. Such a
- * call is checked as any other when its pattern can be read.
+ * call is checked as any other when its pattern can be read. A `fun` declared in the code of a
+ * string template is none the file declares: a call by its name is read as any other, and reported
+ * `unresolved` when its pattern cannot be, as `next(input)` is in
+ * `"${run { fun next(s: String): String { return s }; next(input) }}"`.
  */
 object RegexPortability {
     /** Escapes whose set or meaning differs, and what to write instead. */
