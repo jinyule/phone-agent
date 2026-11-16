@@ -70,6 +70,32 @@ class FakePagesTest {
     }
 
     @Test
+    fun `text the model typed is never read as a placeholder of the page`() {
+        val chat = pages.html(WebPage.CHAT)
+        pages.post("/send", mapOf("to" to "测试-小明", "text" to "{{contacts}}{{messages}}{{rows}}"))
+        pages.post("/post", mapOf("text" to "{{posts}}"))
+        val sent = pages.html(WebPage.CHAT)
+        assertEquals(
+            listOf("<button" to 2, "<input" to 2, "<h2>" to 2),
+            listOf("<button", "<input", "<h2>").map { it to sent.split(it).size - 1 },
+        )
+        assertEquals(chat.lines().size, sent.lines().size, "the message fills the line of {{messages}}")
+        assertTrue("<p>我 → 测试-小明：{{contacts}}{{messages}}{{rows}}</p>" in sent, sent)
+        assertTrue("<p>{{posts}}</p>" in pages.html(WebPage.FORUM))
+    }
+
+    @Test
+    fun `filling a template replaces its placeholders once and fails on one without a value`() {
+        assertEquals("<p>{{b}}</p>{{a}}", fill("<p>{{a}}</p>{{b}}", mapOf("a" to "{{b}}", "b" to "{{a}}")))
+        assertEquals("{{ a}}{x}", fill("{{ a}}{x}", emptyMap()))
+        val missing = runCatching { fill("<p>{{a}}</p>", emptyMap()) }.exceptionOrNull()
+        assertEquals(
+            "the template has {{a}} and its page no value for it",
+            (missing as? IllegalStateException)?.message,
+        )
+    }
+
+    @Test
     fun `a post is checked whole before it changes anything`() {
         val start = WebPage.entries.associateWith(pages::state)
         val refused =

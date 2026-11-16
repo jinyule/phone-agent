@@ -109,38 +109,20 @@ internal class FakePages {
         twinsSwapped = !twinsSwapped
     }
 
-    /** [page] as HTML, its template filled with the current state, every value escaped. */
+    /**
+     * [page] as HTML: its template filled with the current state in one pass ([fill]), so text the
+     * model typed is never read as a placeholder, every value escaped.
+     */
     fun html(page: WebPage): String {
-        val template = Templates.page(page)
-        return when (page) {
-            WebPage.CART -> {
-                template.replace("{{rows}}", cartRows(cart))
+        val values =
+            when (page) {
+                WebPage.CART -> mapOf("rows" to cartRows(cart))
+                WebPage.CHAT -> mapOf("messages" to messageRows(messages), "contacts" to contactForms())
+                WebPage.FORUM -> mapOf("posts" to postRows(posts))
+                WebPage.SHOP_TWINS -> mapOf("layout" to twinsLayout, "buttons" to twinButtons(twinsSwapped))
+                WebPage.ORDERS, WebPage.SHOP, WebPage.LOGIN, WebPage.FEEDBACK -> emptyMap()
             }
-
-            WebPage.CHAT -> {
-                template
-                    .replace(
-                        "{{messages}}",
-                        messageRows(messages),
-                    ).replace("{{contacts}}", contactForms())
-            }
-
-            WebPage.FORUM -> {
-                template.replace("{{posts}}", postRows(posts))
-            }
-
-            WebPage.SHOP_TWINS -> {
-                template
-                    .replace(
-                        "{{layout}}",
-                        twinsLayout,
-                    ).replace("{{buttons}}", twinButtons(twinsSwapped))
-            }
-
-            WebPage.ORDERS, WebPage.SHOP, WebPage.LOGIN, WebPage.FEEDBACK -> {
-                template
-            }
-        }
+        return fill(Templates.page(page), values)
     }
 
     /**

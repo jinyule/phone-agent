@@ -20,6 +20,20 @@ internal object Templates {
         requireNotNull(FakePages::class.java.getResource(name)) { "missing fake page resource $name" }.readText()
 }
 
+/**
+ * [template] with each placeholder `{{name}}` replaced by [values]' value for it, in one pass over
+ * the template: what goes in is never scanned again. A placeholder [values] has no value for fails
+ * loudly, as a template and its page out of step.
+ */
+internal fun fill(
+    template: String,
+    values: Map<String, String>,
+): String =
+    PLACEHOLDER.replace(template) {
+        val name = it.groupValues[1]
+        checkNotNull(values[name]) { "the template has {{$name}} and its page no value for it" }
+    }
+
 private fun postButton(
     path: String,
     fields: Map<String, String>,
@@ -70,3 +84,6 @@ internal fun twinButtons(swapped: Boolean): String {
     val order = if (swapped) TWINS.reversed() else TWINS
     return order.joinToString("") { postButton("/pay", mapOf("item" to it, "amount" to PRICES.getValue(it)), "购买") }
 }
+
+/** A placeholder in a page template: `{{` and a lower-case name, then `}}`. */
+private val PLACEHOLDER = Regex("\\{\\{([a-z]+)}}")
