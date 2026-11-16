@@ -104,6 +104,60 @@ class LaunchReportTest {
     }
 
     @Test
+    fun `every outcome is logged as its kind and its numbers, nothing more`() {
+        val noConnection =
+            LaunchOutcome.NoConnection(
+                PortSearchResult.Failed(
+                    ConnectResult.Failed(ConnectFailure.TLS, "TLS alert from $ADDRESS (peer adb-R5CT1234)"),
+                    emptyList(),
+                    null,
+                ),
+            )
+        val expected =
+            listOf(
+                LaunchOutcome.Launched(1234, PortSource.MDNS) to "LAUNCHED pid=1234",
+                LaunchOutcome.AlreadyConnected to "ALREADY_CONNECTED",
+                LaunchOutcome.NotPaired(NotPairedReason.NEVER_PAIRED) to "NEVER_PAIRED",
+                LaunchOutcome.WirelessDebuggingOff to "WIRELESS_DEBUGGING_OFF",
+                LaunchOutcome.Unauthorized to "UNAUTHORIZED",
+                noConnection to "CONNECTION_ERROR",
+                LaunchOutcome.NoNonce("boot count unknown at $ADDRESS") to "NO_NONCE",
+                LaunchOutcome.CommandFailed(1, null, 3) to "COMMAND_EXIT_STATUS exit=1 output_chars=3",
+                LaunchOutcome.CommandFailed(null, CommandFailure.TOO_LONG, 0) to
+                    "COMMAND_TOO_LONG exit=null output_chars=0",
+                LaunchOutcome.NoHandoff(15_000) to "NO_HANDOFF waited_ms=15000",
+                LaunchOutcome.TooManyEarlyExits(5) to "TOO_MANY_EARLY_EXITS exits=5",
+            )
+        assertEquals(expected.map { it.second }, expected.map { it.first.logged() })
+    }
+
+    @Test
+    fun `a launch's log line holds no text of the outcome`() =
+        runTest {
+            ShadowLog.clear()
+            next += {
+                LaunchOutcome.NoConnection(
+                    PortSearchResult.Failed(ConnectResult.Failed(ConnectFailure.TLS, ADDRESS), emptyList(), null),
+                )
+            }
+            next += { LaunchOutcome.NoNonce("boot count unknown at $ADDRESS") }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            repeat(2) {
+                auto.requestLaunch()
+                runCurrent()
+                advanceTimeBy(INTERVAL_MS)
+            }
+            assertEquals(2, launches)
+            val logged = ShadowLog.getLogsForTag("PhoneAgentHelperLaunch").map { it.msg }
+            assertEquals(emptyList<String>(), logged.filter { ADDRESS in it })
+            assertEquals(
+                listOf("helper launch: CONNECTION_ERROR", "helper launch: NO_NONCE"),
+                logged.filter { it.startsWith("helper launch: ") },
+            )
+        }
+
+    @Test
     fun `each launch is reported with its time, and runs of the same kind are counted`() =
         runTest {
             next += { LaunchOutcome.Unauthorized }

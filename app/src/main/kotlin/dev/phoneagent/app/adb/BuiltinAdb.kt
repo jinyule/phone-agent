@@ -37,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * This app's built-in wireless adb client (phase1 §7.1 step ④), wired for Android: the identity
@@ -217,16 +218,26 @@ internal object WirelessDebuggingSetting {
     /** Where it changes, for a ContentObserver. */
     val uri: Uri get() = Settings.Global.getUriFor(NAME)
 
+    /** Whether this process logged that it may not read the setting: the setup reads it at every change. */
+    private val unreadableLogged = AtomicBoolean(false)
+
     /** Whether it is on; `null` when unset or when this app may not read it. */
     fun read(resolver: ContentResolver): Boolean? =
+        read(unreadableLogged) { Settings.Global.getInt(resolver, NAME, -1) }
+
+    /**
+     * [value], the setting or -1 when unset, as on or off; `null` when unset or when this app may
+     * not read it. That is logged only when it sets [logged], by the failure's class.
+     */
+    internal fun read(
+        logged: AtomicBoolean,
+        value: () -> Int,
+    ): Boolean? =
         try {
-            Settings.Global
-                .getInt(resolver, NAME, -1)
-                .takeIf { it >= 0 }
-                ?.let { it == 1 }
+            value().takeIf { it >= 0 }?.let { it == 1 }
         } catch (notReadable: SecurityException) {
             // Apps cannot read every global setting on every release; then try anyway.
-            Log.i(TAG, "cannot read $NAME", notReadable)
+            if (logged.compareAndSet(false, true)) Log.i(TAG, "cannot read $NAME: ${notReadable.javaClass.name}")
             null
         }
 }

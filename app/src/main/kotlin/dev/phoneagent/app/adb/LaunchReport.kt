@@ -91,6 +91,29 @@ internal fun LaunchOutcome.kind(): LaunchKind =
         is LaunchOutcome.TooManyEarlyExits -> LaunchKind.TOO_MANY_EARLY_EXITS
     }
 
+/**
+ * This outcome for the log: its kind and its numbers, nothing more. Its text (a failure's detail,
+ * a reason) may hold an address, a port or a peer's name.
+ */
+internal fun LaunchOutcome.logged(): String =
+    when (this) {
+        is LaunchOutcome.Launched -> "${kind()} pid=$pid"
+
+        is LaunchOutcome.CommandFailed -> "${kind()} exit=$exitCode output_chars=$outputChars"
+
+        is LaunchOutcome.NoHandoff -> "${kind()} waited_ms=$waitedMs"
+
+        is LaunchOutcome.TooManyEarlyExits -> "${kind()} exits=$exits"
+
+        LaunchOutcome.AlreadyConnected,
+        is LaunchOutcome.NotPaired,
+        LaunchOutcome.WirelessDebuggingOff,
+        LaunchOutcome.Unauthorized,
+        is LaunchOutcome.NoConnection,
+        is LaunchOutcome.NoNonce,
+        -> kind().name
+    }
+
 private fun notPairedKind(reason: NotPairedReason): LaunchKind =
     when (reason) {
         NotPairedReason.NEVER_PAIRED -> LaunchKind.NEVER_PAIRED

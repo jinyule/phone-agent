@@ -235,7 +235,7 @@ internal class HelperAutoLaunch(
             val seen = changes.value
             val exits = synchronized(lock) { earlyExits }
             if (exits >= config.maxEarlyExits) {
-                Log.w(TAG, "helper launch: ${LaunchOutcome.TooManyEarlyExits(exits)}")
+                Log.w(TAG, "helper launch: ${LaunchOutcome.TooManyEarlyExits(exits).logged()}")
                 report(LaunchKind.TOO_MANY_EARLY_EXITS)
                 return
             }
@@ -263,7 +263,7 @@ internal class HelperAutoLaunch(
     @Suppress("TooGenericExceptionCaught") // System code below the launcher may throw anything.
     private suspend fun launchLogged(): LaunchKind =
         try {
-            launch().also { Log.i(TAG, "helper launch: $it") }.kind()
+            launch().also { Log.i(TAG, "helper launch: ${it.logged()}") }.kind()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: IOException) {

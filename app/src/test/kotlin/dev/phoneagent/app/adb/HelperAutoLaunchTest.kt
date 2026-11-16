@@ -295,7 +295,7 @@ class HelperAutoLaunchTest {
             runCurrent()
             // Deaths at 2, 12, 32, 72 and 112 s; the fifth is the limit.
             assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 110_000L), starts)
-            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TooManyEarlyExits(exits=5)" })
+            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=5" })
             slot.startOrRequest { error("a second instance") }
             runCurrent()
             assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 110_000L, 130_000L), starts)
@@ -328,14 +328,14 @@ class HelperAutoLaunchTest {
             advanceTimeBy(5_000)
             // That helper's death 2 s after its handoff is the first early exit, and the limit.
             assertEquals(listOf(1_000L), starts)
-            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TooManyEarlyExits(exits=1)" })
+            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=1" })
         }
 
     @Test
     fun `an early exit that reaches the limit during the wait launches no more`() =
         runTest {
             // Codex r2: a handoff 1 s before the death, and both at once.
-            fun limits() = ShadowLog.getLogs().count { it.msg == "helper launch: TooManyEarlyExits(exits=1)" }
+            fun limits() = ShadowLog.getLogs().count { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=1" }
             for (lived in listOf(1_000L, 0L)) {
                 starts.clear()
                 val before = limits()

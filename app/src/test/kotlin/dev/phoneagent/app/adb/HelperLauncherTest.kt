@@ -206,19 +206,19 @@ class HelperLauncherTest {
     @Test
     fun `a launch that hands off logs no nonce`() =
         runTest {
-            launchWithoutLoggingTheNonce({ FakeSession { helper.set(FakeHelperPort.connected()) } }, "Launched")
+            launchWithoutLoggingTheNonce({ FakeSession { helper.set(FakeHelperPort.connected()) } }, "LAUNCHED")
         }
 
     @Test
     fun `a launch without a handoff logs no nonce`() =
-        runTest { launchWithoutLoggingTheNonce({ FakeSession() }, "NoHandoff") }
+        runTest { launchWithoutLoggingTheNonce({ FakeSession() }, "NO_HANDOFF") }
 
     @Test
     fun `a launch whose command fails logs no nonce`() =
         runTest {
             launchWithoutLoggingTheNonce(
                 { FakeSession(result = CommandResult.Completed(1, "", "app_process: not found")) },
-                "CommandFailed",
+                "COMMAND_EXIT_STATUS",
             )
         }
 
@@ -231,12 +231,13 @@ class HelperLauncherTest {
                     { CommandResult.Completed(1, "", "read: ${it.decodeToString()}") },
                     { CommandResult.Failed(CommandFailure.CLOSED, "after ${it.decodeToString()}") },
                 )
-            for (echo in echoes) {
+            val kinds = listOf("COMMAND_EXIT_STATUS", "COMMAND_EXIT_STATUS", "COMMAND_UNFINISHED")
+            for ((echo, ended) in echoes.zip(kinds)) {
                 adb.connection = { FakeSession().also { it.answer = echo } }
-                launchLogged("CommandFailed")
+                launchLogged(ended)
             }
             adb.connection = { FakeSession() }
-            launchLogged("NoHandoff")
+            launchLogged("NO_HANDOFF")
             adb.connection = {
                 FakeSession().also { session ->
                     session.answer = { stdin ->
@@ -245,27 +246,27 @@ class HelperLauncherTest {
                     }
                 }
             }
-            launchLogged("Launched")
+            launchLogged("LAUNCHED")
             adb.connection = {
                 helper.set(FakeHelperPort.connected())
                 FakeSession()
             }
             helper.set(HelperState.NotConnected)
-            launchLogged("AlreadyConnected")
+            launchLogged("ALREADY_CONNECTED")
             helper.set(HelperState.NotConnected)
             adb.connection = { FakeSession() }
             helper.nonceRefusal = "the boot count is unknown"
-            launchLogged("NoNonce")
+            launchLogged("NO_NONCE")
             helper.nonceRefusal = null
-            for ((reason, ended) in listOf(ConnectFailure.UNAUTHORIZED to "Unauthorized", null to "NoConnection")) {
+            for ((reason, ended) in listOf(ConnectFailure.UNAUTHORIZED to "UNAUTHORIZED", null to "NO_CONNECTION")) {
                 adb.connection = { FakeAdb.failed(reason) }
                 launchLogged(ended)
             }
             adb.notPaired = NotPairedReason.NEVER_PAIRED
-            launchLogged("NotPaired")
+            launchLogged("NEVER_PAIRED")
             adb.notPaired = null
             adb.wireless = false
-            launchLogged("WirelessDebuggingOff")
+            launchLogged("WIRELESS_DEBUGGING_OFF")
             assertEquals(5, helper.issued.size)
             assertNoNonceLogged()
         }
