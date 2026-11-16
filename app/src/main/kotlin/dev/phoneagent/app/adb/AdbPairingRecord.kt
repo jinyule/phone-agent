@@ -9,6 +9,9 @@ import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortCache
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
+import java.util.WeakHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Why no pairing is on record ([AdbPairingRecord.notPaired]). */
 internal enum class NotPairedReason {
@@ -26,8 +29,10 @@ internal enum class NotPairedReason {
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
  * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
  * times in a row adbd refused it; and the port a helper last handed off through. All are written
- * with `apply`: a lost write only makes the next search longer, asks for one pairing more, or
- * counts one refusal less.
+ * with `apply`: a write lost with the process only makes the next search longer, asks for one
+ * pairing more, or counts one refusal less. Each change reads what it changes and writes it under
+ * one lock per [prefs], which every record on them shares: the preferences make a single read or
+ * `apply` safe, not the two together, and a search, a launch and a pairing may end at once.
  *
  * Anything on this device can pose as adbd (ADR 2026-11-03-adb-trust-model), so nothing it can
  * answer is taken as final: a refusal keeps the pairing, and a port is cached only after a helper,
@@ -36,6 +41,8 @@ internal enum class NotPairedReason {
 internal class AdbPairingRecord(
     private val prefs: SharedPreferences,
 ) {
+    private val lock: ReentrantLock = changeLockOf(prefs)
+
     /** Whether a pairing succeeded with the current identity. */
     val isPaired: Boolean get() = prefs.getBoolean(KEY_PAIRED, false)
 
@@ -94,24 +101,26 @@ internal class AdbPairingRecord(
     fun identityLoaded(
         origin: IdentityLoad.Origin,
         fingerprint: String,
-    ) {
-        if (!isPaired) return
-        val paired = prefs.getString(KEY_FINGERPRINT, null)
-        val other = paired != null && paired != fingerprint
-        if (origin == IdentityLoad.Origin.STORED && !other) return
-        Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
-        prefs.edit {
-            putBoolean(KEY_PAIRED, false)
-            putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
+    ): Unit =
+        lock.withLock {
+            if (!isPaired) return
+            val paired = prefs.getString(KEY_FINGERPRINT, null)
+            val other = paired != null && paired != fingerprint
+            if (origin == IdentityLoad.Origin.STORED && !other) return
+            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
+            prefs.edit {
+                putBoolean(KEY_PAIRED, false)
+                putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
+            }
         }
-    }
 
     /** A pairing with the identity of [fingerprint] ended as [result]; success records it. */
     fun pairingEnded(
         result: PairingResult,
         fingerprint: String,
     ) {
-        if (result is PairingResult.Paired) {
+        if (result !is PairingResult.Paired) return
+        lock.withLock {
             prefs.edit {
                 putBoolean(KEY_PAIRED, true)
                 putString(KEY_FINGERPRINT, fingerprint)
@@ -127,10 +136,12 @@ internal class AdbPairingRecord(
      * as adbd may hold it, and each later search would wait on it first. The next search then asks
      * mDNS and the scan; a port connected to is cached only by a handoff ([connectionEnded]).
      */
-    fun searchEnded(result: PortSearchResult) =
-        when (result) {
-            is PortSearchResult.Connected -> connectedThrough(result.source)
-            is PortSearchResult.Failed -> failed(result)
+    fun searchEnded(result: PortSearchResult): Unit =
+        lock.withLock {
+            when (result) {
+                is PortSearchResult.Connected -> connectedThrough(result.source)
+                is PortSearchResult.Failed -> failed(result)
+            }
         }
 
     /**
@@ -169,23 +180,34 @@ internal class AdbPairingRecord(
     fun connectionEnded(
         port: Int,
         outcome: LaunchOutcome,
-    ) {
-        prefs.edit {
-            putRefusals(0)
-            when (outcome) {
-                is LaunchOutcome.Launched -> putInt(KEY_PORT, port)
+    ): Unit =
+        lock.withLock {
+            prefs.edit {
+                putRefusals(0)
+                when (outcome) {
+                    is LaunchOutcome.Launched -> putInt(KEY_PORT, port)
 
-                is LaunchOutcome.NoHandoff, is LaunchOutcome.CommandFailed -> remove(KEY_PORT)
+                    is LaunchOutcome.NoHandoff, is LaunchOutcome.CommandFailed -> remove(KEY_PORT)
 
-                // The first two handed nothing to the endpoint; the rest never come from a connection.
-                LaunchOutcome.AlreadyConnected, is LaunchOutcome.NoNonce, is LaunchOutcome.NotPaired,
-                LaunchOutcome.WirelessDebuggingOff, LaunchOutcome.Unauthorized, is LaunchOutcome.NoConnection,
-                is LaunchOutcome.TooManyEarlyExits,
-                -> Unit
+                    // The first two handed nothing to the endpoint; the rest never come from a connection.
+                    LaunchOutcome.AlreadyConnected, is LaunchOutcome.NoNonce, is LaunchOutcome.NotPaired,
+                    LaunchOutcome.WirelessDebuggingOff, LaunchOutcome.Unauthorized, is LaunchOutcome.NoConnection,
+                    is LaunchOutcome.TooManyEarlyExits,
+                    -> Unit
+                }
             }
         }
-    }
 }
+
+/**
+ * The lock of each preferences instance a record was made on. A context hands out one instance per
+ * preferences file in a process, so every record on the same file shares one lock. Weak keys: an
+ * entry goes once nothing holds its preferences any more.
+ */
+private val changeLocks = WeakHashMap<SharedPreferences, ReentrantLock>()
+
+private fun changeLockOf(prefs: SharedPreferences): ReentrantLock =
+    synchronized(changeLocks) { changeLocks.getOrPut(prefs) { ReentrantLock() } }
 
 /**
  * Records [count] refusals in a row, none as no entry. The boolean that builds before the count
