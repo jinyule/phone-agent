@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
+import java.security.UnrecoverableKeyException
 
 /** What the setup screens learn of automatic launches; HelperState.Connected holds a Binder: Robolectric. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -196,6 +197,30 @@ class LaunchReportTest {
         }
 
     @Test
+    fun `a key store that cannot be read is logged by the classes along its causes, without their messages`() =
+        runTest {
+            ShadowLog.clear()
+            next += { throw IOException("cannot open $KEYSTORE_TEXT", UnrecoverableKeyException(KEYSTORE_TEXT)) }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(LaunchReport(LaunchKind.IDENTITY_UNREADABLE, 0, 1, 0), reports.value)
+            val failed =
+                ShadowLog.getLogsForTag("PhoneAgentHelperLaunch").filter { it.msg.startsWith("helper launch failed") }
+            assertEquals(
+                listOf("helper launch failed: java.io.IOException < java.security.UnrecoverableKeyException"),
+                failed.map { it.msg },
+            )
+            assertNull(failed.single().throwable)
+            val logged =
+                ShadowLog.getLogs().flatMap { item ->
+                    listOf(item.msg.orEmpty()) + generateSequence(item.throwable) { it.cause }.map { "$it" }
+                }
+            assertEquals(emptyList<String>(), logged.filter { KEYSTORE_TEXT in it })
+        }
+
+    @Test
     fun `any other failure but cancellation is reported as unexpected, and only its class is logged`() =
         runTest {
             ShadowLog.clear()
@@ -341,4 +366,7 @@ private const val INTERVAL_MS = 10_000L
 
 /** A documentation address (RFC 5737) with a port, as an exception's message may hold one. */
 private const val ADDRESS = "192.0.2.7:37000"
+
+/** Stands for what the Keystore may put in a failure's message. */
+private const val KEYSTORE_TEXT = "user_0_keystore_alias_marker"
 private const val DIES_AFTER_MS = 2_000L

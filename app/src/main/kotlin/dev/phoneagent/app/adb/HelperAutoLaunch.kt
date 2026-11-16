@@ -267,7 +267,8 @@ internal class HelperAutoLaunch(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: IOException) {
-            Log.e(TAG, "helper launch failed", failed)
+            // Only the classes along the causes: the messages may come from the Keystore.
+            Log.e(TAG, "helper launch failed: ${failed.causeClasses()}")
             LaunchKind.IDENTITY_UNREADABLE
         } catch (unexpected: Exception) {
             // Left to the scope, it would leave the last report standing. Its message may hold an

@@ -98,12 +98,8 @@ internal class BuiltinAdb(
         try {
             AdbIdentity.loadOrCreate(store, identityName)
         } catch (unreadable: IOException) {
-            // Only the classes along the causes, each once: the messages may come from the Keystore.
-            val classes =
-                generateSequence<Throwable>(unreadable) { it.cause }
-                    .map { it.javaClass.name }
-                    .distinct()
-                    .joinToString(" < ")
+            // Only the classes along the causes: the messages may come from the Keystore.
+            val classes = unreadable.causeClasses()
             Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
             store.setAside()
             AdbIdentity.loadOrCreate(store, identityName)
