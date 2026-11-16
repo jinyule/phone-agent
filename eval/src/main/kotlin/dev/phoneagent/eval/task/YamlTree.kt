@@ -7,7 +7,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Compose
+import org.snakeyaml.engine.v2.api.lowlevel.Parse
 import org.snakeyaml.engine.v2.common.ScalarStyle
+import org.snakeyaml.engine.v2.events.AliasEvent
+import org.snakeyaml.engine.v2.events.CollectionEndEvent
+import org.snakeyaml.engine.v2.events.CollectionStartEvent
+import org.snakeyaml.engine.v2.events.DocumentStartEvent
+import org.snakeyaml.engine.v2.events.Event
+import org.snakeyaml.engine.v2.events.MappingStartEvent
+import org.snakeyaml.engine.v2.events.NodeEvent
+import org.snakeyaml.engine.v2.events.ScalarEvent
 import org.snakeyaml.engine.v2.exceptions.Mark
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
@@ -76,25 +85,53 @@ private fun render(
 
 /**
  * Parses eval files: YAML 1.2 with the core schema (`no` and `on` are strings), one document of at
- * most [MAX_CODE_POINTS] code points. Every feature the files do not need fails, so a file means
- * one thing: explicit tags, anchors and aliases, duplicate keys, keys that are not names
- * ([KEY]), integers that are not decimal, and floating-point numbers. Quoted scalars are always
+ * most [MAX_CODE_POINTS] code points, collections nested at most [MAX_DEPTH] deep, at most
+ * [MAX_NODES] nodes. Every feature the files do not need fails, so a file means one thing:
+ * directives (`%YAML`, `%TAG`), explicit tags (`!`, `!!str`, `!local`), anchors and aliases, merge
+ * keys (`<<`), duplicate keys, keys that are not names ([KEY]), integers that are not decimal or have
+ * leading zeros, floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
+ * the text or in a decoded scalar (a byte order mark may start the file). Quoted scalars are always
  * strings; plain ones become JSON numbers, booleans and nulls by the core schema, so a plain `30000`
  * fails where a string is expected.
+ *
+ * Failures carry the line and column of the node or character at fault. Two fail for the whole file
+ * (`<file>: <problem>`): the size limit, and a file with no document. The structure rules run on the
+ * parser's event stream before the document is composed: the stream is read iteratively, so a deeply
+ * nested file fails at [MAX_DEPTH] instead of overflowing the composer's recursion.
  */
 internal object YamlTree {
-    /** The size limit of one eval file. */
+    /** The size limit of one eval file, counted over the whole text, comments included. */
     const val MAX_CODE_POINTS: Int = 64 * 1024
+
+    /** How deep collections may nest; the root collection is level 1. */
+    const val MAX_DEPTH: Int = 32
+
+    /** How many nodes (scalars and collections, keys included) one file may hold. */
+    const val MAX_NODES: Int = 4096
 
     /** The [YamlDocument] of [text], read from [source]; fails with [EvalFileException]. */
     fun parse(
         source: String,
         text: String,
     ): YamlDocument {
+        checkText(source, text)
         val root = compose(source, text) ?: throw EvalFileException(source, null, null, "the file has no document")
         val marks = mutableMapOf<String, YamlMark>()
         val json = Converter(source, marks).convert(root, ROOT_PATH)
         return YamlDocument(json, marks)
+    }
+
+    /** The rules on the raw text: its size, and the characters it may hold. */
+    private fun checkText(
+        source: String,
+        text: String,
+    ) {
+        if (text.codePointCount(0, text.length) > MAX_CODE_POINTS) {
+            throw EvalFileException(source, null, null, "the file has more than $MAX_CODE_POINTS code points")
+        }
+        forbiddenAt(text, allowed = RAW_CONTROLS, bomAtStart = true)?.let { index ->
+            throw EvalFileException(source, markAt(text, index), null, forbidden(text, index))
+        }
     }
 
     private fun compose(
@@ -102,6 +139,8 @@ internal object YamlTree {
         text: String,
     ): Node? =
         try {
+            val rules = EventRules(source)
+            Parse(settings()).parseString(text).forEach(rules::check)
             Compose(settings()).composeString(text).getOrNull()
         } catch (malformed: MarkedYamlEngineException) {
             // Syntax errors and a second document: the parser knows where.
@@ -109,14 +148,13 @@ internal object YamlTree {
             val mark = malformed.problemMark.getOrNull()?.toYamlMark()
             throw EvalFileException(source, mark, null, problem.joinToString(", "), malformed)
         } catch (rejected: YamlEngineException) {
-            // Rules without a position: the size limit, aliases of collections, collections as keys.
+            // The library's own limits, should EventRules ever let one through: no position.
             throw EvalFileException(source, null, null, rejected.message.orEmpty(), rejected)
         }
 
     // A fresh builder each time: LoadSettings is immutable, but the schema it holds is not documented
     // as shareable between threads. Duplicate keys are checked in Converter: Compose never checks
-    // them (only the constructing API does). An alias of a collection fails here, before the
-    // converter would copy it once per use; every other anchor fails in the converter.
+    // them (only the constructing API does). The library limits back up EventRules.
     private fun settings(): LoadSettings =
         LoadSettings
             .builder()
@@ -124,6 +162,109 @@ internal object YamlTree {
             .setMaxAliasesForCollections(0)
             .setCodePointLimit(MAX_CODE_POINTS)
             .build()
+}
+
+/**
+ * The rules of [YamlTree] that the composed tree no longer shows (compose expands merge keys, a `!`
+ * tag looks resolved, nesting overflows its recursion), checked on each [Event] of the stream in
+ * order. It keeps the open collections to know each node's JSON path and whether it is a key.
+ */
+private class EventRules(
+    private val source: String,
+) {
+    private class Open(
+        val path: String,
+        val mapping: Boolean,
+    ) {
+        var children: Int = 0
+        var key: String = ""
+
+        /** Whether the next node of this collection is a mapping key. */
+        val takesKey: Boolean get() = mapping && children % 2 == 0
+
+        /** The JSON path of the next node; a key reports at its mapping. */
+        val next: String
+            get() =
+                when {
+                    !mapping -> "$path[$children]"
+                    takesKey -> path
+                    else -> "$path.$key"
+                }
+    }
+
+    private val open = ArrayDeque<Open>()
+    private var nodes = 0
+
+    fun check(event: Event) {
+        val mark = event.startMark.getOrNull()?.toYamlMark()
+        if (event is DocumentStartEvent && (event.specVersion.isPresent || event.tags.isNotEmpty())) {
+            fail(mark, null, "directives (%YAML, %TAG) are not allowed")
+        }
+        if (event is NodeEvent) node(event, mark)
+        if (event is CollectionEndEvent) open.removeLast()
+    }
+
+    private fun node(
+        event: NodeEvent,
+        mark: YamlMark?,
+    ) {
+        val parent = open.lastOrNull()
+        val path = parent?.next ?: ROOT_PATH
+        if (parent != null && parent.takesKey) key(event, mark, parent)
+        parent?.let { it.children++ }
+        nodes++
+        if (nodes > YamlTree.MAX_NODES) fail(mark, path, "the file has more than ${YamlTree.MAX_NODES} nodes")
+        if (event is AliasEvent || event.anchor.isPresent) fail(mark, path, "anchors and aliases are not allowed")
+        when (event) {
+            is ScalarEvent -> scalar(event, mark, path)
+            is CollectionStartEvent -> collection(event, mark, path)
+        }
+    }
+
+    private fun key(
+        event: NodeEvent,
+        mark: YamlMark?,
+        parent: Open,
+    ) {
+        val plain = (event as? ScalarEvent)?.takeIf { it.isPlain && it.tag.isEmpty && it.anchor.isEmpty }
+        val name = plain?.value ?: fail(mark, parent.path, "keys must be plain names")
+        if (name == MERGE_KEY) fail(mark, parent.path, "merge keys ($MERGE_KEY) are not allowed")
+        parent.key = name
+    }
+
+    private fun scalar(
+        event: ScalarEvent,
+        mark: YamlMark?,
+        path: String,
+    ) {
+        event.tag.getOrNull()?.let { fail(mark, path, "explicit tags ($it) are not allowed") }
+        val value = event.value
+        forbiddenAt(
+            value,
+            allowed = SCALAR_CONTROLS,
+            bomAtStart = false,
+        )?.let { fail(mark, path, forbidden(value, it)) }
+    }
+
+    private fun collection(
+        event: CollectionStartEvent,
+        mark: YamlMark?,
+        path: String,
+    ) {
+        event.tag.getOrNull()?.let { fail(mark, path, "explicit tags ($it) are not allowed") }
+        open.addLast(Open(path, mapping = event is MappingStartEvent))
+        if (open.size >
+            YamlTree.MAX_DEPTH
+        ) {
+            fail(mark, path, "collections nest deeper than ${YamlTree.MAX_DEPTH} levels")
+        }
+    }
+
+    private fun fail(
+        mark: YamlMark?,
+        path: String?,
+        problem: String,
+    ): Nothing = throw EvalFileException(source, mark, path, problem)
 }
 
 private class Converter(
@@ -136,8 +277,6 @@ private class Converter(
     ): JsonElement {
         val mark = node.startMark.getOrNull()?.toYamlMark()
         if (mark != null) marks[path] = mark
-        if (!node.isResolved) fail(mark, path, "explicit tags (${node.tag.value}) are not allowed")
-        if (node.anchor.isPresent) fail(mark, path, "anchors and aliases are not allowed")
         return when (node) {
             is ScalarNode -> scalar(node) { problem -> fail(mark, path, problem) }
 
@@ -179,7 +318,7 @@ private class Converter(
                 if (DECIMAL.matches(value)) {
                     JsonPrimitive(BigInteger(value))
                 } else {
-                    fail("integers must be decimal: $value")
+                    fail("integers must be decimal, without leading zeros: $value")
                 }
             }
 
@@ -197,10 +336,8 @@ private class Converter(
         for (tuple in node.value) {
             val keyNode = tuple.keyNode
             val keyMark = keyNode.startMark.getOrNull()?.toYamlMark()
-            val key =
-                (keyNode as? ScalarNode)?.value?.takeIf {
-                    keyNode.isResolved && keyNode.anchor.isEmpty && keyNode.scalarStyle == ScalarStyle.PLAIN
-                } ?: fail(keyMark, path, "keys must be plain names")
+            // EventRules already failed every key that is not a plain scalar without tag or anchor.
+            val key = (keyNode as? ScalarNode)?.value ?: fail(keyMark, path, "keys must be plain names")
             if (!KEY.matches(key)) fail(keyMark, path, "key '$key' is not a name ($KEY)")
             val child = "$path.$key"
             if (key in entries) fail(keyMark, child, "duplicate key '$key'")
@@ -215,5 +352,65 @@ private fun Mark.toYamlMark(): YamlMark = YamlMark(line + 1, column + 1)
 /** The JSON path of the document root. */
 internal const val ROOT_PATH: String = "$"
 private val SEGMENT_STARTS = charArrayOf('.', '[')
-private val DECIMAL = Regex("[-+]?[0-9]+")
+private val DECIMAL = Regex("[-+]?(?:0|[1-9][0-9]*)")
+private const val MERGE_KEY = "<<"
+
+/** Control characters the raw text may hold: tab and the line breaks. */
+private val RAW_CONTROLS = setOf('\t'.code, '\n'.code, '\r'.code)
+
+/** Control characters a decoded scalar may hold: tab and newline (a scalar's line breaks). */
+private val SCALAR_CONTROLS = setOf('\t'.code, '\n'.code)
+private const val BOM = 0xFEFF
+private const val LAST_C0 = 0x1F
+private const val DEL = 0x7F
+private const val LAST_C1 = 0x9F
+private const val HEX = 16
+
+/**
+ * The index of the first character of [text] that eval files never hold: a control character not in
+ * [allowed] (C0, DEL, C1), an unpaired surrogate, or U+FEFF unless [bomAtStart] lets it open the text.
+ */
+private fun forbiddenAt(
+    text: String,
+    allowed: Set<Int>,
+    bomAtStart: Boolean,
+): Int? {
+    var index = 0
+    while (index < text.length) {
+        val char = text[index]
+        val code = char.code
+        val control = (code <= LAST_C0 || code in DEL..LAST_C1) && code !in allowed
+        val bom = code == BOM && !(bomAtStart && index == 0)
+        val paired = char.isHighSurrogate() && text.getOrNull(index + 1)?.isLowSurrogate() == true
+        val unpaired = char.isSurrogate() && !paired
+        if (control || bom || unpaired) return index
+        index += if (paired) 2 else 1
+    }
+    return null
+}
+
+private fun forbidden(
+    text: String,
+    index: Int,
+): String {
+    val what = if (text[index].isSurrogate()) "unpaired surrogate" else "character"
+    val code =
+        text[index]
+            .code
+            .toString(HEX)
+            .uppercase()
+            .padStart(4, '0')
+    return "$what U+$code is not allowed"
+}
+
+/** The [YamlMark] of the character at [index] of [text], columns counted in code points. */
+private fun markAt(
+    text: String,
+    index: Int,
+): YamlMark {
+    val lineStart = text.lastIndexOf('\n', index - 1) + 1
+    val line = text.substring(0, lineStart).count { it == '\n' } + 1
+    return YamlMark(line, text.codePointCount(lineStart, index) + 1)
+}
+
 private val KEY = Regex("[A-Za-z][A-Za-z0-9]*")

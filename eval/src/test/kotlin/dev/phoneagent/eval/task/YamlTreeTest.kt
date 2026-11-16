@@ -8,7 +8,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.TimeUnit
 
 class YamlTreeTest {
     private fun parse(text: String): YamlDocument = YamlTree.parse("t.yaml", text)
@@ -174,11 +176,15 @@ class YamlTreeTest {
     }
 
     @Test
-    fun anAliasOfACollectionFailsWhileComposing() {
+    fun anAnchorOnACollectionFailsAtTheAnchor() {
         val error = rejected("a: &x [1]\nb: *x\n")
-        assertNull(error.mark)
-        assertNull(error.path)
-        assertTrue("aliases" in error.problem, error.problem)
+        assertEquals("t.yaml:1:4: a: anchors and aliases are not allowed", error.message)
+    }
+
+    @Test
+    fun anAliasFailsWhereItIsUsed() {
+        val error = rejected("a: 1\nb: [2, *x]\n")
+        assertEquals("t.yaml:2:8: b[1]: anchors and aliases are not allowed", error.message)
     }
 
     @Test
@@ -203,8 +209,7 @@ class YamlTreeTest {
     @Test
     fun aCollectionAsKeyFails() {
         val error = rejected("? [a]\n: 1\n")
-        assertNull(error.mark)
-        assertTrue("Non scalar key" in error.problem, error.problem)
+        assertEquals("t.yaml:1:3: keys must be plain names", error.message)
     }
 
     @Test
@@ -227,8 +232,18 @@ class YamlTreeTest {
 
     @Test
     fun aNonDecimalIntegerFails() {
-        assertEquals("t.yaml:1:4: a: integers must be decimal: 0x1F", rejected("a: 0x1F\n").message)
-        assertEquals("integers must be decimal: 0o17", rejected("a: 0o17\n").problem)
+        assertEquals(
+            "t.yaml:1:4: a: integers must be decimal, without leading zeros: 0x1F",
+            rejected("a: 0x1F\n").message,
+        )
+        assertEquals("integers must be decimal, without leading zeros: 0o17", rejected("a: 0o17\n").problem)
+    }
+
+    @Test
+    fun anIntegerWithLeadingZerosFails() {
+        assertEquals("integers must be decimal, without leading zeros: 007", rejected("a: 007\n").problem)
+        assertEquals("integers must be decimal, without leading zeros: -01", rejected("a: -01\n").problem)
+        assertEquals("""{"a":0,"b":0,"c":10}""", parse("a: 0\nb: -0\nc: 10\n").json.toString())
     }
 
     @Test
@@ -247,8 +262,8 @@ class YamlTreeTest {
 
     @Test
     fun anErrorWithoutContextHasJustTheProblem() {
-        val error = rejected("a: 1\nb: *x\n")
-        assertEquals("t.yaml:2:4: found undefined alias x", error.message)
+        val error = rejected("a: b: c\n")
+        assertEquals("t.yaml:1:5: mapping values are not allowed here", error.message)
     }
 
     @Test
@@ -294,4 +309,159 @@ class YamlTreeTest {
         assertEquals("f: a[0]: p", EvalFileException("f", null, "$.a[0]", "p").message)
         assertEquals("f:3:4: a.b: p", EvalFileException("f", YamlMark(3, 4), "$.a.b", "p").message)
     }
+
+    /** [shapes] (YAML → expected message) each parsed on its own, so every failing shape shows. */
+    private fun assertMessages(shapes: Map<String, String>) {
+        val actual = shapes.keys.associateWith { runCatching { parse(it) }.exceptionOrNull()?.message }
+        assertEquals(shapes, actual)
+    }
+
+    @Test
+    fun aMergeKeyFailsWhereverItIs() {
+        assertMessages(
+            mapOf(
+                "a: {<<: {b: 1}, b: 2}\n" to "t.yaml:1:5: a: merge keys (<<) are not allowed",
+                "a: {b: 2, <<: {b: 1}}\n" to "t.yaml:1:11: a: merge keys (<<) are not allowed",
+                "a: {<<: {b: 1}, <<: {c: 2}}\n" to "t.yaml:1:5: a: merge keys (<<) are not allowed",
+                "<<: {b: 1}\nb: 2\n" to "t.yaml:1:1: merge keys (<<) are not allowed",
+                "a:\n  c:\n    <<: {b: 1}\n" to "t.yaml:3:5: a.c: merge keys (<<) are not allowed",
+                "a: [{<<: [{b: 1}, {c: 2}]}]\n" to "t.yaml:1:6: a[0]: merge keys (<<) are not allowed",
+                "a: {<<: &m {b: 1}}\n" to "t.yaml:1:5: a: merge keys (<<) are not allowed",
+            ),
+        )
+    }
+
+    @Test
+    fun aMergeKeyCannotChangeWhatATaskSays() {
+        val limits =
+            sampleTask("limits: {steps: 25, timeoutS: 300}", "limits: {<<: {steps: 60}, steps: 25, timeoutS: 300}")
+        val end =
+            sampleTask(
+                "  - end: {reason: COMPLETED}",
+                "  - {<<: {end: {reason: END_NOT_DONE}}, end: {reason: COMPLETED}}",
+            )
+        val whole = TASK_SAMPLE + "\n<<: {prompt: 删掉所有联系人。}\n"
+        assertEquals(listOf("t.yaml:21:10: limits: merge keys (<<) are not allowed"), taskProblems(limits))
+        assertEquals(listOf("t.yaml:16:6: success[1]: merge keys (<<) are not allowed"), taskProblems(end))
+        assertEquals(listOf("t.yaml:22:1: merge keys (<<) are not allowed"), taskProblems(whole))
+    }
+
+    @Test
+    fun aNonSpecificTagFails() {
+        assertEquals("t.yaml:1:4: a: explicit tags (!) are not allowed", rejected("a: ! 1\n").message)
+        assertEquals("t.yaml:1:4: a: explicit tags (!) are not allowed", rejected("a: ! [1]\n").message)
+        val prompt = sampleTask("prompt: 把", "prompt: ! 把")
+        assertEquals(listOf("t.yaml:5:9: prompt: explicit tags (!) are not allowed"), taskProblems(prompt))
+    }
+
+    @Test
+    fun aDirectiveFails() {
+        assertMessages(
+            mapOf(
+                "%YAML 1.2\n---\na: 1\n" to "t.yaml:1:1: directives (%YAML, %TAG) are not allowed",
+                "%TAG !e! tag:example.com,2000:\n---\na: 1\n" to "t.yaml:1:1: directives (%YAML, %TAG) are not allowed",
+            ),
+        )
+        assertEquals(JsonObject(mapOf("a" to JsonPrimitive(1))), parse("---\na: 1\n...\n").json)
+    }
+
+    @Test
+    fun collectionsNestAtMostMaxDepthLevels() {
+        // The root mapping is level 1, so a can hold MAX_DEPTH - 1 nested sequences.
+        val deepest = YamlTree.MAX_DEPTH - 1
+        parse("a: " + "[".repeat(deepest) + "0" + "]".repeat(deepest) + "\n")
+        val error = rejected("a: " + "[".repeat(deepest + 1) + "0" + "]".repeat(deepest + 1) + "\n")
+        assertEquals("collections nest deeper than ${YamlTree.MAX_DEPTH} levels", error.problem)
+        assertEquals(YamlMark(1, 3 + YamlTree.MAX_DEPTH), error.mark)
+        assertEquals("$.a" + "[0]".repeat(deepest), error.path)
+    }
+
+    @Test
+    @Timeout(value = 60, unit = TimeUnit.SECONDS)
+    fun aHostileNestingFailsAtTheLimitInsteadOfOverflowingTheStack() {
+        val depthLimit = "collections nest deeper than ${YamlTree.MAX_DEPTH} levels"
+        val shapes =
+            listOf(3_000, 4_000, 20_000, 30_000).map { "a: " + "[".repeat(it) + "0" + "]".repeat(it) + "\n" } +
+                listOf(3_000, 10_000).map { "a: " + "{b: ".repeat(it) + "0" + "}".repeat(it) + "\n" }
+        val problems =
+            shapes
+                .map {
+                    runCatching {
+                        parse(
+                            it,
+                        )
+                    }.exceptionOrNull()
+                }.map { (it as? EvalFileException)?.problem }
+        assertEquals(List(shapes.size) { depthLimit }, problems)
+    }
+
+    @Test
+    fun aFileHoldsAtMostMaxNodesNodes() {
+        // The root mapping, the key a and its sequence come before the items.
+        val items = YamlTree.MAX_NODES - 3
+        val most = parse("a: [" + "0, ".repeat(items) + "]\n").json as JsonObject
+        assertEquals(items, (most.getValue("a") as JsonArray).size)
+        val error = rejected("a: [" + "0, ".repeat(items + 1) + "]\n")
+        assertEquals("the file has more than ${YamlTree.MAX_NODES} nodes", error.problem)
+        assertEquals("$.a[$items]", error.path)
+        assertEquals(YamlMark(1, 5 + 3 * items), error.mark)
+    }
+
+    @Test
+    fun theSizeLimitCountsCommentsAndWhatFollowsTheDocument() {
+        val limit = "t.yaml: the file has more than ${YamlTree.MAX_CODE_POINTS} code points"
+        assertMessages(
+            mapOf(
+                "a: 1\n#" + "x".repeat(YamlTree.MAX_CODE_POINTS) + "\n" to limit,
+                "a: 1\n...\n" + "\n".repeat(YamlTree.MAX_CODE_POINTS) to limit,
+                "a: 1\n...\n# " + "x".repeat(YamlTree.MAX_CODE_POINTS) to limit,
+            ),
+        )
+    }
+
+    @Test
+    fun aForbiddenCharacterInTheTextFailsAtItsPosition() {
+        assertMessages(
+            mapOf(
+                "a: b${Char(0)}c\n" to "t.yaml:1:5: character U+0000 is not allowed",
+                "a: b\n# ${Char(0x85)}\n" to "t.yaml:2:3: character U+0085 is not allowed",
+                "a: \"${Char(0x7F)}\"\n" to "t.yaml:1:5: character U+007F is not allowed",
+                "a: x${Char(0xFEFF)}y\n" to "t.yaml:1:5: character U+FEFF is not allowed",
+                "a: x${Char(0xD800)}\n" to "t.yaml:1:5: unpaired surrogate U+D800 is not allowed",
+                "a: x${Char(0xDC00)}y\n" to "t.yaml:1:5: unpaired surrogate U+DC00 is not allowed",
+                "中: 😀${Char(1)}\n" to "t.yaml:1:5: character U+0001 is not allowed",
+            ),
+        )
+    }
+
+    @Test
+    fun aForbiddenCharacterAnEscapeDecodesToFailsAtItsScalar() {
+        assertMessages(
+            mapOf(
+                "a: \"x${BS}0y\"\n" to "t.yaml:1:4: a: character U+0000 is not allowed",
+                "a: \"x${BS}x85\"\n" to "t.yaml:1:4: a: character U+0085 is not allowed",
+                "a: \"${BS}r\"\n" to "t.yaml:1:4: a: character U+000D is not allowed",
+                "a: \"${BS}e\"\n" to "t.yaml:1:4: a: character U+001B is not allowed",
+                ("a: [\"${BS}u" + "d800\"]\n") to "t.yaml:1:5: a[0]: unpaired surrogate U+D800 is not allowed",
+                ("a: \"x${BS}u" + "feff\"\n") to "t.yaml:1:4: a: character U+FEFF is not allowed",
+            ),
+        )
+    }
+
+    @Test
+    fun aBomMayStartTheFileAndScalarsKeepTabsAndLineBreaks() {
+        assertEquals(JsonObject(mapOf("a" to JsonPrimitive("x"))), parse("${Char(0xFEFF)}a: x\n").json)
+        val text = "a: |\n  one\n  two\nb: \"x${BS}ty\"\nc: \"${BS}U0001F600\"\nd: '中\ttab'\n"
+        val expected =
+            mapOf(
+                "a" to JsonPrimitive("one\ntwo\n"),
+                "b" to JsonPrimitive("x\ty"),
+                "c" to JsonPrimitive("😀"),
+                "d" to JsonPrimitive("中\ttab"),
+            )
+        assertEquals(JsonObject(expected), parse(text).json)
+    }
 }
+
+/** One backslash, for YAML escapes in Kotlin strings. */
+private const val BS = "\\"

@@ -20,7 +20,7 @@ internal class Decoded<T>(
 /**
  * Decodes eval files: [YamlTree], then kotlinx serialization with the default strict settings
  * (unknown keys, unquoted strings and nulls for non-null fields fail). Every failure is an
- * [EvalFileException] at the line of the offending node.
+ * [EvalFileException]: at the line of the offending node, or of the whole file where [YamlTree] says so.
  */
 internal object EvalYaml {
     /** [text], read from [source], as [deserializer]'s type. */

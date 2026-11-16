@@ -9,7 +9,7 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.io.path.readText
 
-/** Several problems in eval files, one per line, each `<file>:<line>:<column>: <path>: <problem>`. */
+/** Several problems in eval files, one per line, each an [EvalFileException] message. */
 internal class InvalidEvalFilesException(
     val problems: List<EvalFileException>,
 ) : Exception(problems.joinToString("\n") { it.message.orEmpty() })
