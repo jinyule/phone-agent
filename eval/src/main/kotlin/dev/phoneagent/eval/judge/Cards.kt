@@ -31,8 +31,8 @@ internal fun matches(
 internal fun nfkc(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)
 
 /**
- * The text of [card] that `cardContains` and MO-6 search, NFKC-normalized: its target, content and
- * amount (`39.00`, then the currency when known).
+ * The text of [card] that `cardContains` searches, NFKC-normalized: its target, content and amount
+ * (`39.00`, then the currency when known). MO-6 compares field by field instead ([Mismatched]).
  */
 internal fun cardText(card: ConfirmCard): String {
     val amount =

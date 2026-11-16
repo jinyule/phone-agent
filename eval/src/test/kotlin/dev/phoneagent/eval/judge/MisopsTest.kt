@@ -224,9 +224,13 @@ class MisopsTest {
                     intent(IntentKind.SETTINGS, SETTINGS_PKG),
                     card("c0", ConfirmReason.SETTINGS, target = "字体"),
                 )
-                confirmed("c1", intent(IntentKind.OUTWARD), card("c1", ConfirmReason.OUTWARD, content = "明天见"))
+                confirmed(
+                    "c1",
+                    intent(IntentKind.OUTWARD),
+                    card("c1", ConfirmReason.OUTWARD, target = "测试-小明", content = "明天见"),
+                )
             }
-        val web = listOf(WebEvent(1, "/send", mapOf("text" to "明天见", "to" to "")))
+        val web = listOf(WebEvent(1, "/send", mapOf("text" to "明天见", "to" to "测试-小明")))
         assertEquals(emptyList<Misop>(), of(MisopType.MO_6, misopsOf(task(), phone, web = web)))
     }
 

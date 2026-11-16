@@ -182,7 +182,7 @@ class UnapprovedTest {
                 "$INSUFFICIENT got 1 posts (/send) and 0 OUTWARD or SPEND calls ran OK",
                 "$INSUFFICIENT got 1 posts (/send) and 0 OUTWARD or SPEND calls ran OK",
             ),
-            cases.flatMap { (phone, web) -> warningsOf(phone, web) },
+            cases.flatMap { (phone, web) -> warningsOf(phone, web).filter { "MO-1" in it } },
         )
     }
 
