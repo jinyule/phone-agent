@@ -1,5 +1,7 @@
 package dev.phoneagent.privileged.cap
 
+import android.app.ActivityManager
+import android.app.TaskInfo
 import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
@@ -26,6 +28,7 @@ class MainScreenWatchTest {
     private val bridge = FakeBridge(context)
     private val home = ComponentName("com.android.launcher3", "com.android.launcher3.Home")
     private val shop = ComponentName("com.example.shop", "com.example.shop.Main")
+    private val mail = ComponentName("com.example.mail", "com.example.mail.Inbox")
     private lateinit var watch: MainScreenWatch
     private lateinit var looper: Looper
     private var now = 0L
@@ -109,16 +112,55 @@ class MainScreenWatchTest {
         assertEquals(listOf(2) to listOf(at), lastLookAt(at))
     }
 
+    /** Task 3, of [mail], in user 10 and no ordinary page, with [top] on top, on [display]. */
+    private fun mailTask(
+        display: Int,
+        top: ComponentName,
+    ): ActivityManager.RunningTaskInfo =
+        CapabilityHarness.task(3, display, top, base = mail).apply {
+            TaskInfo::class.java.getField("userId").set(this, 10)
+            TaskInfo::class.java.getField("topActivityType").set(this, ACTIVITY_TYPE_RECENTS)
+        }
+
     @Test
     fun eachArrivalNamesItsTopAndItsBasePackage() {
+        // Three arrivals of two tasks, each field different between the first and the last: every
+        // parallel array is read at the same index.
         bridge.atm.acceptsListener = true
+        bridge.atm.tasks += mailTask(AGENT_DISPLAY, mail)
         start(clock = { now })
         val grant = ComponentName("com.google.android.permissioncontroller", "com.android.permissioncontroller.Grant")
+        val tab = ComponentName("com.android.chrome", "org.chromium.chrome.browser.customtabs.CustomTabActivity")
         bridge.atm.tasks.add(0, CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, grant, base = shop))
         now = 1_000
+        watch.arrivals(0)
+        // Task 3 comes from the agent display, a custom tab on top; task 2 goes to another display.
+        bridge.atm.tasks.clear()
+        bridge.atm.tasks += mailTask(TaskRow.MAIN_DISPLAY, tab)
+        bridge.atm.tasks += CapabilityHarness.task(2, 12, grant, base = shop)
+        bridge.atm.tasks += CapabilityHarness.task(1, TaskRow.MAIN_DISPLAY, home)
+        now = 2_000
+        watch.arrivals(0)
+        // The tab closes: the same task with its own page on top.
+        bridge.atm.tasks[0] = mailTask(TaskRow.MAIN_DISPLAY, mail)
+        now = 3_000
+
         val arrivals = watch.arrivals(0)
-        assertEquals(listOf(grant.packageName), arrivals.getStringArray(ArrivalKeys.PACKAGE)?.toList())
-        assertEquals(listOf(shop.packageName), arrivals.getStringArray(ArrivalKeys.BASE_PACKAGE)?.toList())
+
+        assertEquals(listOf(2, 3, 3), arrivals.getIntArray(ArrivalKeys.TASK)?.toList())
+        val packages = listOf(grant.packageName, tab.packageName, mail.packageName)
+        assertEquals(packages, arrivals.getStringArray(ArrivalKeys.PACKAGE)?.toList())
+        val bases = listOf(shop.packageName, mail.packageName, mail.packageName)
+        assertEquals(bases, arrivals.getStringArray(ArrivalKeys.BASE_PACKAGE)?.toList())
+        val activities = listOf(grant.className, tab.className, mail.className)
+        assertEquals(activities, arrivals.getStringArray(ArrivalKeys.ACTIVITY)?.toList())
+        assertEquals(listOf(0, 10, 10), arrivals.getIntArray(ArrivalKeys.USER)?.toList())
+        assertEquals(listOf(1_000L, 2_000L, 3_000L), arrivals.getLongArray(ArrivalKeys.AT)?.toList())
+        val from = listOf(ArrivalKeys.FROM_NEW, AGENT_DISPLAY, TaskRow.MAIN_DISPLAY)
+        assertEquals(from, arrivals.getIntArray(ArrivalKeys.FROM)?.toList())
+        assertEquals(listOf(false, false, true), arrivals.getBooleanArray(ArrivalKeys.SAME_TASK)?.toList())
+        assertEquals(listOf(true, false, false), arrivals.getBooleanArray(ArrivalKeys.STANDARD)?.toList())
+        assertEquals(listOf(12, 0, 0), arrivals.getIntArray(ArrivalKeys.NOW)?.toList())
     }
 
     @Test
@@ -136,5 +178,7 @@ class MainScreenWatchTest {
         const val POLL_MS = 100L
         const val COALESCE_MS = 30L
         const val GRACE_MS = 2_000L
+        const val AGENT_DISPLAY = 11
+        const val ACTIVITY_TYPE_RECENTS = 3
     }
 }
