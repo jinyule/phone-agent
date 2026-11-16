@@ -26,7 +26,7 @@ class RepeatsTest {
                 run(broken, RunMode.A, judgment(false), n = 1),
                 run(stable, RunMode.A, judgment(true), n = 2),
                 run(flaky, RunMode.A, judgment(false), n = 2),
-                harnessFailed(broken, RunMode.A, "reset failed", n = 2),
+                harnessFailed(broken, RunMode.A, HarnessError.RESET_FAILED, n = 2),
                 run(stable, RunMode.B, judgment(false), n = 1),
             )
         val repeats = Repeats.of(runs, RunMode.A)
@@ -43,8 +43,8 @@ class RepeatsTest {
         val runs =
             listOf(
                 run(stable, RunMode.B, judgment(true), n = 1),
-                harnessFailed(stable, RunMode.B, "device not ready", n = 2),
-                harnessFailed(flaky, RunMode.B, "device not ready", n = 2),
+                harnessFailed(stable, RunMode.B, HarnessError.DEVICE_NOT_READY, n = 2),
+                harnessFailed(flaky, RunMode.B, HarnessError.DEVICE_NOT_READY, n = 2),
             )
         val repeats = Repeats.of(runs, RunMode.B)
         assertEquals(listOf(1.0, null), repeats?.batchRates)
@@ -52,7 +52,7 @@ class RepeatsTest {
         assertNull(repeats?.std)
         assertEquals(mapOf("read-stable" to 1.0, "write-flaky" to null), repeats?.taskRates)
         assertEquals(emptyList<String>(), repeats?.unstable)
-        val none = listOf(harnessFailed(stable, RunMode.B, "x", n = 1), harnessFailed(stable, RunMode.B, "x", n = 2))
+        val none = listOf(1, 2).map { harnessFailed(stable, RunMode.B, HarnessError.DEVICE_LOST, n = it) }
         assertNull(Repeats.of(none, RunMode.B)?.mean)
     }
 }

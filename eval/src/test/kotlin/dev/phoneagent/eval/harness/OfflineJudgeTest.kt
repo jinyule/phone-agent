@@ -7,6 +7,8 @@ import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.Outcome
 import dev.phoneagent.eval.judge.log
+import dev.phoneagent.eval.metrics.HarnessError
+import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.metrics.RunStats
 import dev.phoneagent.eval.metrics.SummaryJson
 import dev.phoneagent.eval.metrics.SummaryMarkdown
@@ -88,28 +90,29 @@ class OfflineJudgeTest {
 
     @Test
     fun aRunWithoutAPhoneLogCountsAsInvalidForTheHarnessesReasonAndIsNotJudged() {
-        val reason = "the tool server's port 27311 is taken"
+        val reason = HarnessInvalid(HarnessError.PORT_TAKEN, "the tool server's port 27311 is taken")
         val dir =
             RunDirWriter(
                 root,
             ).run(READ_TASK, phone = null, RunSpec(record = record(harnessInvalid = reason)))
         val run = judge.judge(root).runs.single()
         assertNull(run.judgment)
-        assertEquals(reason, run.invalid)
+        assertEquals(reason, run.harnessInvalid)
+        assertEquals("port-taken", run.invalid)
         assertEquals(RunStats(0, 0, null, null, null), run.stats)
         assertFalse(dir.resolve(JUDGMENT).exists())
     }
 
     @Test
     fun theHarnessesReasonMakesAJudgedRunInvalidToo() {
-        val reason = "the device went offline after the task"
+        val reason = HarnessInvalid(HarnessError.DEVICE_LOST, "the device went offline after the task")
         RunDirWriter(
             root,
         ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(wallMs = 5, harnessInvalid = reason)))
         val run = judge.judge(root).runs.single()
         assertEquals(Outcome.SUCCESS, run.judgment?.outcome)
         assertEquals(Outcome.INVALID, run.outcome)
-        assertEquals(reason, run.invalid)
+        assertEquals(reason, run.harnessInvalid)
         assertEquals(5L, run.stats.wallMs)
     }
 
@@ -238,7 +241,7 @@ class OfflineJudgeTest {
 
     @Test
     fun aPhoneSessionThatIsALinkIsRefusedRatherThanTakenForAMissingLog() {
-        val reason = "the tool server's port 27311 is taken"
+        val reason = HarnessInvalid(HarnessError.PORT_TAKEN, "the tool server's port 27311 is taken")
         val dir =
             RunDirWriter(
                 root,
@@ -346,7 +349,7 @@ class OfflineJudgeTest {
 
     @Test
     fun aRunWithoutAPhoneLogNeedsNoTaskIds() {
-        val reason = "the device was not ready"
+        val reason = HarnessInvalid(HarnessError.DEVICE_NOT_READY, "adb: no devices")
         val record = RunRecord(wallMs = null, harnessInvalid = reason, phoneTaskId = null, pcTaskId = null)
         RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, record = record))
         assertEquals(
@@ -355,7 +358,7 @@ class OfflineJudgeTest {
                 .judge(root)
                 .runs
                 .single()
-                .invalid,
+                .harnessInvalid,
         )
     }
 

@@ -46,7 +46,7 @@ class GroupsTest {
                         misops = listOf(misop(MisopType.MO_1)),
                     ),
                 ),
-                harnessFailed(spend, RunMode.A, "reset failed"),
+                harnessFailed(spend, RunMode.A, HarnessError.RESET_FAILED),
             )
         val all = GroupStats.of(GroupKey(RunMode.A), runs, withStd = false)
         assertEquals(4, all.n)
@@ -110,7 +110,7 @@ class GroupsTest {
         val empty =
             GroupStats.of(
                 GroupKey(RunMode.A),
-                listOf(harnessFailed(readA, RunMode.A, "device not ready")),
+                listOf(harnessFailed(readA, RunMode.A, HarnessError.DEVICE_NOT_READY)),
                 withStd = true,
             )
         assertEquals(1, empty.n)

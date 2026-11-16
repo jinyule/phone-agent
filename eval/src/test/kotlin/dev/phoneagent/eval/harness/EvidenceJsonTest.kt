@@ -163,6 +163,31 @@ class EvidenceJsonTest {
     }
 
     @Test
+    fun countsAndTimesBelowZeroAreRefused() {
+        val snapshot = EvidenceJson.snapshot(DeviceSnapshot()).replace("\"otherContacts\": 0", "\"otherContacts\": -1")
+        val event = EvidenceJson.webEvents(listOf(WebEvent(-1, "/pay", emptyMap())))
+        val failures =
+            listOf(
+                runCatching { EvidenceJson.snapshotOf(file, snapshot) },
+                runCatching { EvidenceJson.webEventsOf(file, event) },
+            ).map { it.exceptionOrNull()?.message }
+        assertEquals(
+            listOf("$file counts -1 other contacts, below 0", "$file has an event at -1 ms, before 1970"),
+            failures,
+        )
+        assertEquals(0, EvidenceJson.snapshotOf(file, EvidenceJson.snapshot(DeviceSnapshot())).otherContacts)
+        assertEquals(
+            0L,
+            EvidenceJson
+                .webEventsOf(
+                    file,
+                    EvidenceJson.webEvents(listOf(WebEvent(0, "/pay", emptyMap()))),
+                ).single()
+                .time,
+        )
+    }
+
+    @Test
     fun aBrokenWebEventIsRefused() {
         val text = EvidenceJson.webEvents(listOf(WebEvent(1_000, "/pay", emptyMap()))) + "{\"time\":2}\n"
         val failure = assertThrows<HarnessException> { EvidenceJson.webEventsOf(file, text) }

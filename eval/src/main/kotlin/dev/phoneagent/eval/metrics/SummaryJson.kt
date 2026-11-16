@@ -37,6 +37,7 @@ internal object SummaryJson {
                             put("mode", run.mode.name)
                             put("n", run.n)
                             put("reason", run.invalid)
+                            put("harnessDetail", run.harnessInvalid?.detail)
                         },
                     )
                 }
@@ -68,6 +69,7 @@ internal object SummaryJson {
             put("evidenceDir", run.evidenceDir)
             put("outcome", run.outcome.name.lowercase(Locale.ROOT))
             put("invalid", run.invalid)
+            put("harnessDetail", run.harnessInvalid?.detail)
             val judgment = run.judgment
             put("incompleteLog", judgment?.incompleteLog)
             put("goalReached", judgment?.goalReached)

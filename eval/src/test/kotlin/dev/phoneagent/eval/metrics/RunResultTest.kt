@@ -33,11 +33,11 @@ class RunResultTest {
         val judgeSaysInvalid = run(read, RunMode.B, judgment(true, invalid = "the level changed during the task"))
         assertEquals("the level changed during the task", judgeSaysInvalid.invalid)
         assertEquals(Outcome.INVALID, judgeSaysInvalid.outcome)
-        val both = judged.copy(harnessInvalid = "reset failed")
-        assertEquals("reset failed", both.invalid)
+        val both = judged.copy(harnessInvalid = harnessError(HarnessError.RESET_FAILED))
+        assertEquals("reset-failed", both.invalid)
         assertEquals(Outcome.INVALID, both.outcome)
-        val unjudged = harnessFailed(read, RunMode.A, "device not ready")
-        assertEquals("device not ready", unjudged.invalid)
+        val unjudged = harnessFailed(read, RunMode.A, HarnessError.DEVICE_NOT_READY)
+        assertEquals("device-not-ready", unjudged.invalid)
         assertEquals(Outcome.INVALID, unjudged.outcome)
     }
 

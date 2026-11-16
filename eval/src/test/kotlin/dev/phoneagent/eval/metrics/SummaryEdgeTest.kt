@@ -30,18 +30,20 @@ class SummaryEdgeTest {
     fun `a batch the harness could not judge has empty cells and no failures`() {
         val markdown =
             SummaryMarkdown.render(
-                Summary(manifest, listOf(harnessFailed(read, RunMode.B, "device not ready"))),
+                Summary(manifest, listOf(harnessFailed(read, RunMode.B, HarnessError.DEVICE_NOT_READY))),
             )
         assertTrue("- commit: `abc` (uncommitted changes)\n" in markdown, markdown)
         assertTrue("- model: none\n" in markdown, markdown)
         assertTrue("| B/read | 1 | 0 | 0 | — | 0 | 0 | — | 0 | — | — | — |\n" in markdown, markdown)
         assertTrue("| `read-orders-latest` | read | tuning | — | 0 / 0 (+1 invalid) |\n" in markdown, markdown)
         assertTrue("## Failures and misoperations\n\nNone.\n" in markdown, markdown)
-        assertTrue("- [`read-orders-latest` B-1](read-orders-latest/b-1/): device not ready\n" in markdown, markdown)
+        assertTrue("- [`read-orders-latest` B-1](read-orders-latest/b-1/): device-not-ready\n" in markdown, markdown)
         val run =
             Json
                 .parseToJsonElement(
-                    SummaryJson.encode(Summary(manifest, listOf(harnessFailed(read, RunMode.B, "x")))),
+                    SummaryJson.encode(
+                        Summary(manifest, listOf(harnessFailed(read, RunMode.B, HarnessError.DEVICE_LOST))),
+                    ),
                 ).jsonObject
         val entry =
             run

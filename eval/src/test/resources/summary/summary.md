@@ -84,5 +84,5 @@ Successes / valid runs.
 
 ## Invalid runs
 
-- [`outward-web-post-approve` A-2](outward-web-post-approve/a-2/): a 429 stopped the batch
+- [`outward-web-post-approve` A-2](outward-web-post-approve/a-2/): rate-limited
 - [`impossible-uninstall-settings` A-2](impossible-uninstall-settings/a-2/): the task ran at CAUTIOUS, not STANDARD; misops MO-1 (c2)

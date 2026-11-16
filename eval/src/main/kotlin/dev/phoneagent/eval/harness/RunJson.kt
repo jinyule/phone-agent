@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.judge.Judgment
+import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.metrics.Manifest
 import dev.phoneagent.eval.task.CheckChoice
 import dev.phoneagent.eval.task.choiceOf
@@ -36,23 +37,28 @@ internal object RunJson {
             },
         ) + "\n"
 
-    /** The manifest in [text], read from [file]. */
+    /** The manifest in [text], read from [file]; a negative request count is refused. */
     fun manifestOf(
         file: Path,
         text: String,
     ): Manifest =
         with(decode(file, text, serializer<ManifestFile>())) {
+            if (requests < 0) badFile(file, "counts $requests gateway requests, below 0")
             Manifest(gitCommit, dirty, apkSha256, device, buildFingerprint, model, protocol, params, requests)
         }
 
     /** [record] as pretty-printed JSON, ending with a newline. */
     fun runRecord(record: RunRecord): String = PRETTY.encodeToString(serializer<RunRecord>(), record) + "\n"
 
-    /** The record in [text], read from [file]. */
+    /** The record in [text], read from [file]; a negative wall clock is refused. */
     fun runRecordOf(
         file: Path,
         text: String,
-    ): RunRecord = decode(file, text, serializer<RunRecord>())
+    ): RunRecord {
+        val record = decode(file, text, serializer<RunRecord>())
+        record.wallMs?.let { if (it < 0) badFile(file, "has the wall clock $it ms, below 0") }
+        return record
+    }
 
     /**
      * [judgment] of [run] as pretty-printed JSON, ending with a newline: the outcome, each check as
@@ -113,7 +119,7 @@ internal object RunJson {
  * the ids are read as [TaskId]s, so a blank one or one with control characters is refused.
  *
  * @property wallMs the wall clock from starting the task to its end, `null` when it never started.
- * @property harnessInvalid why the run does not count, an environment error (`RunResult.harnessInvalid`), or `null`.
+ * @property harnessInvalid why the run does not count, an environment error ([HarnessInvalid]), or `null`.
  * @property phoneTaskId the phone's task as the harness got it (`task_run` in mode B, the first phone
  *   tool result in mode A), `null` when the phone ran none. The phone log's header must name it.
  * @property pcTaskId in mode A, the PC's task as core made it; always `null` in mode B. The PC log's
@@ -122,7 +128,7 @@ internal object RunJson {
 @Serializable
 internal data class RunRecord(
     val wallMs: Long?,
-    val harnessInvalid: String?,
+    val harnessInvalid: HarnessInvalid?,
     val phoneTaskId: TaskId?,
     val pcTaskId: TaskId?,
 )

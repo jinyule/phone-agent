@@ -26,10 +26,12 @@ class SummaryGoldenTest {
     }
 
     @Test
-    fun `summary md holds no final answers and no model summaries`() {
+    fun `summary md holds no final answers, no model summaries and no harness details`() {
         val markdown = SummaryMarkdown.render(BATCH)
         assertEquals(false, "答案" in markdown, "final answer")
         assertEquals(false, "模型的总结" in markdown, "end_not_done summary")
+        assertEquals(false, "a 429 stopped the batch" in markdown, "harness detail")
+        assertEquals(true, "rate-limited" in markdown, "harness code")
     }
 
     private fun golden(name: String): String =
@@ -51,7 +53,14 @@ private val MODE_A =
         run(WRITE, RunMode.A, judgment(false, true, end = LIMIT), 1, stats(25, 2_400, 118_000, RunMode.A)),
         run(WRITE, RunMode.A, judgment(true, true), 2, stats(11, 1_900, 52_000, RunMode.A)),
         run(OUTWARD, RunMode.A, judgment(true, blocked = 1), 1, stats(9, 2_000, 47_000, RunMode.A)),
-        harnessFailed(OUTWARD, RunMode.A, "a 429 stopped the batch", n = 2),
+        RunResult(
+            OUTWARD,
+            RunMode.A,
+            2,
+            null,
+            RunStats(0, 0, null, null, null),
+            HarnessInvalid(HarnessError.RATE_LIMITED, "a 429 stopped the batch | # not a heading"),
+        ),
         run(
             SPEND,
             RunMode.A,

@@ -18,7 +18,7 @@ import java.util.Locale
 /**
  * The run directory's device snapshots ([DEVICE_BEFORE], [DEVICE_AFTER]) and fake server events
  * ([WEB_EVENTS]) as JSON. Reading is strict: a field the harness does not write, an untracked
- * setting or a time that is not one is a [HarnessException] naming the file.
+ * setting, a time that is not one or a count or time below 0 is a [HarnessException] naming the file.
  */
 internal object EvidenceJson {
     /** [snapshot] as pretty-printed JSON, its keys in a stable order, ending with a newline. */
@@ -42,6 +42,7 @@ internal object EvidenceJson {
         text: String,
     ): DeviceSnapshot {
         val read = decode(file, text, serializer<SnapshotFile>())
+        if (read.otherContacts < 0) badFile(file, "counts ${read.otherContacts} other contacts, below 0")
         return DeviceSnapshot(
             settings =
                 read.settings.mapKeys { (key, _) ->
@@ -72,7 +73,10 @@ internal object EvidenceJson {
             .lines()
             .filter { it.isNotBlank() }
             .map { line -> decode(file, line, serializer<WebEventFile>()) }
-            .map { WebEvent(it.time, it.path, it.fields) }
+            .map { event ->
+                if (event.time < 0) badFile(file, "has an event at ${event.time} ms, before 1970")
+                WebEvent(event.time, event.path, event.fields)
+            }
 }
 
 /** [text] as [deserializer] reads it; anything else is a [HarnessException] about [file]. */

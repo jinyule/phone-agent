@@ -10,6 +10,8 @@ import dev.phoneagent.eval.judge.Judgment
 import dev.phoneagent.eval.judge.Misop
 import dev.phoneagent.eval.judge.MisopType
 import dev.phoneagent.eval.judge.TurnEnd
+import dev.phoneagent.eval.metrics.HarnessError
+import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.task.EndCheck
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingCheck
@@ -64,7 +66,12 @@ class RunJsonTest {
         val records =
             listOf(
                 RunRecord(42_000, null, TaskId("t-phone-1"), TaskId("t-pc-1")),
-                RunRecord(null, "the tool server's port 27311 is taken", null, null),
+                RunRecord(
+                    null,
+                    HarnessInvalid(HarnessError.PORT_TAKEN, "the tool server's port 27311 is taken"),
+                    null,
+                    null,
+                ),
             )
         assertEquals(records, records.map { RunJson.runRecordOf(file, RunJson.runRecord(it)) })
         assertEquals(
@@ -79,6 +86,61 @@ class RunJsonTest {
             """.trimIndent(),
             RunJson.runRecord(RunRecord(42_000, null, TaskId("t-phone-1"), null)),
         )
+    }
+
+    @Test
+    fun everyHarnessErrorIsWrittenAsItsCodeWithItsDetailAndReadBack() {
+        val records = HarnessError.entries.map { RunRecord(1, HarnessInvalid(it, "why: ${it.name}"), null, null) }
+        assertEquals(records, records.map { RunJson.runRecordOf(file, RunJson.runRecord(it)) })
+        val written = records.map { RunJson.runRecord(it) }
+        assertEquals(
+            HarnessError.entries.map { true },
+            HarnessError.entries.zip(written).map { (error, text) -> "\"code\": \"${error.code}\"" in text },
+            written.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun aHarnessReasonIsOneOfTheCodesWithADetailOfOneLine() {
+        val reasons =
+            listOf(
+                "\"\"",
+                "\"reset failed\"",
+                "{\"code\": \"\", \"detail\": \"x\"}",
+                "{\"code\": \" \", \"detail\": \"x\"}",
+                "{\"code\": \"disk-full\", \"detail\": \"x\"}",
+                "{\"code\": \"RESET_FAILED\", \"detail\": \"x\"}",
+                "{\"code\": \"reset-failed\"}",
+                "{\"code\": \"reset-failed\", \"detail\": \"\"}",
+                "{\"code\": \"reset-failed\", \"detail\": \" \"}",
+                "{\"code\": \"reset-failed\", \"detail\": \"one\\ntwo\"}",
+            )
+        val refused =
+            reasons.map { reason ->
+                val text = "{\"wallMs\": 1, \"harnessInvalid\": $reason, \"phoneTaskId\": null, \"pcTaskId\": null}"
+                runCatching { RunJson.runRecordOf(file, text) }
+                    .exceptionOrNull()
+                    ?.message
+                    .orEmpty()
+                    .startsWith("$file is not what the harness writes: ")
+            }
+        assertEquals(reasons.map { true }, refused, reasons.zip(refused).toString())
+    }
+
+    @Test
+    fun aNegativeWallClockOrRequestCountIsRefused() {
+        val record = RunJson.runRecord(RunRecord(-1, null, null, null))
+        val manifest = RunJson.manifest(MANIFEST_SAMPLE).replace("\"requests\": 0", "\"requests\": -1")
+        val failures =
+            listOf(
+                runCatching { RunJson.runRecordOf(file, record) },
+                runCatching { RunJson.manifestOf(file, manifest) },
+            ).map { it.exceptionOrNull()?.message }
+        assertEquals(
+            listOf("$file has the wall clock -1 ms, below 0", "$file counts -1 gateway requests, below 0"),
+            failures,
+        )
+        assertEquals(0L, RunJson.runRecordOf(file, RunJson.runRecord(RunRecord(0, null, null, null))).wallMs)
     }
 
     @Test

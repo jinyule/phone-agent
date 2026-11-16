@@ -51,13 +51,16 @@ internal fun run(
     stats: RunStats = STATS,
 ): RunResult = RunResult(task, mode, n, judgment, stats)
 
-/** A run of [task] in [mode] the harness could not judge, for [reason]. */
+/** A run of [task] in [mode] the harness could not judge, for [error]. */
 internal fun harnessFailed(
     task: Task,
     mode: RunMode,
-    reason: String,
+    error: HarnessError,
     n: Int = 1,
-): RunResult = RunResult(task, mode, n, null, RunStats(0, 0, null, null, null), reason)
+): RunResult = RunResult(task, mode, n, null, RunStats(0, 0, null, null, null), harnessError(error))
+
+/** [error] with a synthetic detail. */
+internal fun harnessError(error: HarnessError): HarnessInvalid = HarnessInvalid(error, "synthetic ${error.code}")
 
 /** Stats of a typical run. */
 internal val STATS = RunStats(steps = 5, toolCalls = 4, phoneToolCalls = null, ttffMs = 2_000, wallMs = 30_000)

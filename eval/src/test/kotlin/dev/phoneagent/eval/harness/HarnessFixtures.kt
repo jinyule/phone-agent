@@ -20,6 +20,7 @@ import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.judge.log
+import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.metrics.Manifest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,7 +125,7 @@ internal data class RunSpec(
 internal fun record(
     mode: RunMode = RunMode.B,
     wallMs: Long? = null,
-    harnessInvalid: String? = null,
+    harnessInvalid: HarnessInvalid? = null,
 ): RunRecord = RunRecord(wallMs, harnessInvalid, PHONE_TASK, PC_TASK.takeIf { mode == RunMode.A })
 
 /** The phone's task in the logs [RunDirWriter] writes. */
