@@ -4,12 +4,14 @@ import android.app.ActivityManager
 import android.app.TaskInfo
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.privileged.ArrivalKeys
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,6 +170,87 @@ class MainScreenWatchTest {
         assertEquals(emptyList<Int>() to emptyList<Long>(), lastLookAt(WINDOW_MS + GRACE_MS))
     }
 
+    /**
+     * Task 2 (shop) comes up at 1000 and is recorded; then it is on [display] (none: closed), and
+     * the app asks at [at]: the NOW answered for task 2.
+     */
+    private fun shopMovedThenAskedAt(
+        display: Int?,
+        at: Long,
+    ): Int {
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        shopArrives()
+        now = 1_000
+        watch.arrivals(0)
+        bridge.atm.tasks.clear()
+        bridge.atm.tasks += CapabilityHarness.task(1, TaskRow.MAIN_DISPLAY, home)
+        if (display != null) bridge.atm.tasks += CapabilityHarness.task(2, display, shop)
+        now = at
+        val reply = watch.arrivals(0)
+        val tasks = checkNotNull(reply.getIntArray(ArrivalKeys.TASK)).toList()
+        return checkNotNull(reply.getIntArray(ArrivalKeys.NOW))[tasks.indexOf(2)]
+    }
+
+    @Test
+    fun anArrivalIsWhereItsTaskIsJustBeforeTheGraceRunsOut() {
+        assertEquals(AGENT_DISPLAY, shopMovedThenAskedAt(AGENT_DISPLAY, WINDOW_MS + GRACE_MS - 1))
+    }
+
+    @Test
+    fun anArrivalIsWhereItsTaskIsOnceTheGraceIsOver() {
+        assertEquals(AGENT_DISPLAY, shopMovedThenAskedAt(AGENT_DISPLAY, WINDOW_MS + GRACE_MS))
+    }
+
+    @Test
+    fun anArrivalIsWhereItsTaskIsLongAfterTheWindow() {
+        assertEquals(EXTERNAL_DISPLAY, shopMovedThenAskedAt(EXTERNAL_DISPLAY, 20_000))
+    }
+
+    @Test
+    fun anArrivalWhoseTaskClosedIsNowhereLongAfterTheWindow() {
+        assertEquals(-1, shopMovedThenAskedAt(null, 20_000))
+    }
+
+    @Test
+    fun whatComesUpOnceTheGraceIsOverIsNoArrival() {
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        now = WINDOW_MS + GRACE_MS + 1_000
+        shopArrives()
+
+        val arrivals = watch.arrivals(0)
+
+        assertEquals(emptyList<Int>(), checkNotNull(arrivals.getIntArray(ArrivalKeys.TASK)).toList())
+        assertEquals(emptySet<Int>(), watch.spilled())
+    }
+
+    /** Task 2 comes up at 1000 and is recorded; 20 s in, [unreadable] makes the task list unreadable. */
+    private fun shopAskedAfterTheGraceWith(unreadable: () -> Unit): () -> Bundle {
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        shopArrives()
+        now = 1_000
+        watch.arrivals(0)
+        now = 20_000
+        unreadable()
+        return { watch.arrivals(0) }
+    }
+
+    @Test
+    fun aTaskListTornAfterTheGraceAnswersNothingRatherThanWhereTasksWere() {
+        val ask = shopAskedAfterTheGraceWith { bridge.atm.tornReads = 1 }
+
+        assertThrows(IllegalStateException::class.java) { ask() }
+    }
+
+    @Test
+    fun aTaskListUnavailableAfterTheGraceAnswersEveryTaskGone() {
+        val ask = shopAskedAfterTheGraceWith { bridge.activityTaskManagerOverride = Any() }
+
+        assertEquals(listOf(-1), checkNotNull(ask().getIntArray(ArrivalKeys.NOW)).toList())
+    }
+
     /** What the system does when a task moves: one `ITaskStackListener` call. */
     private fun signal(listener: Any) {
         listener.javaClass.getMethod("onTaskStackChanged").invoke(listener)
@@ -179,6 +262,7 @@ class MainScreenWatchTest {
         const val COALESCE_MS = 30L
         const val GRACE_MS = 2_000L
         const val AGENT_DISPLAY = 11
+        const val EXTERNAL_DISPLAY = 5
         const val ACTIVITY_TYPE_RECENTS = 3
     }
 }

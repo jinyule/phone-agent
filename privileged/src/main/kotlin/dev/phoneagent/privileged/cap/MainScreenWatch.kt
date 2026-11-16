@@ -109,16 +109,19 @@ internal class MainScreenWatch(
     }
 
     /**
-     * Arrivals at or after [since]; see [ArrivalKeys]. Until [GRACE_MS] after the window closed,
-     * the main screen is read once more first and what changed is recorded, so a change just
-     * before the call (or just after the window) is not missed. The last look may so be up to
-     * [GRACE_MS] after the window: the app moves back only what came up within an action's window,
-     * and unmutes a task the user took whenever that came.
+     * Arrivals at or after [since]; see [ArrivalKeys]. The task list is read once more first, so
+     * each arrival's NOW is where its task is at this moment, however long after the window; a
+     * list that cannot be read answers every task gone, and one torn while it is read fails the
+     * call. Until [GRACE_MS] after the window closed, what changed on the main screen is recorded
+     * too, so a change just before the call (or just after the window) is not missed; after that,
+     * nothing new is. The last look may so be up to [GRACE_MS] after the window: the app moves back
+     * only what came up within an action's window, and unmutes a task the user took whenever that
+     * came.
      */
     fun arrivals(since: Long): Bundle =
         synchronized(log) {
             val now = clock()
-            if (log.watching(now - GRACE_MS)) log.scan(snapshot(), now, recording = true)
+            log.scan(snapshot(), now, recording = log.watching(now - GRACE_MS))
             bundle(log.since(since), log::displayOf, listening == true)
         }
 

@@ -307,6 +307,41 @@ class SpillWatchTest {
             assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("setAudioMuted") })
         }
 
+    /**
+     * An action longer than the window and the helper's grace after it (20 s), during which task 7
+     * comes up on the main display; by its end the helper answers the task on [display].
+     */
+    private fun longActionWithASpillOn(display: Int) {
+        inner.during = {
+            helper.arrivals += spill
+            helper.top[FakeHelperCore.MAIN_DISPLAY] = 7
+            helper.on[7] = display
+            system.now = SINCE + 20_000
+        }
+    }
+
+    @Test
+    fun aSpillStillOnTheMainDisplayAfterALongActionIsMovedBack() =
+        runTest {
+            longActionWithASpillOn(SpillJudge.MAIN)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(listOf("moveTask 7 $AGENT"), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
+    @Test
+    fun aSpillOnAnotherDisplayByTheEndOfALongActionIsLeftThere() =
+        runTest {
+            longActionWithASpillOn(OTHER_AGENT)
+
+            val outcome = watch().act(tap, null)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), helper.calls.filter { it.startsWith("moveTask") })
+        }
+
     @Test
     fun aSpillTheHelperDidNotMoveIsNotSpilledBack() =
         runTest {
@@ -624,6 +659,7 @@ class SpillWatchTest {
 
     private companion object {
         const val AGENT = 11
+        const val OTHER_AGENT = 12
         const val SINCE = 10_000L
         const val CHAT = "com.chat"
         const val MAIL = "com.mail"
