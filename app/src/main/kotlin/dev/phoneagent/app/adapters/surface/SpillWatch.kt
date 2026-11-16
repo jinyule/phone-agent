@@ -7,7 +7,8 @@
  * (armSpillWatch, takeSpill, pullBack) rewritten in English as a decorator of the agent display's
  * ScreenPort; a watch's arrivals are judged as a whole and only those not judged before are acted
  * on; the late check (lateSpill) only while the last watch's window is open, and after the next
- * watch opened; what is moved back is muted; the user taking the agent's app is only unmuted.
+ * watch opened; what is moved back is muted; the user taking the agent's app is only unmuted, for
+ * what was muted for its task too.
  */
 package dev.phoneagent.app.adapters.surface
 
@@ -54,7 +55,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   [ActionOutcome.Effect.OPENED_FOR_USER] (D7), which wins over a move: the model must not repeat
  *   what opened a page in the user's app.
  * - an arrival from the agent display itself is the user taking the app (design §4.3): its packages
- *   are unmuted and forgotten, never moved, and the effect stays.
+ *   are unmuted and forgotten, and those muted when its task was moved back ([HeldDisplay.taken]);
+ *   it is never moved, and the effect stays.
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
  * judgment of the screen withholds them.
  *
@@ -230,13 +232,14 @@ private class MainDisplayWatch(
 
     private fun homes(): Set<String> = homes ?: system.homePackages().also { homes = it }
 
-    /** The user took an app of the agent display onto the main one: its sound comes back. */
+    /**
+     * The user took an app of the agent display onto the main one: its sound comes back, for what
+     * was muted when its task was moved back and what is on it now.
+     */
     private fun unmuteTaken(arrivals: List<MainArrival>) {
         arrivals
             .filter { it.from == held.displayId }
-            .flatMap(::packagesOf)
-            .distinct()
-            .forEach(held::forget)
+            .forEach { held.taken(it.taskId, packagesOf(it)) }
     }
 
     /** Moves each of [spills] to the agent display and mutes its packages; the task moved last, `null` for none. */
@@ -245,7 +248,7 @@ private class MainDisplayWatch(
         for (spill in spills) {
             val task = spill.arrival.taskId
             if (asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true) {
-                packagesOf(spill.arrival).forEach(held::mute)
+                held.muteMoved(task, packagesOf(spill.arrival))
                 Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
                 last = task
             } else {
