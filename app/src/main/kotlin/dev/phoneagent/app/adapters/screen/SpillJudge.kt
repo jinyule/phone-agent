@@ -6,7 +6,8 @@
  * Modified by PhoneAgent contributors: rewritten in English; only isUserTap, decide and its verdict
  * are taken (the system chooser, the picked app and the sign-in pages are not, WP14 D5); arrivals
  * are the helper's MainArrival, and an action's start, window and top task are one Watch; a task
- * started with this app is not a spill, nor the user's app in use.
+ * started with this app is not a spill, nor the user's app in use; a spill the user opens again
+ * before it is moved back is theirs (Mika's decide kept the verdict on it).
  */
 package dev.phoneagent.app.adapters.screen
 
@@ -31,7 +32,7 @@ import dev.phoneagent.privileged.ArrivalKeys
  *   an agent display, by a handoff or by the user from recents;
  * - one no longer on the main display;
  * - one that came after the user went to a home app, or tapped the main display, within the
- *   watch: the user opened it;
+ *   watch: the user opened it, and a spill of its task before it is theirs too;
  * - the task that was on top before the action, on top again without a new page (it shows again
  *   when the one above it goes).
  *
@@ -117,25 +118,27 @@ internal object SpillJudge {
         val verdicts = LinkedHashMap<Int, Verdict>()
         // A task started with this app: its page opened another app's in its own task, the user's link.
         for (arrival in ordered.filter { it.basePackage != ownPackage }) {
-            val verdict = verdict(arrival, watch, excluded, userTaps, homeReturns) ?: continue
-            verdicts.remove(arrival.taskId)
-            verdicts[arrival.taskId] = verdict
+            if (outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
+            if (openedByTheUser(arrival, watch, userTaps, homeReturns)) {
+                // The user opened it again: what of its task spilled before is theirs now.
+                if (verdicts[arrival.taskId] is Verdict.PullBack) verdicts.remove(arrival.taskId)
+            } else {
+                verdict(arrival, watch, userTaps)?.let { verdict ->
+                    verdicts.remove(arrival.taskId)
+                    verdicts[arrival.taskId] = verdict
+                }
+            }
         }
         return verdicts.values.toList()
     }
 
+    /** The verdict on [arrival], an app opened within [watch] the user did not open. */
     private fun verdict(
         arrival: MainArrival,
         watch: Watch,
-        excluded: Set<String>,
         userTaps: List<Tap>,
-        homeReturns: List<Long>,
     ): Verdict? =
         when {
-            outside(arrival, watch) || notAnAppOpened(arrival, excluded) -> null
-
-            openedByTheUser(arrival, watch, userTaps, homeReturns) -> null
-
             // The user taps it already: it is theirs now.
             userTaps.any { it.at >= arrival.at && it.packageName == arrival.packageName } -> Verdict.InUse(arrival)
 

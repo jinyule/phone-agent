@@ -128,6 +128,53 @@ class SpillJudgeTest {
         assertEquals("going home after it came is no sign", listOf(PullBack(opened)), decide(homeLater, opened))
     }
 
+    // A spill the user then opens again: the earlier verdict on its task goes with the user's hand.
+
+    private val home = spill.copy(taskId = 2, packageName = HOME, at = since + 2_500, standard = false)
+    private val reopened = spill.copy(from = SpillJudge.MAIN, at = since + 3_000)
+
+    @Test
+    fun aSpillTheUserWentHomeFromAndOpenedAgainIsLeftWithTheUser() {
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill, home, reopened))
+    }
+
+    @Test
+    fun aSpillTheUserOpenedAgainFromTheHomeScreensIconIsLeftWithTheUser() {
+        val icon = listOf(Tap(since + 2_500, HOME))
+
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill, reopened, taps = icon))
+    }
+
+    @Test
+    fun aSpillThisAppOpenedAgainForTheUserIsLeftWithTheUser() {
+        val link = listOf(Tap(since + 2_500, OWN))
+
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(spill, reopened, taps = link))
+    }
+
+    @Test
+    fun anAppTheUserOpenedFromTheHomeScreenIsNoSpill() {
+        // D's control: nothing came before it.
+        assertEquals(emptyList<SpillJudge.Verdict>(), decide(home, reopened))
+    }
+
+    @Test
+    fun aSpillComingAgainAfterTheWindowIsStillPulledBack() {
+        assertEquals(listOf(PullBack(spill)), decide(spill, reopened.copy(at = since + 6_001)))
+    }
+
+    @Test
+    fun aSpillComingAgainAsNoOrdinaryPageIsStillPulledBack() {
+        assertEquals(listOf(PullBack(spill)), decide(spill, reopened.copy(standard = false)))
+    }
+
+    @Test
+    fun anAppOpenedForTheUserStaysSoWhenTheUserOpensItAgain() {
+        val page = spill.copy(taskId = 3, from = SpillJudge.MAIN, sameTask = true)
+
+        assertEquals(listOf(InUse(page)), decide(page, home, page.copy(at = since + 3_000)))
+    }
+
     @Test
     fun theUserTappingTheAppThatCameUpLeavesItWithTheUser() {
         val popup = spill.copy(at = since + 900)
