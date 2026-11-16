@@ -187,10 +187,10 @@ private class MainDisplayWatch(
             withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
                 ?: return emptyList()
         val (homes, never) = withContext(options.io) { excluded() }
-        val before = held.spills.judgedThrough(arrivals.maxOfOrNull { it.at })
-        withContext(options.io) { unmuteTaken(arrivals.filter { it.at > before }) }
+        val fresh = held.spills.notJudged(arrivals)
+        withContext(options.io) { unmuteTaken(fresh) }
         val taps = connection()?.userTaps?.recent().orEmpty()
-        return SpillJudge.decide(arrivals, watch, never, homes, taps).filter { it.arrival.at > before }
+        return SpillJudge.decide(arrivals, watch, never, homes, taps).filter { it.arrival in fresh }
     }
 
     /** Moves back what spilled since the last action's verdicts while its window is open; whether any moved. */
@@ -278,31 +278,39 @@ private inline fun <T> asked(
 
 /**
  * What [SpillWatch] keeps of the main display for one agent display ([HeldDisplay.spills]): the
- * last action's watch, for the late check (D6), and how far the arrivals were judged, so that none
- * is acted on twice. Thread-safe.
+ * last action's watch, for the late check (D6), and the arrivals judged, so that none is acted on
+ * twice. Thread-safe.
  */
 internal class SpillLedger {
     private var watch: SpillJudge.Watch? = null
-    private var judged = Long.MIN_VALUE
+
+    /**
+     * The arrivals judged, each without its `now`: that is where its task is when the helper is
+     * asked, not part of the arrival. Not a time: the helper stamps an arrival before it takes its
+     * log's lock, so another one can come in the same millisecond, or later with an earlier stamp.
+     */
+    private val judged = HashSet<MainArrival>()
 
     /** The last action's watch while its window is open at [now]; `null` after it, or before any action. */
     fun open(now: Long): SpillJudge.Watch? = synchronized(this) { watch?.takeIf { now <= it.since + it.windowMs } }
 
-    /** [watch] is the last action's from now on. */
+    /**
+     * [watch] is the last action's from now on. The arrivals judged before its start are forgotten:
+     * none is asked for again.
+     */
     fun watching(watch: SpillJudge.Watch) {
-        synchronized(this) { this.watch = watch }
+        synchronized(this) {
+            this.watch = watch
+            judged.removeAll { it.at < watch.since }
+        }
     }
+
+    /** The ones of [arrivals] not judged before, in their order; all of them are judged from now on. */
+    fun notJudged(arrivals: List<MainArrival>): List<MainArrival> =
+        synchronized(this) { arrivals.filter { judged.add(it.copy(now = 0)) } }
 
     /** Ends the last action's watch: an app goes to the user (design §4.3). */
     fun clear() {
         synchronized(this) { watch = null }
     }
-
-    /** Marks the arrivals up to [at] judged (none when `null`); how far they were judged before. */
-    fun judgedThrough(at: Long?): Long =
-        synchronized(this) {
-            val before = judged
-            if (at != null) judged = maxOf(judged, at)
-            before
-        }
 }
