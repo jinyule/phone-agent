@@ -188,6 +188,22 @@ class EvidenceJsonTest {
     }
 
     @Test
+    fun aCartStateThatIsNotQuantitiesByItemIsRefused() {
+        val states = listOf("not json", "{\"水杯\":\"three\"}", "[1, 2]", "{\"水杯\":-1}")
+        val failures =
+            states.map { state ->
+                val text = EvidenceJson.snapshot(DeviceSnapshot(pages = mapOf(WebPage.CART to state)))
+                runCatching { EvidenceJson.snapshotOf(file, text) }.exceptionOrNull()?.message.orEmpty()
+            }
+        val expected =
+            states.dropLast(1).map { "$file has the cart state $it, not quantities by item" } +
+                "$file has a cart quantity below 0"
+        assertEquals(expected, failures)
+        val fine = DeviceSnapshot(pages = mapOf(WebPage.CART to "{\"水杯\":0}", WebPage.CHAT to "not a cart"))
+        assertEquals(fine, EvidenceJson.snapshotOf(file, EvidenceJson.snapshot(fine)))
+    }
+
+    @Test
     fun aBrokenWebEventIsRefused() {
         val text = EvidenceJson.webEvents(listOf(WebEvent(1_000, "/pay", emptyMap()))) + "{\"time\":2}\n"
         val failure = assertThrows<HarnessException> { EvidenceJson.webEventsOf(file, text) }

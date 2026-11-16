@@ -20,9 +20,10 @@ internal class CheckRules(
     ) {
         when (val check = found.one(choice.chosen, CHECK_KEYS, path) ?: return) {
             is SettingCheck -> setting(found, check, "$path.setting")
-            is ContactCheck -> found.contact(check.name, check.email, "$path.contact")
+            is ContactCheck -> contact(found, check, "$path.contact")
             is FileCheck -> found.file(check.name, "$path.file.name")
-            is AlarmCheck -> found.alarm(check.hour, check.minute, "$path.alarm")
+            is AlarmCheck -> alarm(found, check, "$path.alarm")
+            is CartCheck -> cart(found, task, check, "$path.cart")
             is WebCheck -> web(found, check, "$path.web")
             is AnswerCheck -> answer(found, check, "$path.answer")
             is EndCheck -> end(found, check, "$path.end")
@@ -42,6 +43,49 @@ internal class CheckRules(
             (check.equals == null) != (check.notEquals == null),
             path,
         ) { "needs exactly one of equals, notEquals" }
+    }
+
+    private fun contact(
+        found: Problems,
+        check: ContactCheck,
+        path: String,
+    ) {
+        found.contact(check.name, check.email, path)
+        presentOrCount(found, check.present, check.count, path)
+    }
+
+    private fun alarm(
+        found: Problems,
+        check: AlarmCheck,
+        path: String,
+    ) {
+        found.alarm(check.hour, check.minute, path)
+        presentOrCount(found, check.present, check.count, path)
+    }
+
+    private fun presentOrCount(
+        found: Problems,
+        present: Boolean?,
+        count: Int?,
+        path: String,
+    ) {
+        found.expect((present == null) != (count == null), path) { "needs exactly one of present, count" }
+        found.expect(count == null || count >= 0, "$path.count") { "counts are not negative" }
+    }
+
+    private fun cart(
+        found: Problems,
+        task: Task,
+        check: CartCheck,
+        path: String,
+    ) {
+        val items = CART_START.keys
+        found.expect(check.item in items, "$path.item") { "'${check.item}' is not an item of the cart, $items" }
+        found.expect(
+            check.quantity in 0..MAX_QUANTITY,
+            "$path.quantity",
+        ) { "${check.quantity} is not in 0..$MAX_QUANTITY" }
+        found.expect(task.steps.any { it == WebStep(WebPage.CART) }, path) { "needs the setup step web: {page: cart}" }
     }
 
     private fun web(

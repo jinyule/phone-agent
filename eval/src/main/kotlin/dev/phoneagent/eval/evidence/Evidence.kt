@@ -5,6 +5,9 @@ import dev.phoneagent.core.session.TruncatedTail
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.task.WebPage
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import java.util.Locale
 
 /**
@@ -69,6 +72,14 @@ internal data class DeviceSnapshot(
     val properties: Map<String, String> = emptyMap(),
     val pages: Map<WebPage, String> = emptyMap(),
 )
+
+/**
+ * The fake cart's quantities by item, read from the cart page's state in [DeviceSnapshot.pages] (the
+ * compact JSON object of item to quantity that `FakePages.state` writes), or `null` without one.
+ * [IllegalArgumentException] when the state is not such an object.
+ */
+internal fun DeviceSnapshot.cart(): Map<String, Int>? =
+    pages[WebPage.CART]?.let { Json.decodeFromString(MapSerializer(String.serializer(), Int.serializer()), it) }
 
 /** A test contact as the contacts provider has it. */
 internal data class ContactRow(

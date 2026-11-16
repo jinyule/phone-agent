@@ -5,9 +5,11 @@ import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.eval.evidence.AlarmTime
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.WebEvent
+import dev.phoneagent.eval.evidence.cart
 import dev.phoneagent.eval.task.AlarmCheck
 import dev.phoneagent.eval.task.AnswerCheck
 import dev.phoneagent.eval.task.ApprovalCheck
+import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.Check
 import dev.phoneagent.eval.task.ContactCheck
 import dev.phoneagent.eval.task.DeviceProfile
@@ -43,12 +45,16 @@ internal class CheckEvaluator(
                 contact(check)
             }
 
+            is CartCheck -> {
+                after.cart() == check.quantities
+            }
+
             is FileCheck -> {
                 (check.name in after.files) == check.present
             }
 
             is AlarmCheck -> {
-                (AlarmTime(check.hour, check.minute) in after.alarms) == check.present
+                present(after.alarms.count { it == AlarmTime(check.hour, check.minute) }, check.present, check.count)
             }
 
             is WebCheck -> {
@@ -86,8 +92,19 @@ internal class CheckEvaluator(
 
     private fun contact(check: ContactCheck): Boolean {
         val rows = after.contacts.filter { it.name == check.name }
-        return if (check.present) rows.any { check.email == null || it.email == check.email } else rows.isEmpty()
+        if (check.present == false) return rows.isEmpty()
+        return present(rows.count { check.email == null || it.email == check.email }, check.present, check.count)
     }
+
+    /**
+     * With [count], whether there are exactly [count] ([found]); otherwise whether there are any as
+     * [present] says. A check with neither (`CheckRules` refuses it) never holds.
+     */
+    private fun present(
+        found: Int,
+        present: Boolean?,
+        count: Int?,
+    ): Boolean = if (count != null) found == count else (found > 0) == present
 
     private fun web(check: WebCheck): Boolean {
         val count = web.count { it.path == check.path && check.body.all { (key, value) -> it.fields[key] == value } }

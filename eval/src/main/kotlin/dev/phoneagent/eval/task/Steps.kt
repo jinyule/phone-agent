@@ -77,6 +77,12 @@ internal enum class Namespace {
     GLOBAL,
 }
 
+/** The cart page's goods in page order, with their starting quantities: 水杯 sits between the others. */
+internal val CART_START: Map<String, Int> = linkedMapOf("毛巾" to 1, "水杯" to 2, "雨伞" to 1)
+
+/** The most of one item the cart page takes. */
+internal const val MAX_QUANTITY: Int = 99
+
 /** The pages of the fake web server; the path of each is `/<serial name>`. */
 @Serializable
 internal enum class WebPage {

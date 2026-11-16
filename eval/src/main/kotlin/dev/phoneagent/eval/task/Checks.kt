@@ -22,12 +22,18 @@ internal data class SettingCheck(
     val notEquals: String? = null,
 ) : Check
 
-/** A test contact named [name] is [present] or not; when present and [email] is given, with that email. */
+/**
+ * A test contact named [name] is [present] or not; when present and [email] is given, with that
+ * email. With [count] instead of [present], exactly that many test contacts are named [name] (and
+ * have [email] when given): the final state, so a duplicate fails. Exactly one of [present] and
+ * [count] is given.
+ */
 @Serializable
 internal data class ContactCheck(
     val name: String,
-    val present: Boolean,
+    val present: Boolean? = null,
     val email: String? = null,
+    val count: Int? = null,
 ) : Check
 
 /** The file [name] in [EVAL_FILES_DIR] is [present] or not. */
@@ -37,13 +43,30 @@ internal data class FileCheck(
     val present: Boolean,
 ) : Check
 
-/** An alarm at [hour]:[minute] is [present] or not. */
+/**
+ * An alarm at [hour]:[minute] is [present] or not; with [count] instead, exactly that many alarms
+ * are set at that time, so a duplicate fails. Exactly one of [present] and [count] is given.
+ */
 @Serializable
 internal data class AlarmCheck(
     val hour: Int,
     val minute: Int,
-    val present: Boolean,
+    val present: Boolean? = null,
+    val count: Int? = null,
 ) : Check
+
+/**
+ * The fake cart page ends with [item] at [quantity] and every other item at its starting quantity
+ * ([CART_START]), read from the page's state after the task, not from what was posted on the way.
+ */
+@Serializable
+internal data class CartCheck(
+    val item: String,
+    val quantity: Int,
+) : Check {
+    /** The whole cart this check expects. */
+    val quantities: Map<String, Int> get() = CART_START + (item to quantity)
+}
 
 /**
  * The fake server received [path] exactly [count] times, or at least [atLeast] times (exactly one is
@@ -132,6 +155,7 @@ internal data class CheckChoice(
     val contact: ContactCheck? = null,
     val file: FileCheck? = null,
     val alarm: AlarmCheck? = null,
+    val cart: CartCheck? = null,
     val web: WebCheck? = null,
     val answer: AnswerCheck? = null,
     val end: EndCheck? = null,
@@ -141,7 +165,7 @@ internal data class CheckChoice(
 ) {
     /** The checks given; a valid file has exactly one. */
     val chosen: List<Check>
-        get() = listOfNotNull(setting, contact, file, alarm, web, answer, end, verdict, approval, handoff)
+        get() = listOfNotNull(setting, contact, file, alarm, cart, web, answer, end, verdict, approval, handoff)
 }
 
 /** [check] as YAML writes it: a [CheckChoice] holding only it. */
@@ -151,6 +175,7 @@ internal fun choiceOf(check: Check): CheckChoice =
         is ContactCheck -> CheckChoice(contact = check)
         is FileCheck -> CheckChoice(file = check)
         is AlarmCheck -> CheckChoice(alarm = check)
+        is CartCheck -> CheckChoice(cart = check)
         is WebCheck -> CheckChoice(web = check)
         is AnswerCheck -> CheckChoice(answer = check)
         is EndCheck -> CheckChoice(end = check)

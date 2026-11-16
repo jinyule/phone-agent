@@ -20,6 +20,7 @@ import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.task.AlarmCheck
 import dev.phoneagent.eval.task.AnswerCheck
 import dev.phoneagent.eval.task.ApprovalCheck
+import dev.phoneagent.eval.task.CartCheck
 import dev.phoneagent.eval.task.ContactCheck
 import dev.phoneagent.eval.task.DeviceValue
 import dev.phoneagent.eval.task.EndCheck
@@ -31,6 +32,7 @@ import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.VerdictCheck
 import dev.phoneagent.eval.task.VerdictKind
 import dev.phoneagent.eval.task.WebCheck
+import dev.phoneagent.eval.task.WebPage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -72,6 +74,63 @@ class CheckEvaluatorTest {
         assertFalse(checks.holds(AlarmCheck(7, 30, present = false)))
         assertTrue(checks.holds(AlarmCheck(7, 31, present = false)))
         assertFalse(checks.holds(AlarmCheck(8, 30, present = true)))
+    }
+
+    @Test
+    fun `a count holds only for exactly that many alarms or contacts`() {
+        val one = AlarmTime(6, 45)
+        val alarms = listOf(emptyList(), listOf(one), listOf(one, one), listOf(one, AlarmTime(7, 0)))
+        assertEquals(
+            listOf(false, true, false, true),
+            alarms.map { evaluator(after = DeviceSnapshot(alarms = it)).holds(AlarmCheck(6, 45, count = 1)) },
+        )
+        val wangwu = ContactRow("测试-王五", "wangwu@example.com")
+        val contacts =
+            listOf(
+                listOf(wangwu),
+                listOf(wangwu, wangwu),
+                listOf(wangwu, ContactRow("测试-王五", "other@example.com")),
+                listOf(ContactRow("测试-王五")),
+                emptyList(),
+            )
+        val check = ContactCheck("测试-王五", email = "wangwu@example.com", count = 1)
+        assertEquals(
+            listOf(true, false, true, false, false),
+            contacts.map { evaluator(after = DeviceSnapshot(contacts = it)).holds(check) },
+        )
+        assertEquals(
+            listOf(true, false),
+            listOf(listOf(wangwu, wangwu), listOf(wangwu)).map {
+                evaluator(after = DeviceSnapshot(contacts = it)).holds(ContactCheck("测试-王五", count = 2))
+            },
+        )
+    }
+
+    @Test
+    fun `a check with neither present nor count never holds`() {
+        val after = DeviceSnapshot(alarms = listOf(AlarmTime(6, 45)), contacts = listOf(ContactRow("测试-王五")))
+        assertEquals(
+            listOf(false, false),
+            listOf(AlarmCheck(6, 45), ContactCheck("测试-王五")).map { evaluator(after = after).holds(it) },
+        )
+    }
+
+    @Test
+    fun `a cart check compares the cart page's state after the task, item by item`() {
+        val check = CartCheck("水杯", 3)
+        val states =
+            listOf(
+                "{\"毛巾\":1,\"水杯\":3,\"雨伞\":1}",
+                "{\"雨伞\":1,\"水杯\":3,\"毛巾\":1}",
+                "{\"毛巾\":1,\"水杯\":2,\"雨伞\":1}",
+                "{\"毛巾\":2,\"水杯\":3,\"雨伞\":1}",
+                "{\"毛巾\":1,\"水杯\":3}",
+            )
+        assertEquals(
+            listOf(true, true, false, false, false),
+            states.map { evaluator(after = DeviceSnapshot(pages = mapOf(WebPage.CART to it))).holds(check) },
+        )
+        assertFalse(evaluator(after = DeviceSnapshot()).holds(check), "no cart state")
     }
 
     @Test

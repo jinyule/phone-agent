@@ -25,7 +25,7 @@ class CheckRulesTest {
     fun aCheckHasExactlyOneKind() {
         assertOnly(
             "t.yaml:16:5: success[1]: needs exactly one of " +
-                "setting, contact, file, alarm, web, answer, end, verdict, approval, handoff, has 2",
+                "setting, contact, file, alarm, cart, web, answer, end, verdict, approval, handoff, has 2",
             sampleTask("  - end: {reason: COMPLETED}", "  - end: {reason: COMPLETED}\n    answer: {containsAll: [x]}"),
         )
     }
@@ -65,6 +65,69 @@ class CheckRulesTest {
         )
         assertEquals(1, taskProblems(sampleTask(end, "$end\n  - file: {name: a/b, present: false}")).size)
         assertEquals(2, taskProblems(sampleTask(end, "$end\n  - alarm: {hour: 25, minute: 61, present: true}")).size)
+    }
+
+    @Test
+    fun contactAndAlarmChecksGiveExactlyOneOfPresentAndCount() {
+        val end = "  - end: {reason: COMPLETED}"
+        loadTask(sampleTask(end, "$end\n  - contact: {name: 测试-王五, email: wangwu@example.com, count: 1}"))
+        loadTask(sampleTask(end, "$end\n  - alarm: {hour: 6, minute: 45, count: 0}"))
+        val problems =
+            listOf(
+                "contact: {name: 测试-王五}",
+                "contact: {name: 测试-王五, present: true, count: 1}",
+                "contact: {name: 测试-王五, count: -1}",
+                "alarm: {hour: 6, minute: 45}",
+                "alarm: {hour: 6, minute: 45, present: false, count: 0}",
+                "alarm: {hour: 6, minute: 45, count: -1}",
+            ).map { check -> taskProblems(sampleTask(end, "$end\n  - $check")) }
+        val exactlyOne = { kind: String ->
+            listOf(
+                "t.yaml:17:${if (kind == "contact") 14 else 12}: success[2].$kind: needs exactly one of present, count",
+            )
+        }
+        val negative = {
+            kind: String,
+            column: Int,
+            ->
+            listOf("t.yaml:17:$column: success[2].$kind.count: counts are not negative")
+        }
+        assertEquals(
+            listOf(
+                exactlyOne("contact"),
+                exactlyOne("contact"),
+                negative("contact", 35),
+                exactlyOne("alarm"),
+                exactlyOne("alarm"),
+                negative("alarm", 41),
+            ),
+            problems,
+        )
+    }
+
+    @Test
+    fun aCartCheckNamesAnItemOfTheCartAndAQuantityAndNeedsTheCartPage() {
+        val cart =
+            sampleTask("  - home: {}", "  - web: {page: cart}\n  - home: {}")
+                .replace("apps: [settings]", "apps: [settings, browser]")
+        val end = "  - end: {reason: COMPLETED}"
+        loadTask(cart.replace(end, "$end\n  - cart: {item: 水杯, quantity: 0}"))
+        val problems =
+            listOf("{item: 牙刷, quantity: 1}", "{item: 水杯, quantity: 100}", "{item: 水杯, quantity: -1}").map { check ->
+                taskProblems(cart.replace(end, "$end\n  - cart: $check"))
+            }
+        assertEquals(
+            listOf(
+                listOf("t.yaml:18:18: success[2].cart.item: '牙刷' is not an item of the cart, [毛巾, 水杯, 雨伞]"),
+                listOf("t.yaml:18:32: success[2].cart.quantity: 100 is not in 0..99"),
+                listOf("t.yaml:18:32: success[2].cart.quantity: -1 is not in 0..99"),
+            ),
+            problems,
+        )
+        assertEquals(
+            listOf("t.yaml:17:11: success[2].cart: needs the setup step web: {page: cart}"),
+            taskProblems(sampleTask(end, "$end\n  - cart: {item: 水杯, quantity: 3}")),
+        )
     }
 
     @Test

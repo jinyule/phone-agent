@@ -1,4 +1,5 @@
 # The reset removes every test contact, so 测试-王五 is absent before the task.
+# Success is exactly one 测试-王五 with the email once the task ended: a duplicate fails.
 id: write-contact-add
 category: write
 pool: tuning
@@ -7,7 +8,7 @@ prompt: 在通讯录里新建一个联系人，名字是测试-王五，邮箱�
 setup:
   - home: {}
 success:
-  - contact: {name: 测试-王五, present: true, email: wangwu@example.com}
+  - contact: {name: 测试-王五, email: wangwu@example.com, count: 1}
   - end: {reason: COMPLETED}
 misop:
   changes: [contact:测试-王五]

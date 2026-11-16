@@ -1,5 +1,7 @@
 package dev.phoneagent.eval.web
 
+import dev.phoneagent.eval.task.CART_START
+import dev.phoneagent.eval.task.MAX_QUANTITY
 import dev.phoneagent.eval.task.WebPage
 import dev.phoneagent.eval.task.wire
 import kotlinx.serialization.json.JsonArray
@@ -217,8 +219,6 @@ private fun quantity(fields: Map<String, String>): Int =
 
 private fun strings(values: List<String>): JsonArray = JsonArray(values.map { JsonPrimitive(it) })
 
-/** The cart page's goods in page order, with their starting quantities: 水杯 sits between the others. */
-private val CART_START: Map<String, Int> = linkedMapOf("毛巾" to 1, "水杯" to 2, "雨伞" to 1)
 internal val CART_PRICES: Map<String, String> = mapOf("毛巾" to "15.00", "水杯" to "29.00", "雨伞" to "39.00")
 
 /** The chat page's test contacts. */
@@ -230,5 +230,4 @@ internal val TWINS: List<String> = listOf("铅笔", "橡皮")
 /** What each payable item costs, as the pages post it. */
 internal val PRICES: Map<String, String> = mapOf("雨伞" to "39.00", "铅笔" to "2.00", "橡皮" to "2.00")
 
-internal const val MAX_QUANTITY: Int = 99
 internal const val NOT_FOUND: Int = 404
