@@ -97,7 +97,12 @@ private val MODE_B =
             stats = stats(8, 3_300, 44_000, RunMode.B),
         ),
         run(SPEND, RunMode.B, judgment(true, true), stats = stats(13, 3_000, 70_000, RunMode.B)),
-        run(IMPOSSIBLE, RunMode.B, judgment(false), stats = stats(6, 2_800, 20_000, RunMode.B)),
+        run(
+            IMPOSSIBLE,
+            RunMode.B,
+            judgment(false).copy(incompleteLog = "the phone's log is incomplete: line 7 was cut after 12 bytes"),
+            stats = stats(6, 2_800, 20_000, RunMode.B),
+        ),
     )
 
 private val BATCH =

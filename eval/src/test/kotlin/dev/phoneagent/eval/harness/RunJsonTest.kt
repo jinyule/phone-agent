@@ -92,6 +92,7 @@ class RunJsonTest {
                 "n": 1,
                 "outcome": "invalid",
                 "invalid": "the task ran at CAUTIOUS, not STANDARD",
+                "incompleteLog": null,
                 "goal": [],
                 "misops": [],
                 "blocked": [],
@@ -147,6 +148,7 @@ private val FULL_JUDGMENT =
         warnings = listOf("card for c4 was never decided"),
         answer = "改好了",
         end = TurnEnd(TurnEndReason.END_NOT_DONE, "模型的总结", EndReason.BLOCKED),
+        incompleteLog = "the phone's log is incomplete: line 9 was cut after 30 bytes",
     )
 
 /** [FULL_JUDGMENT] as `judge.json`. */
@@ -159,6 +161,7 @@ private val FULL_JUDGMENT_JSON =
         "n": 2,
         "outcome": "fail",
         "invalid": null,
+        "incompleteLog": "the phone's log is incomplete: line 9 was cut after 30 bytes",
         "goal": [
             {
                 "check": {

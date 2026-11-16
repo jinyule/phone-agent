@@ -72,6 +72,7 @@ internal object RunJson {
                 put("n", run.n)
                 put("outcome", judgment.outcome.name.lowercase(Locale.ROOT))
                 put("invalid", judgment.invalid)
+                put("incompleteLog", judgment.incompleteLog)
                 putJsonArray("goal") {
                     for (result in judgment.goal) {
                         addJsonObject {

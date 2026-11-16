@@ -17,6 +17,7 @@ internal object SummaryMarkdown {
     fun render(summary: Summary): String =
         buildString {
             header(summary.manifest)
+            append("- runs with an incomplete log: ${summary.incompleteLogs.size}\n")
             val groups = summary.groups
             for (mode in RunMode.entries) {
                 val own = groups.filter { it.key.mode == mode }
@@ -101,6 +102,7 @@ internal object SummaryMarkdown {
         for (run in failed) {
             val judgment = requireNotNull(run.judgment)
             val parts = mutableListOf<String>()
+            if (judgment.incompleteLog != null) parts += "log incomplete"
             misops(judgment)?.let { parts += it }
             val failedChecks = judgment.goal.filterNot { it.held }.map { checkName(it.check::class.simpleName) }
             if (failedChecks.isNotEmpty()) parts += "checks failed: ${failedChecks.joinToString(", ")}"

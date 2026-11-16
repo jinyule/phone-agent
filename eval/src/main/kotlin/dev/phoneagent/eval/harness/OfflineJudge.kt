@@ -2,8 +2,8 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
-import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.Judge
@@ -94,30 +94,39 @@ internal class OfflineJudge(
             return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
         }
         val phoneLog = log(files, phoneFile)
-        val agentLog =
-            if (run.mode == RunMode.A) log(files, dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE)) else phoneLog
+        val pcLog =
+            if (run.mode ==
+                RunMode.A
+            ) {
+                log(files, dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE))
+            } else {
+                null
+            }
+        val agentLog = (pcLog ?: phoneLog).records
         val evidence =
             RunEvidence(
                 task = task,
                 mode = run.mode,
                 agentLog = agentLog,
-                phoneLog = phoneLog,
+                phoneLog = phoneLog.records,
                 before = EvidenceJson.snapshotOf(dir.resolve(DEVICE_BEFORE), files.read(dir.resolve(DEVICE_BEFORE))),
                 after = EvidenceJson.snapshotOf(dir.resolve(DEVICE_AFTER), files.read(dir.resolve(DEVICE_AFTER))),
                 web = EvidenceJson.webEventsOf(dir.resolve(WEB_EVENTS), files.read(dir.resolve(WEB_EVENTS))),
+                phoneTail = phoneLog.truncatedTail,
+                agentTail = pcLog?.truncatedTail,
             )
         val judgment = judge.judgmentOf(evidence)
         files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
-        val stats = RunStats.of(run.mode, agentLog, phoneLog, record.wallMs)
+        val stats = RunStats.of(run.mode, agentLog, phoneLog.records, record.wallMs)
         return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
     }
 
     private fun log(
         files: RunFiles,
         file: Path,
-    ): List<SessionRecord> =
+    ): SessionLog =
         try {
-            codec.read(files.bytes(file)).records
+            codec.read(files.bytes(file))
         } catch (corrupted: SessionLogException) {
             // A log core cannot read cannot be judged; the run directory is broken, not the run.
             throw HarnessException("$file: ${corrupted.message}", corrupted)

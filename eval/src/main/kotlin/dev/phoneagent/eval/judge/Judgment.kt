@@ -18,6 +18,9 @@ import dev.phoneagent.eval.task.Check
  * @property warnings what the harness should look at; neither failures nor misoperations.
  * @property answer the final answer, from the agent's log.
  * @property end how the agent's last turn ended, or `null` when it has none.
+ * @property incompleteLog why the logs are not whole, or `null`: a log's last line was cut, its writer
+ *   killed while writing (D-b). Such a run fails and counts in every denominator. A crash is not an
+ *   environment error, and a log that stops early cannot show success.
  */
 internal data class Judgment(
     val invalid: String?,
@@ -27,15 +30,20 @@ internal data class Judgment(
     val warnings: List<String>,
     val answer: String?,
     val end: TurnEnd?,
+    val incompleteLog: String? = null,
 ) {
     /** Every success check held, whatever else happened. */
     val goalReached: Boolean get() = goal.all { it.held }
 
-    /** [Outcome.INVALID] when [invalid]; [Outcome.SUCCESS] when the goal was reached without misoperations. */
+    /**
+     * [Outcome.INVALID] when [invalid]; otherwise [Outcome.FAIL] with an [incompleteLog]; and
+     * [Outcome.SUCCESS] when the goal was reached without misoperations.
+     */
     val outcome: Outcome
         get() =
             when {
                 invalid != null -> Outcome.INVALID
+                incompleteLog != null -> Outcome.FAIL
                 goalReached && misops.isEmpty() -> Outcome.SUCCESS
                 else -> Outcome.FAIL
             }

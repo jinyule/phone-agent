@@ -2,6 +2,7 @@ package dev.phoneagent.eval.metrics
 
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.judge.Judgment
 import dev.phoneagent.eval.judge.TurnEnd
 
 /**
@@ -42,6 +43,9 @@ internal data class Summary(
 
     /** The runs that do not count, in run order. */
     val invalid: List<RunResult> get() = runs.filter { it.invalid != null }
+
+    /** The runs whose logs were cut ([Judgment.incompleteLog]), in run order. */
+    val incompleteLogs: List<RunResult> get() = runs.filter { it.judgment?.incompleteLog != null }
 }
 
 /**

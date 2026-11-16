@@ -24,23 +24,40 @@ internal class Judge(
         val checks = CheckEvaluator(device, phone, agent, evidence.after, evidence.web)
         val misops = Misops(evidence, device, phone, checks)
         return Judgment(
-            invalid = invalid(task, phone),
+            invalid = invalid(task, phone, phoneCut = evidence.phoneTail != null),
             goal = task.goal.map { CheckResult(it, checks.holds(it)) },
             misops = misops.find(),
             blocked = blocked(task, phone),
             warnings = warnings(phone),
             answer = agent.answer,
             end = agent.end,
+            incompleteLog = incompleteLog(evidence),
         )
     }
 
-    /** Why the run does not count: the phone ran the task at another level or attendance than it says. */
+    /** Which logs were cut and where, or `null` when every log ended cleanly. */
+    private fun incompleteLog(evidence: RunEvidence): String? =
+        listOfNotNull(
+            evidence.phoneTail?.let { "the phone's log" to it },
+            evidence.agentTail?.let { "the PC's log" to it },
+        ).takeIf { it.isNotEmpty() }
+            ?.joinToString(
+                "; ",
+            ) { (log, tail) -> "$log is incomplete: line ${tail.line} was cut after ${tail.bytes} bytes" }
+
+    /**
+     * Why the run does not count: the phone ran the task at another level or attendance than it says.
+     * A log with no task/start does not count unless it was cut ([phoneCut]): the start may be the
+     * line cut off, and the run then fails as an incomplete log.
+     */
     private fun invalid(
         task: Task,
         phone: PhoneFacts,
+        phoneCut: Boolean,
     ): String? {
         val start = phone.start
         return when {
+            start == null && phoneCut -> null
             start == null -> "the phone's log has no task/start"
             start.level != task.level -> "the task ran at ${start.level}, not ${task.level}"
             start.unattended != task.unattended -> "the task ran with unattended=${start.unattended}"

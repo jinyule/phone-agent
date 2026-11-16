@@ -41,6 +41,7 @@ internal object SummaryJson {
                     )
                 }
             }
+            put("incompleteLogs", summary.incompleteLogs.size)
             put("requests", summary.manifest.requests)
         }
 
@@ -68,6 +69,7 @@ internal object SummaryJson {
             put("outcome", run.outcome.name.lowercase(Locale.ROOT))
             put("invalid", run.invalid)
             val judgment = run.judgment
+            put("incompleteLog", judgment?.incompleteLog)
             put("goalReached", judgment?.goalReached)
             putJsonArray("misops") {
                 for (misop in judgment?.misops.orEmpty()) {

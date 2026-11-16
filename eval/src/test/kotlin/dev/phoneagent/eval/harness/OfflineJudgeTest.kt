@@ -20,6 +20,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
@@ -243,6 +244,49 @@ class OfflineJudgeTest {
         val session = Files.createSymbolicLink(dir.resolve(PHONE_SESSION), root.resolve("gone"))
         val failure = assertThrows<HarnessException> { judge.judge(root) }
         assertEquals("$session is a symbolic link; the judge follows none in a run directory", failure.message)
+    }
+
+    @Test
+    fun aRunWhosePhoneLogWasCutFailsWithTheReasonInItsJudgmentAndTheSummary() {
+        val dir = RunDirWriter(root).run(READ_TASK, answered("Android 16"))
+        val log = dir.resolve(PHONE_SESSION).resolve("session.jsonl")
+        val lines = Files.readAllLines(log).size
+        Files.writeString(log, "{\"seq\":99,\"type\":\"assistant/mes", StandardOpenOption.APPEND)
+        val summary = judge.judge(root)
+        val reason = "the phone's log is incomplete: line ${lines + 1} was cut after 31 bytes"
+        assertEquals(Outcome.FAIL, summary.runs.single().outcome)
+        val written = Json.parseToJsonElement(dir.resolve(JUDGMENT).readText()).jsonObject
+        assertEquals(reason, written.getValue("incompleteLog").jsonPrimitive.content)
+        val json = Json.parseToJsonElement(root.resolve(SUMMARY_JSON).readText()).jsonObject
+        assertEquals(
+            1,
+            json
+                .getValue("incompleteLogs")
+                .jsonPrimitive.content
+                .toInt(),
+        )
+        assertTrue("- runs with an incomplete log: 1\n" in root.resolve(SUMMARY_MD).readText())
+    }
+
+    @Test
+    fun inModeAACutPcLogFailsTheRun() {
+        val dir =
+            RunDirWriter(
+                root,
+            ).run(READ_TASK, answered("Android 16"), RunSpec(mode = RunMode.A, pc = answered("Android 16")))
+        val log = dir.resolve(PC_SESSION).resolve("session.jsonl")
+        Files.writeString(log, "{\"seq\":", StandardOpenOption.APPEND)
+        val judgment =
+            judge
+                .judge(root)
+                .runs
+                .single()
+                .judgment
+        assertEquals(Outcome.FAIL, judgment?.outcome)
+        assertTrue(
+            judgment?.incompleteLog.orEmpty().startsWith("the PC's log is incomplete: line "),
+            judgment?.incompleteLog,
+        )
     }
 
     @Test
