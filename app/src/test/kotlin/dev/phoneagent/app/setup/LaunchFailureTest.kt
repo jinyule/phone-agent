@@ -98,7 +98,7 @@ class LaunchFailureTest {
         }
 
     /** The helper started at process start dies after the early-exit window: a relaunch follows. */
-    private fun TestScope.relaunchFailingWith(failure: Exception) {
+    private fun TestScope.relaunchFailingWith(failure: Throwable) {
         next += ::launched
         next += { throw failure }
         started()
@@ -124,6 +124,34 @@ class LaunchFailureTest {
         runTest {
             // NsdAdbServiceFinder.legacyResolution: "An incomplete service or a listener in use".
             relaunchFailingWith(IllegalArgumentException("listener already in use"))
+        }
+
+    @Test
+    fun `a relaunch that cannot link a class this ROM lacks is reported too`() =
+        runTest {
+            relaunchFailingWith(NoClassDefFoundError("a class this ROM lacks"))
+        }
+
+    @Test
+    fun `a relaunch whose class failed to initialize is reported too`() =
+        runTest {
+            relaunchFailingWith(ExceptionInInitializerError(IllegalStateException("a static block")))
+        }
+
+    @Test
+    fun `an error of the VM itself is not caught, so it reaches the scope and the last report stands`() =
+        runTest {
+            next += ::launched
+            next += { throw StackOverflowError("deep") }
+            started()
+            advanceTimeBy(config.earlyExitWindowMs + 1)
+            helper.set(FakeHelperPort.died())
+            runCurrent()
+            advanceTimeBy(HOUR_MS)
+            runCurrent()
+            assertEquals(2, launches)
+            assertEquals(listOf(StackOverflowError::class.java), crashes.map { it.javaClass })
+            assertEquals(LaunchKind.LAUNCHED, reports.value?.kind)
         }
 
     @Test
@@ -160,7 +188,8 @@ class LaunchFailureTest {
     fun `a retry whose round of launches ends with no report stops retrying too`() =
         runTest {
             next += { LaunchOutcome.NoHandoff(config.handoffTimeoutMs) }
-            next += { throw NoClassDefFoundError("a class this ROM lacks") }
+            // An error of the VM itself: launchLogged does not catch it, so the round reports nothing.
+            next += { throw StackOverflowError("deep") }
             val auto = started()
             val monitor = monitor(auto)
             backgroundScope.launch { monitor.state.collect {} }

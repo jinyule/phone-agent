@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.IOException
 import java.security.UnrecoverableKeyException
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** What the setup screens learn of automatic launches; HelperState.Connected holds a Binder: Robolectric. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -243,11 +244,25 @@ class LaunchReportTest {
         }
 
     @Test
+    fun `a failure that reaches the launches' scope is logged by its causes' classes only`() {
+        ShadowLog.clear()
+        val failure = StackOverflowError("at $ADDRESS").initCause(IOException(KEYSTORE_TEXT))
+        HelperAutoLaunch.logCrashes.handleException(EmptyCoroutineContext, failure)
+        val crashed = ShadowLog.getLogsForTag("PhoneAgentHelperLaunch")
+        assertEquals(
+            listOf("helper launch crashed: java.lang.StackOverflowError < java.io.IOException"),
+            crashed.map { it.msg },
+        )
+        assertNull(crashed.single().throwable)
+    }
+
+    @Test
     fun `every round of launches that ends counts, however it ended, and a request during one joins it`() =
         runTest {
             val helper = FakeHelperPort()
             next += { LaunchOutcome.NoHandoff(0) }
-            next += { throw NoClassDefFoundError("a class this ROM lacks") }
+            // An error of the VM itself: launchLogged does not catch it, so the round reports nothing.
+            next += { throw StackOverflowError("deep") }
             next += { LaunchOutcome.WirelessDebuggingOff }
             next += { LaunchOutcome.NoHandoff(0) }
             val auto = autoLaunch(helper)

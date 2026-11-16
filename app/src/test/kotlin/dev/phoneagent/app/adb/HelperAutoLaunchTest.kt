@@ -216,7 +216,8 @@ class HelperAutoLaunchTest {
             launchMs = 3_000
             val helper = FakeHelperPort()
             autoLaunch(helper).start()
-            failNext = NoClassDefFoundError("a class this ROM lacks")
+            // An error of the VM itself, which launchLogged does not catch.
+            failNext = StackOverflowError("deep")
             helper.needsLaunch()
             advanceTimeBy(1_000)
             helper.needsLaunch()

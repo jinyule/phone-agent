@@ -257,8 +257,9 @@ internal class HelperAutoLaunch(
 
     /**
      * Launches, and says how it ended, logged. A failure is a kind too, so the setup shows it and
-     * offers to try again: an IOException is the identity store's; anything else but cancellation
-     * is unexpected. The next request tries again either way; cancellation goes on.
+     * offers to try again: an IOException is the identity store's; any other exception but
+     * cancellation, and a class that fails to link or initialize, is unexpected. The next request
+     * tries again either way; cancellation and the VM's own errors go on.
      */
     @Suppress("TooGenericExceptionCaught") // System code below the launcher may throw anything.
     private suspend fun launchLogged(): LaunchKind =
@@ -274,6 +275,12 @@ internal class HelperAutoLaunch(
             // Left to the scope, it would leave the last report standing. Its message may hold an
             // address or a port: only its class is logged.
             Log.e(TAG, "helper launch failed: ${unexpected.javaClass.name}")
+            LaunchKind.UNEXPECTED_FAILURE
+        } catch (unlinked: LinkageError) {
+            // A class or method this ROM lacks, or a static initializer that threw: left to the
+            // scope, it too would leave the last report standing. Only the classes along the causes.
+            // The VM's own errors (out of memory, stack overflow) are not caught.
+            Log.e(TAG, "helper launch failed: ${unlinked.causeClasses()}")
             LaunchKind.UNEXPECTED_FAILURE
         }
 
@@ -291,6 +298,13 @@ internal class HelperAutoLaunch(
 
         /** How many rounds of automatic launches ended in this process, however they ended. */
         val rounds: StateFlow<Long> = ended.asStateFlow()
+
+        /**
+         * Logs what reached the launches' scope uncaught (an error of the VM itself): only the
+         * classes along its causes, as for the failures [launchLogged] reports.
+         */
+        internal val logCrashes: CoroutineExceptionHandler =
+            CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed: ${failure.causeClasses()}") }
 
         /**
          * When the built-in client is supported and paired: the first call starts automatic launches
@@ -330,8 +344,7 @@ internal class HelperAutoLaunch(
             val helper = helperOf(HelperClient.of(app))
             val command = HelperLaunchCommand.of(app.applicationInfo.sourceDir, app.packageName)
             val launcher = HelperLauncher(adb, helper, command, config.handoffTimeoutMs)
-            val logFailures = CoroutineExceptionHandler { _, failure -> Log.e(TAG, "helper launch crashed", failure) }
-            val scope = CoroutineScope(SupervisorJob() + dispatcher + logFailures)
+            val scope = CoroutineScope(SupervisorJob() + dispatcher + logCrashes)
             return HelperAutoLaunch(
                 helper,
                 launcher::launch,
