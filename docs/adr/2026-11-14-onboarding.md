@@ -73,6 +73,10 @@ WP15 分三段交付：
    - 以后要做的话：
      - 在第一次交接成功的那次连接上钉住；
      - 对不上时只把那个端点排到后面，不拦死。
+6. **无线配对的授权 7 天过期，重连续不上（D19，读源码的结论，待实测）。**
+   - 读 AOSP 源码（[AdbDebuggingManager，android-14.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/adb/AdbDebuggingManager.java)；Codex 的 r1 复审另外核对了 main 和 Android 11，结论相同）：无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期，默认 7 天。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉这把密钥，拉起持续报 `Unauthorized`。
+   - 所以"每天连一次 adbd"续不上授权，不拿它当缓解。A 段的状态页在持续被拒时把它列为最常见的原因，并提到用户可以自己打开"停用 adb 授权超时功能"。这是用户自己的设置，App 不代写。状态页要不要更主动地提示，等 B 段实测以后再定。
+   - B 段在模拟器上把这个期限设短，实测一次。结论不同，就修订这一条。
 
 ## Alternatives considered
 
@@ -103,6 +107,7 @@ WP15 分三段交付：
   - 收益只有两项：搜索这一层的拒绝服务，以及伪造命令输出。信任 ADR 已经接受了这两项；
   - 公钥在重启和撤销授权以后是否稳定还不知道，误报会把用户关在门外；
   - 要做就要改 `core.adb` 的连接结果和搜索顺序。
+- **D19 的备选：助手活着时也每天连一次 adbd，什么都不执行，给授权续期**（design §13 列的缓解之一）。没选的原因：按源码，无线 TLS 连接不刷新最后连接时间，连了也续不上。
 
 ## 后果
 
