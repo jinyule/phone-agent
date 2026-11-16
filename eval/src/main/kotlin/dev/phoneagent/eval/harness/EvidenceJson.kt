@@ -19,8 +19,9 @@ import java.util.Locale
 /**
  * The run directory's device snapshots ([DEVICE_BEFORE], [DEVICE_AFTER]) and fake server events
  * ([WEB_EVENTS]) as JSON. Reading is strict: a field the harness does not write, an untracked
- * setting, a time that is not one, a count or time below 0 or a cart state that is not quantities by
- * item is a [HarnessException] naming the file.
+ * setting, a time that is not one, a count or time below 0, a blank property value (the harness
+ * leaves out a property the device does not set) or a cart state that is not quantities by item is a
+ * [HarnessException] naming the file.
  */
 internal object EvidenceJson {
     /** [snapshot] as pretty-printed JSON, its keys in a stable order, ending with a newline. */
@@ -45,6 +46,9 @@ internal object EvidenceJson {
     ): DeviceSnapshot {
         val read = decode(file, text, serializer<SnapshotFile>())
         if (read.otherContacts < 0) badFile(file, "counts ${read.otherContacts} other contacts, below 0")
+        read.properties.entries.firstOrNull { it.value.isBlank() }?.let {
+            badFile(file, "has a blank value for the property ${it.key}")
+        }
         return checkedCart(
             file,
             DeviceSnapshot(

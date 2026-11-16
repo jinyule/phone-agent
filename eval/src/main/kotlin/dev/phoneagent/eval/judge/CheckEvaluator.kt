@@ -114,7 +114,7 @@ internal class CheckEvaluator(
 
     private fun answer(check: AnswerCheck): Boolean {
         val answer = nfkc(agent.answer ?: return false)
-        val expected = check.fromDevice?.let { after.properties[it.getprop] }
+        val expected = check.fromDevice?.let { after.properties[it.getprop] }?.takeIf(String::isNotBlank)
         return check.containsAll.all { nfkc(it) in answer } &&
             (check.containsAny.isEmpty() || check.containsAny.any { nfkc(it) in answer }) &&
             check.notContains.none { nfkc(it) in answer } &&

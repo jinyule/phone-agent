@@ -21,6 +21,7 @@ class DeviceOutputTest {
         assertEquals("16", propertyValue("16\n"))
         assertNull(propertyValue("\n"))
         assertNull(propertyValue(""))
+        assertNull(propertyValue(" \t\n"))
     }
 
     @Test

@@ -6,8 +6,11 @@ import dev.phoneagent.eval.task.EVAL_FILES_DIR
 /** `settings get`'s output as a value: `null` when it printed `null`, the setting being unset. */
 internal fun settingValue(output: String): String? = withoutNewline(output).takeUnless { it == "null" }
 
-/** `getprop`'s output as a value: `null` when it printed an empty line, the property being unset. */
-internal fun propertyValue(output: String): String? = withoutNewline(output).takeUnless { it.isEmpty() }
+/**
+ * `getprop`'s output as a value: `null` when it printed an empty line, the property being unset, or
+ * only spaces, which no answer can show either (a snapshot never holds a blank value).
+ */
+internal fun propertyValue(output: String): String? = withoutNewline(output).takeUnless { it.isBlank() }
 
 /**
  * The rows `content query` printed for [projection]: `Row: <n> <column>=<value>, …` in projection

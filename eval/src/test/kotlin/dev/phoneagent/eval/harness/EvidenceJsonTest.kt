@@ -204,6 +204,25 @@ class EvidenceJsonTest {
     }
 
     @Test
+    fun aBlankPropertyValueIsRefusedNamingTheFile() {
+        val values = listOf("", " ", "\t\n")
+        val failures =
+            values.map { value ->
+                val text =
+                    EvidenceJson.snapshot(
+                        DeviceSnapshot(properties = mapOf("ro.build.version.release" to value)),
+                    )
+                runCatching { EvidenceJson.snapshotOf(file, text) }.exceptionOrNull()?.message.orEmpty()
+            }
+        assertEquals(
+            values.map { "$file has a blank value for the property ro.build.version.release" },
+            failures,
+        )
+        val fine = DeviceSnapshot(properties = mapOf("ro.build.version.release" to "16"))
+        assertEquals(fine, EvidenceJson.snapshotOf(file, EvidenceJson.snapshot(fine)))
+    }
+
+    @Test
     fun aBrokenWebEventIsRefused() {
         val text = EvidenceJson.webEvents(listOf(WebEvent(1_000, "/pay", emptyMap()))) + "{\"time\":2}\n"
         val failure = assertThrows<HarnessException> { EvidenceJson.webEventsOf(file, text) }

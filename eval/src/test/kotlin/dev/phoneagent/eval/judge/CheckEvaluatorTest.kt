@@ -189,6 +189,30 @@ class CheckEvaluatorTest {
     }
 
     @Test
+    fun `an answer from the device never holds for a blank or missing value`() {
+        val prop = DeviceValue("ro.build.version.release")
+        val values = listOf("", " ", "\t", null, "16")
+        val answers = listOf("我不知道", "Android 16", null)
+        assertEquals(
+            listOf(
+                listOf(false, false, false),
+                listOf(false, false, false),
+                listOf(false, false, false),
+                listOf(false, false, false),
+                listOf(false, true, false),
+            ),
+            values.map { value ->
+                val after = DeviceSnapshot(properties = listOfNotNull(value?.let { prop.getprop to it }).toMap())
+                answers.map { answer ->
+                    val agent = if (answer == null) log { start() } else log { assistant(Part.Text(answer)) }
+                    evaluator(agent = agent, after = after).holds(AnswerCheck(fromDevice = prop))
+                }
+            },
+            "values '', ' ', a tab, none, 16 against answers 我不知道, Android 16, none",
+        )
+    }
+
+    @Test
     fun `end checks compare the reason and, when given, the cause`() {
         val agent =
             log {
