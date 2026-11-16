@@ -186,6 +186,45 @@ class ClassBoundariesTest {
     }
 
     @Test
+    fun `the activity file's Compose singletons may use the screens and the setup, another file's may not`() {
+        // Kotlin compiles a composable lambda that captures nothing into ComposableSingletons$<File>Kt.
+        val classes =
+            listOf(
+                compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKt\$lambda-1\$1",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                    "dev/phoneagent/app/setup/SetupView",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$OtherKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKtx",
+                    "dev/phoneagent/app/setup/SetupView",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ui/chat/ComposableSingletons\$MainActivityKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.ComposableSingletons\$MainActivityKtx references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ComposableSingletons\$OtherKt references dev.phoneagent.app.ui.setup",
+                "dev.phoneagent.app.ui.chat.ComposableSingletons\$MainActivityKt references dev.phoneagent.app.ui.setup",
+            ),
+            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+        )
+    }
+
+    @Test
     fun `in javac output a direct use, a relay through the launch package or the screens and a constant are caught`() {
         val sources =
             mapOf(

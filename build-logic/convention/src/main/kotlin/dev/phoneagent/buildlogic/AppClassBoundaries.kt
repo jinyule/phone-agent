@@ -15,8 +15,17 @@ private const val SETUP = "dev.phoneagent.app.setup"
 
 private const val SETUP_SCREENS = "dev.phoneagent.app.ui.setup"
 
-/** The classes compiled from `MainActivity.kt`, the activity that shows the setup screens. */
-private val ACTIVITY_CLASSES = listOf("dev.phoneagent.app.MainActivity", "dev.phoneagent.app.MainActivityKt")
+/**
+ * The classes compiled from `MainActivity.kt`, the activity that shows the setup screens: its own,
+ * the file's, and the file's Compose singletons, where Kotlin puts the composable lambdas that
+ * capture nothing. Compose singletons of any other file are not among them.
+ */
+private val ACTIVITY_CLASSES =
+    listOf(
+        "dev.phoneagent.app.MainActivity",
+        "dev.phoneagent.app.MainActivityKt",
+        "dev.phoneagent.app.ComposableSingletons\$MainActivityKt",
+    )
 
 /**
  * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
