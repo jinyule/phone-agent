@@ -8,6 +8,7 @@ internal val SET_UP =
     SetupFacts(
         sdk = 36,
         wifi = true,
+        wifiPending = false,
         developerOptions = true,
         wirelessDebugging = true,
         notPaired = null,

@@ -98,7 +98,8 @@ internal class SetupMonitor(
 
     /**
      * [source]'s changes. When watching fails (a registration threw: in the screens' scope it would
-     * end the process), they wait for the next refresh and watch again.
+     * end the process), they read once more, as a fact may read otherwise while nothing watches
+     * (Wi-Fi then awaits no answer), then wait for the next refresh and watch again.
      */
     private fun watched(): Flow<Unit> =
         source.changes.retryWhen { failed, _ ->
@@ -106,6 +107,7 @@ internal class SetupMonitor(
             if (again) {
                 // Its message may hold a setting's value: only its class.
                 Log.w(TAG, "cannot watch the setup: ${failed.javaClass.name}")
+                emit(Unit)
                 refreshes.first()
             }
             again

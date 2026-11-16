@@ -223,11 +223,12 @@ internal class SetupSteps(
     }
 
     /**
-     * Wi-Fi, unknown only until the system answers ([SetupConfig.wifiAnswerMs]): the app is at it
-     * then, which holds the setup up, so the current step does not move on and come back.
+     * Wi-Fi. While the system has not answered yet ([SetupFacts.wifiPending]) the app is at it,
+     * which holds the setup up, so the current step does not move on and come back. Unknown while
+     * nothing watches: then no answer is coming, and it holds nothing up.
      */
     private fun wifi(facts: SetupFacts): StepView =
-        if (facts.wifi == null && !facts.helperConnected) {
+        if (facts.wifiPending && !facts.helperConnected) {
             StepView(SetupStep.WIFI, StepStatus.WORKING)
         } else {
             launchPath(SetupStep.WIFI, facts, facts.wifi, SetupIssue.NO_WIFI, null)

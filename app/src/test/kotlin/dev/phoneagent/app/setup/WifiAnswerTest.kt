@@ -1,9 +1,12 @@
 package dev.phoneagent.app.setup
 
 import android.app.Application
+import android.net.ConnectivityManager
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adb.FakeHelperPort
+import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
+import dev.phoneagent.app.helper.HelperState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,11 +22,15 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetwork
 
 /**
  * While the system has not answered about Wi-Fi yet, the setup holds at the Wi-Fi step (wp04 N2):
  * on a phone with no Wi-Fi and the steps after it to do, the current step stays Wi-Fi as the
- * answer comes, the first time and on coming back after the monitor stopped watching.
+ * answer comes, the first time and on coming back after the monitor stopped watching. While
+ * nothing watches, as after a watch that failed, no answer is coming: Wi-Fi is unknown and holds
+ * nothing up, and what was seen before does not count (wp04 a-r2 N2).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -70,6 +77,90 @@ class WifiAnswerTest {
             // Coming back shows the state last read first, then reads again.
             assertEquals(listOf(waiting, none, none, waiting, none), seen)
         }
+
+    @Test
+    fun `while watching keeps failing, Wi-Fi is unknown and the setup is at the step to do`() =
+        runTest {
+            val monitor = watched(FlakyListener(failing = true))
+            runCurrent()
+            assertEquals(0, callbacks().size)
+            val unknown = StepView(SetupStep.WIFI, StepStatus.UNKNOWN)
+            val toDo = SetupStep.DEVELOPER_OPTIONS to StepStatus.TODO
+            assertEquals(unknown to toDo, wifiAndCurrent(monitor))
+            advanceTimeBy(HOUR_MS)
+            runCurrent()
+            monitor.refresh()
+            runCurrent()
+            advanceTimeBy(HOUR_MS)
+            runCurrent()
+            assertEquals(0, callbacks().size)
+            assertEquals(unknown to toDo, wifiAndCurrent(monitor))
+        }
+
+    @Test
+    fun `a Wi-Fi network seen before a registration failed does not count in the next watch`() =
+        runTest {
+            // The network callback is registered first: the system reports Wi-Fi before the next one fails.
+            val flaky =
+                FlakyListener(failing = true) { callbacks().singleOrNull()?.onAvailable(ShadowNetwork.newInstance(3)) }
+            val monitor = watched(flaky)
+            runCurrent()
+            assertEquals(0, callbacks().size)
+            // Wi-Fi went while nothing watched; the next watch works, and no network is reported to it.
+            flaky.failing = false
+            monitor.refresh()
+            runCurrent()
+            advanceTimeBy(HOUR_MS)
+            runCurrent()
+            assertEquals(1, callbacks().size)
+            assertEquals(
+                false,
+                monitor.state.value
+                    ?.facts
+                    ?.wifi,
+            )
+        }
+
+    private fun callbacks() = shadowOf(app.getSystemService(ConnectivityManager::class.java)).networkCallbacks
+
+    /** The Wi-Fi step and the current step, as the monitor last derived them. */
+    private fun wifiAndCurrent(monitor: SetupMonitor): Pair<StepView?, Pair<SetupStep, StepStatus>?> {
+        val view = monitor.state.value?.view
+        return view?.steps?.first { it.step == SetupStep.WIFI } to view?.current?.let { it.step to it.status }
+    }
+
+    /** A monitor over the app's facts with [helper], collected in the background. */
+    private fun TestScope.watched(helper: HelperLauncher.Helper): SetupMonitor {
+        val facts =
+            AndroidFacts(
+                app,
+                lazyOf(helper),
+                MutableStateFlow<LaunchReport?>(null),
+                MutableStateFlow(0L),
+                MutableStateFlow(null),
+                config,
+            )
+        val monitor = SetupMonitor(facts, backgroundScope, StandardTestDispatcher(testScheduler), config, {}, { "" })
+        backgroundScope.launch { monitor.state.collect {} }
+        return monitor
+    }
+
+    /** A helper whose listener registration throws while [failing], after [before]; otherwise a fake's. */
+    private class FlakyListener(
+        var failing: Boolean,
+        private val helper: FakeHelperPort = FakeHelperPort(),
+        private val before: () -> Unit = {},
+    ) : HelperLauncher.Helper by helper {
+        override fun addListener(listener: (HelperState) -> Unit): AutoCloseable {
+            if (failing) {
+                before()
+                error("helper listener failed")
+            }
+            return helper.addListener(listener)
+        }
+    }
 }
+
+private const val HOUR_MS = 3_600_000L
 
 private const val TIMEOUT_S = 60L

@@ -141,13 +141,20 @@ class SetupStepsTest {
 
     @Test
     fun `Wi-Fi not answered yet is in progress, with nothing to do, and holds the setup up`() {
-        val facts = NO_HELPER.copy(wifi = null, developerOptions = false)
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = true, developerOptions = false)
         assertEquals(StepView(SetupStep.WIFI, StepStatus.WORKING), facts.step(SetupStep.WIFI))
         assertEquals(SetupStep.WIFI, STEPS.evaluate(facts).current?.step)
         assertEquals(
             StepView(SetupStep.WIFI, StepStatus.NOT_NEEDED),
             facts.copy(helperConnected = true).step(SetupStep.WIFI),
         )
+    }
+
+    @Test
+    fun `Wi-Fi unknown with no answer coming is unknown, and holds nothing up`() {
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = false, developerOptions = false)
+        assertEquals(StepView(SetupStep.WIFI, StepStatus.UNKNOWN), facts.step(SetupStep.WIFI))
+        assertEquals(SetupStep.DEVELOPER_OPTIONS, STEPS.evaluate(facts).current?.step)
     }
 
     @Test

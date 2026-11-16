@@ -84,6 +84,8 @@ class AndroidFactsTest {
             SetupFacts(
                 sdk = Build.VERSION.SDK_INT,
                 wifi = null,
+                // Nothing failed to watch: the system's answer is awaited.
+                wifiPending = true,
                 developerOptions = false,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,

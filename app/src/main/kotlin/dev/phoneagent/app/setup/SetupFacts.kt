@@ -16,8 +16,10 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * killed process, a reboot or a change in the system settings needs no migration.
  *
  * @property sdk `Build.VERSION.SDK_INT`.
- * @property wifi whether a Wi-Fi network is connected (with or without internet); `null` before the
- *   system first answered.
+ * @property wifi whether a Wi-Fi network is connected (with or without internet); `null` when not
+ *   known: before the system first answered, or while nothing watches (watching failed).
+ * @property wifiPending [wifi] is `null` because the setup watches and the system has not answered
+ *   yet ([SetupConfig.wifiAnswerMs]); `false` when [wifi] is known or nothing watches.
  * @property developerOptions `development_settings_enabled`.
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
@@ -35,6 +37,7 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
 internal data class SetupFacts(
     val sdk: Int,
     val wifi: Boolean?,
+    val wifiPending: Boolean,
     val developerOptions: Boolean,
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,

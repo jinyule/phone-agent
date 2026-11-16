@@ -19,6 +19,7 @@ import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.app.service.AgentAccessibilityService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,7 +42,9 @@ import java.util.concurrent.ConcurrentHashMap
  * - the pairing record, by its preferences' change listener;
  * - the helper, the launch reports and rounds, and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
- * A registration that fails undoes those made before it, and the failure ends [changes].
+ * A registration that fails undoes those made before it, and the failure ends [changes]. Until
+ * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
+ * system's answer, and no network seen before counts.
  *
  * Making one touches no disk, as the screens make it on the main thread: the pairing record and
  * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
@@ -60,15 +65,21 @@ internal class AndroidFacts(
     @Volatile
     private var wifiAnswered = false
 
-    override fun read(): SetupFacts =
-        SetupFacts(
+    /** Whether [changes] failed and is not collected again yet: nothing watches Wi-Fi. */
+    @Volatile
+    private var unwatched = false
+
+    override fun read(): SetupFacts {
+        val wifi =
+            when {
+                wifiNetworks.isNotEmpty() -> true
+                wifiAnswered -> false
+                else -> null
+            }
+        return SetupFacts(
             sdk = Build.VERSION.SDK_INT,
-            wifi =
-                when {
-                    wifiNetworks.isNotEmpty() -> true
-                    wifiAnswered -> false
-                    else -> null
-                },
+            wifi = wifi,
+            wifiPending = wifi == null && !unwatched,
             developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
@@ -88,11 +99,24 @@ internal class AndroidFacts(
             // No build provides the background screen to the setup yet (WP15 B wires WP14's).
             capability = null,
         )
+    }
 
     override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
 
     override val changes: Flow<Unit> =
         merge(system(), pairingChanges(), reports.map {}, rounds.map {}, accessibility.map {})
+            .onStart { unwatched = false }
+            .onCompletion { ended -> if (ended != null && ended !is CancellationException) unwatchWifi() }
+
+    /**
+     * A registration failed: nothing watches until [changes] is collected again. What the network
+     * callback saw before is forgotten, as when watching stops ([system]'s close).
+     */
+    private fun unwatchWifi() {
+        wifiNetworks.clear()
+        wifiAnswered = false
+        unwatched = true
+    }
 
     private fun system(): Flow<Unit> =
         callbackFlow {
