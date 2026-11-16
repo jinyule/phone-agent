@@ -29,24 +29,28 @@ data class RegexAllowance(
  *
  * Every `Regex(…)`, `toRegex()`, `toPattern()`, `Pattern.compile(…)`, `Pattern.matches(…)`,
  * `String.matches("…")` and pattern argument of a `Scanner` ([SCANNER_CALLS],
- * [SCANNER_STRING_CALLS]), also one on an implicit receiver (`with(scanner) { next(p) }`) or in the
- * code of a string template, must have a pattern made of string literals and string constants:
+ * [SCANNER_STRING_CALLS]), also one in the code of a string template, and one of these but
+ * `String.matches` on an implicit receiver too (`with(scanner) { next(p) }`, `with(p) { toRegex() }`),
+ * must have a pattern made of string literals and string constants:
  * `const val`s of literals, templates and `+` declared outside functions, which the regex sees by
  * name in its file, its package or what it imports, or qualified by their object ([Scope]), and
  * such `val`s of its own file; a `val` of another file that is no `const val` does not resolve. A
  * name the file also binds as a parameter, a local, or a lambda, loop or catch variable does not
  * resolve, nor does a `var`, an overridable `val` or one with any other value. Options must be
  * named as such (`RegexOption.X`, `setOf(…)`, `Pattern.X or …`). A reference to one of these calls
- * (`::Regex`, `scanner::next`, `Pattern::matches`) is unresolved. The constructs of [CONSTRUCTS] in
- * a pattern are reported; so is a pattern or options that cannot be read (`unresolved`), any of
- * [OPTIONS] named anywhere, and a `typealias` or an import under which a regex goes by a name this
- * check does not know. A construct a file really needs is listed in `exceptions.txt` with its
- * reason; an entry nothing needs fails too, so the list cannot go stale.
+ * but `String.matches` (`::Regex`, `scanner::next`, `Pattern::matches`) is unresolved. The
+ * constructs of [CONSTRUCTS] in a pattern are reported; so is a pattern or options that cannot be
+ * read (`unresolved`), any of [OPTIONS] named anywhere, and a `typealias` or an import under which
+ * a regex goes by a name this check does not know. A construct a file really needs is listed in
+ * `exceptions.txt` with its reason; an entry nothing needs fails too, so the list cannot go stale.
  *
  * Not read, so a regex there is not checked: `Scanner.findAll(…)`, a name `Regex.findAll(input)`
- * has too; `FileSystem.getPathMatcher("regex:…")`; and a call with no receiver written whose name
- * the file also declares a `fun` by and whose pattern cannot be read, which may be that `fun`'s
- * and is not reported `unresolved`: `with(scanner) { next(p) }` next to a `fun next(…)`, or
+ * has too; `FileSystem.getPathMatcher("regex:…")`; `matches(p)` of a `java.lang.String` on an
+ * implicit receiver (`with(s) { matches(p) }`) and a reference to it (`::matches`, `s::matches`,
+ * `java.lang.String::matches`), which Kotlin's own String has not, so only code that names
+ * `java.lang.String` as a type has them; and a call with no receiver written whose name the file
+ * also declares a `fun` by and whose pattern cannot be read, which may be that `fun`'s and is not
+ * reported `unresolved`: `with(scanner) { next(p) }` next to a `fun next(…)`, or
  * `override fun next() = next(p)` of an Iterator over a Scanner, with `p` a parameter. Such a
  * call is checked as any other when its pattern can be read.
  */
