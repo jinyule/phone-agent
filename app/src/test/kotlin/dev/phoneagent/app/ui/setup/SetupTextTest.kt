@@ -117,6 +117,32 @@ class SetupTextTest {
         assertOnlyWorkingSaysRetrying("正在重试") { "请点“$it”" }
     }
 
+    /** Each issue's text in [named] holds its label, as AOSP labels the setting: users look for these words. */
+    private fun assertNamed(vararg named: Pair<SetupIssue, String>) {
+        val missing = named.filterNot { (issue, label) -> label in context.getString(issueText(issue)) }
+        assertEquals(emptyList<Pair<SetupIssue, String>>(), missing)
+    }
+
+    @Test
+    fun `the settings named are spelled as AOSP labels them`() {
+        assertNamed(
+            SetupIssue.DEVELOPER_OPTIONS_OFF to "Build number",
+            SetupIssue.WIRELESS_DEBUGGING_OFF to "Always allow on this network",
+            SetupIssue.UNAUTHORIZED_PERSISTENT to "Disable adb authorization timeout",
+        )
+        assertEquals(emptyList<String>(), texts().filterValues { "authoris" in it }.keys.toList())
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese the settings named are spelled as AOSP labels them`() {
+        assertNamed(
+            SetupIssue.DEVELOPER_OPTIONS_OFF to "“版本号（Build 号）”",
+            SetupIssue.WIRELESS_DEBUGGING_OFF to "“始终允许通过此网络进行调试”",
+            SetupIssue.UNAUTHORIZED_PERSISTENT to "“停用 adb 授权超时功能”",
+        )
+    }
+
     @Test
     fun `the banner names the step`() {
         val step = context.getString(stepTitle(SetupStep.PAIRING))
