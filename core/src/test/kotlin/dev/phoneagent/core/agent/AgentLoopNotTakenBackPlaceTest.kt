@@ -45,11 +45,11 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.io.IOException
 
 /**
- * A take-back that failed after the user's turn (NOT_TAKEN_BACK) says where the app is, on a line
- * of its own, by the prompt's last `handoff/moved` (phase1 §7.3): USER after the port's
- * ScreenUnavailableException, UNKNOWN after any other IOException. Both the call that handed off
- * itself (hand_to_user) and the policy's hand-off (the Gate) get it, and it is part of the
- * recorded result, so the model sees it once however often the log is read.
+ * A take-back that failed after the user's turn (NOT_TAKEN_BACK) says where the app is, as a text
+ * of its own after the result's own, by the prompt's last `handoff/moved` (phase1 §7.3): USER
+ * after the port's ScreenUnavailableException, UNKNOWN after any other IOException. Both the call
+ * that handed off itself (hand_to_user) and the policy's hand-off (the Gate) get it, and it is
+ * part of the recorded result, so the model sees it once however often the log is read.
  */
 class AgentLoopNotTakenBackPlaceTest {
     private val c1 = ToolCallId("c1")
