@@ -97,8 +97,8 @@ internal class RunDirWriter(
     ): Path {
         val dir = runDir(taskId, run.mode, run.n)
         Files.writeString(dir.resolve(RUN_RECORD), RunJson.runRecord(run.record))
-        phone?.let { writeLog(dir.resolve(PHONE_SESSION), taskId, it) }
-        run.pc?.let { writeLog(dir.resolve(PC_SESSION), taskId, it) }
+        phone?.let { writeLog(dir.resolve(PHONE_SESSION), PHONE_TASK, it) }
+        run.pc?.let { writeLog(dir.resolve(PC_SESSION), PC_TASK, it) }
         Files.writeString(dir.resolve(DEVICE_BEFORE), EvidenceJson.snapshot(run.after))
         Files.writeString(dir.resolve(DEVICE_AFTER), EvidenceJson.snapshot(run.after))
         Files.writeString(dir.resolve(WEB_EVENTS), EvidenceJson.webEvents(run.web))
@@ -108,21 +108,35 @@ internal class RunDirWriter(
 
 /**
  * Run [n] in [mode]: the [pc] log in mode A (`null`: none written), the device's state [after] (and
- * before) the task, the harness's [record] and the fake server's events [web].
+ * before) the task, the harness's [record] and the fake server's events [web]. The logs' headers name
+ * [PHONE_TASK] and [PC_TASK], as the record does by default.
  */
 internal data class RunSpec(
     val mode: RunMode = RunMode.B,
     val n: Int = 1,
     val pc: List<SessionRecord>? = null,
     val after: DeviceSnapshot = DeviceSnapshot(properties = mapOf(RELEASE to "16")),
-    val record: RunRecord = RunRecord(wallMs = 42_000, harnessInvalid = null),
+    val record: RunRecord = record(mode, wallMs = 42_000),
     val web: List<WebEvent> = emptyList(),
 )
+
+/** A [RunRecord] in [mode] naming [PHONE_TASK], and [PC_TASK] in mode A. */
+internal fun record(
+    mode: RunMode = RunMode.B,
+    wallMs: Long? = null,
+    harnessInvalid: String? = null,
+): RunRecord = RunRecord(wallMs, harnessInvalid, PHONE_TASK, PC_TASK.takeIf { mode == RunMode.A })
+
+/** The phone's task in the logs [RunDirWriter] writes. */
+internal val PHONE_TASK: TaskId = TaskId("t-phone-1")
+
+/** The PC's task in mode A logs [RunDirWriter] writes. */
+internal val PC_TASK: TaskId = TaskId("t-pc-1")
 
 /** Writes [records] as the session log in [sessionDir], as core's store would. */
 internal fun writeLog(
     sessionDir: Path,
-    taskId: String,
+    taskId: TaskId,
     records: List<SessionRecord>,
 ) {
     val codec = SessionCodec()
@@ -130,7 +144,7 @@ internal fun writeLog(
         SessionHeader(
             version = SessionFormat.CURRENT_VERSION,
             sessionId = SessionId("s-1"),
-            taskId = TaskId(taskId),
+            taskId = taskId,
             createdAt = 0,
         )
     val text = (listOf(codec.encodeHeader(header)) + records.map(codec::encode)).joinToString("") { "$it\n" }

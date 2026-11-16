@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.eval.judge.Judgment
 import dev.phoneagent.eval.metrics.Manifest
 import dev.phoneagent.eval.task.CheckChoice
@@ -108,15 +109,22 @@ internal object RunJson {
 }
 
 /**
- * What the harness knows of a run that its logs do not say.
+ * What the harness knows of a run that its logs do not say. Every field is written, `null` or not;
+ * the ids are read as [TaskId]s, so a blank one or one with control characters is refused.
  *
  * @property wallMs the wall clock from starting the task to its end, `null` when it never started.
  * @property harnessInvalid why the run does not count, an environment error (`RunResult.harnessInvalid`), or `null`.
+ * @property phoneTaskId the phone's task as the harness got it (`task_run` in mode B, the first phone
+ *   tool result in mode A), `null` when the phone ran none. The phone log's header must name it.
+ * @property pcTaskId in mode A, the PC's task as core made it; always `null` in mode B. The PC log's
+ *   header must name it, and it is never [phoneTaskId], so logs put in each other's place show.
  */
 @Serializable
 internal data class RunRecord(
     val wallMs: Long?,
     val harnessInvalid: String?,
+    val phoneTaskId: TaskId?,
+    val pcTaskId: TaskId?,
 )
 
 @Serializable

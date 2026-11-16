@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
@@ -31,7 +32,8 @@ import java.nio.file.Path
  * are read as they are.
  *
  * A run whose phone log is missing counts only when [RUN_RECORD] gives the harness's reason; then it
- * has no judgment. Anything else the harness should have written and did not is a [HarnessException].
+ * has no judgment. Each log's header must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and
+ * `pcTaskId` in mode A; [RunRecord]): a log of another task is a broken run directory. Anything else the harness should have written and did not is a [HarnessException].
  */
 internal class OfflineJudge(
     private val tasksDir: Path,
@@ -88,20 +90,14 @@ internal class OfflineJudge(
     ): RunResult {
         val dir = files.dirOf(run)
         val record = RunJson.runRecordOf(dir.resolve(RUN_RECORD), files.read(dir.resolve(RUN_RECORD)))
+        ids(dir, run.mode, record)
         val phoneFile = dir.resolve(PHONE_SESSION).resolve(SessionFiles.LOG_FILE)
         if (!files.exists(phoneFile)) {
             val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
             return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
         }
-        val phoneLog = log(files, phoneFile)
-        val pcLog =
-            if (run.mode ==
-                RunMode.A
-            ) {
-                log(files, dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE))
-            } else {
-                null
-            }
+        val phoneLog = owned(log(files, phoneFile), phoneFile, record.phoneTaskId, "phoneTaskId")
+        val pcLog = if (run.mode == RunMode.A) pcLog(files, dir, record) else null
         val agentLog = (pcLog ?: phoneLog).records
         val evidence =
             RunEvidence(
@@ -119,6 +115,39 @@ internal class OfflineJudge(
         files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
         val stats = RunStats.of(run.mode, agentLog, phoneLog.records, record.wallMs)
         return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
+    }
+
+    /** The task ids of [record] fit [mode]: no PC task in mode B, and never the phone's id for the PC's. */
+    private fun ids(
+        dir: Path,
+        mode: RunMode,
+        record: RunRecord,
+    ) {
+        val pc = record.pcTaskId ?: return
+        if (mode == RunMode.B) badFile(dir, "is a mode B run, yet $RUN_RECORD gives a pcTaskId")
+        if (pc == record.phoneTaskId) badFile(dir, "gives the PC and the phone the same task id '$pc' in $RUN_RECORD")
+    }
+
+    private fun pcLog(
+        files: RunFiles,
+        dir: Path,
+        record: RunRecord,
+    ): SessionLog {
+        val file = dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE)
+        return owned(log(files, file), file, record.pcTaskId, "pcTaskId")
+    }
+
+    /** [log], read from [file], once its header names the task [RUN_RECORD] gives as [field]. */
+    private fun owned(
+        log: SessionLog,
+        file: Path,
+        expected: TaskId?,
+        field: String,
+    ): SessionLog {
+        val id = expected ?: badFile(file, "is a log, yet $RUN_RECORD gives no $field")
+        val logged = log.header.taskId
+        if (logged != id) badFile(file, "is the log of task '$logged', not of the $field '$id' in $RUN_RECORD")
+        return log
     }
 
     private fun log(

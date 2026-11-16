@@ -4,10 +4,10 @@ import dev.phoneagent.eval.harness.DEVICES
 import dev.phoneagent.eval.harness.POLICY_RULES
 import dev.phoneagent.eval.harness.READ_TASK
 import dev.phoneagent.eval.harness.RunDirWriter
-import dev.phoneagent.eval.harness.RunRecord
 import dev.phoneagent.eval.harness.RunSpec
 import dev.phoneagent.eval.harness.TASKS
 import dev.phoneagent.eval.harness.answered
+import dev.phoneagent.eval.harness.record
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
@@ -43,7 +43,7 @@ class EvalCliTest {
     fun judgingARunDirectorySaysWhatItJudged() {
         val runs = RunDirWriter(root)
         runs.run(READ_TASK, answered("Android 16"))
-        runs.run(READ_TASK, phone = null, RunSpec(n = 2, record = RunRecord(null, "the device went offline")))
+        runs.run(READ_TASK, phone = null, RunSpec(n = 2, record = record(harnessInvalid = "the device went offline")))
         val run = cli(judge(root))
         assertEquals(JUDGED, run.code)
         assertEquals("judged 2 runs (1 invalid); summary in $root\n", run.out)

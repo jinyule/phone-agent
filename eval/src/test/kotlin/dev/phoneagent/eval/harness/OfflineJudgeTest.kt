@@ -1,7 +1,9 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.Outcome
 import dev.phoneagent.eval.judge.log
@@ -90,7 +92,7 @@ class OfflineJudgeTest {
         val dir =
             RunDirWriter(
                 root,
-            ).run(READ_TASK, phone = null, RunSpec(record = RunRecord(wallMs = null, harnessInvalid = reason)))
+            ).run(READ_TASK, phone = null, RunSpec(record = record(harnessInvalid = reason)))
         val run = judge.judge(root).runs.single()
         assertNull(run.judgment)
         assertEquals(reason, run.invalid)
@@ -103,7 +105,7 @@ class OfflineJudgeTest {
         val reason = "the device went offline after the task"
         RunDirWriter(
             root,
-        ).run(READ_TASK, answered("Android 16"), RunSpec(record = RunRecord(wallMs = 5, harnessInvalid = reason)))
+        ).run(READ_TASK, answered("Android 16"), RunSpec(record = record(wallMs = 5, harnessInvalid = reason)))
         val run = judge.judge(root).runs.single()
         assertEquals(Outcome.SUCCESS, run.judgment?.outcome)
         assertEquals(Outcome.INVALID, run.outcome)
@@ -240,7 +242,7 @@ class OfflineJudgeTest {
         val dir =
             RunDirWriter(
                 root,
-            ).run(READ_TASK, phone = null, RunSpec(record = RunRecord(wallMs = null, harnessInvalid = reason)))
+            ).run(READ_TASK, phone = null, RunSpec(record = record(harnessInvalid = reason)))
         val session = Files.createSymbolicLink(dir.resolve(PHONE_SESSION), root.resolve("gone"))
         val failure = assertThrows<HarnessException> { judge.judge(root) }
         assertEquals("$session is a symbolic link; the judge follows none in a run directory", failure.message)
@@ -290,6 +292,97 @@ class OfflineJudgeTest {
     }
 
     @Test
+    fun aLogOfAnotherTaskThanRunJsonGivesIsABrokenRunDirectory() {
+        val other = TaskId("t-other")
+        val cases =
+            listOf(
+                Case("phone of another task", RunMode.B) { dir ->
+                    rewriteLog(dir.resolve(PHONE_SESSION), other)
+                    "${dir.resolve(
+                        PHONE_SESSION,
+                    ).resolve(LOG)} is the log of task 't-other', not of the phoneTaskId 't-phone-1' in run.json"
+                },
+                Case("logs swapped", RunMode.A) { dir ->
+                    rewriteLog(dir.resolve(PHONE_SESSION), PC_TASK)
+                    rewriteLog(dir.resolve(PC_SESSION), PHONE_TASK)
+                    "${dir.resolve(
+                        PHONE_SESSION,
+                    ).resolve(LOG)} is the log of task 't-pc-1', not of the phoneTaskId 't-phone-1' in run.json"
+                },
+                Case("the phone's log as the PC's", RunMode.A) { dir ->
+                    rewriteLog(dir.resolve(PC_SESSION), PHONE_TASK)
+                    "${dir.resolve(
+                        PC_SESSION,
+                    ).resolve(LOG)} is the log of task 't-phone-1', not of the pcTaskId 't-pc-1' in run.json"
+                },
+                Case("a pcTaskId in mode B", RunMode.B) { dir ->
+                    rewriteRecord(dir, record(RunMode.B).copy(pcTaskId = PC_TASK))
+                    "$dir is a mode B run, yet run.json gives a pcTaskId"
+                },
+                Case("no pcTaskId in mode A", RunMode.A) { dir ->
+                    rewriteRecord(dir, record(RunMode.A).copy(pcTaskId = null))
+                    "${dir.resolve(PC_SESSION).resolve(LOG)} is a log, yet run.json gives no pcTaskId"
+                },
+                Case("no phoneTaskId", RunMode.B) { dir ->
+                    rewriteRecord(dir, record(RunMode.B).copy(phoneTaskId = null))
+                    "${dir.resolve(PHONE_SESSION).resolve(LOG)} is a log, yet run.json gives no phoneTaskId"
+                },
+                Case("one id for both in mode A", RunMode.A) { dir ->
+                    rewriteRecord(dir, record(RunMode.A).copy(pcTaskId = PHONE_TASK))
+                    rewriteLog(dir.resolve(PC_SESSION), PHONE_TASK)
+                    "$dir gives the PC and the phone the same task id 't-phone-1' in run.json"
+                },
+            )
+        val outcomes =
+            cases.map { case ->
+                val runs = Files.createDirectories(root.resolve(case.name.replace(' ', '-').replace("'", "")))
+                val pc = answered("Android 16").takeIf { case.mode == RunMode.A }
+                val dir = RunDirWriter(runs).run(READ_TASK, answered("Android 16"), RunSpec(mode = case.mode, pc = pc))
+                val expected = case.spoil(dir)
+                Triple(case.name, expected, runCatching { judge.judge(runs) }.exceptionOrNull()?.message)
+            }
+        assertEquals(outcomes.map { it.first to it.second }, outcomes.map { it.first to it.third })
+    }
+
+    @Test
+    fun aRunWithoutAPhoneLogNeedsNoTaskIds() {
+        val reason = "the device was not ready"
+        val record = RunRecord(wallMs = null, harnessInvalid = reason, phoneTaskId = null, pcTaskId = null)
+        RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, record = record))
+        assertEquals(
+            reason,
+            judge
+                .judge(root)
+                .runs
+                .single()
+                .invalid,
+        )
+    }
+
+    /** A run in [mode] that [spoil] breaks, returning the message the judge must fail with. */
+    private class Case(
+        val name: String,
+        val mode: RunMode,
+        val spoil: (Path) -> String,
+    )
+
+    /** The log in [sessionDir] again, its header naming [taskId]. */
+    private fun rewriteLog(
+        sessionDir: Path,
+        taskId: TaskId,
+    ) {
+        val records = SessionCodec().read(Files.readAllBytes(sessionDir.resolve(LOG))).records
+        writeLog(sessionDir, taskId, records)
+    }
+
+    private fun rewriteRecord(
+        dir: Path,
+        record: RunRecord,
+    ) {
+        Files.writeString(dir.resolve(RUN_RECORD), RunJson.runRecord(record))
+    }
+
+    @Test
     fun noRunsStillWriteASummary() {
         RunDirWriter(root)
         val summary = judge.judge(root)
@@ -298,3 +391,5 @@ class OfflineJudgeTest {
         assertTrue(root.resolve(SUMMARY_MD).exists())
     }
 }
+
+private const val LOG = "session.jsonl"

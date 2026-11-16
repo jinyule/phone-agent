@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
@@ -12,6 +13,8 @@ import dev.phoneagent.eval.judge.TurnEnd
 import dev.phoneagent.eval.task.EndCheck
 import dev.phoneagent.eval.task.Namespace
 import dev.phoneagent.eval.task.SettingCheck
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -58,21 +61,56 @@ class RunJsonTest {
 
     @Test
     fun aRunRecordRoundTripsWithAndWithoutItsValues() {
-        assertAll(
-            listOf(RunRecord(42_000, null), RunRecord(null, "the tool server's port 27311 is taken")).map { record ->
-                { assertEquals(record, RunJson.runRecordOf(file, RunJson.runRecord(record))) }
-            },
-        )
+        val records =
+            listOf(
+                RunRecord(42_000, null, TaskId("t-phone-1"), TaskId("t-pc-1")),
+                RunRecord(null, "the tool server's port 27311 is taken", null, null),
+            )
+        assertEquals(records, records.map { RunJson.runRecordOf(file, RunJson.runRecord(it)) })
         assertEquals(
-            "{\n    \"wallMs\": 42000,\n    \"harnessInvalid\": null\n}\n",
-            RunJson.runRecord(RunRecord(42_000, null)),
+            """
+            {
+                "wallMs": 42000,
+                "harnessInvalid": null,
+                "phoneTaskId": "t-phone-1",
+                "pcTaskId": null
+            }
+
+            """.trimIndent(),
+            RunJson.runRecord(RunRecord(42_000, null, TaskId("t-phone-1"), null)),
         )
     }
 
     @Test
     fun aRunRecordMissingAFieldIsRefused() {
-        val failure = assertThrows<HarnessException> { RunJson.runRecordOf(file, "{\"wallMs\": 1}") }
-        assertTrue(failure.message!!.startsWith("$file is not what the harness writes: "), failure.message)
+        val fields = listOf("\"wallMs\": 1", "\"harnessInvalid\": null", "\"phoneTaskId\": \"p\"", "\"pcTaskId\": null")
+        RunJson.runRecordOf(file, fields.joinToString(", ", "{", "}"))
+        val missing =
+            fields.map { field ->
+                runCatching { RunJson.runRecordOf(file, (fields - field).joinToString(", ", "{", "}")) }
+                    .exceptionOrNull()
+                    ?.message
+                    .orEmpty()
+                    .startsWith("$file is not what the harness writes: ")
+            }
+        assertEquals(listOf(true, true, true, true), missing)
+    }
+
+    @Test
+    fun aRunRecordsTaskIdsAreRefusedBlankOrWithControlCharacters() {
+        val ids = listOf("", " ", "\t", "t${Char(1)}x", "t${Char(0x7f)}", "t${Char(0x85)}")
+        val cells = ids.flatMap { id -> listOf("phoneTaskId", "pcTaskId").map { field -> id to field } }
+        val refusals =
+            cells.map { (id, field) ->
+                val other = if (field == "pcTaskId") "phoneTaskId" else "pcTaskId"
+                val quoted = Json.encodeToString(String.serializer(), id)
+                val text = "{\"wallMs\": 1, \"harnessInvalid\": null, \"$field\": $quoted, \"$other\": null}"
+                val message = runCatching { RunJson.runRecordOf(file, text) }.exceptionOrNull()?.message.orEmpty()
+                val why = if (id.isBlank()) "be blank" else "contain control characters"
+                message.startsWith("$file is not what the harness writes: ") &&
+                    "'TaskId must not $why' exception in the decoder at path: \$.$field" in message
+            }
+        assertEquals(List(cells.size) { true }, refusals, cells.toString())
     }
 
     @Test
