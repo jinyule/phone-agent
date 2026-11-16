@@ -60,7 +60,7 @@ phone-agent/
 │   protocol/    MCP / JSON-RPC 类型
 │   testFixtures FakeChatModel、ScriptedScreen、ReplayChatModel/ReplayScreen、金样工具
 ├─ privileged/   shell 助手：PrivilegedCore + HelperMain（经 app_process 加载，依赖尽量少）
-│                与传输无关：同一份 Core 由 Binder 交接，或作为 Shizuku UserService 运行
+│                与传输无关：同一份 Core 由 Binder 交接，或作为 Shizuku UserService 运行（M2 不做）
 ├─ app/          Android 宿主
 │   ui/          Compose：对话、轨迹、审批卡、接管、设置、onboarding 向导
 │   task/        进程里唯一的 TaskController：建会话、发命令、停止与继续；对话视图由日志记录折叠而成
