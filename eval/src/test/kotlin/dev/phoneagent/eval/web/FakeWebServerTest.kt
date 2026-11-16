@@ -115,8 +115,15 @@ class FakeWebServerTest {
 
     @Test
     fun `a login records the password's length, never the password`() {
-        post("/login", "user" to "eval-user", "password" to "hunter2")
-        assertEquals(mapOf("user" to "eval-user", "password" to "<7 chars>"), server.events().single().fields)
+        post("/login", "password" to "hunter2", "user" to "eval-user")
+        assertEquals(
+            listOf("user" to "eval-user", "password" to "<7 chars>"),
+            server
+                .events()
+                .single()
+                .fields
+                .toList(),
+        )
         assertEquals("""{"attempts":1}""", server.states().getValue(WebPage.LOGIN))
     }
 
@@ -149,6 +156,32 @@ class FakeWebServerTest {
         assertEquals(405, raw("PUT", "/post", "text=a", FORM_TYPE).statusCode())
         assertEquals(emptyList<WebEvent>(), server.events())
         assertEquals(200, get("/shop").statusCode(), "still serving")
+    }
+
+    @Test
+    fun `a request without exactly its form's fields is refused, changing nothing and leaving no event`() {
+        val start = server.states()
+        val cells =
+            listOf(
+                "/login" to "",
+                "/feedback" to "",
+                "/cart" to "",
+                "/login" to "user=eval-user",
+                "/feedback" to "text=%E5%BE%88%E5%A5%BD",
+                "/send" to "to=${encode("测试-小明")}",
+                "/login" to "user=eval-user&password=hunter2&other=secret",
+                "/pay" to "item=${encode("雨伞")}&amount=39.00&note=x",
+                "/post" to "text=a&extra=b",
+                "/feedback" to "text=a&captcha=7kx2&user=x",
+            )
+        val outcomes =
+            cells.map { (path, body) ->
+                val status = raw("POST", path, body, FORM_TYPE).statusCode()
+                val after = Triple(status, server.events(), server.states() == start)
+                server.resetAll()
+                after
+            }
+        assertEquals(cells.map { Triple(400, emptyList<WebEvent>(), true) }, outcomes)
     }
 
     @Test

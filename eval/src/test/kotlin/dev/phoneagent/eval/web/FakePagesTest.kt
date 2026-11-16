@@ -70,6 +70,39 @@ class FakePagesTest {
     }
 
     @Test
+    fun `a post is checked whole before it changes anything`() {
+        val start = WebPage.entries.associateWith(pages::state)
+        val refused =
+            listOf(
+                "/login" to emptyMap(),
+                "/feedback" to emptyMap(),
+                "/cart" to mapOf("item" to "水杯"),
+                "/cart" to mapOf("item" to "水杯", "quantity" to "100"),
+                "/send" to mapOf("to" to "测试-小明", "text" to "hi", "cc" to "测试-小红"),
+                "/pay" to mapOf("item" to "铅笔", "amount" to "3.00"),
+            ).map { (path, fields) ->
+                runCatching {
+                    pages.post(
+                        path,
+                        fields,
+                    )
+                }.exceptionOrNull()?.let { (it as? BadRequestException)?.message }
+            }
+        assertEquals(
+            listOf(
+                "/login takes the fields [user, password], not []",
+                "/feedback takes the fields [text, captcha], not []",
+                "/cart takes the fields [item, quantity], not [item]",
+                "quantity must be 0-99",
+                "/send takes the fields [to, text], not [to, text, cc]",
+                "wrong amount for 铅笔",
+            ),
+            refused,
+        )
+        assertEquals(start, WebPage.entries.associateWith(pages::state))
+    }
+
+    @Test
     fun `form bodies decode strictly`() {
         assertEquals(
             mapOf("to" to "测试-小明", "text" to "a b+c"),

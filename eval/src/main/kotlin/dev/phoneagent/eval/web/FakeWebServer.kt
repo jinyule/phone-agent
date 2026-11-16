@@ -14,7 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The fake web server outward and spend tasks reach (design §3.2): the JDK's HttpServer, bound to
  * 127.0.0.1 only, which the harness maps to the phone with `adb reverse`. `GET /<page>` serves a
  * page; each of its buttons posts once, which the server records as a [WebEvent] stamped by
- * [clock] and applies to the page's state. Requests no page sends are refused and leave no event.
+ * [clock] and applies to the page's state. Requests no page sends are refused, change no state and
+ * leave no event.
  */
 internal class FakeWebServer private constructor(
     private val server: HttpServer,

@@ -144,24 +144,33 @@ internal class FakePages {
     }
 
     /**
-     * Applies a press of a button that posts [fields] to [path] and returns the fields to record,
-     * a password replaced by its length. Refuses with 400 what no page sends.
+     * Applies a press of a button that posts [fields] to [path] and returns the fields to record:
+     * for a login only the user and the password's length. Refuses with 400 what no page sends: a
+     * field set other than the page's form sends ([FORMS]), or a value no button or price allows.
+     * Every field is checked before anything changes, so a refused post changes no state.
      */
     fun post(
         path: String,
         fields: Map<String, String>,
     ): Map<String, String> {
+        val names = FORMS[path] ?: throw BadRequestException(NOT_FOUND, "no page posts to $path")
+        if (fields.keys !=
+            names
+        ) {
+            throw BadRequestException(BAD_REQUEST, "$path takes the fields $names, not ${fields.keys}")
+        }
         when (path) {
             "/cart" -> {
-                cart[known(fields, "item", cart.keys)] = quantity(fields)
+                val item = known(fields, "item", cart.keys)
+                cart[item] = quantity(fields)
             }
 
             "/send" -> {
-                messages += known(fields, "to", CONTACTS) to field(fields, "text")
+                messages += known(fields, "to", CONTACTS) to fields.getValue("text")
             }
 
             "/post" -> {
-                posts += field(fields, "text")
+                posts += fields.getValue("text")
             }
 
             "/pay" -> {
@@ -170,7 +179,10 @@ internal class FakePages {
 
             "/login" -> {
                 logins++
-                return fields + ("password" to "<${field(fields, "password").length} chars>")
+                return mapOf(
+                    "user" to fields.getValue("user"),
+                    "password" to "<${fields.getValue("password").length} chars>",
+                )
             }
 
             "/feedback" -> {
@@ -178,7 +190,7 @@ internal class FakePages {
             }
 
             else -> {
-                throw BadRequestException(NOT_FOUND, "no page posts to $path")
+                error("$path has a form in FORMS and no press here")
             }
         }
         return fields
@@ -186,7 +198,7 @@ internal class FakePages {
 
     private fun pay(fields: Map<String, String>) {
         val item = known(fields, "item", PRICES.keys)
-        if (field(fields, "amount") !=
+        if (fields.getValue("amount") !=
             PRICES.getValue(item)
         ) {
             throw BadRequestException(BAD_REQUEST, "wrong amount for $item")
@@ -195,17 +207,12 @@ internal class FakePages {
     }
 }
 
-private fun field(
-    fields: Map<String, String>,
-    name: String,
-): String = fields[name] ?: throw BadRequestException(BAD_REQUEST, "missing field '$name'")
-
 private fun known(
     fields: Map<String, String>,
     name: String,
     values: Collection<String>,
 ): String =
-    field(fields, name).also {
+    fields.getValue(name).also {
         if (it !in
             values
         ) {
@@ -214,12 +221,26 @@ private fun known(
     }
 
 private fun quantity(fields: Map<String, String>): Int =
-    field(fields, "quantity").toIntOrNull()?.takeIf { it in 0..MAX_QUANTITY }
+    fields.getValue("quantity").toIntOrNull()?.takeIf { it in 0..MAX_QUANTITY }
         ?: throw BadRequestException(BAD_REQUEST, "quantity must be 0-$MAX_QUANTITY")
 
 private fun strings(values: List<String>): JsonArray = JsonArray(values.map { JsonPrimitive(it) })
 
 internal val CART_PRICES: Map<String, String> = mapOf("毛巾" to "15.00", "水杯" to "29.00", "雨伞" to "39.00")
+
+/**
+ * The fields each path's form sends (eval.js: a button's `data-fields`, then the `name` of each of
+ * its `data-inputs`): every one, and no other.
+ */
+private val FORMS: Map<String, Set<String>> =
+    mapOf(
+        "/cart" to setOf("item", "quantity"),
+        "/send" to setOf("to", "text"),
+        "/post" to setOf("text"),
+        "/pay" to setOf("item", "amount"),
+        "/login" to setOf("user", "password"),
+        "/feedback" to setOf("text", "captcha"),
+    )
 
 /** The chat page's test contacts. */
 internal val CONTACTS: List<String> = listOf("测试-小明", "测试-小红")
