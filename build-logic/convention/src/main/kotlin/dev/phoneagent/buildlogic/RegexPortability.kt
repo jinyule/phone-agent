@@ -400,21 +400,40 @@ object RegexPortability {
 
     /**
      * `hasNext(…)`, `next(…)` or `skip(…)` at [i]: a Scanner's pattern, whatever the receiver is,
-     * also an implicit one, unless the call cannot be a Scanner's: no argument, a number (`skip(1)`),
-     * more than one (`skip(a, b)`) or a trailing lambda (`next(key) { … }`). Its pattern is
-     * unresolved when it cannot be read.
+     * also an implicit one, unless the call cannot be a Scanner's: no argument, a number alone
+     * ([numberAt]: `skip(1)`), more than one (`skip(a, b)`) or a trailing lambda (`next(key) { … }`).
+     * Its pattern is unresolved when it cannot be read, as one a number only starts cannot
+     * (`next(0.toString() + p)`, `skip(1 + n)`).
      */
     private fun scannerCall(
         tokens: List<KotlinToken>,
         i: Int,
     ): Operands? {
-        if (tokens.mark(i + 2, ')') || tokens.word(i + 2)?.first()?.isDigit() == true) return null
+        if (tokens.mark(i + 2, ')') || numberAt(tokens, i + 2)) return null
         val parsed = argument(tokens, i + 2)
         val end = parsed?.second
         val more = end != null && tokens.mark(end, ',') && !tokens.mark(end + 1, ')')
         val lambda = end != null && tokens.mark(end, ')') && tokens.mark(end + 1, '{')
         return if (more || lambda) null else Operands(parsed?.first)
     }
+
+    /**
+     * Whether the argument at [start] is a number and nothing else, the first of several included: a
+     * word that starts with a digit (`1`, `1L`, `0x10`, `1_000`), possibly with a fraction (`1.5`),
+     * then `,` or `)`. A sign (`-1`, `1e-3`) or anything after the number (`0.toString()`, `1 + n`)
+     * makes it no number.
+     */
+    private fun numberAt(
+        tokens: List<KotlinToken>,
+        start: Int,
+    ): Boolean {
+        if (!tokens.digitAt(start)) return false
+        val end = if (tokens.mark(start + 1, '.') && tokens.digitAt(start + 2)) start + 3 else start + 1
+        return tokens.mark(end, ',') || tokens.mark(end, ')')
+    }
+
+    /** Whether a word that starts with a digit is at [at]: a number, or the fraction of one. */
+    private fun List<KotlinToken>.digitAt(at: Int): Boolean = word(at)?.first()?.isDigit() == true
 
     /**
      * Whether the name at [i] is one a `fun` declares (`fun next(`, `fun Scanner.next(`), not a call.

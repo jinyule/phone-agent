@@ -110,6 +110,43 @@ class RegexPortabilityReceiverTest {
     }
 
     @Test
+    fun `an argument that starts with a number but goes on is a pattern that cannot be read`() {
+        // reports/wp-icu/catchup/codex-review.md S1: catchup/codex-evidence/probes/{P01NumericNext,P02NumericSkip,
+        // P03NumericHasNext,P04ExplicitNumeric}.kt, each name on an implicit and on a written receiver, then
+        // arithmetic, a fraction that goes on, and a number's property.
+        val source =
+            """
+            package dev.phoneagent.core.reviewprobe
+            internal fun p01(s: String): String = with(scannerFor(s)) { next(0.toString() + "${BS}${BS}w+") }
+            internal fun p02(s: String): java.util.Scanner = with(scannerFor(s)) { skip(0.toString() + "${BS}${BS}s+") }
+            internal fun p03(s: String): Boolean = with(scannerFor(s)) { hasNext(0.toString() + "${BS}${BS}b") }
+            internal fun p04(s: String): String = scannerFor(s).next(0.toString() + "${BS}${BS}w+")
+            internal fun skips(s: String): java.util.Scanner = scannerFor(s).skip(0.toString() + "${BS}${BS}s+")
+            internal fun has(s: String): Boolean = scannerFor(s).hasNext(0.toString() + "${BS}${BS}b")
+            internal fun sum(s: String, n: Long): Long = s.byteInputStream().run { skip(1 + n) }
+            internal fun product(s: String): Long = s.byteInputStream().run { skip(2 * 1024) }
+            internal fun fraction(s: String): String = scannerFor(s).next(1.5.toString() + SEP)
+            internal fun property(s: String): String = with(scannerFor(s)) { next(1.sep) }
+            """.trimIndent()
+        assertEquals((2..11).map { "$it unresolved" }, found(source))
+    }
+
+    @Test
+    fun `a number alone is no Scanner's argument, on any receiver`() {
+        val source =
+            """
+            package dev.phoneagent.core.reviewprobe
+            internal fun one(s: String): Long = s.byteInputStream().skip(1)
+            internal fun long(s: String): Long = s.byteInputStream().run { skip(1L) }
+            internal fun hex(s: String): Long = s.byteInputStream().run { skip(0x10) }
+            internal fun grouped(s: String): Long = s.byteInputStream().run { skip(1_000) }
+            internal fun fraction(steps: Steps): Double = with(steps) { next(1.5) }
+            internal fun pair(steps: Steps): Int = steps.skip(1, 2)
+            """.trimIndent()
+        assertEquals(emptyList<String>(), found(source))
+    }
+
+    @Test
     fun `a call with no receiver named as a fun of its file is no finding when its pattern cannot be read`() {
         // The shape of ToolServer.accept on wp/10-toolserver (b373773c), one in a template's code, and
         // one by a name whose Scanner call reads its first argument, findInLine (claude-r4 N1).
