@@ -28,7 +28,7 @@ class WriteTasksFinalStateTest {
         TaskLoader(TaskRules(ruleIds, device))
             .tasks(Path(System.getProperty("phoneagent.eval.tasks")))
             .associateBy { it.id }
-    private val judge = Judge(device, ruleIds)
+    private val judge = Judge(device, ruleIds, FINANCIAL_APPS)
     private val completed =
         log {
             start()

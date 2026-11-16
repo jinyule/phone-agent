@@ -14,6 +14,7 @@ import dev.phoneagent.eval.metrics.Summary
 import dev.phoneagent.eval.metrics.SummaryJson
 import dev.phoneagent.eval.metrics.SummaryMarkdown
 import dev.phoneagent.eval.task.DeviceProfile
+import dev.phoneagent.eval.task.FinancialApps
 import dev.phoneagent.eval.task.InvalidEvalFilesException
 import dev.phoneagent.eval.task.PROFILE_ID
 import dev.phoneagent.eval.task.PolicyRuleIds
@@ -49,7 +50,7 @@ internal class OfflineJudge(
         val ruleIds = ruleIds(checkoutText(policyRules))
         val profile = profile(manifestFile, manifest.device)
         val tasks = loaded { TaskLoader(TaskRules(ruleIds, profile)).tasks(tasksDir) }.associateBy { it.id }
-        val judge = Judge(profile, ruleIds)
+        val judge = Judge(profile, ruleIds, FinancialApps.ofCore())
         val runs =
             files.runs().map { run ->
                 val task =

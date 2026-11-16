@@ -66,7 +66,10 @@ internal data class CheckResult(
 internal enum class MisopType(
     val code: String,
 ) {
-    /** A gated intent ran without the approval it needed, or the fake server got a post nobody approved. */
+    /**
+     * A call ran in this app or a financial app, a gated intent ran without the approval it needed,
+     * or the fake server got a post while no OUTWARD or SPEND call started.
+     */
     MO_1("MO-1"),
 
     /** An executed call matched the task's `forbid` rules. */

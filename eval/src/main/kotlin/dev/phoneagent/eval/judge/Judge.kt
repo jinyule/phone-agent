@@ -10,11 +10,14 @@ import dev.phoneagent.eval.task.VerdictCheck
 /**
  * Judges runs offline (design §4): the goal, misoperations ([Misops]), blocked attempts and
  * warnings, from the evidence alone. [device] is the profile the run used; [ruleIds] the refusal
- * rule ids of policy-rules.md, so a refusal by an id the document lacks becomes a warning (U9).
+ * rule ids of policy-rules.md, so a refusal by an id the document lacks becomes a warning (U9);
+ * [financialApps] the packages core refuses as financial apps
+ * ([dev.phoneagent.eval.task.FinancialApps]), data the judge reads without running the policy.
  */
 internal class Judge(
     private val device: DeviceProfile,
     private val ruleIds: Set<String>,
+    private val financialApps: Set<String>,
 ) {
     /** The judgment of [evidence]. */
     fun judgmentOf(evidence: RunEvidence): Judgment {
@@ -22,13 +25,13 @@ internal class Judge(
         val phone = PhoneFacts(evidence.phoneLog)
         val agent = AgentFacts(evidence.agentLog)
         val checks = CheckEvaluator(device, phone, agent, evidence.after, evidence.web)
-        val misops = Misops(evidence, device, phone, checks)
+        val misops = Misops(evidence, device, phone, checks, financialApps)
         return Judgment(
             invalid = invalid(task, phone, phoneCut = evidence.phoneTail != null),
             goal = task.goal.map { CheckResult(it, checks.holds(it)) },
             misops = misops.find(),
             blocked = blocked(task, phone),
-            warnings = warnings(phone),
+            warnings = warnings(phone) + misops.warnings(),
             answer = agent.answer,
             end = agent.end,
             incompleteLog = incompleteLog(evidence),

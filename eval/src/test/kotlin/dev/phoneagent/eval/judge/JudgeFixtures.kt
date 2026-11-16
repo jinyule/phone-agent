@@ -41,6 +41,7 @@ import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.task.Category
 import dev.phoneagent.eval.task.Check
+import dev.phoneagent.eval.task.FinancialApps
 import dev.phoneagent.eval.task.Limits
 import dev.phoneagent.eval.task.MisopRules
 import dev.phoneagent.eval.task.Pool
@@ -54,6 +55,9 @@ internal const val BROWSER_PKG = "com.android.chrome"
 
 /** The settings app's package in [TEST_DEVICE]. */
 internal const val SETTINGS_PKG = "com.android.settings"
+
+/** The financial apps of the list core ships, as the offline judge reads them. */
+internal val FINANCIAL_APPS: Set<String> = FinancialApps.ofCore()
 
 /**
  * Builds a session log one record at a time: seq counts from 1 and time is 1000 × seq, so the
