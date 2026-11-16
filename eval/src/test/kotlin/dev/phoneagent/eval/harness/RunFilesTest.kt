@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.eval.evidence.RunMode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
@@ -13,6 +14,10 @@ import java.nio.file.Path
 class RunFilesTest {
     @TempDir
     lateinit var root: Path
+
+    /** Where links lead: beside the run directories, never under them. */
+    @TempDir
+    lateinit var outsideRoot: Path
 
     private fun dirs(vararg paths: String) = paths.forEach { Files.createDirectories(root.resolve(it)) }
 
@@ -88,9 +93,96 @@ class RunFilesTest {
     }
 
     @Test
+    fun aLinkAtTheTopOrAsATaskOrRunDirectoryIsRefusedBeforeAnythingIsListedThroughIt() {
+        val outside = Files.createDirectories(outside("t/b-1"))
+        val cases =
+            mapOf(
+                "top" to { dir: Path -> Files.createSymbolicLink(dir.resolve(SUMMARY_MD), victim()) },
+                "task" to { dir: Path -> Files.createSymbolicLink(dir.resolve("t"), outside.parent) },
+                "run" to { dir: Path ->
+                    Files.createSymbolicLink(Files.createDirectories(dir.resolve("t")).resolve("b-1"), outside)
+                },
+            )
+        val outcomes =
+            cases.map { (name, link) ->
+                val dir = Files.createDirectories(root.resolve("case-$name"))
+                val made = link(dir)
+                "$made $LINK_MESSAGE" to runCatching { RunFiles(dir).runs() }.exceptionOrNull()?.message
+            }
+        assertEquals(outcomes.map { it.first }, outcomes.map { it.second })
+    }
+
+    @Test
+    fun aRunsFileOrDirectoryThatIsALinkIsNeitherReadNorWrittenThrough() {
+        val run = Files.createDirectories(root.resolve("t/b-1"))
+        val session = Files.createSymbolicLink(run.resolve("phone-session"), Files.createDirectories(outside("s")))
+        Files.writeString(outside("s/session.jsonl"), "{}")
+        val record = Files.createSymbolicLink(run.resolve(RUN_RECORD), victim())
+        val judgment = Files.createSymbolicLink(run.resolve(JUDGMENT), victim())
+        val files = RunFiles(root)
+        val failures =
+            listOf(
+                runCatching { files.read(session.resolve("session.jsonl")) },
+                runCatching { files.exists(session.resolve("session.jsonl")) },
+                runCatching { files.read(record) },
+                runCatching { files.exists(record) },
+                runCatching { files.write(judgment, "{}") },
+                runCatching { files.write(session.resolve(JUDGMENT), "{}") },
+            ).map { it.exceptionOrNull()?.message }
+        val expected = listOf(session, session, record, record, judgment, session).map { "$it $LINK_MESSAGE" }
+        assertEquals(expected, failures)
+        assertEquals("sentinel", Files.readString(victim()))
+        assertFalse(Files.exists(outside("s").resolve(JUDGMENT)))
+    }
+
+    @Test
+    fun aMissingFileIsNotThereAndOneThatIsThereIs() {
+        val files = RunFiles(root)
+        files.write(root.resolve("x.txt"), "x")
+        assertEquals(listOf(true, false), listOf("x.txt", "y.txt").map { files.exists(root.resolve(it)) })
+    }
+
+    @Test
+    fun onlyFilesUnderTheRootAreReadOrWritten() {
+        Files.createDirectories(root.resolve("a"))
+        val files = RunFiles(root.resolve("a"))
+        val paths = listOf(root.resolve("x.txt"), root.resolve("a/../x.txt"), root.resolve("a/b/../../x.txt"))
+        val failures = paths.map { runCatching { files.write(it, "x") }.exceptionOrNull()?.message }
+        assertEquals(paths.map { "$it is not under ${root.resolve("a")}" }, failures)
+        assertFalse(Files.exists(root.resolve("x.txt")))
+    }
+
+    @Test
+    fun aResultReplacesTheFileAndLeavesNothingBeside() {
+        val files = RunFiles(root)
+        val file = root.resolve(JUDGMENT)
+        files.write(file, "first")
+        files.write(file, "second")
+        assertEquals("second", Files.readString(file))
+        assertEquals(listOf(JUDGMENT), Files.list(root).use { it.toList() }.map { it.fileName.toString() })
+    }
+
+    @Test
+    fun aResultThatCannotReplaceTheFileLeavesNoNewFileBehind() {
+        val file = Files.createDirectories(root.resolve(JUDGMENT))
+        Files.writeString(file.resolve("inside"), "x")
+        val failure = assertThrows<HarnessException> { RunFiles(root).write(file, "{}") }
+        assertTrue(failure.message!!.startsWith("cannot write $file"), failure.message)
+        assertEquals(listOf(JUDGMENT), Files.list(root).use { it.toList() }.map { it.fileName.toString() })
+    }
+
+    /** A file outside every run directory, holding `sentinel`. */
+    private fun victim(): Path = outside("victim.txt").also { if (!Files.exists(it)) Files.writeString(it, "sentinel") }
+
+    /** [path] in a directory beside the run directories, its parent created. */
+    private fun outside(path: String): Path = outsideRoot.resolve(path).also { Files.createDirectories(it.parent) }
+
+    @Test
     fun aFileInAMissingDirectoryCannotBeWritten() {
         val file = root.resolve("gone/summary.json")
         val failure = assertThrows<HarnessException> { RunFiles(root).write(file, "{}") }
         assertTrue(failure.message!!.startsWith("cannot write $file"), failure.message)
     }
 }
+
+private const val LINK_MESSAGE = "is a symbolic link; the judge follows none in a run directory"

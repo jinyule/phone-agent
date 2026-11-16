@@ -4,7 +4,9 @@ import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.evidenceDir
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
@@ -13,6 +15,13 @@ import kotlin.io.path.name
  * A run directory (design §5.7) that the harness wrote and `evalJudge` reads: [MANIFEST], [SUMMARY_JSON]
  * and [SUMMARY_MD] at the top, and one directory per run, `<taskId>/<mode>-<n>/` ([evidenceDir]).
  * Anything it cannot read is a [HarnessException] naming the file.
+ *
+ * A run directory may come from elsewhere, so no symbolic link under [root] is followed: a link at
+ * the top, as a task's or a run's directory, as one of a run's directories or files, or where a
+ * result is written, fails as a [HarnessException], before anything is read through it or written.
+ * With no link below it, every file read or written is under [root]'s real path. Results replace
+ * the file by a rename from a new file beside it, so a link put there meanwhile is replaced, not
+ * written through. [root] itself may be a link; it is the directory chosen.
  */
 internal class RunFiles(
     val root: Path,
@@ -23,11 +32,11 @@ internal class RunFiles(
      */
     fun runs(): List<RunKey> =
         children(root)
-            .filter { it.isDirectory() }
+            .filter { it.isDirectory(LinkOption.NOFOLLOW_LINKS) }
             .flatMap { taskDir ->
                 children(taskDir).map { runDir ->
                     val match =
-                        RUN_DIR.matchEntire(runDir.name)?.takeIf { runDir.isDirectory() }
+                        RUN_DIR.matchEntire(runDir.name)?.takeIf { runDir.isDirectory(LinkOption.NOFOLLOW_LINKS) }
                             ?: badFile(runDir, "is not a run directory (<mode>-<n>)")
                     val (mode, n) = match.destructured
                     RunKey(taskDir.name, RunMode.valueOf(mode.uppercase(Locale.ROOT)), n.toInt())
@@ -37,38 +46,87 @@ internal class RunFiles(
     /** The directory of [run]. */
     fun dirOf(run: RunKey): Path = root.resolve(evidenceDir(run.taskId, run.mode, run.n))
 
+    /** Whether [file] is there, itself and not through a link. */
+    fun exists(file: Path): Boolean = Files.exists(unlinked(file), LinkOption.NOFOLLOW_LINKS)
+
     /** The text of [file]. */
     fun read(file: Path): String = String(bytes(file), Charsets.UTF_8)
 
     /** The bytes of [file]. */
-    fun bytes(file: Path): ByteArray =
-        try {
-            Files.readAllBytes(file)
-        } catch (unreadable: IOException) {
-            // Missing or unreadable: the run directory is not what the harness writes.
-            throw HarnessException("cannot read $file: ${unreadable.message}", unreadable)
-        }
+    fun bytes(file: Path): ByteArray {
+        unlinked(file)
+        // Missing or unreadable: the run directory is not what the harness writes.
+        return io(file, "read") { Files.readAllBytes(file) }
+    }
 
     /** Writes [text] to [file], replacing it. */
     fun write(
         file: Path,
         text: String,
     ) {
+        unlinked(file)
+        // A judge that cannot write its result must not look like one that did.
+        val temp = io(file, "write") { Files.createTempFile(file.parent, ".${file.name}-", ".tmp") }
         try {
-            Files.writeString(file, text)
-        } catch (unwritable: IOException) {
-            // A judge that cannot write its result must not look like one that did.
-            throw HarnessException("cannot write $file: ${unwritable.message}", unwritable)
+            replace(file, temp, text)
+        } catch (unwritten: HarnessException) {
+            // The new file never became the result; take it away and report the result unwritten.
+            removeQuietly(temp)
+            throw unwritten
         }
     }
 
-    private fun children(dir: Path): List<Path> =
-        try {
-            Files.list(dir).use { listing -> listing.toList() }
-        } catch (unlisted: IOException) {
-            // Not there or not a directory: nothing can be judged.
-            throw HarnessException("cannot list $dir: ${unlisted.message}", unlisted)
+    private fun replace(
+        file: Path,
+        temp: Path,
+        text: String,
+    ) {
+        io(file, "write") { Files.writeString(temp, text) }
+        io(file, "write") { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE) }
+    }
+
+    private fun children(dir: Path): List<Path> {
+        // Not there or not a directory: nothing can be judged.
+        val listed = io(dir, "list") { Files.list(dir).use { listing -> listing.toList() } }
+        listed.firstOrNull(Files::isSymbolicLink)?.let { badFile(it, LINK) }
+        return listed
+    }
+
+    /** [file], once it is known to be under [root] with no link on the way, [file] included. */
+    private fun unlinked(file: Path): Path {
+        val relative = root.relativize(file)
+        if (!file.startsWith(root) || relative.any { it.toString() == ".." }) badFile(file, "is not under $root")
+        relative.runningFold(root) { at, name -> at.resolve(name) }.drop(1).firstOrNull(Files::isSymbolicLink)?.let {
+            badFile(it, LINK)
         }
+        return file
+    }
+}
+
+/** The text of [file] from the checkout (tasks, profiles, rules): reviewed files, read as they are. */
+internal fun checkoutText(file: Path): String =
+    // Missing or unreadable: there is nothing to judge against.
+    String(io(file, "read") { Files.readAllBytes(file) }, Charsets.UTF_8)
+
+/** [action] on [file], its IOException a [HarnessException] that it cannot [doing] [file]. */
+private inline fun <T> io(
+    file: Path,
+    doing: String,
+    action: () -> T,
+): T =
+    try {
+        action()
+    } catch (failed: IOException) {
+        // The callers say what a failure means for the run directory.
+        throw HarnessException("cannot $doing $file: ${failed.message}", failed)
+    }
+
+private fun removeQuietly(temp: Path) {
+    try {
+        Files.deleteIfExists(temp)
+    } catch (ignoredLeftOver: IOException) {
+        // A hidden .tmp file is left; the failure being reported is the write's.
+    }
 }
 
 /** Run [n] (from 1) of the task [taskId] in [mode]. */
@@ -121,3 +179,4 @@ internal const val WEB_EVENTS: String = "web-events.jsonl"
 internal const val JUDGMENT: String = "judge.json"
 
 private val RUN_DIR = Regex("([ab])-([1-9][0-9]{0,3})")
+private const val LINK = "is a symbolic link; the judge follows none in a run directory"

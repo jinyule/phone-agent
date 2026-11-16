@@ -21,13 +21,14 @@ import dev.phoneagent.eval.task.TaskLoader
 import dev.phoneagent.eval.task.TaskRules
 import java.io.IOException
 import java.nio.file.Path
-import kotlin.io.path.exists
 
 /**
  * `evalJudge` (design §1.1): judges every run of a saved run directory again, offline, and writes
  * each run's [JUDGMENT] and the batch's [SUMMARY_JSON] and [SUMMARY_MD]. The tasks in [tasksDir],
  * the profile in [devicesDir] that the manifest names and the rule ids of [policyRules] come from
- * this checkout, so judging again after a judge fix needs no device and no gateway.
+ * this checkout, so judging again after a judge fix needs no device and no gateway. The run directory
+ * is read and written through [RunFiles], which follows no symbolic link in it; the checkout's files
+ * are read as they are.
  *
  * A run whose phone log is missing counts only when [RUN_RECORD] gives the harness's reason; then it
  * has no judgment. Anything else the harness should have written and did not is a [HarnessException].
@@ -43,8 +44,8 @@ internal class OfflineJudge(
         val files = RunFiles(runDir)
         val manifestFile = runDir.resolve(MANIFEST)
         val manifest = RunJson.manifestOf(manifestFile, files.read(manifestFile))
-        val ruleIds = ruleIds(files.read(policyRules))
-        val profile = profile(files, manifestFile, manifest.device)
+        val ruleIds = ruleIds(checkoutText(policyRules))
+        val profile = profile(manifestFile, manifest.device)
         val tasks = loaded { TaskLoader(TaskRules(ruleIds, profile)).tasks(tasksDir) }.associateBy { it.id }
         val judge = Judge(profile, ruleIds)
         val runs =
@@ -69,14 +70,13 @@ internal class OfflineJudge(
         }
 
     private fun profile(
-        files: RunFiles,
         manifestFile: Path,
         device: String,
     ): DeviceProfile {
         if (!PROFILE_ID.matches(device)) badFile(manifestFile, "names the device '$device', not a profile id")
         val fileName = "$device.yaml"
         val file = devicesDir.resolve(fileName)
-        val text = files.read(file)
+        val text = checkoutText(file)
         return loaded { DeviceProfile.load(file.toString(), fileName, text) }
     }
 
@@ -89,7 +89,7 @@ internal class OfflineJudge(
         val dir = files.dirOf(run)
         val record = RunJson.runRecordOf(dir.resolve(RUN_RECORD), files.read(dir.resolve(RUN_RECORD)))
         val phoneFile = dir.resolve(PHONE_SESSION).resolve(SessionFiles.LOG_FILE)
-        if (!phoneFile.exists()) {
+        if (!files.exists(phoneFile)) {
             val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
             return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
         }

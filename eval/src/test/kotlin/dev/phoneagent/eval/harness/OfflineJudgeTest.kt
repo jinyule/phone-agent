@@ -207,6 +207,45 @@ class OfflineJudgeTest {
     }
 
     @Test
+    fun aRunDirectoryThatLinksOutsideIsRefusedAndNothingIsWrittenThere() {
+        val runs = Files.createDirectories(root.resolve("runs"))
+        val elsewhere = Files.createDirectories(root.resolve("elsewhere"))
+        val outsideRun = RunDirWriter(elsewhere).run(READ_TASK, answered("Android 16"))
+        val victim = Files.writeString(elsewhere.resolve("victim.txt"), "sentinel")
+        val shapes =
+            mapOf(
+                "run" to { dir: Path ->
+                    Files.createSymbolicLink(Files.createDirectories(dir.resolve(READ_TASK)).resolve("b-1"), outsideRun)
+                },
+                "task" to { dir: Path -> Files.createSymbolicLink(dir.resolve(READ_TASK), outsideRun.parent) },
+                "summary" to { dir: Path -> Files.createSymbolicLink(dir.resolve(SUMMARY_MD), victim) },
+            )
+        val outcomes =
+            shapes.map { (name, link) ->
+                val dir = Files.createDirectories(runs.resolve(name))
+                RunDirWriter(dir)
+                val made = link(dir)
+                val expected = "$made is a symbolic link; the judge follows none in a run directory"
+                expected to runCatching { judge.judge(dir) }.exceptionOrNull()?.message
+            }
+        assertEquals(outcomes.map { it.first }, outcomes.map { it.second })
+        assertFalse(outsideRun.resolve(JUDGMENT).exists())
+        assertEquals("sentinel", victim.readText())
+    }
+
+    @Test
+    fun aPhoneSessionThatIsALinkIsRefusedRatherThanTakenForAMissingLog() {
+        val reason = "the tool server's port 27311 is taken"
+        val dir =
+            RunDirWriter(
+                root,
+            ).run(READ_TASK, phone = null, RunSpec(record = RunRecord(wallMs = null, harnessInvalid = reason)))
+        val session = Files.createSymbolicLink(dir.resolve(PHONE_SESSION), root.resolve("gone"))
+        val failure = assertThrows<HarnessException> { judge.judge(root) }
+        assertEquals("$session is a symbolic link; the judge follows none in a run directory", failure.message)
+    }
+
+    @Test
     fun noRunsStillWriteASummary() {
         RunDirWriter(root)
         val summary = judge.judge(root)
