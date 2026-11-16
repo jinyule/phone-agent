@@ -251,19 +251,14 @@ class RegexPortabilityTest {
     }
 
     @Test
-    fun `a get with no body keeps the value, a getter after an annotation with a use-site target does not`() {
-        // `@get:` before a getter does not compile (claude-r4 N2): the second half pins only that the getter
-        // check reads past a use-site target, which code that compiles has before a property alone.
+    fun `a get with no body keeps the value`() {
         val source =
             """
             private val bare = "a.b"
                 private get
             val a = Regex(bare)
-            val targeted = "x"
-                @get:Suppress("x") get() = field + "."
-            val b = Regex(targeted)
             """.trimIndent()
-        assertEquals(listOf("3 .", "6 unresolved"), found(source))
+        assertEquals(listOf("3 ."), found(source))
     }
 
     @Test

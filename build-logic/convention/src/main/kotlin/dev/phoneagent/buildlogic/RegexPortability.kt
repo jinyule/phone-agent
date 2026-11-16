@@ -825,12 +825,12 @@ object RegexPortability {
 
             /**
              * The index after the annotation whose `@` is at [at]: `@A`, `@a.B`, with its arguments, or the
-             * annotations in brackets (`@[A B]`). One with a use-site target (`@get:A`, `@get:[A]`) is read
-             * the same way; code that compiles has it before a property, never before a getter.
+             * annotations in brackets (`@[A B]`). One with a use-site target (`@get:A`) ends at its `:`,
+             * where no getter starts; code that compiles has it before a property, never before a getter.
              */
             private fun annotationEnd(at: Int): Int {
                 var i = at + 1
-                while (tokens.word(i) != null && (tokens.mark(i + 1, '.') || tokens.mark(i + 1, ':'))) i += 2
+                while (tokens.word(i) != null && tokens.mark(i + 1, '.')) i += 2
                 return if (tokens.mark(i, '[')) after(i, '[', ']') else after(i + 1, '(', ')')
             }
 
