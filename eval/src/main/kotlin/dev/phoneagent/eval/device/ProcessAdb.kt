@@ -2,7 +2,6 @@ package dev.phoneagent.eval.device
 
 import dev.phoneagent.core.ExcludeFromCoverage
 import java.io.IOException
-import java.io.InputStream
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ExecutionException
@@ -14,8 +13,10 @@ import kotlin.concurrent.thread
 /**
  * [Adb] through the host's adb binary [adb], at the device [serial]. Each command is one process
  * started from an argument list, with no host shell in between; its stdin is the command's
- * [AdbCommand.stdin] or closed at once. A command still running after [timeout] is destroyed, and
- * fails.
+ * [AdbCommand.stdin] or closed at once. One deadline, [timeout] after the start, covers writing the
+ * stdin, the process ending and reading both of its outputs: whatever is not done by then fails
+ * with [AdbException], as does a write or a read that fails. The process is destroyed before [run]
+ * returns or throws; on success it has ended already.
  */
 @ExcludeFromCoverage(reason = "spawns the host adb binary")
 internal class ProcessAdb(
@@ -29,18 +30,12 @@ internal class ProcessAdb(
 
     override fun run(command: AdbCommand): AdbOutput {
         val process = start(command)
-        val stdout = drain(process.inputStream)
-        val stderr = drain(process.errorStream)
-        process.outputStream.use { stream -> command.stdin?.let(stream::write) }
-        if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        try {
+            return finish(process, command, deadline)
+        } finally {
             process.destroyForcibly()
-            throw AdbException("${command.line} did not end within $timeout")
         }
-        return AdbOutput(
-            process.exitValue(),
-            collect(stdout, command),
-            collect(stderr, command).toString(Charsets.UTF_8),
-        )
     }
 
     private fun start(command: AdbCommand): Process =
@@ -51,22 +46,47 @@ internal class ProcessAdb(
             throw AdbException("cannot start $adb", unstartable)
         }
 
-    private fun collect(
-        output: FutureTask<ByteArray>,
+    /** The output of [process] once it took its input and ended, all by [deadline] ([System.nanoTime]). */
+    private fun finish(
+        process: Process,
         command: AdbCommand,
-    ): ByteArray =
+        deadline: Long,
+    ): AdbOutput {
+        val stdout = background { process.inputStream.use { it.readAllBytes() } }
+        val stderr = background { process.errorStream.use { it.readAllBytes() } }
+        val stdin = background { process.outputStream.use { stream -> command.stdin?.let(stream::write) } }
+        val late = "${command.line} did not end within $timeout"
+        await(stdin, deadline, late, "cannot write the input of ${command.line}")
+        if (!process.waitFor(remaining(deadline), TimeUnit.NANOSECONDS)) throw AdbException(late)
+        // Ended, but something it started may still hold a pipe (an adb server it forked).
+        val open = "${command.line} left its output open"
+        val unreadable = "cannot read the output of ${command.line}"
+        return AdbOutput(
+            process.exitValue(),
+            await(stdout, deadline, open, unreadable),
+            await(stderr, deadline, open, unreadable).toString(Charsets.UTF_8),
+        )
+    }
+
+    /** What [task] gives by [deadline]; [AdbException] with [late] when it is not done, [failed] when it threw. */
+    private fun <T> await(
+        task: FutureTask<T>,
+        deadline: Long,
+        late: String,
+        failed: String,
+    ): T =
         try {
-            output.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
-        } catch (open: TimeoutException) {
-            // The process ended but something it started still holds the pipe (an adb server it forked).
-            throw AdbException("${command.line} left its output open", open)
-        } catch (unreadable: ExecutionException) {
-            // Reading the pipe failed: what the command printed is lost, so nothing can be read from it.
-            throw AdbException("cannot read the output of ${command.line}", unreadable)
+            task.get(remaining(deadline), TimeUnit.NANOSECONDS)
+        } catch (notDone: TimeoutException) {
+            // The deadline passed first: run destroys the process; the task's daemon thread ends with its pipe.
+            throw AdbException(late, notDone)
+        } catch (broken: ExecutionException) {
+            // The pipe failed (the process ended before it read its input, say): the command did not run whole.
+            throw AdbException(failed, broken)
         }
 
-    private fun drain(stream: InputStream): FutureTask<ByteArray> =
-        FutureTask { stream.use { it.readAllBytes() } }.also { task ->
-            thread(isDaemon = true, name = "adb-output") { task.run() }
-        }
+    private fun remaining(deadline: Long): Long = maxOf(0, deadline - System.nanoTime())
+
+    private fun <T> background(work: () -> T): FutureTask<T> =
+        FutureTask<T> { work() }.also { task -> thread(isDaemon = true, name = "adb-pipe") { task.run() } }
 }
