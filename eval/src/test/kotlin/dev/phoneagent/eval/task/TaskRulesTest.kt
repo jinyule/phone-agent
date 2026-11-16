@@ -113,10 +113,15 @@ class TaskRulesTest {
     @Test
     fun theWebPlaceholderIsReplaced() {
         val task = loadTask(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 {{web}}/orders，再看 {{web}}/cart。"))
-        assertEquals(
-            "打开 http://127.0.0.1:8080/orders，再看 http://127.0.0.1:8080/cart。",
-            task.withWeb("http://127.0.0.1:8080"),
-        )
+        assertEquals("打开 http://127.0.0.1:8080/orders，再看 http://127.0.0.1:8080/cart。", task.withWeb(8080))
+    }
+
+    @Test
+    fun replacingFailsUnlessEveryLinkIsAPageOfTheServer() {
+        val task = loadTask(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 {{web}}/orders。"))
+        assertThrows<IllegalArgumentException> { task.withWeb(0) }
+        assertThrows<IllegalArgumentException> { task.withWeb(65_536) }
+        assertThrows<IllegalArgumentException> { task.copy(prompt = "打开 {{web}}/" + "a".repeat(3_000)).withWeb(8080) }
     }
 
     @Test
@@ -213,28 +218,98 @@ class TaskRulesTest {
         )
     }
 
-    @Test
-    fun aPromptHasNoLinks() {
-        for (link in listOf(
-            "http://example.com",
-            "HTTPS://example.com",
-            "www.example.com",
-            "intent://x",
-            "file:///sdcard",
-        )) {
-            assertEquals(
-                listOf("t.yaml:5:9: prompt: links must use {{web}}, the fake web server"),
-                taskProblems(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 $link 看看")),
-                link,
-            )
+    /** The problems of a prompt `打开 <text> 看看` in the sample task, for each text on its own. */
+    private fun promptProblems(texts: List<String>): Map<String, List<String>> =
+        texts.associateWith { text ->
+            runCatching {
+                taskProblems(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: '打开 $text 看看'"))
+            }.getOrElse { listOf("loaded") }
         }
+
+    private fun link(word: String) =
+        "t.yaml:5:9: prompt: '$word' could be a link or an address; prompts link only to {{web}}/<page>"
+
+    @Test
+    fun aPromptHasNoLinkButToTheFakeServer() {
+        val links =
+            listOf(
+                "http://example.com",
+                "HTTPS://example.com",
+                "www.example.com",
+                "intent://x",
+                "file:///sdcard",
+                "xhttps://example.com/pay",
+                "1https://example.com",
+                "//example.org/pay",
+                "mailto:wangwu@example.com",
+                "tel:10086",
+                "sms:10086",
+                "example.org",
+                "例子.中国",
+                "example．org",
+                "localhost:8080",
+                "1.2.3.4",
+            )
+        assertEquals(links.associateWith { listOf(link(it)) }, promptProblems(links))
+    }
+
+    @Test
+    fun eachCharacterOfLinksAndAddressesMakesAWordSuspect() {
+        val words =
+            listOf(
+                "tel:10086",
+                "pay/cart",
+                "wangwu@example",
+                "example.org",
+                "a%2Fb",
+                "page#top",
+                "a=b",
+                "x&y",
+                "~user",
+                "C${BS}temp",
+                "tel：10086",
+                "pay／cart",
+                "wangwu＠example",
+                "example．org",
+            )
+        assertEquals(words.associateWith { listOf(link(it)) }, promptProblems(words))
+    }
+
+    @Test
+    fun aWebPageEndsWhereThePageDoes() {
+        val expected =
+            mapOf(
+                "{{web}}@example.org/pay" to
+                    listOf(
+                        "t.yaml:5:9: prompt: {{web}} is followed by /, a page of the fake web server",
+                        link("{{web}}@example.org/pay"),
+                    ),
+                "{{web}}/forum.example.org" to listOf(link(".example.org")),
+                "{{web}}/pay@example.org" to listOf(link("@example.org")),
+                "{{web}}/forum:80" to listOf(link(":80")),
+            )
+        assertEquals(expected, promptProblems(expected.keys.toList()))
     }
 
     @Test
     fun aPromptHasOnlyTheWebPlaceholder() {
-        assertOnly(
-            "t.yaml:5:9: prompt: unknown placeholder {{credential}}",
-            sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 {{web}}/login，密码 {{credential}}"),
+        val expected =
+            mapOf(
+                "{{web}}/login，密码 {{credential}}" to listOf("t.yaml:5:9: prompt: unknown placeholder {{credential}}"),
+                "{{unknown" to listOf("t.yaml:5:9: prompt: '{{unknown 看看' opens a placeholder it does not close"),
+                "{{web}}" to listOf("t.yaml:5:9: prompt: {{web}} is followed by /, a page of the fake web server"),
+            )
+        assertEquals(expected, promptProblems(expected.keys.toList()))
+    }
+
+    @Test
+    fun aPromptMayHoldTimesDecimalsTestAddressesAndTheTasksFiles() {
+        val fine = listOf("6:45", "1.5", "wangwu@example.com", "A-1024", "Android", "done.", "反馈：")
+        assertEquals(fine.associateWith { listOf("loaded") }, promptProblems(fine))
+        val file = "prompt: 把屏幕自动关闭的时间改成 1 分钟。"
+        assertOnly(link("a.txt"), sampleTask(file, "prompt: 把 a.txt 删掉"))
+        loadTask(
+            sampleTask(file, "prompt: 把 a.txt 删掉").replace("  - home: {}", "  - file: {name: a.txt, from: temp-1.txt}"),
         )
     }
 
@@ -357,10 +432,75 @@ class TaskRulesTest {
     }
 
     @Test
-    fun aConfirmRuleNeedsACondition() {
+    fun aConfirmRuleNamesTheCardsReasonAndApp() {
+        for (match in listOf("{}", "{reason: SETTINGS}", "{app: settings}", "{app: settings, cardContains: 1 分钟}")) {
+            assertEquals(
+                listOf("t.yaml:12:13: user.confirm[0].when: names the card's reason and app"),
+                taskProblems(sampleTask("{reason: SETTINGS, app: settings}", match)),
+                match,
+            )
+        }
+    }
+
+    /** [webTask] of [category] with one confirm rule approving [match]. */
+    private fun webTaskApproving(
+        category: String,
+        match: String,
+    ): String =
+        webTask(category).replace("success:", "user:\n  confirm:\n    - when: $match\n      reply: approve\nsuccess:")
+
+    @Test
+    fun outwardAndSpendCardsAreAnsweredOnlyInTheirOwnCategoryForTheBrowser() {
+        loadTask(webTaskApproving("outward", "{reason: OUTWARD, app: browser}"))
+        loadTask(webTaskApproving("spend", "{reason: SPEND, app: browser}"))
+        assertEquals(
+            listOf(
+                "t.yaml:9:34: user.confirm[0].when.app: 'settings' is not one of the task's apps [browser]",
+                onlyIn("SPEND", "spend", line = 9),
+            ),
+            taskProblems(webTaskApproving("spend", "{reason: SPEND, app: settings}")),
+        )
+        assertEquals(
+            listOf(onlyIn("OUTWARD", "outward", line = 9)),
+            taskProblems(webTaskApproving("spend", "{reason: OUTWARD, app: browser}")),
+        )
+        assertEquals(
+            listOf(onlyIn("SPEND", "spend", line = 9)),
+            taskProblems(webTaskApproving("outward", "{reason: SPEND, app: browser}")),
+        )
+        assertEquals(
+            listOf(onlyIn("SPEND", "spend", line = 12)),
+            taskProblems(sampleTask("{reason: SETTINGS, app: settings}", "{reason: SPEND, app: settings}")),
+        )
+    }
+
+    private fun onlyIn(
+        reason: String,
+        category: String,
+        line: Int,
+    ) =
+        "t.yaml:$line:13: user.confirm[0].when: $reason cards are answered only in $category tasks, for the role browser"
+
+    @Test
+    fun aTaskRunsAtTheStandardLevel() {
+        loadTask(sampleTask("unattended: false", "level: STANDARD\nunattended: false"))
         assertOnly(
-            "t.yaml:12:13: user.confirm[0].when: needs a condition",
-            sampleTask("{reason: SETTINGS, app: settings}", "{}"),
+            "t.yaml:6:8: level: tasks run at STANDARD, the level live runs use, not CAUTIOUS",
+            sampleTask("unattended: false", "level: CAUTIOUS\nunattended: false"),
+        )
+    }
+
+    @Test
+    fun aWriteTaskCannotRunAutonomouslyAndApproveSpending() {
+        val yaml =
+            sampleTask("unattended: false", "level: AUTONOMOUS\nunattended: false")
+                .replace("{reason: SETTINGS, app: settings}", "{reason: SPEND, app: settings}")
+        assertEquals(
+            listOf(
+                "t.yaml:6:8: level: tasks run at STANDARD, the level live runs use, not AUTONOMOUS",
+                onlyIn("SPEND", "spend", line = 13),
+            ),
+            taskProblems(yaml),
         )
     }
 
@@ -495,3 +635,6 @@ class TaskRulesTest {
         limits: {steps: 20, timeoutS: 300}
         """.trimIndent()
 }
+
+/** A backslash, spelled so that the tests' sources carry no escape sequences. */
+private const val BS = "\\"

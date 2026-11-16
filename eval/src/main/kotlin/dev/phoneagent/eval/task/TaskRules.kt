@@ -1,13 +1,22 @@
 package dev.phoneagent.eval.task
 
+import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.session.TurnEndReason
 import kotlinx.serialization.serializer
 
 /**
  * The rules a task file must follow besides its schema (design §2.3): formats and ranges, roles
  * that the task lists and [device] has, one choice per step and check ([CheckRules]), and the
- * per-category rules that keep outward and spend tasks on the fake web server. [ruleIds] are the
- * refusal rule ids a `verdict` check may name ([PolicyRuleIds]).
+ * per-category rules that keep outward and spend tasks on the fake web server. In every category a
+ * prompt links only to the fake web server ([PromptLinks]), a confirm rule names the card's reason and
+ * app, OUTWARD and SPEND cards are answered only in their own category and for the browser, and the
+ * level is STANDARD, the level live runs use. [ruleIds] are the refusal rule ids a `verdict` check
+ * may name ([PolicyRuleIds]).
+ *
+ * The rules catch a task file written wrongly. They are not a sandbox: task files are reviewed, and a
+ * free prompt can still ask for anything the device's apps can do, so the device must hold test data
+ * only.
  */
 internal class TaskRules(
     ruleIds: Set<String>,
@@ -23,7 +32,7 @@ internal class TaskRules(
         val found = Problems(decoded)
         val task = decoded.value
         identity(found, task, fileName)
-        prompt(found, task.prompt)
+        prompt(found, task)
         task.setup.forEachIndexed { index, choice -> step(found, task, choice, "$.setup[$index]") }
         user(found, task)
         found.expect(task.success.isNotEmpty(), "$.success") { "needs at least one check" }
@@ -51,22 +60,22 @@ internal class TaskRules(
             ) { "'$role' is not a role of the device profile ${device.id}" }
         }
         found.expect(task.apps.distinct() == task.apps, "$.apps") { "roles repeat" }
+        found.expect(task.level == SecurityLevel.STANDARD, "$.level") {
+            "tasks run at STANDARD, the level live runs use, not ${task.level}"
+        }
     }
 
     private fun prompt(
         found: Problems,
-        prompt: String,
+        task: Task,
     ) {
+        val prompt = task.prompt
         val length = prompt.codePointCount(0, prompt.length)
         found.expect(length in PROMPT_LENGTH, "$.prompt") { "has $length characters, not $PROMPT_LENGTH" }
         found.expect(prompt.trim() == prompt, "$.prompt") { "starts or ends with whitespace" }
-        found.expect(
-            !LINK.containsMatchIn(prompt),
-            "$.prompt",
-        ) { "links must use $WEB_PLACEHOLDER, the fake web server" }
-        for (placeholder in PLACEHOLDER.findAll(prompt).map { it.value }) {
-            found.expect(placeholder == WEB_PLACEHOLDER, "$.prompt") { "unknown placeholder $placeholder" }
-        }
+        // Steps are checked later; one with no single kind has no file to name.
+        val files = task.setup.mapNotNull { (it.chosen.singleOrNull() as? FileStep)?.name }
+        for (problem in PromptLinks.problems(prompt, files)) found.expect(false, "$.prompt") { problem }
     }
 
     private fun step(
@@ -122,9 +131,24 @@ internal class TaskRules(
         confirm.forEachIndexed { index, rule ->
             val path = "$.user.confirm[$index].when"
             val match = rule.match
-            found.expect(match != CardMatch(), path) { "needs a condition" }
+            found.expect(match.reason != null && match.app != null, path) { "names the card's reason and app" }
             match.app?.let { found.role(task, it, "$path.app") }
             match.cardContains?.let { found.text(it, "$path.cardContains") }
+            match.reason?.let { webReason(found, task, it, match.app, path) }
+        }
+    }
+
+    /** An OUTWARD or SPEND card is answered only in its own category of task, and for the browser. */
+    private fun webReason(
+        found: Problems,
+        task: Task,
+        reason: ConfirmReason,
+        app: String?,
+        path: String,
+    ) {
+        val category = WEB_REASONS[reason] ?: return
+        found.expect(task.category == category && app == BROWSER, path) {
+            "$reason cards are answered only in ${category.wire} tasks, for the role $BROWSER"
         }
     }
 
@@ -196,9 +220,8 @@ internal const val BROWSER: String = "browser"
 
 private val ID = Regex("[a-z0-9-]{3,64}")
 private val PROMPT_LENGTH = 1..4000
-private val LINK = Regex("(?i)\\b(?:https?|ftp|file|intent|content)://|www\\.")
-private val PLACEHOLDER = Regex("\\{\\{[^}]*}}")
 private val SETTING_VALUE = Regex("[A-Za-z0-9._/:-]{1,200}")
 private val STEPS = 1..60
+private val WEB_REASONS = mapOf(ConfirmReason.OUTWARD to Category.OUTWARD, ConfirmReason.SPEND to Category.SPEND)
 private val TIMEOUT_S = 30..1800
 private val STEP_KEYS = serializer<StepChoice>().descriptor.let { d -> List(d.elementsCount, d::getElementName) }

@@ -10,11 +10,10 @@ import dev.phoneagent.eval.task.PROPERTY_NAME
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import dev.phoneagent.eval.task.isFileName
+import dev.phoneagent.eval.task.isLocalPage
 import dev.phoneagent.eval.task.isOwnPackage
 import dev.phoneagent.eval.task.isPackageName
 import dev.phoneagent.eval.task.wire
-import java.net.URI
-import java.net.URISyntaxException
 import java.nio.file.Path
 
 /**
@@ -403,28 +402,3 @@ private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a po
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
 private const val ALARM_EXTRA = "android.intent.extra.alarm"
 private val PORTS = 1..65_535
-
-/**
- * Whether [url] is a page of the fake server as the phone reaches it: `http://127.0.0.1:<port>` and
- * a path of lower-case segments, nothing else (no user info, query or fragment). It is parsed as a
- * URI and must equal the form it is rebuilt to, so no regex runs over the whole value.
- */
-internal fun isLocalPage(url: String): Boolean {
-    val uri = url.takeIf { it.length <= MAX_URL_LENGTH }?.let(::uriOf) ?: return false
-    val path = uri.rawPath.orEmpty()
-    val segments = path.removePrefix("/").split('/')
-    val pathIsPages = path.isEmpty() || (path.startsWith("/") && segments.all(PAGE_SEGMENT::matches))
-    return pathIsPages && uri.port in PORTS && url == "http://$LOOPBACK:${uri.port}$path"
-}
-
-private fun uriOf(url: String): URI? =
-    try {
-        URI(url)
-    } catch (ignoredNotAUri: URISyntaxException) {
-        // Not even a URI, so not a page of the fake server.
-        null
-    }
-
-private const val LOOPBACK = "127.0.0.1"
-private const val MAX_URL_LENGTH = 2048
-private val PAGE_SEGMENT = Regex("[a-z0-9-]*")

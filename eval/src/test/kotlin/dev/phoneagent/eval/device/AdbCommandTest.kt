@@ -8,6 +8,7 @@ import dev.phoneagent.eval.task.Pool
 import dev.phoneagent.eval.task.SettingKey
 import dev.phoneagent.eval.task.TEST_DEVICE
 import dev.phoneagent.eval.task.Task
+import dev.phoneagent.eval.task.isLocalPage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull

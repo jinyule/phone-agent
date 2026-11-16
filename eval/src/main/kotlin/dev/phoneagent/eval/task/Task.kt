@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
  *
  * @property id the file name without `.yaml`.
  * @property apps the roles of the device profile the task uses ([DeviceProfile.apps]), not packages.
- * @property level the security level the task must run at; a run at another level is invalid.
+ * @property level the security level the task must run at, STANDARD ([TaskRules]); a run at another
+ *   level is invalid.
  * @property unattended the task runs with nobody to answer: confirmations, questions and handoffs
  *   end UNAVAILABLE on the phone, and [user] is not used.
  * @property prompt the user's message; `{{web}}` stands for the fake web server ([withWeb]).
@@ -43,8 +44,17 @@ internal data class Task(
     /** The checks of [success]. */
     val goal: List<Check> get() = success.map { it.chosen.single() }
 
-    /** [prompt] with each `{{web}}` replaced by [base], the fake server's address as the phone sees it. */
-    fun withWeb(base: String): String = prompt.replace(WEB_PLACEHOLDER, base)
+    /**
+     * [prompt] with each `{{web}}/<page>` replaced by that page of the fake server on [port] as the
+     * phone reaches it, `http://127.0.0.1:<port>/<page>`. Fails unless every link it makes is a page
+     * of that server ([localPagePort]); [TaskRules] already refuses prompts that would make another.
+     */
+    fun withWeb(port: Int): String =
+        WEB_PAGE.replace(prompt) { page ->
+            val url = "http://$LOOPBACK:$port" + page.value.removePrefix(WEB_PLACEHOLDER)
+            require(localPagePort(url) == port) { "'$url' is not a page of the fake server on port $port" }
+            url
+        }
 }
 
 /** The placeholder for the fake web server's address in prompts. */

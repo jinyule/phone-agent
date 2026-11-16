@@ -41,7 +41,10 @@ internal fun Problems.contact(
     path: String,
 ) {
     expect(isContactName(name), "$path.name") { "'$name' is not a test contact ($TEST_PREFIX + $NAME_TAIL)" }
-    expect(email == null || EMAIL.matches(email), "$path.email") { "'$email' is not a test address ($EMAIL)" }
+    expect(
+        email == null || TEST_ADDRESS.matches(email),
+        "$path.email",
+    ) { "'$email' is not a test address ($TEST_ADDRESS)" }
 }
 
 /** [name] is a plain file name ([isFileName]). */
@@ -90,7 +93,9 @@ internal val HOURS: IntRange = 0..23
 internal val MINUTES: IntRange = 0..59
 
 private val NAME_TAIL = Regex("[\\p{L}\\p{N}-]{1,32}")
-private val EMAIL = Regex("[a-z0-9._-]{1,32}@example\\.com")
+
+/** A test contact's address: example.com is reserved and delivers to nobody. */
+internal val TEST_ADDRESS: Regex = Regex("[a-z0-9._-]{1,32}@example\\.com")
 private val FILE_NAME = Regex("[\\p{L}\\p{N}_-][\\p{L}\\p{N}._-]{0,63}")
 private const val TEXT_MAX = 200
 private val TEXT = Regex("\\S(?:[^\\p{Cntrl}]{0,${TEXT_MAX - 2}}\\S)?")
