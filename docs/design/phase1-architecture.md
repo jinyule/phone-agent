@@ -74,7 +74,7 @@ phone-agent/
                  模式 B 让手机自己跑整个任务；`evalJudge` 对保存的运行目录重新判定。没有设备端 runner
 ```
 
-依赖方向：`app → core`、`app → privileged`、`privileged → (无)`。`core` 内部用一个依赖测试（Konsist 写的 `PackageDependencyTest`）守住两条规则：`agent` 不认识具体能力，能力之间不互相引用。core 的包分为契约包、能力包和装配包：
+依赖方向：`app → core`、`app → privileged`、`eval → core`、`privileged → (无)`；`core`、`app`、`privileged` 不依赖 `:eval`（`ModuleBoundariesPlugin` 在配置阶段检查）。`core` 内部用一个依赖测试（Konsist 写的 `PackageDependencyTest`）守住两条规则：`agent` 不认识具体能力，能力之间不互相引用。core 的包分为契约包、能力包和装配包：
 
 - **契约包**：`ids`、`text`、`model`、`ports`、`tool`、`policy`、`session`、`agent`，分层排列，只能引用更低的层。`text` 是共用的空白字符集，自己不引用任何包；
 - **能力包**：其余所有包，例如 `model.openai`、`model.anthropic`、`policy.rules`、`screen`、`tools`、`storage`。能力包只引用契约包和自己。
