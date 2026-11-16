@@ -427,8 +427,8 @@ object RegexPortability {
     /**
      * Whether the argument at [start] is a number and nothing else, the first of several included: a
      * word that starts with a digit (`1`, `1L`, `0x10`, `1_000`), possibly with a fraction (`1.5`),
-     * then `,` or `)`. A sign (`-1`, `1e-3`) or anything after the number (`0.toString()`, `1 + n`)
-     * makes it no number.
+     * then `,` or `)`. A sign (`-1`, `1e-3`), anything after the number (`0.toString()`, `1 + n`) or
+     * a name in backticks (`` `1` ``, `` 1.`2` ``) makes it no number.
      */
     private fun numberAt(
         tokens: List<KotlinToken>,
@@ -439,8 +439,16 @@ object RegexPortability {
         return tokens.mark(end, ',') || tokens.mark(end, ')')
     }
 
-    /** Whether a word that starts with a digit is at [at]: a number, or the fraction of one. */
-    private fun List<KotlinToken>.digitAt(at: Int): Boolean = word(at)?.first()?.isDigit() == true
+    /**
+     * Whether a word that starts with a digit is at [at], not one in backticks (a name): a number,
+     * or the fraction of one.
+     */
+    private fun List<KotlinToken>.digitAt(at: Int): Boolean =
+        (getOrNull(at) as? Word)
+            ?.takeUnless { it.backticked }
+            ?.text
+            ?.first()
+            ?.isDigit() == true
 
     /**
      * Whether the name at [i] is one a `fun` declares (`fun next(`, `fun Scanner.next(`), not a call.

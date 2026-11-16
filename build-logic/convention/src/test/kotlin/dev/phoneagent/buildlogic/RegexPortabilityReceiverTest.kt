@@ -147,6 +147,28 @@ class RegexPortabilityReceiverTest {
     }
 
     @Test
+    fun `a name in backticks is no number, nor the fraction of one`() {
+        // reports/wp-icu/r5/codex.md S1: r5/codex-evidence/probes/{A01DigitProperty,A02DigitName,A05NumericContinuations}.kt,
+        // each name of A01 on an implicit and on a written receiver.
+        val source =
+            """
+            package dev.phoneagent.core.reviewprobe
+            private val Int.`2`: String get() = "${BS}${BS}w+"
+            private val Int.`2e3`: String get() = "${BS}${BS}s+"
+            internal fun n(s: String): String = with(scannerFor(s)) { next(1.`2`) }
+            internal fun k(s: String): java.util.Scanner = with(scannerFor(s)) { skip(1.`2`) }
+            internal fun h(s: String): Boolean = with(scannerFor(s)) { hasNext(1.`2`) }
+            internal fun en(s: String): String = scannerFor(s).next(1.`2`)
+            internal fun ek(s: String): java.util.Scanner = scannerFor(s).skip(1.`2`)
+            internal fun eh(s: String): Boolean = scannerFor(s).hasNext(1.`2`)
+            internal fun a02(s: String, `1`: String): String = scannerFor(s).next(`1`)
+            internal fun bare(s: String, `1`: String): String = with(scannerFor(s)) { next(`1`) }
+            internal fun a05(s: String): String = with(scannerFor(s)) { next(1.`2e3`) }
+            """.trimIndent()
+        assertEquals((4..12).map { "$it unresolved" }, found(source))
+    }
+
+    @Test
     fun `a call with no receiver named as a fun of its file is no finding when its pattern cannot be read`() {
         // The shape of ToolServer.accept on wp/10-toolserver (b373773c), one in a template's code, and
         // one by a name whose Scanner call reads its first argument, findInLine (claude-r4 N1).

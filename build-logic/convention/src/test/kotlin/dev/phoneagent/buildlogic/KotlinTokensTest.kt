@@ -69,6 +69,15 @@ class KotlinTokensTest {
     }
 
     @Test
+    fun `a backticked name is marked as one, a number or a plain name is not`() {
+        val words = KotlinTokens.of("1.`2` + `1` + 1.5 + c").filterIsInstance<Word>()
+        assertEquals(
+            listOf("1" to false, "2" to true, "1" to true, "1" to false, "5" to false, "c" to false),
+            words.map { it.text to it.backticked },
+        )
+    }
+
+    @Test
     fun `unterminated literals and comments fail with their line`() {
         val bad = listOf("\n${Q}a", "$Q$Q${Q}a", "/* a", "'a", "${Q}a${'$'}{b$Q", "$Q${BS}q$Q", "$Q${BS}u12$Q", "`a")
         assertAll(bad.map { source -> { assertThrows<IllegalArgumentException>(source) { KotlinTokens.of(source) } } })

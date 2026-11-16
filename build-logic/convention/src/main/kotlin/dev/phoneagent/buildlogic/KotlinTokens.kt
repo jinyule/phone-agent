@@ -10,10 +10,14 @@ sealed interface KotlinToken {
         override val line: Int,
     ) : KotlinToken
 
-    /** An identifier or a number. */
+    /**
+     * An identifier or a number, [text] without the backticks it may be written in; [backticked]
+     * when it is, which makes it a name whatever its text (`` `2` ``, `` `fun` ``).
+     */
     data class Word(
         val text: String,
         override val line: Int,
+        val backticked: Boolean = false,
     ) : KotlinToken
 
     /** One punctuation character. */
@@ -160,7 +164,7 @@ object KotlinTokens {
         private fun backticked(): KotlinToken.Word {
             val close = src.indexOf('`', at + 1)
             require(close > at && '\n' !in src.substring(at, close)) { "unterminated `name` at line $line" }
-            val word = KotlinToken.Word(src.substring(at + 1, close), line)
+            val word = KotlinToken.Word(src.substring(at + 1, close), line, backticked = true)
             at = close + 1
             return word
         }
