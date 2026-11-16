@@ -74,6 +74,37 @@ class DeviceProfileTest {
     }
 
     @Test
+    fun aHostilePackageNameFailsAtItsPosition() {
+        val long = "a.".repeat(12_000) + "b"
+        assertEquals(
+            listOf("d.yaml:5:13: apps.settings: '$long' is not a package name"),
+            problems(sample("settings: com.android.settings", "settings: $long")),
+        )
+    }
+
+    @Test
+    fun aPackageNameIsBoundedBeforeItsSegmentsAreRead() {
+        val sixteen = List(16) { "a" }.joinToString(".")
+        val longest = "a." + "b".repeat(253)
+        val expected =
+            mapOf(
+                "com.android.chrome" to true,
+                "a.b_9" to true,
+                sixteen to true,
+                "$sixteen.a" to false,
+                longest to true,
+                longest + "c" to false,
+                "chrome" to false,
+                "a..b" to false,
+                ".a.b" to false,
+                "a.b." to false,
+                "1a.b" to false,
+                "a.b-c" to false,
+            )
+        assertEquals(expected, expected.keys.associateWith(::isPackageName))
+    }
+
+    @Test
     fun noRoleIsThisApp() {
         for (pkg in listOf("dev.phoneagent", "dev.phoneagent.debug")) {
             assertEquals(

@@ -65,7 +65,7 @@ internal data class DeviceProfile(
 /** Why [pkg] cannot be a role's package, or `null`: it must be a package name, and never this app's. */
 private fun packageName(pkg: String): String? =
     when {
-        !PACKAGE_NAME.matches(pkg) -> "'$pkg' is not a package name"
+        !isPackageName(pkg) -> "'$pkg' is not a package name"
         isOwnPackage(pkg) -> "'$pkg' is this app; tasks never drive it"
         else -> null
     }
@@ -82,5 +82,17 @@ private val ROLE_NAME = Regex("[a-z]{2,32}")
 private val SDK = 30..40
 private val LOCALE = Regex("[a-z]{2}-[A-Z]{2}")
 
-/** What an Android package name may be. */
-internal val PACKAGE_NAME: Regex = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+/**
+ * Whether [pkg] is an Android package name: at most [MAX_PACKAGE_LENGTH] characters, 2 to
+ * [MAX_PACKAGE_SEGMENTS] dot-separated segments, each a letter then letters, digits and underscores.
+ * The length is checked before anything else reads the value, so no regex runs over a long one.
+ */
+internal fun isPackageName(pkg: String): Boolean {
+    if (pkg.length > MAX_PACKAGE_LENGTH) return false
+    val segments = pkg.split('.')
+    return segments.size in 2..MAX_PACKAGE_SEGMENTS && segments.all(PACKAGE_SEGMENT::matches)
+}
+
+private const val MAX_PACKAGE_LENGTH = 255
+private const val MAX_PACKAGE_SEGMENTS = 16
+private val PACKAGE_SEGMENT = Regex("[a-zA-Z][a-zA-Z0-9_]*")

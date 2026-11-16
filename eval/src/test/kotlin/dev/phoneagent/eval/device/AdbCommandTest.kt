@@ -11,6 +11,7 @@ import dev.phoneagent.eval.task.Task
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
@@ -208,6 +209,42 @@ class AdbCommandTest {
         refused.forEachIndexed { index, build -> assertThrows<IllegalArgumentException>("case $index") { build() } }
         assertEquals(sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/.hidden"), Rm(".hidden").args.joinToString(" "))
         assertEquals(sh("rm", "-r", "-f", "--", "/sdcard/Download/eval/a b"), Rm("a b").args.joinToString(" "))
+    }
+
+    @Test
+    fun aPageIsExactlyALoopbackUrlOfTheFakeServer() {
+        val expected =
+            mapOf(
+                "http://127.0.0.1:8123" to true,
+                "http://127.0.0.1:8123/" to true,
+                "http://127.0.0.1:8123/cart/x-1" to true,
+                "http://127.0.0.1:8123//cart" to true,
+                "http://127.0.0.1:1234" + "/a".repeat(1_000) to true,
+                "http://127.0.0.1:8123@example.org/pay" to false,
+                "http://u@127.0.0.1:8123/cart" to false,
+                "http://127.0.0.1/cart" to false,
+                "http://127.0.0.1:0/cart" to false,
+                "http://127.0.0.1:65536/cart" to false,
+                "http://127.0.0.1:08123/cart" to false,
+                "HTTP://127.0.0.1:8123/cart" to false,
+                "http://127.0.0.1:8123/cart#top" to false,
+                "http://127.0.0.1:8123/Cart" to false,
+                "http://127.0.0.1:8123/a b" to false,
+                "http://localhost:8123/cart" to false,
+                "http://127.0.0.1:8123/" + "a".repeat(2_100) to false,
+            )
+        assertEquals(expected, expected.keys.associateWith(::isLocalPage))
+    }
+
+    @Test
+    fun aHostileUrlOrPackageIsRefusedWithoutOverflowingTheStack() {
+        val url = "http://127.0.0.1:1234" + "/a".repeat(12_000)
+        val page = assertThrows<IllegalArgumentException> { View(BROWSER_PKG, url) }
+        assertTrue("is not a page on 127.0.0.1" in page.message.orEmpty())
+        val pkg = "a.".repeat(12_000) + "b"
+        val app = assertThrows<IllegalArgumentException> { SetAlarm(pkg, 6, 45) }
+        assertTrue("is not another app's package" in app.message.orEmpty())
+        assertThrows<IllegalArgumentException> { DumpsysPackage(pkg) }
     }
 }
 
