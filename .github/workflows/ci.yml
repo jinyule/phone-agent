@@ -79,7 +79,9 @@ jobs:
       - uses: ./.github/actions/setup-build
       # A cache that hits its key is not saved again, so the key holds the SDKs the tests ask for:
       # a test that asks for another one adds its android-all jar under a new key instead of
-      # downloading it on every run. One key per job, as each job downloads its own SDKs.
+      # downloading it on every run. One key per job, as each job downloads its own SDKs. A test
+      # without one runs on the target SDK, Sdk.TARGET in ProjectSupport.kt, so that file is in the
+      # key too (it also changes the key when it changes for another reason).
       - name: SDKs the app tests ask Robolectric for
         id: robolectric-sdks
         run: echo "hash=$(grep -rhoiE '@Config\([^)]*sdk[^)]*\)|^sdk *=.*' app/src/test | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
@@ -87,7 +89,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-app-${{ hashFiles('gradle/libs.versions.toml') }}-${{ steps.robolectric-sdks.outputs.hash }}
+          key: robolectric-app-${{ hashFiles('gradle/libs.versions.toml', 'build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic/ProjectSupport.kt') }}-${{ steps.robolectric-sdks.outputs.hash }}
           restore-keys: robolectric-
       # The release unit tests run only the release checks (src/testRelease: no debug-only entry
       # point ships, see the app convention's filter); every other test runs on debug. The local
@@ -121,7 +123,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-privileged-${{ hashFiles('gradle/libs.versions.toml') }}-${{ steps.robolectric-sdks.outputs.hash }}
+          key: robolectric-privileged-${{ hashFiles('gradle/libs.versions.toml', 'build-logic/convention/src/main/kotlin/dev/phoneagent/buildlogic/ProjectSupport.kt') }}-${{ steps.robolectric-sdks.outputs.hash }}
           restore-keys: robolectric-
       # verifyPrivilegedProtocol (engineering-baseline §6): changing the AIDL without bumping
       # PrivilegedProtocol.VERSION fails, changing transactions 1-4 fails, and against the base commit
