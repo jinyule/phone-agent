@@ -104,6 +104,9 @@ internal enum class SetupAction {
 
     /** Launch the helper again now ([dev.phoneagent.app.adb.HelperAutoLaunch.retryNow]). */
     RETRY_LAUNCH,
+
+    /** The page's own "copy diagnostics", on a card whose only way on is to report it. */
+    COPY_DIAGNOSTICS,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -437,12 +440,18 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.CONNECTION_ERROR,
         SetupIssue.COMMAND_REFUSED,
         SetupIssue.COMMAND_UNFINISHED,
+        SetupIssue.COMMAND_EXIT_STATUS,
         SetupIssue.NO_HANDOFF,
         SetupIssue.TOO_MANY_EARLY_EXITS,
         SetupIssue.IDENTITY_UNREADABLE,
         SetupIssue.UNEXPECTED_FAILURE,
         -> {
             listOf(SetupAction.RETRY_LAUNCH)
+        }
+
+        // Our own bug, or a phone without a boot count: nothing to retry, only to report.
+        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG -> {
+            listOf(SetupAction.COPY_DIAGNOSTICS)
         }
 
         SetupIssue.PERMISSION_MISSING, SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
@@ -453,14 +462,11 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
         }
 
-        // Pairing comes with the pairing notification, a refusal from before waits for the launch
-        // under way, and the rest are reported, not retried.
+        // Pairing comes with the pairing notification (WP15 B), a refusal from before waits for the
+        // launch under way, and the background screen is the app's to settle.
         SetupIssue.NOT_PAIRED,
         SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.IDENTITY_REPLACED,
-        SetupIssue.NO_NONCE,
-        SetupIssue.COMMAND_TOO_LONG,
-        SetupIssue.COMMAND_EXIT_STATUS,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
         -> {

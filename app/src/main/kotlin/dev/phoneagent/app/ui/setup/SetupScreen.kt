@@ -1,5 +1,6 @@
 package dev.phoneagent.app.ui.setup
 
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,8 +42,9 @@ import dev.phoneagent.app.setup.StepStatus
 import dev.phoneagent.app.setup.StepView
 
 /**
- * The setup page of [viewModel]: read-only, its buttons open system settings or retry a launch;
- * when not even the settings home opens, a toast asks the user to open the settings themselves.
+ * The setup page of [viewModel]: read-only, its buttons open system settings, retry a launch or
+ * copy the diagnostics; when not even the settings home opens, a toast asks the user to open the
+ * settings themselves.
  * It reads the setup again whenever it comes back, from the system settings above all.
  */
 @Composable
@@ -51,23 +53,29 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var copied by rememberSaveable { mutableStateOf(false) }
+    val copy = {
+        viewModel.diagnostics()?.let { text ->
+            copyDiagnostics(context, text)
+            copied = true
+        }
+    }
     SetupScreen(
         state = state,
         copied = copied,
         onAction = { action ->
-            if (action == SetupAction.RETRY_LAUNCH) {
-                viewModel.retry()
-            } else if (!SettingsLinks.open(context, action)) {
-                Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
+            when {
+                action == SetupAction.RETRY_LAUNCH -> viewModel.retry()
+                action == SetupAction.COPY_DIAGNOSTICS -> copy()
+                !SettingsLinks.open(context, action) -> unavailable(context)
             }
         },
-        onCopy = {
-            viewModel.diagnostics()?.let { text ->
-                copyDiagnostics(context, text)
-                copied = true
-            }
-        },
+        onCopy = { copy() },
     )
+}
+
+/** Asks the user to open the settings themselves: not even the settings home opened. */
+private fun unavailable(context: Context) {
+    Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
 }
 
 /**

@@ -275,7 +275,7 @@
     <string name="setup_issue_command_too_long">The start command is longer than the system allows; this is usually this app\'s fault. Copy the diagnostics and report it. Reinstalling the app may help.</string>
     <string name="setup_issue_command_refused">The system refused to run the start command. Try again; if it keeps failing, see the notes for your phone model.</string>
     <string name="setup_issue_command_unfinished">The command that starts the enhanced service did not finish normally. Try again.</string>
-    <string name="setup_issue_command_exit_status">The command that starts the enhanced service failed. Copy the diagnostics and report it.</string>
+    <string name="setup_issue_command_exit_status">The command that starts the enhanced service failed. Try again. If it keeps failing, copy the diagnostics and report it.</string>
     <string name="setup_issue_no_handoff">The enhanced service started but did not connect to this app. Try again; if it keeps failing, the system may limit background processes: see the notes for your phone model.</string>
     <string name="setup_issue_too_many_early_exits">The enhanced service quit soon after starting several times in a row, so automatic starts are paused. Tap Retry, and see the notes on background limits for your phone model.</string>
     <string name="setup_issue_identity_unreadable">This app\'s pairing key cannot be read (the system key store failed). This may pass: try again. If it keeps failing, pair again, which makes a new key.</string>

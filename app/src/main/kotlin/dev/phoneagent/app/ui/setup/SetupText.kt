@@ -45,6 +45,7 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.OPEN_ACCESSIBILITY_SETTINGS -> R.string.setup_action_accessibility
         SetupAction.OPEN_APP_INFO -> R.string.setup_action_app_info
         SetupAction.RETRY_LAUNCH -> R.string.setup_action_retry
+        SetupAction.COPY_DIAGNOSTICS -> R.string.setup_copy_diagnostics
     }
 
 @StringRes

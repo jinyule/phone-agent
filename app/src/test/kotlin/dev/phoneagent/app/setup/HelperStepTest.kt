@@ -26,6 +26,7 @@ class HelperStepTest {
     @Test
     fun `each launch kind tells the user its own thing`() {
         val retry = listOf(SetupAction.RETRY_LAUNCH)
+        val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
         val expected =
             mapOf(
                 LaunchKind.LAUNCHED to StepView(SetupStep.HELPER, StepStatus.WORKING),
@@ -45,14 +46,15 @@ class HelperStepTest {
                     ),
                 LaunchKind.CONNECTION_ERROR to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.CONNECTION_ERROR, retry),
-                LaunchKind.NO_NONCE to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.NO_NONCE),
-                LaunchKind.COMMAND_TOO_LONG to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_TOO_LONG),
+                LaunchKind.NO_NONCE to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.NO_NONCE, copy),
+                LaunchKind.COMMAND_TOO_LONG to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_TOO_LONG, copy),
                 LaunchKind.COMMAND_REFUSED to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_REFUSED, retry),
                 LaunchKind.COMMAND_UNFINISHED to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_UNFINISHED, retry),
                 LaunchKind.COMMAND_EXIT_STATUS to
-                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_EXIT_STATUS),
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_EXIT_STATUS, retry),
                 LaunchKind.NO_HANDOFF to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.NO_HANDOFF, retry),
                 LaunchKind.TOO_MANY_EARLY_EXITS to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.TOO_MANY_EARLY_EXITS, retry),
@@ -208,6 +210,7 @@ class HelperStepTest {
     @Test
     fun `every issue has its actions`() {
         val retry = listOf(SetupAction.RETRY_LAUNCH)
+        val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
         val expected =
             mapOf(
                 SetupIssue.NO_WIFI to listOf(SetupAction.OPEN_WIFI_SETTINGS),
@@ -222,11 +225,11 @@ class HelperStepTest {
                 SetupIssue.HELPER_STOPPED to retry,
                 SetupIssue.NO_CONNECTION to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH),
                 SetupIssue.CONNECTION_ERROR to retry,
-                SetupIssue.NO_NONCE to emptyList(),
-                SetupIssue.COMMAND_TOO_LONG to emptyList(),
+                SetupIssue.NO_NONCE to copy,
+                SetupIssue.COMMAND_TOO_LONG to copy,
                 SetupIssue.COMMAND_REFUSED to retry,
                 SetupIssue.COMMAND_UNFINISHED to retry,
-                SetupIssue.COMMAND_EXIT_STATUS to emptyList(),
+                SetupIssue.COMMAND_EXIT_STATUS to retry,
                 SetupIssue.NO_HANDOFF to retry,
                 SetupIssue.TOO_MANY_EARLY_EXITS to retry,
                 SetupIssue.IDENTITY_UNREADABLE to retry,

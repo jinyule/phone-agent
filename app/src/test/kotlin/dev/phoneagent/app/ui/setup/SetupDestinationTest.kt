@@ -27,6 +27,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -120,6 +121,28 @@ class SetupDestinationTest {
         assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
         scrollTo(SetupTags.COPY)
         compose.onNodeWithText(app.getString(R.string.setup_diagnostics_copied)).assertExists()
+    }
+
+    @Test
+    fun `a card's copy diagnostics copies just what the page's own does`() {
+        source.facts = NO_HELPER.copy(launch = report(LaunchKind.NO_NONCE))
+        show()
+        val card = SetupTags.action(SetupStep.HELPER, SetupAction.COPY_DIAGNOSTICS)
+        scrollTo(card)
+        compose.onNodeWithTag(card).performClick()
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        val fromCard = clipboard.primaryClip!!
+        scrollTo(SetupTags.COPY)
+        compose.onNodeWithText(app.getString(R.string.setup_diagnostics_copied)).assertExists()
+        clipboard.clearPrimaryClip()
+        compose.onNodeWithTag(SetupTags.COPY).performClick()
+        val fromPage = clipboard.primaryClip!!
+        assertEquals("diagnostics 36", fromCard.getItemAt(0).text.toString())
+        assertEquals(fromPage.getItemAt(0).text.toString(), fromCard.getItemAt(0).text.toString())
+        assertEquals(fromPage.description.label.toString(), fromCard.description.label.toString())
+        assertTrue(fromCard.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        assertEquals(0, launches)
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test

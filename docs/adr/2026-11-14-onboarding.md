@@ -63,7 +63,7 @@ WP15 分三段交付：
      - `app.setup` 可以引用 `app.adb`，但不直接引用 `core.adb`；
      - `app.setup` 只能被设置的界面（`ui.setup`）、`MainActivity`，以及之后登记的启动点引用；
      - `ui.setup` 只能被 `MainActivity` 引用。
-   - 所以工具和 agent 不能按名字引用写设置的能力，直接引用和经过有名字的中转都不行；把能力当成函数值、接口或 CompositionLocal 交出去的，类边界管不到，由评审把关（code-review 必查项）。A 段已经登记了这些边界。A 段本身不写任何设置：状态页的按钮只打开系统设置，或者重试一次拉起。
+   - 所以工具和 agent 不能按名字引用写设置的能力，直接引用和经过有名字的中转都不行；把能力当成函数值、接口或 CompositionLocal 交出去的，类边界管不到，由评审把关（code-review 必查项）。A 段已经登记了这些边界。A 段本身不写任何设置：状态页的按钮只打开系统设置、重试一次拉起，或者复制诊断信息。
    - `PhoneAgentApplication` 引用 `app.adb`：经它的 `startUp()` 只能请求一次拉起，碰不到写设置的能力。A 段和 B 段都接受这条路。
 4. **M2 不做 Shizuku（D9）。** phase1 D3 里"已装 Shizuku 的用户可选 Shizuku"这一句，挪到 M3 以后再评估。M2 的兜底只有两条：
    - 有电脑的用户：USB 启动脚本；

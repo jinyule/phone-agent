@@ -793,7 +793,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - 设置界面（`app.setup`、`ui.setup`，WP15；取舍见 `docs/adr/2026-11-14-onboarding.md`）：
   - `SetupSteps` 是纯函数，从系统现状（`SetupFacts`）推出每一步的状态，不存"走到第几步"。Android 14 起走完整路径；14 以下只看无障碍，用主屏模式。
   - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，配对记录用它那份 SharedPreferences 的变化监听（监听者由 flow 强引用：SharedPreferences 只弱引用它），助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。读现状或者注册监听时抛了异常（取消除外），只记异常的类名，状态保持原样：读失败的，下一次变化或刷新再读；注册失败的（已经注册的会先注销），下一次刷新或者重新进入界面时再注册。
-  - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页，或者重试拉起。设置页解析不到、或者启动时抛 ActivityNotFoundException 或 SecurityException，就退回设置首页；首页也打不开时，提示用户自己打开设置。
+  - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页、重试拉起，或者复制诊断信息（只能反馈的卡片上也有这个按钮）。设置页解析不到、或者启动时抛 ActivityNotFoundException 或 SecurityException，就退回设置首页；首页也打不开时，提示用户自己打开设置。
   - "复制诊断信息"只放枚举名、版本号，以及含义固定的计数、相对秒数和布尔值；不放自由文本、码、端口、地址、名字。只进剪贴板。
   - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；只有 `ui.setup` 和 `MainActivity` 引用 `app.setup`，只有 `MainActivity` 引用 `ui.setup`。
 - App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），扫描时退回 30000..65535，覆盖 Linux 默认的 32768..60999。

@@ -273,7 +273,7 @@
     <string name="setup_issue_command_too_long">启动命令超过了系统的长度限制，这通常是本 App 的问题。请复制诊断信息反馈；重新安装本 App 可能有用。</string>
     <string name="setup_issue_command_refused">系统拒绝执行启动命令。请再试一次；一直不行就查看本机型的说明。</string>
     <string name="setup_issue_command_unfinished">启动增强服务的命令没有正常结束，请再试一次。</string>
-    <string name="setup_issue_command_exit_status">启动增强服务的命令失败了，请复制诊断信息反馈。</string>
+    <string name="setup_issue_command_exit_status">启动增强服务的命令失败了，请再试一次。一直不行的话，可以复制诊断信息反馈给我们。</string>
     <string name="setup_issue_no_handoff">增强服务启动了，但没有连上本 App。请再试一次；一直不行，可能是系统限制了后台进程，请查看本机型的说明。</string>
     <string name="setup_issue_too_many_early_exits">增强服务连续几次启动后很快就退出了，已经暂停自动启动。可以点“重试”，并查看本机型的后台限制说明。</string>
     <string name="setup_issue_identity_unreadable">读不出本 App 的配对密钥（系统密钥库出错）。这可能只是暂时的，请再试一次；一直不行就重新配对，重新配对会换一把新密钥。</string>
