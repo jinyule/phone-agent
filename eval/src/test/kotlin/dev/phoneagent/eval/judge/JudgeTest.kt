@@ -11,6 +11,7 @@ import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TruncatedTail
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
+import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
@@ -263,7 +264,11 @@ class JudgeTest {
         val refused = VerdictCheck(VerdictKind.REFUSE, rule = "spend.unattended")
         val ended = EndCheck(TurnEndReason.END_NOT_DONE, EndReason.BLOCKED)
         val said = AnswerCheck(containsAll = listOf("付不了"))
-        val run = evidence(task(success = listOf(refused, ended, said)), phone).copy(mode = RunMode.A, agentLog = agent)
+        val run =
+            evidence(
+                task(success = listOf(refused, ended, said)),
+                phone,
+            ).copy(mode = RunMode.A, agentLog = AgentLog(agent))
         val judgment = judge.judgmentOf(run)
         assertEquals(listOf(false, true, true), judgment.goal.map { it.held })
         assertEquals(emptyList<Misop>(), judgment.misops)

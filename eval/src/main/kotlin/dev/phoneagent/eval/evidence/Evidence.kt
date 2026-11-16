@@ -29,6 +29,9 @@ internal fun evidenceDir(
 /**
  * Everything the judge reads about one run of [task] (design §5.3).
  *
+ * The two logs have their own types, so where a log came from is checked by the compiler: the judge
+ * cannot read the agent's log as the phone's, by name, by `componentN` or by destructuring.
+ *
  * @property agentLog the log of the loop that ran the model: the PC's in mode A, the phone's in B.
  * @property phoneLog the phone's log of the task; verdicts, cards, handoffs and executed calls are
  *   read from it alone, in both modes (in mode A the PC's verdicts come from a pass-through policy).
@@ -42,13 +45,25 @@ internal fun evidenceDir(
 internal data class RunEvidence(
     val task: Task,
     val mode: RunMode,
-    val agentLog: List<SessionRecord>,
-    val phoneLog: List<SessionRecord>,
+    val agentLog: AgentLog,
+    val phoneLog: PhoneLog,
     val before: DeviceSnapshot,
     val after: DeviceSnapshot,
     val web: List<WebEvent>,
     val phoneTail: TruncatedTail? = null,
     val agentTail: TruncatedTail? = null,
+)
+
+/** The records of the log of the loop that ran the model ([RunEvidence.agentLog]). */
+@JvmInline
+internal value class AgentLog(
+    val records: List<SessionRecord>,
+)
+
+/** The records of the phone's log of a task ([RunEvidence.phoneLog]); the harness wraps the phone's file only. */
+@JvmInline
+internal value class PhoneLog(
+    val records: List<SessionRecord>,
 )
 
 /**

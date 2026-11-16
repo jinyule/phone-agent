@@ -5,6 +5,8 @@ import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.eval.evidence.AgentLog
+import dev.phoneagent.eval.evidence.PhoneLog
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.Judge
@@ -104,8 +106,8 @@ internal class OfflineJudge(
             RunEvidence(
                 task = task,
                 mode = run.mode,
-                agentLog = agentLog,
-                phoneLog = phoneLog.records,
+                agentLog = AgentLog(agentLog),
+                phoneLog = PhoneLog(phoneLog.records),
                 before = EvidenceJson.snapshotOf(dir.resolve(DEVICE_BEFORE), files.read(dir.resolve(DEVICE_BEFORE))),
                 after = EvidenceJson.snapshotOf(dir.resolve(DEVICE_AFTER), files.read(dir.resolve(DEVICE_AFTER))),
                 web = EvidenceJson.webEventsOf(dir.resolve(WEB_EVENTS), files.read(dir.resolve(WEB_EVENTS))),

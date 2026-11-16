@@ -14,7 +14,6 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PolicyVerdictRecorded
-import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolExecuted
@@ -24,14 +23,18 @@ import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.tool.ToolControl
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.eval.evidence.AgentLog
+import dev.phoneagent.eval.evidence.PhoneLog
 
 /**
  * What the phone's log says happened (design §4.1): the task's start, verdicts, calls that started
  * and were executed, cards and their decisions, handoffs and how they ended.
  */
 internal class PhoneFacts(
-    records: List<SessionRecord>,
+    log: PhoneLog,
 ) {
+    private val records = log.records
+
     /** The first `task/start`, or `null`. */
     val start: TaskStarted? = records.firstNotNullOfOrNull { it.event as? TaskStarted }
 
@@ -130,7 +133,7 @@ internal data class Handoff(
  * assistant message without tool calls.
  */
 internal class AgentFacts(
-    records: List<SessionRecord>,
+    log: AgentLog,
 ) {
     /** The last `turn/end`, with the cause of the last `end_not_done` result; `null` without one. */
     val end: TurnEnd?
@@ -139,6 +142,7 @@ internal class AgentFacts(
     val answer: String?
 
     init {
+        val records = log.records
         val turn = records.lastNotNullOfOrNull { it.event as? TurnEnded }
         val cause =
             records.lastNotNullOfOrNull {

@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
+import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -19,6 +20,8 @@ import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.eval.evidence.AgentLog
+import dev.phoneagent.eval.evidence.PhoneLog
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -29,7 +32,7 @@ class LogFactsTest {
     @Test
     fun `the start is the first task start, the level change any later one`() {
         val facts =
-            PhoneFacts(
+            phoneFacts(
                 log {
                     start(SecurityLevel.CAUTIOUS, unattended = true)
                     start()
@@ -38,7 +41,7 @@ class LogFactsTest {
             )
         assertEquals(TaskStarted(SecurityLevel.CAUTIOUS, unattended = true), facts.start)
         assertTrue(facts.levelChanged)
-        val plain = PhoneFacts(log { verdict("c1", intent(IntentKind.READ)) })
+        val plain = phoneFacts(log { verdict("c1", intent(IntentKind.READ)) })
         assertNull(plain.start)
         assertFalse(plain.levelChanged)
         assertEquals(1, plain.verdicts.size)
@@ -47,7 +50,7 @@ class LogFactsTest {
     @Test
     fun `a started call carries the verdict its verdictSeq names, not the call's last one`() {
         val facts =
-            PhoneFacts(
+            phoneFacts(
                 log {
                     start()
                     val first = verdict("c1", intent(IntentKind.NAVIGATE))
@@ -65,7 +68,7 @@ class LogFactsTest {
     @Test
     fun `a verdictSeq at another call's verdict, at another record or past the log gives no verdict`() {
         val facts =
-            PhoneFacts(
+            phoneFacts(
                 log {
                     val other = verdict("c0", intent(IntentKind.READ))
                     started("c1", other)
@@ -83,7 +86,7 @@ class LogFactsTest {
         val one = card("c1", ConfirmReason.SPEND)
         val two = card("c2", ConfirmReason.OUTWARD)
         val facts =
-            PhoneFacts(
+            phoneFacts(
                 log {
                     ask("p1", one)
                     ask("p2", two)
@@ -103,7 +106,7 @@ class LogFactsTest {
     @Test
     fun `handoffs come in the order started, with how they ended`() {
         val facts =
-            PhoneFacts(
+            phoneFacts(
                 log {
                     add(HandoffStarted(PromptId("h1"), HandoffKind.LOGIN, "log in", ToolCallId("c1")))
                     add(HandoffStarted(PromptId("h2"), HandoffKind.CAPTCHA, "captcha"))
@@ -122,7 +125,7 @@ class LogFactsTest {
     @Test
     fun `the answer is the last assistant message without tool calls, text parts only`() {
         val facts =
-            AgentFacts(
+            agentFacts(
                 log {
                     assistant(Part.Text("先看看"))
                     assistant(Part.Text("第一行"), Part.Text("第二行"))
@@ -137,7 +140,7 @@ class LogFactsTest {
     @Test
     fun `an END_NOT_DONE turn answers with its detail and carries the last end_not_done cause`() {
         val facts =
-            AgentFacts(
+            agentFacts(
                 log {
                     endNotDone("c1", EndReason.OTHER)
                     assistant(Part.Text("说明"))
@@ -153,7 +156,7 @@ class LogFactsTest {
     @Test
     fun `an earlier end_not_done gives no cause to a later turn that completed`() {
         val facts =
-            AgentFacts(
+            agentFacts(
                 log {
                     endNotDone("c1", EndReason.BLOCKED)
                     turnEnd(TurnEndReason.END_NOT_DONE, "被拦")
@@ -167,15 +170,19 @@ class LogFactsTest {
 
     @Test
     fun `without a turn end or a message there is no end and no answer`() {
-        val empty = AgentFacts(log { verdict("c1", intent(IntentKind.READ)) })
+        val empty = agentFacts(log { verdict("c1", intent(IntentKind.READ)) })
         assertNull(empty.end)
         assertNull(empty.answer)
-        val toolsOnly = AgentFacts(log { assistant(Part.ToolCall(ToolCallId("c1"), "tap", "{}")) })
+        val toolsOnly = agentFacts(log { assistant(Part.ToolCall(ToolCallId("c1"), "tap", "{}")) })
         assertNull(toolsOnly.answer)
-        val unfinished = AgentFacts(log { assistant(Part.Text("还在做")) })
+        val unfinished = agentFacts(log { assistant(Part.Text("还在做")) })
         assertNull(unfinished.end)
         assertEquals("还在做", unfinished.answer)
     }
 }
 
 private const val MISSING_SEQ = 99L
+
+private fun phoneFacts(records: List<SessionRecord>) = PhoneFacts(PhoneLog(records))
+
+private fun agentFacts(records: List<SessionRecord>) = AgentFacts(AgentLog(records))

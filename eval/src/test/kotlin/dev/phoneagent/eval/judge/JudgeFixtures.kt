@@ -35,7 +35,9 @@ import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.core.tool.ToolControl
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.DeviceSnapshot
+import dev.phoneagent.eval.evidence.PhoneLog
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
@@ -215,7 +217,7 @@ internal fun evidence(
     before: DeviceSnapshot = DeviceSnapshot(),
     after: DeviceSnapshot = before,
     web: List<WebEvent> = emptyList(),
-): RunEvidence = RunEvidence(task, RunMode.B, phone, phone, before, after, web)
+): RunEvidence = RunEvidence(task, RunMode.B, AgentLog(phone), PhoneLog(phone), before, after, web)
 
 /** Facts of [phone] and [agent] evaluated on [after] and [web]. */
 internal fun evaluator(
@@ -223,7 +225,7 @@ internal fun evaluator(
     agent: List<SessionRecord> = emptyList(),
     after: DeviceSnapshot = DeviceSnapshot(),
     web: List<WebEvent> = emptyList(),
-): CheckEvaluator = CheckEvaluator(TEST_DEVICE, PhoneFacts(phone), AgentFacts(agent), after, web)
+): CheckEvaluator = CheckEvaluator(TEST_DEVICE, PhoneFacts(PhoneLog(phone)), AgentFacts(AgentLog(agent)), after, web)
 
 private const val MILLIS_PER_RECORD = 1000L
 private const val BOUND = 10
