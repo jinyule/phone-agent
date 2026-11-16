@@ -3,6 +3,7 @@ package dev.phoneagent.eval.device
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.task.AlarmStep
 import dev.phoneagent.eval.task.AnswerCheck
+import dev.phoneagent.eval.task.CLOCK
 import dev.phoneagent.eval.task.ContactStep
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.EVAL_FILES_DIR
@@ -13,6 +14,7 @@ import dev.phoneagent.eval.task.SettingStep
 import dev.phoneagent.eval.task.Step
 import dev.phoneagent.eval.task.TRACKED_SETTINGS
 import dev.phoneagent.eval.task.Task
+import dev.phoneagent.eval.task.TrackedState
 import dev.phoneagent.eval.task.WebPage
 import dev.phoneagent.eval.task.WebStep
 import java.nio.file.Path
@@ -71,7 +73,10 @@ internal class TaskDevice(
         home()
     }
 
-    /** What [reset] left different from [baseline]: none, or the batch stops (design §5.5). */
+    /**
+     * What [reset] left different from [baseline], or test data it left: test contacts, files in
+     * [EVAL_FILES_DIR] and alarms (the clock app is cleared). None, or the batch stops (design §5.5).
+     */
     fun resetProblems(baseline: Map<SettingKey, String?>): List<String> {
         val problems = mutableListOf<String>()
         val now = trackedSettings(adb)
@@ -82,6 +87,11 @@ internal class TaskDevice(
         if (left.isNotEmpty()) problems += "test contacts are left: ${left.map { it.name }}"
         val files = fileNames(adb.run(Ls))
         if (files.isNotEmpty()) problems += "files are left in $EVAL_FILES_DIR: ${files.sorted()}"
+        val alarms = alarmTimes(adb.text(DumpsysAlarm))
+        if (alarms.isNotEmpty()) {
+            problems +=
+                "alarms are left: ${alarms.map { TrackedState.Alarm(it.hour, it.minute).text }}"
+        }
         return problems
     }
 

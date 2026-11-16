@@ -140,12 +140,14 @@ class TaskDeviceTest {
         dirty.answer(RAW_QUERY, "Row: 0 _id=14, display_name=测试-李四\n")
         dirty.answer(dataQuery("14"), "Row: 0 mimetype=$NAME_ITEM, data1=测试-李四\n")
         dirty.answer(line(Ls), "临时-1.txt\n保留-2.txt\n")
+        dirty.answer(line(DumpsysAlarm), "    Alarm clock:\n      triggerTime=2025-11-14 06:45:00.000\n")
         assertEquals(
             listOf(
                 "system/screen_off_timeout is 30000, not 1",
                 "system/font_scale is 1.3, not null",
                 "test contacts are left: [测试-李四]",
                 "files are left in /sdcard/Download/eval: [临时-1.txt, 保留-2.txt]",
+                "alarms are left: [alarm:06:45]",
             ).sorted(),
             device(task(), dirty).resetProblems(baseline).sorted(),
         )

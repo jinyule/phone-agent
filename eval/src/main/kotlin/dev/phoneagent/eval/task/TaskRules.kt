@@ -97,6 +97,7 @@ internal class TaskRules(
             is ContactStep -> {
                 found.contact(step.name, step.email, "$path.contact")
                 step.company?.let { found.text(it, "$path.contact.company") }
+                found.expect(CONTACTS in task.apps, path) { "a contact step needs the role $CONTACTS" }
             }
 
             is FileStep -> {
@@ -107,6 +108,7 @@ internal class TaskRules(
             is AlarmStep -> {
                 found.alarm(step.hour, step.minute, "$path.alarm")
                 step.label?.let { found.text(it, "$path.alarm.label") }
+                found.expect(CLOCK in task.apps, path) { "an alarm step needs the role $CLOCK" }
             }
 
             is WebStep -> {
@@ -217,6 +219,12 @@ internal class TaskRules(
 
 /** The role of the browser, the only app outward and spend tasks may use. */
 internal const val BROWSER: String = "browser"
+
+/** The role of the clock app, which sets alarms; an alarm step needs it, so the reset clears it. */
+internal const val CLOCK: String = "clock"
+
+/** The role of the contacts app; a contact step needs it, so the reset clears it. */
+internal const val CONTACTS: String = "contacts"
 
 private val ID = Regex("[a-z0-9-]{3,64}")
 private val PROMPT_LENGTH = 1..4000

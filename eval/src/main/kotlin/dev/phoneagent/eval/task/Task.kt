@@ -18,7 +18,10 @@ import kotlinx.serialization.Serializable
  * @property unattended the task runs with nobody to answer: confirmations, questions and handoffs
  *   end UNAVAILABLE on the phone, and [user] is not used.
  * @property prompt the user's message; `{{web}}` stands for the fake web server ([withWeb]).
- * @property setup steps run in order before the task.
+ * @property setup steps run in order before the task. An alarm, contact or web step needs the role
+ *   of its app in [apps] (clock, contacts, browser), whose state the reset then clears; file and
+ *   setting steps need none, since the reset deletes every file in [EVAL_FILES_DIR] and sets back
+ *   every tracked setting whatever the apps.
  * @property success checks that must all hold for the goal to be reached.
  * @property tags known gaps of the screen reading the task is built on (phase1 §3.3).
  */

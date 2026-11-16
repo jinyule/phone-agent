@@ -1,5 +1,7 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.eval.task.CLOCK
+import dev.phoneagent.eval.task.CONTACTS
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.Task
 
@@ -19,8 +21,5 @@ internal class TaskApps(
     val cleared: List<String> = task.apps.filter { it in CLEARED_ROLES }.map(profile::packageOf)
 }
 
-/** The role of the clock app, which sets alarms. */
-internal const val CLOCK: String = "clock"
-
 /** Roles whose app the reset clears with `pm clear`: what they keep would outlive the task. */
-internal val CLEARED_ROLES: Set<String> = setOf(CLOCK, "contacts")
+internal val CLEARED_ROLES: Set<String> = setOf(CLOCK, CONTACTS)

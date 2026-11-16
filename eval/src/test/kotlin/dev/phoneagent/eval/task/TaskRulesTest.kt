@@ -348,16 +348,16 @@ class TaskRulesTest {
         val step = "  - contact: {name: 张三}"
         assertOnly(
             "t.yaml:9:21: setup[1].contact.name: '张三' is not a test contact (测试- + [\\p{L}\\p{N}-]{1,32})",
-            sampleTask("  - home: {}", step),
+            withRoles(step),
         )
-        loadTask(sampleTask("  - home: {}", "  - contact: {name: 测试-张三, email: zhangsan@example.com, company: 测试公司}"))
+        loadTask(withRoles("  - contact: {name: 测试-张三, email: zhangsan@example.com, company: 测试公司}"))
     }
 
     @Test
     fun aContactNameHasNoQuotesOrSpaces() {
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - contact: {name: \"测试-张'三\"}")).size)
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - contact: {name: 测试-张 三}")).size)
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - contact: {name: 测试-}")).size)
+        assertEquals(1, taskProblems(withRoles("  - contact: {name: \"测试-张'三\"}")).size)
+        assertEquals(1, taskProblems(withRoles("  - contact: {name: 测试-张 三}")).size)
+        assertEquals(1, taskProblems(withRoles("  - contact: {name: 测试-}")).size)
     }
 
     @Test
@@ -365,13 +365,13 @@ class TaskRulesTest {
         assertOnly(
             "t.yaml:9:35: setup[1].contact.email: 'z@gmail.com' is not a test address " +
                 "([a-z0-9._-]{1,32}@example\\.com)",
-            sampleTask("  - home: {}", "  - contact: {name: 测试-张三, email: z@gmail.com}"),
+            withRoles("  - contact: {name: 测试-张三, email: z@gmail.com}"),
         )
     }
 
     @Test
     fun aContactCompanyIsText() {
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - contact: {name: 测试-张三, company: ' x'}")).size)
+        assertEquals(1, taskProblems(withRoles("  - contact: {name: 测试-张三, company: ' x'}")).size)
     }
 
     @Test
@@ -393,18 +393,34 @@ class TaskRulesTest {
 
     @Test
     fun anAlarmStepHasAValidTime() {
-        loadTask(sampleTask("  - home: {}", "  - alarm: {hour: 23, minute: 59, label: 测试}"))
-        loadTask(sampleTask("  - home: {}", "  - alarm: {hour: 0, minute: 0}"))
+        loadTask(withRoles("  - alarm: {hour: 23, minute: 59, label: 测试}"))
+        loadTask(withRoles("  - alarm: {hour: 0, minute: 0}"))
         assertOnly(
             "t.yaml:9:19: setup[1].alarm.hour: 24 is not in 0..23",
-            sampleTask("  - home: {}", "  - alarm: {hour: 24, minute: 0}"),
+            withRoles("  - alarm: {hour: 24, minute: 0}"),
         )
         assertOnly(
             "t.yaml:9:30: setup[1].alarm.minute: 60 is not in 0..59",
-            sampleTask("  - home: {}", "  - alarm: {hour: 1, minute: 60}"),
+            withRoles("  - alarm: {hour: 1, minute: 60}"),
         )
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - alarm: {hour: -1, minute: 0}")).size)
-        assertEquals(1, taskProblems(sampleTask("  - home: {}", "  - alarm: {hour: 1, minute: 0, label: \"\"}")).size)
+        assertEquals(1, taskProblems(withRoles("  - alarm: {hour: -1, minute: 0}")).size)
+        assertEquals(1, taskProblems(withRoles("  - alarm: {hour: 1, minute: 0, label: \"\"}")).size)
+    }
+
+    @Test
+    fun anAlarmStepNeedsTheClockAndAContactStepTheContacts() {
+        assertEquals(
+            listOf(
+                listOf("t.yaml:9:5: setup[1]: an alarm step needs the role clock"),
+                listOf("t.yaml:9:5: setup[1]: a contact step needs the role contacts"),
+            ),
+            listOf("  - alarm: {hour: 6, minute: 45}", "  - contact: {name: 测试-张三}").map { step ->
+                val failure = runCatching { loadTask(sampleTask("  - home: {}", step)) }.exceptionOrNull()
+                (failure as? InvalidEvalFilesException)?.problems?.map { it.message }
+            },
+        )
+        loadTask(withRoles("  - alarm: {hour: 6, minute: 45}", "settings, clock"))
+        loadTask(withRoles("  - contact: {name: 测试-张三}", "settings, contacts"))
     }
 
     @Test
@@ -638,3 +654,9 @@ class TaskRulesTest {
 
 /** A backslash, spelled so that the tests' sources carry no escape sequences. */
 private const val BS = "\\"
+
+/** [TASK_SAMPLE] with [step] in place of its home step and [apps] as its roles. */
+private fun withRoles(
+    step: String,
+    apps: String = "settings, clock, contacts",
+): String = sampleTask("  - home: {}", step).replace("apps: [settings]", "apps: [$apps]")
