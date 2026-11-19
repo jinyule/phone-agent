@@ -153,6 +153,29 @@ class HelperSurfacesTest {
         }
 
     @Test
+    fun releasingOneDisplayLeavesAPackageAnotherDisplayMutedSinceMuted() =
+        runTest {
+            // WP14 r4 N2: com.mail runs on both tasks' displays (maxDisplays 2); t1's handoff lifted
+            // its mute and t2 muted it since. Released, t1 unmutes only what may still be off for it.
+            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
+            connected()
+            val display = surfaces.ready(task)
+            surfaces.started(task, "com.mail")
+            helper.top[display.displayId] = 77
+            val second = surfaces.ready(other)
+            helper.top[second.displayId] = 78
+            surfaces.handToUser(task, HandoffKind.LOGIN)
+            surfaces.started(other, "com.mail")
+            val before = helper.calls.size
+
+            surfaces.release(task)
+
+            assertEquals(listOf("releaseDisplay ${display.displayId}"), helper.calls.drop(before))
+            assertEquals(mapOf("com.mail" to true), helper.muted)
+            assertEquals(listOf("com.mail"), surfaces.displayOf(other)?.mutes())
+        }
+
+    @Test
     fun duringAHandoffAnAppShownOnTheMainDisplayIsStillMutedAgainOnTheTakeBack() =
         runTest {
             val surfaces = surfaces()
