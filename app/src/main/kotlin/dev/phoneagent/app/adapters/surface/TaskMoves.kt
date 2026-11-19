@@ -19,9 +19,10 @@ import java.io.IOException
  * The two moves of a handoff (design C4, C5, C14), on the task's [HeldDisplay].
  *
  * Out: the app on top of the agent display goes to the main display. A caller cancelled before the
- * move starts, while the helper says which app is on top included, moves nothing. The move and its
- * record ([HeldDisplay.handed], the mutes lifted) are one non-cancellable block on [io]: a
- * cancellation that comes while the helper moves cannot cut between the move and its record. A caller on [io]
+ * move starts, while the helper says which app is on top or while the move waits for [io] included,
+ * moves nothing. The move and its record ([HeldDisplay.handed], the mutes lifted) are one
+ * non-cancellable block on [io]: a cancellation that comes while the helper moves cannot cut
+ * between the move and its record. A caller on [io]
  * still gets its ticket; one off [io] cannot (the block's result is dropped as it ends), so its
  * handoff is dropped: [HeldDisplay.handed] cleared, as if the user had opened the app on the main
  * display. Only a failure before the move is a [ScreenUnavailableException]; a helper that does
@@ -48,14 +49,19 @@ internal class TaskMoves(
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
-        // The last point where a cancellation moves nothing; the block below runs to its end.
-        currentCoroutineContext().ensureActive()
+        val caller = currentCoroutineContext()
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
         var issued: HandoffTicket? = null
         var delivered = false
         try {
-            val ticket = withContext(io + NonCancellable) { committed(held, task, kind, top).also { issued = it } }
+            val ticket =
+                withContext(io + NonCancellable) {
+                    // The last point where a cancellation moves nothing, the wait for [io] included;
+                    // from here the block runs to its end.
+                    caller.ensureActive()
+                    committed(held, task, kind, top).also { issued = it }
+                }
             delivered = true
             return ticket
         } finally {
