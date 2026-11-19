@@ -46,7 +46,8 @@ internal data class MainArrivals(
         /**
          * Reads the reply's parallel arrays ([ArrivalKeys]); `null` when one is missing or they
          * differ in length, so that no entry is read with another one's fields, and when the
-         * numbers ([ArrivalKeys.SEQ]) are not strictly increasing, as the helper gives them.
+         * numbers ([ArrivalKeys.SEQ]) are not as the helper gives them: strictly increasing, and
+         * none negative (it numbers from 0).
          */
         fun of(reply: Bundle): MainArrivals? {
             val tasks = reply.getIntArray(ArrivalKeys.TASK)
@@ -65,7 +66,7 @@ internal data class MainArrivals(
                     listOf(packages, bases).all { it.size == tasks.size } &&
                     listOf(users.size, at.size, from.size, same.size, standard.size, now.size, seq.size)
                         .all { it == tasks.size } &&
-                    seq.asList().zipWithNext().all { (earlier, later) -> earlier < later }
+                    numberedAsGiven(seq)
             if (!complete) return null
             val arrivals =
                 tasks.indices.map { i ->
@@ -84,5 +85,9 @@ internal data class MainArrivals(
                 }
             return MainArrivals(arrivals, reply.getBoolean(ArrivalKeys.LISTENING, false))
         }
+
+        /** Whether [seq] is as the helper numbers: none negative, strictly increasing. */
+        private fun numberedAsGiven(seq: LongArray): Boolean =
+            seq.all { it >= 0 } && seq.asList().zipWithNext().all { (earlier, later) -> earlier < later }
     }
 }

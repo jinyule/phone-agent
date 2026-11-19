@@ -324,6 +324,24 @@ class HelperCoreTest {
     }
 
     @Test
+    fun anArrivalsReplyWithANegativeNumberIsNoAnswer() {
+        // The helper numbers from 0 (Codex's C r3 S3): a negative number is not one of its replies,
+        // also when the numbers go up, as they would after the count ran over.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val read = ArrayList<String>()
+        for (numbers in listOf(longArrayOf(-1, 0), longArrayOf(Long.MIN_VALUE, Long.MIN_VALUE + 1))) {
+            helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, numbers) }
+            val thrown = runCatching { core.mainArrivals(0) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("mainArrivals: ")) {
+                read += numbers.joinToString(" ")
+            }
+        }
+
+        assertEquals("negative numbers fail as unanswered", emptyList<String>(), read)
+    }
+
+    @Test
     fun aProbeWithoutAReplyIsNotOk() {
         assertFalse(AidlHelperCore(AnsweringHelper(), pid = 31).probe().ok)
     }
