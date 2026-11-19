@@ -237,6 +237,7 @@ internal class MainScreenWatch(
                 putBooleanArray(ArrivalKeys.SAME_TASK, arrivals.map { it.sameTask }.toBooleanArray())
                 putBooleanArray(ArrivalKeys.STANDARD, arrivals.map { it.standard }.toBooleanArray())
                 putIntArray(ArrivalKeys.NOW, arrivals.map { now(it.taskId) }.toIntArray())
+                putLongArray(ArrivalKeys.SEQ, arrivals.map { it.seq }.toLongArray())
                 putBoolean(ArrivalKeys.LISTENING, listening)
             }
     }

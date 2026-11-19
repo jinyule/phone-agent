@@ -74,6 +74,33 @@ class MainScreenLogTest {
     }
 
     @Test
+    fun arrivalsAreNumberedInTheOrderTheyAreRecorded() {
+        // After page A, pages B, A, B of one task come up in one millisecond: the first and the
+        // third arrival are alike in every field but the number.
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.A")), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.B")), now = 100)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.A")), now = 100)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.B")), now = 100)
+
+        val arrivals = log.since(0)
+
+        assertEquals(listOf(0L, 1L, 2L), arrivals.map { it.seq })
+        assertEquals("alike but for the number", arrivals[0].copy(seq = 2), arrivals[2])
+        assertEquals("asked again, each keeps its number", arrivals, log.since(0))
+    }
+
+    @Test
+    fun theNumbersGoOnAfterOldArrivalsAreDropped() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 100)
+        val later = 100 + MainScreenLog.KEEP_MS + 1
+        log.watch(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = later, windowMs = 3_000)
+        log.scan(listOf(task(3, TaskRow.MAIN_DISPLAY)), now = later + 50)
+
+        assertEquals(listOf(3 to 1L), log.since(0).map { it.taskId to it.seq })
+    }
+
+    @Test
     fun anUnchangedTopScreenRecordsNothing() {
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
         log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 50)

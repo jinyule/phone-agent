@@ -163,6 +163,13 @@ public object ArrivalKeys {
     /** `int[]` display the task is on right now, -1 when it is gone. */
     public const val NOW: String = "now"
 
+    /**
+     * `long[]` (protocol 10) the arrival's number: the helper numbers the arrivals it records from
+     * 0 as it starts, one more for each, so they are strictly increasing in a reply and an arrival
+     * answered again has the same one. Unique only within one helper process.
+     */
+    public const val SEQ: String = "seq"
+
     /** `boolean` the window was watched through the task-stack listener instead of polling. */
     public const val LISTENING: String = "listening"
 

@@ -18,7 +18,9 @@ import dev.phoneagent.privileged.ArrivalKeys
  * Only facts are recorded, not whether the agent caused them. A different task on top is one
  * arrival; the same task with a different top activity is also one ([Arrival.sameTask]).
  * [Arrival.from] is the display that task was last seen on, so a task coming back from a handover
- * is distinguishable from a new one.
+ * is distinguishable from a new one. [Arrival.seq] numbers the arrivals in the order they are
+ * recorded, so two that are alike in every other field (two page changes of one task in one
+ * millisecond) stay two.
  *
  * Pure logic: the caller supplies the clock and the snapshots. Not thread-safe; [MainScreenWatch]
  * serializes access.
@@ -27,7 +29,10 @@ internal class MainScreenLog(
     private val keepMs: Long = KEEP_MS,
     private val maxWindowMs: Long = MAX_WINDOW_MS,
 ) {
-    /** A task seen on top of the main screen at [at] (`SystemClock.uptimeMillis`). */
+    /**
+     * A task seen on top of the main screen at [at] (`SystemClock.uptimeMillis`), the [seq]-th
+     * arrival this log recorded (from 0).
+     */
     data class Arrival(
         val taskId: Int,
         val packageName: String?,
@@ -38,12 +43,16 @@ internal class MainScreenLog(
         val from: Int,
         val sameTask: Boolean,
         val standard: Boolean,
+        val seq: Long,
     )
 
     private var top: TaskRow? = null
     private var displays: Map<Int, Int> = emptyMap()
     private val arrivals = ArrayDeque<Arrival>()
     private var until = 0L
+
+    /** The [Arrival.seq] of the next arrival recorded. */
+    private var next = 0L
 
     /** Whether [now] is inside the window a caller asked for. */
     fun watching(now: Long): Boolean = now < until
@@ -111,6 +120,7 @@ internal class MainScreenLog(
                 from = from,
                 sameTask = sameTask,
                 standard = task.standard,
+                seq = next++,
             ),
         )
     }

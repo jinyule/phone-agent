@@ -120,6 +120,41 @@ class MainScreenWatchTest {
         assertEquals(listOf(2) to listOf(at), lastLookAt(at))
     }
 
+    @Test
+    fun twoPagesOfOneTaskInOneMillisecondHaveTheirOwnNumbers() {
+        // Codex's C r2 S1 cell: two page changes of the shop's task in one millisecond, read by two
+        // calls, are alike in every array the app reads but ACTIVITY, which it does not; the
+        // number tells them apart.
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        shopArrives()
+        now = 1_000
+        watch.arrivals(0)
+        bridge.atm.tasks[0] =
+            CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, ComponentName(shop.packageName, "PageTwo"))
+        now = 1_100
+        watch.arrivals(0)
+        bridge.atm.tasks[0] =
+            CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, ComponentName(shop.packageName, "PageThree"))
+
+        val reply = watch.arrivals(0)
+
+        val alike =
+            listOf(
+                checkNotNull(reply.getIntArray(ArrivalKeys.TASK)).toList(),
+                checkNotNull(reply.getStringArray(ArrivalKeys.PACKAGE)).toList(),
+                checkNotNull(reply.getStringArray(ArrivalKeys.BASE_PACKAGE)).toList(),
+                checkNotNull(reply.getIntArray(ArrivalKeys.USER)).toList(),
+                checkNotNull(reply.getLongArray(ArrivalKeys.AT)).toList(),
+                checkNotNull(reply.getIntArray(ArrivalKeys.FROM)).toList(),
+                checkNotNull(reply.getBooleanArray(ArrivalKeys.SAME_TASK)).toList(),
+                checkNotNull(reply.getBooleanArray(ArrivalKeys.STANDARD)).toList(),
+                checkNotNull(reply.getIntArray(ArrivalKeys.NOW)).toList(),
+            )
+        alike.forEach { values -> assertEquals("the second and third entries alike: $values", values[1], values[2]) }
+        assertEquals(listOf(0L, 1L, 2L), reply.getLongArray(ArrivalKeys.SEQ)?.toList())
+    }
+
     /** Task 3, of [mail], in user 10 and no ordinary page, with [top] on top, on [display]. */
     private fun mailTask(
         display: Int,
@@ -168,6 +203,7 @@ class MainScreenWatchTest {
         assertEquals(from, arrivals.getIntArray(ArrivalKeys.FROM)?.toList())
         assertEquals(listOf(false, false, true), arrivals.getBooleanArray(ArrivalKeys.SAME_TASK)?.toList())
         assertEquals(listOf(true, false, false), arrivals.getBooleanArray(ArrivalKeys.STANDARD)?.toList())
+        assertEquals(listOf(0L, 1L, 2L), arrivals.getLongArray(ArrivalKeys.SEQ)?.toList())
         assertEquals(listOf(12, 0, 0), arrivals.getIntArray(ArrivalKeys.NOW)?.toList())
     }
 
