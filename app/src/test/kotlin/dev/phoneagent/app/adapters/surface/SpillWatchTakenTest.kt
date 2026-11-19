@@ -109,8 +109,43 @@ class SpillWatchTakenTest {
             assertEquals(true, rig.helper.muted[MAIL])
         }
 
+    @Test
+    fun aTakeReadAfterTheWindowOfALongActionIsUnmuted() =
+        runTest(timeout = 30.seconds) {
+            // wp04's p7: the user takes task 9 during the action, stamped a second after its window;
+            // the read after the action sees it, and unmutes it however late it came.
+            rig.held.mute(MAIL)
+            rig.inner.during = {
+                rig.up(rig.spill.copy(taskId = 9, packageName = MAIL, from = AGENT, at = SINCE + 7_000))
+            }
+
+            rig.watch(this).act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.held.mutes())
+            assertEquals(false, rig.helper.muted[MAIL])
+        }
+
+    @Test
+    fun aTakeReadAfterTheWindowUnmutesWhatWasMutedForTheTaskAndWhatIsOnItThen() =
+        runTest(timeout = 30.seconds) {
+            // Codex's cell: the action's clock is past the window as well, and the task shows another
+            // app's page as it is taken; both its packages get their sound back.
+            rig.held.muteMoved(9, listOf(MAIL))
+            rig.held.mute(NEW_PAGE)
+            rig.inner.during = {
+                rig.system.now = SINCE + 7_500
+                rig.up(rig.spill.copy(taskId = 9, packageName = NEW_PAGE, from = AGENT, at = SINCE + 7_000))
+            }
+
+            rig.watch(this).act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.held.mutes())
+            assertEquals(mapOf(MAIL to false, NEW_PAGE to false), rig.helper.muted)
+        }
+
     private companion object {
         const val BROWSER = "com.android.chrome"
         const val PERMISSIONS = "com.google.android.permissioncontroller"
+        const val NEW_PAGE = "com.newpage"
     }
 }
