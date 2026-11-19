@@ -63,10 +63,15 @@ class FakeTool(
                 },
         )
 
+    /** Schemas for [FakeTool]'s properties, and the schema it is given. */
     companion object {
+        /** The schema of a string property. */
         val STRING: JsonObject = buildJsonObject { put("type", "string") }
+
+        /** The schema of an integer property. */
         val INTEGER: JsonObject = buildJsonObject { put("type", "integer") }
 
+        /** The tool's input schema: an object of `reason` and [properties], with `reason` and [required] required. */
         fun schemaOf(
             properties: Map<String, JsonObject>,
             required: List<String> = emptyList(),

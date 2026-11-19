@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-build
       - name: Format, detekt (with type resolution), detekt canary, regex portability, Android lint
-        run: ./gradlew spotlessCheck detektMain detektTest verifyDetektCanary verifyRegexPortability :app:lintDebug :privileged:lintDebug --continue
+        run: ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyRegexPortability :app:lintDebug :privileged:lintDebug --continue
       - name: start-helper.sh against a fake adb
         run: bash scripts/test/start-helper-test.sh
       - name: protocol-base-ref.sh against throwaway git repositories

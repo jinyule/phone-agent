@@ -3,6 +3,7 @@ package dev.phoneagent.core.session
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.openai.WireOptions
+import dev.phoneagent.core.testing.coreMainClassNames
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -16,8 +17,6 @@ import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.Path
 
 /**
  * S1: every name that reaches disk through an enum value or a sealed discriminator, and every
@@ -134,25 +133,9 @@ class FormatNamesTest {
 
     /** Serializers of the `@Serializable` enums and sealed types compiled from core's main sources. */
     private fun serializableEnumsAndSealed(): List<SerialDescriptor> {
-        val classes =
-            Path.of(
-                SessionEvent::class.java.protectionDomain.codeSource.location
-                    .toURI(),
-            )
         val loader = SessionEvent::class.java.classLoader
-        return Files
-            .walk(classes)
-            .use { files ->
-                files
-                    .filter { it.toString().endsWith(".class") }
-                    .map {
-                        classes
-                            .relativize(it)
-                            .toString()
-                            .removeSuffix(".class")
-                            .replace(File.separatorChar, '.')
-                    }.toList()
-            }.map { Class.forName(it, false, loader) }
+        return coreMainClassNames()
+            .map { Class.forName(it, false, loader) }
             .filter {
                 it.isAnnotationPresent(Serializable::class.java) &&
                     (it.isEnum || it.isInterface || isAbstract(it))

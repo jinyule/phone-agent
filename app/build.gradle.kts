@@ -34,6 +34,7 @@ dependencies {
         }
     }
 
+    testImplementation(testFixtures(project(":core")))
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

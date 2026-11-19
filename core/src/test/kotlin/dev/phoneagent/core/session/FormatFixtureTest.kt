@@ -1,5 +1,6 @@
 package dev.phoneagent.core.session
 
+import dev.phoneagent.core.testing.testKotlinFiles
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -7,9 +8,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.readText
 
 /** S1: fixtures come from the generator only, and it never overwrites a published version. */
 class FormatFixtureTest {
@@ -60,14 +61,12 @@ class FormatFixtureTest {
     @Test
     fun `tests only read fixtures`() {
         val writers =
-            File("src/test/kotlin")
-                .walk()
-                .filter { it.isFile && it.name !in GENERATOR_FILES }
+            testKotlinFiles()
+                .filter { it.fileName.toString() !in GENERATOR_FILES }
                 .filter { file ->
                     val text = file.readText()
                     "session-format" in text && WRITE_CALLS.any { it in text }
-                }.map { it.name }
-                .toList()
+                }.map { it.fileName.toString() }
         assertEquals(emptyList<String>(), writers)
     }
 
