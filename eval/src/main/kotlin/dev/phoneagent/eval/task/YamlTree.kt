@@ -418,13 +418,25 @@ private fun forbidden(
     return "$what U+$code is not allowed"
 }
 
-/** The [YamlMark] of the character at [index] of [text], columns counted in code points. */
+/**
+ * The [YamlMark] of the character at [index] of [text], placed as snakeyaml places its marks: CR,
+ * LF and CRLF each end a line, and columns are counted in code points.
+ */
 private fun markAt(
     text: String,
     index: Int,
 ): YamlMark {
-    val lineStart = text.lastIndexOf('\n', index - 1) + 1
-    val line = text.substring(0, lineStart).count { it == '\n' } + 1
+    var line = 1
+    var lineStart = 0
+    for (at in 0 until index) {
+        val char = text[at]
+        // The CR of a CRLF is not a break of its own; `at + 1` is at most [index], inside the text.
+        val breaks = char == '\n' || (char == '\r' && text[at + 1] != '\n')
+        if (breaks) {
+            line++
+            lineStart = at + 1
+        }
+    }
     return YamlMark(line, text.codePointCount(lineStart, index) + 1)
 }
 
