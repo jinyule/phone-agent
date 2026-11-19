@@ -299,18 +299,21 @@ class MainScreenWatchTest {
     }
 
     /**
-     * A clock that holds the thread named [SCAN_THREAD] once it has read the time ([SCAN_STAMP]),
-     * until [release]; every other thread reads [now]. Every wait is bounded.
+     * A clock that holds the thread named [thread] once it has read the time ([stamp]), until
+     * [release]; every other thread reads [now]. Every wait is bounded.
      */
-    private inner class StalledScan {
+    private inner class StalledRead(
+        thread: String = SCAN_THREAD,
+        stamp: Long = SCAN_STAMP,
+    ) {
         val read = CountDownLatch(1)
         private val released = CountDownLatch(1)
 
         val clock: () -> Long = {
-            if (Thread.currentThread().name == SCAN_THREAD) {
+            if (Thread.currentThread().name == thread) {
                 read.countDown()
-                check(released.await(WAIT_S, TimeUnit.SECONDS)) { "the stalled scan was never released" }
-                SCAN_STAMP
+                check(released.await(WAIT_S, TimeUnit.SECONDS)) { "the stalled read was never released" }
+                stamp
             } else {
                 now
             }
@@ -335,7 +338,7 @@ class MainScreenWatchTest {
     @Test(timeout = 30_000)
     fun aWatchWaitsForAScanThatHasReadTheClockToRecord() {
         bridge.atm.acceptsListener = true
-        val stall = StalledScan()
+        val stall = StalledRead()
         start(clock = stall.clock)
         val failure = AtomicReference<Throwable?>()
         val scan = scanThread(failure)
@@ -365,7 +368,7 @@ class MainScreenWatchTest {
     @Test(timeout = 30_000)
     fun aStampTakenBeforeAWatchIsRecordedBeforeTheWatchLooks() {
         bridge.atm.acceptsListener = true
-        val stall = StalledScan()
+        val stall = StalledRead()
         start(clock = stall.clock)
         val failure = AtomicReference<Throwable?>()
         val scan = scanThread(failure)
@@ -394,6 +397,38 @@ class MainScreenWatchTest {
         assertEquals(emptyList<Int>(), checkNotNull(watch.arrivals(1_000).getIntArray(ArrivalKeys.TASK)).toList())
     }
 
+    @Test(timeout = 30_000)
+    fun aStampTakenAfterAWatchReadTheClockIsRecordedAfterTheWatchLooks() {
+        bridge.atm.acceptsListener = true
+        val stall = StalledRead(OPENER_THREAD, WATCH_STAMP)
+        start(clock = stall.clock)
+        val failure = AtomicReference<Throwable?>()
+        val scan = scanThread(failure)
+        val top = AtomicInteger(UNANSWERED)
+        val opener = Thread({ top.set(watch.watch(WINDOW_MS)) }, OPENER_THREAD)
+        try {
+            opener.start()
+            assertTrue("the watch read the clock", stall.read.await(WAIT_S, TimeUnit.SECONDS))
+            now = WATCH_STAMP + 1
+            shopArrives()
+            scan.start()
+            scan.join(STALL_MS)
+        } finally {
+            stall.release()
+            opener.join(JOIN_MS)
+            scan.join(JOIN_MS)
+        }
+        assertFalse("both threads ended", scan.isAlive || opener.isAlive)
+        assertNull(failure.get())
+        // The watch read 1000 and then the shop came up: the watch sees it as it looks, so it is
+        // stamped with the watch's time. A scan stamped after the watch must not record it before
+        // the watch looked, which would put an arrival after the watch's time below its top.
+        assertEquals("the task on top as the watch looked", 2, top.get())
+        val all = watch.arrivals(0)
+        assertEquals(listOf(2), checkNotNull(all.getIntArray(ArrivalKeys.TASK)).toList())
+        assertEquals(listOf(WATCH_STAMP), checkNotNull(all.getLongArray(ArrivalKeys.AT)).toList())
+    }
+
     private companion object {
         const val WINDOW_MS = 10_000
         const val POLL_MS = 100L
@@ -404,6 +439,8 @@ class MainScreenWatchTest {
         const val ACTIVITY_TYPE_RECENTS = 3
         const val SCAN_THREAD = "main-watch-stalled-scan"
         const val SCAN_STAMP = 999L
+        const val OPENER_THREAD = "main-watch-stalled-opener"
+        const val WATCH_STAMP = 1_000L
         const val UNANSWERED = -2
         const val WAIT_S = 5L
         const val STALL_MS = 500L
