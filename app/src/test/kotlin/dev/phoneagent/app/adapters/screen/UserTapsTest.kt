@@ -147,6 +147,26 @@ class UserTapsTest {
     }
 
     @Test
+    fun aNewHelperWithTheOldPidIsNotVouchedForByTheOldMatch() {
+        // wp04's C r3 N2, Codex's S4: a new helper process that got the old one's pid numbers from
+        // 0 again. Its number alone does not make an arrival the one matched: the start's app and
+        // time must fit it too.
+        taps.ownLaunch(1_000, SETTINGS)
+        launched(arrival(0))
+
+        val answers =
+            mapOf(
+                "another app an hour later" to arrival(0, at = 1_000 + HOUR_MS, pkg = CHAT),
+                "another app 60 s later" to arrival(0, at = 1_000 + 60_000, pkg = CHAT),
+                "the same app an hour later" to arrival(0, at = 1_000 + HOUR_MS),
+                "another app within the time" to arrival(0, at = 1_500, pkg = CHAT),
+            ).mapValues { (_, it) -> launched(it) }
+
+        assertEquals(answers.mapValues { false }, answers)
+        assertEquals("the arrival matched, read again", true, launched(arrival(0)))
+    }
+
+    @Test
     fun aRevokedStartVouchesForNoArrival() {
         val failed = taps.ownLaunch(1_000, SETTINGS)
 
@@ -225,5 +245,6 @@ class UserTapsTest {
         const val GRANT = "com.google.android.permissioncontroller"
         const val HELPER = 100
         const val VALID_MS = 2_000L
+        const val HOUR_MS = 3_600_000L
     }
 }

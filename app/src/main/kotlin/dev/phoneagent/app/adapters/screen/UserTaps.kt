@@ -90,12 +90,14 @@ internal class UserTaps(
 
     /**
      * Whether [arrival], numbered by the helper with pid [helper], came from one of this app's
-     * starts for the user ([ownLaunch]): one matched with it already, or else the oldest one not
-     * matched yet whose package is the arrival's (its top page's or its task's) and that started at
-     * most [validMs] before the arrival came up ([MainArrival.at]: however late it is read). That
-     * one is matched with it from now on, by the helper and the arrival's number, so the same
-     * arrival read again is still answered yes, and any other arrival of that package no. Called
-     * for the arrivals oldest first, the first one is the one matched.
+     * starts for the user ([ownLaunch]): one that fits it, matched with it already, or else the
+     * oldest one not matched yet that fits it. A start fits an arrival whose package is its own
+     * (the arrival's top page's or its task's) and that came up ([MainArrival.at]: however late it
+     * is read) at most [validMs] after it started. That one is matched with it from now on, by the
+     * helper and the arrival's number, so the same arrival read again is still answered yes, and
+     * any other arrival of that package no. Called for the arrivals oldest first, the first one is
+     * the one matched. An arrival with the number of one matched before that the start does not
+     * fit is another one, of a new helper that got the old one's pid: answered no.
      */
     fun launchedForUser(
         arrival: MainArrival,
@@ -105,13 +107,12 @@ internal class UserTaps(
         val id = ArrivalId(helper, arrival.seq)
         val packages = setOfNotNull(arrival.packageName, arrival.basePackage)
         return synchronized(taps) {
-            if (id in matched.values) {
-                true
+            val again = matched.entries.firstOrNull { it.value == id }?.key
+            if (again != null) {
+                again.fits(arrival, packages, validMs)
             } else {
                 val launch =
-                    launches.firstOrNull { launch ->
-                        launch !in matched && launch.packageName in packages && arrival.at - launch.at in 0..validMs
-                    }
+                    launches.firstOrNull { launch -> launch !in matched && launch.fits(arrival, packages, validMs) }
                 if (launch != null) matched[launch] = id
                 launch != null
             }
@@ -137,7 +138,14 @@ internal class UserTaps(
 internal class OwnLaunch(
     val at: Long,
     val packageName: String,
-)
+) {
+    /** Whether this start can be what brought up [arrival], of [packages]: its app, at most [validMs] after it. */
+    fun fits(
+        arrival: MainArrival,
+        packages: Set<String>,
+        validMs: Long,
+    ): Boolean = packageName in packages && arrival.at - at in 0..validMs
+}
 
 /** An arrival as [UserTaps] matches it: the helper's pid and the helper's number of it. */
 private data class ArrivalId(
