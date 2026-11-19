@@ -129,8 +129,10 @@ internal class HeldDisplay(
 
     /**
      * Asks the helper to set [packageName] [muted] and records what it confirmed; called holding
-     * [muted]. A refusal records nothing (the helper did not write, the sound is as it was); a call
-     * not answered leaves it [MuteState.UNKNOWN].
+     * [muted]. A call not answered leaves it [MuteState.UNKNOWN]. A false does not say the helper
+     * did not write (its command may fail after the write), so a mute answered false leaves it
+     * [MuteState.UNKNOWN] too, and an unmute answered false records nothing: the sound is off if it
+     * may have been, on if it was confirmed on.
      */
     private fun setMuted(
         packageName: String,
@@ -146,7 +148,8 @@ internal class HeldDisplay(
                 return
             }
         if (!done) {
-            Log.w(TAG, "the helper refused to set $packageName muted=$muted")
+            Log.w(TAG, "the helper answered false to set $packageName muted=$muted")
+            if (muted) states[packageName] = MuteState.UNKNOWN
             return
         }
         states[packageName] = if (muted) MuteState.MUTED else MuteState.UNMUTED

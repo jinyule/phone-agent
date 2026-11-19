@@ -365,25 +365,31 @@ class HelperSurfacesTest {
         }
 
     @Test
-    fun aMuteTheHelperRefusedIsNotReportedOnceTheDisplayIsLost() =
+    fun aMuteTheHelperAnsweredFalseIsReportedOnceTheDisplayIsLost() =
         runTest {
-            // WP14 r2 N-2: a refusal leaves the sound as it was; only a call not answered leaves it unknown.
-            val source = FakeSource()
-            val helper = FakeHelperCore(pid = 300)
-            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
-            source.connect(helper)
-            runCurrent()
-            surfaces.ready(task)
-            helper.muteAnswer = { _, muted -> !muted }
+            // WP14 D PR1 r1 B2: a false does not say the helper did not write (its appops command
+            // may time out after the write), so the mute is reported whether it was written or not.
+            val got =
+                listOf(false, true).map { written ->
+                    val source = FakeSource()
+                    val helper = FakeHelperCore(pid = 300)
+                    val surfaces =
+                        helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+                    source.connect(helper)
+                    runCurrent()
+                    surfaces.ready(task)
+                    helper.muteAnswer = { pkg, muted ->
+                        if (muted && written) helper.muted[pkg] = true
+                        !muted
+                    }
 
-            surfaces.started(task, "com.mail")
-            source.connect(null)
-            runCurrent()
+                    surfaces.started(task, "com.mail")
+                    source.connect(null)
+                    runCurrent()
+                    "reported ${surfaces.mutedOnLostDisplays.value}, muted ${helper.muted["com.mail"]}"
+                }
 
-            assertEquals(
-                "reported [], muted null",
-                "reported ${surfaces.mutedOnLostDisplays.value}, muted ${helper.muted["com.mail"]}",
-            )
+            assertEquals(listOf("reported [com.mail], muted null", "reported [com.mail], muted true"), got)
         }
 
     // handToUser (C4, C10, C14)

@@ -110,10 +110,10 @@ internal class HelperSurfaces(
      * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
      * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
      * again, which restores them from its ledger. A package is in it while the helper last
-     * confirmed it muted, or did not answer the last call about it (WP14 r2 S4), also after it was
-     * forgotten; one confirmed unmuted, or never confirmed muted, is not (a refusal leaves the
-     * sound as it was; WP14 r2 N-2). Empty while a helper is connected. For the UI to tell the user
-     * (D segment).
+     * confirmed it muted, did not answer the last call about it (WP14 r2 S4), or answered a mute
+     * of it with false (it may have written; WP14 D PR1 r1 B2), also after it was forgotten; one
+     * confirmed unmuted is not, nor is one whose unmute was then answered false. Empty while a
+     * helper is connected. For the UI to tell the user (D segment).
      */
     val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
 
