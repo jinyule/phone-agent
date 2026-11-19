@@ -1,6 +1,7 @@
 package dev.phoneagent.app.setup
 
 import android.app.Application
+import android.net.BlockingNetwork
 import android.net.ConnectivityManager
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adb.FakeHelperPort
@@ -17,6 +18,10 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -24,6 +29,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowNetwork
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * While the system has not answered about Wi-Fi yet, the setup holds at the Wi-Fi step (wp04 N2):
@@ -151,6 +159,105 @@ class WifiAnswerTest {
             val none = SetupStep.WIFI to StepStatus.TODO
             // As the first visit after one that never failed: the state last read, then awaiting, then none.
             assertEquals(listOf(none, waiting, none), seen)
+        }
+
+    @Test
+    fun `a callback the system dispatched before a watch failed counts for no later watch`() =
+        runTest {
+            val network = BlockingNetwork()
+            val failure = AtomicReference<Throwable?>()
+            var worker: Thread? = null
+            // The callback has entered the network set when the next registration fails (Codex A r3 S1).
+            val flaky =
+                FlakyListener(failing = true) {
+                    val dispatched = callbacks().single()
+                    worker =
+                        thread(isDaemon = true) {
+                            try {
+                                dispatched.onAvailable(network)
+                            } catch (failed: IllegalStateException) {
+                                // Handed to the test thread: it was not released in time.
+                                failure.set(failed)
+                            }
+                        }
+                    assertTrue(
+                        "the callback is in the set",
+                        network.entered.await(BlockingNetwork.WAIT_S, TimeUnit.SECONDS),
+                    )
+                }
+            val monitor = watched(flaky)
+            try {
+                runCurrent()
+                assertEquals(0, callbacks().size)
+                assertEquals(StepView(SetupStep.WIFI, StepStatus.UNKNOWN), wifiAndCurrent(monitor).first)
+            } finally {
+                network.release.countDown()
+                worker?.join(TimeUnit.SECONDS.toMillis(BlockingNetwork.WAIT_S))
+            }
+            assertFalse("the callback ended", worker?.isAlive ?: true)
+            assertNull(failure.get())
+            flaky.failing = false
+            monitor.refresh()
+            runCurrent()
+            advanceTimeBy(config.wifiAnswerMs + 1)
+            runCurrent()
+            assertEquals(1, callbacks().size)
+            assertEquals(
+                false,
+                monitor.state.value
+                    ?.facts
+                    ?.wifi,
+            )
+        }
+
+    @Test
+    fun `a callback of a watch that failed, run while the next one watches, counts for neither`() =
+        runTest {
+            var dispatched: ConnectivityManager.NetworkCallback? = null
+            val flaky = FlakyListener(failing = true) { dispatched = callbacks().single() }
+            val monitor = watched(flaky)
+            runCurrent()
+            flaky.failing = false
+            monitor.refresh()
+            runCurrent()
+            assertEquals(1, callbacks().size)
+            assertNotSame("the next watch has its own callback", dispatched, callbacks().single())
+            checkNotNull(dispatched).onAvailable(ShadowNetwork.newInstance(3))
+            runCurrent()
+            advanceTimeBy(config.wifiAnswerMs + 1)
+            runCurrent()
+            assertEquals(
+                false,
+                monitor.state.value
+                    ?.facts
+                    ?.wifi,
+            )
+        }
+
+    @Test
+    fun `a callback of a watch that was left, run once the page is back, does not count`() =
+        runTest {
+            val monitor = watched(FakeHelperPort(), collect = false)
+            val first = backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            val dispatched = callbacks().single()
+            first.cancel()
+            advanceTimeBy(config.keepWatchingMs + 1)
+            runCurrent()
+            assertEquals(0, callbacks().size)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            assertEquals(1, callbacks().size)
+            dispatched.onAvailable(ShadowNetwork.newInstance(3))
+            runCurrent()
+            advanceTimeBy(config.wifiAnswerMs + 1)
+            runCurrent()
+            assertEquals(
+                false,
+                monitor.state.value
+                    ?.facts
+                    ?.wifi,
+            )
         }
 
     private fun callbacks() = shadowOf(app.getSystemService(ConnectivityManager::class.java)).networkCallbacks

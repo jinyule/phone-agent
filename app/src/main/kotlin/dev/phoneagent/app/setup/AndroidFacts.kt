@@ -44,7 +44,9 @@ import java.util.concurrent.ConcurrentHashMap
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
  * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
- * system's answer, and no network seen before counts.
+ * system's answer, and no network seen before counts. Each watch keeps what it saw of Wi-Fi on its
+ * own ([WifiWatch]): a network callback the system dispatched before a watch ended, or its answer
+ * timer, changes only that watch's, which nothing reads any more.
  *
  * Making one touches no disk, as the screens make it on the main thread: the pairing record and
  * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
@@ -60,20 +62,21 @@ internal class AndroidFacts(
 ) : FactSource {
     private val resolver = app.contentResolver
     private val pairing by lazy { pairingRecordOf(app) }
-    private val wifiNetworks: MutableSet<Network> = ConcurrentHashMap.newKeySet()
 
+    /** What [read] reads of Wi-Fi: the watch under way, or one that saw nothing while none is. */
     @Volatile
-    private var wifiAnswered = false
+    private var wifiWatch = WifiWatch()
 
     /** Whether [changes] failed and is not collected again yet: nothing watches Wi-Fi. */
     @Volatile
     private var unwatched = false
 
     override fun read(): SetupFacts {
+        val watch = wifiWatch
         val wifi =
             when {
-                wifiNetworks.isNotEmpty() -> true
-                wifiAnswered -> false
+                watch.networks.isNotEmpty() -> true
+                watch.answered -> false
                 else -> null
             }
         return SetupFacts(
@@ -113,13 +116,13 @@ internal class AndroidFacts(
      * callback saw before is forgotten, as when watching stops ([system]'s close).
      */
     private fun unwatchWifi() {
-        wifiNetworks.clear()
-        wifiAnswered = false
+        wifiWatch = WifiWatch()
         unwatched = true
     }
 
     private fun system(): Flow<Unit> =
         callbackFlow {
+            val watch = WifiWatch().also { wifiWatch = it }
             val observer =
                 object : ContentObserver(null) {
                     override fun onChange(selfChange: Boolean) {
@@ -130,12 +133,12 @@ internal class AndroidFacts(
             val wifi =
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        wifiNetworks += network
+                        watch.networks += network
                         trySend(Unit)
                     }
 
                     override fun onLost(network: Network) {
-                        wifiNetworks -= network
+                        watch.networks -= network
                         trySend(Unit)
                     }
                 }
@@ -157,13 +160,13 @@ internal class AndroidFacts(
                 )
             launch {
                 delay(config.wifiAnswerMs)
-                wifiAnswered = true
+                watch.answered = true
                 trySend(Unit)
             }
             awaitClose {
                 watching.close()
-                wifiNetworks.clear()
-                wifiAnswered = false
+                // A watch that began since keeps its own.
+                if (wifiWatch === watch) wifiWatch = WifiWatch()
             }
         }.conflate()
 
@@ -182,6 +185,14 @@ internal class AndroidFacts(
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
             Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
         )
+
+    /** What one watch saw of Wi-Fi: the networks reported to it, and whether its answer time passed. */
+    private class WifiWatch {
+        val networks: MutableSet<Network> = ConcurrentHashMap.newKeySet()
+
+        @Volatile
+        var answered = false
+    }
 
     companion object {
         /** The app's facts: its helper client, launch reports and rounds, and accessibility connection. */
