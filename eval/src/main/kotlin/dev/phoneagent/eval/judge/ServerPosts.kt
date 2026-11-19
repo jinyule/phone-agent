@@ -29,7 +29,8 @@ internal class ServerPosts(
  * The calls of [kind] that started, in start order, and the posts of that kind the fake server got,
  * in order. The calls that ran OK ([sent]) and the posts are paired in order ([pairs]) only when there
  * are as many of each. A post carries no call id, so with more on either side no post is known to be
- * a given call's: none is paired, and none blamed on a call.
+ * a given call's: none is paired, and none blamed on a call. With as many of each, a call that
+ * started and did not run OK ([unsure]) may still have made one of the posts, so a pair may be wrong.
  */
 internal class KindLedger(
     val kind: IntentKind,
@@ -38,6 +39,12 @@ internal class KindLedger(
 ) {
     /** The calls of [started] that ran OK. */
     val sent: List<StartedCall> = started.filter { it.executed == ToolStatus.OK }
+
+    /**
+     * The calls of [started] that did not run OK: an error, a timeout, a stop, or no result at all (a
+     * log cut after its start). Each may have posted before it failed.
+     */
+    val unsure: List<StartedCall> = started.filter { it.executed != ToolStatus.OK }
 
     /** Each call of [sent] with its post, or `null` when their numbers differ. */
     val pairs: List<Pair<StartedCall, WebEvent>>? = if (sent.size == posts.size) sent.zip(posts) else null
