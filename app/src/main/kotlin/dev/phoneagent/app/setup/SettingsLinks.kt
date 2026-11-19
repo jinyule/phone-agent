@@ -1,7 +1,9 @@
 package dev.phoneagent.app.setup
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -60,11 +62,15 @@ internal object SettingsLinks {
      * Opens [action]'s page from [context], an activity; the settings home when this phone has no
      * such page or it fails to start. Returns `false` when not even the settings home opens, for
      * the screen to tell the user; `true` otherwise, also for an action that opens no page.
+     *
+     * @throws IllegalArgumentException when [context] is no activity and wraps none: a caller's
+     *   bug, which the system would otherwise report as a page that did not start.
      */
     fun open(
         context: Context,
         action: SetupAction,
     ): Boolean {
+        requireNotNull(context.activity()) { "settings pages open from an activity, not ${context.javaClass.name}" }
         val wanted = intentFor(action, context.packageName) ?: return true
         val page = wanted.takeIf { it.resolveActivity(context.packageManager) != null }
         return (page != null && started(context, page, action)) ||
@@ -99,6 +105,16 @@ internal object SettingsLinks {
         }
 
     private fun highlighted() = Bundle().apply { putString(FRAGMENT_ARGS_KEY, WIRELESS_DEBUGGING_KEY) }
+
+    /** The activity this context is, or wraps at any depth; `null` for none. */
+    private fun Context.activity(): Activity? {
+        var at: Context? = this
+        while (at is ContextWrapper) {
+            if (at is Activity) return at
+            at = at.baseContext
+        }
+        return null
+    }
 }
 
 private const val TAG = "PhoneAgentSetup"

@@ -66,6 +66,39 @@ class SettingsLinksTest {
     }
 
     @Test
+    fun `opening from a context that is no activity, nor wraps one, is a caller's bug and fails loudly`() {
+        handles(Settings.ACTION_WIFI_SETTINGS)
+        handles(Settings.ACTION_SETTINGS)
+        val rows =
+            listOf(
+                "application" to app,
+                "wrapped application" to ContextWrapper(ContextWrapper(app)),
+                "wrapper of nothing" to ContextWrapper(null),
+            ).map { (label, context) ->
+                val thrown =
+                    runCatching {
+                        SettingsLinks.open(
+                            context,
+                            SetupAction.OPEN_WIFI_SETTINGS,
+                        )
+                    }.exceptionOrNull()
+                Triple(label, thrown?.javaClass, IllegalArgumentException::class.java)
+            }
+        assertRows(rows)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(emptyList<String>(), ShadowLog.getLogsForTag("PhoneAgentSetup").map { it.msg })
+    }
+
+    @Test
+    fun `an activity in wrappers opens its pages as the activity does`() {
+        handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        assertTrue(
+            SettingsLinks.open(ContextWrapper(ContextWrapper(activity)), SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+        )
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+    }
+
+    @Test
     fun `a page this phone has opens as it is`() {
         handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
