@@ -58,26 +58,3 @@ internal data class SetupFacts(
     val accessibilityConnected: Boolean,
     val capability: SurfaceCapability?,
 )
-
-/**
- * `enabled_accessibility_services`, read as the system reads it: names separated by `:`, each
- * `package/class`, where a class that starts with `.` is in the package. Nothing is trimmed, as the
- * system trims nothing.
- */
-internal object AccessibilityList {
-    /** Whether [setting] (`null` when unset) names the class [className] of [packageName]. */
-    fun contains(
-        setting: String?,
-        packageName: String,
-        className: String,
-    ): Boolean =
-        setting.orEmpty().split(SEPARATOR).any { entry ->
-            val slash = entry.indexOf('/')
-            if (slash <= 0) return@any false
-            val owner = entry.substring(0, slash)
-            val named = entry.substring(slash + 1)
-            owner == packageName && (if (named.startsWith('.')) owner + named else named) == className
-        }
-
-    private const val SEPARATOR = ':'
-}
