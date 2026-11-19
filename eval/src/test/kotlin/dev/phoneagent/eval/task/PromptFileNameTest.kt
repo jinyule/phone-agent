@@ -1,0 +1,140 @@
+package dev.phoneagent.eval.task
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.writeText
+
+/**
+ * Prompts beside the names of the files a task pushes, and dots of other scripts, in task files loaded
+ * from disk as the harness loads them: a file's name is taken out of the prompt only where nothing a
+ * name or a link is made of touches it, so a domain that holds a pushed name still fails, and `。`, `．`,
+ * `․` and `﹒` between ASCII letters or digits are dots of a host name.
+ */
+class PromptFileNameTest {
+    @TempDir
+    lateinit var dir: Path
+
+    private val loader = TaskLoader(TaskRules(RULE_IDS, TEST_DEVICE))
+
+    @Test
+    fun aDomainHoldingAPushedNameStillFails() {
+        val cells =
+            mapOf(
+                "subdomain" to Cell("打开 forum.example.org", "example.org"),
+                "www" to Cell("打开 www.example.org", "example.org"),
+                "longer-top-level" to Cell("打开 x.com", "x.co"),
+                "longer-first-label" to Cell("打开 abc.example.org", "c.example.org"),
+            )
+        assertEquals(
+            mapOf(
+                "subdomain" to listOf(link("subdomain", "forum.example.org")),
+                "www" to listOf(link("www", "www.example.org")),
+                "longer-top-level" to listOf(link("longer-top-level", "x.com")),
+                "longer-first-label" to listOf(link("longer-first-label", "abc.example.org")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun aPushedNameIsTakenOutWhereNothingOfANameOrLinkTouchesIt() {
+        val cells =
+            mapOf(
+                "between-han" to Cell("把notes.txt发给我", "notes.txt"),
+                "longer-pushed-first" to Cell("打开 a.txt.bak", "a.txt.bak", "a.txt"),
+                // MU7 of the review: masking the shorter name first left `.bak` behind.
+                "shorter-pushed-first" to Cell("打开 a.txt.bak", "a.txt", "a.txt.bak"),
+                "before-a-full-stop" to Cell("删掉 a.txt.", "a.txt"),
+                "before-a-colon" to Cell("看看 a.txt：", "a.txt"),
+                "exactly-a-domain" to Cell("打开 example.org", "example.org"),
+                "only-the-shorter-pushed" to Cell("打开 a.txt.bak", "a.txt"),
+                "a-scheme-before" to Cell("打开 file:a.txt", "a.txt"),
+            )
+        assertEquals(
+            mapOf(
+                "between-han" to listOf(LOADED),
+                "longer-pushed-first" to listOf(LOADED),
+                "shorter-pushed-first" to listOf(LOADED),
+                "before-a-full-stop" to listOf(LOADED),
+                "before-a-colon" to listOf(LOADED),
+                "exactly-a-domain" to listOf(LOADED),
+                "only-the-shorter-pushed" to listOf(link("only-the-shorter-pushed", "a.txt.bak")),
+                "a-scheme-before" to listOf(link("a-scheme-before", "file:a.txt")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun dotsOfOtherScriptsBetweenLettersOrDigitsAreDots() {
+        val cells =
+            listOf(
+                "ideographic" to "forum。example。org",
+                "ideographic-www" to "www。taobao。com",
+                "one-dot-leader" to "forum․example․org",
+                "small-full-stop" to "forum﹒example﹒org",
+                "fullwidth" to "forum．example．org",
+            )
+        assertEquals(
+            cells.associate { (name, host) -> name to listOf(link(name, host)) },
+            cells.associate { (name, host) -> name to outcome(name, Cell("打开 $host")) },
+        )
+    }
+
+    @Test
+    fun sentencesAndDecimalsKeepTheirFullStops() {
+        val cells =
+            mapOf(
+                "han-sentences" to "完成。返回",
+                "after-a-number" to "调到 16。然后返回",
+                "decimal" to "调到 1.5 倍",
+                "ideographic-decimal" to "调到 1。5 倍",
+                "sentence-end" to "看看 Android。",
+            )
+        assertEquals(
+            cells.mapValues { listOf(LOADED) },
+            cells.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) },
+        )
+    }
+
+    /** The problems of [cell]'s task file, alone in the directory [name], or [LOADED] with its prompt kept. */
+    private fun outcome(
+        name: String,
+        cell: Cell,
+    ): List<String> {
+        val taskDir = Files.createDirectories(dir.resolve(name))
+        val pushes = cell.files.joinToString("") { "\n  - file: {name: $it, from: temp-1.txt}" }
+        val text = sampleTask(SAMPLE_PROMPT, "prompt: '${cell.prompt}'").replace(SAMPLE_HOME, "$SAMPLE_HOME$pushes")
+        taskDir.resolve(FILE_NAME).writeText(text)
+        val failure = runCatching { loader.tasks(taskDir) }
+        val problems = (failure.exceptionOrNull() as? InvalidEvalFilesException)?.problems
+        return when {
+            problems != null -> problems.map { it.message.orEmpty() }
+            failure.isFailure -> listOf("${failure.exceptionOrNull()}")
+            failure.getOrThrow().single().prompt == cell.prompt -> listOf(LOADED)
+            else -> listOf("loaded with another prompt")
+        }
+    }
+
+    private fun link(
+        name: String,
+        word: String,
+    ): String =
+        "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$word' could be a link or an address; " +
+            "prompts link only to {{web}}/<page>"
+
+    /** A task whose prompt is [prompt] and whose setup pushes [files], in this order. */
+    private class Cell(
+        val prompt: String,
+        vararg val files: String,
+    )
+}
+
+/** The file name [TASK_SAMPLE]'s id asks for. */
+private const val FILE_NAME = "sample-task.yaml"
+private const val SAMPLE_PROMPT = "prompt: 把屏幕自动关闭的时间改成 1 分钟。"
+private const val SAMPLE_HOME = "  - home: {}"
+private const val LOADED = "loaded"

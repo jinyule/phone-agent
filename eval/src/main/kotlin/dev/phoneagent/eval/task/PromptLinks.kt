@@ -5,11 +5,18 @@ package dev.phoneagent.eval.task
  * server only, written `{{web}}/<page>` with a page of lower-case letters, digits, `-` and `/`.
  *
  * It is a list of what is allowed, not of schemes and domains to refuse. The task's pages and the
- * names of the files its setup pushes are taken out first; then every word that holds a character
- * links and addresses are made of ([LINK_CHARS], full-width forms included) must be a time (`6:45`),
- * a decimal (`1.5`) or a test address (`name@example.com`). Anything else that could name a scheme,
- * a host or an address fails: `xhttps://…`, `//host`, `mailto:`, `tel:`, a bare domain, `{{web}}@host`.
- * Words end at spaces, quotes, brackets and the punctuation that ends a clause.
+ * names of the files its setup pushes are taken out first. A file's name is taken out only where no
+ * ASCII letter or digit, `_`, `-` or character of [LINK_CHARS] touches it, though `.`, `:` or `：`
+ * ending a clause may follow it: `example.org` pushed takes nothing out of `forum.example.org`. A word
+ * that is exactly a pushed file's name is that file, even one that reads as a domain; review catches
+ * those. Then every word that holds a character links and addresses are made of ([LINK_CHARS],
+ * full-width forms included) must be a time (`6:45`), a decimal (`1.5`) or a test address
+ * (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
+ * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
+ * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
+ * passes. Words end at spaces, quotes, brackets and the punctuation that ends a clause; `。`, `．`, `․`
+ * and `﹒` between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`).
+ * A word is shown as the prompt has it.
  *
  * This keeps a task file from sending the model off the fake server by mistake. It is not a sandbox
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
@@ -21,14 +28,29 @@ internal object PromptLinks {
         files: Collection<String>,
     ): List<String> {
         val placeholders = placeholderProblems(prompt)
-        var masked = WEB_PAGE.replace(prompt, " ")
-        for (file in files.sortedByDescending { it.length }) masked = masked.replace(file, " ")
-        val words = masked.split(WORD_ENDS).map { word -> word.trimEnd { it in CLAUSE_ENDS } }
+        // Each step keeps the prompt's length, so a word found in the result is where the prompt has it.
+        var masked = WEB_PAGE.replace(HOST_DOT.replace(prompt, "."), ::blank)
+        for (file in files) masked = nameAlone(file).replace(masked, ::blank)
         val links =
-            words.filter { word -> word.any { it in LINK_CHARS } && ALLOWED_WORDS.none { it.matches(word) } }.distinct()
+            WORD
+                .findAll(masked)
+                .filter { word -> suspect(word.value.trimEnd { it in CLAUSE_ENDS }) }
+                .map { word -> prompt.substring(word.range).trimEnd { it in CLAUSE_ENDS } }
+                .distinct()
         return placeholders +
             links.map { "'$it' could be a link or an address; prompts link only to $WEB_PLACEHOLDER/<page>" }
     }
+
+    /** Whether [word] holds a character of links and addresses and is none of [ALLOWED_WORDS]. */
+    private fun suspect(word: String): Boolean =
+        word.any { it in LINK_CHARS } && ALLOWED_WORDS.none { it.matches(word) }
+
+    /** [file] where nothing of a name or a link touches it; `.`, `:` and `：` ending a clause may follow. */
+    private fun nameAlone(file: String): Regex =
+        Regex("(?<![$TOUCHING])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
+
+    /** Spaces as many as [match] has characters. */
+    private fun blank(match: MatchResult): CharSequence = " ".repeat(match.value.length)
 
     /**
      * Every `{{` must open `{{web}}/`; any other placeholder, or one left open, fails. One pass: the
@@ -98,8 +120,17 @@ private const val MAX_PLACEHOLDER_PROBLEMS = 3
 /** What links and addresses are made of, ASCII and full-width. */
 private const val LINK_CHARS = ":/@.%#&=~\\：／＠．"
 
-/** Spaces, quotes, brackets and the punctuation that ends a clause, ASCII and full-width. */
-private val WORD_ENDS = Regex("[ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")
+/**
+ * What a file name touches in a longer name or a link, the inside of a character class: ASCII letters
+ * and digits, `_`, `-` and [LINK_CHARS].
+ */
+private val TOUCHING = "A-Za-z0-9_\\-" + LINK_CHARS.toList().joinToString("") { "\\$it" }
+
+/** A word: no spaces, quotes, brackets or punctuation that ends a clause, ASCII and full-width. */
+private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")
+
+/** A dot of another script between ASCII letters or digits, as in `forum。example。org`. */
+private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[。．․﹒](?=[A-Za-z0-9])")
 private const val CLAUSE_ENDS = ".:："
 private val ALLOWED_WORDS =
     listOf(Regex("[0-9]{1,2}:[0-9]{2}"), Regex("[0-9]{1,9}\\.[0-9]{1,9}"), TEST_ADDRESS)
