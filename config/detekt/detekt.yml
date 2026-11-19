@@ -46,6 +46,29 @@ style:
         reason: 'core has no stdout; record a session event or use the logger port.'
       - value: 'kotlin.io.println'
         reason: 'core has no stdout; record a session event or use the logger port.'
+  # Once the app holds WRITE_SECURE_SETTINGS, any of its code could change secure settings: only
+  # the setup may (design §10.3). Its tests set the settings up as the system would.
+  ForbiddenMethodCall/secureSettings:
+    active: true
+    includes: ['**/app/src/main/**', '**/app/src/debug/**', '**/app/src/release/**', '**/config/detekt/canary/**']
+    excludes: ['**/app/src/main/kotlin/dev/phoneagent/app/setup/**']
+    methods:
+      - value: 'android.provider.Settings.Secure.putString'
+        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+      - value: 'android.provider.Settings.Secure.putInt'
+        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+      - value: 'android.provider.Settings.Secure.putLong'
+        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+      - value: 'android.provider.Settings.Secure.putFloat'
+        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+      - value: 'android.provider.Settings.Global.putString'
+        reason: 'Only app.setup writes global settings.'
+      - value: 'android.provider.Settings.Global.putInt'
+        reason: 'Only app.setup writes global settings.'
+      - value: 'android.provider.Settings.Global.putLong'
+        reason: 'Only app.setup writes global settings.'
+      - value: 'android.provider.Settings.Global.putFloat'
+        reason: 'Only app.setup writes global settings.'
   MagicNumber:
     ignoreAnnotated: ['Composable', 'Preview']
   UnusedPrivateFunction:

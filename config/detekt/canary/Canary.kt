@@ -51,3 +51,9 @@ internal fun elseBranch(light: Light): Int = when (light) {
     Light.RED -> 1
     else -> 2
 }
+
+// Outside app.setup, no code writes a secure or global setting (design §10.3).
+internal fun secureWrite(): Boolean =
+    android.provider.Settings.Secure.putString(null, "enabled_accessibility_services", "x")
+
+internal fun globalWrite(): Boolean = android.provider.Settings.Global.putInt(null, "adb_wifi_enabled", 1)

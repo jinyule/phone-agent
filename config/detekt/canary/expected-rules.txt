@@ -11,3 +11,4 @@ EmptyCatchBlock
 TooGenericExceptionCaught
 SwallowedException
 ElseCaseInsteadOfExhaustiveWhen
+ForbiddenMethodCall/secureSettings
