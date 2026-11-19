@@ -261,6 +261,29 @@ class SpillWatchOwnLaunchTest {
         }
 
     @Test
+    fun theNextPageOfTheTaskOnTopAgainAfterAnotherAppIsNotTheUsersEither() =
+        runTest(timeout = 30.seconds) {
+            // Once judged again, the task is no longer one this app started: a page it turns next,
+            // the task staying on top, does not make the spill the user's.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 200))
+                rig.system.now = SINCE + 250
+            }
+            watch.act(rig.tap, null)
+            rig.up(rig.spill.copy(taskId = 7, at = SINCE + 400))
+            rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN))
+            rig.up(settings.copy(at = SINCE + 460, from = SpillJudge.MAIN, sameTask = true))
+            rig.system.now = SINCE + 500
+
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf("moveTask 7 $AGENT", "moveTask 8 $AGENT"), rig.moves)
+        }
+
+    @Test
     fun anAcceptedGapAStartWhoseAppCameUpBetweenTwoWatchesVouchesForTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
             // wp04's C r3 N1 (b), pinned as it is (fix list C r4 K1, phase1 §3.8): this app starts
