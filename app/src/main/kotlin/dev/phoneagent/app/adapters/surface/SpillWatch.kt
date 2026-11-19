@@ -50,8 +50,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   its top page and the app it was started with, which differ when another app's page (a
  *   permission dialog) is on top. Just before each move the user's taps and this app's starts for
  *   the user are read again: one the user tapped since it came up is left with them, neither moved
- *   nor muted, and reported as a [SpillJudge.Verdict.InUse] is; one this app started for them is
- *   left too. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ *   nor muted, and reported as a [SpillJudge.Verdict.InUse] is; so is one this app started for
+ *   them. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
  *   [ActionOutcome.Effect.SPILLED_BACK].
@@ -263,8 +263,8 @@ private class MainDisplayWatch(
     /**
      * Moves each of [spills] to the agent display and mutes its packages. Just before each move the
      * user's taps on the main display and this app's starts for the user are read again (only
-     * those, not the helper's arrivals): one the user tapped at or after it came up is left with
-     * them, neither moved nor muted ([Moves.inUse]); one this app started for them is left too.
+     * those, not the helper's arrivals): one the user tapped at or after it came up, and one this
+     * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
      */
     private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Moves {
         var last: Int? = null
@@ -280,6 +280,7 @@ private class MainDisplayWatch(
                 }
 
                 launchedForUser(userTaps, arrival) -> {
+                    inUse = true
                     Log.i(TAG, "task $task was started by this app for the user; it is not moved back")
                 }
 
@@ -313,7 +314,8 @@ private const val TAG = "PhoneAgentSpills"
 
 /**
  * What a move back did: the task moved last, `null` for none; whether one was left with the user
- * because they tapped it before its move ([SpillJudge.Verdict.InUse]'s effect).
+ * because they tapped it, or this app started it for them, before its move
+ * ([SpillJudge.Verdict.InUse]'s effect).
  */
 private class Moves(
     val last: Int?,

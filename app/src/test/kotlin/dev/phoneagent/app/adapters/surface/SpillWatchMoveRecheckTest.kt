@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
  * The user's taps and this app's starts for the user, read again just before each move back
  * (WP14 C r3 item 3, Codex's C r2 S3): a spill the user took after the verdicts is left with them,
  * neither moved nor muted, and reported as opened for the user; one this app started for them is
- * left too.
+ * left and reported so too (C r4 K5, Codex's C r3 S5).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveRecheckTest {
@@ -111,7 +111,26 @@ class SpillWatchMoveRecheckTest {
 
             assertEquals(emptyList<String>(), rig.moves)
             assertEquals(emptyList<String>(), rig.held.mutes())
-            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
+        }
+
+    @Test
+    fun anAppThisAppStartedForTheUserSeenWhileAnotherOneMovesIsReportedAsOpenedForTheUser() =
+        runTest(timeout = 30.seconds) {
+            // The other spill is moved back; the one this app started is left and still wins.
+            rig.inner.during = {
+                rig.up(rig.spill.copy(at = SINCE + 200))
+                rig.up(second)
+            }
+            rig.helper.onCall = { call ->
+                if (call == "moveTask 7 $AGENT") rig.host.userTaps.ownLaunch(SINCE + 100, OTHER)
+            }
+
+            val outcome = rig.watch(this).act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
+            assertEquals(listOf(CHAT), rig.held.mutes())
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
         }
 
     private companion object {
