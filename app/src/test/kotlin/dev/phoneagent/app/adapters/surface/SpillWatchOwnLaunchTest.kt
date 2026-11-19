@@ -2,7 +2,9 @@
 
 package dev.phoneagent.app.adapters.surface
 
+import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
@@ -166,6 +168,30 @@ class SpillWatchOwnLaunchTest {
             watch().act(rig.tap, null)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun aStartIsMatchedWithTheFirstArrivalOfItsAppAlsoWhenATouchMadeItTheUsers() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r3 N3 O2: the user's touch on this app's link is kept (a touch start has no
+            // package), so Settings' first arrival is the user's by the touch too. The start is
+            // asked for first all the same, and used up by it: another task of Settings in the next
+            // action, 1200 ms after the start, is moved back.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            rig.inner.during = {
+                val touch = AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+                rig.host.userTaps.offer(A11yEvent(SpillJudge.MAIN, touch, null, null, at = SINCE + 50))
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 400))
+            }
+            watch.act(rig.tap, null)
+            rig.system.now = SINCE + 1_000
+            rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 1_300)) }
+
+            watch.act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
 
     @Test

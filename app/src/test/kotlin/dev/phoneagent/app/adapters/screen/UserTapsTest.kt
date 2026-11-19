@@ -137,6 +137,18 @@ class UserTapsTest {
     }
 
     @Test
+    fun theOldestStartNotMatchedYetIsTheOneMatched() {
+        // wp04's C r3 N3 O1: two starts of Settings; the first arrival takes the older one, so the
+        // later start still covers the second arrival, which the older one no longer would.
+        taps.ownLaunch(1_000, SETTINGS)
+        taps.ownLaunch(1_500, SETTINGS)
+
+        val answers = listOf(arrival(0, at = 1_600), arrival(1, at = 3_200, task = 9)).map { launched(it) }
+
+        assertEquals(listOf(true, true), answers)
+    }
+
+    @Test
     fun theSameNumberFromAnotherHelperIsAnotherArrival() {
         // A helper that starts again numbers from 0 again; this record outlives it.
         taps.ownLaunch(1_000, SETTINGS)
