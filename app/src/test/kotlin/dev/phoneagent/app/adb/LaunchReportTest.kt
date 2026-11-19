@@ -222,6 +222,26 @@ class LaunchReportTest {
         }
 
     @Test
+    fun `a launch whose class failed to initialize is logged by its causes' classes only`() =
+        runTest {
+            ShadowLog.clear()
+            next += { throw ExceptionInInitializerError(IllegalStateException("adbd at $ADDRESS")) }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            assertEquals(emptyList<Throwable>(), crashes)
+            assertEquals(LaunchReport(LaunchKind.UNEXPECTED_FAILURE, 0, 1, 0), reports.value)
+            val failed =
+                ShadowLog.getLogsForTag("PhoneAgentHelperLaunch").filter { it.msg.startsWith("helper launch failed") }
+            assertEquals(
+                listOf("helper launch failed: java.lang.ExceptionInInitializerError < java.lang.IllegalStateException"),
+                failed.map { it.msg },
+            )
+            assertNull(failed.single().throwable)
+        }
+
+    @Test
     fun `any other failure but cancellation is reported as unexpected, and only its class is logged`() =
         runTest {
             ShadowLog.clear()
