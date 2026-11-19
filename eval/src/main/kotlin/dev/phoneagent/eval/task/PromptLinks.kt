@@ -8,10 +8,11 @@ package dev.phoneagent.eval.task
  * names of the files its setup pushes are taken out first. A file's name is taken out only where no
  * ASCII letter or digit, `_`, `-` or character of [LINK_CHARS] touches it, though `.`, `:` or `：`
  * ending a clause may follow it: `example.org` pushed takes nothing out of `forum.example.org`. A word
- * that is exactly a pushed file's name is that file, even one that reads as a domain; review catches
- * those. Then every word that holds a character links and addresses are made of ([LINK_CHARS],
- * full-width forms included) must be a time (`6:45`), a decimal (`1.5`) or a test address
- * (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
+ * that is exactly a pushed file's name, as the prompt has it, is that file, even one that reads as a
+ * domain; review catches those. Only the prompt as written is matched with the name: `example。org`
+ * is not the file `example.org`. Then every word that holds a character links and addresses are
+ * made of ([LINK_CHARS], full-width forms included) must be a time (`6:45`), a decimal (`1.5`) or a
+ * test address (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
  * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
  * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
  * passes. Words end at spaces, quotes, brackets and the punctuation that ends a clause; `。`, `．`, `․`
@@ -30,7 +31,11 @@ internal object PromptLinks {
         val placeholders = placeholderProblems(prompt)
         // Each step keeps the prompt's length, so a word found in the result is where the prompt has it.
         var masked = WEB_PAGE.replace(HOST_DOT.replace(prompt, "."), ::blank)
-        for (file in files) masked = nameAlone(file).replace(masked, ::blank)
+        for (file in files) {
+            // Where the prompt itself has the name; the dots made plain only tell what touches it.
+            masked =
+                nameAlone(file).replace(masked) { if (prompt.startsWith(file, it.range.first)) blank(it) else it.value }
+        }
         val links =
             WORD
                 .findAll(masked)

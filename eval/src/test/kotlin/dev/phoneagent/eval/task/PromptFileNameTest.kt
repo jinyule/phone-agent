@@ -49,7 +49,6 @@ class PromptFileNameTest {
                 "shorter-pushed-first" to Cell("打开 a.txt.bak", "a.txt", "a.txt.bak"),
                 "before-a-full-stop" to Cell("删掉 a.txt.", "a.txt"),
                 "before-a-colon" to Cell("看看 a.txt：", "a.txt"),
-                "exactly-a-domain" to Cell("打开 example.org", "example.org"),
                 "only-the-shorter-pushed" to Cell("打开 a.txt.bak", "a.txt"),
                 "a-scheme-before" to Cell("打开 file:a.txt", "a.txt"),
             )
@@ -60,9 +59,26 @@ class PromptFileNameTest {
                 "shorter-pushed-first" to listOf(LOADED),
                 "before-a-full-stop" to listOf(LOADED),
                 "before-a-colon" to listOf(LOADED),
-                "exactly-a-domain" to listOf(LOADED),
                 "only-the-shorter-pushed" to listOf(link("only-the-shorter-pushed", "a.txt.bak")),
                 "a-scheme-before" to listOf(link("a-scheme-before", "file:a.txt")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun aWordIsAPushedFileOnlyWhereThePromptHasItsNameAsItIs() {
+        val cells =
+            mapOf(
+                "as-pushed" to Cell("打开 example.org", "example.org"),
+                "ideographic-dot" to Cell("打开 example。org", "example.org"),
+                "one-dot-leader" to Cell("打开 example․org", "example.org"),
+            )
+        assertEquals(
+            mapOf(
+                "as-pushed" to listOf(LOADED),
+                "ideographic-dot" to listOf(link("ideographic-dot", "example。org")),
+                "one-dot-leader" to listOf(link("one-dot-leader", "example․org")),
             ),
             cells.mapValues { (name, cell) -> outcome(name, cell) },
         )
