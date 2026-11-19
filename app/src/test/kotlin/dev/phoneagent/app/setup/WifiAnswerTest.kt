@@ -121,6 +121,38 @@ class WifiAnswerTest {
             )
         }
 
+    @Test
+    fun `once a watch works again after one failed, coming back awaits the answer as before`() =
+        runTest {
+            val flaky = FlakyListener(failing = true)
+            val monitor = watched(flaky, collect = false)
+            val seen = mutableListOf<Pair<SetupStep, StepStatus>>()
+
+            fun TestScope.visit(): Job =
+                backgroundScope.launch {
+                    monitor.state.collect { state -> state?.view?.current?.let { seen += it.step to it.status } }
+                }
+            val first = visit()
+            runCurrent()
+            flaky.failing = false
+            monitor.refresh()
+            runCurrent()
+            advanceTimeBy(config.wifiAnswerMs + 1)
+            runCurrent()
+            first.cancel()
+            advanceTimeBy(config.keepWatchingMs + 1)
+            runCurrent()
+            seen.clear()
+            visit()
+            runCurrent()
+            advanceTimeBy(config.wifiAnswerMs + 1)
+            runCurrent()
+            val waiting = SetupStep.WIFI to StepStatus.WORKING
+            val none = SetupStep.WIFI to StepStatus.TODO
+            // As the first visit after one that never failed: the state last read, then awaiting, then none.
+            assertEquals(listOf(none, waiting, none), seen)
+        }
+
     private fun callbacks() = shadowOf(app.getSystemService(ConnectivityManager::class.java)).networkCallbacks
 
     /** The Wi-Fi step and the current step, as the monitor last derived them. */
@@ -129,8 +161,11 @@ class WifiAnswerTest {
         return view?.steps?.first { it.step == SetupStep.WIFI } to view?.current?.let { it.step to it.status }
     }
 
-    /** A monitor over the app's facts with [helper], collected in the background. */
-    private fun TestScope.watched(helper: HelperLauncher.Helper): SetupMonitor {
+    /** A monitor over the app's facts with [helper], collected in the background when [collect]. */
+    private fun TestScope.watched(
+        helper: HelperLauncher.Helper,
+        collect: Boolean = true,
+    ): SetupMonitor {
         val facts =
             AndroidFacts(
                 app,
@@ -141,7 +176,7 @@ class WifiAnswerTest {
                 config,
             )
         val monitor = SetupMonitor(facts, backgroundScope, StandardTestDispatcher(testScheduler), config, {}, { "" })
-        backgroundScope.launch { monitor.state.collect {} }
+        if (collect) backgroundScope.launch { monitor.state.collect {} }
         return monitor
     }
 

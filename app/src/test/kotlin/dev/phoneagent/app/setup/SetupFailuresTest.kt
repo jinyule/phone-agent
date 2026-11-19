@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,6 +125,24 @@ class SetupFailuresTest {
             }
     }
 
+    /** A source whose watching fails [afterMs] after it started; from then on it reads [NO_HELPER]. */
+    private class LateFailingWatch(
+        val afterMs: Long,
+    ) : FactSource {
+        var facts = SET_UP
+
+        override fun read(): SetupFacts = facts
+
+        override fun launches(): LaunchMark = LaunchMark(null, 0)
+
+        override val changes: Flow<Unit> =
+            flow {
+                delay(afterMs)
+                facts = NO_HELPER
+                error("cannot register")
+            }
+    }
+
     private fun TestScope.monitor(
         source: FactSource,
         scope: CoroutineScope,
@@ -222,6 +241,22 @@ class SetupFailuresTest {
             val logged = ShadowLog.getLogs().map { "${it.msg} ${it.throwable}" }
             assertEquals(emptyList<String>(), logged.filter { SECRET in it })
             assertTrue(logged.toString(), logged.any { IllegalStateException::class.java.name in it })
+            scope.cancel()
+        }
+
+    @Test
+    fun `a watch that fails reads once more before any refresh, as facts may read otherwise unwatched`() =
+        runTest {
+            val source = LateFailingWatch(afterMs = 100)
+            val scope = failingScope()
+            val monitor = monitor(source, scope)
+            backgroundScope.launch { monitor.state.collect {} }
+            runCurrent()
+            assertEquals(SET_UP, monitor.state.value?.facts)
+            advanceTimeBy(101)
+            runCurrent()
+            assertEquals(NO_HELPER, monitor.state.value?.facts)
+            assertEquals(emptyList<Throwable>(), failures)
             scope.cancel()
         }
 
