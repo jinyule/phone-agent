@@ -21,6 +21,7 @@ import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.ToolStarted
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.tool.ToolControl
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.evidence.AgentLog
@@ -128,21 +129,33 @@ internal data class Handoff(
 )
 
 /**
- * What the agent's log says about the outcome (design §4.1): how its last turn ended and the final
- * answer, which is the `end_not_done` summary for END_NOT_DONE and otherwise the text of the last
- * assistant message without tool calls.
+ * What the agent's log says about the outcome (design §4.1): whether its last turn ended, how, and
+ * the final answer, which is the `end_not_done` summary for END_NOT_DONE and otherwise the text of
+ * the last assistant message without tool calls.
  */
 internal class AgentFacts(
     log: AgentLog,
 ) {
-    /** The last `turn/end`, with the cause of the last `end_not_done` result; `null` without one. */
+    /**
+     * How the last turn ended, with the cause of the last `end_not_done` result; `null` when the log
+     * has no `turn/end`, or its last turn has none: an earlier turn's end is not the task's.
+     */
     val end: TurnEnd?
 
     /** The final answer, or `null` when there is none. */
     val answer: String?
 
+    /** Whether the log holds a turn, a `turn/start` or a `turn/end`. */
+    val hasTurn: Boolean
+
+    /** The turn the log stops inside: its last `turn/start` when no `turn/end` follows, else `null`. */
+    val openTurn: Int?
+
     init {
         val records = log.records
+        val lastTurn = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event
+        hasTurn = lastTurn != null
+        openTurn = (lastTurn as? TurnStarted)?.turn
         val turn = records.lastNotNullOfOrNull { it.event as? TurnEnded }
         val cause =
             records.lastNotNullOfOrNull {
@@ -151,7 +164,10 @@ internal class AgentFacts(
                         recorded.result.control as? ToolControl.EndTurn
                     }?.reason
             }
-        end = turn?.let { TurnEnd(it.reason, it.detail, cause.takeIf { _ -> it.reason == TurnEndReason.END_NOT_DONE }) }
+        end =
+            (lastTurn as? TurnEnded)?.let {
+                TurnEnd(it.reason, it.detail, cause.takeIf { _ -> it.reason == TurnEndReason.END_NOT_DONE })
+            }
         val reply =
             records.lastNotNullOfOrNull { record ->
                 (record.event as? AssistantMessage)?.let { message ->

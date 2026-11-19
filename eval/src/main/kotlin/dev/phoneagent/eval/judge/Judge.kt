@@ -4,6 +4,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmResult
 import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.RunEvidence
+import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.task.VerdictCheck
@@ -35,17 +36,42 @@ internal class Judge(
             warnings = warnings(phone) + misops.warnings(),
             answer = agent.answer,
             end = agent.end,
-            incompleteLog = incompleteLog(evidence),
+            incompleteLog = incompleteLog(evidence, agent),
         )
     }
 
-    /** Which logs were cut and where, or `null` when every log ended cleanly. */
-    private fun incompleteLog(evidence: RunEvidence): String? =
-        listOfNotNull(
-            evidence.phoneCut?.let { "the phone's log" to it },
-            evidence.agentCut?.let { "the PC's log" to it },
+    /**
+     * Which logs were cut and where, and whether the agent's log, the PC's in mode A and the phone's in
+     * mode B, stops before its last turn ended; `null` when every log ended cleanly. A cut log is
+     * reported as cut only: it stops inside a turn as a result.
+     */
+    private fun incompleteLog(
+        evidence: RunEvidence,
+        agent: AgentFacts,
+    ): String? {
+        val modeA = evidence.mode == RunMode.A
+        val agentSide = if (modeA) PC_LOG else PHONE_LOG
+        val agentCut = if (modeA) evidence.agentCut else evidence.phoneCut
+        return listOfNotNull(
+            evidence.phoneCut?.let { PHONE_LOG to cutText(it) },
+            evidence.agentCut?.let { PC_LOG to cutText(it) },
+            unfinished(agent)?.takeIf { agentCut == null }?.let { agentSide to it },
         ).takeIf { it.isNotEmpty() }
-            ?.joinToString("; ") { (log, cut) -> "$log ${cutText(cut)}" }
+            ?.joinToString("; ") { (log, text) -> "$log $text" }
+    }
+
+    /**
+     * How the agent's log stops before its last turn ended, or `null` when that turn ended. A judged
+     * run was given its task, so a log without a turn stopped before the agent started.
+     */
+    private fun unfinished(agent: AgentFacts): String? {
+        val open = agent.openTurn
+        return when {
+            !agent.hasTurn -> "stops before its first turn"
+            open != null -> "stops inside turn $open"
+            else -> null
+        }
+    }
 
     private fun cutText(cut: LogCut): String =
         when (cut) {
@@ -118,3 +144,5 @@ internal class Judge(
 }
 
 private const val CALL_RULES = "call."
+private const val PHONE_LOG = "the phone's log"
+private const val PC_LOG = "the PC's log"

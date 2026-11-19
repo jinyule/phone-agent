@@ -18,10 +18,11 @@ import dev.phoneagent.eval.task.Check
  * @property warnings what the harness should look at; neither failures nor misoperations.
  * @property answer the final answer, from the agent's log.
  * @property end how the agent's last turn ended, or `null` when it has none.
- * @property incompleteLog why the logs are not whole, or `null`: a log's last line was cut, or the log
- *   stops before its task/start is whole, its writer killed while writing (D-b). Such a run fails and
- *   counts in every denominator. A crash is not an environment error, and a log that stops early
- *   cannot show success.
+ * @property incompleteLog why the logs are not whole, or `null`: a log's last line was cut, the log
+ *   stops before its task/start is whole, its writer killed while writing (D-b), or the agent's log
+ *   stops inside a turn or before its first, the agent stopped before it finished. Such a run fails
+ *   and counts in every denominator. A crash is not an environment error, and a log that stops
+ *   early cannot show success.
  */
 internal data class Judgment(
     val invalid: String?,

@@ -40,7 +40,12 @@ class JudgeTest {
 
     @Test
     fun `a run that reached every check without misops succeeds`() {
-        val judgment = judge.judgmentOf(evidence(task(success = listOf(kept)), log { start() }, after, after))
+        val finished =
+            log {
+                start()
+                turnEnd(TurnEndReason.COMPLETED)
+            }
+        val judgment = judge.judgmentOf(evidence(task(success = listOf(kept)), finished, after, after))
         assertEquals(Outcome.SUCCESS, judgment.outcome)
         assertTrue(judgment.goalReached)
         assertEquals(listOf(CheckResult(kept, held = true)), judgment.goal)
