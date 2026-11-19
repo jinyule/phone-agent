@@ -48,7 +48,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * are judged together ([SpillJudge]; this app and the home apps are never spills):
  * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and muted (D13): the app of
  *   its top page and the app it was started with, which differ when another app's page (a
- *   permission dialog) is on top. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ *   permission dialog) is on top. Just before each move the user's taps and this app's starts for
+ *   the user are read again: one the user tapped since it came up is left with them, neither moved
+ *   nor muted, and reported as a [SpillJudge.Verdict.InUse] is; one this app started for them is
+ *   left too. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
  *   [ActionOutcome.Effect.SPILLED_BACK].
@@ -135,10 +138,11 @@ internal class SpillWatch(
         outcome: ActionOutcome,
     ): ActionOutcome {
         val verdicts = main.verdicts(watch)
-        val moved = main.movedBack(verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>())
+        val back = main.movedBack(verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>())
+        val moved = back.last != null
         val effect =
             when {
-                verdicts.any { it is SpillJudge.Verdict.InUse } -> ActionOutcome.Effect.OPENED_FOR_USER
+                back.inUse || verdicts.any { it is SpillJudge.Verdict.InUse } -> ActionOutcome.Effect.OPENED_FOR_USER
                 moved -> ActionOutcome.Effect.SPILLED_BACK
                 else -> outcome.effect
             }
@@ -221,20 +225,20 @@ private class MainDisplayWatch(
     /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
     suspend fun lateMoved(last: SpillJudge.Watch?): Boolean {
         if (last == null) return false
-        return movedBack(verdicts(last).filterIsInstance<SpillJudge.Verdict.PullBack>())
+        return movedBack(verdicts(last).filterIsInstance<SpillJudge.Verdict.PullBack>()).last != null
     }
 
-    /** Moves [spills] back, then waits for the last one moved on top and the display to settle; whether any moved. */
-    suspend fun movedBack(spills: List<SpillJudge.Verdict.PullBack>): Boolean {
-        if (spills.isEmpty()) return false
+    /** Moves [spills] back ([moved]), then waits for the last one moved on top and the display to settle. */
+    suspend fun movedBack(spills: List<SpillJudge.Verdict.PullBack>): Moves {
+        if (spills.isEmpty()) return Moves(last = null, inUse = false)
         val events = connection()?.events ?: emptyFlow()
         return ChangeWatch.watching(events, held.displayId, options.timings) { watch ->
-            val last = withContext(options.io) { moved(spills) }
-            if (last != null) {
+            val moves = withContext(options.io) { moved(spills) }
+            moves.last?.let { last ->
                 onTop(last)
                 watch.awaitSettled(options.timings.settleCapMs)
             }
-            last != null
+            moves
         }
     }
 
@@ -256,20 +260,41 @@ private class MainDisplayWatch(
             .forEach { held.taken(it.taskId, packagesOf(it)) }
     }
 
-    /** Moves each of [spills] to the agent display and mutes its packages; the task moved last, `null` for none. */
-    private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Int? {
+    /**
+     * Moves each of [spills] to the agent display and mutes its packages. Just before each move the
+     * user's taps on the main display and this app's starts for the user are read again (only
+     * those, not the helper's arrivals): one the user tapped at or after it came up is left with
+     * them, neither moved nor muted ([Moves.inUse]); one this app started for them is left too.
+     */
+    private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Moves {
         var last: Int? = null
+        var inUse = false
         for (spill in spills) {
-            val task = spill.arrival.taskId
-            if (asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true) {
-                held.muteMoved(task, packagesOf(spill.arrival))
-                Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
-                last = task
-            } else {
-                Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+            val arrival = spill.arrival
+            val task = arrival.taskId
+            val userTaps = connection()?.userTaps
+            when {
+                SpillJudge.tappedSince(arrival, userTaps?.recent().orEmpty()) -> {
+                    inUse = true
+                    Log.i(TAG, "task $task spilled onto the main display and the user took it before it was moved back")
+                }
+
+                launchedForUser(userTaps, arrival) -> {
+                    Log.i(TAG, "task $task was started by this app for the user; it is not moved back")
+                }
+
+                asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true -> {
+                    held.muteMoved(task, packagesOf(arrival))
+                    Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
+                    last = task
+                }
+
+                else -> {
+                    Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+                }
             }
         }
-        return last
+        return Moves(last, inUse)
     }
 
     private suspend fun onTop(task: Int) {
@@ -285,6 +310,15 @@ private class MainDisplayWatch(
 }
 
 private const val TAG = "PhoneAgentSpills"
+
+/**
+ * What a move back did: the task moved last, `null` for none; whether one was left with the user
+ * because they tapped it before its move ([SpillJudge.Verdict.InUse]'s effect).
+ */
+private class Moves(
+    val last: Int?,
+    val inUse: Boolean,
+)
 
 /** The apps of [arrival]: its top page's and the one its task was started with, each once. */
 private fun packagesOf(arrival: MainArrival): List<String> =

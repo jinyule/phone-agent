@@ -109,7 +109,10 @@ internal class FakeHost(
     /** Called after every gesture, e.g. to change the tree as the app would. */
     var onGesture: () -> Unit = {}
 
-    override val events: Flow<A11yEvent> get() = flow
+    /** Called each time [events] is read, before it is returned. */
+    var onEvents: () -> Unit = {}
+
+    override val events: Flow<A11yEvent> get() = flow.also { onEvents() }
 
     override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> = windows[displayId].orEmpty()
 
