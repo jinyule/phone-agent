@@ -15,8 +15,11 @@ import kotlin.concurrent.thread
  * started from an argument list, with no host shell in between; its stdin is the command's
  * [AdbCommand.stdin] or closed at once. One deadline, [timeout] after [run] is called, covers starting
  * the process, writing the stdin, the process ending and reading both of its outputs: whatever is not
- * done by then fails with [AdbException], as does a write or a read that fails. The process is
- * destroyed before [run] returns or throws; on success it has ended already. A [timeout] that is not
+ * done by then fails with [AdbException], as does a write or a read that fails. The time starting
+ * takes comes off the deadline, but `ProcessBuilder.start` itself returns when it is done, so the
+ * deadline cannot cut a start short: after a start past it, what is done already is still taken,
+ * and the rest fails at once. The process is destroyed before [run] returns or throws; on success it
+ * has ended already. A [timeout] that is not
  * positive, or too long for a [Long] of nanoseconds, fails here with [IllegalArgumentException],
  * before any command starts.
  *
