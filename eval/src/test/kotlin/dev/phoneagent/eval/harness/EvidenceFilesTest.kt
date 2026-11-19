@@ -76,8 +76,9 @@ class EvidenceFilesTest {
     }
 
     @Test
-    fun theLimitMustBePositive() {
-        val failure = runCatching { OfflineJudge(TASKS, DEVICES, POLICY_RULES, maxFileBytes = 0).judge(root) }
+    fun theLimitMustBePositiveWhenTheJudgeIsMade() {
+        // Before any run directory is judged: a configuration error fails where it is loaded.
+        val failure = runCatching { OfflineJudge(TASKS, DEVICES, POLICY_RULES, maxFileBytes = 0) }
         assertEquals("maxFileBytes must be positive, got 0", failure.exceptionOrNull()?.message)
     }
 }

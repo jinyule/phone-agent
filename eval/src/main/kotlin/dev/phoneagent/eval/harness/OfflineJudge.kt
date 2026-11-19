@@ -36,7 +36,8 @@ import java.nio.file.Path
  * the profile in [devicesDir] that the manifest names and the rule ids of [policyRules] come from
  * this checkout, so judging again after a judge fix needs no device and no gateway. The run directory
  * is read and written through [RunFiles], which follows no symbolic link in it and reads only regular
- * files of at most [maxFileBytes] bytes; the checkout's files are read as they are.
+ * files of at most [maxFileBytes] bytes, which must be positive (checked here, before any run
+ * directory is read); the checkout's files are read as they are.
  *
  * Each log that is there is read first, the PC's in mode A too when the phone's is missing: its header
  * must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and `pcTaskId` in mode A; [RunRecord]),
@@ -57,6 +58,10 @@ internal class OfflineJudge(
     private val codec: SessionCodec = SessionCodec(),
     private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) {
+    init {
+        requireFileLimit(maxFileBytes)
+    }
+
     /** Judges the runs under [runDir] and returns their summary, which is also written there. */
     fun judge(runDir: Path): Summary {
         val files = RunFiles(runDir, maxFileBytes)

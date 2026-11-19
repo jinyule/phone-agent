@@ -37,7 +37,7 @@ internal class RunFiles(
     private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) {
     init {
-        require(maxFileBytes > 0) { "maxFileBytes must be positive, got $maxFileBytes" }
+        requireFileLimit(maxFileBytes)
     }
 
     /**
@@ -169,6 +169,14 @@ private inline fun <T> io(
         // The callers say what a failure means for the run directory.
         throw HarnessException("cannot $doing $file: $failed", failed)
     }
+
+/**
+ * Fails with [IllegalArgumentException] unless [maxFileBytes], the most bytes a run directory's file
+ * may have, is positive.
+ */
+internal fun requireFileLimit(maxFileBytes: Long) {
+    require(maxFileBytes > 0) { "maxFileBytes must be positive, got $maxFileBytes" }
+}
 
 /** Gives [temp], the new file for [file], [mode]. */
 private fun setMode(
