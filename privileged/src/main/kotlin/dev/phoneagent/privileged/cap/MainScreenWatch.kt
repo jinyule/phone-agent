@@ -73,7 +73,10 @@ private class TaskStackListener(
  *
  * The task-stack listener is only used as a "something changed" signal — its callback parameters
  * differ between releases — and the task list is re-read on every signal. Where the listener
- * cannot be registered, the window is polled instead. Nothing is read while no window is open.
+ * cannot be registered, the window is polled instead. Signals and polls read only while a window
+ * is open; a query ([arrivals]) reads the task list every time, also after the window, and records
+ * what changed until [GRACE_MS] after it closed. The app unmutes a task the user took whenever an
+ * arrival it reads shows it, also one recorded in that time.
  */
 internal class MainScreenWatch(
     bridge: SystemBridge,

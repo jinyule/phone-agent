@@ -42,7 +42,8 @@ import dev.phoneagent.privileged.ArrivalKeys
  *
  * [Verdict.InUse], left where it is: one the user taps already, after it came up; and a new page
  * of the task that was on top before the action (the app the user is using was opened, in front
- * of the user). Everything else is a [Verdict.PullBack]. Pure.
+ * of the user). Everything else is a [Verdict.PullBack]. Not pure: asking [Hand.launched] matches
+ * a start of this app with its arrival ([UserTaps.launchedForUser]).
  */
 internal object SpillJudge {
     /** The main display's id. */
