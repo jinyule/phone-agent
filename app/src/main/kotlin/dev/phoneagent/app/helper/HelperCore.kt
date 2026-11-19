@@ -216,9 +216,29 @@ internal class AidlHelperCore(
 }
 
 /**
- * Runs the helper call [block] named [what] for [AidlHelperCore]. Binder rethrows what the helper
- * threw as that RuntimeException's own type (SecurityException, IllegalStateException,
- * UnsupportedOperationException for NOT_IMPLEMENTED…): each one is a call the helper did not answer.
+ * The helper call the setup makes (design §2.3 step 5), apart from [HelperCore], which holds the
+ * agent displays' calls. It blocks on Binder, and fails with [HelperCallException] as those do.
+ */
+internal fun interface SelfGrant {
+    /**
+     * `grantSelf`: grants this app [permission], which the helper allows for WRITE_SECURE_SETTINGS
+     * only; a `GrantResult`.
+     */
+    fun grantSelf(permission: String): Int
+}
+
+/** [SelfGrant] over the helper's Binder. */
+internal class AidlSelfGrant(
+    private val core: IPrivilegedCore,
+) : SelfGrant {
+    override fun grantSelf(permission: String): Int = call("grantSelf") { core.grantSelf(permission) }
+}
+
+/**
+ * Runs the helper call [block] named [what] for [AidlHelperCore] and [AidlSelfGrant]. Binder
+ * rethrows what the helper threw as that RuntimeException's own type (SecurityException,
+ * IllegalStateException, UnsupportedOperationException for NOT_IMPLEMENTED…): each one is a call
+ * the helper did not answer.
  */
 @Suppress("TooGenericExceptionCaught")
 private inline fun <T> call(
