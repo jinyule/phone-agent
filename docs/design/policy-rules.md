@@ -320,16 +320,16 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 
 ### 6.2 拒绝原因与提示
 
-`reason` 是稳定的规则 id，写进日志和轨迹。`hintForModel` 告诉模型下一步怎么做。它不列举名单里的 App 名称和包名，不给阈值和 reason id，免得模型拿来绕过规则；可以用类别词说明哪一类操作或页面被拒（"付款""无障碍、开发者选项""强行停止、清除数据"）。提示用中文（和工具说明、系统提示词一致），全部写在 `Verdicts.kt` 的 `Refusal` 里，回放金样（WP09）以那里为准；逐条原文钉在金样 `prompt-surface/policy/refusal-hints.expected.txt`。`PolicyRulesTest` 对每条提示检查：是中文；指向一个下一步（某个工具、`end_not_done`、告诉用户、请用户、修正参数、换一个工具）；不含"主屏"（页头和系统提示里的"主屏"指用户那块屏）；不含数字；不含它自己的 reason id；不含名单里任何一个 App 的名称或包名（名单按 `BlockedApps.parse` 的读法拆：去掉 `#` 之后的注记，逐个名称按整词匹配）。
+`reason` 是稳定的规则 id，写进日志和轨迹。`hintForModel` 告诉模型下一步怎么做。它不列举名单里的 App 名称和包名，不给阈值和 reason id，免得模型拿来绕过规则；可以用类别词说明哪一类操作或页面被拒（"付款""无障碍、开发者选项""强行停止、清除数据"）。提示用中文（和工具说明、系统提示词一致），全部写在 `Verdicts.kt` 的 `Refusal` 里，回放金样（WP09）以那里为准；逐条原文钉在金样 `prompt-surface/policy/refusal-hints.expected.txt`。`PolicyRulesTest` 对每条提示检查：是中文；指向一个下一步（某个工具、`end_not_done`、告诉用户、请用户、修正参数、换一个工具）；不含"主屏"（页头和系统提示里的"主屏"指用户那块屏）；不含 home 和"桌面"（后台屏没有桌面，home 在那里总是失败）；不含数字；不含它自己的 reason id；不含名单里任何一个 App 的名称或包名（名单按 `BlockedApps.parse` 的读法拆：去掉 `#` 之后的注记，逐个名称按整词匹配）。
 
 | reason | 什么时候 | 提示的意思 |
 |---|---|---|
-| `hard.own_app` | 本 App | 离开这一屏（back / home），在别的 App 里继续，或者告诉用户 |
+| `hard.own_app` | 本 App | `phone_launch` 打开别的 App，在那里继续，或者请用户离开当前界面；不提按键：本 App 的窗口在最上面时，端口拒绝所有按键 |
 | `hard.finance_app` | 银行、券商、支付 App | 不要绕道进入；告诉用户这一步要用户自己完成，或者 `end_not_done` |
 | `hard.system_app` | 系统界面 | back，或者 `phone_launch` 换一个 App 继续，或者告诉用户 |
 | `hard.sensitive_settings` | 敏感设置页 | 返回换一种方式，或者请用户自己改这项设置 |
 | `hard.app_management` | 一个 App 的设置页上强行停止、清除数据、卸载、停用 | 返回，或者告诉用户需要用户自己操作 |
-| `screen.unreadable` | 屏幕超过读取上限或结构异常（§8） | 离开这一屏（back / home），换一种方式继续，或者告诉用户 |
+| `screen.unreadable` | 屏幕超过读取上限或结构异常（§8） | 离开这一屏（back，或者 `phone_launch` 打开别的 App），换一种方式继续，或者告诉用户 |
 | `spend.unattended` | 无人值守时花钱 | 没人能批准，付款没有发生；不要换别的方式付；`end_not_done` 并照实说明 |
 | `call.no_screen` | 屏幕动作时还没有屏幕 | 先 `phone_observe` |
 | `call.stale_screen` | 点击、输入、滚动的 `screen` 不是最新一屏，或者没给 | 先 `phone_observe`，再按这一屏重新确定 ref 或坐标，填它的 screen 编号 |

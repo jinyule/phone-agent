@@ -1,4 +1,4 @@
-hard.own_app: 智能体不能操作自己的 App。请离开这个界面（phone_key back，或者用 phone_launch 打开别的 App），在别的 App 里继续，或者告诉用户。
+hard.own_app: 智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。
 hard.finance_app: 银行、证券和支付类 App 不允许智能体操作，也不要绕道进入。请告诉用户这一步要由用户自己完成，或者用 end_not_done 结束。
 hard.system_app: 系统界面（状态栏、安装器、权限和安全管理）不允许智能体操作。请按返回（phone_key back），或者用 phone_launch 换一个 App 继续，或者告诉用户。
 hard.sensitive_settings: 无障碍、开发者、权限、安全和账户等设置不允许智能体打开或修改。请返回（phone_key back）换一种方式继续，或者请用户自己改这项设置。

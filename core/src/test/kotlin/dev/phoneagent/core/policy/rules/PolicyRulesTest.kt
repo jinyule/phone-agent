@@ -153,6 +153,19 @@ class PolicyRulesTest {
     }
 
     @Test
+    fun `the own app's refusal offers no key, which its screen refuses, and an unreadable screen's keeps back`() {
+        // WP14 D PR1 r1 S3: the port refuses every key while the app's own window is on top.
+        val own = Refusal.OWN_APP.verdict().hintForModel
+        val unreadable = Refusal.UNREADABLE_SCREEN.verdict().hintForModel
+
+        assertEquals(
+            "own: key false, launch true, the user true; unreadable: back true",
+            "own: key ${"phone_key" in own}, launch ${"phone_launch" in own}, the user ${"请用户" in own}; " +
+                "unreadable: back ${"phone_key back" in unreadable}",
+        )
+    }
+
+    @Test
     fun `random calls on any screen never throw`() {
         val random = Random(SEED)
         repeat(ITERATIONS) { i ->

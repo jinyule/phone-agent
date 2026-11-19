@@ -15,7 +15,8 @@ internal enum class Refusal(
 ) {
     OWN_APP(
         "hard.own_app",
-        "智能体不能操作自己的 App。请离开这个界面（phone_key back，或者用 phone_launch 打开别的 App），在别的 App 里继续，或者告诉用户。",
+        // No key: the port refuses every key while the app's own window is on top (WP14 D PR1 r1 S3).
+        "智能体不能操作自己的 App。请用 phone_launch 打开别的 App，在那里继续，或者请用户离开当前界面。",
     ),
     FINANCE_APP(
         "hard.finance_app",
