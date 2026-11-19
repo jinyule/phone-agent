@@ -203,6 +203,27 @@ class HelperStepTest {
     }
 
     @Test
+    fun `while the app turns accessibility on the step is under way, until the service is bound`() {
+        val switching = SET_UP.copy(accessibilitySwitch = SwitchStage.SWITCHING)
+        val working = StepView(SetupStep.ACCESSIBILITY, StepStatus.WORKING)
+        assertRows(
+            listOf(
+                Triple(
+                    "bound",
+                    switching.step(SetupStep.ACCESSIBILITY),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.DONE),
+                ),
+                Triple("listed", switching.copy(accessibilityConnected = false).step(SetupStep.ACCESSIBILITY), working),
+                Triple(
+                    "not listed yet",
+                    switching.copy(accessibilityListed = false).step(SetupStep.ACCESSIBILITY),
+                    working,
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `accessibility is done only when listed and bound, and says which is missing`() {
         val open = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         val restricted = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)

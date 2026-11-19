@@ -28,6 +28,7 @@ internal val SET_UP =
         grant = null,
         accessibilityListed = true,
         accessibilityConnected = true,
+        accessibilitySwitch = null,
         capability = null,
     )
 

@@ -120,6 +120,7 @@ internal class AndroidFacts(
                         AgentAccessibilityService::class.java.name,
                     ),
             accessibilityConnected = accessibility.value != null,
+            accessibilitySwitch = auto.accessibility,
             // No build provides the background screen to the setup yet (WP15 B wires WP14's).
             capability = null,
         )

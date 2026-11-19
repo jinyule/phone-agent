@@ -217,6 +217,8 @@ internal data class SetupView(
  *   broadcast at most (design §3.1); the pairing goes on after. 1..[MAX_REPLY_MS], as a broadcast
  *   must end within 10 s.
  * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
+ * @property a11yConnectTimeoutMs how long the system gets to bind our accessibility service once the
+ *   app turned it on (design §4.1). 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -226,6 +228,7 @@ internal data class SetupConfig(
     val pairingPortWaitMs: Long = 5_000,
     val replyBudgetMs: Long = 8_000,
     val pairedNoticeMs: Long = 5_000,
+    val a11yConnectTimeoutMs: Long = 10_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -241,6 +244,9 @@ internal data class SetupConfig(
         }
         require(replyBudgetMs in 1..MAX_REPLY_MS) { "replyBudgetMs must be 1..$MAX_REPLY_MS, got $replyBudgetMs" }
         require(pairedNoticeMs in 1..MAX_WAIT_MS) { "pairedNoticeMs must be 1..$MAX_WAIT_MS, got $pairedNoticeMs" }
+        require(a11yConnectTimeoutMs in 1..MAX_WAIT_MS) {
+            "a11yConnectTimeoutMs must be 1..$MAX_WAIT_MS, got $a11yConnectTimeoutMs"
+        }
     }
 
     companion object {
@@ -461,6 +467,7 @@ internal class SetupSteps(
         val step = SetupStep.ACCESSIBILITY
         return when {
             facts.accessibilityListed && facts.accessibilityConnected -> StepView(step, StepStatus.DONE)
+            facts.accessibilitySwitch == SwitchStage.SWITCHING -> StepView(step, StepStatus.WORKING)
             facts.accessibilityListed -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
             facts.sdk >= RESTRICTED_SETTINGS_SDK -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF_RESTRICTED)
             else -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF)

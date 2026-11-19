@@ -11,10 +11,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -52,6 +54,14 @@ class AutoSetupTest {
     /** Each grant asked, as `pid permission`, in order. */
     private val asked = mutableListOf<String>()
 
+    /** What turning accessibility on comes to; each time it is turned on counts in [switched]. */
+    private var switching: () -> SwitchResult = { SwitchResult.ON }
+    private var switched = 0
+
+    /** The accessibility service as bound; [bindOnSwitch] binds it when turned on, as the system would. */
+    private val service = MutableStateFlow<Any?>(null)
+    private var bindOnSwitch = true
+
     private class Note(
         var agreed: Boolean,
     ) : AgreementNote {
@@ -83,6 +93,12 @@ class AutoSetupTest {
                     answer()
                 }
             },
+            switch = {
+                switched++
+                switching().also { if (it == SwitchResult.ON && bindOnSwitch) service.value = Any() }
+            },
+            service = service,
+            connectTimeoutMs = CONNECT_MS,
             scope = scope,
         )
 
@@ -245,6 +261,154 @@ class AutoSetupTest {
         }
 
     @Test
+    fun `a grant just granted turns accessibility on, and the service bound makes it connected`() =
+        runTest {
+            answer = grants()
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.start()
+            runCurrent()
+            assertEquals(1, switched)
+            assertEquals(SwitchStage.CONNECTED, auto.state.value.accessibility)
+        }
+
+    @Test
+    fun `a service the system does not bind in time is not bound, and until then it is under way`() =
+        runTest {
+            answer = grants()
+            bindOnSwitch = false
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.start()
+            runCurrent()
+            assertEquals(SwitchStage.SWITCHING, auto.state.value.accessibility)
+            advanceTimeBy(CONNECT_MS - 1)
+            runCurrent()
+            assertEquals(SwitchStage.SWITCHING, auto.state.value.accessibility)
+            advanceTimeBy(2)
+            runCurrent()
+            assertEquals(SwitchStage.NOT_BOUND, auto.state.value.accessibility)
+        }
+
+    @Test
+    fun `with the permission held, only the user agreeing turns accessibility on`() =
+        runTest {
+            held = true
+            val auto = autoSetup()
+            auto.start()
+            helper.set(FakeHelperPort.connected(PID))
+            runCurrent()
+            helper.set(FakeHelperPort.connected(OTHER_PID))
+            auto.reprobe()
+            runCurrent()
+            assertEquals(listOf(0, 0), listOf(switched, asked.size))
+            auto.agree()
+            runCurrent()
+            assertEquals(1, switched)
+            assertEquals(SwitchStage.CONNECTED, auto.state.value.accessibility)
+        }
+
+    @Test
+    fun `before the user agreed accessibility is not turned on either`() =
+        runTest {
+            note.agreed = false
+            held = true
+            val auto = autoSetup()
+            auto.start()
+            helper.set(FakeHelperPort.connected(PID))
+            auto.reprobe()
+            runCurrent()
+            assertEquals(0, switched)
+            assertEquals(null, auto.state.value.accessibility)
+        }
+
+    @Test
+    fun `agreeing without the permission asks the helper, and its grant turns accessibility on`() =
+        runTest {
+            note.agreed = false
+            answer = grants()
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.start()
+            runCurrent()
+            auto.agree()
+            runCurrent()
+            assertEquals(listOf(1, 1), listOf(asked.size, switched))
+        }
+
+    @Test
+    fun `a grant that is not granted turns nothing on`() =
+        runTest {
+            val rows =
+                listOf(GrantResult.FAILED, GrantResult.NOT_ALLOWED).map { result ->
+                    // Held all the same, as a grant that could not be confirmed may be: only a grant counts.
+                    answer = {
+                        held = true
+                        result
+                    }
+                    val before = switched
+                    held = false
+                    autoSetup(FakeHelperPort(FakeHelperPort.connected(PID + result))).start()
+                    runCurrent()
+                    Triple("$result", switched - before, 0)
+                }
+            assertRows(rows)
+        }
+
+    @Test
+    fun `each way turning on ends is where it stands, also one that throws`() =
+        runTest {
+            held = true
+            val rows =
+                listOf<Pair<SwitchResult, SwitchStage>>(
+                    SwitchResult.NOT_KEPT to SwitchStage.NOT_KEPT,
+                    SwitchResult.REFUSED to SwitchStage.REFUSED,
+                ).map { (result, want) ->
+                    switching = { result }
+                    val auto = autoSetup()
+                    auto.agree()
+                    runCurrent()
+                    Triple("$result", auto.state.value.accessibility, want)
+                }
+            assertRows(rows)
+            switching = { throw IllegalStateException("the settings provider went away") }
+            val failures = mutableListOf<Throwable>()
+            val handler = CoroutineExceptionHandler { _, failed -> failures += failed }
+            val auto =
+                autoSetup(
+                    scope =
+                        CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + handler),
+                )
+            auto.agree()
+            runCurrent()
+            assertEquals(SwitchStage.NOT_KEPT, auto.state.value.accessibility)
+            assertEquals(listOf(IllegalStateException::class.java), failures.map { it.javaClass })
+        }
+
+    @Test
+    fun `while it is under way, agreeing again does not turn it on twice`() =
+        runTest {
+            held = true
+            bindOnSwitch = false
+            val auto = autoSetup()
+            auto.agree()
+            runCurrent()
+            auto.agree()
+            runCurrent()
+            assertEquals(1, switched)
+            advanceTimeBy(CONNECT_MS + 1)
+            runCurrent()
+            assertEquals(SwitchStage.NOT_BOUND, auto.state.value.accessibility)
+        }
+
+    /** The helper's answer once it granted: the app holds the permission from then on. */
+    private fun grants(): () -> Int =
+        {
+            held = true
+            GrantResult.GRANTED
+        }
+
+    @Test
     fun `a reprobe while the helper is still answering does not ask it twice`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -268,6 +432,9 @@ class AutoSetupTest {
                             GrantResult.GRANTED
                         }
                     },
+                    switch = { SwitchResult.ON },
+                    service = MutableStateFlow(Any()),
+                    connectTimeoutMs = CONNECT_MS,
                     scope = scope,
                 )
             auto.start()
@@ -291,6 +458,7 @@ class AutoSetupTest {
 
     private companion object {
         const val TIMEOUT_S = 20L
+        const val CONNECT_MS = 10_000L
         const val PID = 4_321
         const val OTHER_PID = 4_400
         const val UNKNOWN_RESULT = 9

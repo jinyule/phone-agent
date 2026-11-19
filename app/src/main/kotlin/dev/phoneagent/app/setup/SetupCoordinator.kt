@@ -13,6 +13,8 @@ import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.pairingPorts
 import dev.phoneagent.app.helper.AidlSelfGrant
 import dev.phoneagent.app.helper.HelperClient
+import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.app.service.AgentAccessibilityService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +67,14 @@ internal class SetupCoordinator private constructor(
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
             },
             grantOf = { AidlSelfGrant(it.core) },
+            switch =
+                AccessibilitySwitch(
+                    AndroidSecureSettings(app.contentResolver),
+                    app.packageName,
+                    AgentAccessibilityService::class.java.name,
+                )::turnOn,
+            service = AgentAccessibility.host,
+            connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,
         ).also { it.start() }
 

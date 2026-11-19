@@ -105,6 +105,7 @@ class AndroidFactsTest {
                 grant = null,
                 accessibilityListed = false,
                 accessibilityConnected = false,
+                accessibilitySwitch = null,
                 capability = null,
             ),
             facts.read(),
@@ -141,7 +142,7 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `the agreement is read, and the grant only for the helper connected now`() {
+    fun `the agreement and the switch are read, and the grant only for the helper connected now`() {
         fun read(
             grant: GrantMark?,
             connected: Int?,
@@ -159,8 +160,8 @@ class AndroidFactsTest {
                 Triple("none asked", read(null, PID), true to null),
             ),
         )
-        auto.value = AutoSetupState(agreed = false)
-        assertFalse(facts.read().autoSetupAgreed)
+        auto.value = AutoSetupState(agreed = false, accessibility = SwitchStage.NOT_BOUND)
+        assertEquals(false to SwitchStage.NOT_BOUND, facts.read().let { it.autoSetupAgreed to it.accessibilitySwitch })
     }
 
     @Test
