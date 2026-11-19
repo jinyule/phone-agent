@@ -11,8 +11,9 @@ import java.net.Socket
 
 /**
  * An open [AdbSession] that is connected to nothing, for tests of code that only holds a session or
- * closes it (where a search connected, say). adbd's banner is [banner], and adbd announced no
- * features. A command run on it fails (the exchange runs on [io]). Closing it is safe.
+ * closes it (where a search connected, say). adbd's banner is [banner], read as a real one is: the
+ * default announces no features, a banner with `features=` gives those. A command run on it fails
+ * (the exchange runs on [io]). Closing it is safe.
  */
 fun idleAdbSession(
     banner: String = "device::",

@@ -23,6 +23,12 @@ class IdleAdbSessionTest {
     }
 
     @Test
+    fun theDefaultBannerAnnouncesNoFeaturesAndOneWithFeaturesGivesThem() {
+        assertEquals(emptySet<String>(), idleAdbSession().features)
+        assertEquals(setOf("shell_v2", "cmd"), idleAdbSession("device::features=shell_v2,cmd").features)
+    }
+
+    @Test
     fun aCommandRunOnItFails() {
         val session = idleAdbSession()
 
