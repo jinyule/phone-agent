@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.AndroidRuntimeException
 import android.util.Log
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * The system settings page behind each [SetupAction] that opens one (design §3, §10.1). Opening one
@@ -106,10 +108,14 @@ internal object SettingsLinks {
 
     private fun highlighted() = Bundle().apply { putString(FRAGMENT_ARGS_KEY, WIRELESS_DEBUGGING_KEY) }
 
-    /** The activity this context is, or wraps at any depth; `null` for none. */
+    /**
+     * The activity this context is, or wraps at any depth; `null` for none, also when the wrappers
+     * wrap each other in a loop: the lookup stops at the first one it meets again, by identity.
+     */
     private fun Context.activity(): Activity? {
+        val met = Collections.newSetFromMap(IdentityHashMap<Context, Boolean>())
         var at: Context? = this
-        while (at is ContextWrapper) {
+        while (at is ContextWrapper && met.add(at)) {
             if (at is Activity) return at
             at = at.baseContext
         }

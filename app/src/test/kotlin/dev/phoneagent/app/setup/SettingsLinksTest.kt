@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Instrumentation
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
@@ -43,6 +44,35 @@ class SettingsLinksTest {
             tried += intent.action
             fail(intent)?.let { throw it }
         }
+    }
+
+    /**
+     * A wrapper whose base is set after it is made, so that two can wrap each other. Its base is
+     * read at most [READS] times; one read more throws [LoopNotLeft], so a lookup that keeps going
+     * round fails here instead of running on.
+     */
+    private class Looped : ContextWrapper(null) {
+        var reads = 0
+            private set
+
+        fun wrap(base: Context) = attachBaseContext(base)
+
+        override fun getBaseContext(): Context {
+            reads++
+            if (reads > READS) throw LoopNotLeft()
+            return super.getBaseContext()
+        }
+    }
+
+    private class LoopNotLeft : IllegalStateException("the lookup went round the loop of wrappers")
+
+    /** A wrapper that equals every other one, as a ContextWrapper subclass may. */
+    private class AllEqual(
+        base: Context,
+    ) : ContextWrapper(base) {
+        override fun equals(other: Any?): Boolean = other is AllEqual
+
+        override fun hashCode(): Int = 0
     }
 
     @Test
@@ -87,6 +117,26 @@ class SettingsLinksTest {
         assertRows(rows)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(emptyList<String>(), ShadowLog.getLogsForTag("PhoneAgentSetup").map { it.msg })
+    }
+
+    @Test
+    fun `wrappers that wrap each other in a loop are no activity either, and the lookup ends`() {
+        handles(Settings.ACTION_WIFI_SETTINGS)
+        val first = Looped()
+        val second = Looped()
+        first.wrap(second)
+        second.wrap(first)
+        val thrown = runCatching { SettingsLinks.open(first, SetupAction.OPEN_WIFI_SETTINGS) }.exceptionOrNull()
+        assertEquals(IllegalArgumentException::class.java, thrown?.javaClass)
+        assertEquals(listOf(1, 1), listOf(first.reads, second.reads))
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `wrappers that equal each other are still told apart, and the activity under them opens`() {
+        handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        assertTrue(SettingsLinks.open(AllEqual(AllEqual(activity)), SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
     }
 
     @Test
@@ -223,6 +273,9 @@ class SettingsLinksTest {
 
         /** ActivityManager.START_CANCELED, which apps cannot name. */
         const val START_CANCELED = -96
+
+        /** How often [Looped] lets its base be read: more than any lookup that ends needs. */
+        const val READS = 8
 
         val PAGES: Map<SetupAction, Pair<String, Uri?>?> =
             mapOf(
