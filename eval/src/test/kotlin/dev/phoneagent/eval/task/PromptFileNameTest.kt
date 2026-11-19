@@ -30,6 +30,10 @@ class PromptFileNameTest {
                 // Codex's S1: a label of Han before an ideographic dot is a label of the host all the same.
                 "ideographic-dot-before" to Cell("打开 示例。example.org", "example.org"),
                 "small-full-stop-before" to Cell("打开 示例﹒example.org", "example.org"),
+                // wp04's N3: `-` and `_` touch a name as letters do.
+                "a-dash-before" to Cell("打开 my-example.org", "example.org"),
+                "an-underscore-before" to Cell("打开 old_notes.txt", "notes.txt"),
+                "a-dash-after" to Cell("打开 notes.txt-old", "notes.txt"),
             )
         assertEquals(
             mapOf(
@@ -39,6 +43,9 @@ class PromptFileNameTest {
                 "longer-first-label" to listOf(link("longer-first-label", "abc.example.org")),
                 "ideographic-dot-before" to listOf(link("ideographic-dot-before", "example.org")),
                 "small-full-stop-before" to listOf(link("small-full-stop-before", "示例﹒example.org")),
+                "a-dash-before" to listOf(link("a-dash-before", "my-example.org")),
+                "an-underscore-before" to listOf(link("an-underscore-before", "old_notes.txt")),
+                "a-dash-after" to listOf(link("a-dash-after", "notes.txt-old")),
             ),
             cells.mapValues { (name, cell) -> outcome(name, cell) },
         )
