@@ -31,7 +31,9 @@ import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.UiAction
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -265,35 +267,53 @@ private class MainDisplayWatch(
      * user's taps on the main display and this app's starts for the user are read again (only
      * those, not the helper's arrivals): one the user tapped at or after it came up, and one this
      * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
+     *
+     * The caller's coroutine is checked before each read and before each move: once it is
+     * cancelled, or a read throws, no other spill is read nor moved, one moved before is muted, and
+     * the cancellation or the exception goes on. The spills not tried then are judged again by the
+     * next look in their window ([SpillLedger.untried]).
      */
-    private fun moved(spills: List<SpillJudge.Verdict.PullBack>): Moves {
+    private suspend fun moved(spills: List<SpillJudge.Verdict.PullBack>): Moves {
         var last: Int? = null
         var inUse = false
-        for (spill in spills) {
-            val arrival = spill.arrival
-            val task = arrival.taskId
-            val userTaps = connection()?.userTaps
-            when {
-                SpillJudge.tappedSince(arrival, userTaps?.recent().orEmpty()) -> {
-                    inUse = true
-                    Log.i(TAG, "task $task spilled onto the main display and the user took it before it was moved back")
-                }
+        var tried = 0
+        try {
+            for (spill in spills) {
+                val arrival = spill.arrival
+                val task = arrival.taskId
+                currentCoroutineContext().ensureActive()
+                val userTaps = connection()?.userTaps
+                val tapped = SpillJudge.tappedSince(arrival, userTaps?.recent().orEmpty())
+                val launched = !tapped && launchedForUser(userTaps, arrival)
+                if (!tapped && !launched) currentCoroutineContext().ensureActive()
+                tried++
+                when {
+                    tapped -> {
+                        inUse = true
+                        Log.i(
+                            TAG,
+                            "task $task spilled onto the main display and the user took it before it was moved back",
+                        )
+                    }
 
-                launchedForUser(userTaps, arrival) -> {
-                    inUse = true
-                    Log.i(TAG, "task $task was started by this app for the user; it is not moved back")
-                }
+                    launched -> {
+                        inUse = true
+                        Log.i(TAG, "task $task was started by this app for the user; it is not moved back")
+                    }
 
-                asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true -> {
-                    held.muteMoved(task, packagesOf(arrival))
-                    Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
-                    last = task
-                }
+                    asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true -> {
+                        held.muteMoved(task, packagesOf(arrival))
+                        Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
+                        last = task
+                    }
 
-                else -> {
-                    Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+                    else -> {
+                        Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+                    }
                 }
             }
+        } finally {
+            held.spills.untried(spills.drop(tried).map { it.arrival })
         }
         return Moves(last, inUse)
     }
@@ -387,6 +407,14 @@ internal class SpillLedger {
                 if (watch.covers(arrival.at)) judged.put(arrival.seq, arrival.at) == null else arrival.seq !in judged
             }
         }
+
+    /**
+     * [arrivals], judged in their window but not acted on (a move back cut short before them), are
+     * not judged from now on: the next look in their window judges them again.
+     */
+    fun untried(arrivals: List<MainArrival>) {
+        synchronized(this) { arrivals.forEach { judged.remove(it.seq) } }
+    }
 
     /** Ends the last action's watch: an app goes to the user (design §4.3). */
     fun clear() {

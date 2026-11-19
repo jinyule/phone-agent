@@ -7,6 +7,7 @@ import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.FakeFrameQueue
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.FrameSource
+import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.adapters.screen.TestSystem
 import dev.phoneagent.app.helper.FakeHelperCore
@@ -48,13 +49,15 @@ internal class SpillRig {
     /** The moves the helper was asked for, in order. */
     val moves: List<String> get() = helper.calls.filter { it.startsWith("moveTask") }
 
+    /** The watch over [inner]; [connection] gives the accessibility service connected now ([host]). */
     fun watch(
         scope: TestScope,
         config: SurfaceConfig = SurfaceConfig(),
+        connection: () -> ScreenHost? = { host },
     ): SpillWatch {
         inner.clock = { scope.testScheduler.currentTime }
         val options = SpillWatch.Options(config = config, io = StandardTestDispatcher(scope.testScheduler))
-        return SpillWatch(inner, held, { host }, system, options)
+        return SpillWatch(inner, held, connection, system, options)
     }
 
     /** [arrival] is recorded by the helper, its task on top of the main display. */

@@ -8,8 +8,8 @@ import org.junit.Test
 /**
  * How [SpillLedger] tells the arrivals judged before from the others (WP14 C r2, C-S2): by the
  * helper's number of the arrival (C r3), not by its millisecond nor by its other fields, so not by
- * the display its task is on when read; and that a watch judges only the arrivals in its window
- * (C-S1).
+ * the display its task is on when read; that a watch judges only the arrivals in its window
+ * (C-S1); and that one a move back did not get to is judged again (C r4 K3).
  */
 class SpillLedgerTest {
     private val ledger = SpillLedger()
@@ -116,6 +116,19 @@ class SpillLedgerTest {
         ledger.notJudged(listOf(last), first)
 
         assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(last), first))
+    }
+
+    @Test
+    fun anArrivalNotTriedIsJudgedAgainAndOnlyIt() {
+        // A move back cut short before it (WP14 C r4 K3): the next look in its window takes it.
+        val other = arrival.copy(taskId = 8, at = 1_400, seq = 1)
+        ledger.watching(first)
+        ledger.notJudged(listOf(arrival, other), first)
+
+        ledger.untried(listOf(other))
+
+        assertEquals(listOf(other), ledger.notJudged(listOf(arrival, other), first))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival, other), first))
     }
 
     private companion object {
