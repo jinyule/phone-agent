@@ -108,6 +108,53 @@ class LoadCostTest {
         assertTrue(allocated < PLACEHOLDER_BOUND, "allocated $allocated bytes")
     }
 
+    @Test
+    fun aNumberLongerThanAnyFieldTakesFailsWhereItStandsBeforeItIsConverted() {
+        warmUp()
+        val at = "21:17: limits.steps"
+        val problems = listOf(19, 20).associateWith { n -> loaded("digits-$n", steps("9".repeat(n))).first }
+        assertEquals(
+            mapOf(
+                19 to listOf("${file("digits-19")}:$at: Numeric value overflow"),
+                20 to listOf("${file("digits-20")}:$at: an integer of 20 digits; integers have at most 19"),
+            ),
+            problems,
+        )
+        // Codex's S4: as a BigInteger, 60 000 digits cost some 18 MB more than in a comment.
+        val digits = "9".repeat(60_000)
+        val (number, numberCost) = loaded("number", steps(digits))
+        val commentCost = loaded("comment", steps("25") + "#$digits\n").second
+        assertEquals(listOf("${file("number")}:$at: an integer of 60000 digits; integers have at most 19"), number)
+        assertTrue(
+            numberCost - commentCost < NUMBER_EXCESS_BOUND,
+            "allocated $numberCost bytes, and $commentCost with the digits in a comment",
+        )
+    }
+
+    @Test
+    fun aFileOverTheLimitIsReadOnlyAsFarAsTheLimitCanReach() {
+        warmUp()
+        // Codex's S4: a file was read whole, 16 MiB costing some 50 MB, before its size failed it.
+        val sizes = listOf(1, 4, 16)
+        val loads = sizes.associateWith { mib -> loaded("file-$mib", "a".repeat(mib * 1024 * 1024)) }
+        // 65 536 code points of 4 bytes each are within the limit; one more is past it.
+        val emoji = "\uD83D\uDE00"
+        val edge =
+            listOf(0, 1).associateWith { more ->
+                loaded("edge-$more", "#" + emoji.repeat(YamlTree.MAX_CODE_POINTS - 1 + more)).first
+            }
+        val tooLarge = ": the file has more than ${YamlTree.MAX_CODE_POINTS} code points"
+        assertEquals(
+            sizes.associateWith { mib -> listOf(file("file-$mib") + tooLarge) to true },
+            loads.mapValues { (_, load) -> load.first to (load.second < OVERSIZED_FILE_BOUND) },
+            "allocated: ${loads.mapValues { it.value.second }}",
+        )
+        assertEquals(
+            mapOf(0 to listOf("${file("edge-0")}: the file has no document"), 1 to listOf(file("edge-1") + tooLarge)),
+            edge,
+        )
+    }
+
     /** The problems of [text], a task file alone in the directory [name], and the bytes loading it allocated. */
     private fun loaded(
         name: String,
@@ -123,6 +170,9 @@ class LoadCostTest {
             (failure as? InvalidEvalFilesException)?.problems?.map { it.message.orEmpty() } ?: listOf("$failure")
         return problems to allocated
     }
+
+    /** [TASK_SAMPLE] with [value] for `limits.steps`. */
+    private fun steps(value: String): String = sampleTask("limits: {steps: 25", "limits: {steps: $value")
 
     private fun file(name: String): String = dir.resolve(name).resolve(FILE_NAME).toString()
 
@@ -144,6 +194,15 @@ private const val LONG_KEY_BOUND = 32L * 1024 * 1024
  * [YamlTree.MAX_DEPTH] keys of [YamlTree.MAX_KEY_LENGTH] characters, about 8 M characters held.
  */
 private const val DEEPEST_PATHS_BOUND = 128L * 1024 * 1024
+
+/**
+ * What a number of 60 000 digits may allocate beyond the same digits in a comment: the file is read
+ * the same way, and only converting the number would cost more.
+ */
+private const val NUMBER_EXCESS_BOUND = 2L * 1024 * 1024
+
+/** What loading a file far over the size limit may allocate, whatever its size. */
+private const val OVERSIZED_FILE_BOUND = 2L * 1024 * 1024
 
 /** What loading a file whose prompt is all placeholders may allocate. */
 private const val PLACEHOLDER_BOUND = 4L * 1024 * 1024

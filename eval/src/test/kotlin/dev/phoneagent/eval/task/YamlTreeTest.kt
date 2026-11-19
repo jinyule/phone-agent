@@ -75,9 +75,10 @@ class YamlTreeTest {
 
     @Test
     fun aLargeDecimalIntegerIsKeptExactly() {
+        // 19 digits, the most an integer has: more than a Double holds exactly.
         assertEquals(
-            """{"a":123456789012345678901234567890}""",
-            parse("a: 123456789012345678901234567890\n").json.toString(),
+            """{"a":1234567890123456789}""",
+            parse("a: 1234567890123456789\n").json.toString(),
         )
     }
 

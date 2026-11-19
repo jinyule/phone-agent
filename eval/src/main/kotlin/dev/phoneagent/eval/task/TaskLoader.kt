@@ -7,7 +7,6 @@ import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
-import kotlin.io.path.readText
 
 /** Several problems in eval files, one per line, each an [EvalFileException] message. */
 internal class InvalidEvalFilesException(
@@ -32,7 +31,9 @@ internal class TaskLoader(
 
     /**
      * The tasks of every `.yaml` file directly in [dir], sorted by id; other files and directories
-     * (the resources setup steps push) are not tasks.
+     * (the resources setup steps push) are not tasks. A file is read only as far as
+     * [YamlTree.MAX_FILE_BYTES]: one longer has more code points than [YamlTree.MAX_CODE_POINTS] and
+     * fails unread.
      */
     fun tasks(dir: Path): List<Task> {
         val files =
@@ -43,7 +44,7 @@ internal class TaskLoader(
         val tasks = mutableListOf<Task>()
         for (file in files) {
             try {
-                tasks += task(file.toString(), file.name, file.readText())
+                tasks += task(file.toString(), file.name, boundedText(file))
             } catch (invalid: InvalidEvalFilesException) {
                 // Collected, so that one run reports every file.
                 problems += invalid.problems
@@ -52,6 +53,17 @@ internal class TaskLoader(
         if (problems.isNotEmpty()) throw InvalidEvalFilesException(problems)
         return tasks.sortedBy { it.id }
     }
+}
+
+/**
+ * The text of [file], UTF-8 as a plain read decodes it, or an [InvalidEvalFilesException] when it has
+ * more than [YamlTree.MAX_FILE_BYTES] bytes, of which no more are read.
+ */
+private fun boundedText(file: Path): String {
+    val limit = YamlTree.MAX_FILE_BYTES
+    val bytes = Files.newInputStream(file).use { it.readNBytes(limit + 1) }
+    if (bytes.size > limit) throw InvalidEvalFilesException(listOf(YamlTree.tooLarge("$file")))
+    return String(bytes, Charsets.UTF_8)
 }
 
 /** [EvalYaml.decode], with its problem as an [InvalidEvalFilesException]. */

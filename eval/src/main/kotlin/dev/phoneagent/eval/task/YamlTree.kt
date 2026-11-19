@@ -92,8 +92,9 @@ private fun render(
  * [MAX_NODES] nodes. Every feature the files do not need fails, so a file means one thing:
  * directives (`%YAML`, `%TAG` and the reserved ones, such as `%FOO`), explicit tags (`!`, `!!str`,
  * `!local`), anchors and aliases, merge keys (`<<`), duplicate keys, keys that are not names
- * ([KEY]) or are longer than [MAX_KEY_LENGTH] characters, integers that are not decimal or have
- * leading zeros, floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
+ * ([KEY]) or are longer than [MAX_KEY_LENGTH] characters, integers that are not decimal, have
+ * leading zeros or have more digits than a [Long] (19; they fail before they are converted),
+ * floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
  * the text or in a decoded scalar (a byte order mark may start the file). Quoted scalars are always
  * strings; plain ones become JSON numbers, booleans and nulls by the core schema, so a plain `30000`
  * fails where a string is expected.
@@ -106,6 +107,12 @@ private fun render(
 internal object YamlTree {
     /** The size limit of one eval file, counted over the whole text, comments included. */
     const val MAX_CODE_POINTS: Int = 64 * 1024
+
+    /**
+     * The most bytes [MAX_CODE_POINTS] code points take in UTF-8, 4 each: a file with more bytes has
+     * more code points, even with malformed bytes, each of which decodes to at least one.
+     */
+    const val MAX_FILE_BYTES: Int = 4 * MAX_CODE_POINTS
 
     /** How deep collections may nest; the root collection is level 1. */
     const val MAX_DEPTH: Int = 32
@@ -131,14 +138,16 @@ internal object YamlTree {
         return YamlDocument(json, marks)
     }
 
+    /** The failure of a file from [source] with more than [MAX_CODE_POINTS] code points. */
+    fun tooLarge(source: String): EvalFileException =
+        EvalFileException(source, null, null, "the file has more than $MAX_CODE_POINTS code points")
+
     /** The rules on the raw text: its size, and the characters it may hold. */
     private fun checkText(
         source: String,
         text: String,
     ) {
-        if (text.codePointCount(0, text.length) > MAX_CODE_POINTS) {
-            throw EvalFileException(source, null, null, "the file has more than $MAX_CODE_POINTS code points")
-        }
+        if (text.codePointCount(0, text.length) > MAX_CODE_POINTS) throw tooLarge(source)
         forbiddenAt(text, allowed = RAW_CONTROLS, bomAtStart = true)?.let { index ->
             throw EvalFileException(source, markAt(text, index), null, forbidden(text, index))
         }
@@ -352,17 +361,24 @@ private class Converter(
             }
 
             Tag.INT -> {
-                if (DECIMAL.matches(value)) {
-                    JsonPrimitive(BigInteger(value))
-                } else {
-                    fail("integers must be decimal, without leading zeros: $value")
-                }
+                integer(value, fail)
             }
 
             else -> {
                 fail("${node.tag.value.substringAfterLast(':')} values are not used in eval files: $value")
             }
         }
+    }
+
+    /** [value], a plain integer; one with more digits than [MAX_INTEGER_DIGITS] fails before it is converted. */
+    private fun integer(
+        value: String,
+        fail: (String) -> Nothing,
+    ): JsonElement {
+        if (!DECIMAL.matches(value)) fail("integers must be decimal, without leading zeros: $value")
+        val digits = value.length - if (value[0] == '-' || value[0] == '+') 1 else 0
+        if (digits > MAX_INTEGER_DIGITS) fail("an integer of $digits digits; integers have at most $MAX_INTEGER_DIGITS")
+        return JsonPrimitive(BigInteger(value))
     }
 
     private fun mapping(
@@ -389,6 +405,9 @@ private fun Mark.toYamlMark(): YamlMark = YamlMark(line + 1, column + 1)
 internal const val ROOT_PATH: String = "$"
 private val SEGMENT_STARTS = charArrayOf('.', '[')
 private val DECIMAL = Regex("[-+]?(?:0|[1-9][0-9]*)")
+
+/** The most digits of an integer: a field holds at most a [Long], of 19. */
+private const val MAX_INTEGER_DIGITS = 19
 private const val MERGE_KEY = "<<"
 
 /** Control characters the raw text may hold: tab and the line breaks. */
