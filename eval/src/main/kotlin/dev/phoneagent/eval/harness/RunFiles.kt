@@ -8,6 +8,8 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
@@ -72,23 +74,26 @@ internal class RunFiles(
             io(file, "read") { Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
         if (!attributes.isRegularFile) badFile(file, "is not a regular file")
         val size = attributes.size()
-        if (size >
-            maxFileBytes
-        ) {
-            badFile(file, "has $size bytes, more than the $maxFileBytes a run directory's file may have")
-        }
+        val limit = "more than the $maxFileBytes a run directory's file may have"
+        if (size > maxFileBytes) badFile(file, "has $size bytes, $limit")
         return io(file, "read") { Files.readAllBytes(file) }
     }
 
-    /** Writes [text] to [file], replacing it. */
+    /**
+     * Writes [text] to [file], replacing it. On a POSIX file system a new file gets what the umask
+     * leaves of `rw-rw-rw-`, as a plain write gives, and a file written over keeps its permissions.
+     */
     fun write(
         file: Path,
         text: String,
     ) {
         unlinked(file)
+        val posix = POSIX in file.fileSystem.supportedFileAttributeViews()
+        val earlier = if (posix && Files.exists(file, LinkOption.NOFOLLOW_LINKS)) modeOf(file) else null
         // A judge that cannot write its result must not look like one that did.
-        val temp = io(file, "write") { Files.createTempFile(file.parent, ".${file.name}-", ".tmp") }
+        val temp = io(file, "write") { newBeside(file, posix) }
         try {
+            earlier?.let { mode -> io(file, "write") { Files.setPosixFilePermissions(temp, mode) } }
             replace(file, temp, text)
         } catch (unwritten: HarnessException) {
             // The new file never became the result; take it away and report the result unwritten.
@@ -96,6 +101,23 @@ internal class RunFiles(
             throw unwritten
         }
     }
+
+    /** A new empty file beside [file]; asked for as `rw-rw-rw-` on POSIX, which the umask then narrows. */
+    private fun newBeside(
+        file: Path,
+        posix: Boolean,
+    ): Path {
+        val prefix = ".${file.name}-"
+        return if (posix) {
+            Files.createTempFile(file.parent, prefix, TEMP_SUFFIX, PosixFilePermissions.asFileAttribute(ANYONE_RW))
+        } else {
+            Files.createTempFile(file.parent, prefix, TEMP_SUFFIX)
+        }
+    }
+
+    /** The permissions of [file], itself and not through a link. */
+    private fun modeOf(file: Path): Set<PosixFilePermission> =
+        io(file, "write") { Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS) }
 
     private fun replace(
         file: Path,
@@ -206,5 +228,8 @@ internal const val JUDGMENT: String = "judge.json"
  */
 internal const val DEFAULT_MAX_FILE_BYTES: Long = 64L * 1024 * 1024
 
+private const val POSIX = "posix"
+private const val TEMP_SUFFIX = ".tmp"
+private val ANYONE_RW = PosixFilePermissions.fromString("rw-rw-rw-")
 private val RUN_DIR = Regex("([ab])-([1-9][0-9]{0,3})")
 private const val LINK = "is a symbolic link; the judge follows none in a run directory"
