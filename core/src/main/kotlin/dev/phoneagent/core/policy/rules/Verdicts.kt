@@ -15,7 +15,7 @@ internal enum class Refusal(
 ) {
     OWN_APP(
         "hard.own_app",
-        "智能体不能操作自己的 App。请离开这个界面（phone_key back 或 home），在别的 App 里继续，或者告诉用户。",
+        "智能体不能操作自己的 App。请离开这个界面（phone_key back，或者用 phone_launch 打开别的 App），在别的 App 里继续，或者告诉用户。",
     ),
     FINANCE_APP(
         "hard.finance_app",
@@ -35,7 +35,7 @@ internal enum class Refusal(
     ),
     UNREADABLE_SCREEN(
         "screen.unreadable",
-        "这一屏内容太多或者结构异常，安全策略检查不了，所以没有执行。请离开这个界面（phone_key back 或 home），换一种方式继续，或者告诉用户。",
+        "这一屏内容太多或者结构异常，安全策略检查不了，所以没有执行。请离开这个界面（phone_key back，或者用 phone_launch 打开别的 App），换一种方式继续，或者告诉用户。",
     ),
     SPEND_UNATTENDED(
         "spend.unattended",
