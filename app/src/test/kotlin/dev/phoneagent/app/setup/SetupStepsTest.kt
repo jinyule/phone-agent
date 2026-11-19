@@ -269,8 +269,20 @@ class SetupStepsTest {
     @Test
     fun `the setup tunables are validated`() {
         val max = SetupConfig.MAX_WAIT_MS
-        SetupConfig(unauthorizedRepeats = 1, wifiAnswerMs = 1, keepWatchingMs = 0)
-        SetupConfig(unauthorizedRepeats = SetupConfig.MAX_REPEATS, wifiAnswerMs = max, keepWatchingMs = max)
+        SetupConfig(
+            unauthorizedRepeats = 1,
+            wifiAnswerMs = 1,
+            keepWatchingMs = 0,
+            pairingSearchMs = 1,
+            pairingPortWaitMs = 1,
+        )
+        SetupConfig(
+            unauthorizedRepeats = SetupConfig.MAX_REPEATS,
+            wifiAnswerMs = max,
+            keepWatchingMs = max,
+            pairingSearchMs = SetupConfig.MAX_SEARCH_MS,
+            pairingPortWaitMs = max,
+        )
         val wrong =
             listOf(
                 "repeats 0" to { SetupConfig(unauthorizedRepeats = 0) },
@@ -279,6 +291,10 @@ class SetupStepsTest {
                 "wifi over" to { SetupConfig(wifiAnswerMs = max + 1) },
                 "watching below 0" to { SetupConfig(keepWatchingMs = -1) },
                 "watching over" to { SetupConfig(keepWatchingMs = max + 1) },
+                "search 0" to { SetupConfig(pairingSearchMs = 0) },
+                "search over" to { SetupConfig(pairingSearchMs = SetupConfig.MAX_SEARCH_MS + 1) },
+                "port wait 0" to { SetupConfig(pairingPortWaitMs = 0) },
+                "port wait over" to { SetupConfig(pairingPortWaitMs = max + 1) },
             )
         assertRows(
             wrong.map { (label, make) ->

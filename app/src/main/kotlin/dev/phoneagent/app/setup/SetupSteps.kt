@@ -152,11 +152,17 @@ internal data class SetupView(
  *   step in progress). 1..[MAX_WAIT_MS].
  * @property keepWatchingMs how long the setup keeps watching the system after its last observer
  *   left (a configuration change, a quick switch to another app). 0..[MAX_WAIT_MS].
+ * @property pairingSearchMs how long the search for the pairing dialog's port goes on after the
+ *   user's last action on the way to pairing (design §3.2). 1..[MAX_SEARCH_MS].
+ * @property pairingPortWaitMs how long a code that comes with no port found yet waits for one
+ *   (design §3.2). 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
     val wifiAnswerMs: Long = 1_000,
     val keepWatchingMs: Long = 5_000,
+    val pairingSearchMs: Long = 600_000,
+    val pairingPortWaitMs: Long = 5_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -164,11 +170,18 @@ internal data class SetupConfig(
         }
         require(wifiAnswerMs in 1..MAX_WAIT_MS) { "wifiAnswerMs must be 1..$MAX_WAIT_MS, got $wifiAnswerMs" }
         require(keepWatchingMs in 0..MAX_WAIT_MS) { "keepWatchingMs must be 0..$MAX_WAIT_MS, got $keepWatchingMs" }
+        require(pairingSearchMs in 1..MAX_SEARCH_MS) {
+            "pairingSearchMs must be 1..$MAX_SEARCH_MS, got $pairingSearchMs"
+        }
+        require(pairingPortWaitMs in 1..MAX_WAIT_MS) {
+            "pairingPortWaitMs must be 1..$MAX_WAIT_MS, got $pairingPortWaitMs"
+        }
     }
 
     companion object {
         const val MAX_REPEATS: Int = 10
         const val MAX_WAIT_MS: Long = 60_000
+        const val MAX_SEARCH_MS: Long = 3_600_000
     }
 }
 

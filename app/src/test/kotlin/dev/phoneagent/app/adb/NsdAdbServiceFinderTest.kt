@@ -7,7 +7,10 @@ import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.core.adb.AdbService
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -237,6 +240,99 @@ class NsdAdbServiceFinderTest {
             advanceTimeBy(SETTLE_MS)
             runCurrent()
             assertEquals(listOf(40001), third.await())
+        }
+
+    /** Collects [finder]'s ports of the pairing service into a list, in the background. */
+    private fun TestScope.watch(finder: NsdAdbServiceFinder): Pair<MutableList<Int>, Job> {
+        val seen = mutableListOf<Int>()
+        val job = backgroundScope.launch { finder.ports(AdbService.CONNECT).collect { seen += it } }
+        runCurrent()
+        return seen to job
+    }
+
+    @Test
+    fun `ports go on being found while collected, the latest last, and discovery stops after`() =
+        runTest {
+            val first = service("adb-first")
+            val second = service("adb-second")
+            val (seen, job) = watch(finder())
+            found(first)
+            runCurrent()
+            resolve(first, "127.0.0.1", 40001)
+            advanceTimeBy(TIMEOUT_MS * 10)
+            runCurrent()
+            assertEquals(listOf(40001), seen)
+            assertEquals("still discovering, long after", 1, discoveryListeners().size)
+            found(second)
+            runCurrent()
+            resolve(second, "127.0.0.1", 40002)
+            runCurrent()
+            found(first)
+            runCurrent()
+            resolve(first, "127.0.0.1", 40001)
+            runCurrent()
+            assertEquals(listOf(40001, 40002, 40001), seen)
+            job.cancel()
+            runCurrent()
+            assertEquals(emptyList<NsdManager.DiscoveryListener>(), discoveryListeners())
+        }
+
+    @Test
+    fun `a watched service of another device or one that does not resolve gives no port`() =
+        runTest {
+            val other = service("adb-other")
+            val silent = service("adb-silent")
+            val real = service("adb-real")
+            val (seen, job) = watch(finder())
+            found(other, silent, real)
+            runCurrent()
+            resolve(other, "192.0.2.1", 40002)
+            runCurrent()
+            advanceTimeBy(RESOLVE_MS)
+            runCurrent()
+            assertEquals("the silent one was given up", 0, callbacks(silent).size)
+            resolve(real, "127.0.0.1", 40003)
+            runCurrent()
+            assertEquals(listOf(40003), seen)
+            job.cancel()
+            runCurrent()
+            assertTrue(ShadowLog.getLogs().any { it.msg == "skipped 1 $type services of other devices" })
+        }
+
+    @Test
+    fun `a watch whose discovery cannot start ends`() =
+        runTest {
+            val ports = async { finder().ports(AdbService.CONNECT).toList() }
+            runCurrent()
+            discoveryListeners().single().onStartDiscoveryFailed(type, NsdManager.FAILURE_INTERNAL_ERROR)
+            runCurrent()
+            assertTrue(ports.isCompleted)
+            assertEquals(emptyList<Int>(), ports.await())
+        }
+
+    @Test
+    fun `before Android 14 a watch skips what is found while a resolve has not called back`() =
+        runTest {
+            val finder = finder(legacy = true)
+            val stuck = service("adb-stuck")
+            val skipped = service("adb-skipped")
+            val later = service("adb-later")
+            val (seen, job) = watch(finder)
+            found(stuck)
+            runCurrent()
+            advanceTimeBy(RESOLVE_MS)
+            runCurrent()
+            found(skipped)
+            runCurrent()
+            assertEquals("not asked for", 0, resolveListeners(skipped).size)
+            resolveListeners(stuck).single().onResolveFailed(stuck, NsdManager.FAILURE_INTERNAL_ERROR)
+            found(later)
+            runCurrent()
+            resolveListeners(later).single().onServiceResolved(legacyResolved(later, "127.0.0.1", 40004))
+            runCurrent()
+            assertEquals(listOf(40004), seen)
+            job.cancel()
+            assertTrue(ShadowLog.getLogs().any { "skipped a $type service" in it.msg })
         }
 }
 

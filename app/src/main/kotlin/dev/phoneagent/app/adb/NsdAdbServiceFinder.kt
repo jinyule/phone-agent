@@ -5,7 +5,7 @@
  *
  * Modified by PhoneAgent contributors: English documentation; the settle and resolve times are a
  * validated config; resolution through registerServiceInfoCallback from Android 14; failures to
- * start or stop discovery are logged instead of dropped.
+ * start or stop discovery are logged instead of dropped; continuous discovery ([ports]).
  */
 package dev.phoneagent.app.adb
 
@@ -18,6 +18,8 @@ import androidx.annotation.RequiresApi
 import dev.phoneagent.core.adb.AdbService
 import dev.phoneagent.core.adb.AdbServiceFinder
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
@@ -59,8 +61,8 @@ internal data class NsdConfig(
  * Before Android 14 ([legacyResolve]) a resolve cannot be cancelled, and the system resolves one
  * service per NsdManager at a time (others fail with FAILURE_ALREADY_ACTIVE). So a resolve that did
  * not answer in time still holds that slot: until it calls back, every search of this finder ends
- * its mDNS part with the ports it has, and the caller goes on (the connect search to the scan). Use
- * one finder per NsdManager ([of]).
+ * its mDNS part with the ports it has, and the caller goes on (the connect search to the scan), and
+ * [ports] skips the services found meanwhile. Use one finder per NsdManager ([of]).
  */
 internal class NsdAdbServiceFinder(
     nsd: Lazy<NsdManager>,
@@ -97,6 +99,35 @@ internal class NsdAdbServiceFinder(
         return search.ports.toList()
     }
 
+    /**
+     * The ports of this device's [service] as they are announced, for as long as it is collected
+     * (design §3.2: the pairing dialog announces its port only while it is open, and the user opens
+     * it after the search started). Each service found is resolved in turn, and its port emitted
+     * when its address is this device's; one found again is emitted again, the latest last.
+     * Discovery runs from the first collection to its end, cancelled or not; discovery that cannot
+     * start ends the flow. Before Android 14, a service found while an earlier resolve has not
+     * called back is skipped (logged): it cannot be resolved meanwhile.
+     */
+    fun ports(service: AdbService): Flow<Int> =
+        flow {
+            val found = Channel<NsdServiceInfo>(Channel.UNLIMITED)
+            val discovery = Discovery(found)
+            nsd.discoverServices(service.type, NsdManager.PROTOCOL_DNS_SD, discovery)
+            val search = Search()
+            try {
+                for (info in found) {
+                    if (legacyResolving.get()) {
+                        Log.i(TAG, "an earlier mDNS resolve has not ended; skipped a ${service.type} service")
+                        continue
+                    }
+                    localPort(info, search)?.let { emit(it) }
+                }
+            } finally {
+                discovery.stop()
+                if (search.others > 0) Log.i(TAG, "skipped ${search.others} ${service.type} services of other devices")
+            }
+        }
+
     /** What one [findPorts] found: this device's ports, and how many services were other devices'. */
     private class Search {
         val ports = LinkedHashSet<Int>()
@@ -129,8 +160,21 @@ internal class NsdAdbServiceFinder(
         info: NsdServiceInfo,
         search: Search,
     ) {
-        val resolved = withTimeoutOrNull(config.resolveTimeoutMs) { resolution(info) } ?: return
-        if (addresses(resolved).any(isLocal)) search.ports += resolved.port else search.others++
+        localPort(info, search)?.let { search.ports += it }
+    }
+
+    /**
+     * The port of [info] when it resolves in time to an address of this device; `null` when not,
+     * counted in [search] when it is another device's.
+     */
+    private suspend fun localPort(
+        info: NsdServiceInfo,
+        search: Search,
+    ): Int? {
+        val resolved = withTimeoutOrNull(config.resolveTimeoutMs) { resolution(info) } ?: return null
+        val local = addresses(resolved).any(isLocal)
+        if (!local) search.others++
+        return resolved.port.takeIf { local }
     }
 
     private suspend fun resolution(info: NsdServiceInfo): NsdServiceInfo? =
