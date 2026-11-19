@@ -164,7 +164,7 @@ class AppsAndLaunchTest {
             }
 
         @Test
-        fun `the description asks for package names and says what cold does in M1`() {
+        fun `the description asks for package names and says what cold does on either display`() {
             val def = tools.getValue("phone_launch").def
             val properties = def.parameters["properties"]!!.jsonObject
             val text = { name: String ->
@@ -178,7 +178,10 @@ class AppsAndLaunchTest {
             assertFalse(def.description.contains("名字（如 微信）"), def.description)
             assertTrue(text("app").startsWith("包名"), text("app"))
             for (cold in listOf(def.description, text("cold"))) {
-                assertTrue(cold.contains("清掉这个 App 的任务栈") && cold.contains("进程不重启"), cold)
+                assertTrue(cold.contains("清掉这个 App 的任务栈"), cold)
+                // Both displays (WP14 D9): the helper restarts the process on the agent display only.
+                assertTrue(cold.contains("在后台屏上还会重启它的进程（App 同时开在别处时不重启）"), cold)
+                assertFalse(cold.contains("（进程不重启）"), cold)
                 assertFalse(cold.contains("先结束"), cold)
             }
         }
