@@ -358,8 +358,8 @@ class YamlTreeTest {
     fun aDirectiveFails() {
         assertMessages(
             mapOf(
-                "%YAML 1.2\n---\na: 1\n" to "t.yaml:1:1: directives (%YAML, %TAG) are not allowed",
-                "%TAG !e! tag:example.com,2000:\n---\na: 1\n" to "t.yaml:1:1: directives (%YAML, %TAG) are not allowed",
+                "%YAML 1.2\n---\na: 1\n" to "t.yaml:1:1: directives (%YAML) are not allowed",
+                "%TAG !e! tag:example.com,2000:\n---\na: 1\n" to "t.yaml:1:1: directives (%TAG) are not allowed",
             ),
         )
         assertEquals(JsonObject(mapOf("a" to JsonPrimitive(1))), parse("---\na: 1\n...\n").json)

@@ -12,7 +12,6 @@ import org.snakeyaml.engine.v2.common.ScalarStyle
 import org.snakeyaml.engine.v2.events.AliasEvent
 import org.snakeyaml.engine.v2.events.CollectionEndEvent
 import org.snakeyaml.engine.v2.events.CollectionStartEvent
-import org.snakeyaml.engine.v2.events.DocumentStartEvent
 import org.snakeyaml.engine.v2.events.Event
 import org.snakeyaml.engine.v2.events.MappingStartEvent
 import org.snakeyaml.engine.v2.events.NodeEvent
@@ -25,7 +24,11 @@ import org.snakeyaml.engine.v2.nodes.Node
 import org.snakeyaml.engine.v2.nodes.ScalarNode
 import org.snakeyaml.engine.v2.nodes.SequenceNode
 import org.snakeyaml.engine.v2.nodes.Tag
+import org.snakeyaml.engine.v2.scanner.ScannerImpl
+import org.snakeyaml.engine.v2.scanner.StreamReader
 import org.snakeyaml.engine.v2.schema.CoreSchema
+import org.snakeyaml.engine.v2.tokens.DirectiveToken
+import org.snakeyaml.engine.v2.tokens.StreamStartToken
 import java.math.BigInteger
 import kotlin.jvm.optionals.getOrNull
 
@@ -87,13 +90,13 @@ private fun render(
  * Parses eval files: YAML 1.2 with the core schema (`no` and `on` are strings), one document of at
  * most [MAX_CODE_POINTS] code points, collections nested at most [MAX_DEPTH] deep, at most
  * [MAX_NODES] nodes. Every feature the files do not need fails, so a file means one thing:
- * directives (`%YAML`, `%TAG`), explicit tags (`!`, `!!str`, `!local`), anchors and aliases, merge
- * keys (`<<`), duplicate keys, keys that are not names ([KEY]) or are longer than [MAX_KEY_LENGTH]
- * characters, integers that are not decimal or have leading zeros, floating-point numbers, and
- * control characters, unpaired surrogates and U+FEFF in the text or in a decoded scalar (a byte
- * order mark may start the file). Quoted scalars are always strings; plain ones become JSON
- * numbers, booleans and nulls by the core schema, so a plain `30000` fails where a string is
- * expected.
+ * directives (`%YAML`, `%TAG` and the reserved ones, such as `%FOO`), explicit tags (`!`, `!!str`,
+ * `!local`), anchors and aliases, merge keys (`<<`), duplicate keys, keys that are not names
+ * ([KEY]) or are longer than [MAX_KEY_LENGTH] characters, integers that are not decimal or have
+ * leading zeros, floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
+ * the text or in a decoded scalar (a byte order mark may start the file). Quoted scalars are always
+ * strings; plain ones become JSON numbers, booleans and nulls by the core schema, so a plain `30000`
+ * fails where a string is expected.
  *
  * Failures carry the line and column of the node or character at fault. Two fail for the whole file
  * (`<file>: <problem>`): the size limit, and a file with no document. The structure rules run on the
@@ -146,6 +149,7 @@ internal object YamlTree {
         text: String,
     ): Node? =
         try {
+            directives(source, text)
             val rules = EventRules(source)
             Parse(settings()).parseString(text).forEach(rules::check)
             Compose(settings()).composeString(text).getOrNull()
@@ -158,6 +162,26 @@ internal object YamlTree {
             // The library's own limits, should EventRules ever let one through: no position.
             throw EvalFileException(source, null, null, rejected.message.orEmpty(), rejected)
         }
+
+    /**
+     * Fails on a directive: snakeyaml's parser drops the ones YAML reserves (`%FOO`) without a trace,
+     * so the scanner's tokens are read. Directives stand only before a document's `---`, and a file
+     * holds one document, so the tokens are read up to the first that is not a directive.
+     */
+    private fun directives(
+        source: String,
+        text: String,
+    ) {
+        val settings = settings()
+        val tokens = ScannerImpl(settings, StreamReader(settings, text))
+        while (tokens.hasNext()) {
+            val token = tokens.next()
+            if (token is StreamStartToken) continue
+            if (token !is DirectiveToken<*>) return
+            val mark = token.startMark.getOrNull()?.toYamlMark()
+            throw EvalFileException(source, mark, null, "directives (%${token.name}) are not allowed")
+        }
+    }
 
     // A fresh builder each time: LoadSettings is immutable, but the schema it holds is not documented
     // as shareable between threads. Duplicate keys are checked in Converter: Compose never checks
@@ -204,9 +228,6 @@ private class EventRules(
 
     fun check(event: Event) {
         val mark = event.startMark.getOrNull()?.toYamlMark()
-        if (event is DocumentStartEvent && (event.specVersion.isPresent || event.tags.isNotEmpty())) {
-            fail(mark, null, "directives (%YAML, %TAG) are not allowed")
-        }
         if (event is NodeEvent) node(event, mark)
         if (event is CollectionEndEvent) open.removeLast()
     }
