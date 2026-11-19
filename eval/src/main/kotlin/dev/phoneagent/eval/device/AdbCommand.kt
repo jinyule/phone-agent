@@ -116,8 +116,9 @@ internal data class ContentDelete(
 /**
  * `content write` of [request] to the debug provider's `config` (design §5.4): the request, with its
  * key, goes on stdin and into no argument; [toString] shows only its size. It has at most
- * [MAX_STDIN_BYTES] bytes, or [IllegalArgumentException]: writing it always fits in the pipe's buffer
- * at once, so the write never waits for adb, nor destroying adb for the write.
+ * [MAX_STDIN_BYTES] bytes, one page, or [IllegalArgumentException]: every pipe's buffer holds a page,
+ * so writing it always fits at once, and the write never waits for adb, nor destroying adb for the
+ * write. A config request is far smaller, about 1 KiB with long fields.
  */
 internal class ContentWriteStdin(
     request: ByteArray,
@@ -408,10 +409,12 @@ private fun requireOtherApp(pkg: String) =
 private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a port" }
 
 /**
- * The most bytes a command's stdin has: a quarter of what a pipe's buffer holds on Linux and macOS
- * (64 KiB), so it goes into the pipe in one write, whatever adb reads.
+ * The most bytes a command's stdin has: one page, 4096 bytes, which a pipe's buffer always holds. A
+ * pipe on Linux has at least one page even once its user is past `pipe-user-pages-soft` (then a new
+ * pipe gets one or two pages, not the 64 KiB of 16), and a small pipe on macOS is one page. So the
+ * stdin goes into an empty pipe in one write, whatever adb reads; more has no such promise.
  */
-internal const val MAX_STDIN_BYTES: Int = 16 * 1024
+internal const val MAX_STDIN_BYTES: Int = 4096
 
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
 private const val ALARM_EXTRA = "android.intent.extra.alarm"

@@ -22,8 +22,9 @@ import kotlin.concurrent.thread
  *
  * Only the process is destroyed, not what it started: an adb server it forks must live on. Such a
  * descendant keeps the pipes it inherited, so the thread reading an output it holds lives until it
- * closes it or ends, after [run] returned. A stdin goes into its pipe in one write
- * ([MAX_STDIN_BYTES]), so neither the write nor destroying the process waits for one.
+ * closes it or ends, after [run] returned. A stdin has at most [MAX_STDIN_BYTES], one page, which
+ * every pipe's buffer holds, so it goes into its pipe in one write, and neither the write nor
+ * destroying the process waits for one.
  */
 @ExcludeFromCoverage(reason = "spawns the host adb binary")
 internal class ProcessAdb(
