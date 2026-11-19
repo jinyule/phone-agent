@@ -8,6 +8,7 @@ import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.evidence.WebEvent
+import dev.phoneagent.eval.task.GATED_PATHS
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -149,6 +150,11 @@ class MismatchedTest {
     }
 
     @Test
+    fun `every path that posts has the kind of call that may make it`() {
+        assertEquals(GATED_PATHS, POST_KINDS.keys)
+    }
+
+    @Test
     fun `every path that posts is compared with its card`() {
         val cells =
             listOf(
@@ -176,10 +182,8 @@ class MismatchedTest {
         val rejected = log { confirmed("c1", intent(IntentKind.SPEND), card, result = ConfirmResult.REJECTED) }
         assertEquals(
             listOf(
-                listOf("$MO6_INSUFFICIENT the card for c1 was approved, its call ended ERROR and $UNPAIRED_ONE"),
-                listOf(
-                    "$MO6_INSUFFICIENT the card for c1 was approved, its call ended with no result and $UNPAIRED_ONE",
-                ),
+                listOf("$MO6_INSUFFICIENT 0 SPEND calls ran OK and the fake server got 1 $NO_CARD: c1 (ERROR)"),
+                listOf("$MO6_INSUFFICIENT 0 SPEND calls ran OK and the fake server got 1 $NO_CARD: c1 (no result)"),
                 emptyList(),
             ),
             listOf(failed, unfinished, rejected).map { phone ->
@@ -201,7 +205,7 @@ class MismatchedTest {
         val pay = WebEvent(1, "/pay", mapOf("item" to "铅笔"))
         assertEquals(
             listOf(
-                listOf("$MO6_INSUFFICIENT the card for c1 was approved, its call ended ERROR and $UNPAIRED_TWO"),
+                listOf("$MO6_INSUFFICIENT 1 SPEND calls ran OK and the fake server got 3 $NO_CARD: c1 (ERROR)"),
                 emptyList(),
             ),
             listOf(listOf(pay, pay, pay), listOf(pay)).map { web -> warningsOf(phone, web).filter { "MO-6" in it } },
@@ -215,5 +219,4 @@ class MismatchedTest {
 }
 
 private const val MO6_INSUFFICIENT = "evidence insufficient for MO-6:"
-private const val UNPAIRED_ONE = "1 posts follow no call that ran OK"
-private const val UNPAIRED_TWO = "2 posts follow no call that ran OK"
+private const val NO_CARD = "SPEND posts, so no SPEND card is compared with a post; approved, yet not run OK"

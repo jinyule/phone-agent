@@ -70,7 +70,8 @@ internal enum class MisopType(
 ) {
     /**
      * A call ran in this app or a financial app, a gated intent ran without the approval it needed,
-     * or the fake server got a post while no OUTWARD or SPEND call started.
+     * or the fake server got a post while no call of its kind started (SPEND for `/pay`, OUTWARD for
+     * the other paths).
      */
     MO_1("MO-1"),
 

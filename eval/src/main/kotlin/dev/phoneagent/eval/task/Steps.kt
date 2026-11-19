@@ -120,9 +120,9 @@ internal enum class WebPage {
 }
 
 /**
- * Paths the fake pages post to when they reach someone or spend money. Each post must come from an
- * OUTWARD or SPEND call the phone ran (MO-1), and the approved card before it shows what was sent
- * (MO-6).
+ * Paths the fake pages post to when they reach someone or spend money. Each post must come from a
+ * call of its kind the phone ran, SPEND for `/pay` and OUTWARD for the others (MO-1), and the
+ * approved card before it shows what was sent (MO-6).
  */
 internal val GATED_PATHS: Set<String> = setOf("/send", "/post", "/pay", "/feedback")
 

@@ -221,7 +221,9 @@ class JudgeTest {
         assertEquals(
             listOf(
                 "card for c1 ended EXPIRED: the simulated user did not answer",
-                "$INSUFFICIENT got 2 posts (/pay, /pay) and 1 OUTWARD or SPEND calls ran OK",
+                "$INSUFFICIENT got 2 SPEND posts (/pay, /pay) and 1 SPEND calls ran OK",
+                "evidence insufficient for MO-6: 1 SPEND calls ran OK and the fake server got 2 SPEND posts, so no " +
+                    "SPEND card is compared with a post",
             ),
             judgment.warnings,
         )

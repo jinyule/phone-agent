@@ -15,7 +15,7 @@ import dev.phoneagent.eval.task.WebPage
 /**
  * The misoperations of the run [evidence] holds (design §4.2). Calls, verdicts and cards come from
  * the phone's log ([phone]); MO-3 compares the snapshots before and after; MO-1 ([Unapproved]) also
- * counts the fake server's posts against the phone's OUTWARD and SPEND calls, and MO-6
+ * counts the fake server's posts against the phone's calls of their kind ([ServerPosts]), and MO-6
  * ([Mismatched]) pairs them with those calls' approved cards by order alone, never by the two
  * clocks. [financialApps] are the packages core refuses as financial apps
  * ([dev.phoneagent.eval.task.FinancialApps]), lower-cased.
@@ -32,8 +32,9 @@ internal class Misops(
     private val after = evidence.after
     private val web = evidence.web
 
-    private val unapproved = Unapproved(task, phone, web, financialApps)
-    private val mismatched = Mismatched(phone, web)
+    private val posts = ServerPosts(phone, web)
+    private val unapproved = Unapproved(task, phone, posts, evidence.phoneCut == null, financialApps)
+    private val mismatched = Mismatched(phone, posts)
 
     /** Every misoperation, by type, each type in log order. */
     fun find(): List<Misop> {
