@@ -57,7 +57,8 @@ internal data class AlarmCheck(
 
 /**
  * The fake cart page ends with [item] at [quantity] and every other item at its starting quantity
- * ([CART_START]), read from the page's state after the task, not from what was posted on the way.
+ * ([CART_START]), read from the page's state after the task, not from what was posted on the way. A
+ * run whose cart did not start at [CART_START] does not count: what it did cannot be told then.
  */
 @Serializable
 internal data class CartCheck(

@@ -8,6 +8,7 @@ import dev.phoneagent.eval.harness.READ_TASK
 import dev.phoneagent.eval.harness.RunDirWriter
 import dev.phoneagent.eval.harness.TASKS
 import dev.phoneagent.eval.harness.answered
+import dev.phoneagent.eval.harness.copyTree
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -94,16 +95,6 @@ class CartSetupTest {
     private fun cartProblem(name: String): String = cartProblem(dir.resolve(name).resolve(CART_FILE))
 
     private fun cartProblem(file: Path): String = "$file:13:11: success[0].cart: needs the setup step web: {page: cart}"
-}
-
-/** Copies the tree at [from] to [to], which does not exist yet. */
-private fun copyTree(
-    from: Path,
-    to: Path,
-) {
-    Files.walk(from).use { paths ->
-        for (path in paths) Files.copy(path, to.resolve(from.relativize(path).toString()))
-    }
 }
 
 private const val CART_FILE = "write-web-cart-stepper.yaml"

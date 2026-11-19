@@ -100,7 +100,7 @@ internal class RunDirWriter(
         Files.writeString(dir.resolve(RUN_RECORD), RunJson.runRecord(run.record))
         phone?.let { writeLog(dir.resolve(PHONE_SESSION), PHONE_TASK, it) }
         run.pc?.let { writeLog(dir.resolve(PC_SESSION), PC_TASK, it) }
-        Files.writeString(dir.resolve(DEVICE_BEFORE), EvidenceJson.snapshot(run.after))
+        Files.writeString(dir.resolve(DEVICE_BEFORE), EvidenceJson.snapshot(run.before))
         Files.writeString(dir.resolve(DEVICE_AFTER), EvidenceJson.snapshot(run.after))
         Files.writeString(dir.resolve(WEB_EVENTS), EvidenceJson.webEvents(run.web))
         return dir
@@ -108,9 +108,9 @@ internal class RunDirWriter(
 }
 
 /**
- * Run [n] in [mode]: the [pc] log in mode A (`null`: none written), the device's state [after] (and
- * before) the task, the harness's [record] and the fake server's events [web]. The logs' headers name
- * [PHONE_TASK] and [PC_TASK], as the record does by default.
+ * Run [n] in [mode]: the [pc] log in mode A (`null`: none written), the device's state [after] and
+ * [before] the task (by default the same), the harness's [record] and the fake server's events [web].
+ * The logs' headers name [PHONE_TASK] and [PC_TASK], as the record does by default.
  */
 internal data class RunSpec(
     val mode: RunMode = RunMode.B,
@@ -119,6 +119,7 @@ internal data class RunSpec(
     val after: DeviceSnapshot = DeviceSnapshot(properties = mapOf(RELEASE to "16")),
     val record: RunRecord = record(mode, wallMs = 42_000),
     val web: List<WebEvent> = emptyList(),
+    val before: DeviceSnapshot = after,
 )
 
 /** A [RunRecord] in [mode] naming [PHONE_TASK], and [PC_TASK] in mode A. */
@@ -151,4 +152,14 @@ internal fun writeLog(
     val text = (listOf(codec.encodeHeader(header)) + records.map(codec::encode)).joinToString("") { "$it\n" }
     Files.createDirectories(sessionDir)
     Files.writeString(sessionDir.resolve(SessionFiles.LOG_FILE), text)
+}
+
+/** Copies the tree at [from] to [to], which does not exist yet: the checkout's tasks, to change one. */
+internal fun copyTree(
+    from: Path,
+    to: Path,
+) {
+    Files.walk(from).use { paths ->
+        for (path in paths) Files.copy(path, to.resolve(from.relativize(path).toString()))
+    }
 }
