@@ -341,6 +341,28 @@ class HelperSurfacesTest {
             assertEquals(setOf("com.mail"), surfaces.mutedOnLostDisplays.value)
         }
 
+    @Test
+    fun aMuteTheHelperRefusedIsNotReportedOnceTheDisplayIsLost() =
+        runTest {
+            // WP14 r2 N-2: a refusal leaves the sound as it was; only a call not answered leaves it unknown.
+            val source = FakeSource()
+            val helper = FakeHelperCore(pid = 300)
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(helper)
+            runCurrent()
+            surfaces.ready(task)
+            helper.muteAnswer = { _, muted -> !muted }
+
+            surfaces.started(task, "com.mail")
+            source.connect(null)
+            runCurrent()
+
+            assertEquals(
+                "reported [], muted null",
+                "reported ${surfaces.mutedOnLostDisplays.value}, muted ${helper.muted["com.mail"]}",
+            )
+        }
+
     // handToUser (C4, C10, C14)
 
     @Test

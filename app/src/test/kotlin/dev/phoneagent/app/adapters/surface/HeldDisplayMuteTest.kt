@@ -68,6 +68,20 @@ class HeldDisplayMuteTest {
         assertEquals(listOf(PERMISSIONS, CHAT), held.maybeMuted())
     }
 
+    @Test
+    fun aRefusedChangeLeavesWhatTheHelperLastConfirmed() {
+        // WP14 r2 N-2: refused, the helper did not write; the sound is as it was.
+        held.mute(CHAT)
+        held.forget(CHAT)
+        helper.muteAnswer = { _, _ -> false }
+
+        held.mute(CHAT)
+        held.mute(MAIL)
+
+        assertEquals(listOf(CHAT, MAIL), held.mutes())
+        assertEquals(emptyList<String>(), held.maybeMuted())
+    }
+
     private companion object {
         const val AGENT = 11
         const val CHAT = "com.chat"

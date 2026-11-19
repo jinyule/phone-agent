@@ -127,7 +127,11 @@ internal class HeldDisplay(
             was
         }
 
-    /** Asks the helper to set [packageName] [muted] and records what it confirmed; called holding [muted]. */
+    /**
+     * Asks the helper to set [packageName] [muted] and records what it confirmed; called holding
+     * [muted]. A refusal records nothing (the helper did not write, the sound is as it was); a call
+     * not answered leaves it [MuteState.UNKNOWN].
+     */
     private fun setMuted(
         packageName: String,
         muted: Boolean,
@@ -138,16 +142,14 @@ internal class HeldDisplay(
             } catch (unanswered: HelperCallException) {
                 // The helper died or threw: whether the sound is off is not known.
                 Log.w(TAG, "setAudioMuted($packageName, $muted) was not answered", unanswered)
-                false
+                states[packageName] = MuteState.UNKNOWN
+                return
             }
-        if (!done) Log.w(TAG, "the helper did not set $packageName muted=$muted")
-        val state =
-            when {
-                !done -> MuteState.UNKNOWN
-                muted -> MuteState.MUTED
-                else -> MuteState.UNMUTED
-            }
-        states[packageName] = state
+        if (!done) {
+            Log.w(TAG, "the helper refused to set $packageName muted=$muted")
+            return
+        }
+        states[packageName] = if (muted) MuteState.MUTED else MuteState.UNMUTED
     }
 
     internal companion object {
@@ -155,7 +157,7 @@ internal class HeldDisplay(
     }
 }
 
-/** What the helper last confirmed of a package's sound: off, on, or neither (refused, not answered). */
+/** What the helper last confirmed of a package's sound: off, on, or neither (a call not answered). */
 internal enum class MuteState { MUTED, UNMUTED, UNKNOWN }
 
 /**
