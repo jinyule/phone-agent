@@ -1,0 +1,11 @@
+screen s41 · 未知应用 · agent 屏 · 坐标 0–999
+状态：没有可读的窗口
+这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：先 phone_wait condition=stable 等一下再看；还是没有，请用户处理（hand_to_user kind=other）
+（没有读到界面元素）
+
+=====
+
+screen s41 · 未知应用 · agent 屏 · 坐标 0–999
+状态：没有可读的窗口
+这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：先 phone_wait condition=stable 等一下再看；还是没有，请用户处理（hand_to_user kind=other）
+（没有读到界面元素）

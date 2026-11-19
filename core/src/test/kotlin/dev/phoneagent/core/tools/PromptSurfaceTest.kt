@@ -137,6 +137,22 @@ class PromptSurfaceTest {
     }
 
     @Test
+    fun `screens - a display with no window to read, for a model with and without vision`() {
+        val blind = ScreenFormatter(lexicon = Screens.LEXICON, vision = false)
+        val none =
+            snapshot("s41", emptyList()).copy(
+                pkg = null,
+                activity = null,
+                quality = TreeQuality.EMPTY,
+                flags = setOf(ScreenFlag.NO_WINDOW),
+            )
+        Golden.assertMatches(
+            "screens/no-window.expected.txt",
+            formatter.page(none, SnapshotDetail.BRIEF) + "\n\n=====\n\n" + blind.page(none, SnapshotDetail.BRIEF),
+        )
+    }
+
+    @Test
     fun `results - type shows only the diff`() =
         runTest {
             val after = Samples.chatWith(id = "s13", draft = "十点半")
