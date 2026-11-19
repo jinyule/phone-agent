@@ -100,6 +100,43 @@ class CutBeforeStartTest {
     }
 
     @Test
+    fun aHeaderIsWholeOnlyWithItsLineBreak() {
+        // Codex's N1 and wp04's N6: a header line with no line break is a header cut short, as core reads
+        // a last line with none, so no task id is read from it, even when it is a whole header of another task.
+        val shapes =
+            mapOf<String, (ByteArray) -> ByteArray>(
+                "another-task-no-line-break" to { log -> log.copyOf(headerEnd(log)) },
+                "not-a-header-no-line-break" to { "not a header".toByteArray() },
+                "another-task-with-its-line-break" to { log -> log.copyOf(headerEnd(log) + 1) },
+            )
+        val dirs = mutableMapOf<String, Path>()
+        val outcomes =
+            shapes.mapValues { (name, cut) ->
+                val runs = Files.createDirectories(root.resolve(name))
+                val dir = RunDirWriter(runs).run(READ_TASK, answered("Android 16"))
+                dirs[name] = dir
+                writeLog(dir.resolve(PHONE_SESSION), OTHER, answered("x"))
+                cutLog(dir.resolve(PHONE_SESSION), cut)
+                judged(runs, dir)
+            }
+        val another = logOf(dirs.getValue("another-task-with-its-line-break"))
+        assertEquals(
+            mapOf(
+                "another-task-no-line-break" to Judged("fail", PHONE_CUT, incompleteLogs = 1),
+                "not-a-header-no-line-break" to Judged("fail", PHONE_CUT, incompleteLogs = 1),
+                "another-task-with-its-line-break" to
+                    Judged(
+                        "threw HarnessException: $another is the log of task 't-other', " +
+                            "not of the phoneTaskId 't-phone-1' in run.json",
+                        null,
+                        null,
+                    ),
+            ),
+            outcomes,
+        )
+    }
+
+    @Test
     fun aHeaderCutOffNamesNoTaskButTheRunMustStillGiveOne() {
         val dir =
             RunDirWriter(

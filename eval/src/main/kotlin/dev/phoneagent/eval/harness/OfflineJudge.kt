@@ -45,8 +45,10 @@ import java.nio.file.Path
  * [RUN_RECORD], and has no judgment. With that reason an id whose log is missing is accepted (DEVICE_LOST:
  * the task was made and its log never fetched back); in mode A a run with the phone's log and not the
  * PC's is a broken run directory. A log cut before its task/start is whole fails its run, which counts
- * (D-b), and the batch goes on; a whole header of it still names the task. Anything else the harness
- * should have written and did not is a [HarnessException].
+ * (D-b), and the batch goes on; a whole header of it still names the task. A header is whole only with
+ * its line break, as core reads a last line without one as cut: with none, even a whole header of
+ * another task, or no JSON at all, is a header cut short, and no id is read from it. Anything else
+ * the harness should have written and did not is a [HarnessException].
  */
 internal class OfflineJudge(
     private val tasksDir: Path,
@@ -149,8 +151,9 @@ internal class OfflineJudge(
     /**
      * The log in [file], once [RUN_RECORD] gives its task as [field] and its header, when whole, names
      * that task. A log that stops before a whole record, the task/start, was cut (D-b): the file is
-     * empty, its header is cut, or a whole header has nothing or part of a line after it. Its run fails
-     * and counts. Any other log core cannot read, a whole line of it unreadable, breaks the run directory.
+     * empty, its header is cut (it has no line break, whatever it holds), or a whole header has nothing
+     * or part of a line after it. Its run fails and counts. Any other log core cannot read, a whole line
+     * of it unreadable, breaks the run directory.
      */
     private fun log(
         files: RunFiles,
