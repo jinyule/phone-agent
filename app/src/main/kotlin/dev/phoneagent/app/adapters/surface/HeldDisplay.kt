@@ -66,7 +66,9 @@ internal class HeldDisplay(
     /**
      * The user took the Android task [taskId] from this display, [packages] on it then: unmutes and
      * forgets them and those muted when it was moved back here ([muteMoved]), which it no longer
-     * shows when another app's page on it closed. Another task of the same app keeps its mute.
+     * shows when another app's page on it closed. Another task opened on the main display does not
+     * by itself clear this task's record; but mutes are per package: once a package is unmuted
+     * here, every task of it has its sound back, also another one moved back and still here.
      */
     fun taken(
         taskId: Int,
