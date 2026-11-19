@@ -72,7 +72,7 @@ internal enum class Destination {
  * composer rides on the keyboard while the tabs stay under the status bar.
  */
 @Composable
-internal fun AppRoot(
+private fun AppRoot(
     chat: ChatViewModel,
     settings: ModelSettingsViewModel,
     setup: SetupViewModel,
