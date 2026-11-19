@@ -467,6 +467,50 @@ class HelperSurfacesTest {
             )
         }
 
+    /**
+     * [task]'s app 77, com.mail muted, handed over by a caller on [io] or on another dispatcher
+     * that is cancelled while the helper reads which app is on top, before anything moves (WP14
+     * r4 N1). What the caller got, the moves asked for, and what is left.
+     */
+    private suspend fun TestScope.cancelledBeforeTheMove(callerOnIo: Boolean): String {
+        val io = StandardTestDispatcher(testScheduler)
+        val surfaces = surfaces(io = io)
+        connected()
+        val display = surfaces.ready(task)
+        surfaces.started(task, "com.mail")
+        helper.top[display.displayId] = 77
+        var got: HandoffTicket? = null
+        lateinit var caller: Job
+        helper.onCall = { if (it == "topTask ${display.displayId}") caller.cancel() }
+        caller =
+            launch(if (callerOnIo) io else EmptyCoroutineContext) {
+                got = surfaces.handToUser(task, HandoffKind.LOGIN)
+            }
+        caller.join()
+        helper.onCall = {}
+        val moves = helper.calls.filter { it.startsWith("moveTask") }
+        return "cancelled ${caller.isCancelled}, got ${got?.token}, moves $moves, on main ${helper.top[0]}, " +
+            "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}"
+    }
+
+    @Test
+    fun aCallerOffIoCancelledBeforeTheMoveMovesNothing() =
+        runTest {
+            assertEquals(
+                "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
+                cancelledBeforeTheMove(callerOnIo = false),
+            )
+        }
+
+    @Test
+    fun aCallerOnIoCancelledBeforeTheMoveMovesNothing() =
+        runTest {
+            assertEquals(
+                "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
+                cancelledBeforeTheMove(callerOnIo = true),
+            )
+        }
+
     // takeBack (C5, C8)
 
     @Test

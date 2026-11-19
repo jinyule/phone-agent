@@ -8,7 +8,9 @@ import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -16,9 +18,10 @@ import java.io.IOException
 /**
  * The two moves of a handoff (design C4, C5, C14), on the task's [HeldDisplay].
  *
- * Out: the app on top of the agent display goes to the main display. The move and its record
- * ([HeldDisplay.handed], the mutes lifted) are one non-cancellable block on [io]: a cancellation
- * that comes while the helper moves cannot cut between the move and its record. A caller on [io]
+ * Out: the app on top of the agent display goes to the main display. A caller cancelled before the
+ * move starts, while the helper says which app is on top included, moves nothing. The move and its
+ * record ([HeldDisplay.handed], the mutes lifted) are one non-cancellable block on [io]: a
+ * cancellation that comes while the helper moves cannot cut between the move and its record. A caller on [io]
  * still gets its ticket; one off [io] cannot (the block's result is dropped as it ends), so its
  * handoff is dropped: [HeldDisplay.handed] cleared, as if the user had opened the app on the main
  * display. Only a failure before the move is a [ScreenUnavailableException]; a helper that does
@@ -45,6 +48,8 @@ internal class TaskMoves(
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
+        // The last point where a cancellation moves nothing; the block below runs to its end.
+        currentCoroutineContext().ensureActive()
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
         var issued: HandoffTicket? = null
