@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 /**
  * A read of the agent display that finds no window is made again for a while, and the screen says
@@ -159,6 +160,32 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun onlyBarsAreNoWindowWhileAWindowWithoutATreeIsOne() =
+        runTest {
+            // Nit of WP14 D PR1 r1: a window that is no bar is a window even when its tree cannot be
+            // read (root null): its page has no element, and no NO_WINDOW.
+            val strip = Rect(0, 0, GEOMETRY.width, 60)
+            val barRoot = node("android.widget.FrameLayout", strip, "com.android.systemui")
+            val bar =
+                window(barRoot, id = 7, layer = 10, type = SYSTEM, displayId = AGENT)
+                    .also { shadowOf(it).setBoundsInScreen(strip) }
+            val treeless = window(null, id = 3, layer = 1, displayId = AGENT)
+            val ended =
+                listOf("only a status bar" to bar, "an app window without a tree" to treeless)
+                    .map { (name, shown) ->
+                        val screen = port(SurfaceKind.AGENT)
+                        host.windows += AGENT to listOf(shown)
+                        reads.clear()
+                        "$name: ${screen.snapshot().shown()}, ${reads[AGENT]?.size} reads"
+                    }
+
+            assertEquals(
+                listOf("only a status bar: [] [NO_WINDOW], 5 reads", "an app window without a tree: [] [], 1 reads"),
+                ended,
+            )
+        }
+
+    @Test
     fun theMainDisplayWithoutAWindowIsReadOnce() =
         runTest {
             val screen = port(SurfaceKind.MAIN)
@@ -267,6 +294,7 @@ class NoWindowReadTest {
         const val POLL_MS = 300L
         const val WAIT_MS = 1_000L
         const val OTHER = "com.other"
+        const val SYSTEM = AccessibilityWindowInfo.TYPE_SYSTEM
 
         /** Reads every 300 ms for 1 s: the last wait is cut to 100 ms. */
         val TIMINGS = ScreenTimings(noWindowWaitMs = WAIT_MS, noWindowPollMs = POLL_MS)
