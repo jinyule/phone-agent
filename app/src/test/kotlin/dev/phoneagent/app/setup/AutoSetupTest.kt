@@ -260,7 +260,9 @@ class AutoSetupTest {
                     held = { false },
                     grantOf = {
                         SelfGrant {
-                            calls.incrementAndGet()
+                            // Only the first call is held: a second one answers at once, failed, so
+                            // asking twice shows in the state and the count, not as a wait running out.
+                            if (calls.incrementAndGet() > 1) return@SelfGrant GrantResult.FAILED
                             entered.countDown()
                             check(release.await(TIMEOUT_S, TimeUnit.SECONDS)) { "the grant was not released" }
                             GrantResult.GRANTED
@@ -271,6 +273,7 @@ class AutoSetupTest {
             auto.start()
             assertTrue("the helper is answering", entered.await(TIMEOUT_S, TimeUnit.SECONDS))
             runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_S)) { auto.reprobe().join() } }
+            assertEquals(1, calls.get())
             assertEquals(GrantMark(PID, GrantStage.GRANTING), auto.state.value.grant)
             release.countDown()
             runBlocking {
