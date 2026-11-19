@@ -96,10 +96,17 @@ internal class MainScreenWatch(
     @Volatile
     private var coalescing = false
 
-    /** Starts or extends the window and returns the task on top of the main screen (-1 for none). */
+    /**
+     * Starts or extends the window and returns the task on top of the main screen (-1 for none).
+     * Like every read of the main screen, the clock is read under the log's lock, so arrivals are
+     * recorded in the order of their stamps: none stamped before this watch is recorded after it.
+     */
     fun watch(windowMs: Int): Int {
-        val now = clock()
-        val top = synchronized(log) { log.watch(snapshot(), now, windowMs.toLong()) }
+        val top =
+            synchronized(log) {
+                val now = clock()
+                log.watch(snapshot(), now, windowMs.toLong())
+            }
         if (listening == null) listening = stack.register()
         if (listening == false && !polling) {
             polling = true
@@ -152,9 +159,11 @@ internal class MainScreenWatch(
      */
     @Suppress("TooGenericExceptionCaught") // The watch thread's error boundary, see above.
     private fun scan() {
-        val now = clock()
         try {
-            synchronized(log) { if (log.watching(now)) log.scan(snapshot(), now) }
+            synchronized(log) {
+                val now = clock()
+                if (log.watching(now)) log.scan(snapshot(), now)
+            }
         } catch (e: RuntimeException) {
             Log.e(TAG, "a main-screen scan failed, the next one reads again", e)
         }

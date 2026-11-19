@@ -11,6 +11,8 @@ import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.privileged.ArrivalKeys
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +21,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The watch's own thread: work that fails there is logged, and the watch keeps going. And the last
@@ -256,6 +262,102 @@ class MainScreenWatchTest {
         listener.javaClass.getMethod("onTaskStackChanged").invoke(listener)
     }
 
+    /**
+     * A clock that holds the thread named [SCAN_THREAD] once it has read the time ([SCAN_STAMP]),
+     * until [release]; every other thread reads [now]. Every wait is bounded.
+     */
+    private inner class StalledScan {
+        val read = CountDownLatch(1)
+        private val released = CountDownLatch(1)
+
+        val clock: () -> Long = {
+            if (Thread.currentThread().name == SCAN_THREAD) {
+                read.countDown()
+                check(released.await(WAIT_S, TimeUnit.SECONDS)) { "the stalled scan was never released" }
+                SCAN_STAMP
+            } else {
+                now
+            }
+        }
+
+        fun release() = released.countDown()
+    }
+
+    /** The watch thread's scan, run on a thread named [SCAN_THREAD]; what it throws goes to [failure]. */
+    private fun scanThread(failure: AtomicReference<Throwable?>): Thread {
+        val scan = MainScreenWatch::class.java.getDeclaredMethod("scan").apply { isAccessible = true }
+        return Thread({
+            try {
+                scan.invoke(watch)
+            } catch (thrown: ReflectiveOperationException) {
+                // A scan that throws past its own error boundary is a failure of the test.
+                failure.set(thrown)
+            }
+        }, SCAN_THREAD)
+    }
+
+    @Test(timeout = 30_000)
+    fun aWatchWaitsForAScanThatHasReadTheClockToRecord() {
+        bridge.atm.acceptsListener = true
+        val stall = StalledScan()
+        start(clock = stall.clock)
+        val failure = AtomicReference<Throwable?>()
+        val scan = scanThread(failure)
+        val opened = CountDownLatch(1)
+        val opener =
+            Thread({
+                watch.watch(WINDOW_MS)
+                opened.countDown()
+            }, "opener")
+        val openedDuringTheScan: Boolean
+        try {
+            scan.start()
+            assertTrue("the scan read the clock", stall.read.await(WAIT_S, TimeUnit.SECONDS))
+            now = 1_000
+            opener.start()
+            openedDuringTheScan = opened.await(STALL_MS, TimeUnit.MILLISECONDS)
+        } finally {
+            stall.release()
+            scan.join(JOIN_MS)
+            opener.join(JOIN_MS)
+        }
+        assertFalse("both threads ended", scan.isAlive || opener.isAlive)
+        assertNull(failure.get())
+        assertFalse("a watch went ahead of a scan that had read the clock", openedDuringTheScan)
+    }
+
+    @Test(timeout = 30_000)
+    fun aStampTakenBeforeAWatchIsRecordedBeforeTheWatchLooks() {
+        bridge.atm.acceptsListener = true
+        val stall = StalledScan()
+        start(clock = stall.clock)
+        val failure = AtomicReference<Throwable?>()
+        val scan = scanThread(failure)
+        val top = AtomicInteger(UNANSWERED)
+        val opener = Thread({ top.set(watch.watch(WINDOW_MS)) }, "opener")
+        try {
+            scan.start()
+            assertTrue("the scan read the clock", stall.read.await(WAIT_S, TimeUnit.SECONDS))
+            now = 1_000
+            opener.start()
+            opener.join(STALL_MS)
+            shopArrives()
+        } finally {
+            stall.release()
+            scan.join(JOIN_MS)
+            opener.join(JOIN_MS)
+        }
+        assertFalse("both threads ended", scan.isAlive || opener.isAlive)
+        assertNull(failure.get())
+        // The shop was recorded with the scan's earlier stamp, so the watch at 1000 must already see
+        // it on top: an arrival stamped before a watch is never recorded after that watch looked.
+        assertEquals("the task on top as the watch looked", 2, top.get())
+        val all = watch.arrivals(0)
+        assertEquals(listOf(2), checkNotNull(all.getIntArray(ArrivalKeys.TASK)).toList())
+        assertEquals(listOf(SCAN_STAMP), checkNotNull(all.getLongArray(ArrivalKeys.AT)).toList())
+        assertEquals(emptyList<Int>(), checkNotNull(watch.arrivals(1_000).getIntArray(ArrivalKeys.TASK)).toList())
+    }
+
     private companion object {
         const val WINDOW_MS = 10_000
         const val POLL_MS = 100L
@@ -264,5 +366,11 @@ class MainScreenWatchTest {
         const val AGENT_DISPLAY = 11
         const val EXTERNAL_DISPLAY = 5
         const val ACTIVITY_TYPE_RECENTS = 3
+        const val SCAN_THREAD = "main-watch-stalled-scan"
+        const val SCAN_STAMP = 999L
+        const val UNANSWERED = -2
+        const val WAIT_S = 5L
+        const val STALL_MS = 500L
+        const val JOIN_MS = 5_000L
     }
 }
