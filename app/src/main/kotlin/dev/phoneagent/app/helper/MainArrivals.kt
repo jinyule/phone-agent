@@ -17,6 +17,9 @@ import dev.phoneagent.privileged.ArrivalKeys
  * @property now display it is on as the helper answered, -1 when it is gone.
  * @property basePackage package of the activity the task was started with, `null` when unknown;
  *   another app's page may be on top of it ([packageName]), such as a permission dialog.
+ * @property seq the helper's number of this arrival ([ArrivalKeys.SEQ]): two arrivals alike in
+ *   every other field (two page changes of one task in one millisecond) differ in it, and one
+ *   answered again keeps it. Unique only among the arrivals of one helper process.
  */
 internal data class MainArrival(
     val taskId: Int,
@@ -28,6 +31,7 @@ internal data class MainArrival(
     val standard: Boolean,
     val now: Int,
     val basePackage: String? = null,
+    val seq: Long,
 )
 
 /**
@@ -41,7 +45,8 @@ internal data class MainArrivals(
     internal companion object {
         /**
          * Reads the reply's parallel arrays ([ArrivalKeys]); `null` when one is missing or they
-         * differ in length, so that no entry is read with another one's fields.
+         * differ in length, so that no entry is read with another one's fields, and when the
+         * numbers ([ArrivalKeys.SEQ]) are not strictly increasing, as the helper gives them.
          */
         fun of(reply: Bundle): MainArrivals? {
             val tasks = reply.getIntArray(ArrivalKeys.TASK)
@@ -53,15 +58,29 @@ internal data class MainArrivals(
             val same = reply.getBooleanArray(ArrivalKeys.SAME_TASK)
             val standard = reply.getBooleanArray(ArrivalKeys.STANDARD)
             val now = reply.getIntArray(ArrivalKeys.NOW)
+            val seq = reply.getLongArray(ArrivalKeys.SEQ)
             val complete =
                 tasks != null && packages != null && bases != null && users != null && at != null &&
-                    from != null && same != null && standard != null && now != null &&
+                    from != null && same != null && standard != null && now != null && seq != null &&
                     listOf(packages, bases).all { it.size == tasks.size } &&
-                    listOf(users.size, at.size, from.size, same.size, standard.size, now.size).all { it == tasks.size }
+                    listOf(users.size, at.size, from.size, same.size, standard.size, now.size, seq.size)
+                        .all { it == tasks.size } &&
+                    seq.asList().zipWithNext().all { (earlier, later) -> earlier < later }
             if (!complete) return null
             val arrivals =
                 tasks.indices.map { i ->
-                    MainArrival(tasks[i], packages[i], users[i], at[i], from[i], same[i], standard[i], now[i], bases[i])
+                    MainArrival(
+                        tasks[i],
+                        packages[i],
+                        users[i],
+                        at[i],
+                        from[i],
+                        same[i],
+                        standard[i],
+                        now[i],
+                        bases[i],
+                        seq[i],
+                    )
                 }
             return MainArrivals(arrivals, reply.getBoolean(ArrivalKeys.LISTENING, false))
         }

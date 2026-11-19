@@ -7,14 +7,25 @@ import org.junit.Test
 
 /**
  * How [SpillLedger] tells the arrivals judged before from the others (WP14 C r2, C-S2): by the
- * arrival itself, not by its millisecond, and without the display its task is on when read; and
- * that a watch judges only the arrivals in its window (C-S1).
+ * helper's number of the arrival (C r3), not by its millisecond nor by its other fields, so not by
+ * the display its task is on when read; and that a watch judges only the arrivals in its window
+ * (C-S1).
  */
 class SpillLedgerTest {
     private val ledger = SpillLedger()
     private val first = SpillJudge.Watch(since = 1_000, windowMs = 6_000, topBefore = 3)
     private val arrival =
-        MainArrival(7, "com.chat", 0, at = 1_300, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+        MainArrival(
+            7,
+            "com.chat",
+            0,
+            at = 1_300,
+            from = SpillJudge.NEW,
+            sameTask = false,
+            standard = true,
+            now = 0,
+            seq = 0,
+        )
 
     @Test
     fun anArrivalIsJudgedOnce() {
@@ -37,16 +48,27 @@ class SpillLedgerTest {
     fun anotherArrivalAtTheSameMillisecondIsNotJudgedYet() {
         ledger.watching(first)
         ledger.notJudged(listOf(arrival), first)
-        val same = arrival.copy(taskId = 8)
+        val same = arrival.copy(taskId = 8, seq = 1)
 
         assertEquals(listOf(same), ledger.notJudged(listOf(arrival, same), first))
+    }
+
+    @Test
+    fun twoArrivalsAlikeButForTheirNumberAreTwo() {
+        // Two page changes of one task in one millisecond, as the app reads them (C r2 S1).
+        ledger.watching(first)
+        ledger.notJudged(listOf(arrival), first)
+        val again = arrival.copy(seq = 1)
+
+        assertEquals(listOf(again), ledger.notJudged(listOf(arrival, again), first))
+        assertEquals(emptyList<MainArrival>(), ledger.notJudged(listOf(arrival, again), first))
     }
 
     @Test
     fun anArrivalRecordedLaterWithAnEarlierStampIsNotJudgedYet() {
         ledger.watching(first)
         ledger.notJudged(listOf(arrival), first)
-        val earlier = arrival.copy(taskId = 8, at = arrival.at - 1)
+        val earlier = arrival.copy(taskId = 8, at = arrival.at - 1, seq = 1)
 
         assertEquals(listOf(earlier), ledger.notJudged(listOf(earlier, arrival), first))
     }

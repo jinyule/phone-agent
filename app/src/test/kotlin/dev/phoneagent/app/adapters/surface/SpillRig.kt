@@ -31,7 +31,17 @@ internal class SpillRig {
 
     /** A new task of [CHAT] on top of the main display 300 ms into the watch: a spill. */
     val spill =
-        MainArrival(7, CHAT, 0, at = SINCE + 300, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+        MainArrival(
+            7,
+            CHAT,
+            0,
+            at = SINCE + 300,
+            from = SpillJudge.NEW,
+            sameTask = false,
+            standard = true,
+            now = 0,
+            seq = 0,
+        )
 
     val tap = UiAction.Tap(Target.Point(500, 500))
 

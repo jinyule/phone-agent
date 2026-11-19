@@ -220,6 +220,7 @@ class HelperCoreTest {
             two(ArrivalKeys.SAME_TASK, booleanArrayOf(false, true), booleanArrayOf(false), ::putBooleanArray)
             two(ArrivalKeys.STANDARD, booleanArrayOf(true, false), booleanArrayOf(true), ::putBooleanArray)
             two(ArrivalKeys.NOW, intArrayOf(0, 12), intArrayOf(0), ::putIntArray)
+            two(ArrivalKeys.SEQ, longArrayOf(4, 9), longArrayOf(4), ::putLongArray)
             putBoolean(ArrivalKeys.LISTENING, true)
         }
 
@@ -246,6 +247,7 @@ class HelperCoreTest {
                         standard = true,
                         now = 0,
                         basePackage = "com.chat",
+                        seq = 4,
                     ),
                     MainArrival(
                         8,
@@ -257,6 +259,7 @@ class HelperCoreTest {
                         standard = false,
                         now = 12,
                         basePackage = "com.mail",
+                        seq = 9,
                     ),
                 ),
                 listening = true,
@@ -282,6 +285,7 @@ class HelperCoreTest {
                 ArrivalKeys.SAME_TASK,
                 ArrivalKeys.STANDARD,
                 ArrivalKeys.NOW,
+                ArrivalKeys.SEQ,
             )
         val replies =
             keys.flatMap { key ->
@@ -299,6 +303,24 @@ class HelperCoreTest {
         }
 
         assertEquals("every reply that does not line up fails as unanswered", emptyList<String>(), read)
+    }
+
+    @Test
+    fun anArrivalsReplyWhoseNumbersDoNotGoUpIsNoAnswer() {
+        // The helper numbers its arrivals one more for each: a reply with a number again, or one
+        // going down, is not one of its replies.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val read = ArrayList<String>()
+        for (numbers in listOf(longArrayOf(9, 4), longArrayOf(4, 4))) {
+            helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, numbers) }
+            val thrown = runCatching { core.mainArrivals(0) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("mainArrivals: ")) {
+                read += numbers.joinToString(" ")
+            }
+        }
+
+        assertEquals("numbers that do not go up fail as unanswered", emptyList<String>(), read)
     }
 
     @Test

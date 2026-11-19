@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -294,6 +295,25 @@ class HelperSurfacesTest {
             assertEquals("the old helper is not asked to release", listOf(11), helper.released)
             assertEquals(listOf(40, 41), next.released)
             assertEquals(12, old.displayId)
+        }
+
+    @Test
+    fun theSpillLedgerOfADisplayDoesNotOutliveItsHelper() =
+        runTest {
+            // WP14 C r3: the ledger keeps the arrivals judged by the helper's numbers, which a new
+            // helper starts again from 0. It is part of the display, which goes with its helper.
+            val surfaces = surfaces()
+            connected()
+            surfaces.ready(task)
+            val old = checkNotNull(surfaces.displayOf(task))
+
+            connected(FakeHelperCore(pid = 101))
+
+            assertNull("the old helper's display is gone", surfaces.displayOf(task))
+            surfaces.ready(task)
+            val next = checkNotNull(surfaces.displayOf(task))
+            assertEquals(101, next.helper.pid)
+            assertNotSame("a new display, with a ledger of its own", old.spills, next.spills)
         }
 
     @Test

@@ -5,6 +5,7 @@ import android.view.Surface
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.ProbeKeys
 import dev.phoneagent.privileged.StartResult
+import java.util.IdentityHashMap
 
 /**
  * A helper without a device: displays, tasks on them and mutes are a small model the test can
@@ -46,6 +47,12 @@ internal class FakeHelperCore(
      * display its task is on now ([on]) as its `now`, as the helper reads it at each call.
      */
     val arrivals = ArrayList<MainArrival>()
+
+    /**
+     * The number the helper gave each entry of [arrivals] (by identity, as it first answered it, in
+     * the list's order): an entry answered again keeps it; a copy is another arrival.
+     */
+    private val numbers = IdentityHashMap<MainArrival, Long>()
     var startAnswer = StartResult.OK
     val started = ArrayList<Triple<Int, Intent, Boolean>>()
     val strokes = ArrayList<Triple<IntArray, IntArray, LongArray>>()
@@ -118,8 +125,14 @@ internal class FakeHelperCore(
 
     override fun mainArrivals(sinceUptimeMs: Long): MainArrivals {
         record("mainArrivals $sinceUptimeMs")
+        arrivals.forEach { numbers.getOrPut(it) { numbers.size.toLong() } }
         val since = arrivals.filter { it.at >= sinceUptimeMs }
-        return MainArrivals(since.map { arrival -> arrival.copy(now = on[arrival.taskId] ?: arrival.now) }, true)
+        return MainArrivals(
+            since.map { arrival ->
+                arrival.copy(now = on[arrival.taskId] ?: arrival.now, seq = numbers.getValue(arrival))
+            },
+            true,
+        )
     }
 
     override fun injectStroke(

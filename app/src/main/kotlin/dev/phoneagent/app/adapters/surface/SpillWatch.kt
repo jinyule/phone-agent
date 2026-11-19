@@ -302,11 +302,13 @@ internal class SpillLedger {
     private var watch: SpillJudge.Watch? = null
 
     /**
-     * The arrivals judged, each without its `now`: that is where its task is when the helper is
-     * asked, not part of the arrival. Not a time: the helper stamps an arrival before it takes its
-     * log's lock, so another one can come in the same millisecond, or later with an earlier stamp.
+     * The arrivals judged, by their number ([MainArrival.seq]), each with its time: two alike in
+     * every other field (two pages of one task in one millisecond) are two. Not a time: another
+     * arrival can come in the same millisecond. The numbers are those of the helper of the
+     * [HeldDisplay] this ledger is part of, which goes with that helper: a new helper numbers from
+     * 0 again, on a new display with a new ledger.
      */
-    private val judged = HashSet<MainArrival>()
+    private val judged = HashMap<Long, Long>()
 
     /** The last action's watch while its window is open at [now]; `null` after it, or before any action. */
     fun open(now: Long): SpillJudge.Watch? = synchronized(this) { watch?.takeIf { now <= it.since + it.windowMs } }
@@ -318,7 +320,7 @@ internal class SpillLedger {
     fun watching(watch: SpillJudge.Watch) {
         synchronized(this) {
             this.watch = watch
-            judged.removeAll { it.at < watch.since }
+            judged.values.removeAll { at -> at < watch.since }
         }
     }
 
@@ -332,8 +334,7 @@ internal class SpillLedger {
     ): List<MainArrival> =
         synchronized(this) {
             arrivals.filter { arrival ->
-                val id = arrival.copy(now = 0)
-                if (watch.covers(arrival.at)) judged.add(id) else id !in judged
+                if (watch.covers(arrival.at)) judged.put(arrival.seq, arrival.at) == null else arrival.seq !in judged
             }
         }
 

@@ -22,7 +22,17 @@ class SpillJudgeTest {
 
     /** A new task of [CHAT] on top of the main display, half a second into the watch: a spill. */
     private val spill =
-        MainArrival(7, CHAT, 0, at = since + 500, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+        MainArrival(
+            7,
+            CHAT,
+            0,
+            at = since + 500,
+            from = SpillJudge.NEW,
+            sameTask = false,
+            standard = true,
+            now = 0,
+            seq = 0,
+        )
 
     private fun decide(
         vararg arrivals: MainArrival,

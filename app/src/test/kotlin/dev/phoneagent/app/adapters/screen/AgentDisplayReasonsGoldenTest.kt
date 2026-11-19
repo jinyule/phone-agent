@@ -257,6 +257,16 @@ class AgentDisplayReasonsGoldenTest {
 
         /** A new task on top of the main display; its time is the test's. */
         val SPILL =
-            MainArrival(7, "com.chat", 0, at = 0, from = SpillJudge.NEW, sameTask = false, standard = true, now = 0)
+            MainArrival(
+                7,
+                "com.chat",
+                0,
+                at = 0,
+                from = SpillJudge.NEW,
+                sameTask = false,
+                standard = true,
+                now = 0,
+                seq = 0,
+            )
     }
 }
