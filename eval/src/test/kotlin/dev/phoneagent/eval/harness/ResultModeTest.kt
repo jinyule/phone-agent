@@ -53,6 +53,48 @@ class ResultModeTest {
         assertEquals(false, Files.readString(dir.resolve(JUDGMENT)) == "earlier")
     }
 
+    @Test
+    fun aReadOnlyResultIsWrittenOverAndStaysReadOnly() {
+        assumeTrue(POSIX, "permissions are POSIX file attributes")
+        val dir = RunDirWriter(root).run(READ_TASK, answered("Android 16"))
+        // A run directory archived read-only, or copied from one, and judged again.
+        val earlier =
+            mapOf(
+                dir.resolve(JUDGMENT) to "r--r--r--",
+                root.resolve(SUMMARY_JSON) to "r--------",
+                root.resolve(SUMMARY_MD) to "r--r--r--",
+            )
+        for ((file, mode) in earlier) {
+            Files.writeString(file, "earlier")
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(mode))
+        }
+        val failure = runCatching { judge.judge(root) }.exceptionOrNull()
+        assertEquals(
+            null to earlier.mapValues { (_, mode) -> "$mode, written over" },
+            failure?.message to
+                earlier.mapValues { (file, _) ->
+                    "${modeOf(file)}, ${if (Files.readString(file) == "earlier") "as it was" else "written over"}"
+                },
+        )
+    }
+
+    @Test
+    fun aResultThatCannotBeWrittenNamesItsFileAndWhy() {
+        assumeTrue(POSIX, "permissions are POSIX file attributes")
+        val dir = RunDirWriter(root).run(READ_TASK, answered("Android 16"))
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-xr-xr-x"))
+        try {
+            val failure = runCatching { judge.judge(root) }.exceptionOrNull()
+            assertEquals(
+                "cannot write ${dir.resolve(JUDGMENT)}: java.nio.file.AccessDeniedException",
+                // The exception's own message is the path it failed on.
+                failure?.message?.substringBefore(": /"),
+            )
+        } finally {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+    }
+
     private fun modeOf(file: Path): String = PosixFilePermissions.toString(Files.getPosixFilePermissions(file))
 }
 

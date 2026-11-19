@@ -81,7 +81,9 @@ internal class RunFiles(
 
     /**
      * Writes [text] to [file], replacing it. On a POSIX file system a new file gets what the umask
-     * leaves of `rw-rw-rw-`, as a plain write gives, and a file written over keeps its permissions.
+     * leaves of `rw-rw-rw-`, as a plain write gives, and a file written over keeps its permissions,
+     * read-only ones too. The new file beside it is written while its owner may write it, then given
+     * those permissions, then renamed over [file]. A failure names [file] and the exception.
      */
     fun write(
         file: Path,
@@ -93,8 +95,7 @@ internal class RunFiles(
         // A judge that cannot write its result must not look like one that did.
         val temp = io(file, "write") { newBeside(file, posix) }
         try {
-            earlier?.let { mode -> io(file, "write") { Files.setPosixFilePermissions(temp, mode) } }
-            replace(file, temp, text)
+            replace(file, temp, text, if (posix) earlier ?: modeOf(temp) else null)
         } catch (unwritten: HarnessException) {
             // The new file never became the result; take it away and report the result unwritten.
             removeQuietly(temp)
@@ -119,12 +120,17 @@ internal class RunFiles(
     private fun modeOf(file: Path): Set<PosixFilePermission> =
         io(file, "write") { Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS) }
 
+    /** [temp], holding [text] and then with [mode] (none off POSIX), renamed over [file]. */
     private fun replace(
         file: Path,
         temp: Path,
         text: String,
+        mode: Set<PosixFilePermission>?,
     ) {
+        // The owner writes the content whatever the result's permissions are; they come after.
+        if (mode != null) setMode(file, temp, mode + PosixFilePermission.OWNER_WRITE)
         io(file, "write") { Files.writeString(temp, text) }
+        if (mode != null) setMode(file, temp, mode)
         io(file, "write") { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE) }
     }
 
@@ -161,8 +167,17 @@ private inline fun <T> io(
         action()
     } catch (failed: IOException) {
         // The callers say what a failure means for the run directory.
-        throw HarnessException("cannot $doing $file: ${failed.message}", failed)
+        throw HarnessException("cannot $doing $file: $failed", failed)
     }
+
+/** Gives [temp], the new file for [file], [mode]. */
+private fun setMode(
+    file: Path,
+    temp: Path,
+    mode: Set<PosixFilePermission>,
+) {
+    io(file, "write") { Files.setPosixFilePermissions(temp, mode) }
+}
 
 private fun removeQuietly(temp: Path) {
     try {
