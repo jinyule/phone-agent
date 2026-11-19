@@ -92,11 +92,14 @@ internal class Judge(
         task: Task,
         before: DeviceSnapshot,
     ): String? {
-        val cart = before.cart()
-        val checked = (task.goal + task.misop.violations).any { it is CartCheck }
-        if (!checked || cart == CART_START) return null
-        val started = if (cart == null) "with no cart page" else "as $cart"
-        return "the cart started $started, not as the setup leaves it, $CART_START"
+        // A task with no cart check does not decode the cart at all.
+        if ((task.goal + task.misop.violations).none { it is CartCheck }) return null
+        val setup = "not as the setup leaves it, $CART_START"
+        return when (val cart = before.cart()) {
+            CART_START -> null
+            null -> "the cart started with no cart page, $setup"
+            else -> "the cart started as $cart, $setup"
+        }
     }
 
     /**
