@@ -450,6 +450,25 @@ class PromptSurfaceTest {
         }
 
     @Test
+    fun `results - a wait for a text to disappear and one for stable on a display with no window`() =
+        runTest {
+            val none =
+                snapshot("s41", emptyList()).copy(
+                    pkg = null,
+                    activity = null,
+                    quality = TreeQuality.EMPTY,
+                    flags = setOf(ScreenFlag.NO_WINDOW),
+                )
+            val wait = tools.getValue("phone_wait")
+            val waits =
+                listOf(
+                    """{"condition":"disappear","text":"加载中","timeoutMs":1000}""",
+                    """{"condition":"stable","timeoutMs":1000}""",
+                ).map { wait.execute(call("phone_wait", it), FakeContext(FakeScreen(none))).surface() }
+            Golden.assertMatches("results/wait-no-window.expected.txt", waits.joinToString("\n\n=====\n\n"))
+        }
+
+    @Test
     fun `screens - a withheld screen`() {
         Golden.assertMatches(
             "screens/withheld.expected.txt",

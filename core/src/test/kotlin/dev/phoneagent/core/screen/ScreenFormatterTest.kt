@@ -122,11 +122,12 @@ class ScreenFormatterTest {
         }
 
         @Test
-        fun `a screen with no window says to wait and then to hand off, with or without vision`() {
+        fun `a screen with no window says to wait once, then to hand off or end, with or without vision`() {
             val blind = ScreenFormatter(lexicon = Screens.LEXICON, vision = false)
             val note =
                 "这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：" +
-                    "先 phone_wait condition=stable 等一下再看；还是没有，请用户处理（hand_to_user kind=other）"
+                    "先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
+                    "交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里"
             for (flags in listOf(setOf(ScreenFlag.NO_WINDOW), setOf(ScreenFlag.NO_WINDOW, ScreenFlag.SECURE))) {
                 val none = snapshot("s3", emptyList()).copy(flags = flags, quality = TreeQuality.EMPTY)
                 for ((name, presenter) in listOf("vision" to formatter, "without vision" to blind)) {
