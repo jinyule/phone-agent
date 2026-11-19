@@ -153,15 +153,24 @@ internal object YamlTree {
         }
     }
 
+    /** The directives check, the structure rules on the event stream, then the composed document. */
     private fun compose(
         source: String,
         text: String,
-    ): Node? =
+    ): Node? {
+        engine(source) { directives(source, text) }
+        val rules = EventRules(source)
+        engine(source) { Parse(settings()).parseString(text).forEach(rules::check) }
+        return engine(source) { Compose(settings()).composeString(text).getOrNull() }
+    }
+
+    /** What [read], one step of snakeyaml's, gives; a failure of snakeyaml's is an [EvalFileException]. */
+    private inline fun <T> engine(
+        source: String,
+        read: () -> T,
+    ): T =
         try {
-            directives(source, text)
-            val rules = EventRules(source)
-            Parse(settings()).parseString(text).forEach(rules::check)
-            Compose(settings()).composeString(text).getOrNull()
+            read()
         } catch (malformed: MarkedYamlEngineException) {
             // Syntax errors and a second document: the parser knows where.
             val problem = listOfNotNull(malformed.context, malformed.problem).filter(String::isNotBlank)
