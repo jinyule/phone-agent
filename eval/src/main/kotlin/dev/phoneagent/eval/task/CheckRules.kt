@@ -85,7 +85,9 @@ internal class CheckRules(
             check.quantity in 0..MAX_QUANTITY,
             "$path.quantity",
         ) { "${check.quantity} is not in 0..$MAX_QUANTITY" }
-        found.expect(task.steps.any { it == WebStep(WebPage.CART) }, path) { "needs the setup step web: {page: cart}" }
+        // Steps are checked on their own; one with no single kind is no cart step, and its problem is its own.
+        val cartStep = task.setup.any { it.chosen.singleOrNull() == WebStep(WebPage.CART) }
+        found.expect(cartStep, path) { "needs the setup step web: {page: cart}" }
     }
 
     private fun web(
