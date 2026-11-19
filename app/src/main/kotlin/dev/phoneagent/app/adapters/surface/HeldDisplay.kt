@@ -19,9 +19,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
  * user while a handoff is open. The packages muted for the task are kept here (D13), with those
  * muted for each Android task moved back here, and for each package muted or unmuted through this
- * display, what the helper last confirmed of its sound ([MuteState]). A helper call about them
- * that fails is logged, not thrown: sound is not worth failing a task for, and the helper restores
- * every mute it set when it goes (its ledger).
+ * display, what the helper last confirmed of its sound ([MuteState]). A change of them and the
+ * helper calls it makes are one step under one lock, so what is recorded follows the order the
+ * helper was asked in, whichever threads ask (WP14 r2 N-3); the calls are made with the lock held.
+ * A helper call about them that fails is logged, not thrown: sound is not worth failing a task for,
+ * and the helper restores every mute it set when it goes (its ledger).
  */
 internal class HeldDisplay(
     val helper: HelperCore,
@@ -39,7 +41,10 @@ internal class HeldDisplay(
     /** The last action's watch of the main display and the arrivals judged ([SpillWatch]). */
     val spills: SpillLedger = SpillLedger()
 
-    /** Guarded by itself: the packages muted for the task, in the order they were. */
+    /**
+     * Guarded by itself, and held across the helper calls about them: the packages muted for the
+     * task, in the order they were.
+     */
     private val muted = LinkedHashSet<String>()
 
     /** Guarded by [muted]: per package, what the helper last confirmed, forgotten packages too. */
@@ -50,8 +55,10 @@ internal class HeldDisplay(
 
     /** Mutes [packageName] and remembers it. */
     fun mute(packageName: String) {
-        synchronized(muted) { muted += packageName }
-        setMuted(packageName, true)
+        synchronized(muted) {
+            muted += packageName
+            setMuted(packageName, true)
+        }
     }
 
     /** Mutes [packages], those of the Android task [taskId] moved back here, and remembers them for it. */
@@ -59,8 +66,10 @@ internal class HeldDisplay(
         taskId: Int,
         packages: List<String>,
     ) {
-        synchronized(muted) { mutedFor.getOrPut(taskId) { LinkedHashSet() } += packages }
-        packages.forEach(::mute)
+        synchronized(muted) {
+            mutedFor.getOrPut(taskId) { LinkedHashSet() } += packages
+            packages.forEach(::mute)
+        }
     }
 
     /**
@@ -74,8 +83,10 @@ internal class HeldDisplay(
         taskId: Int,
         packages: List<String>,
     ) {
-        val moved = synchronized(muted) { mutedFor.remove(taskId).orEmpty() }
-        (moved + packages).distinct().forEach(::forget)
+        synchronized(muted) {
+            val moved = mutedFor.remove(taskId).orEmpty()
+            (moved + packages).distinct().forEach(::forget)
+        }
     }
 
     /** The packages muted for the task, in the order they were. */
@@ -90,7 +101,7 @@ internal class HeldDisplay(
 
     /** Sets every remembered package [muted] or not, keeping them remembered. */
     fun setAll(muted: Boolean) {
-        mutes().forEach { setMuted(it, muted) }
+        synchronized(this.muted) { this.muted.toList().forEach { setMuted(it, muted) } }
     }
 
     /**
@@ -99,21 +110,24 @@ internal class HeldDisplay(
      * muted for is forgotten.
      */
     fun unmuteAll() {
-        synchronized(muted) { mutedFor.clear() }
-        maybeMuted().forEach { setMuted(it, false) }
+        synchronized(muted) {
+            mutedFor.clear()
+            maybeMuted().forEach { setMuted(it, false) }
+        }
     }
 
     /**
      * Unmutes [packageName] and forgets it; false when it was not muted for this task. Forgotten,
      * it stays in [maybeMuted] until the helper confirms the unmute.
      */
-    fun forget(packageName: String): Boolean {
-        val was = synchronized(muted) { muted.remove(packageName) }
-        if (was) setMuted(packageName, false)
-        return was
-    }
+    fun forget(packageName: String): Boolean =
+        synchronized(muted) {
+            val was = muted.remove(packageName)
+            if (was) setMuted(packageName, false)
+            was
+        }
 
-    /** Asks the helper to set [packageName] [muted] and records what it confirmed. */
+    /** Asks the helper to set [packageName] [muted] and records what it confirmed; called holding [muted]. */
     private fun setMuted(
         packageName: String,
         muted: Boolean,
@@ -133,7 +147,7 @@ internal class HeldDisplay(
                 muted -> MuteState.MUTED
                 else -> MuteState.UNMUTED
             }
-        synchronized(this.muted) { states[packageName] = state }
+        states[packageName] = state
     }
 
     internal companion object {

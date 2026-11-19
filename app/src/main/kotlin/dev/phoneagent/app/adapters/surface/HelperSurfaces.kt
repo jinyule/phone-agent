@@ -264,9 +264,14 @@ internal class HelperSurfaces(
             if (token == null || token != display.handed || ticket.from != display.ref) {
                 throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
             }
-            display.handed = null
             val connected = { source.current()?.pid == display.helper.pid }
-            moves.bringBack(display, token, connected)
+            // Handed until the move back is over: an app of it that shows on the main display
+            // meanwhile is still the handoff's (shownOnMain), and is muted again with the rest.
+            try {
+                moves.bringBack(display, token, connected)
+            } finally {
+                display.handed = null
+            }
             if (!connected()) {
                 throw IOException("the helper changed while the app was taken back; the agent display went with it")
             }
@@ -284,7 +289,8 @@ internal class HelperSurfaces(
 
     /**
      * Unmutes and forgets [packageName] when a window of it shows on the main display: the user
-     * opened it there. Not during a handoff, whose take-back mutes the task's packages again.
+     * opened it there. Not while a handoff is open, its take-back's move included: the take-back
+     * mutes the task's packages again.
      */
     fun shownOnMain(packageName: String) {
         held.values.filter { !it.gone && it.handed == null }.forEach { it.forget(packageName) }
