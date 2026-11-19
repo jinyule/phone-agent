@@ -19,6 +19,11 @@ package dev.phoneagent.app.adapters.screen
  * @property screenshotWaitMs longest wait for a screenshot (the system's retry interval included);
  *   then the frame is reported as unavailable.
  * @property snapshotsKept how many recent snapshots act(on = …) can still resolve refs against.
+ * @property noWindowWaitMs how long a read of the agent display that finds no window is made again
+ *   before the screen is given as one without a window (`ScreenFlag.NO_WINDOW`, WP14 D7): an app
+ *   coming up, or a window list that lags a task's move. At most [MAX_NO_WINDOW_WAIT_MS], so an
+ *   action still ends within its tool's timeout.
+ * @property noWindowPollMs time between two of those reads; shorter than [noWindowWaitMs].
  */
 internal data class ScreenTimings(
     val quietMs: Long = 300,
@@ -33,6 +38,8 @@ internal data class ScreenTimings(
     val clickUncertainMs: Long = 4_000,
     val screenshotWaitMs: Long = 10_000,
     val snapshotsKept: Int = 8,
+    val noWindowWaitMs: Long = 2_000,
+    val noWindowPollMs: Long = 50,
 ) {
     init {
         val positive =
@@ -48,6 +55,8 @@ internal data class ScreenTimings(
                 "gestureSlackMs" to gestureSlackMs,
                 "clickUncertainMs" to clickUncertainMs,
                 "screenshotWaitMs" to screenshotWaitMs,
+                "noWindowWaitMs" to noWindowWaitMs,
+                "noWindowPollMs" to noWindowPollMs,
             ).filterValues { it <= 0 }
         require(positive.isEmpty()) { "ScreenTimings must be positive: $positive" }
         require(quietMs < settleCapMs) { "quietMs ($quietMs) must be shorter than settleCapMs ($settleCapMs)" }
@@ -56,5 +65,14 @@ internal data class ScreenTimings(
             "quietMs ($quietMs) must be shorter than clickUncertainMs ($clickUncertainMs)"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
+        require(noWindowPollMs < noWindowWaitMs) {
+            "noWindowPollMs ($noWindowPollMs) must be shorter than noWindowWaitMs ($noWindowWaitMs)"
+        }
+        require(noWindowWaitMs <= MAX_NO_WINDOW_WAIT_MS) {
+            "noWindowWaitMs must be at most $MAX_NO_WINDOW_WAIT_MS, got $noWindowWaitMs"
+        }
     }
 }
+
+/** Upper bound of [ScreenTimings.noWindowWaitMs]; well within the tools' 20 s action timeout. */
+internal const val MAX_NO_WINDOW_WAIT_MS: Long = 5_000

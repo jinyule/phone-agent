@@ -10,12 +10,17 @@ import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.app.task.CapabilitiesOnly
 import dev.phoneagent.app.testing.AppGolden
+import dev.phoneagent.core.assembly.ProductConfig
+import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
@@ -32,8 +37,9 @@ import dev.phoneagent.privileged.StartResult as HelperStart
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
  * launch for each answer of the helper, links, HOME, touches without the helper or refused by it, a
  * refused click, typing no level could do; the effects of an app coming up on the main display
- * (WP14 C). Produced by the real port, in its [SpillWatch], over a fake helper; core's goldens pin
- * how a tool result frames a reason and an effect.
+ * (WP14 C); the page of a display that shows no window (WP14 D7). Produced by the real port, in
+ * its [SpillWatch], over a fake helper; core's goldens pin how a tool result frames a reason and
+ * an effect.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayReasonsGoldenTest {
@@ -51,14 +57,16 @@ class AgentDisplayReasonsGoldenTest {
             override fun resolvedPackage(intent: Intent): String? = intent.`package` ?: resolves
         }
 
-    private fun TestScope.port(injector: InputInjector? = HelperInput(helper)) =
-        AndroidScreen(
-            surface = SurfaceRef(AGENT, SurfaceKind.AGENT),
-            connection = { host },
-            system = HelperScreenSystem(base, helper) {},
-            analyzer = RefDiffAnalyzer(),
-            options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
-        )
+    private fun TestScope.port(
+        injector: InputInjector? = HelperInput(helper),
+        analyzer: SnapshotAnalyzer = RefDiffAnalyzer(),
+    ) = AndroidScreen(
+        surface = SurfaceRef(AGENT, SurfaceKind.AGENT),
+        connection = { host },
+        system = HelperScreenSystem(base, helper) {},
+        analyzer = analyzer,
+        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
+    )
 
     private fun show(
         pkg: String,
@@ -239,10 +247,18 @@ class AgentDisplayReasonsGoldenTest {
         return lines
     }
 
+    /** A snapshot of the display while it shows no window, read again to the end, as the model reads it. */
+    private suspend fun TestScope.noWindow(): String {
+        val assembly = assemble(CapabilitiesOnly, ProductConfig(setOf(OWN), setOf("PhoneAgent")))
+        host.windows = mapOf(AGENT to emptyList())
+        val page = assembly.presenter.page(port(analyzer = assembly.analyzer).snapshot(), SnapshotDetail.BRIEF)
+        return "snapshot with no window after noWindowWaitMs:\n" + page.prependIndent("  ")
+    }
+
     @Test
     fun theReasonsTheAgentDisplayGivesTheModel() =
         runTest {
-            val lines = launches() + touches() + typing() + spills()
+            val lines = launches() + touches() + typing() + spills() + noWindow()
 
             AppGolden.assertMatches("agent-display/reasons.expected.txt", lines.joinToString("\n"))
         }

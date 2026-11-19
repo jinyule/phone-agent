@@ -140,6 +140,9 @@ internal class TreeRead(
     /** Ids of the status and navigation bar windows, left out of the read. */
     val systemBars: Set<Int> get() = windows.bars
 
+    /** Whether the display had no content window, bars aside: nothing for the read to walk. */
+    val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
+
     /**
      * The elements [detail] shows, with [refs] (one per element of the read) as their refs; each
      * parent is the nearest shown element above.
