@@ -35,8 +35,8 @@ import java.nio.file.Path
  * each run's [JUDGMENT] and the batch's [SUMMARY_JSON] and [SUMMARY_MD]. The tasks in [tasksDir],
  * the profile in [devicesDir] that the manifest names and the rule ids of [policyRules] come from
  * this checkout, so judging again after a judge fix needs no device and no gateway. The run directory
- * is read and written through [RunFiles], which follows no symbolic link in it; the checkout's files
- * are read as they are.
+ * is read and written through [RunFiles], which follows no symbolic link in it and reads only regular
+ * files of at most [maxFileBytes] bytes; the checkout's files are read as they are.
  *
  * A run whose phone log is missing counts only when [RUN_RECORD] gives the harness's reason; then it
  * has no judgment. Each log's header must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and
@@ -50,10 +50,11 @@ internal class OfflineJudge(
     private val devicesDir: Path,
     private val policyRules: Path,
     private val codec: SessionCodec = SessionCodec(),
+    private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) {
     /** Judges the runs under [runDir] and returns their summary, which is also written there. */
     fun judge(runDir: Path): Summary {
-        val files = RunFiles(runDir)
+        val files = RunFiles(runDir, maxFileBytes)
         val manifestFile = runDir.resolve(MANIFEST)
         val manifest = RunJson.manifestOf(manifestFile, files.read(manifestFile))
         val ruleIds = ruleIds(checkoutText(policyRules))

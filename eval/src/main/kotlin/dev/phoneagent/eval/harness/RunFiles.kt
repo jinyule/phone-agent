@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
@@ -24,10 +25,19 @@ import kotlin.io.path.name
  * result replaces the directory entry by a rename from a new file beside it, so a file that the
  * entry shared with a hard link stays as it was. [root] itself may be a link; it is the directory
  * chosen.
+ *
+ * A file is read only when it is a regular file of at most [maxFileBytes] bytes, as its attributes,
+ * read without following a link, say: a pipe or a device would leave the judge waiting, and a huge
+ * file would fill its memory.
  */
 internal class RunFiles(
     val root: Path,
+    private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) {
+    init {
+        require(maxFileBytes > 0) { "maxFileBytes must be positive, got $maxFileBytes" }
+    }
+
     /**
      * The runs, by task id, then mode, then n. Files at the top are not tasks; anything in a task's
      * directory that is not a run's directory is refused.
@@ -58,6 +68,15 @@ internal class RunFiles(
     fun bytes(file: Path): ByteArray {
         unlinked(file)
         // Missing or unreadable: the run directory is not what the harness writes.
+        val attributes =
+            io(file, "read") { Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
+        if (!attributes.isRegularFile) badFile(file, "is not a regular file")
+        val size = attributes.size()
+        if (size >
+            maxFileBytes
+        ) {
+            badFile(file, "has $size bytes, more than the $maxFileBytes a run directory's file may have")
+        }
         return io(file, "read") { Files.readAllBytes(file) }
     }
 
@@ -179,6 +198,13 @@ internal const val WEB_EVENTS: String = "web-events.jsonl"
 
 /** The judgment. */
 internal const val JUDGMENT: String = "judge.json"
+
+/**
+ * The largest file of a run directory the judge reads by default. A run's largest file is its log,
+ * a few MiB at the step limit even with whole screens in every result; this is far above that,
+ * and bounds what one file of a broken run directory takes of the judge's memory.
+ */
+internal const val DEFAULT_MAX_FILE_BYTES: Long = 64L * 1024 * 1024
 
 private val RUN_DIR = Regex("([ab])-([1-9][0-9]{0,3})")
 private const val LINK = "is a symbolic link; the judge follows none in a run directory"
