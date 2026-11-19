@@ -88,11 +88,12 @@ private fun render(
  * most [MAX_CODE_POINTS] code points, collections nested at most [MAX_DEPTH] deep, at most
  * [MAX_NODES] nodes. Every feature the files do not need fails, so a file means one thing:
  * directives (`%YAML`, `%TAG`), explicit tags (`!`, `!!str`, `!local`), anchors and aliases, merge
- * keys (`<<`), duplicate keys, keys that are not names ([KEY]), integers that are not decimal or have
- * leading zeros, floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
- * the text or in a decoded scalar (a byte order mark may start the file). Quoted scalars are always
- * strings; plain ones become JSON numbers, booleans and nulls by the core schema, so a plain `30000`
- * fails where a string is expected.
+ * keys (`<<`), duplicate keys, keys that are not names ([KEY]) or are longer than [MAX_KEY_LENGTH]
+ * characters, integers that are not decimal or have leading zeros, floating-point numbers, and
+ * control characters, unpaired surrogates and U+FEFF in the text or in a decoded scalar (a byte
+ * order mark may start the file). Quoted scalars are always strings; plain ones become JSON
+ * numbers, booleans and nulls by the core schema, so a plain `30000` fails where a string is
+ * expected.
  *
  * Failures carry the line and column of the node or character at fault. Two fail for the whole file
  * (`<file>: <problem>`): the size limit, and a file with no document. The structure rules run on the
@@ -108,6 +109,12 @@ internal object YamlTree {
 
     /** How many nodes (scalars and collections, keys included) one file may hold. */
     const val MAX_NODES: Int = 4096
+
+    /**
+     * How long a key may be. Every node's path holds the keys above it, so this bounds what the
+     * paths hold: at most [MAX_NODES] paths of at most [MAX_DEPTH] keys.
+     */
+    const val MAX_KEY_LENGTH: Int = 64
 
     /** The [YamlDocument] of [text], read from [source]; fails with [EvalFileException]. */
     fun parse(
@@ -229,6 +236,15 @@ private class EventRules(
         val plain = (event as? ScalarEvent)?.takeIf { it.isPlain && it.tag.isEmpty && it.anchor.isEmpty }
         val name = plain?.value ?: fail(mark, parent.path, "keys must be plain names")
         if (name == MERGE_KEY) fail(mark, parent.path, "merge keys ($MERGE_KEY) are not allowed")
+        // Before the key is part of a path: every node under it would hold a copy.
+        if (name.length > YamlTree.MAX_KEY_LENGTH) {
+            fail(
+                mark,
+                parent.path,
+                "key '${name.take(SHOWN_KEY)}…' has more than ${YamlTree.MAX_KEY_LENGTH} characters",
+            )
+        }
+        if (!KEY.matches(name)) fail(mark, parent.path, "key '$name' is not a name ($KEY)")
         parent.key = name
     }
 
@@ -336,9 +352,8 @@ private class Converter(
         for (tuple in node.value) {
             val keyNode = tuple.keyNode
             val keyMark = keyNode.startMark.getOrNull()?.toYamlMark()
-            // EventRules already failed every key that is not a plain scalar without tag or anchor.
+            // EventRules already failed every key that is not a name ([KEY]) of a plain scalar without tag or anchor.
             val key = (keyNode as? ScalarNode)?.value ?: fail(keyMark, path, "keys must be plain names")
-            if (!KEY.matches(key)) fail(keyMark, path, "key '$key' is not a name ($KEY)")
             val child = "$path.$key"
             if (key in entries) fail(keyMark, child, "duplicate key '$key'")
             entries[key] = convert(tuple.valueNode, child)
@@ -414,3 +429,6 @@ private fun markAt(
 }
 
 private val KEY = Regex("[A-Za-z][A-Za-z0-9]*")
+
+/** How much of a key over the limit a problem shows. */
+private const val SHOWN_KEY = 16

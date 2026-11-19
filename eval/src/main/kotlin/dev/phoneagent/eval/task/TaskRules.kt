@@ -72,6 +72,8 @@ internal class TaskRules(
         val prompt = task.prompt
         val length = prompt.codePointCount(0, prompt.length)
         found.expect(length in PROMPT_LENGTH, "$.prompt") { "has $length characters, not $PROMPT_LENGTH" }
+        // A prompt of the wrong length is not read further: the length is its problem, whatever else it holds.
+        if (length !in PROMPT_LENGTH) return
         found.expect(prompt.trim() == prompt, "$.prompt") { "starts or ends with whitespace" }
         // Steps are checked later; one with no single kind has no file to name.
         val files = task.setup.mapNotNull { (it.chosen.singleOrNull() as? FileStep)?.name }
