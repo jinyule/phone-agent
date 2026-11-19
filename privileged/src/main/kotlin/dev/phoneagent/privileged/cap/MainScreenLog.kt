@@ -74,7 +74,9 @@ internal class MainScreenLog(
     /**
      * Feeds a snapshot. By default arrivals are only recorded while the window is open: outside it
      * there is no way to tell when a change happened, so the snapshot only becomes the new
-     * baseline. [recording] overrides that for the caller's last look just after the window.
+     * baseline. [recording] overrides that for the caller's last look just after the window. Every
+     * scan, recording or not, also drops the arrivals stamped more than [keepMs] before [now]: they
+     * are no longer in [since] nor in [arrivedTasks].
      */
     fun scan(
         tasks: List<TaskRow>,
@@ -142,7 +144,7 @@ internal class MainScreenLog(
     fun displayOf(taskId: Int): Int = displays[taskId] ?: -1
 
     companion object {
-        /** How long an arrival stays readable. */
+        /** How long an arrival stays readable: each [scan] drops those stamped longer before it. */
         const val KEEP_MS = 60_000L
 
         /** Longest window a caller may ask for. */

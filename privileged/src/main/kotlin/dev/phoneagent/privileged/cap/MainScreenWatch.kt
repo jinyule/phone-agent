@@ -123,7 +123,9 @@ internal class MainScreenWatch(
      * too, so a change just before the call (or just after the window) is not missed; after that,
      * nothing new is. The last look may so be up to [GRACE_MS] after the window: the app moves back
      * only what came up within an action's window, and unmutes a task the user took whenever that
-     * came.
+     * came. As every scan of the log, each call drops the arrivals older than
+     * [MainScreenLog.KEEP_MS] (since protocol 9, when every call scans), also when the list cannot
+     * be read, which is scanned as empty; a call that fails on a torn list drops none.
      */
     fun arrivals(since: Long): Bundle =
         synchronized(log) {
@@ -132,7 +134,10 @@ internal class MainScreenWatch(
             bundle(log.since(since), log::displayOf, listening == true)
         }
 
-    /** Tasks that arrived on the main screen while the agent was watching; see [TaskOwnership.refuse]. */
+    /**
+     * Tasks that arrived on the main screen while the agent was watching, those of the last
+     * [MainScreenLog.KEEP_MS] as of the last scan; see [TaskOwnership.refuse].
+     */
     fun spilled(): Set<Int> = synchronized(log) { log.arrivedTasks() }
 
     /** Registers the listener eagerly so `probe()` can report whether it works. */
