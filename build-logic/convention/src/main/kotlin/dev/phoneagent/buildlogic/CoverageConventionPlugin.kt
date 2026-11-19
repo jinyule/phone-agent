@@ -85,4 +85,5 @@ internal fun Project.leaveTestFixturesOut(excluded: SetProperty<String>) {
     pluginManager.withPlugin(JAVA_TEST_FIXTURES) { excluded.add(TEST_FIXTURES_SOURCE_SET) }
 }
 
-private const val TEST_FIXTURES_SOURCE_SET = "testFixtures"
+/** The source set of `java-test-fixtures`. */
+internal const val TEST_FIXTURES_SOURCE_SET = "testFixtures"
