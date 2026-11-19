@@ -19,6 +19,11 @@ import kotlin.concurrent.thread
  * destroyed before [run] returns or throws; on success it has ended already. A [timeout] that is not
  * positive, or too long for a [Long] of nanoseconds, fails here with [IllegalArgumentException],
  * before any command starts.
+ *
+ * Only the process is destroyed, not what it started: an adb server it forks must live on. Such a
+ * descendant keeps the pipes it inherited, so the thread reading an output it holds lives until it
+ * closes it or ends, after [run] returned. A stdin goes into its pipe in one write
+ * ([MAX_STDIN_BYTES]), so neither the write nor destroying the process waits for one.
  */
 @ExcludeFromCoverage(reason = "spawns the host adb binary")
 internal class ProcessAdb(
@@ -90,7 +95,8 @@ internal class ProcessAdb(
         try {
             task.get(remaining(deadline), TimeUnit.NANOSECONDS)
         } catch (notDone: TimeoutException) {
-            // The deadline passed first: run destroys the process; the task's daemon thread ends with its pipe.
+            // The deadline passed first: run destroys the process. The task's daemon thread ends when its pipe
+            // closes, which a descendant holding the pipe delays until it closes it or ends.
             throw AdbException(late, notDone)
         } catch (broken: ExecutionException) {
             // The pipe failed (the process ended before it read its input, say): the command did not run whole.

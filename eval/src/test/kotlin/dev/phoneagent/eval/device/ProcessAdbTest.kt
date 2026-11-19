@@ -7,15 +7,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
  * [ProcessAdb] against fake adb programs, `/bin/sh` scripts in its place (fix-list F15): one deadline
- * covers writing the stdin as well as the process and its outputs, a failed write is an
- * [AdbException], and the process does not outlive [ProcessAdb.run]. Each fake ends by itself within
- * seconds, so a failing test leaves nothing running for long.
+ * covers writing the stdin as well as the process and its outputs, a stdin fits the pipe whether the
+ * program reads it or not, and the process does not outlive [ProcessAdb.run]. Each fake ends by
+ * itself within seconds, so a failing test leaves nothing running for long.
  */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
 class ProcessAdbTest {
@@ -25,7 +24,7 @@ class ProcessAdbTest {
     @Test
     fun `a program that reads no stdin fails at the deadline and is gone`() {
         val adb = ProcessAdb(fakeAdb("exec sleep 5").toPath(), SERIAL, Duration.ofMillis(100))
-        val command = ContentWriteStdin(ByteArray(MIB))
+        val command = ContentWriteStdin(ByteArray(MAX_STDIN_BYTES))
         val before = children()
         val started = System.nanoTime()
         val failure = runCatching { adb.run(command) }.exceptionOrNull()
@@ -40,25 +39,16 @@ class ProcessAdbTest {
     }
 
     @Test
-    fun `a write that fails is an AdbException`() {
-        val adb = ProcessAdb(fakeAdb("exit 3").toPath(), SERIAL, Duration.ofSeconds(10))
-        val command = ContentWriteStdin(ByteArray(MIB))
-        val failure = runCatching { adb.run(command) }.exceptionOrNull()
-        assertEquals(
-            listOf(AdbException::class.java, "cannot write the input of ${command.line}", true),
-            listOf(
-                failure?.javaClass,
-                failure?.message,
-                generateSequence(failure?.cause) { it.cause }.any { it is IOException },
-            ),
-            "$failure",
-        )
+    fun `a program that reads none of its stdin still takes all of it and ends`() {
+        val adb = ProcessAdb(fakeAdb("sleep 1; exit 3").toPath(), SERIAL, Duration.ofSeconds(10))
+        val output = adb.run(ContentWriteStdin(ByteArray(MAX_STDIN_BYTES)))
+        assertEquals(listOf(3, 0, ""), listOf(output.exitCode, output.stdout.size, output.stderr))
     }
 
     @Test
     fun `a program that reads its stdin gives it back whole`() {
         val adb = ProcessAdb(fakeAdb("exec cat").toPath(), SERIAL, Duration.ofSeconds(10))
-        val input = ByteArray(MIB) { (it % 251).toByte() }
+        val input = ByteArray(MAX_STDIN_BYTES) { (it % 251).toByte() }
         val output = adb.run(ContentWriteStdin(input))
         assertEquals(listOf(0, ""), listOf(output.exitCode, output.stderr))
         assertArrayEquals(input, output.stdout)
@@ -114,7 +104,6 @@ class ProcessAdbTest {
 }
 
 private const val SERIAL = "emulator-5554"
-private const val MIB = 1 shl 20
 private const val GONE_WITHIN_S = 2L
 private const val POLL_MS = 20L
 

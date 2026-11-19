@@ -115,11 +115,19 @@ internal data class ContentDelete(
 
 /**
  * `content write` of [request] to the debug provider's `config` (design §5.4): the request, with its
- * key, goes on stdin and into no argument; [toString] shows only its size.
+ * key, goes on stdin and into no argument; [toString] shows only its size. It has at most
+ * [MAX_STDIN_BYTES] bytes, or [IllegalArgumentException]: writing it always fits in the pipe's buffer
+ * at once, so the write never waits for adb, nor destroying adb for the write.
  */
 internal class ContentWriteStdin(
     request: ByteArray,
 ) : AdbCommand() {
+    init {
+        require(request.size <= MAX_STDIN_BYTES) {
+            "a request of ${request.size} bytes is more than the $MAX_STDIN_BYTES that surely fit in a pipe's buffer"
+        }
+    }
+
     private val request = request.copyOf()
 
     override val args: List<String> = shell("content", "write", "--uri", "$DEBUG_PROVIDER/config")
@@ -398,6 +406,12 @@ private fun requireOtherApp(pkg: String) =
     require(isPackageName(pkg) && !isOwnPackage(pkg)) { "'$pkg' is not another app's package" }
 
 private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a port" }
+
+/**
+ * The most bytes a command's stdin has: a quarter of what a pipe's buffer holds on Linux and macOS
+ * (64 KiB), so it goes into the pipe in one write, whatever adb reads.
+ */
+internal const val MAX_STDIN_BYTES: Int = 16 * 1024
 
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
 private const val ALARM_EXTRA = "android.intent.extra.alarm"
