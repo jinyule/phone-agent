@@ -27,6 +27,10 @@ import kotlin.math.roundToInt
  * @property spillWindowMs how long after an action on an agent display starts an app that comes up
  *   on the main display counts as opened by it, and is moved back ([SpillWatch]; WP14 D18): 1 to
  *   30 s, the longest watch the helper keeps.
+ * @property ownLaunchValidMs how long after this app starts another app for the user
+ *   ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch]) that app's first arrival on the main
+ *   display is still the user's, by the time the arrival came up, not the time it is read: 1 ms to
+ *   30 s.
  */
 internal data class SurfaceConfig(
     val maxDisplays: Int = 1,
@@ -38,6 +42,7 @@ internal data class SurfaceConfig(
     val capabilityWaitMs: Long = 8_000,
     val pollMs: Long = 50,
     val spillWindowMs: Long = 6_000,
+    val ownLaunchValidMs: Long = DEFAULT_OWN_LAUNCH_VALID_MS,
 ) {
     init {
         require(maxDisplays >= 1) { "maxDisplays must be at least 1, was $maxDisplays" }
@@ -55,6 +60,9 @@ internal data class SurfaceConfig(
         require(helperProbeMs > 0) { "helperProbeMs must be positive, was $helperProbeMs" }
         require(spillWindowMs in MIN_SPILL_WINDOW_MS..MAX_SPILL_WINDOW_MS) {
             "spillWindowMs must be in $MIN_SPILL_WINDOW_MS..$MAX_SPILL_WINDOW_MS, was $spillWindowMs"
+        }
+        require(ownLaunchValidMs in 1..MAX_SPILL_WINDOW_MS) {
+            "ownLaunchValidMs must be in 1..$MAX_SPILL_WINDOW_MS, was $ownLaunchValidMs"
         }
         val longestProbe = 2 * probeWindowWaitMs + helperProbeMs
         require(capabilityWaitMs >= longestProbe) {
@@ -94,6 +102,9 @@ internal data class DisplayShape(
 /** Bounds of [SurfaceConfig.spillWindowMs]; the helper keeps a watch at most 30 s (`MainScreenLog`). */
 private const val MIN_SPILL_WINDOW_MS = 1_000L
 private const val MAX_SPILL_WINDOW_MS = 30_000L
+
+/** Default of [SurfaceConfig.ownLaunchValidMs] (WP14 C r3: measured on an emulator, a cold start). */
+private const val DEFAULT_OWN_LAUNCH_VALID_MS = 2_000L
 
 /** The helper's display bounds (`DisplaySpec`): edges in pixels, density in dpi. */
 private const val MIN_EDGE = 64

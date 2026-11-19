@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.screen
 
 import android.view.accessibility.AccessibilityEvent
 import dev.phoneagent.app.adapters.screen.SpillJudge.Tap
+import dev.phoneagent.app.helper.MainArrival
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -50,44 +51,150 @@ class UserTapsTest {
         assertEquals(listOf(Tap(1_500, OWN)), taps.recent())
     }
 
+    // This app starting another app for the user (WP14 C r3, item 4).
+
+    /** An arrival of [pkg] (its top page's app, and its task's [base]) at [at], the helper's [seq]-th. */
+    private fun arrival(
+        seq: Long,
+        at: Long = 1_400,
+        pkg: String = SETTINGS,
+        base: String = pkg,
+        task: Int = 8,
+    ) = MainArrival(
+        task,
+        pkg,
+        0,
+        at,
+        from = SpillJudge.NEW,
+        sameTask = false,
+        standard = true,
+        now = 0,
+        basePackage = base,
+        seq = seq,
+    )
+
+    private fun launched(
+        arrival: MainArrival,
+        helper: Int = HELPER,
+    ) = taps.launchedForUser(arrival, helper, VALID_MS)
+
     @Test
-    fun thisAppStartingAnotherAppForTheUserIsKeptAsTheUsersHand() {
+    fun aStartForTheUserIsNoTap() {
         taps.recordUntil(5_000)
 
-        taps.ownLaunch(1_000)
-
-        assertEquals(listOf(Tap(1_000, OWN)), taps.recent())
-    }
-
-    @Test
-    fun aStartForTheUserAfterTheEndAWatchAskedForIsNotKept() {
-        taps.recordUntil(5_000)
-
-        taps.ownLaunch(5_001)
+        taps.ownLaunch(1_000, SETTINGS)
 
         assertEquals(emptyList<Tap>(), taps.recent())
     }
 
     @Test
-    fun aStartForTheUserThatFailedIsRevoked() {
-        taps.recordUntil(5_000)
-        taps.ownLaunch(1_000)
+    fun aStartForTheUserVouchesForTheFirstArrivalOfThatApp() {
+        taps.ownLaunch(1_000, SETTINGS)
 
-        taps.revokeOwnLaunch(1_000)
-
-        assertEquals(emptyList<Tap>(), taps.recent())
+        assertEquals("the first", true, launched(arrival(5)))
+        assertEquals("read again", true, launched(arrival(5).copy(now = 11)))
+        assertEquals("a second one", false, launched(arrival(6, at = 1_600, task = 9)))
+        assertEquals("the first, read once more", true, launched(arrival(5)))
     }
 
     @Test
-    fun revokingAStartForTheUserLeavesTheUsersTaps() {
+    fun aStartForTheUserDoesNotVouchForAnotherApp() {
+        taps.ownLaunch(1_000, SETTINGS)
+
+        assertEquals(false, launched(arrival(5, pkg = CHAT)))
+        assertEquals("nor is it used up by one", true, launched(arrival(6)))
+    }
+
+    @Test
+    fun anArrivalOfTheAppStartedUnderAnotherAppsPageCounts() {
+        // A permission dialog on top of the task Settings was started in.
+        taps.ownLaunch(1_000, SETTINGS)
+
+        assertEquals(true, launched(arrival(5, pkg = GRANT, base = SETTINGS)))
+    }
+
+    @Test
+    fun aStartVouchesFromItsTimeUpToTheTimeGivenAfterIt() {
+        val starts = listOf(1_000L, 2_000L, 3_000L)
+        starts.forEach { taps.ownLaunch(it, SETTINGS) }
+
+        val before = launched(arrival(5, at = starts[0] - 1))
+        val atStart = launched(arrival(6, at = starts[0]))
+        val atEnd = launched(arrival(7, at = starts[1] + VALID_MS))
+        val after = launched(arrival(8, at = starts[2] + VALID_MS + 1))
+
+        assertEquals(listOf(false, true, true, false), listOf(before, atStart, atEnd, after))
+    }
+
+    @Test
+    fun twoStartsOfOneAppVouchForTwoArrivals() {
+        taps.ownLaunch(1_000, SETTINGS)
+        taps.ownLaunch(1_100, SETTINGS)
+
+        val answers = listOf(arrival(5), arrival(6, task = 9), arrival(7, task = 10)).map { launched(it) }
+
+        assertEquals(listOf(true, true, false), answers)
+    }
+
+    @Test
+    fun theSameNumberFromAnotherHelperIsAnotherArrival() {
+        // A helper that starts again numbers from 0 again; this record outlives it.
+        taps.ownLaunch(1_000, SETTINGS)
+        launched(arrival(5), helper = HELPER)
+
+        assertEquals(false, launched(arrival(5, at = 1_500, task = 9), helper = HELPER + 1))
+        assertEquals(true, launched(arrival(5), helper = HELPER))
+    }
+
+    @Test
+    fun aRevokedStartVouchesForNoArrival() {
+        val failed = taps.ownLaunch(1_000, SETTINGS)
+
+        taps.revoke(failed)
+
+        assertEquals(false, launched(arrival(5)))
+    }
+
+    @Test
+    fun aStartRevokedAfterItsArrivalNoLongerVouchesForIt() {
+        val failed = taps.ownLaunch(1_000, SETTINGS)
+        launched(arrival(5))
+
+        taps.revoke(failed)
+        taps.revoke(failed)
+
+        assertEquals(false, launched(arrival(5)))
+    }
+
+    @Test
+    fun revokingOneStartLeavesTheOthersAndTheUsersTaps() {
         taps.recordUntil(5_000)
         taps.offer(event(at = 1_000))
-        taps.offer(event(AccessibilityEvent.TYPE_TOUCH_INTERACTION_START, pkg = OWN, at = 1_500))
-        taps.ownLaunch(1_500)
+        val failed = taps.ownLaunch(1_000, SETTINGS)
+        taps.ownLaunch(1_000, SETTINGS)
 
-        taps.revokeOwnLaunch(1_500)
+        taps.revoke(failed)
 
-        assertEquals(listOf(Tap(1_000, CHAT), Tap(1_500, OWN)), taps.recent())
+        assertEquals(listOf(Tap(1_000, CHAT)), taps.recent())
+        assertEquals(
+            "the other start",
+            listOf(true, false),
+            listOf(arrival(5), arrival(6, task = 9)).map { launched(it) },
+        )
+    }
+
+    @Test
+    fun theLatestStartsAreKeptAtMost() {
+        val apps = (0..UserTaps.LAUNCHES_KEPT).map { "com.app$it" }
+        taps.ownLaunch(1_000, apps[0])
+        launched(arrival(0, pkg = apps[0]))
+        apps.drop(1).forEach { taps.ownLaunch(1_100, it) }
+
+        val oldest = launched(arrival(0, pkg = apps[0]))
+        val others = apps.drop(1).mapIndexed { i, app -> launched(arrival(i + 1L, pkg = app, task = 10 + i)) }
+
+        assertEquals("the oldest went, with its arrival", false, oldest)
+        assertEquals(List(UserTaps.LAUNCHES_KEPT) { true }, others)
     }
 
     @Test
@@ -114,5 +221,9 @@ class UserTapsTest {
     private companion object {
         const val CHAT = "com.chat"
         const val OWN = "dev.phoneagent"
+        const val SETTINGS = "com.android.settings"
+        const val GRANT = "com.google.android.permissioncontroller"
+        const val HELPER = 100
+        const val VALID_MS = 2_000L
     }
 }

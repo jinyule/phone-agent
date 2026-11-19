@@ -18,6 +18,7 @@ import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.ScreenSystem
 import dev.phoneagent.app.adapters.screen.ScreenTimings
 import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.adapters.screen.UserTaps
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ids.SnapshotId
@@ -58,7 +59,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   are unmuted and forgotten, and those muted when its task was moved back ([HeldDisplay.taken]);
  *   it is never moved, and the effect stays.
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
- * judgment of the screen withholds them.
+ * judgment of the screen withholds them. An app this app started for the user ([UserTaps.ownLaunch])
+ * is no spill: its first arrival within [SurfaceConfig.ownLaunchValidMs] of the start, and the rest
+ * of that task, whether or not a watch was open as it started.
  *
  * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
  * window is open, that action's arrivals are judged again, with the taps recorded since. So they
@@ -168,6 +171,7 @@ private class MainDisplayWatch(
     private val options: SpillWatch.Options,
 ) {
     private val windowMs = options.config.spillWindowMs
+    private val launchValidMs = options.config.ownLaunchValidMs
 
     /** The home apps; read on the io dispatcher when first needed. */
     @Volatile
@@ -206,8 +210,12 @@ private class MainDisplayWatch(
         val homes = withContext(options.io) { homes() }
         val fresh = held.spills.notJudged(arrivals, watch)
         withContext(options.io) { unmuteTaken(fresh) }
-        val taps = connection()?.userTaps?.recent().orEmpty()
-        return SpillJudge.decide(arrivals, watch, system.ownPackage, homes, taps).filter { it.arrival in fresh }
+        val userTaps = connection()?.userTaps
+        val taps = userTaps?.recent().orEmpty()
+        val launched = { arrival: MainArrival -> launchedForUser(userTaps, arrival) }
+        return SpillJudge
+            .decide(arrivals, watch, system.ownPackage, homes, SpillJudge.Hand(taps, launched))
+            .filter { it.arrival in fresh }
     }
 
     /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
@@ -231,6 +239,12 @@ private class MainDisplayWatch(
     }
 
     private fun homes(): Set<String> = homes ?: system.homePackages().also { homes = it }
+
+    /** Whether this app started [arrival] for the user, as [userTaps] tell for this display's helper. */
+    private fun launchedForUser(
+        userTaps: UserTaps?,
+        arrival: MainArrival,
+    ): Boolean = userTaps?.launchedForUser(arrival, held.helper.pid, launchValidMs) == true
 
     /**
      * The user took an app of the agent display onto the main one: its sound comes back, for what

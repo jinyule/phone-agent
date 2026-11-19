@@ -38,7 +38,7 @@ class SpillJudgeTest {
         vararg arrivals: MainArrival,
         watch: SpillJudge.Watch = this.watch,
         taps: List<Tap> = emptyList(),
-    ) = SpillJudge.decide(arrivals.toList(), watch, OWN, homes, taps)
+    ) = SpillJudge.decide(arrivals.toList(), watch, OWN, homes, SpillJudge.Hand(taps))
 
     @Test
     fun aNewTaskOnTheMainDisplayRightAfterTheActionIsPulledBack() {

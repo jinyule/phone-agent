@@ -53,7 +53,7 @@ class SpillWatchOwnAppTest {
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.userTap(SINCE + 100, own)
-                rig.host.userTaps.ownLaunch(SINCE + 100)
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
                 rig.up(settings)
             }
 
@@ -86,8 +86,8 @@ class SpillWatchOwnAppTest {
             // The start this app recorded failed; Settings then comes up from the action.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
-                rig.host.userTaps.ownLaunch(SINCE + 100)
-                rig.host.userTaps.revokeOwnLaunch(SINCE + 100)
+                val start = rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.host.userTaps.revoke(start)
                 rig.up(settings)
             }
 

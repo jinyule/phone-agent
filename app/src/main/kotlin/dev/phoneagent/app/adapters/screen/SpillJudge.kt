@@ -33,6 +33,9 @@ import dev.phoneagent.privileged.ArrivalKeys
  * - one no longer on the main display;
  * - one that came after the user went to a home app, or tapped the main display, within the
  *   watch: the user opened it, and a spill of its task before it is theirs too;
+ * - one this app started for the user ([Hand.launched], [UserTaps.launchedForUser]), and the rest of
+ *   its task: a spill of it before, its later pages; not another task, also not of the same app,
+ *   nor the other apps that came up after it;
  * - the task that was on top before the action, on top again without a new page (it shows again
  *   when the one above it goes).
  *
@@ -69,6 +72,17 @@ internal object SpillJudge {
         fun covers(at: Long): Boolean = at in since..since + windowMs
     }
 
+    /**
+     * What shows the user's own hand on the main display: their [taps], and [launched], whether
+     * this app started an arrival for them ([UserTaps.launchedForUser]). [decide] asks [launched]
+     * once for each arrival that could be a spill, oldest first, but not for those of a task it
+     * said yes to before; it is the only thing [decide] reads that is not pure.
+     */
+    class Hand(
+        val taps: List<Tap>,
+        val launched: (MainArrival) -> Boolean = { false },
+    )
+
     /** What to do about one [arrival]. */
     sealed interface Verdict {
         /** The arrival judged. */
@@ -102,24 +116,30 @@ internal object SpillJudge {
     /**
      * The verdicts on [arrivals] for [watch], one per task (its last arrival that has one), in the
      * order of those arrivals. [ownPackage], this app, and [homePackages] are never spills, nor is
-     * a task started with this app; arrivals of [homePackages] are the user going home; [userTaps]
-     * are the user's taps on the main display.
+     * a task started with this app; arrivals of [homePackages] are the user going home; [user] is
+     * the user's hand on the main display.
      */
     fun decide(
         arrivals: List<MainArrival>,
         watch: Watch,
         ownPackage: String,
         homePackages: Set<String>,
-        userTaps: List<Tap>,
+        user: Hand,
     ): List<Verdict> {
+        val userTaps = user.taps
         val ordered = arrivals.sortedBy { it.at }
         val homeReturns = ordered.filter { it.packageName in homePackages }.map { it.at }
         val excluded = homePackages + ownPackage
         val verdicts = LinkedHashMap<Int, Verdict>()
+        // The tasks this app started for the user: the rest of each is theirs too.
+        val launchedTasks = HashSet<Int>()
         // A task started with this app: its page opened another app's in its own task, the user's link.
         for (arrival in ordered.filter { it.basePackage != ownPackage }) {
             if (outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
-            if (openedByTheUser(arrival, watch, userTaps, homeReturns)) {
+            // Asked first, so that this app's start is matched with the first arrival of its app.
+            val launched = arrival.taskId in launchedTasks || user.launched(arrival)
+            if (launched) launchedTasks += arrival.taskId
+            if (launched || openedByTheUser(arrival, watch, userTaps, homeReturns)) {
                 // The user opened it again: what of its task spilled before is theirs now.
                 if (verdicts[arrival.taskId] is Verdict.PullBack) verdicts.remove(arrival.taskId)
             } else {
@@ -140,12 +160,21 @@ internal object SpillJudge {
     ): Verdict? =
         when {
             // The user taps it already: it is theirs now.
-            userTaps.any { it.at >= arrival.at && it.packageName == arrival.packageName } -> Verdict.InUse(arrival)
+            tappedSince(arrival, userTaps) -> Verdict.InUse(arrival)
 
             arrival.taskId == watch.topBefore -> if (arrival.sameTask) Verdict.InUse(arrival) else null
 
             else -> Verdict.PullBack(arrival)
         }
+
+    /**
+     * Whether the user tapped [arrival]'s app at or after it came up, among [userTaps]: it is theirs
+     * now, and left with them ([Verdict.InUse]).
+     */
+    fun tappedSince(
+        arrival: MainArrival,
+        userTaps: List<Tap>,
+    ): Boolean = userTaps.any { it.at >= arrival.at && it.packageName == arrival.packageName }
 
     private fun outside(
         arrival: MainArrival,

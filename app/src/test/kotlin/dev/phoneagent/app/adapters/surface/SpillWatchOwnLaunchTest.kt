@@ -1,0 +1,172 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.adapters.surface
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
+import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.core.ports.ActionOutcome
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * This app starting another app for the user ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch],
+ * WP14 C r3 item 4): its first arrival within the time given, by when it came up, and the rest of
+ * its task are the user's, whether or not a watch was open as it started; another app, or another
+ * task of the same app, still spills. The cells of wp04 (p3, p3b) and Codex.
+ */
+@RunWith(AndroidJUnit4::class)
+class SpillWatchOwnLaunchTest {
+    private val rig = SpillRig()
+    private val config = SurfaceConfig(ownLaunchValidMs = VALID_MS)
+
+    /** Settings in a new task of its own. */
+    private val settings = rig.spill.copy(taskId = 8, packageName = SETTINGS, basePackage = SETTINGS)
+
+    private fun TestScope.watch() = rig.watch(this, config)
+
+    /**
+     * An action, then this app starts Settings at [link] and the next action starts at [next];
+     * Settings comes up 400 ms after the link.
+     */
+    private suspend fun SpillWatch.linkThenNextActionAt(
+        link: Long,
+        next: Long,
+    ): ActionOutcome {
+        act(rig.tap, null)
+        rig.system.now = link
+        rig.host.userTaps.ownLaunch(link, SETTINGS)
+        rig.system.now = next
+        rig.inner.during = { rig.up(settings.copy(at = link + 400)) }
+        return act(rig.tap, null)
+    }
+
+    @Test
+    fun anAppThisAppStartedJustBeforeTheNextActionIsLeftWithTheUser() =
+        runTest(timeout = 30.seconds) {
+            // wp04's p3: the start is before the next watch's since.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+
+            val outcome = watch().linkThenNextActionAt(link = SINCE + 3_000, next = SINCE + 3_100)
+
+            assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
+            assertEquals(emptyList<String>(), rig.moves)
+            assertEquals(emptyList<String>(), rig.held.mutes())
+        }
+
+    @Test
+    fun anAppThisAppStartedJustAfterTheNextActionStartedIsLeftWithTheUser() =
+        runTest(timeout = 30.seconds) {
+            // p3's control.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+
+            watch().linkThenNextActionAt(link = SINCE + 3_150, next = SINCE + 3_100)
+
+            assertEquals(emptyList<String>(), rig.moves)
+        }
+
+    @Test
+    fun anAppThisAppStartedAfterTheLastWindowIsLeftWithTheUser() =
+        runTest(timeout = 30.seconds) {
+            // Codex's cell: the first window ends at 16000, Settings is started at 17000, the next
+            // watch opens at 17100 and Settings comes up at 17400.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+
+            watch().linkThenNextActionAt(link = SINCE + 7_000, next = SINCE + 7_100)
+
+            assertEquals(emptyList<String>(), rig.moves)
+            assertEquals(emptyList<String>(), rig.held.mutes())
+        }
+
+    @Test
+    fun aSpillOfAnotherAppAfterAnAppThisAppStartedIsStillMovedBack() =
+        runTest(timeout = 30.seconds) {
+            // wp04's p3b: the user's link on this app's page starts Settings; the action makes CHAT spill.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 200))
+                rig.up(rig.spill)
+            }
+
+            val outcome = watch().act(rig.tap, null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(listOf("moveTask 7 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun anotherTaskOfTheAppThisAppStartedIsMovedBack() =
+        runTest(timeout = 30.seconds) {
+            // Codex's ProposedLeaseRuleProbe: the app and the time alone would let a second,
+            // independent arrival of Settings within the time go too.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 400))
+                rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun theNextPagesOfTheTaskThisAppStartedAreTheUsersToo() =
+        runTest(timeout = 30.seconds) {
+            // Settings goes on from the page it was started at to another one, by itself.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 400))
+                rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN, sameTask = true))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.moves)
+        }
+
+    @Test
+    fun anAppThisAppStartedIsLeftWithTheUserWhenItsArrivalIsReadLate() =
+        runTest(timeout = 30.seconds) {
+            // Settings came up within the time of the start; the action ends long after that.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 100 + VALID_MS))
+                rig.system.now = SINCE + 100 + VALID_MS + 3_000
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.moves)
+        }
+
+    @Test
+    fun anAppThatComesUpAfterTheTimeOfTheStartIsMovedBack() =
+        runTest(timeout = 30.seconds) {
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 100 + VALID_MS + 1))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
+        }
+
+    private companion object {
+        const val SETTINGS = "com.android.settings"
+        const val VALID_MS = 2_000L
+    }
+}

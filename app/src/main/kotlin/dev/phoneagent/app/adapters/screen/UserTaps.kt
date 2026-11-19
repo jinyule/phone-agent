@@ -5,11 +5,13 @@
  *
  * Modified by PhoneAgent contributors: the recording of the user's taps on the main display
  * (watchUserTaps) rewritten in English as a class fed by the accessibility service; every tap is
- * kept at its event time; this app starting another app for the user is kept as a tap too.
+ * kept at its event time; this app starting another app for the user is kept apart, for that
+ * app's first arrival only.
  */
 package dev.phoneagent.app.adapters.screen
 
 import android.view.accessibility.AccessibilityEvent
+import dev.phoneagent.app.helper.MainArrival
 
 /**
  * The user's taps on the main display, for [SpillJudge] (WP14 design §4.2): an event that
@@ -17,8 +19,8 @@ import android.view.accessibility.AccessibilityEvent
  * ([recordUntil]). Only its time and package are kept, at most [KEPT] (the oldest go first), in
  * memory; nothing of them is logged. A click in [ownPackage] is not kept: this app's own controls
  * are not the user opening another app; the system's touch events carry no such package. This app
- * starting another app for the user is kept, as a tap in [ownPackage] ([ownLaunch]).
- * Thread-safe.
+ * starting another app for the user is kept apart ([ownLaunch]): it vouches only for that app's
+ * first arrival. Thread-safe.
  */
 internal class UserTaps(
     private val ownPackage: String,
@@ -50,18 +52,70 @@ internal class UserTaps(
         while (taps.size > KEPT) taps.removeFirst()
     }
 
+    /** Guarded by [taps]: this app's starts for the user, oldest first, at most [LAUNCHES_KEPT]. */
+    private val launches = ArrayDeque<OwnLaunch>()
+
+    /** Guarded by [taps]: the arrival each of [launches] was matched with ([launchedForUser]). */
+    private val matched = HashMap<OwnLaunch, ArrivalId>()
+
     /**
-     * This app starts another app on the main display for the user at [at] (a link on its own page):
-     * kept as the user's hand, a tap in [ownPackage], up to the end a watch asked for like a tap.
-     * Never for the agent's own starts. [revokeOwnLaunch] when the start fails.
+     * This app starts [packageName] on the main display for the user at [at] (`uptimeMillis`, read
+     * before the start; a link on its own page). Never for the agent's own starts. Kept whether or
+     * not a watch is open, and not as a tap: it vouches only for the first arrival of
+     * [packageName] within the time [launchedForUser] is given, and not for other apps. At most
+     * [LAUNCHES_KEPT] are kept, the oldest go first. [revoke] the result when the start fails.
      */
-    fun ownLaunch(at: Long) {
-        synchronized(taps) { if (at <= until) kept(SpillJudge.Tap(at, ownPackage)) }
+    fun ownLaunch(
+        at: Long,
+        packageName: String,
+    ): OwnLaunch {
+        val launch = OwnLaunch(at, packageName)
+        synchronized(taps) {
+            launches.addLast(launch)
+            while (launches.size > LAUNCHES_KEPT) matched.remove(launches.removeFirst())
+        }
+        return launch
     }
 
-    /** The start [ownLaunch] kept at [at] failed: it is no sign of the user's hand. */
-    fun revokeOwnLaunch(at: Long) {
-        synchronized(taps) { taps.remove(SpillJudge.Tap(at, ownPackage)) }
+    /**
+     * The start [launch] stands for failed: from now on it vouches for no arrival, also not for
+     * one it was matched with. Revoking it again, or one no longer kept, does nothing.
+     */
+    fun revoke(launch: OwnLaunch) {
+        synchronized(taps) {
+            launches.remove(launch)
+            matched.remove(launch)
+        }
+    }
+
+    /**
+     * Whether [arrival], numbered by the helper with pid [helper], came from one of this app's
+     * starts for the user ([ownLaunch]): one matched with it already, or else the oldest one not
+     * matched yet whose package is the arrival's (its top page's or its task's) and that started at
+     * most [validMs] before the arrival came up ([MainArrival.at]: however late it is read). That
+     * one is matched with it from now on, by the helper and the arrival's number, so the same
+     * arrival read again is still answered yes, and any other arrival of that package no. Called
+     * for the arrivals oldest first, the first one is the one matched.
+     */
+    fun launchedForUser(
+        arrival: MainArrival,
+        helper: Int,
+        validMs: Long,
+    ): Boolean {
+        val id = ArrivalId(helper, arrival.seq)
+        val packages = setOfNotNull(arrival.packageName, arrival.basePackage)
+        return synchronized(taps) {
+            if (id in matched.values) {
+                true
+            } else {
+                val launch =
+                    launches.firstOrNull { launch ->
+                        launch !in matched && launch.packageName in packages && arrival.at - launch.at in 0..validMs
+                    }
+                if (launch != null) matched[launch] = id
+                launch != null
+            }
+        }
     }
 
     /** The taps kept, oldest first. */
@@ -70,5 +124,23 @@ internal class UserTaps(
     internal companion object {
         /** How many taps are kept at most. */
         const val KEPT: Int = 32
+
+        /** How many of this app's starts for the user are kept at most. */
+        const val LAUNCHES_KEPT: Int = 8
     }
 }
+
+/**
+ * This app starting [packageName] for the user at [at] ([UserTaps.ownLaunch]); the handle to
+ * [UserTaps.revoke] it with. Each start is its own, also when another one has the same fields.
+ */
+internal class OwnLaunch(
+    val at: Long,
+    val packageName: String,
+)
+
+/** An arrival as [UserTaps] matches it: the helper's pid and the helper's number of it. */
+private data class ArrivalId(
+    val helper: Int,
+    val seq: Long,
+)

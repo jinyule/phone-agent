@@ -656,6 +656,8 @@ class HelperSurfacesTest {
                 { SurfaceConfig(probeWindowWaitMs = 3_001) },
                 { SurfaceConfig(spillWindowMs = 999) },
                 { SurfaceConfig(spillWindowMs = 30_001) },
+                { SurfaceConfig(ownLaunchValidMs = 0) },
+                { SurfaceConfig(ownLaunchValidMs = 30_001) },
             )
         val accepted = bad.withIndex().filter { (_, make) -> runCatching(make).isSuccess }.map { it.index }
 
@@ -664,6 +666,8 @@ class HelperSurfacesTest {
         SurfaceConfig(capabilityWaitMs = 6_000)
         SurfaceConfig(spillWindowMs = 1_000)
         SurfaceConfig(spillWindowMs = 30_000)
+        SurfaceConfig(ownLaunchValidMs = 1)
+        SurfaceConfig(ownLaunchValidMs = 30_000)
     }
 
     private companion object {
