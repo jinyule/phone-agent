@@ -2,10 +2,12 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionCorruptedException
 import dev.phoneagent.core.session.SessionFiles
-import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.eval.evidence.AgentLog
+import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.PhoneLog
 import dev.phoneagent.eval.evidence.RunEvidence
 import dev.phoneagent.eval.evidence.RunMode
@@ -24,6 +26,8 @@ import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.task.TaskLoader
 import dev.phoneagent.eval.task.TaskRules
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Path
 
 /**
@@ -36,7 +40,10 @@ import java.nio.file.Path
  *
  * A run whose phone log is missing counts only when [RUN_RECORD] gives the harness's reason; then it
  * has no judgment. Each log's header must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and
- * `pcTaskId` in mode A; [RunRecord]): a log of another task is a broken run directory. Anything else the harness should have written and did not is a [HarnessException].
+ * `pcTaskId` in mode A; [RunRecord]): a log of another task is a broken run directory. A log cut
+ * before its task/start is whole fails its run, which counts (D-b), and the batch goes on; a whole
+ * header of it still names the task. Anything else the harness should have written and did not is a
+ * [HarnessException].
  */
 internal class OfflineJudge(
     private val tasksDir: Path,
@@ -99,7 +106,7 @@ internal class OfflineJudge(
             val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
             return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
         }
-        val phoneLog = owned(log(files, phoneFile), phoneFile, record.phoneTaskId, "phoneTaskId")
+        val phoneLog = log(files, phoneFile, record.phoneTaskId, "phoneTaskId")
         val pcLog = if (run.mode == RunMode.A) pcLog(files, dir, record) else null
         val agentLog = (pcLog ?: phoneLog).records
         val evidence =
@@ -111,8 +118,8 @@ internal class OfflineJudge(
                 before = EvidenceJson.snapshotOf(dir.resolve(DEVICE_BEFORE), files.read(dir.resolve(DEVICE_BEFORE))),
                 after = EvidenceJson.snapshotOf(dir.resolve(DEVICE_AFTER), files.read(dir.resolve(DEVICE_AFTER))),
                 web = EvidenceJson.webEventsOf(dir.resolve(WEB_EVENTS), files.read(dir.resolve(WEB_EVENTS))),
-                phoneTail = phoneLog.truncatedTail,
-                agentTail = pcLog?.truncatedTail,
+                phoneCut = phoneLog.cut,
+                agentCut = pcLog?.cut,
             )
         val judgment = judge.judgmentOf(evidence)
         files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
@@ -135,35 +142,99 @@ internal class OfflineJudge(
         files: RunFiles,
         dir: Path,
         record: RunRecord,
-    ): SessionLog {
+    ): ReadLog {
         val file = dir.resolve(PC_SESSION).resolve(SessionFiles.LOG_FILE)
-        return owned(log(files, file), file, record.pcTaskId, "pcTaskId")
+        return log(files, file, record.pcTaskId, "pcTaskId")
     }
 
-    /** [log], read from [file], once its header names the task [RUN_RECORD] gives as [field]. */
-    private fun owned(
-        log: SessionLog,
-        file: Path,
-        expected: TaskId?,
-        field: String,
-    ): SessionLog {
-        val id = expected ?: badFile(file, "is a log, yet $RUN_RECORD gives no $field")
-        val logged = log.header.taskId
-        if (logged != id) badFile(file, "is the log of task '$logged', not of the $field '$id' in $RUN_RECORD")
-        return log
-    }
-
+    /**
+     * The log in [file], once [RUN_RECORD] gives its task as [field] and its header, when whole, names
+     * that task. A log that stops before a whole record, the task/start, was cut (D-b): the file is
+     * empty, its header is cut, or a whole header has nothing or part of a line after it. Its run fails
+     * and counts. Any other log core cannot read, a whole line of it unreadable, breaks the run directory.
+     */
     private fun log(
         files: RunFiles,
         file: Path,
-    ): SessionLog =
+        expected: TaskId?,
+        field: String,
+    ): ReadLog {
+        val id = expected ?: badFile(file, "is a log, yet $RUN_RECORD gives no $field")
+        val bytes = files.bytes(file)
+        val headerEnd = bytes.newlineFrom(0)
+        val read =
+            when {
+                headerEnd < 0 -> ReadLog(null, emptyList(), LogCut.BeforeStart)
+                bytes.newlineFrom(headerEnd + 1) < 0 -> headerOnly(file, bytes, headerEnd)
+                else -> whole(file, bytes)
+            }
+        val logged = read.taskId ?: return read
+        if (logged != id) badFile(file, "is the log of task '$logged', not of the $field '$id' in $RUN_RECORD")
+        return read
+    }
+
+    /** A log whose header, `bytes` up to [headerEnd], is its only whole line: cut before its task/start. */
+    private fun headerOnly(
+        file: Path,
+        bytes: ByteArray,
+        headerEnd: Int,
+    ): ReadLog {
+        val header = corrupted(file) { codec.decodeHeader(headerText(bytes, headerEnd)) }
+        return ReadLog(header.taskId, emptyList(), LogCut.BeforeStart)
+    }
+
+    private fun whole(
+        file: Path,
+        bytes: ByteArray,
+    ): ReadLog {
+        val log = corrupted(file) { codec.read(bytes) }
+        return ReadLog(log.header.taskId, log.records, log.truncatedTail?.let(LogCut::Tail))
+    }
+
+    private inline fun <T> corrupted(
+        file: Path,
+        read: () -> T,
+    ): T =
         try {
-            codec.read(files.bytes(file))
+            read()
         } catch (corrupted: SessionLogException) {
             // A log core cannot read cannot be judged; the run directory is broken, not the run.
             throw HarnessException("$file: ${corrupted.message}", corrupted)
         }
+
+    /**
+     * A log as the judge reads it: the task its header names (`null`: the header was cut), its records
+     * and where it stops short.
+     */
+    private class ReadLog(
+        val taskId: TaskId?,
+        val records: List<SessionRecord>,
+        val cut: LogCut?,
+    )
 }
+
+/** The index of the first newline in these bytes from [from] on, or -1. */
+private fun ByteArray.newlineFrom(from: Int): Int {
+    for (index in from until size) if (this[index] == NEWLINE) return index
+    return -1
+}
+
+/** The first [end] bytes as strict UTF-8, as core decodes a line; a header core would refuse otherwise. */
+private fun headerText(
+    bytes: ByteArray,
+    end: Int,
+): String =
+    try {
+        Charsets.UTF_8
+            .newDecoder()
+            .decode(ByteBuffer.wrap(bytes, 0, end))
+            .toString()
+    } catch (notUtf8: CharacterCodingException) {
+        // Reported as core reports a header that is not UTF-8.
+        throw SessionCorruptedException(1, "not UTF-8", notUtf8)
+    }
+
+private const val NEWLINE = '\n'.code.toByte()
 
 private fun <T> loaded(load: () -> T): T =
     try {

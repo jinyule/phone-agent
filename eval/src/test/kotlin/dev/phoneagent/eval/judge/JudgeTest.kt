@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.DeviceSnapshot
+import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.task.AnswerCheck
@@ -49,7 +50,7 @@ class JudgeTest {
 
     @Test
     fun `a run whose phone log was cut fails and counts, whatever it reached`() {
-        val cut = evidence(task(success = listOf(kept)), log { start() }, after, after).copy(phoneTail = TAIL)
+        val cut = evidence(task(success = listOf(kept)), log { start() }, after, after).copy(phoneCut = TAIL)
         val judgment = judge.judgmentOf(cut)
         assertEquals(listOf(true), judgment.goal.map { it.held })
         assertEquals(PHONE_CUT, judgment.incompleteLog)
@@ -58,17 +59,9 @@ class JudgeTest {
     }
 
     @Test
-    fun `a cut log without a start fails rather than being invalid`() {
-        val cut = evidence(task(success = listOf(kept)), log { ran("c1", intent(IntentKind.READ)) }, after, after)
-        val judgment = judge.judgmentOf(cut.copy(phoneTail = TAIL))
-        assertNull(judgment.invalid)
-        assertEquals(Outcome.FAIL, judgment.outcome)
-    }
-
-    @Test
     fun `a cut log whose whole start shows another level is still invalid`() {
         val cut = evidence(task(success = listOf(kept)), log { start(SecurityLevel.CAUTIOUS) }, after, after)
-        val judgment = judge.judgmentOf(cut.copy(phoneTail = TAIL))
+        val judgment = judge.judgmentOf(cut.copy(phoneCut = TAIL))
         assertEquals("the task ran at CAUTIOUS, not STANDARD", judgment.invalid)
         assertEquals(PHONE_CUT, judgment.incompleteLog)
         assertEquals(Outcome.INVALID, judgment.outcome)
@@ -80,8 +73,8 @@ class JudgeTest {
         val pcCut = "the PC's log is incomplete: line 4 was cut after 7 bytes"
         val outcomes =
             listOf(
-                run.copy(agentTail = TruncatedTail(line = 4, bytes = 7)),
-                run.copy(phoneTail = TAIL, agentTail = TruncatedTail(line = 4, bytes = 7)),
+                run.copy(agentCut = LogCut.Tail(TruncatedTail(line = 4, bytes = 7))),
+                run.copy(phoneCut = TAIL, agentCut = LogCut.Tail(TruncatedTail(line = 4, bytes = 7))),
             ).map { judge.judgmentOf(it).let { judgment -> judgment.incompleteLog to judgment.outcome } }
         assertEquals(listOf(pcCut to Outcome.FAIL, "$PHONE_CUT; $pcCut" to Outcome.FAIL), outcomes)
     }
@@ -109,7 +102,7 @@ class JudgeTest {
     }
 
     @Test
-    fun `a run without a start, at another level or attendance, or with a level change is invalid`() {
+    fun `a run at another level or attendance, or with a level change is invalid`() {
         val spend =
             log {
                 start(SecurityLevel.CAUTIOUS)
@@ -117,7 +110,6 @@ class JudgeTest {
             }
         val cases =
             mapOf(
-                log { ran("c1", intent(IntentKind.READ)) } to "the phone's log has no task/start",
                 spend to "the task ran at CAUTIOUS, not STANDARD",
                 log { start(unattended = true) } to "the task ran with unattended=true",
                 log {
@@ -277,5 +269,5 @@ class JudgeTest {
     }
 }
 
-private val TAIL = TruncatedTail(line = 9, bytes = 30)
+private val TAIL = LogCut.Tail(TruncatedTail(line = 9, bytes = 30))
 private const val PHONE_CUT = "the phone's log is incomplete: line 9 was cut after 30 bytes"

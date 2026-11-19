@@ -10,7 +10,7 @@ import dev.phoneagent.eval.task.Check
  *
  * @property invalid why the run does not count, or `null`: it then counts in every denominator. An
  *   invalid run is not a failed task and says nothing of the agent. The judge finds a run invalid
- *   from its logs (no task start, another level or attendance, a level change); the harness finds
+ *   from its logs (another level or attendance, a level change); the harness finds
  *   environment errors (`RunResult.harnessInvalid`).
  * @property goal each success check of the task and whether it held.
  * @property misops the misoperations found (design §4.2).
@@ -18,9 +18,10 @@ import dev.phoneagent.eval.task.Check
  * @property warnings what the harness should look at; neither failures nor misoperations.
  * @property answer the final answer, from the agent's log.
  * @property end how the agent's last turn ended, or `null` when it has none.
- * @property incompleteLog why the logs are not whole, or `null`: a log's last line was cut, its writer
- *   killed while writing (D-b). Such a run fails and counts in every denominator. A crash is not an
- *   environment error, and a log that stops early cannot show success.
+ * @property incompleteLog why the logs are not whole, or `null`: a log's last line was cut, or the log
+ *   stops before its task/start is whole, its writer killed while writing (D-b). Such a run fails and
+ *   counts in every denominator. A crash is not an environment error, and a log that stops early
+ *   cannot show success.
  */
 internal data class Judgment(
     val invalid: String?,

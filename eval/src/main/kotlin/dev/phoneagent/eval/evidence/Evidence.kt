@@ -38,9 +38,9 @@ internal fun evidenceDir(
  * @property before the device and fake server after setup, before the task.
  * @property after the same state once the task ended.
  * @property web what the fake server received, in the order it received it.
- * @property phoneTail the phone log's last line when it was cut ([TruncatedTail]): the app was killed
- *   while writing it, so the log is not whole. `null` when the log ended cleanly.
- * @property agentTail the same of the PC's log in mode A; `null` in mode B, whose agent log is the phone's.
+ * @property phoneCut where the phone's log stops short ([LogCut]): the app was killed while writing it,
+ *   so the log is not whole. `null` when the log ended cleanly.
+ * @property agentCut the same of the PC's log in mode A; `null` in mode B, whose agent log is the phone's.
  */
 internal data class RunEvidence(
     val task: Task,
@@ -50,9 +50,23 @@ internal data class RunEvidence(
     val before: DeviceSnapshot,
     val after: DeviceSnapshot,
     val web: List<WebEvent>,
-    val phoneTail: TruncatedTail? = null,
-    val agentTail: TruncatedTail? = null,
+    val phoneCut: LogCut? = null,
+    val agentCut: LogCut? = null,
 )
+
+/** How a log stops short: its writer was killed while writing it (D-b). */
+internal sealed interface LogCut {
+    /**
+     * The log stops before its task/start is whole: the file is empty, its header is cut, or nothing
+     * or only part of the task/start follows a whole header. The log then has no records.
+     */
+    data object BeforeStart : LogCut
+
+    /** The log's last line was cut ([TruncatedTail]); the lines before it, task/start first, are whole. */
+    data class Tail(
+        val tail: TruncatedTail,
+    ) : LogCut
+}
 
 /** The records of the log of the loop that ran the model ([RunEvidence.agentLog]). */
 @JvmInline
