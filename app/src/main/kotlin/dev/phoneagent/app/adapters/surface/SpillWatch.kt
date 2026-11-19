@@ -63,8 +63,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   it is never moved, and the effect stays.
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
  * judgment of the screen withholds them. An app this app started for the user ([UserTaps.ownLaunch])
- * is no spill: its first arrival within [SurfaceConfig.ownLaunchValidMs] of the start, and the rest
- * of that task, whether or not a watch was open as it started.
+ * is no spill: its first arrival within [SurfaceConfig.ownLaunchValidMs] of the start, and the next
+ * pages of that task while it stays on top, whether or not a watch was open as it started.
  *
  * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
  * window is open, that action's arrivals are judged again, with the taps recorded since. So they

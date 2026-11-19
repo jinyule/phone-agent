@@ -8,6 +8,7 @@ import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.SnapshotOptions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -18,9 +19,11 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * This app starting another app for the user ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch],
- * WP14 C r3 item 4): its first arrival within the time given, by when it came up, and the rest of
- * its task are the user's, whether or not a watch was open as it started; another app, or another
- * task of the same app, still spills. The cells of wp04 (p3, p3b) and Codex.
+ * WP14 C r3 item 4): its first arrival within the time given, by when it came up, and the next
+ * pages of its task while it stays on top are the user's, whether or not a watch was open as it
+ * started; another app, or another task of the same app, still spills. The first arrival read uses
+ * the start up, also one that is no spill or after the window (C r4 K1); the task back on top after
+ * another app is judged again. The cells of wp04 (p3, p3b, C r3 N1) and Codex (C r3 S1).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchOwnLaunchTest {
@@ -163,6 +166,94 @@ class SpillWatchOwnLaunchTest {
             watch().act(rig.tap, null)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun aStartWhoseFirstArrivalIsGoneByTheReadVouchesForNoOtherTaskOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r3 N1 (a); anotherTaskOfTheAppThisAppStartedIsMovedBack is its control.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 400))
+                // The user closes the Settings task this app started before the action ends.
+                rig.helper.on[8] = -1
+                rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun aStartWhoseFirstArrivalCameUpAfterTheWindowVouchesForNoArrivalOfTheNextWatch() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r3 S1 across two watches: the window ends at SINCE + 6000; Settings, started
+            // at SINCE + 5950, comes up at SINCE + 6050, read as the action ends; the next watch opens
+            // at SINCE + 6200 and another task of Settings comes up in it.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 5_950, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 6_050))
+                rig.system.now = SINCE + 6_100
+            }
+            watch.act(rig.tap, null)
+            rig.system.now = SINCE + 6_200
+            rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_400)) }
+
+            watch.act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun theTaskThisAppStartedOnTopAgainAfterAnotherAppIsJudgedAgain() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r3 S1 within one task: its next page is the user's (as in
+            // theNextPagesOfTheTaskThisAppStartedAreTheUsersToo); once another app came up on top of
+            // it, its task coming up again with no sign of the user's hand is a spill.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 200))
+                rig.up(settings.copy(at = SINCE + 210, from = SpillJudge.MAIN, sameTask = true))
+                rig.system.now = SINCE + 250
+            }
+            watch.act(rig.tap, null)
+            val first = rig.moves.toList()
+            rig.up(rig.spill.copy(taskId = 7, at = SINCE + 400))
+            rig.up(settings.copy(at = SINCE + 450, from = SpillJudge.MAIN))
+            rig.system.now = SINCE + 500
+
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals("the start and its next page", emptyList<String>(), first)
+            assertEquals(listOf("moveTask 7 $AGENT", "moveTask 8 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun anAcceptedGapAStartWhoseAppCameUpBetweenTwoWatchesVouchesForTheNextArrivalOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r3 N1 (b), pinned as it is (fix list C r4 K1, phase1 §3.8): this app starts
+            // Settings at SINCE + 7000, after the first window; it is on top at SINCE + 7300 with no
+            // watch open, so the helper records no arrival of it, and the app cannot see one. The
+            // next action makes another task of Settings come up, 800 ms after the start: the start
+            // vouches for it. Closing this needs the helper to record outside a window too.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            watch.act(rig.tap, null)
+            rig.system.now = SINCE + 7_000
+            rig.host.userTaps.ownLaunch(SINCE + 7_000, SETTINGS)
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 8
+            rig.system.now = SINCE + 7_500
+            rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 7_800)) }
+
+            watch.act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.moves)
         }
 
     private companion object {

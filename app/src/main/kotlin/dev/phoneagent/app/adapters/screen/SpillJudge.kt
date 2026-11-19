@@ -33,9 +33,10 @@ import dev.phoneagent.privileged.ArrivalKeys
  * - one no longer on the main display;
  * - one that came after the user went to a home app, or tapped the main display, within the
  *   watch: the user opened it, and a spill of its task before it is theirs too;
- * - one this app started for the user ([Hand.launched], [UserTaps.launchedForUser]), and the rest of
- *   its task: a spill of it before, its later pages; not another task, also not of the same app,
- *   nor the other apps that came up after it;
+ * - one this app started for the user ([Hand.launched], [UserTaps.launchedForUser]), and of its
+ *   task a spill before it and the next pages while the task stays on top; not the task on top
+ *   again after another app, not another task, also not of the same app, nor the other apps that
+ *   came up after it;
  * - the task that was on top before the action, on top again without a new page (it shows again
  *   when the one above it goes).
  *
@@ -75,8 +76,11 @@ internal object SpillJudge {
     /**
      * What shows the user's own hand on the main display: their [taps], and [launched], whether
      * this app started an arrival for them ([UserTaps.launchedForUser]). [decide] asks [launched]
-     * once for each arrival that could be a spill, oldest first, but not for those of a task it
-     * said yes to before; it is the only thing [decide] reads that is not pure.
+     * once for each arrival it is given whose task was not started with this app, oldest first,
+     * also for one outside the watch or that is no spill (gone by the read, not an ordinary page,
+     * from another display), so that a start is matched with the first arrival of its app; but not
+     * for the next pages of a task it said yes to while that task stays on top
+     * ([MainArrival.sameTask]). It is the only thing [decide] reads that is not pure.
      */
     class Hand(
         val taps: List<Tap>,
@@ -131,14 +135,16 @@ internal object SpillJudge {
         val homeReturns = ordered.filter { it.packageName in homePackages }.map { it.at }
         val excluded = homePackages + ownPackage
         val verdicts = LinkedHashMap<Int, Verdict>()
-        // The tasks this app started for the user: the rest of each is theirs too.
+        // The tasks on top that this app started for the user: their next pages are theirs too.
         val launchedTasks = HashSet<Int>()
         // A task started with this app: its page opened another app's in its own task, the user's link.
         for (arrival in ordered.filter { it.basePackage != ownPackage }) {
+            // Asked first, of every arrival read, so that this app's start is matched with the first
+            // arrival of its app, also one outside the watch or that is no spill. A task on top again
+            // after another app is asked again.
+            val launched = (arrival.sameTask && arrival.taskId in launchedTasks) || user.launched(arrival)
+            if (launched) launchedTasks += arrival.taskId else launchedTasks -= arrival.taskId
             if (outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
-            // Asked first, so that this app's start is matched with the first arrival of its app.
-            val launched = arrival.taskId in launchedTasks || user.launched(arrival)
-            if (launched) launchedTasks += arrival.taskId
             if (launched || openedByTheUser(arrival, watch, userTaps, homeReturns)) {
                 // The user opened it again: what of its task spilled before is theirs now.
                 if (verdicts[arrival.taskId] is Verdict.PullBack) verdicts.remove(arrival.taskId)
