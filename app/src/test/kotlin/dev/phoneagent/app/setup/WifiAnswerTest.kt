@@ -20,7 +20,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -171,14 +170,11 @@ class WifiAnswerTest {
             val flaky =
                 FlakyListener(failing = true) {
                     val dispatched = callbacks().single()
+                    // Whatever the callback throws, also once released, is handed to the test thread.
                     worker =
-                        thread(isDaemon = true) {
-                            try {
-                                dispatched.onAvailable(network)
-                            } catch (failed: IllegalStateException) {
-                                // Handed to the test thread: it was not released in time.
-                                failure.set(failed)
-                            }
+                        thread(start = false, isDaemon = true) { dispatched.onAvailable(network) }.apply {
+                            setUncaughtExceptionHandler { _, failed -> failure.set(failed) }
+                            start()
                         }
                     assertTrue(
                         "the callback is in the set",
@@ -195,7 +191,7 @@ class WifiAnswerTest {
                 worker?.join(TimeUnit.SECONDS.toMillis(BlockingNetwork.WAIT_S))
             }
             assertFalse("the callback ended", worker?.isAlive ?: true)
-            assertNull(failure.get())
+            failure.get()?.let { throw AssertionError("the callback failed on its thread", it) }
             flaky.failing = false
             monitor.refresh()
             runCurrent()
