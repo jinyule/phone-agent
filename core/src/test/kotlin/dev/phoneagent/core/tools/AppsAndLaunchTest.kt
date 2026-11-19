@@ -3,6 +3,7 @@ package dev.phoneagent.core.tools
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.testing.FakeCatalog
@@ -125,6 +126,39 @@ class AppsAndLaunchTest {
             }
 
         @Test
+        fun `a launch that did not restart its app says so once it opened, and a failure leaves it to its reason`() =
+            runTest {
+                val screen = FakeScreen()
+                val notRestarted = setOf(OutcomeNote.NOT_RESTARTED)
+                screen.onLaunch = {
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NEW_APP,
+                        screen.current,
+                        notes = notRestarted,
+                    )
+                }
+                val opened = launch("""{"app":"com.tencent.mm","cold":true}""", screen)
+                val failed =
+                    ActionOutcome.Status.Failed(
+                        "com.tencent.mm did not come to the front; it was not restarted",
+                    )
+                screen.onLaunch =
+                    { ActionOutcome(failed, ActionOutcome.Effect.NO_CHANGE, screen.current, notes = notRestarted) }
+                val notOpened = launch("""{"app":"com.tencent.mm","cold":true}""", screen)
+
+                assertEquals(
+                    "已重新打开 微信（com.tencent.mm），前台换成了另一个 App。" +
+                        "这次没有重启它的进程（App 在别处还有任务，或者重启没有成功），App 里原来的状态可能还在。",
+                    opened.text().lines().first(),
+                )
+                assertEquals(
+                    "没有做成：com.tencent.mm did not come to the front; it was not restarted。看一下现在的画面再决定下一步。",
+                    notOpened.text().lines().first(),
+                )
+            }
+
+        @Test
         fun `an app name is not a package name, so it is invalid and points to phone_apps`() =
             runTest {
                 val screen = FakeScreen()
@@ -179,8 +213,12 @@ class AppsAndLaunchTest {
             assertTrue(text("app").startsWith("包名"), text("app"))
             for (cold in listOf(def.description, text("cold"))) {
                 assertTrue(cold.contains("清掉这个 App 的任务栈"), cold)
-                // Both displays (WP14 D9): the helper restarts the process on the agent display only.
-                assertTrue(cold.contains("在后台屏上还会重启它的进程（App 同时开在别处时不重启）"), cold)
+                // Both displays (WP14 D9): the helper tries to restart the process on the agent display
+                // only, and the result says when it did not (WP14 D PR1 r1 S4).
+                assertTrue(
+                    cold.contains("在后台屏上还会尝试重启它的进程（App 在别处还有任务、或者重启没有成功时不重启，结果里会说明）"),
+                    cold,
+                )
                 assertFalse(cold.contains("（进程不重启）"), cold)
                 assertFalse(cold.contains("先结束"), cold)
             }

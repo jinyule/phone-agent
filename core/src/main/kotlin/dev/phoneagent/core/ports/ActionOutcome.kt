@@ -1,5 +1,7 @@
 package dev.phoneagent.core.ports
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -13,13 +15,17 @@ import kotlinx.serialization.Serializable
  *   read it at; `null` when it could not be read.
  * @property diff [after] compared with the snapshot the action was planned on, which [ScreenDiff.base]
  *   names; `null` when either is missing.
+ * @property notes what else is known about how it was done, whatever the [status]. Left out of the
+ *   encoding when empty, so logs written before it existed read and write the same.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 public data class ActionOutcome(
     val status: Status,
     val effect: Effect,
     val after: ScreenSnapshot? = null,
     val diff: ScreenDiff? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val notes: Set<OutcomeNote> = emptySet(),
 ) {
     /** Whether the action was carried out. */
     @Serializable
@@ -138,6 +144,17 @@ public data class ActionOutcome(
         /** Not determined (e.g. the action failed or the screen could not be read back). */
         UNKNOWN,
     }
+}
+
+/** Something an [ActionOutcome] says about how it was done, besides its status and effect. */
+@Serializable
+public enum class OutcomeNote {
+    /**
+     * A cold launch ([LaunchTarget.App.cold]) on the agent display that cleared the app's task but
+     * did not restart its process: the app has tasks elsewhere, or the restart failed. What the app
+     * kept in memory may still be there.
+     */
+    NOT_RESTARTED,
 }
 
 /**

@@ -11,6 +11,7 @@ import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.OcrLine
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -544,6 +545,22 @@ class PromptSurfaceTest {
                     .getValue(
                         "phone_launch",
                     ).execute(call("phone_launch", """{"app":"com.tencent.mm"}"""), ctx)
+            val warm = FakeScreen()
+            warm.onLaunch = {
+                ActionOutcome(
+                    ActionOutcome.Status.Ok,
+                    ActionOutcome.Effect.NEW_APP,
+                    warm.current,
+                    notes = setOf(OutcomeNote.NOT_RESTARTED),
+                )
+            }
+            val notRestarted =
+                tools
+                    .getValue("phone_launch")
+                    .execute(
+                        call("phone_launch", """{"app":"com.tencent.mm","cold":true}"""),
+                        FakeContext(warm, catalog),
+                    )
             Golden.assertMatches(
                 "results/apps-and-launch.expected.txt",
                 listOf(
@@ -551,6 +568,7 @@ class PromptSurfaceTest {
                     byName,
                     missing,
                     launched,
+                    notRestarted,
                 ).joinToString("\n\n=====\n\n") {
                     it.surface()
                 },

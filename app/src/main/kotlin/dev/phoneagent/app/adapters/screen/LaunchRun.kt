@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 
@@ -10,7 +11,8 @@ import dev.phoneagent.core.ports.SurfaceKind
  * (`ScreenSystem.start` passes the launch display id and whether a cold start is asked for), wait
  * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
  * screen, `null` before any), and diff [base] with the screen after. An app is opened when it
- * reached the front during the wait or is on top of the read back.
+ * reached the front during the wait or is on top of the read back. A start the helper did warm
+ * although a cold one was asked for carries [OutcomeNote.NOT_RESTARTED], opened or not.
  */
 internal class LaunchRun(
     private val parts: PortParts,
@@ -92,7 +94,8 @@ internal class LaunchRun(
                 ActionOutcome.Status.Ok
             }
         val diff = base?.let { parts.analyzer.diff(it.snapshot, after) }
-        return ActionOutcome(status, before.effectOf(after), after = after, diff = diff)
+        val notes = if (warm) setOf(OutcomeNote.NOT_RESTARTED) else emptySet()
+        return ActionOutcome(status, before.effectOf(after), after = after, diff = diff, notes = notes)
     }
 
     private companion object {
@@ -102,7 +105,10 @@ internal class LaunchRun(
          */
         const val COLD_NOT_RESTARTED = "; a cold launch only clears its task, the process was not restarted"
 
-        /** Added to a failed launch the helper started without the cold restart asked for (WP14 §3.6). */
-        const val STARTED_WARM = "; the app also runs elsewhere, so it was not restarted"
+        /**
+         * Added to a failed launch the helper started without the cold restart asked for (WP14 §3.6):
+         * it does not tell the two reasons apart.
+         */
+        const val STARTED_WARM = "; its process was not restarted (the app has tasks elsewhere, or the restart failed)"
     }
 }

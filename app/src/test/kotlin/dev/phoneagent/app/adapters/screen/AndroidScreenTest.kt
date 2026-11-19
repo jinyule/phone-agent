@@ -16,6 +16,7 @@ import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.OcrLine
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenDiff
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -643,10 +644,11 @@ class AndroidScreenTest {
             assertEquals(
                 ActionOutcome.Status.Failed(
                     "com.mail did not come to the front within 5000 ms; " +
-                        "the app also runs elsewhere, so it was not restarted",
+                        "its process was not restarted (the app has tasks elsewhere, or the restart failed)",
                 ),
                 warm.status,
             )
+            assertEquals(listOf(emptySet(), setOf(OutcomeNote.NOT_RESTARTED)), listOf(cold.notes, warm.notes))
         }
 
     @Test
@@ -664,7 +666,10 @@ class AndroidScreenTest {
             val refused = screen.launch(LaunchTarget.App("com.mail"))
 
             assertEquals(ActionOutcome.Status.Ok, warm.status)
+            // The model is told the process was not restarted from the note (WP14 D PR1 r1 S4).
+            assertEquals(setOf(OutcomeNote.NOT_RESTARTED), warm.notes)
             assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
+            assertEquals(emptySet<OutcomeNote>(), refused.notes)
         }
 
     @Test

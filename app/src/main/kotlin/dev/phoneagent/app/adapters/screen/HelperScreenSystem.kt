@@ -16,8 +16,8 @@ import dev.phoneagent.privileged.StartResult as HelperStart
  * handler. When several apps handle it and none is the default, it resolves to the system's chooser,
  * which is not opened on the agent display. [onStarted] gets the package of each start the helper
  * accepted, before [start] returns, so its sound can be muted (D13). A start the helper did warm
- * although a cold one was asked for is [StartResult.StartedWarm]; it is also logged, since a launch
- * that arrives has no status line to say so. A helper that is gone throws
+ * although a cold one was asked for is [StartResult.StartedWarm], and logged; the launch's outcome
+ * then says so (`OutcomeNote.NOT_RESTARTED`). A helper that is gone throws
  * [ScreenUnavailableException] with a fixed message (the model sees it), the helper's failure as
  * its cause and in logcat: the display went with it.
  */
@@ -45,7 +45,9 @@ internal class HelperScreenSystem(
             else -> {
                 val sent = if (named == null) Intent(intent).setPackage(target) else intent
                 val result = resultOf(started(displayId, sent, cold))
-                if (result == StartResult.StartedWarm) Log.i(TAG, "$target runs elsewhere too; it was started warm")
+                if (result == StartResult.StartedWarm) {
+                    Log.i(TAG, "$target was started warm: it has tasks elsewhere, or the restart failed")
+                }
                 if (result == StartResult.Started || result == StartResult.StartedWarm) onStarted(target)
                 result
             }

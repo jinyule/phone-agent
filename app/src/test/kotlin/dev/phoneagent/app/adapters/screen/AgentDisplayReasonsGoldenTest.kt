@@ -92,6 +92,10 @@ class AgentDisplayReasonsGoldenTest {
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason.hint}"
         }
 
+    /** [outcome]'s status, then its notes when it has any (WP14 D PR1 r1 S4). */
+    private fun describe(outcome: ActionOutcome): String =
+        describe(outcome.status) + if (outcome.notes.isEmpty()) "" else "; notes ${outcome.notes}"
+
     private suspend fun TestScope.launches(): List<String> {
         val lines = ArrayList<String>()
         val answers =
@@ -120,11 +124,11 @@ class AgentDisplayReasonsGoldenTest {
                         arrives -> "; the app comes to the front"
                         else -> "; the app does not come to the front"
                     }
-                lines += "launch $MAIL cold; the helper answers $name$shown: ${describe(outcome.status)}"
+                lines += "launch $MAIL cold; the helper answers $name$shown: ${describe(outcome)}"
             }
         }
         lines += "launch $MAIL cold; the helper answers OK; the app comes to the front only once the display is " +
-            "read again: ${describe(launchShownOnTheReadAgain().status)}"
+            "read again: ${describe(launchShownOnTheReadAgain())}"
         helper.onCall = {}
         helper.startAnswer = HelperStart.OK
         lines += "launch $MAIL cold; the helper is gone: ${launchWithTheHelperGone()}"

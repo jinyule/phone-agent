@@ -7,11 +7,13 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AskResult
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tool.ToolControl
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -48,6 +50,19 @@ class SessionEventRoundTripTest {
             val record = SessionRecord(2, 0, sample.copy(protocol = protocol), SurfaceOp.Append, emptyList())
             assertEquals(DecodedLine.Event(record), codec.decode(codec.encode(record), version = 1, lineNumber = 2))
         }
+    }
+
+    @Test
+    fun `an outcome's notes survive encode and decode, and an outcome without notes writes none`() {
+        val launch = SessionSamples.events.filterIsInstance<ScreenLaunched>().first { it.target is LaunchTarget.App }
+        val noted =
+            SessionRecord(2, 0, launch.copy(outcome = launch.outcome.copy(notes = setOf(OutcomeNote.NOT_RESTARTED))))
+        val line = codec.encode(noted)
+        val plain = codec.encode(SessionRecord(2, 0, launch))
+
+        assertTrue(""""notes":["NOT_RESTARTED"]""" in line, line)
+        assertEquals(DecodedLine.Event(noted), codec.decode(line, version = 1, lineNumber = 2))
+        assertFalse(""""notes"""" in plain, plain)
     }
 
     @Test

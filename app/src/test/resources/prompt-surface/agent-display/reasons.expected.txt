@@ -1,7 +1,7 @@
 launch com.mail cold; the helper answers OK; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms
 launch com.mail cold; the helper answers OK; the app comes to the front: ok
-launch com.mail cold; the helper answers COLD_IGNORED; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; the app also runs elsewhere, so it was not restarted
-launch com.mail cold; the helper answers COLD_IGNORED; the app comes to the front: ok
+launch com.mail cold; the helper answers COLD_IGNORED; the app does not come to the front: failed: com.mail did not come to the front within 5000 ms; its process was not restarted (the app has tasks elsewhere, or the restart failed); notes [NOT_RESTARTED]
+launch com.mail cold; the helper answers COLD_IGNORED; the app comes to the front: ok; notes [NOT_RESTARTED]
 launch com.mail cold; the helper answers IN_USE_ON_MAIN: failed: the user has this app open on their screen right now; it cannot be opened in the background
 launch com.mail cold; the helper answers NOT_FOUND: failed: no app on this device opens it
 launch com.mail cold; the helper answers ERROR: failed: opening it failed on this device

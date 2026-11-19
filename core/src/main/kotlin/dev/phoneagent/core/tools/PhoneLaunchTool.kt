@@ -29,7 +29,7 @@ internal class PhoneLaunchTool(
         name = "phone_launch",
         description =
             "打开 App 或链接。app 填包名（如 com.tencent.mm），不知道包名先用 phone_apps 查；" +
-                "cold=true 清掉这个 App 的任务栈，从首页重新打开；在后台屏上还会重启它的进程（App 同时开在别处时不重启）。" +
+                "cold=true 清掉这个 App 的任务栈，从首页重新打开；在后台屏上还会尝试重启它的进程（App 在别处还有任务、或者重启没有成功时不重启，结果里会说明）。" +
                 "link 填网址（https://…）或 geo:、mailto:、market: 链接；App 的深链打不开，打开 App 用 app。" +
                 "app 和 link 只填一个。返回打开后的一屏。",
         mask = presenter::mask,
@@ -38,7 +38,7 @@ internal class PhoneLaunchTool(
             string("link", "网址（https://… 或 http://…），或 geo:、mailto:、market: 链接。")
             boolean(
                 "cold",
-                "true 表示清掉这个 App 的任务栈，从首页重新打开；在后台屏上还会重启它的进程（App 同时开在别处时不重启）。" +
+                "true 表示清掉这个 App 的任务栈，从首页重新打开；在后台屏上还会尝试重启它的进程（App 在别处还有任务、或者重启没有成功时不重启，结果里会说明）。" +
                     "只和 app 一起用。",
             )
         },
