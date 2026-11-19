@@ -310,6 +310,8 @@
     <string name="setup_issue_identity_unreadable">读不出本 App 的配对密钥（系统密钥库出错）。这可能只是暂时的，请再试一次；一直不行就重新配对，重新配对会换一把新密钥。</string>
     <string name="setup_issue_unexpected_failure">启动增强服务时出了意外的错误，请再试一次。一直不行的话，可以复制诊断信息反馈给我们。</string>
     <string name="setup_issue_permission_missing">本 App 还没有修改安全设置的权限，没法自己打开无障碍服务。请在无障碍设置里手动打开。</string>
+    <string name="setup_issue_permission_grant_failed">系统没有授予本 App“修改安全设置”的权限。有些手机会拦下这一步，例如 MIUI 要在开发者选项里打开“USB 调试（安全设置）”。也可以在无障碍设置里手动打开无障碍服务。</string>
+    <string name="setup_issue_permission_grant_refused">内部错误：增强服务不能授予本 App 这项权限。请复制诊断信息反馈给我们。</string>
     <string name="setup_issue_accessibility_off">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。</string>
     <string name="setup_issue_accessibility_off_restricted">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。如果系统提示这是受限制的设置，先打开本 App 的应用信息，在菜单里选“允许受限制的设置”。</string>
     <string name="setup_issue_accessibility_not_bound">无障碍服务卡住了：设置里开着，但服务没有运行。请在无障碍设置里把 PhoneAgent 关掉再打开。</string>

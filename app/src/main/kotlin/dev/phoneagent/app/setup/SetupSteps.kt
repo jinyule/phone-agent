@@ -98,8 +98,17 @@ internal enum class SetupIssue {
     /** The launch failed in a way this app did not foresee: try again, or report it with the diagnostics. */
     UNEXPECTED_FAILURE,
 
-    /** The helper runs but the app may not write secure settings: accessibility must be turned on by hand. */
+    /**
+     * The helper runs but the app may not write secure settings, and the user has not agreed to
+     * the automatic steps: accessibility must be turned on by hand.
+     */
     PERMISSION_MISSING,
+
+    /** The helper could not grant the permission ([GrantStage.FAILED]): a ROM that blocks it, or by hand. */
+    PERMISSION_GRANT_FAILED,
+
+    /** The helper may not grant the permission ([GrantStage.NOT_ALLOWED]): our bug, only to report. */
+    PERMISSION_GRANT_REFUSED,
     ACCESSIBILITY_OFF,
 
     /** [ACCESSIBILITY_OFF] where the system may first ask to allow restricted settings. */
@@ -252,7 +261,8 @@ internal data class SetupConfig(
  *   stop a running helper.
  * - The helper step reads the last launch ([SetupFacts.launch]) for why there is none.
  * - Until the app grants itself WRITE_SECURE_SETTINGS, the permission is only needed for
- *   accessibility: not once accessibility is on.
+ *   accessibility: not once accessibility is on. Once the user agreed, the helper is asked for it
+ *   ([SetupFacts.grant]); before, it says to turn accessibility on by hand.
  */
 internal class SetupSteps(
     private val config: SetupConfig,
@@ -441,7 +451,9 @@ internal class SetupSteps(
             // Only a connected helper can grant it.
             !facts.helperConnected -> StepView(step, StepStatus.TODO)
 
-            else -> view(step, StepStatus.TODO, SetupIssue.PERMISSION_MISSING)
+            !facts.autoSetupAgreed -> view(step, StepStatus.TODO, SetupIssue.PERMISSION_MISSING)
+
+            else -> permissionAsGranted(facts.grant)
         }
     }
 
@@ -498,6 +510,22 @@ internal class SetupSteps(
         status: StepStatus,
         issue: SetupIssue?,
     ): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
+}
+
+/**
+ * The permission step as the grant asked of the helper connected now stands. Not asked yet, not
+ * answered (the helper's step says it went away), or granted and since taken back: nothing to show
+ * but that it is to do.
+ */
+private fun permissionAsGranted(stage: GrantStage?): StepView {
+    val issue =
+        when (stage) {
+            GrantStage.FAILED -> SetupIssue.PERMISSION_GRANT_FAILED
+            GrantStage.NOT_ALLOWED -> SetupIssue.PERMISSION_GRANT_REFUSED
+            GrantStage.GRANTING, GrantStage.GRANTED, GrantStage.NO_ANSWER, null -> null
+        }
+    val status = if (stage == GrantStage.GRANTING) StepStatus.WORKING else StepStatus.TODO
+    return StepView(SetupStep.PERMISSION, status, issue, issue?.let(::actions).orEmpty())
 }
 
 /** What the launch kinds that only report themselves tell the user. */
@@ -577,12 +605,17 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         }
 
         // Our own bug, or a phone without a boot count: nothing to retry, only to report.
-        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG -> {
+        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG, SetupIssue.PERMISSION_GRANT_REFUSED -> {
             listOf(SetupAction.COPY_DIAGNOSTICS)
         }
 
         SetupIssue.PERMISSION_MISSING, SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        // By hand, or report it: the ROM's own switch for it is not a page this app can open.
+        SetupIssue.PERMISSION_GRANT_FAILED -> {
+            listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS)
         }
 
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED -> {

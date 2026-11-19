@@ -312,6 +312,8 @@
     <string name="setup_issue_identity_unreadable">This app\'s pairing key cannot be read (the system key store failed). This may pass: try again. If it keeps failing, pair again, which makes a new key.</string>
     <string name="setup_issue_unexpected_failure">Starting the enhanced service failed unexpectedly. Try again. If it keeps failing, you can copy the diagnostics and send them to us.</string>
     <string name="setup_issue_permission_missing">This app may not change secure settings yet, so it cannot turn its accessibility service on by itself. Turn it on by hand in the accessibility settings.</string>
+    <string name="setup_issue_permission_grant_failed">The system did not give this app the permission to change secure settings. Some phones block it: on MIUI, for one, turn on USB debugging (Security settings) in the developer options. Or turn the accessibility service on by hand.</string>
+    <string name="setup_issue_permission_grant_refused">Internal error: the enhanced service may not grant this app the permission. Copy the diagnostics and report it to us.</string>
     <string name="setup_issue_accessibility_off">The accessibility service is off. Turn on PhoneAgent in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off_restricted">The accessibility service is off. Turn on PhoneAgent in the accessibility settings. If the system says the setting is restricted, first open this app\'s info, open its menu and allow restricted settings.</string>
     <string name="setup_issue_accessibility_not_bound">The accessibility service is stuck: it is on in the settings but not running. Turn PhoneAgent off and on again in the accessibility settings.</string>

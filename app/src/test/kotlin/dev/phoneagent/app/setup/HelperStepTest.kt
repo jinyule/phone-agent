@@ -119,7 +119,7 @@ class HelperStepTest {
 
     @Test
     fun `the permission is needed only for accessibility, and only a running helper can grant it`() {
-        val off = SET_UP.copy(accessibilityListed = false)
+        val off = SET_UP.copy(accessibilityListed = false, autoSetupAgreed = false)
         assertRows(
             listOf(
                 Triple(
@@ -139,7 +139,7 @@ class HelperStepTest {
                     StepView(SetupStep.PERMISSION, StepStatus.TODO),
                 ),
                 Triple(
-                    "helper",
+                    "helper, not agreed",
                     off.step(SetupStep.PERMISSION),
                     StepView(
                         SetupStep.PERMISSION,
@@ -149,6 +149,56 @@ class HelperStepTest {
                     ),
                 ),
             ),
+        )
+    }
+
+    @Test
+    fun `once the user agreed, the permission step is where the grant asked of the helper stands`() {
+        val agreed = SET_UP.copy(accessibilityListed = false)
+        val todo = StepView(SetupStep.PERMISSION, StepStatus.TODO)
+        val rows =
+            listOf(
+                Triple("not asked", null, todo),
+                Triple("asked", GrantStage.GRANTING, StepView(SetupStep.PERMISSION, StepStatus.WORKING)),
+                Triple(
+                    "failed",
+                    GrantStage.FAILED,
+                    StepView(
+                        SetupStep.PERMISSION,
+                        StepStatus.TODO,
+                        SetupIssue.PERMISSION_GRANT_FAILED,
+                        listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS),
+                    ),
+                ),
+                Triple(
+                    "not allowed",
+                    GrantStage.NOT_ALLOWED,
+                    StepView(
+                        SetupStep.PERMISSION,
+                        StepStatus.TODO,
+                        SetupIssue.PERMISSION_GRANT_REFUSED,
+                        listOf(SetupAction.COPY_DIAGNOSTICS),
+                    ),
+                ),
+                // The helper's step says it went away.
+                Triple("not answered", GrantStage.NO_ANSWER, todo),
+                // Taken back since (pm revoke): nothing the setup can tell the user.
+                Triple("granted, not held", GrantStage.GRANTED, todo),
+            ).map { (label, stage, want) -> Triple(label, agreed.copy(grant = stage).step(SetupStep.PERMISSION), want) }
+        val held = agreed.copy(permissionGranted = true, grant = GrantStage.FAILED)
+        val on = SET_UP.copy(grant = GrantStage.FAILED)
+        val gone = agreed.copy(helperConnected = false, grant = GrantStage.FAILED)
+        assertRows(
+            rows +
+                listOf(
+                    Triple("held", held.step(SetupStep.PERMISSION), StepView(SetupStep.PERMISSION, StepStatus.DONE)),
+                    Triple(
+                        "accessibility on",
+                        on.step(SetupStep.PERMISSION),
+                        StepView(SetupStep.PERMISSION, StepStatus.NOT_NEEDED),
+                    ),
+                    Triple("no helper", gone.step(SetupStep.PERMISSION), todo),
+                ),
         )
     }
 
@@ -246,6 +296,9 @@ class HelperStepTest {
                 SetupIssue.IDENTITY_UNREADABLE to retry,
                 SetupIssue.UNEXPECTED_FAILURE to retry,
                 SetupIssue.PERMISSION_MISSING to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.PERMISSION_GRANT_FAILED to
+                    listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS),
+                SetupIssue.PERMISSION_GRANT_REFUSED to copy,
                 SetupIssue.ACCESSIBILITY_OFF to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to
                     listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO),

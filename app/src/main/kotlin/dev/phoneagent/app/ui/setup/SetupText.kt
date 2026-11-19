@@ -93,6 +93,8 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.IDENTITY_UNREADABLE to R.string.setup_issue_identity_unreadable,
         SetupIssue.UNEXPECTED_FAILURE to R.string.setup_issue_unexpected_failure,
         SetupIssue.PERMISSION_MISSING to R.string.setup_issue_permission_missing,
+        SetupIssue.PERMISSION_GRANT_FAILED to R.string.setup_issue_permission_grant_failed,
+        SetupIssue.PERMISSION_GRANT_REFUSED to R.string.setup_issue_permission_grant_refused,
         SetupIssue.ACCESSIBILITY_OFF to R.string.setup_issue_accessibility_off,
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to R.string.setup_issue_accessibility_off_restricted,
         SetupIssue.ACCESSIBILITY_NOT_BOUND to R.string.setup_issue_accessibility_not_bound,
