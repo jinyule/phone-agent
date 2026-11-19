@@ -158,6 +158,31 @@ class PromptFileNameTest {
         )
     }
 
+    @Test
+    fun aSentenceAfterAnIdeographicFullStopThatStartsWithAnAsciiWordOrAFileNeedsASpace() {
+        // wp04's N2 and Codex's S1: the split cannot tell Chrome。Firefox from forum。example。org.
+        val cells =
+            mapOf(
+                "number-after" to Cell("关闭 Wi-Fi。5 分钟后再打开"),
+                "number-after-spaced" to Cell("关闭 Wi-Fi。 5 分钟后再打开"),
+                "word-after-a-file" to Cell("保留 notes.txt。Android 设置先别改", "notes.txt"),
+                "word-after-a-file-spaced" to Cell("保留 notes.txt。 Android 设置先别改", "notes.txt"),
+                "file-after" to Cell("下载完成。notes.txt 发给我", "notes.txt"),
+                "file-after-spaced" to Cell("下载完成。 notes.txt 发给我", "notes.txt"),
+            )
+        assertEquals(
+            mapOf(
+                "number-after" to listOf(link("number-after", "Wi-Fi。5")),
+                "number-after-spaced" to listOf(LOADED),
+                "word-after-a-file" to listOf(link("word-after-a-file", "notes.txt。Android")),
+                "word-after-a-file-spaced" to listOf(LOADED),
+                "file-after" to listOf(link("file-after", "notes.txt")),
+                "file-after-spaced" to listOf(LOADED),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
     /** The problems of [cell]'s task file, alone in the directory [name], or [LOADED] with its prompt kept. */
     private fun outcome(
         name: String,

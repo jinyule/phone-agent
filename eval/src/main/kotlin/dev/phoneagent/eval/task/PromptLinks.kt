@@ -19,8 +19,10 @@ package dev.phoneagent.eval.task
  * passes. Before words are found, full-width ASCII letters and digits are read as ASCII, one for one
  * (other full-width forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒` and `｡`
  * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
- * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). Words end at spaces, quotes, brackets and the punctuation that ends a
- * clause. A word is shown as the prompt has it.
+ * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). The split cannot tell `Chrome。Firefox` from those, so a sentence after
+ * `。` that starts with an ASCII word, a number or a file's name needs a space after the `。`
+ * (`关闭 Wi-Fi。 5 分钟后再打开`); without it the prompt fails when it loads. Words end at spaces,
+ * quotes, brackets and the punctuation that ends a clause. A word is shown as the prompt has it.
  *
  * This keeps a task file from sending the model off the fake server by mistake. It is not a sandbox
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
