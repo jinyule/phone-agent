@@ -6,8 +6,9 @@ package dev.phoneagent.eval.task
  *
  * It is a list of what is allowed, not of schemes and domains to refuse. The task's pages and the
  * names of the files its setup pushes are taken out first. A file's name is taken out only where no
- * ASCII letter or digit, `_`, `-` or character of [LINK_CHARS] touches it, though `.`, `:` or `：`
- * ending a clause may follow it: `example.org` pushed takes nothing out of `forum.example.org`. A word
+ * ASCII letter or digit, `_`, `-` or character of [LINK_CHARS] touches it, nor a dot of another
+ * script before it ([DOTS]), though `.`, `:` or `：` ending a clause may follow it: `example.org`
+ * pushed takes nothing out of `forum.example.org` or `示例。example.org`. A word
  * that is exactly a pushed file's name, as the prompt has it, is that file, even one that reads as a
  * domain; review catches those. Only the prompt as written is matched with the name: `example。org`
  * is not the file `example.org`. Then every word that holds a character links and addresses are
@@ -48,9 +49,12 @@ internal object PromptLinks {
     private fun suspect(word: String): Boolean =
         word.any { it in LINK_CHARS } && ALLOWED_WORDS.none { it.matches(word) }
 
-    /** [file] where nothing of a name or a link touches it; `.`, `:` and `：` ending a clause may follow. */
+    /**
+     * [file] where nothing of a name or a link touches it, nor a dot of [DOTS] before it; `.`, `:` and
+     * `：` ending a clause may follow.
+     */
     private fun nameAlone(file: String): Regex =
-        Regex("(?<![$TOUCHING])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
+        Regex("(?<![$TOUCHING$DOTS])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
 
     /**
      * [masked] with [file] blanked where it stands alone ([nameAlone]) and [prompt] has it as it is;
@@ -151,8 +155,11 @@ private val TOUCHING = "A-Za-z0-9_\\-" + LINK_CHARS.toList().joinToString("") { 
 /** A word: no spaces, quotes, brackets or punctuation that ends a clause, ASCII and full-width. */
 private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")
 
-/** A dot of another script between ASCII letters or digits, as in `forum。example。org`. */
-private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[。．․﹒｡](?=[A-Za-z0-9])")
+/** Dots of other scripts: `。` and `．` (full-width), `․` (one dot leader), `﹒` (small) and `｡` (half-width). */
+private const val DOTS = "。．․﹒｡"
+
+/** A dot of [DOTS] between ASCII letters or digits, as in `forum。example。org`. */
+private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[$DOTS](?=[A-Za-z0-9])")
 
 /** How far a full-width ASCII form (U+FF01–FF5E) is from its ASCII character. */
 private const val FULL_WIDTH_SHIFT = 'ａ' - 'a'

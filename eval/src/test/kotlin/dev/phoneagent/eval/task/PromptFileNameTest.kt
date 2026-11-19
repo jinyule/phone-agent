@@ -27,6 +27,9 @@ class PromptFileNameTest {
                 "www" to Cell("打开 www.example.org", "example.org"),
                 "longer-top-level" to Cell("打开 x.com", "x.co"),
                 "longer-first-label" to Cell("打开 abc.example.org", "c.example.org"),
+                // Codex's S1: a label of Han before an ideographic dot is a label of the host all the same.
+                "ideographic-dot-before" to Cell("打开 示例。example.org", "example.org"),
+                "small-full-stop-before" to Cell("打开 示例﹒example.org", "example.org"),
             )
         assertEquals(
             mapOf(
@@ -34,6 +37,8 @@ class PromptFileNameTest {
                 "www" to listOf(link("www", "www.example.org")),
                 "longer-top-level" to listOf(link("longer-top-level", "x.com")),
                 "longer-first-label" to listOf(link("longer-first-label", "abc.example.org")),
+                "ideographic-dot-before" to listOf(link("ideographic-dot-before", "example.org")),
+                "small-full-stop-before" to listOf(link("small-full-stop-before", "示例﹒example.org")),
             ),
             cells.mapValues { (name, cell) -> outcome(name, cell) },
         )
