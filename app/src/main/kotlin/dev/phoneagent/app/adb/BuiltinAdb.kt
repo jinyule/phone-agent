@@ -131,6 +131,28 @@ internal class BuiltinAdb(
     }
 
     /**
+     * [pair] for the setup, whose code is [digits]: six ASCII digits, normalized from what the user
+     * typed. Its outcome, [PairingOutcome.KEY_STORE_FAILED] when the identity to pair with could
+     * not be stored. Only the outcome and the failure's classes are logged: never the code, the
+     * port or the device's detail.
+     */
+    suspend fun pair(
+        port: Int,
+        digits: String,
+    ): PairingOutcome {
+        val outcome =
+            try {
+                outcomeOf(pair(port, PairingCode(digits)))
+            } catch (unstored: IOException) {
+                // Only the classes along the causes: the messages may come from the Keystore.
+                Log.w(TAG, "cannot store the adb identity to pair: ${unstored.causeClasses()}")
+                PairingOutcome.KEY_STORE_FAILED
+            }
+        Log.i(TAG, "pairing: $outcome")
+        return outcome
+    }
+
+    /**
      * Connects to this device's adbd: cached port, mDNS, then the loopback scan. Caches nothing:
      * only a launch that hands off does ([connect]).
      */
