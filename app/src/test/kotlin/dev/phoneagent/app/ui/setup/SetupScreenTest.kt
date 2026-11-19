@@ -2,6 +2,9 @@ package dev.phoneagent.app.ui.setup
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -12,11 +15,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.NotPairedReason
 import dev.phoneagent.app.setup.NO_HELPER
+import dev.phoneagent.app.setup.PairingStage
+import dev.phoneagent.app.setup.PairingState
 import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.STEPS
 import dev.phoneagent.app.setup.SetupAction
@@ -43,6 +52,9 @@ class SetupScreenTest {
     private val copied = mutableStateOf(false)
     private var showing = false
 
+    /** What the pairing panel sent, as `digits port`. */
+    private val paired = mutableListOf<String>()
+
     private fun stateOf(
         facts: SetupFacts,
         retrying: Boolean = false,
@@ -55,7 +67,13 @@ class SetupScreenTest {
     ) {
         state.value = shown
         copied.value = done
-        if (!showing) compose.setContent { SetupScreen(state.value, copied.value, { actions += it }, { copies++ }) }
+        if (!showing) {
+            compose.setContent {
+                SetupScreen(state.value, copied.value, { actions += it }, { copies++ }) { code, port ->
+                    paired += "${code.digits} $port"
+                }
+            }
+        }
         showing = true
         compose.waitForIdle()
     }
@@ -138,6 +156,98 @@ class SetupScreenTest {
         compose.onNodeWithTag(SetupTags.action(helper, SetupAction.OPEN_DEVELOPER_OPTIONS)).assertIsEnabled()
     }
 
+    private val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+
+    /** Shows [facts] with the pairing panel's button on screen. */
+    private fun showPanel(facts: SetupFacts = notPaired) {
+        show(stateOf(facts))
+        scrollTo(SetupTags.PAIRING_SUBMIT)
+    }
+
+    private fun type(
+        tag: String,
+        typed: String,
+    ) = compose.onNodeWithTag(tag).performTextInput(typed)
+
+    private fun submit() {
+        compose.onNodeWithTag(SetupTags.PAIRING_SUBMIT).performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `the pairing step has the panel, with where to find the code and what becomes of it`() {
+        showPanel()
+        val card = hasAnyAncestor(hasTestTag(SetupTags.step(SetupStep.PAIRING)))
+        for (id in listOf(R.string.setup_pairing_hint, R.string.setup_pairing_privacy)) {
+            compose.onNode(hasText(context.getString(id)) and card).assertExists()
+        }
+        compose.onNode(hasTestTag(SetupTags.PAIRING_CODE) and card).assertExists()
+        compose.onNode(hasTestTag(SetupTags.PAIRING_PORT) and card).assertExists()
+        show(stateOf(NO_HELPER))
+        compose.onNodeWithTag(SetupTags.PAIRING_CODE).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a code typed is sent with the port, normalized, and its box empties`() {
+        showPanel()
+        type(SetupTags.PAIRING_CODE, " 482-913 ")
+        type(SetupTags.PAIRING_PORT, " 37000 ")
+        submit()
+        assertEquals(listOf("482913 37000"), paired)
+        compose.onNodeWithTag(SetupTags.PAIRING_CODE).assert(editable(""))
+        compose.onNodeWithTag(SetupTags.PAIRING_PORT).assert(editable(" 37000 "))
+        type(SetupTags.PAIRING_CODE, "130572")
+        compose.onNodeWithTag(SetupTags.PAIRING_PORT).performTextClearance()
+        submit()
+        assertEquals("no port: the one found", listOf("482913 37000", "130572 null"), paired)
+    }
+
+    @Test
+    fun `what is no code, or no port, is said and not sent, until typed again`() {
+        showPanel()
+        type(SetupTags.PAIRING_CODE, "48291")
+        submit()
+        compose
+            .onNodeWithTag(
+                SetupTags.PAIRING_WRONG,
+            ).assert(hasText(context.getString(R.string.setup_issue_pairing_code_invalid)))
+        type(SetupTags.PAIRING_CODE, "3")
+        compose.onNodeWithTag(SetupTags.PAIRING_WRONG).assertDoesNotExist()
+        type(SetupTags.PAIRING_PORT, "70000")
+        submit()
+        compose
+            .onNodeWithTag(
+                SetupTags.PAIRING_WRONG,
+            ).assert(hasText(context.getString(R.string.setup_pairing_port_invalid)))
+        assertEquals(emptyList<String>(), paired)
+        compose.onNodeWithTag(SetupTags.PAIRING_CODE).assert(editable("482913"))
+    }
+
+    @Test
+    fun `while a code pairs the button waits`() {
+        showPanel(notPaired.copy(pairing = PairingState(PairingStage.PAIRING, null)))
+        compose.onNodeWithTag(SetupTags.PAIRING_SUBMIT).assertIsNotEnabled()
+        text(R.string.pairing_in_progress).assertExists()
+        show(stateOf(notPaired))
+        compose.onNodeWithTag(SetupTags.PAIRING_SUBMIT).assertIsEnabled()
+    }
+
+    @Test
+    fun `what keeps the notification from showing is said on the panel, with its settings`() {
+        val went = notPaired.copy(pairing = PairingState(PairingStage.SEARCHING, null))
+        showPanel(went.copy(notificationsOn = false))
+        val off = SetupTags.action(SetupStep.PAIRING, SetupAction.OPEN_NOTIFICATION_SETTINGS)
+        scrollTo(off)
+        text(R.string.setup_issue_pairing_notifications_off).assertExists()
+        compose.onNodeWithTag(off).performClick()
+        show(stateOf(went.copy(pairingChannelQuiet = true)))
+        val quiet = SetupTags.action(SetupStep.PAIRING, SetupAction.OPEN_CHANNEL_SETTINGS)
+        scrollTo(quiet)
+        text(R.string.setup_issue_pairing_channel_quiet).assertExists()
+        compose.onNodeWithTag(quiet).performClick()
+        assertEquals(listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS, SetupAction.OPEN_CHANNEL_SETTINGS), actions)
+    }
+
     @Test
     fun `copy diagnostics asks for a copy, and says when it is done`() {
         show(stateOf(SET_UP))
@@ -167,4 +277,7 @@ class SetupScreenTest {
         state.value = null
         compose.onNodeWithTag(SetupTags.BANNER).assertDoesNotExist()
     }
+
+    private fun editable(text: String) =
+        SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text))
 }

@@ -159,6 +159,19 @@ class SettingsLinksTest {
     }
 
     @Test
+    fun `the notification settings are this app's, and the channel's are the pairing channel's`() {
+        val app = SettingsLinks.intentFor(SetupAction.OPEN_NOTIFICATION_SETTINGS, PACKAGE)!!
+        val channel = SettingsLinks.intentFor(SetupAction.OPEN_CHANNEL_SETTINGS, PACKAGE)!!
+        assertRows(
+            listOf(
+                Triple("app's package", app.getStringExtra(Settings.EXTRA_APP_PACKAGE), PACKAGE),
+                Triple("channel's package", channel.getStringExtra(Settings.EXTRA_APP_PACKAGE), PACKAGE),
+                Triple("channel", channel.getStringExtra(Settings.EXTRA_CHANNEL_ID), "pairing"),
+            ),
+        )
+    }
+
+    @Test
     fun `a page this phone has opens as it is`() {
         handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
@@ -293,6 +306,8 @@ class SettingsLinksTest {
                 SetupAction.OPEN_WIFI_SETTINGS to (Settings.ACTION_WIFI_SETTINGS to null),
                 SetupAction.OPEN_DEVICE_INFO to (Settings.ACTION_DEVICE_INFO_SETTINGS to null),
                 SetupAction.OPEN_DEVELOPER_OPTIONS to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),
+                SetupAction.OPEN_NOTIFICATION_SETTINGS to (Settings.ACTION_APP_NOTIFICATION_SETTINGS to null),
+                SetupAction.OPEN_CHANNEL_SETTINGS to (Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS to null),
                 SetupAction.OPEN_ACCESSIBILITY_SETTINGS to (Settings.ACTION_ACCESSIBILITY_SETTINGS to null),
                 SetupAction.OPEN_APP_INFO to
                     (Settings.ACTION_APPLICATION_DETAILS_SETTINGS to Uri.parse("package:$PACKAGE")),

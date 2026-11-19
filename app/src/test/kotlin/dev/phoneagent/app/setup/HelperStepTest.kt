@@ -228,6 +228,8 @@ class HelperStepTest {
                 SetupIssue.PAIRING_ERROR to pair,
                 SetupIssue.PAIRING_KEY_STORE_FAILED to pair,
                 SetupIssue.PAIRING_CODE_INVALID to emptyList(),
+                SetupIssue.PAIRING_NOTIFICATIONS_OFF to listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS),
+                SetupIssue.PAIRING_CHANNEL_QUIET to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
                 SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
                 SetupIssue.UNAUTHORIZED_PERSISTENT to retry,

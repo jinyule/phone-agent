@@ -61,6 +61,13 @@ internal enum class SetupIssue {
     PAIRING_CODE_INVALID,
 
     /**
+     * The pairing notification cannot show, as notifications are off, or seldom pops up, as its
+     * channel was made quiet (design §3.1, §3.3): said on the pairing panel ([PairingView]).
+     */
+    PAIRING_NOTIFICATIONS_OFF,
+    PAIRING_CHANNEL_QUIET,
+
+    /**
      * adbd refused our key last time, and the launch this process has asked for has no outcome yet:
      * a hint on a step the app is at.
      */
@@ -115,6 +122,13 @@ internal enum class SetupAction {
     OPEN_WIFI_SETTINGS,
     OPEN_DEVICE_INFO,
     OPEN_DEVELOPER_OPTIONS,
+
+    /** This app's notification settings. */
+    OPEN_NOTIFICATION_SETTINGS,
+
+    /** The pairing notification's channel settings. */
+    OPEN_CHANNEL_SETTINGS,
+
     OPEN_ACCESSIBILITY_SETTINGS,
 
     /** The app's page in the system settings, where restricted settings are allowed. */
@@ -148,11 +162,27 @@ internal enum class ModeReason {
     CREATE_FAILED,
 }
 
-/** The setup as shown: every step in order ([SetupStep]), and where tasks run. */
+/**
+ * The pairing step's panel, where the user types the code in the app (design §3.3): shown while that
+ * step is the current one ([SetupView.current]). [busy] while a code is paired with. Once the user went to pair,
+ * [notice] says why the pairing notification may not show ([SetupIssue.PAIRING_NOTIFICATIONS_OFF],
+ * [SetupIssue.PAIRING_CHANNEL_QUIET]), with what to do in [noticeActions].
+ */
+internal data class PairingView(
+    val busy: Boolean,
+    val notice: SetupIssue? = null,
+    val noticeActions: List<SetupAction> = notice?.let(::actions).orEmpty(),
+)
+
+/**
+ * The setup as shown: every step in order ([SetupStep]), where tasks run, and the pairing panel
+ * ([pairing], `null` when it is not shown).
+ */
 internal data class SetupView(
     val steps: List<StepView>,
     val mode: SetupMode,
     val modeReason: ModeReason?,
+    val pairing: PairingView? = null,
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -257,7 +287,25 @@ internal class SetupSteps(
         val capability = facts.capability
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
-        return SetupView(steps, mode, reason)
+        val view = SetupView(steps, mode, reason)
+        return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
+    }
+
+    /**
+     * The pairing panel, for the pairing step as the current one. What keeps the notification from
+     * showing is said once the user went to pair: before that, the permission is still to be asked
+     * for.
+     */
+    private fun pairingPanel(facts: SetupFacts): PairingView {
+        val asked = facts.pairing.stage != PairingStage.IDLE || facts.pairing.problem != null
+        val notice =
+            when {
+                !asked -> null
+                !facts.notificationsOn -> SetupIssue.PAIRING_NOTIFICATIONS_OFF
+                facts.pairingChannelQuiet -> SetupIssue.PAIRING_CHANNEL_QUIET
+                else -> null
+            }
+        return PairingView(busy = facts.pairing.stage == PairingStage.PAIRING, notice = notice)
     }
 
     /**
@@ -494,6 +542,7 @@ private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
     }
 
 /** What the user can do about [issue]. */
+@Suppress("LongMethod") // One flat branch per issue, kept exhaustive by the compiler.
 internal fun actions(issue: SetupIssue): List<SetupAction> =
     when (issue) {
         SetupIssue.NO_WIFI -> {
@@ -552,6 +601,14 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.PAIRING_KEY_STORE_FAILED,
         -> {
             listOf(SetupAction.START_PAIRING)
+        }
+
+        SetupIssue.PAIRING_NOTIFICATIONS_OFF -> {
+            listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS)
+        }
+
+        SetupIssue.PAIRING_CHANNEL_QUIET -> {
+            listOf(SetupAction.OPEN_CHANNEL_SETTINGS)
         }
 
         // A refusal from before waits for the launch under way, the background screen is the

@@ -1,15 +1,20 @@
 package dev.phoneagent.app.ui.setup
 
+import android.Manifest
 import android.app.Application
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
 import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
@@ -98,9 +103,24 @@ class SetupDestinationTest {
             { pairing },
         )
 
+    /** The activity the page shows in, for the permission request. */
+    private lateinit var activity: ComponentActivity
+
     private fun show() {
-        compose.setContent { SetupDestination(viewModel) }
+        compose.setContent {
+            activity = LocalActivity.current as ComponentActivity
+            SetupDestination(viewModel)
+        }
         compose.waitForIdle()
+    }
+
+    /** The pairing step to do, with its "pair" button on screen. */
+    private fun showPairing(): String {
+        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        show()
+        val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
+        scrollTo(pair)
+        return pair
     }
 
     private fun scrollTo(tag: String) {
@@ -175,17 +195,79 @@ class SetupDestinationTest {
 
     @Test
     fun `pair starts the pairing and opens the developer options, and coming back is told`() {
-        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
-        show()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val pair = showPairing()
         assertEquals(listOf("touch"), pairing.asked)
-        val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
-        scrollTo(pair)
         compose.onNodeWithTag(pair).performClick()
         compose.waitForIdle()
         assertEquals(listOf("touch", "start"), pairing.asked)
         // Robolectric resolves no settings page: the settings home stands for it.
         assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
         assertEquals(0, launches)
+    }
+
+    @Test
+    fun `without the notification permission pair explains first, and skipped it pairs, once asked`() {
+        val pair = showPairing()
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertExists()
+        assertEquals("not before the answer", listOf("touch"), pairing.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_SKIP).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertDoesNotExist()
+        assertEquals(listOf("touch", "start", "start"), pairing.asked)
+    }
+
+    @Test
+    fun `asked for the notification permission, pair waits for the system's answer`() {
+        val pair = showPairing()
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
+        compose.waitForIdle()
+        val request = shadowOf(activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), request.requestedPermissions.toList())
+        assertEquals("not before the answer", listOf("touch"), pairing.asked)
+        @Suppress("DEPRECATION") // How the system answers a permission request; the registry reads it here.
+        activity.onRequestPermissionsResult(
+            request.requestCode,
+            request.requestedPermissions,
+            intArrayOf(PackageManager.PERMISSION_DENIED),
+        )
+        compose.waitForIdle()
+        assertEquals("denied, it still pairs", listOf("touch", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test
+    fun `granted while the explanation shows, continuing pairs without asking`() {
+        val pair = showPairing()
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
+        compose.waitForIdle()
+        assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
+        assertEquals(listOf("touch", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test
+    fun `a code typed on the page goes to the pairing, with its port`() {
+        showPairing()
+        scrollTo(SetupTags.PAIRING_SUBMIT)
+        compose.onNodeWithTag(SetupTags.PAIRING_CODE).performTextInput("482913")
+        compose.onNodeWithTag(SetupTags.PAIRING_PORT).performTextInput("37000")
+        compose.onNodeWithTag(SetupTags.PAIRING_SUBMIT).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "submit 37000"), pairing.asked)
     }
 
     @Test

@@ -1,7 +1,12 @@
 package dev.phoneagent.app.ui.setup
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,12 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,15 +35,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.phoneagent.app.R
 import dev.phoneagent.app.setup.ModeReason
+import dev.phoneagent.app.setup.PairingDigits
 import dev.phoneagent.app.setup.SettingsLinks
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupMode
 import dev.phoneagent.app.setup.SetupState
+import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.setup.SetupView
 import dev.phoneagent.app.setup.StepStatus
 import dev.phoneagent.app.setup.StepView
@@ -47,6 +57,10 @@ import dev.phoneagent.app.setup.StepView
  * settings home opens, a toast asks the user to open the settings themselves.
  * It reads the setup again whenever it comes back, from the system settings above all, and a
  * search for the pairing dialog goes on longer then.
+ *
+ * From Android 13, the first "pair" on this page without the notification permission explains the
+ * pairing notification before the system asks for it (design §3.3); asked or skipped, pairing then
+ * starts. A code typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -63,6 +77,13 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
             copied = true
         }
     }
+    val pair = {
+        viewModel.startPairing()
+        if (!SettingsLinks.open(context, SetupAction.START_PAIRING)) unavailable(context)
+    }
+    // Asked once per page: after that, the panel says notifications are off, with their settings.
+    var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { pair() }
     SetupScreen(
         state = state,
         copied = copied,
@@ -76,9 +97,13 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                     copy()
                 }
 
+                action == SetupAction.START_PAIRING && explanation == Explanation.DUE &&
+                    notificationsToAsk(context) != null -> {
+                    explanation = Explanation.SHOWN
+                }
+
                 action == SetupAction.START_PAIRING -> {
-                    viewModel.startPairing()
-                    if (!SettingsLinks.open(context, action)) unavailable(context)
+                    pair()
                 }
 
                 !SettingsLinks.open(context, action) -> {
@@ -87,6 +112,57 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
             }
         },
         onCopy = { copy() },
+        onPair = viewModel::submitPairing,
+    )
+    if (explanation == Explanation.SHOWN) {
+        NotificationsAsk(
+            onAsk = {
+                explanation = Explanation.GIVEN
+                // Granted meanwhile, there is nothing to ask.
+                val ask = notificationsToAsk(context)
+                if (ask != null) permission.launch(ask) else pair()
+            },
+            onSkip = {
+                explanation = Explanation.GIVEN
+                pair()
+            },
+        )
+    }
+}
+
+/** Where the page stands with explaining the pairing notification: due, on screen, or given. */
+private enum class Explanation { DUE, SHOWN, GIVEN }
+
+/**
+ * The notification permission pairing asks for first: from Android 13, until it is granted;
+ * `null` when there is none to ask for.
+ */
+private fun notificationsToAsk(context: Context): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+    val permission = Manifest.permission.POST_NOTIFICATIONS
+    return permission.takeIf { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+}
+
+/** Why the pairing wants a notification, before the system asks (design §3.3). Dismissed, it is skipped. */
+@Composable
+private fun NotificationsAsk(
+    onAsk: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onSkip,
+        title = { Text(stringResource(R.string.setup_notifications_title)) },
+        text = { Text(stringResource(R.string.setup_notifications_text)) },
+        confirmButton = {
+            TextButton(onClick = onAsk, modifier = Modifier.testTag(SetupTags.NOTIFICATIONS_ASK)) {
+                Text(stringResource(R.string.setup_notifications_ask))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onSkip, modifier = Modifier.testTag(SetupTags.NOTIFICATIONS_SKIP)) {
+                Text(stringResource(R.string.setup_notifications_skip))
+            }
+        },
     )
 }
 
@@ -129,7 +205,9 @@ internal fun SetupBanner(
 
 /**
  * The setup as a list of the steps this phone needs, each with where it stands, what is wrong and
- * what the user can do; where tasks run; and "copy diagnostics", [copied] once done.
+ * what the user can do; where tasks run; and "copy diagnostics", [copied] once done. The pairing
+ * step has the pairing panel while it is to do ([SetupView.pairing]); a code typed there goes to
+ * [onPair], with the port typed or `null`.
  */
 @Composable
 internal fun SetupScreen(
@@ -137,6 +215,7 @@ internal fun SetupScreen(
     copied: Boolean,
     onAction: (SetupAction) -> Unit,
     onCopy: () -> Unit,
+    onPair: (PairingDigits, Int?) -> Unit = { _, _ -> },
 ) {
     if (state == null) {
         Text(stringResource(R.string.setup_loading), modifier = Modifier.padding(16.dp))
@@ -149,7 +228,9 @@ internal fun SetupScreen(
     ) {
         item { Text(stringResource(R.string.setup_intro), modifier = Modifier.padding(top = 16.dp)) }
         items(view.steps.filter { it.status != StepStatus.NOT_NEEDED }, key = { it.step }) { step ->
-            StepCard(step, current = step.step == view.current?.step, retrying = state.retrying, onAction)
+            StepCard(step, current = step.step == view.current?.step, retrying = state.retrying, onAction) {
+                if (step.step == SetupStep.PAIRING) view.pairing?.let { PairingPanel(it, onAction, onPair) }
+            }
         }
         item { Mode(view) }
         item { Copy(copied, onCopy) }
@@ -162,6 +243,7 @@ private fun StepCard(
     current: Boolean,
     retrying: Boolean,
     onAction: (SetupAction) -> Unit,
+    more: @Composable () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth().testTag(SetupTags.step(view.step))) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -190,6 +272,7 @@ private fun StepCard(
                     }
                 }
             }
+            more()
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.R
 import dev.phoneagent.app.setup.PairingActions
+import dev.phoneagent.app.setup.PairingDigits
 import dev.phoneagent.app.setup.SetupCoordinator
 import dev.phoneagent.app.setup.SetupMonitor
 import dev.phoneagent.app.setup.SetupState
@@ -54,6 +55,14 @@ internal class SetupViewModel(
     /** A screen is back: a search for the pairing dialog goes on longer. */
     fun pairingBack() {
         pairing().touch()
+    }
+
+    /** [code] typed on the setup page, with the [port] typed there or `null`. */
+    fun submitPairing(
+        code: PairingDigits,
+        port: Int?,
+    ) {
+        pairing().submit(code, port)
     }
 
     companion object {

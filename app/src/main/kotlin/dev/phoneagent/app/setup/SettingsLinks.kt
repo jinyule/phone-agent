@@ -48,6 +48,16 @@ internal object SettingsLinks {
                     .putExtra(SHOW_FRAGMENT_ARGS, highlighted())
             }
 
+            SetupAction.OPEN_NOTIFICATION_SETTINGS -> {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+
+            SetupAction.OPEN_CHANNEL_SETTINGS -> {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, PairingNotifier.CHANNEL)
+            }
+
             SetupAction.OPEN_ACCESSIBILITY_SETTINGS -> {
                 Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             }

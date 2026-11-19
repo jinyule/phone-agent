@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
@@ -66,6 +67,7 @@ internal class AndroidFacts(
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
+    private val notifications by lazy { NotificationManagerCompat.from(app) }
     private val pairing by lazy { pairingRecordOf(app) }
 
     /** What [read] reads of Wi-Fi: the watch under way, or one that saw nothing while none is. */
@@ -92,6 +94,11 @@ internal class AndroidFacts(
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
             pairing = pairingState.value.value,
+            notificationsOn = notifications.areNotificationsEnabled(),
+            pairingChannelQuiet =
+                notifications.getNotificationChannelCompat(PairingNotifier.CHANNEL)?.let {
+                    it.importance < NotificationManagerCompat.IMPORTANCE_HIGH
+                } ?: false,
             refusals = pairing.refusals,
             helperConnected = helper.value.state is HelperState.Connected,
             launch = reports.value,

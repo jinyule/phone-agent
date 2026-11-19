@@ -8,6 +8,12 @@ internal object SetupTags {
     const val BANNER = "setup.banner"
     const val LIST = "setup.list"
     const val COPY = "setup.copy"
+    const val PAIRING_CODE = "setup.pairing.code"
+    const val PAIRING_PORT = "setup.pairing.port"
+    const val PAIRING_SUBMIT = "setup.pairing.submit"
+    const val PAIRING_WRONG = "setup.pairing.wrong"
+    const val NOTIFICATIONS_ASK = "setup.notifications.ask"
+    const val NOTIFICATIONS_SKIP = "setup.notifications.skip"
 
     /** The card of [step]. */
     fun step(step: SetupStep): String = "setup.step.${step.name}"

@@ -252,6 +252,64 @@ class SetupStepsTest {
     }
 
     @Test
+    fun `the pairing panel shows while the pairing step is the current one, busy only while a code pairs`() {
+        val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        val rows =
+            listOf(
+                Triple("not paired", STEPS.evaluate(notPaired).pairing, PairingView(busy = false)),
+                Triple(
+                    "replaced",
+                    STEPS.evaluate(notPaired.copy(notPaired = NotPairedReason.IDENTITY_REPLACED)).pairing,
+                    PairingView(busy = false),
+                ),
+                Triple(
+                    "pairing",
+                    STEPS.evaluate(notPaired.copy(pairing = PairingState(PairingStage.PAIRING, null))).pairing,
+                    PairingView(busy = true),
+                ),
+                Triple("earlier step missing", STEPS.evaluate(notPaired.copy(wirelessDebugging = false)).pairing, null),
+                Triple("paired", STEPS.evaluate(NO_HELPER).pairing, null),
+                Triple("helper running", STEPS.evaluate(notPaired.copy(helperConnected = true)).pairing, null),
+                Triple("below Android 14", STEPS.evaluate(notPaired.copy(sdk = 33)).pairing, null),
+            )
+        assertRows(rows)
+    }
+
+    @Test
+    fun `what keeps the pairing notification from showing is said once the user went to pair`() {
+        val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        val went =
+            listOf(
+                PairingState(PairingStage.SEARCHING, null),
+                PairingState(PairingStage.PAIRING, null),
+                PairingState(PairingStage.IDLE, PairingProblem.NO_SERVICE),
+            )
+        val off =
+            PairingView(false, SetupIssue.PAIRING_NOTIFICATIONS_OFF, listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS))
+        val quiet = PairingView(false, SetupIssue.PAIRING_CHANNEL_QUIET, listOf(SetupAction.OPEN_CHANNEL_SETTINGS))
+        val rows =
+            went.flatMap { pairing ->
+                val facts = notPaired.copy(pairing = pairing)
+                val busy = pairing.stage == PairingStage.PAIRING
+                listOf(
+                    Triple("$pairing off", facts.copy(notificationsOn = false), off.copy(busy = busy)),
+                    Triple("$pairing quiet", facts.copy(pairingChannelQuiet = true), quiet.copy(busy = busy)),
+                    Triple(
+                        "$pairing both",
+                        facts.copy(notificationsOn = false, pairingChannelQuiet = true),
+                        off.copy(busy = busy),
+                    ),
+                    Triple("$pairing on", facts, PairingView(busy)),
+                )
+            } +
+                listOf(
+                    Triple("not yet, off", notPaired.copy(notificationsOn = false), PairingView(false)),
+                    Triple("not yet, quiet", notPaired.copy(pairingChannelQuiet = true), PairingView(false)),
+                )
+        assertRows(rows.map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pairing, want) })
+    }
+
+    @Test
     fun `a code that is no code has nothing to do on a step`() {
         assertEquals(emptyList<SetupAction>(), actions(SetupIssue.PAIRING_CODE_INVALID))
     }

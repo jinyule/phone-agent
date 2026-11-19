@@ -2,6 +2,8 @@ package dev.phoneagent.app.setup
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -90,6 +92,9 @@ class AndroidFactsTest {
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
+                // Robolectric lets an app notify by default; no pairing notification was posted yet.
+                notificationsOn = true,
+                pairingChannelQuiet = false,
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
@@ -129,6 +134,32 @@ class AndroidFactsTest {
         )
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
         assertEquals(true, facts.read().wirelessDebugging)
+    }
+
+    @Test
+    fun `whether notifications show, and the pairing channel's importance, are read from the system`() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(facts.read().notificationsOn)
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(facts.read().notificationsOn)
+        manager.createNotificationChannel(
+            NotificationChannel(PairingNotifier.CHANNEL, "pairing", NotificationManager.IMPORTANCE_HIGH),
+        )
+        val channel = checkNotNull(manager.getNotificationChannel(PairingNotifier.CHANNEL))
+        val rows =
+            listOf(
+                NotificationManager.IMPORTANCE_HIGH to false,
+                NotificationManager.IMPORTANCE_MAX to false,
+                NotificationManager.IMPORTANCE_DEFAULT to true,
+                NotificationManager.IMPORTANCE_LOW to true,
+                NotificationManager.IMPORTANCE_NONE to true,
+            ).map { (importance, quiet) ->
+                // As the user sets it: the app cannot lower its own channel.
+                channel.importance = importance
+                Triple("importance $importance", facts.read().pairingChannelQuiet, quiet)
+            }
+        assertRows(rows)
     }
 
     @Test
