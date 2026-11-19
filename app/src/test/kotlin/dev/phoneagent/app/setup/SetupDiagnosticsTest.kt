@@ -22,6 +22,7 @@ class SetupDiagnosticsTest {
                 refusals = 2,
                 launch = LaunchReport(LaunchKind.UNAUTHORIZED, 1_000, 2, 1),
                 capability = SurfaceCapability.Unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY, "detail"),
+                pairing = PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE),
             )
         assertEquals(
             """
@@ -36,6 +37,7 @@ class SetupDiagnosticsTest {
             PERMISSION=NOT_NEEDED
             ACCESSIBILITY=DONE
             BACKGROUND_SCREEN=WORKING
+            pairing=SEARCHING pairing_problem=WRONG_CODE
             launch=UNAUTHORIZED repeats=2 early_exits=1 ago_s=12
             refusals=2 capability=PRIVILEGE_NOT_READY
 
@@ -45,10 +47,11 @@ class SetupDiagnosticsTest {
     }
 
     @Test
-    fun `without a launch or a capability source they say NONE`() {
+    fun `without a launch, a capability source or a pairing problem they say NONE`() {
         val lines = text(SET_UP).lines()
         assertTrue(lines.contains("launch=NONE"))
         assertTrue(lines.contains("refusals=0 capability=NONE"))
+        assertTrue(lines.contains("pairing=IDLE pairing_problem=NONE"))
     }
 
     @Test
@@ -90,6 +93,7 @@ class SetupDiagnosticsTest {
                     launch = report(LaunchKind.TOO_MANY_EARLY_EXITS, 3, 10),
                 ),
                 NO_HELPER.copy(sdk = 30, accessibilityListed = false, capability = SurfaceCapability.Unknown),
+                NO_HELPER.copy(pairing = PairingState(PairingStage.PAIRING, PairingProblem.KEY_STORE_FAILED)),
                 NO_HELPER.copy(
                     refusals = 4,
                     launch = LaunchReport(LaunchKind.UNEXPECTED_FAILURE, 1_000, 2, 1),

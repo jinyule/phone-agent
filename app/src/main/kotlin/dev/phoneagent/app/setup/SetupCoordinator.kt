@@ -1,0 +1,121 @@
+package dev.phoneagent.app.setup
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.edit
+import dev.phoneagent.app.adb.BuiltinAdb
+import dev.phoneagent.app.adb.HelperAutoLaunch
+import dev.phoneagent.app.adb.pairingPorts
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The setup's work that outlives a screen (design §10.1): what the user starts from the setup or
+ * the notification runs in the process's own scope, so leaving the page cuts nothing off. One per
+ * process ([of]). Making it touches no disk, as the screens make it on the main thread: the
+ * setup's preferences are first read on the scope's io dispatcher, or by [pairingState]'s first
+ * read (the facts read it on theirs).
+ */
+internal class SetupCoordinator private constructor(
+    app: Context,
+    config: SetupConfig,
+    io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + io + logCrashes)
+    private val notifier = PairingNotifier(app, config)
+    private val search =
+        PairingSearch(
+            ports = { pairingPorts(app) },
+            scope = scope,
+            config = config,
+            now = SystemClock::elapsedRealtime,
+            ended = ::searchEnded,
+        )
+    private val pairingCore =
+        Pairing(
+            client = adbClient(app),
+            search = search,
+            note = PrefsPairingNote(app),
+            paired = { HelperAutoLaunch.startIfPaired(app) },
+        )
+
+    /** The pairing the user does from the setup and the notification (design §3). */
+    val pairing: PairingFlow = PairingFlow(pairingCore, notifier, scope, config.replyBudgetMs)
+
+    /** Where that pairing stands; the first read reads the setup's preferences. */
+    val pairingState: StateFlow<PairingState> get() = pairingCore.state
+
+    private fun searchEnded() {
+        pairingCore.searchEnded()
+        notifier.withdraw()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: SetupCoordinator? = null
+
+        /** The process's coordinator. */
+        fun of(context: Context): SetupCoordinator =
+            instance ?: synchronized(this) {
+                instance ?: SetupCoordinator(context.applicationContext, SetupConfig()).also { instance = it }
+            }
+
+        private val logCrashes =
+            CoroutineExceptionHandler { _, failure ->
+                // Only the class: a message may hold a setting's value or a port.
+                Log.e(TAG, "setup work failed: ${failure.javaClass.name}")
+            }
+    }
+}
+
+/** The built-in adb client's pairing; it needs Android 12, and the setup offers pairing from 14 on. */
+private fun adbClient(app: Context): PairingClient =
+    PairingClient { port, code ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BuiltinAdb.of(app).pair(port, code.digits)
+        } else {
+            error("the built-in adb client needs Android 12")
+        }
+    }
+
+/**
+ * [PairingNote] in the setup's preferences (design §2.4), by the problem's name; a name this
+ * release does not know reads as none.
+ */
+internal class PrefsPairingNote(
+    app: Context,
+) : PairingNote {
+    private val prefs: SharedPreferences by lazy { setupPrefs(app) }
+
+    override fun read(): PairingProblem? =
+        prefs.getString(LAST_PAIRING_FAILURE, null)?.let { name ->
+            PairingProblem.entries.firstOrNull { it.name == name }
+        }
+
+    override fun write(problem: PairingProblem?) {
+        prefs.edit {
+            if (problem ==
+                null
+            ) {
+                remove(LAST_PAIRING_FAILURE)
+            } else {
+                putString(LAST_PAIRING_FAILURE, problem.name)
+            }
+        }
+    }
+}
+
+/** The setup's own preferences (design §2.4): small, and losing them only makes the setup ask again. */
+internal fun setupPrefs(context: Context): SharedPreferences =
+    context.applicationContext.getSharedPreferences(SETUP_PREFS, Context.MODE_PRIVATE)
+
+private const val SETUP_PREFS = "setup"
+private const val LAST_PAIRING_FAILURE = "last_pairing_failure"
+private const val TAG = "PhoneAgentSetup"

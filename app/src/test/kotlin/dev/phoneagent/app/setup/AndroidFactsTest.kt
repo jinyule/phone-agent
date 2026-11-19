@@ -50,7 +50,7 @@ class AndroidFactsTest {
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
     private val config = SetupConfig(wifiAnswerMs = 1_000)
-    private val facts = AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, config)
+    private val facts = AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, idlePairing(), config)
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -72,7 +72,7 @@ class AndroidFactsTest {
     @Test
     fun `making one does not reach the helper, reading does`() {
         val later = lazy<HelperLauncher.Helper> { helper }
-        val made = AndroidFacts(app, later, reports, rounds, accessibility, config)
+        val made = AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), config)
         assertFalse(later.isInitialized())
         made.read()
         assertTrue(later.isInitialized())
@@ -89,6 +89,7 @@ class AndroidFactsTest {
                 developerOptions = false,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
+                pairing = PairingState.IDLE,
                 refusals = 0,
                 helperConnected = false,
                 launch = null,

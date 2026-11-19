@@ -1,0 +1,246 @@
+package dev.phoneagent.app.setup
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adb.PairingOutcome
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLog
+
+/**
+ * [Pairing] over a fake client, a search over ports a test announces, and a note in memory; on
+ * Robolectric for its log.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class PairingTest {
+    private val config = SetupConfig(pairingSearchMs = WINDOW_MS, pairingPortWaitMs = WAIT_MS)
+    private val announced = MutableSharedFlow<Int>()
+    private val code = checkNotNull(PairingInput.code("482913"))
+
+    /** Pairs as [answer] says; records the ports it was asked for. */
+    private class FakeClient(
+        var answer: suspend () -> PairingOutcome = { PairingOutcome.PAIRED },
+    ) : PairingClient {
+        val ports = mutableListOf<Int>()
+        val codes = mutableListOf<PairingDigits>()
+
+        override suspend fun pair(
+            port: Int,
+            code: PairingDigits,
+        ): PairingOutcome {
+            ports += port
+            codes += code
+            return answer()
+        }
+    }
+
+    private class MemoryNote(
+        var kept: PairingProblem? = null,
+    ) : PairingNote {
+        var reads = 0
+
+        override fun read(): PairingProblem? {
+            reads++
+            return kept
+        }
+
+        override fun write(problem: PairingProblem?) {
+            kept = problem
+        }
+    }
+
+    private val client = FakeClient()
+    private val note = MemoryNote()
+    private var launches = 0
+    private var ended = 0
+
+    private fun TestScope.pairing(): Pairing {
+        lateinit var made: Pairing
+        val search =
+            PairingSearch(
+                { announced },
+                backgroundScope,
+                config,
+                { testScheduler.currentTime },
+                {
+                    ended++
+                    made.searchEnded()
+                },
+            )
+        made = Pairing(client, search, note, paired = { launches++ })
+        return made
+    }
+
+    /** [pairing] started, with [port] announced. */
+    private suspend fun TestScope.searching(port: Int = 40_001): Pairing {
+        val pairing = pairing()
+        pairing.start()
+        runCurrent()
+        announced.emit(port)
+        runCurrent()
+        return pairing
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code paired at the port found ends the search, forgets the problem and starts the launches`() =
+        runTest {
+            note.kept = PairingProblem.WRONG_CODE
+            val pairing = searching()
+            assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            assertNull(pairing.submit(code, port = null))
+            assertEquals(listOf(40_001), client.ports)
+            assertEquals(listOf(code), client.codes)
+            assertEquals(PairingState.IDLE, pairing.state.value)
+            assertNull(note.kept)
+            assertEquals(1, launches)
+            runCurrent()
+            assertEquals(1, ended)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a port the user typed is the one paired with, and the search goes on longer`() =
+        runTest {
+            val pairing = searching(port = 40_001)
+            advanceTimeBy(WINDOW_MS - 1)
+            client.answer = { PairingOutcome.WRONG_CODE }
+            assertEquals(PairingProblem.WRONG_CODE, pairing.submit(code, port = 37_000))
+            assertEquals(listOf(37_000), client.ports)
+            advanceTimeBy(WINDOW_MS - 1)
+            runCurrent()
+            assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE), pairing.state.value)
+            assertEquals(0, ended)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `each failure is its problem, kept, and the search goes on`() =
+        runTest {
+            val rows =
+                PairingOutcome.entries.filter { it != PairingOutcome.PAIRED }.map { outcome ->
+                    val pairing = searching()
+                    client.answer = { outcome }
+                    val problem = pairing.submit(code, port = null)
+                    Triple(
+                        outcome.name,
+                        listOf(problem, note.kept, pairing.state.value.problem),
+                        List(3) { problemOf(outcome) },
+                    )
+                }
+            assertRows(rows)
+            val expected =
+                mapOf(
+                    PairingOutcome.UNREACHABLE to PairingProblem.UNREACHABLE,
+                    PairingOutcome.REJECTED to PairingProblem.REJECTED,
+                    PairingOutcome.WRONG_CODE to PairingProblem.WRONG_CODE,
+                    PairingOutcome.TIMEOUT to PairingProblem.TIMEOUT,
+                    PairingOutcome.TLS to PairingProblem.ERROR,
+                    PairingOutcome.PROTOCOL to PairingProblem.ERROR,
+                    PairingOutcome.KEY_STORE_FAILED to PairingProblem.KEY_STORE_FAILED,
+                )
+            assertRows(expected.map { (outcome, problem) -> Triple(outcome.name, problemOf(outcome), problem) })
+            assertNull(problemOf(PairingOutcome.PAIRED))
+            assertEquals(0, launches)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `no port announced within the wait is no service, and nothing is paired`() =
+        runTest {
+            val pairing = pairing()
+            val problem = async { pairing.submit(code, port = null) }
+            advanceTimeBy(WAIT_MS + 1)
+            runCurrent()
+            assertEquals(PairingProblem.NO_SERVICE, problem.await())
+            assertEquals(emptyList<Int>(), client.ports)
+            assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.NO_SERVICE), pairing.state.value)
+            assertEquals(PairingProblem.NO_SERVICE, note.kept)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `while a code is paired with the stage says so`() =
+        runTest {
+            val pairing = searching()
+            val answer = CompletableDeferred<PairingOutcome>()
+            client.answer = { answer.await() }
+            val problem = async { pairing.submit(code, port = null) }
+            runCurrent()
+            assertEquals(PairingState(PairingStage.PAIRING, null), pairing.state.value)
+            answer.complete(PairingOutcome.TIMEOUT)
+            assertEquals(PairingProblem.TIMEOUT, problem.await())
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a client that throws is an error, and the step does not hang`() =
+        runTest {
+            val pairing = searching()
+            client.answer = { throw IllegalStateException("port 40001 of device emulator-5556") }
+            assertEquals(PairingProblem.ERROR, pairing.submit(code, port = null))
+            assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.ERROR), pairing.state.value)
+            val logged = ShadowLog.getLogsForTag("PhoneAgentSetup").map { "${it.msg} ${it.throwable}" }
+            assertEquals(listOf("pairing failed: java.lang.IllegalStateException null"), logged)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a cancelled pairing goes back to searching and is not a problem`() =
+        runTest {
+            val pairing = searching()
+            client.answer = { CompletableDeferred<PairingOutcome>().await() }
+            val problem = async { pairing.submit(code, port = null) }
+            runCurrent()
+            problem.cancel()
+            runCurrent()
+            assertTrue(problem.isCancelled)
+            assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            client.answer = { PairingOutcome.PAIRED }
+            assertNull("the next one is not held up", pairing.submit(code, port = null))
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `the state starts with the problem kept, read on first use`() =
+        runTest {
+            note.kept = PairingProblem.REJECTED
+            val pairing = pairing()
+            assertEquals(0, note.reads)
+            assertEquals(PairingState(PairingStage.IDLE, PairingProblem.REJECTED), pairing.state.value)
+            assertEquals(1, note.reads)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `going to pair forgets the problem, and coming back extends only a search that runs`() =
+        runTest {
+            note.kept = PairingProblem.TIMEOUT
+            val pairing = pairing()
+            pairing.touch()
+            runCurrent()
+            assertEquals("no search to extend", PairingStage.IDLE, pairing.state.value.stage)
+            pairing.start()
+            assertNull(note.kept)
+            assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            advanceTimeBy(WINDOW_MS - 1)
+            pairing.touch()
+            advanceTimeBy(WINDOW_MS - 1)
+            runCurrent()
+            assertEquals(PairingStage.SEARCHING, pairing.state.value.stage)
+            advanceTimeBy(2)
+            runCurrent()
+            assertEquals(PairingStage.IDLE, pairing.state.value.stage)
+            assertEquals(1, ended)
+            assertFalse(launches > 0)
+        }
+
+    private companion object {
+        const val TIMEOUT_MS = 30_000L
+        const val WINDOW_MS = 600_000L
+        const val WAIT_MS = 5_000L
+    }
+}

@@ -1,0 +1,115 @@
+package dev.phoneagent.app.setup
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** What the pairing notification shows (design §3.1): [PairingNotifier] in the app, a fake in tests. */
+internal interface PairingNotices {
+    /**
+     * Asks for the code, with an inline reply; says first why the last try did not pair
+     * ([problem]), or that what was typed is no code ([invalid]), when so.
+     */
+    fun ask(
+        problem: PairingProblem?,
+        invalid: Boolean,
+    )
+
+    /** A code is being paired with: no reply now. */
+    fun pairing()
+
+    /** It paired; the helper is started. Goes away by itself. */
+    fun paired()
+
+    /** No notification any more. */
+    fun withdraw()
+
+    /**
+     * A reply was sent from the notification. The system shows it there, with a spinner, until
+     * the notification is posted again: the next notice is posted even when it shows the same.
+     */
+    fun replied()
+}
+
+/** What the setup screens ask of the pairing ([PairingFlow] in the app); each returns at once. */
+internal interface PairingActions {
+    /** The user goes to pair. */
+    fun start()
+
+    /** The user is back at the setup. */
+    fun touch()
+
+    /** The user typed [code], and the [port] of the dialog or `null`, in the app. */
+    fun submit(
+        code: PairingDigits,
+        port: Int?,
+    )
+}
+
+/**
+ * The pairing the user does through the setup (design §3): the "pair" button ([start]), a code
+ * replied to the notification ([reply]) and a code typed in the app ([submit]), on [pairing], with
+ * the notification ([notices]) following. Every call returns at once; the work runs on [scope].
+ */
+internal class PairingFlow(
+    private val pairing: Pairing,
+    private val notices: PairingNotices,
+    private val scope: CoroutineScope,
+    private val replyBudgetMs: Long,
+) : PairingActions {
+    /** The user goes to pair: the search for the dialog starts and the notification asks for the code. */
+    override fun start() {
+        scope.launch {
+            pairing.start()
+            notices.ask(problem = null, invalid = false)
+        }
+    }
+
+    /** The user is back at the pairing step: the search goes on longer. */
+    override fun touch() {
+        scope.launch { pairing.touch() }
+    }
+
+    /**
+     * [typed] replied to the notification, which is posted again whatever follows, as the system
+     * shows a reply in it until it is ([PairingNotices.replied]). What is no code is asked for
+     * again at once. A code replaces the notification before it pairs; then it says it paired or
+     * asks again with why not. [done] is called once that is
+     * over, or after [replyBudgetMs] at most (a receiver's time is short): the pairing goes on.
+     */
+    fun reply(
+        typed: CharSequence,
+        done: () -> Unit,
+    ) {
+        val code = PairingInput.code(typed)
+        val replied =
+            scope.launch {
+                notices.replied()
+                if (code == null) {
+                    notices.ask(problem = null, invalid = true)
+                } else {
+                    notices.pairing()
+                    val problem = pairing.submit(code, port = null)
+                    if (problem == null) notices.paired() else notices.ask(problem, invalid = false)
+                }
+            }
+        scope.launch {
+            try {
+                withTimeoutOrNull(replyBudgetMs) { replied.join() }
+            } finally {
+                done()
+            }
+        }
+    }
+
+    /**
+     * [code] typed in the app, with the [port] the user typed or `null`. How it ended shows in
+     * [Pairing.state]; the notification goes when it paired, with the search.
+     */
+    override fun submit(
+        code: PairingDigits,
+        port: Int?,
+    ) {
+        scope.launch { pairing.submit(code, port) }
+    }
+}

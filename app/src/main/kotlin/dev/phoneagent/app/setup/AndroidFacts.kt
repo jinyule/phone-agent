@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onCompletion
@@ -39,7 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
- * - the pairing record, by its preferences' change listener;
+ * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
  * - the helper, the launch reports and rounds, and the accessibility connection.
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
@@ -52,12 +54,15 @@ import java.util.concurrent.ConcurrentHashMap
  * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
  * which run on the monitor's io dispatcher.
  */
+@Suppress("LongParameterList") // The feeds [of] wires, one each; the lazy ones read the disk on first use.
 internal class AndroidFacts(
     private val app: Context,
     private val helper: Lazy<HelperLauncher.Helper>,
     private val reports: StateFlow<LaunchReport?>,
     private val rounds: StateFlow<Long>,
     private val accessibility: StateFlow<Any?>,
+    /** Its first read may read the disk: only where [read] and [changes] run. */
+    private val pairingState: Lazy<StateFlow<PairingState>>,
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
@@ -86,6 +91,7 @@ internal class AndroidFacts(
             developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
+            pairing = pairingState.value.value,
             refusals = pairing.refusals,
             helperConnected = helper.value.state is HelperState.Connected,
             launch = reports.value,
@@ -107,8 +113,14 @@ internal class AndroidFacts(
     override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
 
     override val changes: Flow<Unit> =
-        merge(system(), pairingChanges(), reports.map {}, rounds.map {}, accessibility.map {})
-            .onStart { unwatched = false }
+        merge(
+            system(),
+            pairingChanges(),
+            flow { emitAll(pairingState.value.map {}) },
+            reports.map {},
+            rounds.map {},
+            accessibility.map {},
+        ).onStart { unwatched = false }
             .onCompletion { ended -> if (ended != null && ended !is CancellationException) unwatchWifi() }
 
     /**
@@ -206,6 +218,7 @@ internal class AndroidFacts(
                 HelperAutoLaunch.reports,
                 HelperAutoLaunch.rounds,
                 AgentAccessibility.host,
+                lazy { SetupCoordinator.of(app).pairingState },
                 config,
             )
     }

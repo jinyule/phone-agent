@@ -2,6 +2,8 @@ package dev.phoneagent.app.setup
 
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.LaunchReport
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** A phone on Android 16 with everything set up, the helper running, in a build without a background screen. */
 internal val SET_UP =
@@ -12,6 +14,7 @@ internal val SET_UP =
         developerOptions = true,
         wirelessDebugging = true,
         notPaired = null,
+        pairing = PairingState.IDLE,
         refusals = 0,
         helperConnected = true,
         launch = null,
@@ -20,6 +23,9 @@ internal val SET_UP =
         accessibilityConnected = true,
         capability = null,
     )
+
+/** A pairing the user never asked for, as the facts read it; a new one each time. */
+internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))
 
 /** [SET_UP] with no helper connected, everything else in place. */
 internal val NO_HELPER = SET_UP.copy(helperConnected = false)

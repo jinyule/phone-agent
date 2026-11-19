@@ -14,9 +14,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.NotPairedReason
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
+import dev.phoneagent.app.setup.PairingActions
+import dev.phoneagent.app.setup.PairingDigits
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupConfig
 import dev.phoneagent.app.setup.SetupFacts
@@ -62,13 +65,38 @@ class SetupDestinationTest {
     private val source = FakeSource(NO_HELPER.copy(launch = report(LaunchKind.NO_CONNECTION)))
     private var launches = 0
 
+    /** What the page asked of the pairing, in order. */
+    private class FakePairing : PairingActions {
+        val asked = mutableListOf<String>()
+
+        override fun start() {
+            asked += "start"
+        }
+
+        override fun touch() {
+            asked += "touch"
+        }
+
+        override fun submit(
+            code: PairingDigits,
+            port: Int?,
+        ) {
+            asked += "submit $port"
+        }
+    }
+
+    private val pairing = FakePairing()
+
     /** Runs the monitor's reads where they are asked for, so the page has them at once. */
     private val inline = Executor(Runnable::run).asCoroutineDispatcher()
 
     private val viewModel =
-        SetupViewModel { scope ->
-            SetupMonitor(source, scope, inline, SetupConfig(), { launches++ }, { "diagnostics ${it.facts.sdk}" })
-        }
+        SetupViewModel(
+            { scope ->
+                SetupMonitor(source, scope, inline, SetupConfig(), { launches++ }, { "diagnostics ${it.facts.sdk}" })
+            },
+            { pairing },
+        )
 
     private fun show() {
         compose.setContent { SetupDestination(viewModel) }
@@ -143,6 +171,21 @@ class SetupDestinationTest {
         assertTrue(fromCard.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
         assertEquals(0, launches)
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `pair starts the pairing and opens the developer options, and coming back is told`() {
+        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+        show()
+        assertEquals(listOf("touch"), pairing.asked)
+        val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
+        scrollTo(pair)
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start"), pairing.asked)
+        // Robolectric resolves no settings page: the settings home stands for it.
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertEquals(0, launches)
     }
 
     @Test

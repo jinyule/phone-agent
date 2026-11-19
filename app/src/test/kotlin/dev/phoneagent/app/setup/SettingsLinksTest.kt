@@ -86,13 +86,23 @@ class SettingsLinksTest {
     }
 
     @Test
-    fun `the developer options are asked to highlight wireless debugging`() {
-        val intent = SettingsLinks.intentFor(SetupAction.OPEN_DEVELOPER_OPTIONS, PACKAGE)!!
-        val shown: Bundle? = intent.getBundleExtra(SettingsLinks.SHOW_FRAGMENT_ARGS)
+    fun `the developer options are asked to highlight wireless debugging, also to pair`() {
+        val rows =
+            listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.START_PAIRING).map { action ->
+                val intent = SettingsLinks.intentFor(action, PACKAGE)!!
+                val shown: Bundle? = intent.getBundleExtra(SettingsLinks.SHOW_FRAGMENT_ARGS)
+                Triple(
+                    "$action",
+                    listOf(
+                        intent.getStringExtra(SettingsLinks.FRAGMENT_ARGS_KEY),
+                        shown?.getString(SettingsLinks.FRAGMENT_ARGS_KEY),
+                    ),
+                    listOf("toggle_adb_wireless", "toggle_adb_wireless"),
+                )
+            }
+        assertRows(rows)
         assertEquals(":settings:fragment_args_key", SettingsLinks.FRAGMENT_ARGS_KEY)
         assertEquals(":settings:show_fragment_args", SettingsLinks.SHOW_FRAGMENT_ARGS)
-        assertEquals("toggle_adb_wireless", intent.getStringExtra(SettingsLinks.FRAGMENT_ARGS_KEY))
-        assertEquals("toggle_adb_wireless", shown?.getString(SettingsLinks.FRAGMENT_ARGS_KEY))
     }
 
     @Test
@@ -279,6 +289,7 @@ class SettingsLinksTest {
 
         val PAGES: Map<SetupAction, Pair<String, Uri?>?> =
             mapOf(
+                SetupAction.START_PAIRING to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),
                 SetupAction.OPEN_WIFI_SETTINGS to (Settings.ACTION_WIFI_SETTINGS to null),
                 SetupAction.OPEN_DEVICE_INFO to (Settings.ACTION_DEVICE_INFO_SETTINGS to null),
                 SetupAction.OPEN_DEVELOPER_OPTIONS to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),

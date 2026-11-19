@@ -1,0 +1,189 @@
+package dev.phoneagent.app.setup
+
+import android.util.Log
+import dev.phoneagent.app.adb.PairingOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Why the last pairing the user asked for did not pair (design §8.1). Kept by its name only. */
+internal enum class PairingProblem {
+    /** No pairing service was announced, also within the wait for one: the dialog is not open. */
+    NO_SERVICE,
+
+    /** Nothing answered at the port: the dialog was closed. */
+    UNREACHABLE,
+
+    /** The phone refused this attempt. */
+    REJECTED,
+
+    /** The code was not the dialog's current one. */
+    WRONG_CODE,
+
+    /** No answer in time. */
+    TIMEOUT,
+
+    /** TLS or the wire format failed, or something this app did not foresee. */
+    ERROR,
+
+    /** The identity to pair with could not be stored (the system key store). */
+    KEY_STORE_FAILED,
+}
+
+/** What the pairing the user asked for is doing. */
+internal enum class PairingStage {
+    /** Nothing: no search for the dialog runs, no pairing. */
+    IDLE,
+
+    /** The dialog's port is searched for, until the search's deadline ([PairingSearch]). */
+    SEARCHING,
+
+    /** A code is being paired with. */
+    PAIRING,
+}
+
+/** Where the pairing the user asked for stands: its [stage], and the [problem] of the last try, if any. */
+internal data class PairingState(
+    val stage: PairingStage,
+    val problem: PairingProblem?,
+) {
+    internal companion object {
+        /** Nothing under way, nothing failed. */
+        val IDLE: PairingState = PairingState(PairingStage.IDLE, null)
+    }
+}
+
+/** Pairs with the dialog at a port of this device: the built-in adb client in the app, a fake in tests. */
+internal fun interface PairingClient {
+    suspend fun pair(
+        port: Int,
+        code: PairingDigits,
+    ): PairingOutcome
+}
+
+/** The last [PairingProblem], kept across processes (design §2.4: `last_pairing_failure`). */
+internal interface PairingNote {
+    /** The problem kept, or `null`; may read the disk. */
+    fun read(): PairingProblem?
+
+    /** Keeps [problem], or forgets the one kept for `null`. */
+    fun write(problem: PairingProblem?)
+}
+
+/**
+ * The pairing the user asks for (design §3): [start] searches for the dialog's port ([search]);
+ * [submit] pairs a code with a port the user typed or the one found, through [client]. Success
+ * ends the search, forgets the last problem and calls [paired] (the app starts its automatic
+ * helper launches, design §3.6); a failure keeps its problem in [note], and the search goes on.
+ * One [submit] at a time; the next one waits. [state] begins with the problem [note] kept.
+ * The code is never logged, kept or put anywhere but [client].
+ */
+internal class Pairing(
+    private val client: PairingClient,
+    private val search: PairingSearch,
+    private val note: PairingNote,
+    private val paired: () -> Unit,
+) {
+    private val oneAtATime = Mutex()
+    private val current by lazy { MutableStateFlow(PairingState(PairingStage.IDLE, note.read())) }
+
+    /** Where it stands; the first read reads [note]. */
+    val state: StateFlow<PairingState> get() = current.asStateFlow()
+
+    /** The user goes to pair: the search starts, or goes on longer; the last problem is forgotten. */
+    fun start() {
+        search.extend()
+        note.write(null)
+        current.update { if (it.stage == PairingStage.PAIRING) it else PairingState(PairingStage.SEARCHING, null) }
+    }
+
+    /** The user is back at the pairing step: the search goes on longer, when one runs. */
+    fun touch() {
+        if (search.searching) search.extend()
+    }
+
+    /** The search ended ([PairingSearch]'s end): nothing is searched for any more. */
+    fun searchEnded() {
+        current.update { if (it.stage == PairingStage.SEARCHING) it.copy(stage = PairingStage.IDLE) else it }
+    }
+
+    /**
+     * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
+     * finds within its wait. `null` when it paired; else the problem, which [state] shows too.
+     */
+    suspend fun submit(
+        code: PairingDigits,
+        port: Int?,
+    ): PairingProblem? =
+        oneAtATime.withLock {
+            current.value = PairingState(PairingStage.PAIRING, null)
+            val problem =
+                try {
+                    tried(code, port)
+                } finally {
+                    // Cancelled: this try did not end, and none is under way any more.
+                    if (!currentCoroutineContext().isActive) current.value = PairingState(searchStage(), null)
+                }
+            if (problem == null) {
+                search.stop()
+                note.write(null)
+                current.value = PairingState.IDLE
+                paired()
+            } else {
+                note.write(problem)
+                current.value = PairingState(searchStage(), problem)
+            }
+            problem
+        }
+
+    @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
+    private suspend fun tried(
+        code: PairingDigits,
+        port: Int?,
+    ): PairingProblem? =
+        try {
+            attempt(code, port)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unforeseen: Exception) {
+            // Only the class: a message may name the port or the device.
+            Log.w(TAG, "pairing failed: ${unforeseen.javaClass.name}")
+            PairingProblem.ERROR
+        }
+
+    private fun searchStage(): PairingStage = if (search.searching) PairingStage.SEARCHING else PairingStage.IDLE
+
+    private suspend fun attempt(
+        code: PairingDigits,
+        port: Int?,
+    ): PairingProblem? {
+        val at =
+            if (port == null) {
+                search.port()
+            } else {
+                search.extend()
+                port
+            }
+        return if (at == null) PairingProblem.NO_SERVICE else problemOf(client.pair(at, code))
+    }
+}
+
+/** What [outcome] tells the user, `null` for none: it paired. */
+internal fun problemOf(outcome: PairingOutcome): PairingProblem? =
+    when (outcome) {
+        PairingOutcome.PAIRED -> null
+        PairingOutcome.UNREACHABLE -> PairingProblem.UNREACHABLE
+        PairingOutcome.REJECTED -> PairingProblem.REJECTED
+        PairingOutcome.WRONG_CODE -> PairingProblem.WRONG_CODE
+        PairingOutcome.TIMEOUT -> PairingProblem.TIMEOUT
+        PairingOutcome.TLS, PairingOutcome.PROTOCOL -> PairingProblem.ERROR
+        PairingOutcome.KEY_STORE_FAILED -> PairingProblem.KEY_STORE_FAILED
+    }
+
+private const val TAG = "PhoneAgentSetup"

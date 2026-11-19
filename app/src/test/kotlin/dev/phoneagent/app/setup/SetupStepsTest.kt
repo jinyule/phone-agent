@@ -56,7 +56,7 @@ class SetupStepsTest {
                     SetupIssue.WIRELESS_DEBUGGING_OFF,
                     listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 ),
-                StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.NOT_PAIRED),
+                StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.NOT_PAIRED, listOf(SetupAction.START_PAIRING)),
                 StepView(SetupStep.HELPER, StepStatus.TODO),
                 StepView(SetupStep.PERMISSION, StepStatus.TODO),
                 StepView(
@@ -161,10 +161,99 @@ class SetupStepsTest {
     fun `a replaced identity asks for a pairing in its own words`() {
         val facts = NO_HELPER.copy(notPaired = NotPairedReason.IDENTITY_REPLACED)
         assertEquals(
-            StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.IDENTITY_REPLACED),
+            StepView(
+                SetupStep.PAIRING,
+                StepStatus.TODO,
+                SetupIssue.IDENTITY_REPLACED,
+                listOf(SetupAction.START_PAIRING),
+            ),
             facts.step(SetupStep.PAIRING),
         )
         assertEquals(StepView(SetupStep.HELPER, StepStatus.TODO), facts.step(SetupStep.HELPER))
+    }
+
+    @Test
+    fun `a code being paired with is in progress, with nothing to do, and holds the setup up`() {
+        val rows =
+            NotPairedReason.entries.map { reason ->
+                val facts =
+                    NO_HELPER.copy(
+                        notPaired = reason,
+                        pairing = PairingState(PairingStage.PAIRING, PairingProblem.TIMEOUT),
+                    )
+                val view = STEPS.evaluate(facts)
+                Triple(reason.name, view.current, StepView(SetupStep.PAIRING, StepStatus.WORKING))
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `the last try's problem is said on the pairing step, over why there is no pairing, with pairing again`() {
+        val expected =
+            mapOf(
+                PairingProblem.NO_SERVICE to SetupIssue.PAIRING_NO_SERVICE,
+                PairingProblem.UNREACHABLE to SetupIssue.PAIRING_UNREACHABLE,
+                PairingProblem.REJECTED to SetupIssue.PAIRING_REJECTED,
+                PairingProblem.WRONG_CODE to SetupIssue.PAIRING_WRONG_CODE,
+                PairingProblem.TIMEOUT to SetupIssue.PAIRING_TIMEOUT,
+                PairingProblem.ERROR to SetupIssue.PAIRING_ERROR,
+                PairingProblem.KEY_STORE_FAILED to SetupIssue.PAIRING_KEY_STORE_FAILED,
+            )
+        assertEquals(PairingProblem.entries.toSet(), expected.keys)
+        val rows =
+            expected.flatMap { (problem, issue) ->
+                PairingStage.entries.filter { it != PairingStage.PAIRING }.flatMap { stage ->
+                    NotPairedReason.entries.map { reason ->
+                        val facts = NO_HELPER.copy(notPaired = reason, pairing = PairingState(stage, problem))
+                        Triple(
+                            "$problem $stage $reason",
+                            facts.step(SetupStep.PAIRING),
+                            StepView(SetupStep.PAIRING, StepStatus.TODO, issue, listOf(SetupAction.START_PAIRING)),
+                        )
+                    }
+                }
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `a search under way with no problem asks for the pairing still`() {
+        val facts =
+            NO_HELPER.copy(
+                notPaired = NotPairedReason.NEVER_PAIRED,
+                pairing = PairingState(PairingStage.SEARCHING, null),
+            )
+        assertEquals(
+            StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.NOT_PAIRED, listOf(SetupAction.START_PAIRING)),
+            facts.step(SetupStep.PAIRING),
+        )
+    }
+
+    @Test
+    fun `once paired, or with a helper running, what the pairing does is not shown`() {
+        val states =
+            PairingStage.entries.flatMap { stage -> (PairingProblem.entries + null).map { PairingState(stage, it) } }
+        val rows =
+            states.flatMap { state ->
+                listOf(
+                    Triple(
+                        "paired $state",
+                        SET_UP.copy(pairing = state).step(SetupStep.PAIRING),
+                        StepView(SetupStep.PAIRING, StepStatus.DONE),
+                    ),
+                    Triple(
+                        "running $state",
+                        SET_UP.copy(notPaired = NotPairedReason.NEVER_PAIRED, pairing = state).step(SetupStep.PAIRING),
+                        StepView(SetupStep.PAIRING, StepStatus.NOT_NEEDED),
+                    ),
+                )
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `a code that is no code has nothing to do on a step`() {
+        assertEquals(emptyList<SetupAction>(), actions(SetupIssue.PAIRING_CODE_INVALID))
     }
 
     @Test
@@ -275,6 +364,8 @@ class SetupStepsTest {
             keepWatchingMs = 0,
             pairingSearchMs = 1,
             pairingPortWaitMs = 1,
+            replyBudgetMs = 1,
+            pairedNoticeMs = 1,
         )
         SetupConfig(
             unauthorizedRepeats = SetupConfig.MAX_REPEATS,
@@ -282,6 +373,8 @@ class SetupStepsTest {
             keepWatchingMs = max,
             pairingSearchMs = SetupConfig.MAX_SEARCH_MS,
             pairingPortWaitMs = max,
+            replyBudgetMs = SetupConfig.MAX_REPLY_MS,
+            pairedNoticeMs = max,
         )
         val wrong =
             listOf(
@@ -295,6 +388,10 @@ class SetupStepsTest {
                 "search over" to { SetupConfig(pairingSearchMs = SetupConfig.MAX_SEARCH_MS + 1) },
                 "port wait 0" to { SetupConfig(pairingPortWaitMs = 0) },
                 "port wait over" to { SetupConfig(pairingPortWaitMs = max + 1) },
+                "reply budget 0" to { SetupConfig(replyBudgetMs = 0) },
+                "reply budget over" to { SetupConfig(replyBudgetMs = SetupConfig.MAX_REPLY_MS + 1) },
+                "paired notice 0" to { SetupConfig(pairedNoticeMs = 0) },
+                "paired notice over" to { SetupConfig(pairedNoticeMs = max + 1) },
             )
         assertRows(
             wrong.map { (label, make) ->

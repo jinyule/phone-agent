@@ -39,6 +39,7 @@ internal fun issueText(issue: SetupIssue): Int = ISSUE_TEXT.getValue(issue)
 @StringRes
 internal fun actionText(action: SetupAction): Int =
     when (action) {
+        SetupAction.START_PAIRING -> R.string.setup_action_start_pairing
         SetupAction.OPEN_WIFI_SETTINGS -> R.string.setup_action_wifi
         SetupAction.OPEN_DEVICE_INFO -> R.string.setup_action_device_info
         SetupAction.OPEN_DEVELOPER_OPTIONS -> R.string.setup_action_developer_options
@@ -64,6 +65,14 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
         SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
         SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
+        SetupIssue.PAIRING_NO_SERVICE to R.string.setup_issue_pairing_no_service,
+        SetupIssue.PAIRING_UNREACHABLE to R.string.setup_issue_pairing_unreachable,
+        SetupIssue.PAIRING_REJECTED to R.string.setup_issue_pairing_rejected,
+        SetupIssue.PAIRING_WRONG_CODE to R.string.setup_issue_pairing_wrong_code,
+        SetupIssue.PAIRING_TIMEOUT to R.string.setup_issue_pairing_timeout,
+        SetupIssue.PAIRING_ERROR to R.string.setup_issue_pairing_error,
+        SetupIssue.PAIRING_KEY_STORE_FAILED to R.string.setup_issue_pairing_key_store_failed,
+        SetupIssue.PAIRING_CODE_INVALID to R.string.setup_issue_pairing_code_invalid,
         SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
         SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,

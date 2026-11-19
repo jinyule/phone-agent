@@ -85,6 +85,7 @@ class SetupFailuresTest {
             MutableStateFlow<LaunchReport?>(null),
             MutableStateFlow(0L),
             MutableStateFlow(null),
+            idlePairing(),
             config,
         )
 

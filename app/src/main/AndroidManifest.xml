@@ -83,6 +83,12 @@
                 android:value="An on-device agent that operates apps on the phone for the user, on the user's request, until the task ends or the user stops it." />
         </service>
 
+        <!-- The pairing notification's inline reply (app.setup.PairingNotifier). Not exported: only
+             the notification's explicit, mutable PendingIntent reaches it. -->
+        <receiver
+            android:name=".setup.PairingReplyReceiver"
+            android:exported="false" />
+
         <service
             android:name=".service.AgentAccessibilityService"
             android:exported="true"

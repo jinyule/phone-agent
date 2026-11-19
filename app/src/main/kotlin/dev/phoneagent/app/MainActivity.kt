@@ -1,6 +1,7 @@
 package dev.phoneagent.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,14 +49,32 @@ class MainActivity : ComponentActivity() {
     private val chat: ChatViewModel by viewModels { ChatViewModel.Factory }
     private val setup: SetupViewModel by viewModels { SetupViewModel.Factory }
 
+    /** Set by an intent that asks for the setup page ([EXTRA_OPEN_SETUP]); read by [AppRoot]. */
+    private val openSetup = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) opened(intent)
         setContent {
             MaterialTheme {
-                AppRoot(chat, settings, setup)
+                AppRoot(chat, settings, setup, openSetup)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        opened(intent)
+    }
+
+    private fun opened(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true) openSetup.value = true
+    }
+
+    companion object {
+        /** An extra: `true` opens the setup page (the pairing notification's tap). */
+        const val EXTRA_OPEN_SETUP: String = "dev.phoneagent.extra.OPEN_SETUP"
     }
 }
 
@@ -69,15 +90,23 @@ internal enum class Destination {
  * While the setup is not done, a banner on the chat says so and opens it. Back from the model
  * settings or the setup returns to the chat; back from the chat leaves the app. The keyboard
  * shrinks the page from below (the activity is `adjustResize`, the page pads for the IME), so the
- * composer rides on the keyboard while the tabs stay under the status bar.
+ * composer rides on the keyboard while the tabs stay under the status bar. [openSetup] set to
+ * `true` (an intent with [MainActivity.EXTRA_OPEN_SETUP]) goes to the setup once.
  */
 @Composable
 private fun AppRoot(
     chat: ChatViewModel,
     settings: ModelSettingsViewModel,
     setup: SetupViewModel,
+    openSetup: MutableState<Boolean> = remember { mutableStateOf(false) },
 ) {
     var destination by rememberSaveable { mutableStateOf(Destination.CHAT) }
+    LaunchedEffect(openSetup.value) {
+        if (openSetup.value) {
+            destination = Destination.SETUP
+            openSetup.value = false
+        }
+    }
     BackHandler(enabled = destination != Destination.CHAT) { destination = Destination.CHAT }
     Scaffold { padding ->
         Column(

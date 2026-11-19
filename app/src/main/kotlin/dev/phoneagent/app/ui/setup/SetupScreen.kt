@@ -42,14 +42,18 @@ import dev.phoneagent.app.setup.StepStatus
 import dev.phoneagent.app.setup.StepView
 
 /**
- * The setup page of [viewModel]: read-only, its buttons open system settings, retry a launch or
- * copy the diagnostics; when not even the settings home opens, a toast asks the user to open the
- * settings themselves.
- * It reads the setup again whenever it comes back, from the system settings above all.
+ * The setup page of [viewModel]: its buttons open system settings, retry a launch, copy the
+ * diagnostics or start pairing (which also opens the developer options); when not even the
+ * settings home opens, a toast asks the user to open the settings themselves.
+ * It reads the setup again whenever it comes back, from the system settings above all, and a
+ * search for the pairing dialog goes on longer then.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refresh()
+        viewModel.pairingBack()
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var copied by rememberSaveable { mutableStateOf(false) }
@@ -64,9 +68,22 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         copied = copied,
         onAction = { action ->
             when {
-                action == SetupAction.RETRY_LAUNCH -> viewModel.retry()
-                action == SetupAction.COPY_DIAGNOSTICS -> copy()
-                !SettingsLinks.open(context, action) -> unavailable(context)
+                action == SetupAction.RETRY_LAUNCH -> {
+                    viewModel.retry()
+                }
+
+                action == SetupAction.COPY_DIAGNOSTICS -> {
+                    copy()
+                }
+
+                action == SetupAction.START_PAIRING -> {
+                    viewModel.startPairing()
+                    if (!SettingsLinks.open(context, action)) unavailable(context)
+                }
+
+                !SettingsLinks.open(context, action) -> {
+                    unavailable(context)
+                }
             }
         },
         onCopy = { copy() },

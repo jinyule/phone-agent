@@ -28,6 +28,7 @@ internal object SetupDiagnostics {
                 step.issue?.let { append(" issue=$it") }
                 appendLine()
             }
+            appendLine("pairing=${facts.pairing.stage} pairing_problem=${facts.pairing.problem ?: NONE}")
             val launch = facts.launch
             if (launch == null) {
                 appendLine("launch=$NONE")

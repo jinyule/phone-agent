@@ -33,6 +33,7 @@ import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortSearchConfig
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -231,6 +232,13 @@ private const val PAIRING_PREFS = "builtin_adb"
  */
 internal fun pairingRecordOf(context: Context): AdbPairingRecord =
     AdbPairingRecord(context.applicationContext.getSharedPreferences(PAIRING_PREFS, Context.MODE_PRIVATE))
+
+/**
+ * The ports the open "Pair device with pairing code" dialog announces, while collected
+ * ([NsdAdbServiceFinder.ports]), from the process-wide finder: for the setup, which may not name
+ * `core.adb`'s service types.
+ */
+internal fun pairingPorts(context: Context): Flow<Int> = NsdAdbServiceFinder.of(context).ports(AdbService.PAIRING)
 
 /** `Settings.Global.ADB_WIFI_ENABLED`, which is not public: whether wireless debugging is on. */
 internal object WirelessDebuggingSetting {

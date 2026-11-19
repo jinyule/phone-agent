@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.PairingActions
+import dev.phoneagent.app.setup.SetupCoordinator
 import dev.phoneagent.app.setup.SetupMonitor
 import dev.phoneagent.app.setup.SetupState
 import kotlinx.coroutines.CoroutineScope
@@ -19,10 +21,12 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The setup screens' state: the phone's setup as a [SetupMonitor] made in [viewModelScope] reads
- * it ([monitorIn]), watched while a screen shows it.
+ * it ([monitorIn]), watched while a screen shows it. The pairing the user starts runs in the
+ * process's [pairing], so leaving the screen cuts it off nowhere.
  */
 internal class SetupViewModel(
     monitorIn: (CoroutineScope) -> SetupMonitor,
+    private val pairing: () -> PairingActions,
 ) : ViewModel() {
     private val monitor = monitorIn(viewModelScope)
 
@@ -42,13 +46,23 @@ internal class SetupViewModel(
     /** "Copy diagnostics" now, or `null` before the first read. */
     fun diagnostics(): String? = monitor.diagnostics()
 
+    /** The user goes to pair ([dev.phoneagent.app.setup.SetupAction.START_PAIRING]). */
+    fun startPairing() {
+        pairing().start()
+    }
+
+    /** A screen is back: a search for the pairing dialog goes on longer. */
+    fun pairingBack() {
+        pairing().touch()
+    }
+
     companion object {
         /** Builds the view model on this phone's setup. */
         val Factory: ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
-                    SetupViewModel { scope -> SetupMonitor.of(app, scope) }
+                    SetupViewModel({ scope -> SetupMonitor.of(app, scope) }, { SetupCoordinator.of(app).pairing })
                 }
             }
     }

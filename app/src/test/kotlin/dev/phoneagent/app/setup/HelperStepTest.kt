@@ -211,14 +211,23 @@ class HelperStepTest {
     fun `every issue has its actions`() {
         val retry = listOf(SetupAction.RETRY_LAUNCH)
         val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
+        val pair = listOf(SetupAction.START_PAIRING)
         val expected =
             mapOf(
                 SetupIssue.NO_WIFI to listOf(SetupAction.OPEN_WIFI_SETTINGS),
                 SetupIssue.DEVELOPER_OPTIONS_OFF to listOf(SetupAction.OPEN_DEVICE_INFO),
                 SetupIssue.WIRELESS_DEBUGGING_OFF to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
                 SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
-                SetupIssue.NOT_PAIRED to emptyList(),
-                SetupIssue.IDENTITY_REPLACED to emptyList(),
+                SetupIssue.NOT_PAIRED to pair,
+                SetupIssue.IDENTITY_REPLACED to pair,
+                SetupIssue.PAIRING_NO_SERVICE to pair,
+                SetupIssue.PAIRING_UNREACHABLE to pair,
+                SetupIssue.PAIRING_REJECTED to pair,
+                SetupIssue.PAIRING_WRONG_CODE to pair,
+                SetupIssue.PAIRING_TIMEOUT to pair,
+                SetupIssue.PAIRING_ERROR to pair,
+                SetupIssue.PAIRING_KEY_STORE_FAILED to pair,
+                SetupIssue.PAIRING_CODE_INVALID to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
                 SetupIssue.UNAUTHORIZED_PERSISTENT to retry,

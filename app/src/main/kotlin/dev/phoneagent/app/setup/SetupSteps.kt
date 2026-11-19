@@ -48,6 +48,18 @@ internal enum class SetupIssue {
     NOT_PAIRED,
     IDENTITY_REPLACED,
 
+    /** The pairing the user asked for did not pair ([PairingProblem], one each). */
+    PAIRING_NO_SERVICE,
+    PAIRING_UNREACHABLE,
+    PAIRING_REJECTED,
+    PAIRING_WRONG_CODE,
+    PAIRING_TIMEOUT,
+    PAIRING_ERROR,
+    PAIRING_KEY_STORE_FAILED,
+
+    /** What was typed is no pairing code: said next to where it was typed, never on a step. */
+    PAIRING_CODE_INVALID,
+
     /**
      * adbd refused our key last time, and the launch this process has asked for has no outcome yet:
      * a hint on a step the app is at.
@@ -94,6 +106,12 @@ internal enum class SetupIssue {
 
 /** What the user can do from a step; none of these writes a setting. */
 internal enum class SetupAction {
+    /**
+     * Pair: search for the pairing dialog, post the pairing notification and open the developer
+     * options, where wireless debugging has it (design §2.3 step 3).
+     */
+    START_PAIRING,
+
     OPEN_WIFI_SETTINGS,
     OPEN_DEVICE_INFO,
     OPEN_DEVELOPER_OPTIONS,
@@ -156,6 +174,10 @@ internal data class SetupView(
  *   user's last action on the way to pairing (design §3.2). 1..[MAX_SEARCH_MS].
  * @property pairingPortWaitMs how long a code that comes with no port found yet waits for one
  *   (design §3.2). 1..[MAX_WAIT_MS].
+ * @property replyBudgetMs how long the receiver of a code replied to the notification holds its
+ *   broadcast at most (design §3.1); the pairing goes on after. 1..[MAX_REPLY_MS], as a broadcast
+ *   must end within 10 s.
+ * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -163,6 +185,8 @@ internal data class SetupConfig(
     val keepWatchingMs: Long = 5_000,
     val pairingSearchMs: Long = 600_000,
     val pairingPortWaitMs: Long = 5_000,
+    val replyBudgetMs: Long = 8_000,
+    val pairedNoticeMs: Long = 5_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -176,12 +200,15 @@ internal data class SetupConfig(
         require(pairingPortWaitMs in 1..MAX_WAIT_MS) {
             "pairingPortWaitMs must be 1..$MAX_WAIT_MS, got $pairingPortWaitMs"
         }
+        require(replyBudgetMs in 1..MAX_REPLY_MS) { "replyBudgetMs must be 1..$MAX_REPLY_MS, got $replyBudgetMs" }
+        require(pairedNoticeMs in 1..MAX_WAIT_MS) { "pairedNoticeMs must be 1..$MAX_WAIT_MS, got $pairedNoticeMs" }
     }
 
     companion object {
         const val MAX_REPEATS: Int = 10
         const val MAX_WAIT_MS: Long = 60_000
         const val MAX_SEARCH_MS: Long = 3_600_000
+        const val MAX_REPLY_MS: Long = 9_000
     }
 }
 
@@ -209,8 +236,6 @@ internal class SetupSteps(
                 }
             return SetupView(steps, SetupMode.MAIN_SCREEN, ModeReason.API_TOO_OLD)
         }
-        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
-        val pairingIssue = if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED
         val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
         val steps =
             listOf(
@@ -223,7 +248,7 @@ internal class SetupSteps(
                     SetupIssue.WIRELESS_DEBUGGING_OFF,
                     SetupIssue.WIRELESS_DEBUGGING_UNREADABLE,
                 ),
-                launchPath(SetupStep.PAIRING, facts, facts.notPaired == null, pairingIssue, null),
+                pairing(facts),
                 helper(facts),
                 permission(facts, accessibility.status == StepStatus.DONE),
                 accessibility,
@@ -261,6 +286,33 @@ internal class SetupSteps(
             met == null -> view(step, StepStatus.UNKNOWN, unknown)
             else -> view(step, StepStatus.TODO, issue)
         }
+
+    /**
+     * Pairing, a step on the way to a helper: under way while a code is paired with
+     * ([PairingStage.PAIRING]); else the last try's problem, or why there is no pairing.
+     */
+    private fun pairing(facts: SetupFacts): StepView {
+        val step = SetupStep.PAIRING
+        val problem = facts.pairing.problem
+        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
+        return when {
+            facts.notPaired == null || facts.helperConnected -> {
+                launchPath(step, facts, facts.notPaired == null, SetupIssue.NOT_PAIRED, null)
+            }
+
+            facts.pairing.stage == PairingStage.PAIRING -> {
+                StepView(step, StepStatus.WORKING)
+            }
+
+            problem != null -> {
+                view(step, StepStatus.TODO, PAIRING_PROBLEMS.getValue(problem))
+            }
+
+            else -> {
+                view(step, StepStatus.TODO, if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED)
+            }
+        }
+    }
 
     private fun helper(facts: SetupFacts): StepView {
         val step = SetupStep.HELPER
@@ -416,6 +468,18 @@ private val REPORTED: Map<LaunchKind, SetupIssue> =
         LaunchKind.UNEXPECTED_FAILURE to SetupIssue.UNEXPECTED_FAILURE,
     )
 
+/** What each pairing problem tells the user on the pairing step. */
+private val PAIRING_PROBLEMS: Map<PairingProblem, SetupIssue> =
+    mapOf(
+        PairingProblem.NO_SERVICE to SetupIssue.PAIRING_NO_SERVICE,
+        PairingProblem.UNREACHABLE to SetupIssue.PAIRING_UNREACHABLE,
+        PairingProblem.REJECTED to SetupIssue.PAIRING_REJECTED,
+        PairingProblem.WRONG_CODE to SetupIssue.PAIRING_WRONG_CODE,
+        PairingProblem.TIMEOUT to SetupIssue.PAIRING_TIMEOUT,
+        PairingProblem.ERROR to SetupIssue.PAIRING_ERROR,
+        PairingProblem.KEY_STORE_FAILED to SetupIssue.PAIRING_KEY_STORE_FAILED,
+    )
+
 /** Why the main screen, for an agent display that is [reason]. */
 private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
     when (reason) {
@@ -476,11 +540,24 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
         }
 
-        // Pairing comes with the pairing notification (WP15 B), a refusal from before waits for the
-        // launch under way, and the background screen is the app's to settle.
+        // Pairing anew: the dialog gives a new code each time it opens.
         SetupIssue.NOT_PAIRED,
-        SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.IDENTITY_REPLACED,
+        SetupIssue.PAIRING_NO_SERVICE,
+        SetupIssue.PAIRING_UNREACHABLE,
+        SetupIssue.PAIRING_REJECTED,
+        SetupIssue.PAIRING_WRONG_CODE,
+        SetupIssue.PAIRING_TIMEOUT,
+        SetupIssue.PAIRING_ERROR,
+        SetupIssue.PAIRING_KEY_STORE_FAILED,
+        -> {
+            listOf(SetupAction.START_PAIRING)
+        }
+
+        // A refusal from before waits for the launch under way, the background screen is the
+        // app's to settle, and a code that is no code is typed again where it was typed.
+        SetupIssue.UNAUTHORIZED_RETRYING,
+        SetupIssue.PAIRING_CODE_INVALID,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
         -> {
