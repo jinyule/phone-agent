@@ -95,7 +95,7 @@ class CheckEvaluatorTest {
             )
         val check = ContactCheck("测试-王五", email = "wangwu@example.com", count = 1)
         assertEquals(
-            listOf(true, false, true, false, false),
+            listOf(true, false, false, false, false),
             contacts.map { evaluator(after = DeviceSnapshot(contacts = it)).holds(check) },
         )
         assertEquals(

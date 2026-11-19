@@ -24,9 +24,9 @@ internal data class SettingCheck(
 
 /**
  * A test contact named [name] is [present] or not; when present and [email] is given, with that
- * email. With [count] instead of [present], exactly that many test contacts are named [name] (and
- * have [email] when given): the final state, so a duplicate fails. Exactly one of [present] and
- * [count] is given.
+ * email. With [count] instead of [present], exactly that many test contacts are named [name], each
+ * with [email] when given: the final state, so a duplicate fails, whatever its email. Exactly one of
+ * [present] and [count] is given.
  */
 @Serializable
 internal data class ContactCheck(

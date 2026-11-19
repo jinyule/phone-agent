@@ -3,6 +3,7 @@ package dev.phoneagent.eval.judge
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.eval.evidence.AlarmTime
+import dev.phoneagent.eval.evidence.ContactRow
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.WebEvent
 import dev.phoneagent.eval.evidence.cart
@@ -92,8 +93,16 @@ internal class CheckEvaluator(
 
     private fun contact(check: ContactCheck): Boolean {
         val rows = after.contacts.filter { it.name == check.name }
-        if (check.present == false) return rows.isEmpty()
-        return present(rows.count { check.email == null || it.email == check.email }, check.present, check.count)
+        val hasEmail = { row: ContactRow -> check.email == null || row.email == check.email }
+        val count = check.count
+        return when {
+            check.present == false -> rows.isEmpty()
+
+            // A count is of every contact of the name: one of another email, or of none, is a duplicate too.
+            count != null -> rows.size == count && rows.all(hasEmail)
+
+            else -> present(rows.count(hasEmail), check.present, null)
+        }
     }
 
     /**
