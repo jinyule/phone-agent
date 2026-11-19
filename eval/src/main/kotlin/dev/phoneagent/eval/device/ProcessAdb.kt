@@ -13,10 +13,12 @@ import kotlin.concurrent.thread
 /**
  * [Adb] through the host's adb binary [adb], at the device [serial]. Each command is one process
  * started from an argument list, with no host shell in between; its stdin is the command's
- * [AdbCommand.stdin] or closed at once. One deadline, [timeout] after the start, covers writing the
- * stdin, the process ending and reading both of its outputs: whatever is not done by then fails
- * with [AdbException], as does a write or a read that fails. The process is destroyed before [run]
- * returns or throws; on success it has ended already.
+ * [AdbCommand.stdin] or closed at once. One deadline, [timeout] after [run] is called, covers starting
+ * the process, writing the stdin, the process ending and reading both of its outputs: whatever is not
+ * done by then fails with [AdbException], as does a write or a read that fails. The process is
+ * destroyed before [run] returns or throws; on success it has ended already. A [timeout] that is not
+ * positive, or too long for a [Long] of nanoseconds, fails here with [IllegalArgumentException],
+ * before any command starts.
  */
 @ExcludeFromCoverage(reason = "spawns the host adb binary")
 internal class ProcessAdb(
@@ -26,11 +28,21 @@ internal class ProcessAdb(
 ) : Adb {
     init {
         require(Regex("[A-Za-z0-9._:-]{1,64}").matches(serial)) { "'$serial' is not a device serial" }
+        require(timeout > Duration.ZERO) { "a timeout of $timeout is not positive" }
     }
 
+    private val timeoutNanos: Long =
+        try {
+            timeout.toNanos()
+        } catch (tooLong: ArithmeticException) {
+            // More nanoseconds than a Long holds, about 292 years: no deadline can be counted that far.
+            throw IllegalArgumentException("a timeout of $timeout is too long", tooLong)
+        }
+
     override fun run(command: AdbCommand): AdbOutput {
+        // The sum may wrap, as nanoTime may: only differences with it are read ([remaining]).
+        val deadline = System.nanoTime() + timeoutNanos
         val process = start(command)
-        val deadline = System.nanoTime() + timeout.toNanos()
         try {
             return finish(process, command, deadline)
         } finally {

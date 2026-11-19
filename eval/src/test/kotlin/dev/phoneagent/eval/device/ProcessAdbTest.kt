@@ -71,6 +71,31 @@ class ProcessAdbTest {
         assertEquals(listOf(2, 0, "oops\n"), listOf(output.exitCode, output.stdout.size, output.stderr))
     }
 
+    @Test
+    fun `a timeout that is not positive or too long fails before adb starts`() {
+        val marker = File(dir, "started")
+        val adb = fakeAdb("touch '$marker'; exec sleep 1").toPath()
+        val timeouts = listOf(Duration.ZERO, Duration.ofMillis(-1), Duration.ofSeconds(Long.MAX_VALUE))
+        val failures =
+            timeouts.map { timeout ->
+                runCatching { ProcessAdb(adb, SERIAL, timeout).run(ContentReadStatus) }.exceptionOrNull()?.javaClass
+            }
+        assertEquals(
+            List(timeouts.size) { IllegalArgumentException::class.java } + false,
+            failures + appears(marker, Duration.ofSeconds(1)),
+        )
+    }
+
+    /** Whether [file] is there within [wait]: a fake that started makes its marker within milliseconds. */
+    private fun appears(
+        file: File,
+        wait: Duration,
+    ): Boolean {
+        val end = System.nanoTime() + wait.toNanos()
+        while (!file.exists() && System.nanoTime() < end) Thread.sleep(POLL_MS)
+        return file.exists()
+    }
+
     /** A fake adb in [dir] that runs [body] with `/bin/sh`, whatever its arguments. */
     private fun fakeAdb(body: String): File {
         assumeTrue(File("/bin/sh").canExecute(), "no /bin/sh to run a fake adb with")
@@ -91,6 +116,7 @@ class ProcessAdbTest {
 private const val SERIAL = "emulator-5554"
 private const val MIB = 1 shl 20
 private const val GONE_WITHIN_S = 2L
+private const val POLL_MS = 20L
 
 /** Far below the fake's five seconds, and loose enough for a loaded machine. */
 private val WITHIN = Duration.ofSeconds(2)
