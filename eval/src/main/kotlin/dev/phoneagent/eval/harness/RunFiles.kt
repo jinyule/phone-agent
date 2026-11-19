@@ -19,9 +19,11 @@ import kotlin.io.path.name
  * A run directory may come from elsewhere, so no symbolic link under [root] is followed: a link at
  * the top, as a task's or a run's directory, as one of a run's directories or files, or where a
  * result is written, fails as a [HarnessException], before anything is read through it or written.
- * With no link below it, every file read or written is under [root]'s real path. Results replace
- * the file by a rename from a new file beside it, so a link put there meanwhile is replaced, not
- * written through. [root] itself may be a link; it is the directory chosen.
+ * Every link found is refused; a run directory changed while it is judged is not defended against
+ * (design §2.3), as nothing else writes to it then. A hard link is read as an ordinary file. A
+ * result replaces the directory entry by a rename from a new file beside it, so a file that the
+ * entry shared with a hard link stays as it was. [root] itself may be a link; it is the directory
+ * chosen.
  */
 internal class RunFiles(
     val root: Path,
