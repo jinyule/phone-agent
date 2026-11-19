@@ -155,6 +155,31 @@ class MainScreenWatchTest {
         assertEquals(listOf(0L, 1L, 2L), reply.getLongArray(ArrivalKeys.SEQ)?.toList())
     }
 
+    @Test
+    fun anArrivalKeepsItsNumberInAReplyThatLeavesEarlierOnesOut() {
+        // A reply since a later time leaves the first arrival out; the others keep their numbers, so
+        // the app tells arrivals apart across replies, not by where they are in one.
+        bridge.atm.acceptsListener = true
+        start(clock = { now })
+        shopArrives()
+        now = 1_000
+        watch.arrivals(0)
+        bridge.atm.tasks[0] =
+            CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, ComponentName(shop.packageName, "PageTwo"))
+        now = 2_000
+        watch.arrivals(0)
+        bridge.atm.tasks[0] =
+            CapabilityHarness.task(2, TaskRow.MAIN_DISPLAY, ComponentName(shop.packageName, "PageThree"))
+        now = 3_000
+
+        val later = watch.arrivals(2_000)
+        val all = watch.arrivals(0)
+
+        assertEquals(listOf(2_000L, 3_000L), later.getLongArray(ArrivalKeys.AT)?.toList())
+        assertEquals(listOf(1L, 2L), later.getLongArray(ArrivalKeys.SEQ)?.toList())
+        assertEquals(listOf(0L, 1L, 2L), all.getLongArray(ArrivalKeys.SEQ)?.toList())
+    }
+
     /** Task 3, of [mail], in user 10 and no ordinary page, with [top] on top, on [display]. */
     private fun mailTask(
         display: Int,
