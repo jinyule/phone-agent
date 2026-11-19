@@ -59,6 +59,7 @@ class WifiAnswerTest {
                     MutableStateFlow(0L),
                     MutableStateFlow(null),
                     idlePairing(),
+                    noAutoSetup(),
                     config,
                 )
             val io = StandardTestDispatcher(testScheduler)
@@ -278,6 +279,7 @@ class WifiAnswerTest {
                 MutableStateFlow(0L),
                 MutableStateFlow(null),
                 idlePairing(),
+                noAutoSetup(),
                 config,
             )
         val monitor = SetupMonitor(facts, backgroundScope, StandardTestDispatcher(testScheduler), config, {}, { "" })

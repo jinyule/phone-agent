@@ -1,7 +1,9 @@
 package dev.phoneagent.app.setup
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -9,6 +11,8 @@ import androidx.core.content.edit
 import dev.phoneagent.app.adb.BuiltinAdb
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.pairingPorts
+import dev.phoneagent.app.helper.AidlSelfGrant
+import dev.phoneagent.app.helper.HelperClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -20,8 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
  * The setup's work that outlives a screen (design §10.1): what the user starts from the setup or
  * the notification runs in the process's own scope, so leaving the page cuts nothing off. One per
  * process ([of]). Making it touches no disk, as the screens make it on the main thread: the
- * setup's preferences are first read on the scope's io dispatcher, or by [pairingState]'s first
- * read (the facts read it on theirs).
+ * setup's preferences are first read on the scope's io dispatcher, or by the first read of
+ * [pairingState] or [autoSetup]'s state (the facts read them on theirs).
  */
 internal class SetupCoordinator private constructor(
     app: Context,
@@ -51,6 +55,18 @@ internal class SetupCoordinator private constructor(
 
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
+
+    /** The automatic steps (design §2.5), which watch the helper from the start. */
+    val autoSetup: AutoSetup =
+        AutoSetup(
+            note = PrefsAgreementNote(app),
+            helper = lazy { HelperAutoLaunch.helperOf(HelperClient.of(app)) },
+            held = {
+                app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+            },
+            grantOf = { AidlSelfGrant(it.core) },
+            scope = scope,
+        ).also { it.start() }
 
     private fun searchEnded() {
         pairingCore.searchEnded()
@@ -112,10 +128,24 @@ internal class PrefsPairingNote(
     }
 }
 
+/** [AgreementNote] in the setup's preferences (design §2.5); none there reads as not agreed. */
+internal class PrefsAgreementNote(
+    app: Context,
+) : AgreementNote {
+    private val prefs: SharedPreferences by lazy { setupPrefs(app) }
+
+    override fun read(): Boolean = prefs.getBoolean(AUTO_SETUP_AGREED, false)
+
+    override fun write() {
+        prefs.edit { putBoolean(AUTO_SETUP_AGREED, true) }
+    }
+}
+
 /** The setup's own preferences (design §2.4): small, and losing them only makes the setup ask again. */
 internal fun setupPrefs(context: Context): SharedPreferences =
     context.applicationContext.getSharedPreferences(SETUP_PREFS, Context.MODE_PRIVATE)
 
 private const val SETUP_PREFS = "setup"
 private const val LAST_PAIRING_FAILURE = "last_pairing_failure"
+private const val AUTO_SETUP_AGREED = "auto_setup_agreed"
 private const val TAG = "PhoneAgentSetup"

@@ -43,7 +43,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
  * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
- * - the helper, the launch reports and rounds, and the accessibility connection.
+ * - the helper, the launch reports and rounds, and the accessibility connection;
+ * - the automatic steps: the user's agreement and the grant ([AutoSetup]).
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
  * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
@@ -64,6 +65,8 @@ internal class AndroidFacts(
     private val accessibility: StateFlow<Any?>,
     /** Its first read may read the disk: only where [read] and [changes] run. */
     private val pairingState: Lazy<StateFlow<PairingState>>,
+    /** Its first read may read the disk too. */
+    private val autoSetup: Lazy<StateFlow<AutoSetupState>>,
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
@@ -86,6 +89,8 @@ internal class AndroidFacts(
                 watch.answered -> false
                 else -> null
             }
+        val connected = helper.value.state as? HelperState.Connected
+        val auto = autoSetup.value.value
         return SetupFacts(
             sdk = Build.VERSION.SDK_INT,
             wifi = wifi,
@@ -100,10 +105,13 @@ internal class AndroidFacts(
                     it.importance < NotificationManagerCompat.IMPORTANCE_HIGH
                 } ?: false,
             refusals = pairing.refusals,
-            helperConnected = helper.value.state is HelperState.Connected,
+            helperConnected = connected != null,
             launch = reports.value,
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
+            autoSetupAgreed = auto.agreed,
+            // Only the helper connected now: one asked before it says nothing about it.
+            grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
             accessibilityListed =
                 Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
                     AccessibilityList.contains(
@@ -124,6 +132,7 @@ internal class AndroidFacts(
             system(),
             pairingChanges(),
             flow { emitAll(pairingState.value.map {}) },
+            flow { emitAll(autoSetup.value.map {}) },
             reports.map {},
             rounds.map {},
             accessibility.map {},
@@ -226,6 +235,7 @@ internal class AndroidFacts(
                 HelperAutoLaunch.rounds,
                 AgentAccessibility.host,
                 lazy { SetupCoordinator.of(app).pairingState },
+                lazy { SetupCoordinator.of(app).autoSetup.state },
                 config,
             )
     }

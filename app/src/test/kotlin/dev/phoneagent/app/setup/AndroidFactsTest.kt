@@ -51,8 +51,10 @@ class AndroidFactsTest {
     private val reports = MutableStateFlow<LaunchReport?>(null)
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
+    private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
-    private val facts = AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, idlePairing(), config)
+    private val facts =
+        AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, idlePairing(), lazyOf(auto), config)
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -74,7 +76,7 @@ class AndroidFactsTest {
     @Test
     fun `making one does not reach the helper, reading does`() {
         val later = lazy<HelperLauncher.Helper> { helper }
-        val made = AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), config)
+        val made = AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), config)
         assertFalse(later.isInitialized())
         made.read()
         assertTrue(later.isInitialized())
@@ -99,6 +101,8 @@ class AndroidFactsTest {
                 helperConnected = false,
                 launch = null,
                 permissionGranted = false,
+                autoSetupAgreed = false,
+                grant = null,
                 accessibilityListed = false,
                 accessibilityConnected = false,
                 capability = null,
@@ -134,6 +138,29 @@ class AndroidFactsTest {
         )
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
         assertEquals(true, facts.read().wirelessDebugging)
+    }
+
+    @Test
+    fun `the agreement is read, and the grant only for the helper connected now`() {
+        fun read(
+            grant: GrantMark?,
+            connected: Int?,
+        ): Pair<Boolean, GrantStage?> {
+            auto.value = AutoSetupState(agreed = true, grant)
+            helper.set(connected?.let { FakeHelperPort.connected(it) } ?: FakeHelperPort.died(PID))
+            return facts.read().let { it.autoSetupAgreed to it.grant }
+        }
+        val failed = GrantMark(PID, GrantStage.FAILED)
+        assertRows(
+            listOf(
+                Triple("this helper's", read(failed, PID), true to GrantStage.FAILED),
+                Triple("another helper's", read(failed, PID + 1), true to null),
+                Triple("no helper", read(failed, null), true to null),
+                Triple("none asked", read(null, PID), true to null),
+            ),
+        )
+        auto.value = AutoSetupState(agreed = false)
+        assertFalse(facts.read().autoSetupAgreed)
     }
 
     @Test
@@ -219,7 +246,7 @@ class AndroidFactsTest {
         }
 
     @Test
-    fun `the helper, a launch report, a round of launches and the accessibility connection report a change`() =
+    fun `the helper, the launches, the accessibility connection and the automatic steps report a change`() =
         runTest {
             watch()
             runCurrent()
@@ -229,6 +256,8 @@ class AndroidFactsTest {
                     "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
                     "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
+                    "agreed" to { auto.value = AutoSetupState(agreed = true) },
+                    "grant" to { auto.value = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING)) },
                 ).map { (label, change) ->
                     val before = changes
                     change()
@@ -301,3 +330,5 @@ class AndroidFactsTest {
         assertEquals(installed.longVersionCode, versionCode(app as Context))
     }
 }
+
+private const val PID = 4_321

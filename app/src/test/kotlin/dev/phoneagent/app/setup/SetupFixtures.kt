@@ -5,7 +5,10 @@ import dev.phoneagent.app.adb.LaunchReport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** A phone on Android 16 with everything set up, the helper running, in a build without a background screen. */
+/**
+ * A phone on Android 16 with everything set up, the helper running, in a build without a background
+ * screen; the user agreed to the automatic steps.
+ */
 internal val SET_UP =
     SetupFacts(
         sdk = 36,
@@ -21,10 +24,15 @@ internal val SET_UP =
         helperConnected = true,
         launch = null,
         permissionGranted = false,
+        autoSetupAgreed = true,
+        grant = null,
         accessibilityListed = true,
         accessibilityConnected = true,
         capability = null,
     )
+
+/** Automatic steps the user has not agreed to, as the facts read them; a new one each time. */
+internal fun noAutoSetup(): Lazy<StateFlow<AutoSetupState>> = lazyOf(MutableStateFlow(AutoSetupState(agreed = false)))
 
 /** A pairing the user never asked for, as the facts read it; a new one each time. */
 internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))

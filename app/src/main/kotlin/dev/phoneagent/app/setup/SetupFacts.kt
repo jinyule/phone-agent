@@ -34,6 +34,10 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property helperConnected a helper is connected.
  * @property launch the last automatic launch in this process, or `null` before the first.
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
+ * @property autoSetupAgreed the user agreed to the automatic steps, the grant and accessibility
+ *   (design §2.5; [AutoSetup]).
+ * @property grant where the grant asked of the helper connected now stands; `null` while none is
+ *   connected, or it was not asked.
  * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`
  *   and `accessibility_enabled` is 1.
  * @property accessibilityConnected the system has bound our accessibility service.
@@ -54,6 +58,8 @@ internal data class SetupFacts(
     val helperConnected: Boolean,
     val launch: LaunchReport?,
     val permissionGranted: Boolean,
+    val autoSetupAgreed: Boolean,
+    val grant: GrantStage?,
     val accessibilityListed: Boolean,
     val accessibilityConnected: Boolean,
     val capability: SurfaceCapability?,
