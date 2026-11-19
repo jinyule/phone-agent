@@ -25,6 +25,7 @@ phone-agent/
 ├─ gradle/gradle-daemon-jvm.properties  构建 JDK（Temurin 25）
 ├─ config/detekt/            detekt.yml + canary/（已知坏代码与必须报出的规则清单）+ canary-aidl/（同上，证明 privileged 的 detekt 能解析 AIDL 生成的类型）
 ├─ core/  privileged/  app/  模块划分见 phase1-architecture §2（eval/ 在 M1 加）
+├─ core/src/testFixtures/     core 的测试替身，别的模块的单测也用（§3.1）
 ├─ core/src/test/resources/
 │   ├─ sessions/<scenario>/  会话回放 fixture（§3.2）
 │   └─ prompt-surface/       提示词与工具定义的金样
@@ -91,6 +92,23 @@ phone-agent/
 - `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent`、`core.protocol`（含 `core.protocol.http`）要求分支覆盖 100%（安全判定、主循环和 ToolServer 的边界校验是最不能出错的地方）。
 - `app` 不设门槛，只出报告。
 - 豁免必须用注解 `@ExcludeFromCoverage(reason = "...")`，reason 不能为空，由测试检查。
+
+**core 的测试替身（testFixtures）**：
+- 位置是 `core/src/testFixtures/kotlin/dev/phoneagent/core/testing/`，由约定插件 `phoneagent.test-fixtures` 打开。里面有：
+  - `FakeChatModel`；
+  - `FakeTool`；
+  - `InMemoryStoragePort`；
+  - `TEST_WIRE`；
+  - `idleAdbSession()`：一个什么都没连上的 `AdbSession`，只能拿着或者关掉。
+- 怎么用：
+  - core 自己的测试直接用，和用 main 的类一样；
+  - 别的模块的单测加一行 `testImplementation(testFixtures(project(":core")))`，app 已经加了；
+  - 不要再把它们复制进别的模块。
+- 放什么：只放别的模块的测试也要用的。只有 core 自己的测试用的（`ScriptedScreen`、金样工具、会话回放）留在 `core/src/test`。
+- 规则：
+  - 和测试一样，不受 explicitApi 约束，可以用 core 的 internal；
+  - detekt 照样查，带类型解析（`detektTestFixtures`，在 `check` 里）；
+  - Kover 不统计它们。
 
 ### 3.2 会话回放测试（P0，最重要）
 
@@ -189,7 +207,7 @@ core/src/test/resources/sessions/<scenario>/
 
 | Workflow | 触发 | Job | 优先级 |
 |---|---|---|---|
-| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest、detekt canary、`verifyRegexPortability`、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（test + 会话回放 + `koverVerify` + `koverVerifyCritical` + build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries`）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
+| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures、detekt canary、`verifyRegexPortability`、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（test + 会话回放 + `koverVerify` + `koverVerifyCritical` + build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries`）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
 | `main.yml` | push main | ci.yml 的全部内容 + 模拟器端口契约测试（API 34/35/36，`reactivecircus/android-emulator-runner`）+ 构建未签名的 release 包 | P1 |
 | `e2e.yml` | 每日定时 + 手动 | 真实模型 API 测试；secret 为空时直接判红 | P1 |
 | `eval.yml` | 每日定时 + 手动 | 自建 runner 接 USB 真机跑保留池，产出 `summary.md` 和 `metrics.json`；成功率下降超过阈值就标红 | P1 |
