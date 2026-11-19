@@ -15,9 +15,11 @@ package dev.phoneagent.eval.task
  * test address (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
  * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
  * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
- * passes. Words end at spaces, quotes, brackets and the punctuation that ends a clause; `。`, `．`, `․`
- * and `﹒` between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`).
- * A word is shown as the prompt has it.
+ * passes. Before words are found, full-width ASCII letters and digits are read as ASCII, one for one
+ * (other full-width forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒` and `｡`
+ * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
+ * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). Words end at spaces, quotes, brackets and the punctuation that ends a
+ * clause. A word is shown as the prompt has it.
  *
  * This keeps a task file from sending the model off the fake server by mistake. It is not a sandbox
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
@@ -30,12 +32,8 @@ internal object PromptLinks {
     ): List<String> {
         val placeholders = placeholderProblems(prompt)
         // Each step keeps the prompt's length, so a word found in the result is where the prompt has it.
-        var masked = WEB_PAGE.replace(HOST_DOT.replace(prompt, "."), ::blank)
-        for (file in files) {
-            // Where the prompt itself has the name; the dots made plain only tell what touches it.
-            masked =
-                nameAlone(file).replace(masked) { if (prompt.startsWith(file, it.range.first)) blank(it) else it.value }
-        }
+        var masked = WEB_PAGE.replace(HOST_DOT.replace(asciiAlnum(prompt), "."), ::blank)
+        for (file in files) masked = withoutFile(masked, prompt, file)
         val links =
             WORD
                 .findAll(masked)
@@ -53,6 +51,25 @@ internal object PromptLinks {
     /** [file] where nothing of a name or a link touches it; `.`, `:` and `：` ending a clause may follow. */
     private fun nameAlone(file: String): Regex =
         Regex("(?<![$TOUCHING])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
+
+    /**
+     * [masked] with [file] blanked where it stands alone ([nameAlone]) and [prompt] has it as it is;
+     * [masked] only tells what touches it.
+     */
+    private fun withoutFile(
+        masked: String,
+        prompt: String,
+        file: String,
+    ): String =
+        nameAlone(asciiAlnum(file)).replace(masked) { name ->
+            if (prompt.startsWith(file, name.range.first)) blank(name) else name.value
+        }
+
+    /** [text] with each full-width ASCII letter or digit as its ASCII one. */
+    private fun asciiAlnum(text: String): String =
+        buildString(text.length) {
+            for (c in text) append(if (c in '０'..'９' || c in 'Ａ'..'Ｚ' || c in 'ａ'..'ｚ') c - FULL_WIDTH_SHIFT else c)
+        }
 
     /** Spaces as many as [match] has characters. */
     private fun blank(match: MatchResult): CharSequence = " ".repeat(match.value.length)
@@ -135,7 +152,10 @@ private val TOUCHING = "A-Za-z0-9_\\-" + LINK_CHARS.toList().joinToString("") { 
 private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")
 
 /** A dot of another script between ASCII letters or digits, as in `forum。example。org`. */
-private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[。．․﹒](?=[A-Za-z0-9])")
+private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[。．․﹒｡](?=[A-Za-z0-9])")
+
+/** How far a full-width ASCII form (U+FF01–FF5E) is from its ASCII character. */
+private const val FULL_WIDTH_SHIFT = 'ａ' - 'a'
 private const val CLAUSE_ENDS = ".:："
 private val ALLOWED_WORDS =
     listOf(Regex("[0-9]{1,2}:[0-9]{2}"), Regex("[0-9]{1,9}\\.[0-9]{1,9}"), TEST_ADDRESS)

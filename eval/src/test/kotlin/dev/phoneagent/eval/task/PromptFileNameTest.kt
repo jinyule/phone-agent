@@ -101,6 +101,40 @@ class PromptFileNameTest {
     }
 
     @Test
+    fun fullWidthLettersAndDigitsAndTheHalfWidthStopAreReadAsAscii() {
+        val cells =
+            mapOf(
+                // wp04's N1.
+                "halfwidth-ideographic" to Cell("打开 forum｡example｡org"),
+                "halfwidth-ideographic-www" to Cell("打开 www｡taobao｡com"),
+                "fullwidth-letters-ideographic" to Cell("打开 ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ"),
+                "fullwidth-letters-small-stop" to Cell("打开 ｗｗｗ﹒ｅｘａｍｐｌｅ﹒ｃｏｍ"),
+                "fullwidth-letters-one-dot-leader" to Cell("打开 ｗｗｗ․ｅｘａｍｐｌｅ․ｃｏｍ"),
+                "ascii-then-fullwidth" to Cell("打开 example。ｃｏｍ"),
+                "fullwidth-digits-ipv4" to Cell("打开 １０。０。０。１"),
+                // Codex's S1, with no file and with the file it reads as pushed.
+                "fullwidth-name" to Cell("打开 ｅｘａｍｐｌｅ。ｏｒｇ"),
+                "fullwidth-name-pushed" to Cell("打开 ｅｘａｍｐｌｅ。ｏｒｇ", "example.org"),
+            )
+        val shown =
+            mapOf(
+                "halfwidth-ideographic" to "forum｡example｡org",
+                "halfwidth-ideographic-www" to "www｡taobao｡com",
+                "fullwidth-letters-ideographic" to "ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ",
+                "fullwidth-letters-small-stop" to "ｗｗｗ﹒ｅｘａｍｐｌｅ﹒ｃｏｍ",
+                "fullwidth-letters-one-dot-leader" to "ｗｗｗ․ｅｘａｍｐｌｅ․ｃｏｍ",
+                "ascii-then-fullwidth" to "example。ｃｏｍ",
+                "fullwidth-digits-ipv4" to "１０。０。０。１",
+                "fullwidth-name" to "ｅｘａｍｐｌｅ。ｏｒｇ",
+                "fullwidth-name-pushed" to "ｅｘａｍｐｌｅ。ｏｒｇ",
+            )
+        assertEquals(
+            shown.mapValues { (name, word) -> listOf(link(name, word)) },
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
     fun sentencesAndDecimalsKeepTheirFullStops() {
         val cells =
             mapOf(
@@ -109,6 +143,9 @@ class PromptFileNameTest {
                 "decimal" to "调到 1.5 倍",
                 "ideographic-decimal" to "调到 1。5 倍",
                 "sentence-end" to "看看 Android。",
+                // Full-width forms that are not letters or digits stay as they are (no NFKC).
+                "fullwidth-percent" to "把亮度调到 50％",
+                "fullwidth-tilde" to "等 1～2 分钟再看",
             )
         assertEquals(
             cells.mapValues { listOf(LOADED) },
