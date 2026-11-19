@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.util.Size
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -18,6 +19,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,12 +48,16 @@ class NoWindowReadTest {
     /** When each display's windows were read. */
     private val reads = HashMap<Int, MutableList<Long>>()
 
+    /** Run at each read of the windows. */
+    private var onRead: () -> Unit = {}
+
     /** [host], whose displays show no window until [emptyUntil], each read of them recorded in [reads]. */
     private val emptying =
         object : ScreenHost by host {
             override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> {
                 val at = now()
                 reads.getOrPut(displayId) { ArrayList() } += at
+                onRead()
                 return if (at < emptyUntil[displayId] ?: 0) emptyList() else host.windowsOn(displayId)
             }
         }
@@ -78,6 +84,7 @@ class NoWindowReadTest {
     private fun TestScope.port(
         kind: SurfaceKind,
         timings: ScreenTimings = TIMINGS,
+        system: ScreenSystem = TestSystem(),
     ): AndroidScreen {
         now = { testScheduler.currentTime }
         val displayId = if (kind == SurfaceKind.AGENT) AGENT else MAIN
@@ -86,7 +93,7 @@ class NoWindowReadTest {
         return AndroidScreen(
             surface = SurfaceRef(displayId, kind),
             connection = { emptying },
-            system = TestSystem(),
+            system = system,
             analyzer = RefDiffAnalyzer(),
             options = AndroidScreen.Options(timings, injector = injector, io = StandardTestDispatcher(testScheduler)),
         )
@@ -117,6 +124,38 @@ class NoWindowReadTest {
             assertEquals("[] [NO_WINDOW]", snapshot.shown())
             // The last wait is cut to end at the deadline.
             assertEquals(listOf(0L, POLL_MS, 2 * POLL_MS, 3 * POLL_MS, WAIT_MS), reads[AGENT])
+        }
+
+    @Test
+    fun theTimeTheReadsTakeCountsTowardsTheWait() =
+        runTest {
+            // WP14 D PR1 r1 S2: each read takes 400 ms on the uptime clock, and no virtual time.
+            var spent = 0L
+            onRead = { spent += 400 }
+            val system =
+                object : ScreenSystem by TestSystem() {
+                    override fun uptimeMs(): Long = testScheduler.currentTime + spent
+                }
+            val screen = port(SurfaceKind.AGENT, system = system)
+            emptyUntil[AGENT] = Long.MAX_VALUE
+
+            val snapshot = screen.snapshot()
+
+            assertEquals("[] [NO_WINDOW]", snapshot.shown())
+            // 400 ms for the first read, a 300 ms pause, 400 ms for the next: past the 1 s.
+            assertEquals(listOf(0L, POLL_MS), reads[AGENT])
+        }
+
+    @Test
+    fun theLongestWaitTheDefaultReadDeadlineAllowsEndsWithinTheRecheck() =
+        runTest {
+            val longest = LoopConfig.DEFAULT_RECHECK_SCREEN_TIMEOUT_MS - NO_WINDOW_READ_MARGIN_MS
+            val screen = port(SurfaceKind.AGENT, ScreenTimings(noWindowWaitMs = longest, noWindowPollMs = 1_000))
+            emptyUntil[AGENT] = Long.MAX_VALUE
+
+            val snapshot = withTimeoutOrNull(LoopConfig.DEFAULT_RECHECK_SCREEN_TIMEOUT_MS) { screen.snapshot() }
+
+            assertEquals("[] [NO_WINDOW]", snapshot?.shown())
         }
 
     @Test
@@ -186,11 +225,22 @@ class NoWindowReadTest {
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(
-                "within the bound" to { ScreenTimings(noWindowWaitMs = MAX_NO_WINDOW_WAIT_MS, noWindowPollMs = 1) },
+                "within the bound" to {
+                    ScreenTimings(
+                        noWindowWaitMs = MAX_NO_WINDOW_WAIT_MS,
+                        noWindowPollMs = 1,
+                        readDeadlineMs = MAX_NO_WINDOW_WAIT_MS + NO_WINDOW_READ_MARGIN_MS,
+                    )
+                },
                 "longer than the bound" to { ScreenTimings(noWindowWaitMs = MAX_NO_WINDOW_WAIT_MS + 1) },
                 "a poll as long as the wait" to { ScreenTimings(noWindowWaitMs = 100, noWindowPollMs = 100) },
                 "no poll" to { ScreenTimings(noWindowPollMs = 0) },
                 "no wait" to { ScreenTimings(noWindowWaitMs = 0) },
+                // WP14 D PR1 r1 S2: the default read deadline is the runtime's default re-check, 5 s.
+                "leaving the margin of the read deadline" to { ScreenTimings(noWindowWaitMs = 3_500) },
+                "into the margin of the read deadline" to { ScreenTimings(noWindowWaitMs = 3_501) },
+                "a read deadline the default wait does not fit" to { ScreenTimings(readDeadlineMs = 3_000) },
+                "no read deadline" to { ScreenTimings(readDeadlineMs = 0) },
             ).map { (name, make) -> "$name: ${runCatching(make).exceptionOrNull()?.message ?: "made"}" }
 
         assertEquals(
@@ -200,6 +250,12 @@ class NoWindowReadTest {
                 "a poll as long as the wait: noWindowPollMs (100) must be shorter than noWindowWaitMs (100)",
                 "no poll: ScreenTimings must be positive: {noWindowPollMs=0}",
                 "no wait: ScreenTimings must be positive: {noWindowWaitMs=0}",
+                "leaving the margin of the read deadline: made",
+                "into the margin of the read deadline: noWindowWaitMs (3501) must leave 1500 ms of " +
+                    "readDeadlineMs (5000) for the reads",
+                "a read deadline the default wait does not fit: noWindowWaitMs (2000) must leave 1500 ms of " +
+                    "readDeadlineMs (3000) for the reads",
+                "no read deadline: ScreenTimings must be positive: {readDeadlineMs=0}",
             ),
             made,
         )

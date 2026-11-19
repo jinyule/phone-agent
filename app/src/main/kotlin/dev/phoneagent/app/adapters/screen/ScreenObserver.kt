@@ -9,6 +9,7 @@ import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.delay
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -18,8 +19,8 @@ import kotlin.math.min
  *
  * On the agent display a read that finds no window is not the screen yet (WP14 D7): it is made
  * again every [ScreenTimings.noWindowPollMs] until a window shows, for [ScreenTimings.noWindowWaitMs]
- * of waits in all; still none then, the snapshot carries [ScreenFlag.NO_WINDOW]. The main display
- * is read once.
+ * in all, the reads' own time on [ScreenSystem.uptimeMs] included; still none then, the snapshot
+ * carries [ScreenFlag.NO_WINDOW]. The main display is read once.
  */
 internal class ScreenObserver(
     private val surface: SurfaceRef,
@@ -46,15 +47,19 @@ internal class ScreenObserver(
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
     ): ScreenSnapshot {
+        val start = system.uptimeMs()
         var windows = host.windowsOn(surface.displayId)
         var read = ScreenReader.read(windows, geometry, system.ownPackage)
-        var waited = 0L
+        var paused = 0L
+        var waited = system.uptimeMs() - start
         while (agentDisplay && read.noWindow && waited < timings.noWindowWaitMs) {
             val pause = min(timings.noWindowPollMs, timings.noWindowWaitMs - waited)
             delay(pause)
-            waited += pause
+            paused += pause
             windows = host.windowsOn(surface.displayId)
             read = ScreenReader.read(windows, geometry, system.ownPackage)
+            // The pauses alone count where the clock does not move with them (virtual time).
+            waited = max(paused, system.uptimeMs() - start)
         }
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         if (read.topWindow?.let { it in secure } == true) secure.probe(host, windows)
