@@ -24,7 +24,7 @@ description: Use when reviewing a phone-agent diff or PR; lists the project-spec
 8. **按协议区分的上下文处理**：Anthropic 路径没有改写旧消息（preserved thinking）；ChatGPT 套餐模式的 Responses 请求没有带被禁止的字段。
 9. **隐私**：fixture、截图、日志里没有真实个人数据；没有默认上传。
 10. **文档同步**：改了主循环 → 架构文档 §3.8；新决策 → ADR。
-11. **设置能力不外交**：`app.setup` 和 `ui.setup` 的能力，不能以函数值、接口或 CompositionLocal 的形式交到 `ui.setup` 和 `MainActivity` 以外。`MainActivity.kt` 里的非 private 成员（包括 `MainActivity` 的 companion 和文件顶层的声明）也不能碰到设置能力：谁都可以引用 `MainActivity`，它是最后一个中转点。类边界只查按名字的引用，这两种都查不到（ADR 2026-11-14-onboarding 决定 3）。类边界按类名认 `MainActivity`、`MainActivityKt` 和 `ComposableSingletons$MainActivityKt`（连同它们的嵌套类），所以还要查别的文件有没有用 `@file:JvmName`、Java 源文件或者反引号名字取了这些名字。
+11. **设置能力不外交**：`app.setup` 和 `ui.setup` 的能力，不能以函数值、接口或 CompositionLocal 的形式交到 `ui.setup` 和 `MainActivity` 以外。谁都可以引用 `MainActivity`，它是最后一个中转点：它的生命周期方法（`onCreate` 这类由系统调用的 override）可以装配界面，设置页也在内；`MainActivity.kt` 里面向外部调用者的非 private API（包括 `MainActivity` 的 companion 和文件顶层的声明）不能提供设置能力。类边界只查来自目标包及其子包以外、按名字的引用，这两种都查不到（ADR 2026-11-14-onboarding 决定 3）。类边界按类名认 `MainActivity`、`MainActivityKt` 和 `ComposableSingletons$MainActivityKt`（连同它们的嵌套类），所以还要查别的文件有没有用 `@file:JvmName`、Java 源文件或者反引号名字取了这些名字。
 
 ## 输出
 
