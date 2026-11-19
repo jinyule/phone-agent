@@ -6,7 +6,8 @@ import android.graphics.Rect
 import android.util.Size
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.phoneagent.core.ports.ScreenFlag
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
@@ -150,6 +151,38 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun aLaunchIsOpenedWhenTheReadAgainFindsItsAppOnTop() =
+        runTest {
+            // WP14 D PR1 r1 B3: no event while the app comes up, so the wait for it ends without it;
+            // the read after the settle finds no window, the next one finds what [shows] has.
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val firstReadAfter = timings.launchWaitMs + timings.settleCapMs
+            val ended =
+                listOf("the app" to APP, "another app" to OTHER, "no window" to null).map { (name, shows) ->
+                    val screen = port(SurfaceKind.AGENT, timings)
+                    if (shows == OTHER) {
+                        val root = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                        host.windows += AGENT to listOf(window(root, id = 2, layer = 1, displayId = AGENT))
+                    }
+                    val until = testScheduler.currentTime + firstReadAfter + POLL_MS
+                    emptyUntil[AGENT] = if (shows == null) Long.MAX_VALUE else until
+                    val outcome = screen.launch(LaunchTarget.App(APP))
+                    val status = outcome.status
+                    val described = if (status is ActionOutcome.Status.Failed) "failed: ${status.reason}" else "$status"
+                    "$name: $described; after ${outcome.after?.pkg} ${outcome.after?.flags}"
+                }
+
+            assertEquals(
+                listOf(
+                    "the app: Ok; after $APP []",
+                    "another app: failed: $APP did not come to the front within 1000 ms; after $OTHER []",
+                    "no window: failed: $APP did not come to the front within 1000 ms; after null [NO_WINDOW]",
+                ),
+                ended,
+            )
+        }
+
+    @Test
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(
@@ -177,6 +210,7 @@ class NoWindowReadTest {
         const val MAIN = 0
         const val POLL_MS = 300L
         const val WAIT_MS = 1_000L
+        const val OTHER = "com.other"
 
         /** Reads every 300 ms for 1 s: the last wait is cut to 100 ms. */
         val TIMINGS = ScreenTimings(noWindowWaitMs = WAIT_MS, noWindowPollMs = POLL_MS)

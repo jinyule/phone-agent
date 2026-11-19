@@ -9,7 +9,8 @@ import dev.phoneagent.core.ports.SurfaceKind
  * One `ScreenPort.launch`: build the whitelisted intent, start it on the surface's display
  * (`ScreenSystem.start` passes the launch display id and whether a cold start is asked for), wait
  * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
- * screen, `null` before any), and diff [base] with the screen after.
+ * screen, `null` before any), and diff [base] with the screen after. An app is opened when it
+ * reached the front during the wait or is on top of the read back.
  */
 internal class LaunchRun(
     private val parts: PortParts,
@@ -74,8 +75,10 @@ internal class LaunchRun(
             }
         watch.awaitSettled(timings.settleCapMs)
         val after = parts.observer.observe(host, geometry, before.detail)
+        // The read after may have been made again while the display showed no window (WP14 D7):
+        // what it found on top counts too.
         val status =
-            if (target is LaunchTarget.App && !arrived) {
+            if (target is LaunchTarget.App && !arrived && after.pkg != target.packageName) {
                 val note =
                     when {
                         warm -> STARTED_WARM

@@ -26,6 +26,8 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -121,6 +123,8 @@ class AgentDisplayReasonsGoldenTest {
                 lines += "launch $MAIL cold; the helper answers $name$shown: ${describe(outcome.status)}"
             }
         }
+        lines += "launch $MAIL cold; the helper answers OK; the app comes to the front only once the display is " +
+            "read again: ${describe(launchShownOnTheReadAgain().status)}"
         helper.onCall = {}
         helper.startAnswer = HelperStart.OK
         lines += "launch $MAIL cold; the helper is gone: ${launchWithTheHelperGone()}"
@@ -131,6 +135,26 @@ class AgentDisplayReasonsGoldenTest {
             lines += "open a link that $name can open: ${describe(outcome.status)}"
         }
         return lines
+    }
+
+    /**
+     * A launch whose app shows no window, and no event, until the read after the wait for it and
+     * the settle has been made again once (WP14 D PR1 r1 B3).
+     */
+    private suspend fun TestScope.launchShownOnTheReadAgain(): ActionOutcome {
+        val timings = ScreenTimings()
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                host.windows = mapOf(AGENT to emptyList())
+                backgroundScope.launch {
+                    delay(timings.launchWaitMs + timings.settleCapMs + timings.noWindowPollMs)
+                    inbox()
+                }
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
     }
 
     /** A launch while the helper does not answer, its own text in the failure (WP14 r1 B-S4). */
