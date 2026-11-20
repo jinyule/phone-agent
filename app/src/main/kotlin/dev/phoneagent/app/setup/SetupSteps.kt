@@ -438,18 +438,28 @@ internal class SetupSteps(
     /**
      * Pairing, a step on the way to a helper: under way while a code is paired with
      * ([PairingStage.PAIRING]); else the last try's problem, or why there is no pairing.
+     *
+     * Paired, or with a helper running, it holds the setup up only while the user pairs again
+     * (decisions 11-20 08:5x): while the dialog is searched for, it is to do, with this search's
+     * problem if any, so the panel shows. Once that ends it is as before, whatever problem the
+     * last try left; the helper step says when the old pairing no longer works.
      */
     private fun pairing(facts: SetupFacts): StepView {
         val step = SetupStep.PAIRING
         val problem = facts.pairing.problem
         val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
+        val paired = facts.notPaired == null || facts.helperConnected
         return when {
-            facts.notPaired == null || facts.helperConnected -> {
-                launchPath(step, facts, facts.notPaired == null, SetupIssue.NOT_PAIRED, null)
-            }
-
             facts.pairing.stage == PairingStage.PAIRING -> {
                 StepView(step, StepStatus.WORKING)
+            }
+
+            paired && facts.pairing.stage == PairingStage.SEARCHING -> {
+                view(step, StepStatus.TODO, problem?.let(PAIRING_PROBLEMS::getValue))
+            }
+
+            paired -> {
+                launchPath(step, facts, facts.notPaired == null, SetupIssue.NOT_PAIRED, null)
             }
 
             problem != null -> {

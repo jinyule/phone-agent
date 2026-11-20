@@ -230,9 +230,9 @@ class SetupStepsTest {
     }
 
     @Test
-    fun `once paired, or with a helper running, what the pairing does is not shown`() {
-        val states =
-            PairingStage.entries.flatMap { stage -> (PairingProblem.entries + null).map { PairingState(stage, it) } }
+    fun `once paired, or with a helper running, what the last pairing left is not shown`() {
+        // While the user pairs again, step 3 shows it: RePairingStepTest.
+        val states = (PairingProblem.entries + null).map { PairingState(PairingStage.IDLE, it) }
         val rows =
             states.flatMap { state ->
                 listOf(

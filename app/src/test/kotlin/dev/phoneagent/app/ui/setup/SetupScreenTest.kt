@@ -27,6 +27,7 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.NotPairedReason
 import dev.phoneagent.app.setup.NO_HELPER
+import dev.phoneagent.app.setup.PairingProblem
 import dev.phoneagent.app.setup.PairingStage
 import dev.phoneagent.app.setup.PairingState
 import dev.phoneagent.app.setup.SET_UP
@@ -240,6 +241,16 @@ class SetupScreenTest {
             ).assert(hasText(context.getString(R.string.setup_pairing_port_invalid)))
         assertEquals(emptyList<String>(), paired)
         compose.onNodeWithTag(SetupTags.PAIRING_CODE).assert(editable("482913"))
+    }
+
+    @Test
+    fun `while paired, pairing again has the panel on step 3, and once it ends none`() {
+        showPanel(SET_UP.copy(pairing = PairingState(PairingStage.SEARCHING, null)))
+        val card = hasAnyAncestor(hasTestTag(SetupTags.step(SetupStep.PAIRING)))
+        compose.onNode(hasTestTag(SetupTags.PAIRING_CODE) and card).assertExists()
+        compose.onNode(hasTestTag(SetupTags.PAIRING_SUBMIT) and card).assertIsEnabled()
+        show(stateOf(SET_UP.copy(pairing = PairingState(PairingStage.IDLE, PairingProblem.WRONG_CODE))))
+        compose.onNodeWithTag(SetupTags.PAIRING_CODE).assertDoesNotExist()
     }
 
     @Test

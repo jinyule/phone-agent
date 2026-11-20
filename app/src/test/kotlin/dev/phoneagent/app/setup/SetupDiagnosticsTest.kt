@@ -34,7 +34,7 @@ class SetupDiagnosticsTest {
             WIFI=DONE
             DEVELOPER_OPTIONS=DONE
             WIRELESS_DEBUGGING=DONE
-            PAIRING=DONE
+            PAIRING=TODO issue=PAIRING_WRONG_CODE
             HELPER=TODO issue=UNAUTHORIZED_PERSISTENT
             PERMISSION=NOT_NEEDED
             ACCESSIBILITY=DONE

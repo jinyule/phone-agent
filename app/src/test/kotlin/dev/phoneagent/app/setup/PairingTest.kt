@@ -238,6 +238,18 @@ class PairingTest {
             assertFalse(launches > 0)
         }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun `pairing again forgets the problem kept, so step 3 says none while it searches`() =
+        runTest {
+            note.kept = PairingProblem.WRONG_CODE
+            val pairing = pairing()
+            val step = { SET_UP.copy(pairing = pairing.state.value).step(SetupStep.PAIRING) }
+            assertEquals("paired, the problem kept shows nothing", StepView(SetupStep.PAIRING, StepStatus.DONE), step())
+            pairing.start()
+            assertEquals(StepView(SetupStep.PAIRING, StepStatus.TODO), step())
+            assertNull(note.kept)
+        }
+
     private companion object {
         const val TIMEOUT_MS = 30_000L
         const val WINDOW_MS = 600_000L
