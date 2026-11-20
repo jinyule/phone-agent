@@ -37,7 +37,8 @@ import java.nio.file.Path
  * this checkout, so judging again after a judge fix needs no device and no gateway. The run directory
  * is read and written through [RunFiles], which follows no symbolic link in it and reads only regular
  * files of at most [maxFileBytes] bytes, which must be positive (checked here, before any run
- * directory is read); the checkout's files are read as they are.
+ * directory is read). The checkout's files are read as they are: the task files ([TaskLoader]) and the
+ * profile ([checkoutYaml]) only as far as a YAML file may reach, the rules Markdown whole ([checkoutText]).
  *
  * Each log that is there is read first, the PC's in mode A too when the phone's is missing: its header
  * must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and `pcTaskId` in mode A; [RunRecord]),
@@ -99,8 +100,7 @@ internal class OfflineJudge(
         if (!PROFILE_ID.matches(device)) badFile(manifestFile, "names the device '$device', not a profile id")
         val fileName = "$device.yaml"
         val file = devicesDir.resolve(fileName)
-        val text = checkoutText(file)
-        return loaded { DeviceProfile.load(file.toString(), fileName, text) }
+        return loaded { DeviceProfile.load(file.toString(), fileName, checkoutYaml(file)) }
     }
 
     private fun result(

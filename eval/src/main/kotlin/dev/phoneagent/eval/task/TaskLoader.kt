@@ -44,7 +44,7 @@ internal class TaskLoader(
         val tasks = mutableListOf<Task>()
         for (file in files) {
             try {
-                tasks += task(file.toString(), file.name, boundedText(file))
+                tasks += task(file.toString(), file.name, boundedYaml(file))
             } catch (invalid: InvalidEvalFilesException) {
                 // Collected, so that one run reports every file.
                 problems += invalid.problems
@@ -56,10 +56,11 @@ internal class TaskLoader(
 }
 
 /**
- * The text of [file], UTF-8 as a plain read decodes it, or an [InvalidEvalFilesException] when it has
- * more than [YamlTree.MAX_FILE_BYTES] bytes, of which no more are read.
+ * The text of the YAML [file] (a task, a device profile), UTF-8 as a plain read decodes it, or an
+ * [InvalidEvalFilesException] when it has more than [YamlTree.MAX_FILE_BYTES] bytes, of which no more
+ * are read. Its IOException is the caller's.
  */
-private fun boundedText(file: Path): String {
+internal fun boundedYaml(file: Path): String {
     val limit = YamlTree.MAX_FILE_BYTES
     val bytes = Files.newInputStream(file).use { it.readNBytes(limit + 1) }
     if (bytes.size > limit) throw InvalidEvalFilesException(listOf(YamlTree.tooLarge("$file")))

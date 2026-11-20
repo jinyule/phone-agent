@@ -2,6 +2,7 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.evidenceDir
+import dev.phoneagent.eval.task.boundedYaml
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -152,10 +153,21 @@ internal class RunFiles(
     }
 }
 
-/** The text of [file] from the checkout (tasks, profiles, rules): reviewed files, read as they are. */
+/**
+ * The text of [file] from the checkout, read whole: the rules Markdown, a reviewed document of core's
+ * that has no size limit of its own and is read line by line once (design §2.2).
+ */
 internal fun checkoutText(file: Path): String =
     // Missing or unreadable: there is nothing to judge against.
     String(io(file, "read") { Files.readAllBytes(file) }, Charsets.UTF_8)
+
+/**
+ * The text of the YAML [file] from the checkout (a device profile), read as far as a task file is
+ * ([boundedYaml]): one past the limit fails with an InvalidEvalFilesException, unread.
+ */
+internal fun checkoutYaml(file: Path): String =
+    // Missing or unreadable: there is nothing to judge against.
+    io(file, "read") { boundedYaml(file) }
 
 /** [action] on [file], its IOException a [HarnessException] that it cannot [doing] [file]. */
 private inline fun <T> io(
