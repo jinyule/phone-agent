@@ -360,6 +360,29 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun aLinksWaitStartsFromTheTopMostAppWindowNotFromAPackageUnderIt() =
+        runTest {
+            // WP14 D PR1 r3 T4 (Codex S1): before the link, an app window without a tree is on top
+            // of the app, whose package the read before still has; the link then opens a window of
+            // that app on top. Another app is now known to be on top: the wait ends at once.
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val screen = port(SurfaceKind.AGENT, timings)
+            val app = host.windows.getValue(AGENT).single()
+            val over = window(null, id = 2, layer = 10, displayId = AGENT).also { shadowOf(it).setFocused(true) }
+            host.windows += AGENT to listOf(app, over)
+            val opened =
+                node("android.widget.FrameLayout", GEOMETRY.pixels, APP).with(button("Page", Rect(0, 0, 500, 100)))
+            val front = window(opened, id = 3, layer = 20, displayId = AGENT)
+            // The read before the launch, then the wait's first look, which sees the link opened.
+            onRead = { if (reads.getValue(AGENT).size >= 2) host.windows += AGENT to listOf(app, over, front) }
+
+            val outcome = screen.launch(LaunchTarget.Link("https://example.test/"))
+
+            assertEquals(listOf("Page", "Inbox"), outcome.after?.elements?.map { it.name })
+            assertEquals(listOf(0L, 0L, timings.settleCapMs), reads.getValue(AGENT))
+        }
+
+    @Test
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(
