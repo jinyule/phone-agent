@@ -13,18 +13,23 @@ import java.util.concurrent.TimeUnit
  * `verifyTestFixturesWiring` in real builds of a project with modules `:a` (the convention, and a
  * stand-in `detektTestFixtures`) and `:b`, with the configuration cache on and off, run alone and
  * through `check`. What `check` runs is resolved before the task executes; a build that waited on
- * another module's tasks then would not finish, which the timeout turns into a failure.
+ * another module's tasks then would not finish, which the timeout turns into a failure. It is
+ * followed through other tasks, also ones wired late, and `:b`'s own `detektTestFixtures` is not
+ * `:a`'s.
  */
 @Timeout(value = 4, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class TestFixturesWiringBuildTest {
     @TempDir
     lateinit var dir: File
 
-    /** Writes the project; [a] is added to `:a`'s build script. */
-    private fun project(a: String) {
+    /** Writes the project; [a] is added to `:a`'s build script, [b] to `:b`'s. */
+    private fun project(
+        a: String,
+        b: String = "",
+    ) {
         File(dir, "settings.gradle").writeText("rootProject.name = 'wiring'\ninclude 'a', 'b'\n")
         File(dir, "b").mkdirs()
-        File(dir, "b/build.gradle").writeText("plugins { id 'java' }\n")
+        File(dir, "b/build.gradle").writeText("plugins { id 'java' }\n$b\n")
         File(dir, "a").mkdirs()
         File(dir, "a/build.gradle").writeText(
             "plugins {\n    id 'java'\n    id 'phoneagent.test-fixtures'\n}\ntasks.register('detektTestFixtures')\n$a\n",
@@ -74,7 +79,39 @@ class TestFixturesWiringBuildTest {
 
         for (cache in listOf(true, false)) {
             val output = runner(cache, ":a:verifyTestFixturesWiring").buildAndFail().output
-            assertTrue("test fixtures of :a: check does not run detektTestFixtures" in output, "cache $cache:\n$output")
+            assertTrue(
+                "test fixtures of :a: check does not run :a:detektTestFixtures" in output,
+                "cache $cache:\n$output",
+            )
+        }
+    }
+
+    @Test
+    fun aCheckThatRunsDetektOfTheFixturesThroughATaskWiredLateIsVerifiedWithTheCacheOnOrOff() {
+        project(
+            "tasks.register('fixtureQuality') { dependsOn('detektTestFixtures') }\n" +
+                "gradle.projectsEvaluated { tasks.named('check') { dependsOn('fixtureQuality') } }",
+        )
+
+        for (cache in listOf(true, false)) {
+            val result = runner(cache, ":a:verifyTestFixturesWiring").build()
+            assertTrue(result.verified(), "cache $cache:\n${result.output}")
+        }
+    }
+
+    @Test
+    fun aCheckThatRunsOnlyAnotherModulesDetektOfItsFixturesFailsWithTheCacheOnOrOff() {
+        project(
+            "tasks.named('check') { dependsOn(':b:detektTestFixtures') }",
+            b = "tasks.register('detektTestFixtures')",
+        )
+
+        for (cache in listOf(true, false)) {
+            val output = runner(cache, ":a:verifyTestFixturesWiring").buildAndFail().output
+            assertTrue(
+                "test fixtures of :a: check does not run :a:detektTestFixtures" in output,
+                "cache $cache:\n$output",
+            )
         }
     }
 }

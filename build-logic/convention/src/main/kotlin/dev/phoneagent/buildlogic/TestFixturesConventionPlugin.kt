@@ -51,15 +51,31 @@ class TestFixturesConventionPlugin : Plugin<Project> {
                 // path cannot be resolved: once the graph is ready Gradle refuses, and while this
                 // task runs it waits on the configuration of the projects. The task adds nothing
                 // to the graph here.
+                val self = this
                 dependsOn(
                     provider {
-                        val check = tasks.getByName("check")
-                        checkRuns.set(check.taskDependencies.getDependencies(check).map { it.name })
+                        checkRuns.set(tasks.getByName("check").runsThrough(self))
                         emptyList<Task>()
                     },
                 )
             }
         }
+}
+
+/**
+ * Paths of the tasks this one depends on, directly or through other tasks. [verify] is not
+ * followed: its dependencies are what is being resolved.
+ */
+internal fun Task.runsThrough(verify: Task): Set<String> {
+    val seen = mutableSetOf<String>()
+    val next = ArrayDeque(listOf(this))
+    while (next.isNotEmpty()) {
+        val task = next.removeFirst()
+        for (dependency in task.taskDependencies.getDependencies(task)) {
+            if (seen.add(dependency.path) && dependency != verify) next.add(dependency)
+        }
+    }
+    return seen
 }
 
 /** The task that checks the other conventions took up the fixtures. */

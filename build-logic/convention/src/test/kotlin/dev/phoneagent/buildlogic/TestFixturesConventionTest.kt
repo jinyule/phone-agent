@@ -2,6 +2,7 @@ package dev.phoneagent.buildlogic
 
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.kotlin.dsl.register
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,16 +56,22 @@ class TestFixturesConventionTest {
 
     @Test
     fun theWiringCheckFailsForEachConventionThatDidNotTakeUpTheFixtures() {
-        val detekt = setOf("test", VerifyTestFixturesWiringTask.DETEKT_TASK)
+        val detekt = setOf(":core:test", ":core:${VerifyTestFixturesWiringTask.DETEKT_TASK}")
+        val noDetekt = setOf(":core:test")
         val fixturesLeftOut = setOf("testFixtures")
         val cells =
             listOf(
                 Triple("both took them up", detekt, true to fixturesLeftOut),
-                Triple("check runs no detekt of them", setOf("test"), true to fixturesLeftOut),
+                Triple("check runs no detekt of them", noDetekt, true to fixturesLeftOut),
+                Triple(
+                    "check runs only another module's",
+                    setOf(":core:test", ":app:detektTestFixtures"),
+                    true to fixturesLeftOut,
+                ),
                 Triple("Kover counts them", detekt, true to emptySet()),
-                Triple("neither", setOf("test"), true to setOf("test")),
+                Triple("neither", noDetekt, true to setOf("test")),
                 Triple("no Kover in the module", detekt, false to emptySet()),
-                Triple("no Kover, no detekt of them", setOf("test"), false to emptySet()),
+                Triple("no Kover, no detekt of them", noDetekt, false to emptySet()),
             )
         val results =
             cells.mapIndexed { i, (name, checkRuns, kover) ->
@@ -88,12 +95,13 @@ class TestFixturesConventionTest {
             }
 
         val detektMissing =
-            "check does not run detektTestFixtures (QualityConventionPlugin, checkTestFixturesWithDetekt)"
+            "check does not run :core:detektTestFixtures (QualityConventionPlugin, checkTestFixturesWithDetekt)"
         val koverMissing = "Kover counts the testFixtures source set (CoverageConventionPlugin, leaveTestFixturesOut)"
         assertEquals(
             listOf(
                 "both took them up: passes",
                 "check runs no detekt of them: test fixtures of :core: $detektMissing",
+                "check runs only another module's: test fixtures of :core: $detektMissing",
                 "Kover counts them: test fixtures of :core: $koverMissing",
                 "neither: test fixtures of :core: $detektMissing; $koverMissing",
                 "no Kover in the module: passes",
@@ -101,6 +109,44 @@ class TestFixturesConventionTest {
             ),
             results,
         )
+    }
+
+    @Test
+    fun theRootProjectsOwnDetektOfTheFixturesIsFoundByItsPath() {
+        val project = ProjectBuilder.builder().build()
+        val results =
+            listOf(":detektTestFixtures", ":core:detektTestFixtures").mapIndexed { i, path ->
+                val task =
+                    project.tasks.register<VerifyTestFixturesWiringTask>("verify$i") {
+                        modulePath.set(":")
+                        checkRuns.set(setOf(path))
+                        kover.set(false)
+                        marker.set(project.layout.buildDirectory.file("verified$i"))
+                    }
+                runCatching { task.get().verify() }.exceptionOrNull()?.message
+            }
+
+        assertEquals(
+            listOf(
+                null,
+                "test fixtures of :: check does not run :detektTestFixtures (QualityConventionPlugin, checkTestFixturesWithDetekt)",
+            ),
+            results,
+        )
+    }
+
+    @Test
+    fun whatCheckRunsIsFollowedThroughOtherTasksByPathButNotThroughTheVerifyTask() {
+        val project = ProjectBuilder.builder().build()
+        val detekt = project.tasks.register("detektTestFixtures")
+        val quality = project.tasks.register("fixtureQuality") { dependsOn(detekt) }
+        val verify =
+            project.tasks.register("verify") {
+                dependsOn(project.provider<List<Task>> { error("followed the verify task") })
+            }
+        val check = project.tasks.register("check") { dependsOn(quality, verify) }
+
+        assertEquals(setOf(":fixtureQuality", ":detektTestFixtures", ":verify"), check.get().runsThrough(verify.get()))
     }
 
     @Test

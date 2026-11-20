@@ -109,7 +109,7 @@ phone-agent/
   - 和测试一样，不受 explicitApi 约束，可以用 core 的 internal；
   - detekt 照样查，带类型解析（`detektTestFixtures`，在 `check` 里）；
   - Kover 不统计它们；
-  - 上面两条接线由 `verifyTestFixturesWiring` 核对：`check` 没有跑 `detektTestFixtures`，或者 Kover 没有排除 testFixtures 源集，它就失败。它在 `check` 里，CI 的 static 也单独跑它。
+  - 上面两条接线由 `verifyTestFixturesWiring` 核对：`check` 直接或经别的任务都跑不到本模块的 `detektTestFixtures`（按任务的完整路径认，别的模块的同名任务不算），或者 Kover 没有排除 testFixtures 源集，它就失败。它在 `check` 里，CI 的 static 也单独跑它。
 
 ### 3.2 会话回放测试（P0，最重要）
 
