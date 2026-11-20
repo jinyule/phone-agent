@@ -36,7 +36,8 @@ import java.io.IOException
  * ([SurfaceConfig.takeBackWaitMs]). A caller cancelled before the move starts, while it waits for
  * [io] included, moves nothing: the app stays with the user. Only a move the helper refused while
  * the app is still on top of the main display is a [ScreenUnavailableException] (it stays with the
- * user); any other failure leaves it unknown where the app is (a plain [IOException]). An app that
+ * user); any other failure leaves it unknown where the app is (a plain [IOException]). A refusal is
+ * judged in the move's block, so it counts for a caller cancelled meanwhile too. An app that
  * stays with the user has its packages forgotten as for a dropped hand-out (WP14 D PR1 r2 M7b); one
  * whose place is unknown keeps them. Once the helper moved it back, the app's packages are muted
  * again however the take-back ends, a cancellation included, even one that comes while the helper
@@ -129,18 +130,20 @@ internal class TaskMoves(
         // Until the check below passes, and after a refusal while the app is still on top of the
         // main display, the app is known to stay with the user.
         var withUser = true
+        var refused: IOException? = null
         try {
             withContext(io + NonCancellable) {
                 // As in handOut: the last point where a cancellation moves nothing, the wait for [io] included.
                 caller.ensureActive()
                 withUser = false
                 moved = held.helper.moveTask(task, held.displayId)
+                // Judged in the block, so that a caller cancelled meanwhile still has it known where
+                // the app is (WP14 D PR1 r3 T2).
+                if (!moved) {
+                    refused = notBack(held, task).also { withUser = it is ScreenUnavailableException }
+                }
             }
-            if (!moved) {
-                val refused = notBack(held, task)
-                withUser = refused is ScreenUnavailableException
-                throw refused
-            }
+            refused?.let { throw it }
             val onTop =
                 withTimeoutOrNull(config.takeBackWaitMs) {
                     while (held.helper.topTask(held.displayId) != task) delay(config.pollMs)
