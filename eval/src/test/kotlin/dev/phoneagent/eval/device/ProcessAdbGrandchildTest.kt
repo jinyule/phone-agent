@@ -13,9 +13,9 @@ import java.util.concurrent.TimeUnit
  * [ProcessAdb] when what the adb process started outlives it and holds its stdin, stdout and stderr,
  * as an adb server it forks would: a fake adb, a `/bin/sh` script, waits on a `sleep` of its own. Run
  * still returns by its deadline, the threads reading the outputs end once the sleep does, and a request
- * too big for a pipe's buffer, whose write could hold up destroying the process, fails before adb
- * starts. The sleep ends by itself within seconds; no process gets a signal but the one [ProcessAdb.run]
- * destroys.
+ * of more than [MAX_STDIN_BYTES], the harness's own limit on a stdin (one of 4097 bytes and one larger
+ * than a pipe's 64 KiB), fails when its command is made, before adb starts. The sleep ends by itself
+ * within seconds; no process gets a signal but the one [ProcessAdb.run] destroys.
  */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
 class ProcessAdbGrandchildTest {
@@ -42,7 +42,7 @@ class ProcessAdbGrandchildTest {
     }
 
     @Test
-    fun `a request too big for a pipe's buffer fails before adb starts`() {
+    fun `a request past the harness's stdin limit fails before adb starts`() {
         val adb = warmed(grandchildFake())
         val sizes = listOf(MAX_STDIN_BYTES + 1, PIPE_BUFFER + 1)
         val outcomes =
