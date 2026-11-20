@@ -94,9 +94,18 @@ class YamlTreeTest {
     @Test
     fun theSignOfAnIntegerIsNotOneOfItsDigits() {
         // wp04's N4: the smallest Long has 19 digits after its sign; 20 after a sign are one too many.
+        // wp04's a-r6 N5: a plus sign is no digit either.
         assertEquals(
-            listOf("""{"a":-9223372036854775808}""", "an integer of 20 digits; integers have at most 19"),
-            listOf(read("a: -9223372036854775808\n"), read("a: -12345678901234567890\n")),
+            listOf(
+                """{"a":-9223372036854775808}""",
+                "an integer of 20 digits; integers have at most 19",
+                """{"a":1234567890123456789}""",
+            ),
+            listOf(
+                read("a: -9223372036854775808\n"),
+                read("a: -12345678901234567890\n"),
+                read("a: +1234567890123456789\n"),
+            ),
         )
     }
 
