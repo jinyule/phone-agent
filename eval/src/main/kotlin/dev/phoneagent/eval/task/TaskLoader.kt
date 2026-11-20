@@ -31,9 +31,9 @@ internal class TaskLoader(
 
     /**
      * The tasks of every `.yaml` file directly in [dir], sorted by id; other files and directories
-     * (the resources setup steps push) are not tasks. A file is read only as far as
-     * [YamlTree.MAX_FILE_BYTES]: one longer has more code points than [YamlTree.MAX_CODE_POINTS] and
-     * fails unread.
+     * (the resources setup steps push) are not tasks. A file has a budget of [YamlTree.MAX_FILE_BYTES]
+     * (262,144) bytes ([boundedYaml]): one longer has more code points than [YamlTree.MAX_CODE_POINTS]
+     * and fails after one byte more is read to tell; the rest is not read.
      */
     fun tasks(dir: Path): List<Task> {
         val files =
@@ -56,12 +56,13 @@ internal class TaskLoader(
 }
 
 /**
- * The text of the YAML [file] (a task, a device profile), UTF-8 as a plain read decodes it, or an
- * [InvalidEvalFilesException] when it has more than [YamlTree.MAX_FILE_BYTES] bytes, of which no more
- * are read. Its IOException is the caller's.
+ * The text of the YAML [file] (a task, a device profile), UTF-8 as a plain read decodes it, within a
+ * budget of [YamlTree.MAX_FILE_BYTES] (262,144) bytes: a longer file is an [InvalidEvalFilesException]
+ * once one byte more is read to tell, and the rest is not read. Its IOException is the caller's.
  */
 internal fun boundedYaml(file: Path): String {
     val limit = YamlTree.MAX_FILE_BYTES
+    // The budget and one byte to tell a longer file; no more.
     val bytes = Files.newInputStream(file).use { it.readNBytes(limit + 1) }
     if (bytes.size > limit) throw InvalidEvalFilesException(listOf(YamlTree.tooLarge("$file")))
     return String(bytes, Charsets.UTF_8)

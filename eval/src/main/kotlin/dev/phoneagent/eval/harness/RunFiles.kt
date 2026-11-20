@@ -158,8 +158,9 @@ internal fun checkoutText(file: Path): String =
     String(io(file, "read") { Files.readAllBytes(file) }, Charsets.UTF_8)
 
 /**
- * The text of the YAML [file] from the checkout (a device profile), read as far as a task file is
- * ([boundedYaml]): one past the limit fails with an InvalidEvalFilesException, unread.
+ * The text of the YAML [file] from the checkout (a device profile), within a task file's budget of
+ * 262,144 bytes ([boundedYaml]): a longer one fails with an InvalidEvalFilesException once one byte
+ * more is read to tell, and the rest is not read.
  */
 internal fun checkoutYaml(file: Path): String =
     // Missing or unreadable: there is nothing to judge against.
