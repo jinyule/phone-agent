@@ -1,7 +1,9 @@
 package dev.phoneagent.core.tools
 
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.HandoffResult
+import dev.phoneagent.core.ports.OcrLine
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -134,6 +136,20 @@ class WaitNoWindowTest {
                 "ERROR 切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先 phone_observe 看看现在的画面，再决定。" +
                     "如果刚等过，重读还是没有可读的窗口，就用 end_not_done(cause=blocked) 结束，说明卡在哪里。",
                 "${handed.status} ${handed.text()}",
+            )
+        }
+
+    @Test
+    fun `a text that appears in the OCR of a display with no window is waited for, not a stable screen`() =
+        runTest {
+            // WP14 D PR1 r3 T6 (Codex S3, wp04 N4): only stable says the screen settled there.
+            val read = noWindow.copy(ocr = listOf(OcrLine("订单已完成", Bounds(100, 100, 600, 160))))
+
+            val appeared = wait("""{"condition":"appear","text":"已完成","timeoutMs":1000}""", FakeScreen(read))
+
+            assertEquals(
+                "OK met=true 等到了：「已完成」出现了。\n" + formatter.page(read, SnapshotDetail.BRIEF),
+                appeared.shown(),
             )
         }
 

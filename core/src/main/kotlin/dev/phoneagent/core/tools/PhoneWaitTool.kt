@@ -184,13 +184,10 @@ internal class PhoneWaitTool(
         val line =
             when {
                 withheld(snapshot) -> UNCHECKED
-
                 !noWindow(snapshot) -> conditionLine(wait, met)
-
                 !met -> "等了 ${seconds(wait.timeoutMs)} 秒，$NO_WINDOW_UNCHECKED"
-
-                // Only stable can be met on a display with no window to read.
-                else -> STABLE_NO_WINDOW
+                wait.condition == Condition.STABLE -> STABLE_NO_WINDOW
+                else -> conditionLine(wait, met)
             }
         val details =
             buildJsonObject {
