@@ -11,6 +11,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -72,11 +73,11 @@ internal class FakeProvider : AutoCloseable {
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = answer(request)
             }
-        server.start()
+        server.start(InetAddress.getByName(LOOPBACK), 0)
     }
 
-    /** The base URL, `http://<loopback name>:port/v1` (the name MockWebServer reports). */
-    val baseUrl: String get() = server.url("/v1").toString().removeSuffix("/")
+    /** Dials the address the server bound, even if IPv6 loopback has a listener on the same port. */
+    val baseUrl: String get() = "http://$LOOPBACK:${server.port}/v1"
 
     private fun answer(request: RecordedRequest): MockResponse {
         val body = request.body?.utf8()
@@ -156,5 +157,9 @@ internal class FakeProvider : AutoCloseable {
 
     override fun close() {
         server.close()
+    }
+
+    private companion object {
+        const val LOOPBACK = "127.0.0.1"
     }
 }
