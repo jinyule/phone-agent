@@ -8,6 +8,7 @@ import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
 import dev.phoneagent.core.ports.SnapshotOptions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -17,7 +18,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A move back cut short (WP14 C r4 K3, Codex's C r3 S2): once the caller is cancelled, or a local
  * read throws, no other spill is read again nor moved; the one moved before is muted still; the
- * spills not tried are left to the next look in their window.
+ * spills not tried are left to the next look in their window. So are they when the cut comes after
+ * the ledger took the arrivals and before the first move (C r5 L1: Codex's C r4 S2, wp04's S1).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -35,6 +37,136 @@ class SpillWatchMoveCancelTest {
             rig.up(second)
         }
     }
+
+    /**
+     * An action whose caller is cancelled at the [at]-th read of the accessibility connection (1 the
+     * watch's start, 2 the verdicts', after the ledger took the arrivals, 3 the display's events for
+     * the move back, 4 the read again before the first move), then a snapshot in the same window:
+     * the moves of the action, and all the moves.
+     */
+    private suspend fun TestScope.movesCancelledAtRead(at: Int): Pair<List<String>, List<String>> {
+        var caller: Job? = null
+        var reads = 0
+        val watch =
+            rig.watch(this) {
+                reads++
+                if (reads == at) caller?.cancel()
+                rig.host
+            }
+        val acting = launch { watch.act(rig.tap, null) }
+        caller = acting
+        acting.join()
+        assertEquals("the action cancelled", true, acting.isCancelled)
+        val cut = rig.moves.toList()
+
+        rig.system.now = SINCE + 500
+        watch.snapshot(SnapshotOptions())
+
+        return cut to rig.moves
+    }
+
+    @Test
+    fun aCallerCancelledAfterTheLedgerTookTheArrivalsLeavesBothSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 S1, cancelled in the verdicts.
+            assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(2))
+        }
+
+    @Test
+    fun aCallerCancelledAtTheReadOfTheDisplaysEventsLeavesBothSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 S1, cancelled as the move back starts.
+            assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(3))
+        }
+
+    @Test
+    fun aCallerCancelledAtTheFirstReadAgainBeforeAMoveLeavesBothSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // wp04's control: the cut within the move loop, so already in C r4.
+            assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(4))
+        }
+
+    @Test
+    fun aReadThatThrowsAfterTheLedgerTookTheArrivalsLeavesBothSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 S1: the verdicts' read throws; the fault goes on to the caller.
+            val fault = LocalReadFault()
+            var reads = 0
+            var failing = true
+            val watch =
+                rig.watch(this) {
+                    reads++
+                    if (failing && reads == 2) throw fault
+                    rig.host
+                }
+
+            val thrown =
+                try {
+                    watch.act(rig.tap, null)
+                    null
+                } catch (expected: LocalReadFault) {
+                    // The injected fault, as the caller gets it (a copy, its stack recovered).
+                    expected
+                }
+
+            assertEquals(fault.message, thrown?.message)
+            assertEquals(emptyList<String>(), rig.moves)
+
+            failing = false
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst, moveSecond), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledAsTheMoveBackWatchesTheDisplayLeavesBothSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's candidatesAreRetriedIfCancellationPreventsEntryIntoTheMoveLoop.
+            val watch = rig.watch(this)
+            val caller = launch { watch.act(rig.tap, null) }
+            rig.host.onEvents = { caller.cancel() }
+
+            caller.join()
+
+            assertEquals(true, caller.isCancelled)
+            assertEquals(emptyList<String>(), rig.moves)
+
+            rig.host.onEvents = {}
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst, moveSecond), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledWhileATakenAppIsUnmutedLeavesTheSpillsToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's cancellationDuringUnmuteStillLeavesSpillsForTheNextSameWindowLook: task 42,
+            // moved back before, is taken from the agent display among the two spills.
+            rig.held.muteMoved(42, listOf(TAKEN))
+            rig.inner.during = {
+                rig.up(rig.spill.copy(taskId = 42, packageName = TAKEN, from = AGENT, at = SINCE + 250))
+                rig.up(rig.spill)
+                rig.up(second)
+            }
+            val unmute = "setAudioMuted $TAKEN false"
+            val watch = rig.watch(this)
+            val caller = launch { watch.act(rig.tap, null) }
+            rig.helper.onCall = { if (it == unmute) caller.cancel() }
+
+            caller.join()
+
+            assertEquals(true, caller.isCancelled)
+            assertEquals(false, rig.helper.muted[TAKEN])
+            assertEquals(emptyList<String>(), rig.moves)
+
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals("unmuted once", 1, rig.helper.calls.count { it == unmute })
+            assertEquals(listOf(moveFirst, moveSecond), rig.moves)
+        }
 
     @Test
     fun aCallerCancelledWhileTheFirstSpillMovesMovesNoOtherAndMutesTheFirst() =
@@ -124,5 +256,8 @@ class SpillWatchMoveCancelTest {
         }
 }
 
-/** A fault injected into the local read before a move (not an [IllegalStateException]: a cancellation is one). */
+/** A fault injected into a local read (not an [IllegalStateException]: a cancellation is one). */
 private class LocalReadFault : RuntimeException("the local read")
+
+/** An app moved back before, taken from the agent display by the user. */
+private const val TAKEN = "com.taken"
