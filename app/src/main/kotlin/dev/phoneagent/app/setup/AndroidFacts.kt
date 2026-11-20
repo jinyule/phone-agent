@@ -20,6 +20,7 @@ import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.app.service.AgentAccessibilityService
+import dev.phoneagent.core.ports.SurfaceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -44,7 +45,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
  * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
  * - the helper, the launch reports and rounds, and the accessibility connection;
- * - the automatic steps: the user's agreement and the grant ([AutoSetup]).
+ * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
+ * - the background screens' capability, when there are any ([surfaces]).
  * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
  * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
@@ -67,6 +69,8 @@ internal class AndroidFacts(
     private val pairingState: Lazy<StateFlow<PairingState>>,
     /** Its first read may read the disk too. */
     private val autoSetup: Lazy<StateFlow<AutoSetupState>>,
+    /** `null` in a build where nothing provides them. */
+    private val surfaces: Lazy<SurfaceManager?>,
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
@@ -118,8 +122,7 @@ internal class AndroidFacts(
             accessibilityConnected = accessibility.value != null,
             accessibilitySwitch = auto.accessibility,
             accessibilityRepair = auto.repair,
-            // No build provides the background screen to the setup yet (WP15 B wires WP14's).
-            capability = null,
+            capability = surfaces.value?.capability?.value,
         )
     }
 
@@ -131,6 +134,7 @@ internal class AndroidFacts(
             pairingChanges(),
             flow { emitAll(pairingState.value.map {}) },
             flow { emitAll(autoSetup.value.map {}) },
+            flow { surfaces.value?.capability?.let { emitAll(it.map {}) } },
             reports.map {},
             rounds.map {},
             accessibility.map {},
@@ -221,7 +225,10 @@ internal class AndroidFacts(
     }
 
     companion object {
-        /** The app's facts: its helper client, launch reports and rounds, and accessibility connection. */
+        /**
+         * The app's facts: its helper client, launch reports and rounds, accessibility connection,
+         * and the coordinator's pairing, automatic steps and background screens.
+         */
         fun of(
             app: Context,
             config: SetupConfig,
@@ -234,6 +241,7 @@ internal class AndroidFacts(
                 AgentAccessibility.host,
                 lazy { SetupCoordinator.of(app).pairingState },
                 lazy { SetupCoordinator.of(app).autoSetup.state },
+                lazy { SetupCoordinator.of(app).surfaces },
                 config,
             )
     }

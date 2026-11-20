@@ -87,6 +87,7 @@ class SetupFailuresTest {
             MutableStateFlow(null),
             idlePairing(),
             noAutoSetup(),
+            noSurfaces(),
             config,
         )
 

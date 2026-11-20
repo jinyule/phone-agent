@@ -132,6 +132,8 @@ internal interface AgreementNote {
  *   not bound in time, and when the watch of the settings says so ([repairStuck], [StuckWatch]).
  *   One at a time, and neither a repair nor turning on while the other is under way; after one
  *   got stuck or was refused, none again until the system binds the service.
+ * - The background screens: [reprobe] has them probed again too ([probeScreens]), also before the
+ *   user agreed, as a probe writes nothing.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
  * [grantOf]'s, and [switch] reads and writes the settings. Each returns that work, which ends once
@@ -146,6 +148,7 @@ internal class AutoSetup(
     private val switch: () -> SwitchResult,
     private val repair: suspend () -> RepairResult,
     private val unlocked: () -> Boolean,
+    private val probeScreens: () -> Unit,
     private val service: StateFlow<Any?>,
     private val connectTimeoutMs: Long,
     private val scope: CoroutineScope,
@@ -208,13 +211,15 @@ internal class AutoSetup(
     fun reopen(): Job = agree()
 
     /**
-     * The user probes again: asks the helper connected now again, also one that was asked already
-     * (one that is still answering is not asked a second time); then, after a write of this
-     * process that failed, turns accessibility on again. A service that is off with no such
-     * failure was turned off by the user: only [reopen] turns it on.
+     * The user probes again: has the background screens probed again ([probeScreens]); asks the
+     * helper connected now again, also one that was asked already (one that is still answering is
+     * not asked a second time); then, after a write of this process that failed, turns
+     * accessibility on again. A service that is off with no such failure was turned off by the
+     * user: only [reopen] turns it on.
      */
     fun reprobe(): Job =
         scope.launch {
+            probeScreens()
             synchronized(lock) {
                 current.update { now -> if (now.grant?.stage == GrantStage.GRANTING) now else now.copy(grant = null) }
             }

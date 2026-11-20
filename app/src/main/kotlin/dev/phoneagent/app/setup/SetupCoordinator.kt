@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
+import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.adb.BuiltinAdb
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.pairingPorts
@@ -59,6 +60,12 @@ internal class SetupCoordinator private constructor(
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
+    /**
+     * The app's background screens, for step 7 and "probe again" (design §2.3, decisions 11-19
+     * 21:0x): `null` in a build where nothing provides them. WP14 D10 gives the app's one here.
+     */
+    val surfaces: HelperSurfaces? = null
+
     private val settings = AndroidSecureSettings(app.contentResolver)
     private val switch = AccessibilitySwitch(settings, app.packageName, SERVICE)::turnOn
 
@@ -81,6 +88,7 @@ internal class SetupCoordinator private constructor(
                 config,
             )::repair,
             unlocked = { app.getSystemService(UserManager::class.java).isUserUnlocked },
+            probeScreens = { surfaces?.reprobe() },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,

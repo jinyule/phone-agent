@@ -72,6 +72,7 @@ class AutoSetupRepairTest {
                 repairing()
             },
             unlocked = { unlocked },
+            probeScreens = {},
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,

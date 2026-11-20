@@ -79,6 +79,7 @@ class RefusalsAcrossProcessesTest {
                 MutableStateFlow(null),
                 idlePairing(),
                 noAutoSetup(),
+                noSurfaces(),
                 config,
             )
 

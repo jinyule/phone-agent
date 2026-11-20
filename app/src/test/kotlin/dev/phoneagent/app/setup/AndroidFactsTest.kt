@@ -24,8 +24,16 @@ import dev.phoneagent.core.adb.ConnectResult
 import dev.phoneagent.core.adb.PairedDevice
 import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortSearchResult
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.ports.HandoffTicket
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceManager
+import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -54,7 +62,17 @@ class AndroidFactsTest {
     private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
     private val facts =
-        AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, idlePairing(), lazyOf(auto), config)
+        AndroidFacts(
+            app,
+            lazyOf(helper),
+            reports,
+            rounds,
+            accessibility,
+            idlePairing(),
+            lazyOf(auto),
+            noSurfaces(),
+            config,
+        )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -74,12 +92,14 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `making one does not reach the helper, reading does`() {
+    fun `making one reaches neither the helper nor the background screens, reading does`() {
         val later = lazy<HelperLauncher.Helper> { helper }
-        val made = AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), config)
-        assertFalse(later.isInitialized())
+        val screens = lazy<SurfaceManager?> { null }
+        val made =
+            AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), screens, config)
+        assertFalse(later.isInitialized() || screens.isInitialized())
         made.read()
-        assertTrue(later.isInitialized())
+        assertTrue(later.isInitialized() && screens.isInitialized())
     }
 
     @Test
@@ -330,10 +350,56 @@ class AndroidFactsTest {
         }
 
     @Test
+    fun `the background screens' capability is read as it is now, and each change of it is reported`() =
+        runTest {
+            val screen = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
+            val surfaces = lazyOf(CapabilityOnly(screen))
+            val withScreens =
+                AndroidFacts(
+                    app,
+                    lazyOf(helper),
+                    reports,
+                    rounds,
+                    accessibility,
+                    idlePairing(),
+                    lazyOf(auto),
+                    surfaces,
+                    config,
+                )
+            var seen = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { withScreens.changes.collect { seen++ } }
+            runCurrent()
+            val first = withScreens.read().capability
+            val before = seen
+            screen.value = SurfaceCapability.Available(concurrentTasks = false)
+            runCurrent()
+
+            assertEquals(SurfaceCapability.Unknown, first)
+            assertEquals(1, seen - before)
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), withScreens.read().capability)
+        }
+
+    @Test
     fun `the version code is the installed package's`() {
         val installed = app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
         assertEquals(installed.longVersionCode, versionCode(app as Context))
     }
+}
+
+/** Background screens whose [capability] is all the facts read; nothing else is asked of them. */
+private class CapabilityOnly(
+    override val capability: StateFlow<SurfaceCapability>,
+) : SurfaceManager {
+    override suspend fun agentDisplay(task: TaskId): SurfaceAllocation = error("not asked")
+
+    override suspend fun release(task: TaskId): Unit = error("not asked")
+
+    override suspend fun handToUser(
+        task: TaskId,
+        kind: HandoffKind,
+    ): HandoffTicket = error("not asked")
+
+    override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef = error("not asked")
 }
 
 private const val PID = 4_321

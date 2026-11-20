@@ -58,6 +58,9 @@ class AutoSetupTest {
     private var switching: () -> SwitchResult = { SwitchResult.ON }
     private var switched = 0
 
+    /** How often the background screens were probed again. */
+    private var screensProbed = 0
+
     /** The accessibility service as bound; [bindOnSwitch] binds it when turned on, as the system would. */
     private val service = MutableStateFlow<Any?>(null)
     private var bindOnSwitch = true
@@ -101,6 +104,7 @@ class AutoSetupTest {
             },
             repair = { RepairResult.REPAIRED },
             unlocked = { true },
+            probeScreens = { screensProbed++ },
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,
@@ -524,6 +528,28 @@ class AutoSetupTest {
             assertRows(rows)
         }
 
+    @Test
+    fun `a reprobe has the background screens probed again, also before the user agreed, and nothing else does`() =
+        runTest {
+            held = true
+            val rows =
+                listOf<Triple<String, Boolean, (AutoSetup) -> Unit>>(
+                    Triple("reprobe", true, { it.reprobe() }),
+                    Triple("reprobe, not agreed", false, { it.reprobe() }),
+                    Triple("start", true, { it.start() }),
+                    Triple("agree", false, { it.agree() }),
+                    Triple("reopen", true, { it.reopen() }),
+                ).map { (label, agreed, act) ->
+                    note.agreed = agreed
+                    val auto = autoSetup()
+                    val before = screensProbed
+                    act(auto)
+                    runCurrent()
+                    Triple(label, screensProbed - before, if (label.startsWith("reprobe")) 1 else 0)
+                }
+            assertRows(rows)
+        }
+
     /** The helper's answer once it granted: the app holds the permission from then on. */
     private fun grants(): () -> Int =
         {
@@ -558,6 +584,7 @@ class AutoSetupTest {
                     switch = { SwitchResult.ON },
                     repair = { RepairResult.REPAIRED },
                     unlocked = { true },
+                    probeScreens = {},
                     service = MutableStateFlow(Any()),
                     connectTimeoutMs = CONNECT_MS,
                     scope = scope,

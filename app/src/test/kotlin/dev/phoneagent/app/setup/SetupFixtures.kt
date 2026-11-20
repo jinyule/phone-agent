@@ -2,6 +2,7 @@ package dev.phoneagent.app.setup
 
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.LaunchReport
+import dev.phoneagent.core.ports.SurfaceManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -35,6 +36,9 @@ internal val SET_UP =
 
 /** Automatic steps the user has not agreed to, as the facts read them; a new one each time. */
 internal fun noAutoSetup(): Lazy<StateFlow<AutoSetupState>> = lazyOf(MutableStateFlow(AutoSetupState(agreed = false)))
+
+/** No background screens, as in a build where nothing provides them. */
+internal fun noSurfaces(): Lazy<SurfaceManager?> = lazyOf(null)
 
 /** A pairing the user never asked for, as the facts read it; a new one each time. */
 internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))

@@ -48,6 +48,7 @@ class PairingWatchTest {
             MutableStateFlow(null),
             idlePairing(),
             noAutoSetup(),
+            noSurfaces(),
             config,
         )
 
