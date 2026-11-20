@@ -418,6 +418,14 @@ class PromptFileNameTest {
                 "cyrillic-after" to Cell("打开 {{web}}/shopа"),
                 "fullwidth-digit-after" to Cell("打开 {{web}}/shop１"),
                 "fullwidth-tail" to Cell("打开 {{web}}/shop/ｃａｒｔ"),
+                // wp04's a-r8 S1 (WP11 A r9 Q13): look-alike joiners, and letters and digits beyond the BMP.
+                "minus-sign-after" to Cell("打开 {{web}}/shop${Char(0x2212)}cart"),
+                "fullwidth-low-line-after" to Cell("打开 {{web}}/shop${Char(0xFF3F)}cart"),
+                "fullwidth-hyphen-after" to Cell("打开 {{web}}/shop${Char(0xFF0D)}cart"),
+                "wavy-low-line-after" to Cell("打开 {{web}}/shop${Char(0xFE4F)}cart"),
+                "supplementary-letter-after" to Cell("打开 {{web}}/shop${codePoint(0x1D41A)}"),
+                "supplementary-digit-after" to Cell("打开 {{web}}/shop${codePoint(0x1D7CF)}"),
+                "supplementary-han-after" to Cell("打开 {{web}}/shop${codePoint(0x20000)}"),
                 // The name pushed is not taken out beside the page either.
                 "fullwidth-name-pushed" to Cell("打开 {{web}}/ｎｏｔｅｓ.txt", "ｎｏｔｅｓ.txt"),
             )
@@ -436,6 +444,18 @@ class PromptFileNameTest {
                 "cyrillic-after" to listOf(touches("cyrillic-after", "{{web}}/shop", "'а' after")),
                 "fullwidth-digit-after" to listOf(touches("fullwidth-digit-after", "{{web}}/shop", "'１' after")),
                 "fullwidth-tail" to listOf(touches("fullwidth-tail", "{{web}}/shop/", "'ｃ' after")),
+                "minus-sign-after" to listOf(touches("minus-sign-after", "{{web}}/shop", "'${Char(0x2212)}' after")),
+                "fullwidth-low-line-after" to
+                    listOf(touches("fullwidth-low-line-after", "{{web}}/shop", "'${Char(0xFF3F)}' after")),
+                "fullwidth-hyphen-after" to
+                    listOf(touches("fullwidth-hyphen-after", "{{web}}/shop", "'${Char(0xFF0D)}' after")),
+                "wavy-low-line-after" to
+                    listOf(touches("wavy-low-line-after", "{{web}}/shop", "'${Char(0xFE4F)}' after")),
+                "supplementary-letter-after" to
+                    listOf(touches("supplementary-letter-after", "{{web}}/shop", "'${codePoint(0x1D41A)}' after")),
+                "supplementary-digit-after" to
+                    listOf(touches("supplementary-digit-after", "{{web}}/shop", "'${codePoint(0x1D7CF)}' after")),
+                "supplementary-han-after" to listOf(LOADED),
                 "fullwidth-name-pushed" to
                     listOf(
                         touches("fullwidth-name-pushed", "{{web}}/", "'ｎ' after"),
@@ -628,6 +648,9 @@ class PromptFileNameTest {
     ): String =
         "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' has a path of $path characters; " +
             "a link to the fake server has room for $MAX_PAGE_PATH"
+
+    /** The character of [code], beyond the BMP or not. */
+    private fun codePoint(code: Int): String = String(Character.toChars(code))
 
     /** `forum`, `example` and `org` joined by [dot]. */
     private fun host(dot: Int): String = listOf("forum", "example", "org").joinToString(Char(dot).toString())
