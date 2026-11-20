@@ -17,6 +17,15 @@ class YamlTreeTest {
 
     private fun rejected(text: String): EvalFileException = assertThrows<EvalFileException> { parse(text) }
 
+    /** The JSON of [text], or its problem when it fails. */
+    private fun read(text: String): String =
+        try {
+            parse(text).json.toString()
+        } catch (refused: EvalFileException) {
+            // A cell shows a refusal as its problem, so one that should parse fails as an assertion.
+            refused.problem
+        }
+
     @Test
     fun scalarsFollowTheCoreSchema() {
         val document =
@@ -79,6 +88,15 @@ class YamlTreeTest {
         assertEquals(
             """{"a":1234567890123456789}""",
             parse("a: 1234567890123456789\n").json.toString(),
+        )
+    }
+
+    @Test
+    fun theSignOfAnIntegerIsNotOneOfItsDigits() {
+        // wp04's N4: the smallest Long has 19 digits after its sign; 20 after a sign are one too many.
+        assertEquals(
+            listOf("""{"a":-9223372036854775808}""", "an integer of 20 digits; integers have at most 19"),
+            listOf(read("a: -9223372036854775808\n"), read("a: -12345678901234567890\n")),
         )
     }
 
