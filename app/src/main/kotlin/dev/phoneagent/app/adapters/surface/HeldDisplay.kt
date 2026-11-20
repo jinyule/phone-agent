@@ -17,13 +17,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
  *
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
- * user while a handoff is open. The packages muted for the task are kept here (D13), with those
- * muted for each Android task moved back here, and for each package muted or unmuted through this
- * display, what the helper last confirmed of its sound ([MuteState]). A change of them and the
- * helper calls it makes are one step under one lock, so what is recorded follows the order the
- * helper was asked in, whichever threads ask (WP14 r2 N-3); the calls are made with the lock held.
- * A helper call about them that fails is logged, not thrown: sound is not worth failing a task for,
- * and the helper restores every mute it set when it goes (its ledger).
+ * user while a handoff is open, [carried] what its app took along. The packages muted for the task
+ * are kept here (D13), with those muted for each Android task moved back here, and for each package
+ * muted or unmuted through this display, what the helper last confirmed of its sound ([MuteState]).
+ * A change of them and the helper calls it makes are one step under one lock, so what is recorded
+ * follows the order the helper was asked in, whichever threads ask (WP14 r2 N-3); the calls are
+ * made with the lock held. A helper call about them that fails is logged, not thrown: sound is not
+ * worth failing a task for, and the helper restores every mute it set when it goes (its ledger).
  */
 internal class HeldDisplay(
     val helper: HelperCore,
@@ -37,6 +37,13 @@ internal class HeldDisplay(
 
     @Volatile
     var handed: Int? = null
+
+    /**
+     * The packages read for the app of the last hand-out ([TaskMoves.handOut]): its top window's.
+     * Forgotten with those muted when its task was moved back once the user keeps it ([kept]).
+     */
+    @Volatile
+    var carried: List<String> = emptyList()
 
     /** The last action's watch of the main display and the arrivals judged ([SpillWatch]). */
     val spills: SpillLedger = SpillLedger()
@@ -87,6 +94,15 @@ internal class HeldDisplay(
             val moved = mutedFor.remove(taskId).orEmpty()
             (moved + packages).distinct().forEach(::forget)
         }
+    }
+
+    /**
+     * The app of the handoff, Android task [taskId], stays with the user: forgets what it took along,
+     * [carried] and those muted when it was moved back here, as [taken] does.
+     */
+    fun kept(taskId: Int) {
+        taken(taskId, carried)
+        carried = emptyList()
     }
 
     /** The packages muted for the task, in the order they were. */

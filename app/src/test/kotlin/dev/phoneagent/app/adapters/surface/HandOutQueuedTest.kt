@@ -8,7 +8,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -18,7 +17,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.coroutines.CoroutineContext
 
 /**
  * A hand-out whose caller is cancelled after the helper said which app is on top, while the move's
@@ -28,25 +26,6 @@ import kotlin.coroutines.CoroutineContext
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutQueuedTest {
-    /** Queues blocks on [queued], each run after the hook that was set when it was queued. */
-    private class Hooked(
-        private val queued: CoroutineDispatcher,
-    ) : CoroutineDispatcher() {
-        var beforeTheNextBlock: () -> Unit = {}
-
-        override fun dispatch(
-            context: CoroutineContext,
-            block: Runnable,
-        ) {
-            val before = beforeTheNextBlock
-            beforeTheNextBlock = {}
-            queued.dispatch(context) {
-                before()
-                block.run()
-            }
-        }
-    }
-
     @Test
     fun aCallerCancelledWhileTheMoveWaitsForIoMovesNothing() =
         runTest {
