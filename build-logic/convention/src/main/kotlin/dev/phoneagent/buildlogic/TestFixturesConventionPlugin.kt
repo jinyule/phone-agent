@@ -3,6 +3,7 @@ package dev.phoneagent.buildlogic
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
 
@@ -29,15 +30,6 @@ class TestFixturesConventionPlugin : Plugin<Project> {
                     description = "Fails unless check runs detekt on the test fixtures and Kover leaves them out."
                     group = "verification"
                     modulePath.set(module)
-                    checkRuns.set(
-                        provider {
-                            tasks
-                                .getByName("check")
-                                .taskDependencies
-                                .getDependencies(null)
-                                .map { it.name }
-                        },
-                    )
                     kover.convention(false)
                     koverExcludes.convention(emptySet())
                     marker.set(layout.buildDirectory.file("test-fixtures-wiring/verified"))
@@ -53,6 +45,20 @@ class TestFixturesConventionPlugin : Plugin<Project> {
                 }
             }
             tasks.named("check") { dependsOn(verify) }
+            verify.configure {
+                // What check runs is resolved while Gradle builds the task graph: after all the
+                // wiring and before any task runs. Later, another module's task named by its
+                // path cannot be resolved: once the graph is ready Gradle refuses, and while this
+                // task runs it waits on the configuration of the projects. The task adds nothing
+                // to the graph here.
+                dependsOn(
+                    provider {
+                        val check = tasks.getByName("check")
+                        checkRuns.set(check.taskDependencies.getDependencies(check).map { it.name })
+                        emptyList<Task>()
+                    },
+                )
+            }
         }
 }
 

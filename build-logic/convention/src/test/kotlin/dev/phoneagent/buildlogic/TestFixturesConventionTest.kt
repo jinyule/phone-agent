@@ -15,7 +15,8 @@ import org.junit.jupiter.api.Test
  * ([leaveTestFixturesOut]). A project without it gets neither. That the task is detekt's and the
  * exclusion is Kover's is shown by the build itself (core's `check` runs `detektTestFixtures`, its
  * Kover report has no class of the fixtures), and kept so by `verifyTestFixturesWiring`, which
- * `check` runs ([VerifyTestFixturesWiringTask]); its checks are tested here.
+ * `check` runs ([VerifyTestFixturesWiringTask]); its checks are tested here, what it is given in
+ * a real build in [TestFixturesWiringBuildTest].
  */
 class TestFixturesConventionTest {
     private fun javaProject(): Project = ProjectBuilder.builder().build().also { it.pluginManager.apply("java") }
@@ -46,8 +47,8 @@ class TestFixturesConventionTest {
                     .taskDependencies
                     .getDependencies(null),
         )
-        // What check runs, read from the task graph; without Kover nothing is asked of it.
-        assertTrue("test" in verify.checkRuns.get(), "${verify.checkRuns.get()}")
+        // What check runs is read while the task graph is built, which takes a build
+        // (TestFixturesWiringBuildTest); without Kover nothing is asked of it.
         assertEquals(":", verify.modulePath.get())
         assertFalse(verify.kover.get())
     }

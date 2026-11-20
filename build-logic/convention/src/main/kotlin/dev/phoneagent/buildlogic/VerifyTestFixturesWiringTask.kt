@@ -21,7 +21,10 @@ abstract class VerifyTestFixturesWiringTask : DefaultTask() {
     @get:Input
     abstract val modulePath: Property<String>
 
-    /** Names of the tasks the module's `check` depends on. */
+    /**
+     * Names of the tasks the module's `check` depends on, set while the task graph is built
+     * ([TestFixturesConventionPlugin]); a plain value by the time the task runs.
+     */
     @get:Input
     abstract val checkRuns: SetProperty<String>
 
