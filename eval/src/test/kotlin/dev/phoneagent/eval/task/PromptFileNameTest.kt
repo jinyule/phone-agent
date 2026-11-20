@@ -551,6 +551,19 @@ class PromptFileNameTest {
     }
 
     @Test
+    fun theSameProblemOfManyPagesIsReportedOnce() {
+        // wp04's a-r8 N2 (WP11 A r9 Q14): 250 pages glued to an `x` gave 250 lines of one problem.
+        val prompt = (List(250) { "x{{web}}/shop" } + List(2) { "{{web}}/Shop" }).joinToString(" ")
+        assertEquals(
+            listOf(
+                touches("many-pages", "{{web}}/shop", "'x' before"),
+                touches("many-pages", "{{web}}/", "'S' after"),
+            ),
+            outcome("many-pages", Cell(prompt)),
+        )
+    }
+
+    @Test
     fun aMarkOrAFormatCharacterAfterAPageIsNamedByItsNumber() {
         val tail = "after it; a page stands apart from the words around it"
         assertEquals(

@@ -39,7 +39,10 @@ package dev.phoneagent.eval.task
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
  */
 internal object PromptLinks {
-    /** The problems of [prompt]; [files] are the names of the files the task's setup pushes. */
+    /**
+     * The problems of [prompt]; [files] are the names of the files the task's setup pushes. A problem of
+     * pages or of words that many share is listed once.
+     */
     fun problems(
         prompt: String,
         files: Collection<String>,
@@ -55,7 +58,7 @@ internal object PromptLinks {
                 .filter { word -> suspect(word.value.trimEnd { it in CLAUSE_ENDS }) }
                 .map { word -> prompt.substring(word.range).trimEnd { it in CLAUSE_ENDS } }
                 .distinct()
-        return placeholders + pages.mapNotNull { pageProblem(prompt, it) } +
+        return placeholders + pages.mapNotNull { pageProblem(prompt, it) }.distinct() +
             links.map { "'$it' could be a link or an address; prompts link only to $WEB_PLACEHOLDER/<page>" }
     }
 
