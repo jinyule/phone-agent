@@ -631,7 +631,8 @@ class AndroidScreenTest {
     @Test
     fun onTheAgentDisplayAColdLaunchThatFailsSaysOnlyWhatTheHelperDid() =
         runTest {
-            // The helper restarts the process there; only a start it did warm says so.
+            // The helper tries to restart the process there; a start it did warm says the restart
+            // was not confirmed and the app's earlier state may still be there (WP14 D PR1 r3 T7).
             show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher", displayId = 5)
             host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
             val screen = screen(displayId = 5)
@@ -644,7 +645,8 @@ class AndroidScreenTest {
             assertEquals(
                 ActionOutcome.Status.Failed(
                     "com.mail did not come to the front within 5000 ms; a restart of its process was not confirmed " +
-                        "(the app has tasks elsewhere, or the restart failed or could not be confirmed)",
+                        "(the app has tasks elsewhere, or the restart failed or could not be confirmed), " +
+                        "so the app's earlier state may still be there",
                 ),
                 warm.status,
             )
@@ -666,7 +668,7 @@ class AndroidScreenTest {
             val refused = screen.launch(LaunchTarget.App("com.mail"))
 
             assertEquals(ActionOutcome.Status.Ok, warm.status)
-            // The model is told the process was not restarted from the note (WP14 D PR1 r1 S4).
+            // The model is told from the note that the restart was not confirmed (WP14 D PR1 r1 S4).
             assertEquals(setOf(OutcomeNote.NOT_RESTARTED), warm.notes)
             assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
             assertEquals(emptySet<OutcomeNote>(), refused.notes)

@@ -132,10 +132,12 @@ internal class LaunchRun(
 
         /**
          * Added to a failed launch the helper started without confirming the cold restart asked for
-         * (WP14 §3.6): it does not tell the reasons apart.
+         * (WP14 §3.6): it does not tell the reasons apart, and the app's state may have outlived
+         * the launch, as the note of a done one says (WP14 D PR1 r3 T7).
          */
         const val STARTED_WARM =
             "; a restart of its process was not confirmed " +
-                "(the app has tasks elsewhere, or the restart failed or could not be confirmed)"
+                "(the app has tasks elsewhere, or the restart failed or could not be confirmed), " +
+                "so the app's earlier state may still be there"
     }
 }
