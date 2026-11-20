@@ -50,6 +50,9 @@ import java.util.concurrent.ConcurrentHashMap
  * connects again then leaves it PRIVILEGE_NOT_READY, and the probe runs once no task holds a
  * display; a display is made only with the helper and the service last probed.
  *
+ * [reprobe] probes the helper and the service connected now again, also when they were probed
+ * already (the setup's "probe again", WP15 B); as any probe, not while a task uses an agent display.
+ *
  * Each probe runs in its own job on `scope` ([ProbeRuns]). A change to another helper or connection
  * cancels it without waiting for it; a change that leaves both as they are leaves it alone. Its
  * result is published under the lock, only while its helper and connection are still current. A
@@ -72,6 +75,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  */
+@Suppress("TooManyFunctions") // The port's four, the calls the app wires, the follow steps: one lock, one state.
 internal class HelperSurfaces(
     private val source: HelperSource,
     private val device: SurfaceDevice,
@@ -85,6 +89,10 @@ internal class HelperSurfaces(
     /** The helper and the service [state] was probed with; `null` when [state] is not a probe's result. */
     @Volatile
     private var probed: Probe? = null
+
+    /** Whether [reprobe] asked for a probe that has not been put under way yet. */
+    @Volatile
+    private var probeAgain = false
 
     private val lostTasks =
         MutableSharedFlow<TaskId>(extraBufferCapacity = LOST_KEPT, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -253,6 +261,17 @@ internal class HelperSurfaces(
         held.values.filter { !it.gone && it.handed == null }.forEach { it.forget(packageName) }
     }
 
+    /**
+     * Probes the helper and the service connected now again, also when they were probed already:
+     * the next change followed forgets what they were probed with, and the capability is Unknown
+     * until the new probe ends. While a task uses an agent display that waits, the capability as it
+     * is, until no task does; a probe under way for them is kept. Returns at once.
+     */
+    fun reprobe() {
+        probeAgain = true
+        changes.trySend(Unit)
+    }
+
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
     fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { !it.gone }
 
@@ -275,6 +294,10 @@ internal class HelperSurfaces(
             val left = held.goneUnless(helper?.pid, lostTasks)
             // A helper that starts restores whatever an earlier one left muted.
             leftMuted.value = if (helper == null) leftMuted.value + left else emptySet()
+            if (probeAgain && held.values.none { !it.gone }) {
+                probeAgain = false
+                probed = null
+            }
             probes.follow(dueProbe(helper, host)) { probe, result ->
                 // Only while its helper and connection are still the current ones; else Unknown
                 // stays, and the follow queued for that change goes on from there.
