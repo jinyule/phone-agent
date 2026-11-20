@@ -267,7 +267,7 @@ object AuthoredScenarios {
                 val launch = """{"app":"com.tencent.mm","cold":true,"reason":"从首页重新打开微信"}"""
                 model
                     .calls(call("c1", "phone_launch", launch))
-                    .answers("微信已经从首页重新打开，不过它的进程没有重启，里面原来的状态可能还在。")
+                    .answers("微信已经从首页重新打开，不过没有确认它的进程已经重启，里面原来的状态可能还在。")
             },
             screens = {
                 val opened =
