@@ -322,6 +322,20 @@ class ServerPostsTest {
     }
 
     @Test
+    fun aCallThatRanOkIsPairedWhateverItsResultSays() {
+        // Codex's a-r6 note on P1 and wp04's a-r6 N3 (MA): the tool ran OK and a later hook made the result
+        // ERROR. Only tool/executed tells what ran, so the call is paired with its post and nothing is doubted.
+        val found =
+            judged(
+                "executed-ok-result-error",
+                BUY_TASK,
+                calls { bought("c1", "橡皮", ToolStatus.OK, ToolStatus.ERROR) },
+                listOf(WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))),
+            )
+        assertEquals(Found(), found)
+    }
+
+    @Test
     fun aCallThatDidNothingCannotHaveMadeThePostSoTheMismatchIsMo6() {
         // wp04's J1U c1-refused and c1-invalid-args: core says neither status acted (ToolStatus).
         val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))
