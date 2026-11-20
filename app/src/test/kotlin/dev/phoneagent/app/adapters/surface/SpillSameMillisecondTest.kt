@@ -23,7 +23,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Two page changes of one task in one millisecond are two arrivals, told apart by the helper's
  * numbers (WP14 C r2 S1, C r3): the second one is judged too, also after the first one could not
- * be moved. wp04's and Codex's C r2 cells, asserting what should happen.
+ * be moved. wp04's and Codex's C r2 cells, asserting what should happen. A start of this app is
+ * matched with the first of two arrivals of its app in one millisecond, by those numbers (Codex's
+ * C r4 cell, C r5 L9).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillSameMillisecondTest {
@@ -50,6 +52,24 @@ class SpillSameMillisecondTest {
         rig.up(second)
         snapshot(SnapshotOptions())
     }
+
+    @Test(timeout = 60_000)
+    fun aStartIsMatchedWithTheFirstOfTwoArrivalsOfItsAppInOneMillisecond() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r4 twoSameMillisecondOwnLaunchCandidatesUseTheHelperSequenceOrder: two tasks
+            // of CHAT come up in the same millisecond after this app's start of CHAT; the one the
+            // helper numbered first is the start's, the other one is moved back.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+                rig.up(rig.spill.copy(basePackage = CHAT))
+                rig.up(rig.spill.copy(basePackage = CHAT, taskId = 8))
+            }
+
+            rig.watch(this).act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
+        }
 
     @Test(timeout = 60_000)
     fun anotherPageInTheSameMillisecondAfterAFailedMoveIsMovedBack() =

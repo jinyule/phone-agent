@@ -306,6 +306,39 @@ class SpillWatchMoveCancelTest {
         }
 
     @Test
+    fun aRefusedMoveTriedBeforeACancelIsNotTriedAgainByTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r4 aRefusedMoveAlreadyAttemptedIsNotTriedAgainAfterCancellation (C r5 L9):
+            // the helper refuses to move task 7 as the caller is cancelled; task 7 was tried, task 8
+            // was not, and only task 8 is left to the next look.
+            val normalMove = rig.helper.move
+            var caller: Job? = null
+            rig.helper.move = { task, display ->
+                if (task == 7) {
+                    caller?.cancel()
+                    false
+                } else {
+                    normalMove(task, display)
+                }
+            }
+            val watch = rig.watch(this)
+            val acting = launch { watch.act(rig.tap, null) }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals(listOf(moveFirst), rig.moves)
+            assertEquals(emptyMap<String, Boolean>(), rig.helper.muted)
+
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst, moveSecond), rig.moves)
+            assertEquals(mapOf(MAIL to true), rig.helper.muted)
+        }
+
+    @Test
     fun aSpillNotTriedForAReadThatThrewIsMovedByTheNextLookInItsWindow() =
         runTest(timeout = 30.seconds) {
             // Codex's throwingFromTheSecondLocalReadPropagatesAndLeavesTheSecondArrivalJudged: the
