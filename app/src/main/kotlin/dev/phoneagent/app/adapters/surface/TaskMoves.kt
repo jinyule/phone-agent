@@ -30,12 +30,13 @@ import java.io.IOException
  * unknown whether the app moved (a plain [IOException]).
  *
  * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]).
- * Only a move the helper refused while the app is still on top of the main display is a
- * [ScreenUnavailableException] (it stays with the user); any other failure leaves it unknown where
- * the app is (a plain [IOException]). Once the helper moved it back, the app's packages are
- * muted again however the take-back ends, a cancellation included, even one that comes while the
- * helper moves it, unless that helper is no longer the connected one: the display, and the app on
- * it, went with it.
+ * A caller cancelled before the move starts, while it waits for [io] included, moves nothing: the
+ * app stays with the user. Only a move the helper refused while the app is still on top of the
+ * main display is a [ScreenUnavailableException] (it stays with the user); any other failure
+ * leaves it unknown where the app is (a plain [IOException]). Once the helper moved it back, the
+ * app's packages are muted again however the take-back ends, a cancellation included, even one
+ * that comes while the helper moves it, unless that helper is no longer the connected one: the
+ * display, and the app on it, went with it.
  */
 internal class TaskMoves(
     private val io: CoroutineDispatcher,
@@ -106,11 +107,16 @@ internal class TaskMoves(
         task: Int,
         connected: () -> Boolean,
     ) {
+        val caller = currentCoroutineContext()
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
         var moved = false
         try {
-            withContext(io + NonCancellable) { moved = held.helper.moveTask(task, held.displayId) }
+            withContext(io + NonCancellable) {
+                // As in handOut: the last point where a cancellation moves nothing, the wait for [io] included.
+                caller.ensureActive()
+                moved = held.helper.moveTask(task, held.displayId)
+            }
             if (!moved) throw notBack(held, task)
             val onTop =
                 withTimeoutOrNull(config.takeBackWaitMs) {
