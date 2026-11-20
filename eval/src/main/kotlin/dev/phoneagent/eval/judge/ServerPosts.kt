@@ -47,7 +47,9 @@ internal class KindLedger(
      * CANCELLED), an outcome repair could not know (OUTCOME_UNKNOWN), or no result at all (a log cut
      * after its start). A call whose `tool/executed` says it did nothing ([DID_NOTHING]) is not one.
      * Every other shape is one too, a `tool/executed` of another status, or no `tool/executed` and a
-     * `tool/result` of another status: core writes none of them, so the judge takes the stricter reading.
+     * `tool/result` of another status: core's built-in tools and its default interceptors seldom write
+     * them, but an extension (a `toolPostExecute` that rewrites the result) or an odd log can, and the
+     * judge takes the stricter reading.
      */
     val unsure: List<StartedCall> = started.filter { it.executed != ToolStatus.OK && it.executed !in DID_NOTHING }
 
