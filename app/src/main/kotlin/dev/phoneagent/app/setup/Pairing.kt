@@ -48,10 +48,17 @@ internal enum class PairingStage {
     PAIRING,
 }
 
-/** Where the pairing the user asked for stands: its [stage], and the [problem] of the last try, if any. */
+/**
+ * Where the pairing the user asked for stands: its [stage], and the [problem] of the last try, if
+ * any. [withoutNotifications]: the user went to pair while the pairing notification could not show
+ * (design §3.3), so nothing was searched for and the page asks to turn it on first; kept through a
+ * search and a try that fails, until the user is back with the notification able to show, or a
+ * pairing succeeds.
+ */
 internal data class PairingState(
     val stage: PairingStage,
     val problem: PairingProblem?,
+    val withoutNotifications: Boolean = false,
 ) {
     internal companion object {
         /** Nothing under way, nothing failed. */
@@ -100,7 +107,22 @@ internal class Pairing(
     fun start() {
         search.extend()
         note.write(null)
-        current.update { if (it.stage == PairingStage.PAIRING) it else PairingState(PairingStage.SEARCHING, null) }
+        current.update {
+            if (it.stage == PairingStage.PAIRING) it else it.copy(stage = PairingStage.SEARCHING, problem = null)
+        }
+    }
+
+    /**
+     * The user went to pair while the notification cannot show ([PairingState.withoutNotifications]):
+     * nothing is searched for, the last problem is kept.
+     */
+    fun withoutNotifications() {
+        current.update { it.copy(withoutNotifications = true) }
+    }
+
+    /** The user is back and the notification can show: the page goes to pair as usual again. */
+    fun notificationsBack() {
+        current.update { it.copy(withoutNotifications = false) }
     }
 
     /** The user is back at the pairing step: the search goes on longer, when one runs. */
@@ -122,13 +144,13 @@ internal class Pairing(
         port: Int?,
     ): PairingProblem? =
         oneAtATime.withLock {
-            current.value = PairingState(PairingStage.PAIRING, null)
+            current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
             val problem =
                 try {
                     tried(code, port)
                 } finally {
                     // Cancelled: this try did not end, and none is under way any more.
-                    if (!currentCoroutineContext().isActive) current.value = PairingState(searchStage(), null)
+                    if (!currentCoroutineContext().isActive) current.update { it.copy(stage = searchStage()) }
                 }
             if (problem == null) {
                 search.stop()
@@ -137,7 +159,7 @@ internal class Pairing(
                 paired()
             } else {
                 note.write(problem)
-                current.value = PairingState(searchStage(), problem)
+                current.update { it.copy(stage = searchStage(), problem = problem) }
             }
             problem
         }

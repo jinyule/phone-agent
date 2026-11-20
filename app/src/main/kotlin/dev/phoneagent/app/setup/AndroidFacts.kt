@@ -95,6 +95,8 @@ internal class AndroidFacts(
             }
         val connected = helper.value.state as? HelperState.Connected
         val auto = autoSetup.value.value
+        val channel = notifications.getNotificationChannelCompat(PairingNotifier.CHANNEL)?.importance
+        val channelOff = channel == NotificationManagerCompat.IMPORTANCE_NONE
         return SetupFacts(
             sdk = Build.VERSION.SDK_INT,
             wifi = wifi,
@@ -104,10 +106,8 @@ internal class AndroidFacts(
             notPaired = pairing.notPaired,
             pairing = pairingState.value.value,
             notificationsOn = notifications.areNotificationsEnabled(),
-            pairingChannelQuiet =
-                notifications.getNotificationChannelCompat(PairingNotifier.CHANNEL)?.let {
-                    it.importance < NotificationManagerCompat.IMPORTANCE_HIGH
-                } ?: false,
+            pairingChannelQuiet = !channelOff && channel != null && channel < NotificationManagerCompat.IMPORTANCE_HIGH,
+            pairingChannelOff = channelOff,
             refusals = pairing.refusals,
             helperConnected = connected != null,
             launch = reports.value,

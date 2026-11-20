@@ -90,7 +90,15 @@ internal class SetupViewModel(
         pairing().start()
     }
 
-    /** A screen is back: a search for the pairing dialog goes on longer. */
+    /** The user goes to pair while the pairing notification cannot show (design §3.3). */
+    fun pairWithoutNotifications() {
+        pairing().withoutNotifications()
+    }
+
+    /**
+     * A screen is back: a search for the pairing dialog goes on longer, and the pairing goes as
+     * usual again once the notification can show.
+     */
     fun pairingBack() {
         pairing().touch()
     }

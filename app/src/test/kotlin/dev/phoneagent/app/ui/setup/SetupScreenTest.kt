@@ -208,7 +208,7 @@ class SetupScreenTest {
     fun `the pairing step has the panel, with where to find the code and what becomes of it`() {
         showPanel()
         val card = hasAnyAncestor(hasTestTag(SetupTags.step(SetupStep.PAIRING)))
-        for (id in listOf(R.string.setup_pairing_hint, R.string.setup_pairing_privacy)) {
+        for (id in listOf(R.string.setup_pairing_hint, R.string.setup_pairing_in_app, R.string.setup_pairing_privacy)) {
             compose.onNode(hasText(context.getString(id)) and card).assertExists()
         }
         compose.onNode(hasTestTag(SetupTags.PAIRING_CODE) and card).assertExists()
@@ -286,6 +286,32 @@ class SetupScreenTest {
         text(R.string.setup_issue_pairing_channel_quiet).assertExists()
         compose.onNodeWithTag(quiet).performClick()
         assertEquals(listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS, SetupAction.OPEN_CHANNEL_SETTINGS), actions)
+    }
+
+    @Test
+    fun `where the step asks to turn the notification on, the panel is the way left without it`() {
+        val went = PairingState(PairingStage.IDLE, PairingProblem.WRONG_CODE, withoutNotifications = true)
+        showPanel(notPaired.copy(pairing = went, notificationsOn = false))
+        val card = hasAnyAncestor(hasTestTag(SetupTags.step(SetupStep.PAIRING)))
+        compose
+            .onNode(
+                hasText(context.getString(R.string.setup_issue_pairing_notifications_off)) and card,
+            ).assertExists()
+        compose.onNode(hasText(context.getString(R.string.setup_pairing_hint)) and card).assertDoesNotExist()
+        for (id in listOf(R.string.setup_pairing_in_app, R.string.setup_issue_pairing_wrong_code)) {
+            compose.onNode(hasText(context.getString(id)) and card).assertExists()
+        }
+        compose.onNode(hasTestTag(SetupTags.PAIRING_CODE) and card).assertExists()
+        val turnOn = SetupTags.action(SetupStep.PAIRING, SetupAction.OPEN_NOTIFICATION_SETTINGS)
+        scrollTo(turnOn)
+        compose.onNodeWithTag(turnOn).performClick()
+        val inApp = SetupTags.action(SetupStep.PAIRING, SetupAction.PAIR_IN_APP)
+        scrollTo(inApp)
+        val label = context.getString(R.string.setup_action_pair_in_app)
+        compose.onNodeWithTag(inApp).assert(hasText(label)).performClick()
+        assertEquals(listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS, SetupAction.PAIR_IN_APP), actions)
+        show(stateOf(notPaired))
+        compose.onNodeWithTag(inApp).assertDoesNotExist()
     }
 
     @Test

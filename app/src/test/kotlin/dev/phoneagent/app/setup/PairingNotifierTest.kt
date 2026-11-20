@@ -190,4 +190,50 @@ class PairingNotifierTest {
         notifier.ask(problem = null, invalid = false)
         assertNotNull(shown())
     }
+
+    @Test
+    fun `it can show while notifications are on and its channel is not turned off`() {
+        val rows = mutableListOf(Triple("on, no channel yet", notifier.available(), true))
+        shadowOf(manager).setNotificationsEnabled(false)
+        rows += Triple("off", notifier.available(), false)
+        shadowOf(manager).setNotificationsEnabled(true)
+        asked()
+        val channel = checkNotNull(manager.getNotificationChannel(PairingNotifier.CHANNEL))
+        rows +=
+            listOf(
+                NotificationManager.IMPORTANCE_HIGH to true,
+                NotificationManager.IMPORTANCE_LOW to true,
+                NotificationManager.IMPORTANCE_MIN to true,
+                NotificationManager.IMPORTANCE_NONE to false,
+            ).map { (importance, shows) ->
+                // As the user sets it: the app cannot lower its own channel.
+                channel.importance = importance
+                Triple("importance $importance", notifier.available(), shows)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `asking again posts only while no pairing notification is up, as the system has it`() {
+        notifier.askAgain(PairingProblem.WRONG_CODE)
+        val first = checkNotNull(shown())
+        assertEquals(context.getString(R.string.setup_issue_pairing_wrong_code), first.text())
+        notifier.askAgain(problem = null)
+        assertSame("one is up", first, shown())
+        // Gone without the app knowing, as one the system did not show, or the user swiped away.
+        manager.cancel(PairingNotifier.NOTIFICATION_ID)
+        notifier.askAgain(problem = null)
+        assertEquals(context.getString(R.string.pairing_ask_text), shown()?.text())
+    }
+
+    @Test
+    fun `asked for while notifications were off, it is posted when asked again once they are on`() {
+        shadowOf(manager).setNotificationsEnabled(false)
+        notifier.ask(problem = null, invalid = false)
+        notifier.askAgain(problem = null)
+        assertNull(shown())
+        shadowOf(manager).setNotificationsEnabled(true)
+        notifier.askAgain(problem = null)
+        assertNotNull(shown())
+    }
 }

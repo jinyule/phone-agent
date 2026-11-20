@@ -250,6 +250,67 @@ class PairingTest {
             assertNull(note.kept)
         }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun `gone to pair without the notification, nothing is searched for and the problem is kept`() =
+        runTest {
+            note.kept = PairingProblem.TIMEOUT
+            val pairing = pairing()
+            pairing.withoutNotifications()
+            advanceTimeBy(WINDOW_MS + 1)
+            runCurrent()
+            assertEquals(
+                PairingState(PairingStage.IDLE, PairingProblem.TIMEOUT, withoutNotifications = true),
+                pairing.state.value,
+            )
+            assertEquals(PairingProblem.TIMEOUT, note.kept)
+            assertEquals("no search ended: none started", 0, ended)
+            pairing.notificationsBack()
+            assertEquals(PairingState(PairingStage.IDLE, PairingProblem.TIMEOUT), pairing.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `the ask to turn the notification on outlasts a search and a try that fails, and goes with one that pairs`() =
+        runTest {
+            val pairing = pairing()
+            pairing.withoutNotifications()
+            pairing.start()
+            assertEquals(PairingState(PairingStage.SEARCHING, null, withoutNotifications = true), pairing.state.value)
+            runCurrent()
+            announced.emit(40_001)
+            runCurrent()
+            client.answer = { PairingOutcome.WRONG_CODE }
+            pairing.submit(code, port = null)
+            assertEquals(
+                PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE, withoutNotifications = true),
+                pairing.state.value,
+            )
+            client.answer = { PairingOutcome.PAIRED }
+            assertNull(pairing.submit(code, port = null))
+            assertEquals(PairingState.IDLE, pairing.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `the ask to turn the notification on outlasts a try under way, one cancelled, and the search's end`() =
+        runTest {
+            val pairing = pairing()
+            pairing.withoutNotifications()
+            pairing.start()
+            runCurrent()
+            announced.emit(40_001)
+            runCurrent()
+            client.answer = { CompletableDeferred<PairingOutcome>().await() }
+            val problem = async { pairing.submit(code, port = null) }
+            runCurrent()
+            assertEquals(PairingState(PairingStage.PAIRING, null, withoutNotifications = true), pairing.state.value)
+            problem.cancel()
+            runCurrent()
+            assertEquals(PairingState(PairingStage.SEARCHING, null, withoutNotifications = true), pairing.state.value)
+            advanceTimeBy(WINDOW_MS + 1)
+            runCurrent()
+            assertEquals(1, ended)
+            assertEquals(PairingState(PairingStage.IDLE, null, withoutNotifications = true), pairing.state.value)
+        }
+
     private companion object {
         const val TIMEOUT_MS = 30_000L
         const val WINDOW_MS = 600_000L

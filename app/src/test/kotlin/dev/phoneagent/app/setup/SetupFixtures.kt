@@ -21,6 +21,7 @@ internal val SET_UP =
         pairing = PairingState.IDLE,
         notificationsOn = true,
         pairingChannelQuiet = false,
+        pairingChannelOff = false,
         refusals = 0,
         helperConnected = true,
         launch = null,

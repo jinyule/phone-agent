@@ -20,7 +20,7 @@ import dev.phoneagent.app.R
  * immutable one. It never carries a reply history ([NotificationCompat.Builder.setRemoteInputHistory]
  * is not called), so no code is left in its extras. Only a change is posted (the system sheds
  * more than a few posts a second), or any notice after a reply; nothing while notifications are
- * off. Thread-safe.
+ * off. [askAgain] asks only while no pairing notification is up, as the system has it. Thread-safe.
  */
 internal class PairingNotifier(
     private val app: Context,
@@ -63,6 +63,15 @@ internal class PairingNotifier(
         shown = null
     }
 
+    override fun available(): Boolean = pairingNotificationShows(manager)
+
+    @Synchronized
+    override fun askAgain(problem: PairingProblem?) {
+        if (manager.activeNotifications.any { it.id == NOTIFICATION_ID }) return
+        shown = null
+        post(Shown.Ask(problem, invalid = false))
+    }
+
     @Synchronized
     private fun post(next: Shown) {
         if (next == shown) return
@@ -85,7 +94,7 @@ internal class PairingNotifier(
                 .Builder(app, CHANNEL)
                 .setSmallIcon(R.drawable.ic_task_notification)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
-                .setContentIntent(openSetup())
+                .setContentIntent(openSetup(app))
                 .setOnlyAlertOnce(true)
         return when (shown) {
             is Shown.Ask -> {
@@ -134,16 +143,6 @@ internal class PairingNotifier(
             .build()
     }
 
-    /** The setup page of the app; immutable, as nothing is filled in. */
-    private fun openSetup(): PendingIntent {
-        val intent =
-            Intent(app, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_SETUP, true)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        return PendingIntent.getActivity(app, REQUEST_OPEN, intent, flags)
-    }
-
     internal companion object {
         /** The pairing channel's id. */
         const val CHANNEL: String = "pairing"
@@ -155,8 +154,28 @@ internal class PairingNotifier(
         const val NOTIFICATION_ID: Int = 2
 
         private const val REQUEST_REPLY = 0
-        private const val REQUEST_OPEN = 1
     }
+}
+
+private const val REQUEST_OPEN = 1
+
+/** The setup page of the app; immutable, as nothing is filled in. */
+private fun openSetup(app: Context): PendingIntent {
+    val intent =
+        Intent(app, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_SETUP, true)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    return PendingIntent.getActivity(app, REQUEST_OPEN, intent, flags)
+}
+
+/**
+ * Whether the pairing notification can show (design §3.3): this app's notifications are on, and its
+ * channel ([PairingNotifier.CHANNEL]) is not turned off; one not made yet is not off.
+ */
+internal fun pairingNotificationShows(manager: NotificationManagerCompat): Boolean {
+    val importance = manager.getNotificationChannelCompat(PairingNotifier.CHANNEL)?.importance
+    return manager.areNotificationsEnabled() && importance != NotificationManagerCompat.IMPORTANCE_NONE
 }
 
 /** What the user reads for [problem], in the notification and on the pairing step (design §8.1). */

@@ -2,6 +2,8 @@ package dev.phoneagent.app.ui.setup
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -26,6 +28,7 @@ import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
 import dev.phoneagent.app.setup.PairingActions
 import dev.phoneagent.app.setup.PairingDigits
+import dev.phoneagent.app.setup.PairingNotifier
 import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupConfig
@@ -73,12 +76,19 @@ class SetupDestinationTest {
     private val source = FakeSource(NO_HELPER.copy(launch = report(LaunchKind.NO_CONNECTION)))
     private var launches = 0
 
-    /** What the page asked of the pairing, in order. */
-    private class FakePairing : PairingActions {
+    /** What the page asked of the pairing, in order; [without] follows "without notifications". */
+    private class FakePairing(
+        private val without: () -> Unit,
+    ) : PairingActions {
         val asked = mutableListOf<String>()
 
         override fun start() {
             asked += "start"
+        }
+
+        override fun withoutNotifications() {
+            asked += "without notifications"
+            without()
         }
 
         override fun touch() {
@@ -93,7 +103,14 @@ class SetupDestinationTest {
         }
     }
 
-    private val pairing = FakePairing()
+    /** As the pairing does: the page reads that the user went to pair without the notification. */
+    private val pairing: FakePairing =
+        FakePairing {
+            source.facts = source.facts.copy(pairing = source.facts.pairing.copy(withoutNotifications = true))
+            viewModel.refresh()
+        }
+
+    private val notifications = app.getSystemService(NotificationManager::class.java)
 
     /** What the page asked of the automatic steps, in order. */
     private class FakeAutoSetup : AutoSetupActions {
@@ -117,7 +134,7 @@ class SetupDestinationTest {
     /** Runs the monitor's reads where they are asked for, so the page has them at once. */
     private val inline = Executor(Runnable::run).asCoroutineDispatcher()
 
-    private val viewModel =
+    private val viewModel: SetupViewModel =
         SetupViewModel(
             { scope ->
                 SetupMonitor(source, scope, inline, SetupConfig(), { launches++ }, { "diagnostics ${it.facts.sdk}" })
@@ -137,9 +154,13 @@ class SetupDestinationTest {
         compose.waitForIdle()
     }
 
-    /** The pairing step to do, with its "pair" button on screen. */
-    private fun showPairing(): String {
-        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
+    /**
+     * The pairing step to do, with its "pair" button on screen; notifications [on] or off, for the
+     * system as for the facts. Off is how Android 13 on has them without the permission.
+     */
+    private fun showPairing(on: Boolean = true): String {
+        shadowOf(notifications).setNotificationsEnabled(on)
+        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED, notificationsOn = on)
         show()
         val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
         scrollTo(pair)
@@ -263,9 +284,27 @@ class SetupDestinationTest {
         assertEquals(0, launches)
     }
 
+    /** The pairing step's button for [action]. */
+    private fun onPairing(action: SetupAction): String {
+        val tag = SetupTags.action(SetupStep.PAIRING, action)
+        scrollTo(tag)
+        return tag
+    }
+
+    /** The pairing step asks to turn the notification on with [action], and "open wireless debugging" pairs. */
+    private fun assertAsksFirst(action: SetupAction) {
+        compose.onNodeWithTag(onPairing(action)).assertExists()
+        compose.onNodeWithTag(SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)).assertDoesNotExist()
+        val before = pairing.asked.toList()
+        compose.onNodeWithTag(onPairing(SetupAction.PAIR_IN_APP)).performClick()
+        compose.waitForIdle()
+        assertEquals(before + "start", pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
     @Test
-    fun `without the notification permission pair explains first, and skipped it pairs, once asked`() {
-        val pair = showPairing()
+    fun `without the notification permission pair explains first, and skipped it opens nothing`() {
+        val pair = showPairing(on = false)
         compose.onNodeWithTag(pair).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertExists()
@@ -273,18 +312,16 @@ class SetupDestinationTest {
         assertNull(shadowOf(app).nextStartedActivity)
         compose.onNodeWithTag(SetupTags.NOTIFICATIONS_SKIP).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("touch", "start"), pairing.asked)
-        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
+        assertNull("nothing opened", shadowOf(app).nextStartedActivity)
         assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
-        compose.onNodeWithTag(pair).performClick()
-        compose.waitForIdle()
         compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertDoesNotExist()
-        assertEquals(listOf("touch", "start", "start"), pairing.asked)
+        assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
     }
 
     @Test
-    fun `asked for the notification permission, pair waits for the system's answer`() {
-        val pair = showPairing()
+    fun `asked for the notification permission and denied, pair opens nothing and asks to turn them on`() {
+        val pair = showPairing(on = false)
         compose.onNodeWithTag(pair).performClick()
         compose.waitForIdle()
         compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
@@ -299,16 +336,42 @@ class SetupDestinationTest {
             intArrayOf(PackageManager.PERMISSION_DENIED),
         )
         compose.waitForIdle()
-        assertEquals("denied, it still pairs", listOf("touch", "start"), pairing.asked)
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
+        val opened = generateSequence { shadowOf(app).nextStartedActivity }.map { it.action }.toList()
+        // The system's question is the only page opened (PackageManager.ACTION_REQUEST_PERMISSIONS, hidden).
+        assertEquals(listOf("android.content.pm.action.REQUEST_PERMISSIONS"), opened)
+        assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
+    }
+
+    @Test
+    fun `asked for the notification permission and granted, pair goes on to the notification`() {
+        val pair = showPairing(on = false)
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
+        compose.waitForIdle()
+        val request = shadowOf(activity).lastRequestedPermission
+        // As the system has it once granted.
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(notifications).setNotificationsEnabled(true)
+        @Suppress("DEPRECATION") // How the system answers a permission request; the registry reads it here.
+        activity.onRequestPermissionsResult(
+            request.requestCode,
+            request.requestedPermissions,
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start"), pairing.asked)
         assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
     }
 
     @Test
     fun `granted while the explanation shows, continuing pairs without asking`() {
-        val pair = showPairing()
+        val pair = showPairing(on = false)
         compose.onNodeWithTag(pair).performClick()
         compose.waitForIdle()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(notifications).setNotificationsEnabled(true)
         compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
         compose.waitForIdle()
         assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
@@ -317,8 +380,55 @@ class SetupDestinationTest {
     }
 
     @Test
+    fun `with the permission but notifications turned off, pair asks to turn them on without explaining`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val pair = showPairing(on = false)
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertDoesNotExist()
+        assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
+        assertNull("nothing opened", shadowOf(app).nextStartedActivity)
+        assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
+    }
+
+    @Test
+    fun `with the pairing channel turned off, pair asks to turn it on, and opens nothing`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        channel(NotificationManager.IMPORTANCE_NONE)
+        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED, pairingChannelOff = true)
+        show()
+        compose.onNodeWithTag(onPairing(SetupAction.START_PAIRING)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
+        assertNull("nothing opened", shadowOf(app).nextStartedActivity)
+        assertAsksFirst(SetupAction.OPEN_CHANNEL_SETTINGS)
+    }
+
+    @Test
+    fun `with the pairing channel quiet, pair goes on as usual`() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        channel(NotificationManager.IMPORTANCE_LOW)
+        source.facts = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED, pairingChannelQuiet = true)
+        show()
+        compose.onNodeWithTag(onPairing(SetupAction.START_PAIRING)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    /** The pairing channel as the user left it: the app makes it high, and cannot lower it. */
+    private fun channel(importance: Int) {
+        notifications.createNotificationChannel(
+            NotificationChannel(PairingNotifier.CHANNEL, "pairing", NotificationManager.IMPORTANCE_HIGH),
+        )
+        checkNotNull(notifications.getNotificationChannel(PairingNotifier.CHANNEL)).importance = importance
+    }
+
+    @Test
     fun `pair again at the page's foot pairs as pair does, explaining the notification first`() {
-        source.facts = SET_UP
+        shadowOf(notifications).setNotificationsEnabled(false)
+        source.facts = SET_UP.copy(notificationsOn = false)
         show()
         val again = SetupTags.page(SetupAction.RE_PAIR)
         scrollTo(again)
@@ -328,12 +438,15 @@ class SetupDestinationTest {
         assertEquals("not before the answer", listOf("touch"), pairing.asked)
         compose.onNodeWithTag(SetupTags.NOTIFICATIONS_SKIP).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("touch", "start"), pairing.asked)
-        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
+        assertNull("nothing opened", shadowOf(app).nextStartedActivity)
+        scrollTo(again)
         compose.onNodeWithTag(again).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("touch", "start", "start"), pairing.asked)
-        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        val twice = listOf("touch", "without notifications", "without notifications")
+        assertEquals("explained once", twice, pairing.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
         assertEquals(emptyList<String>(), autoSetup.asked)
         assertEquals(0, launches)
     }

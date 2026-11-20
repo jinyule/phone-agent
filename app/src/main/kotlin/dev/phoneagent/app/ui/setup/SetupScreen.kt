@@ -1,10 +1,5 @@
 package dev.phoneagent.app.ui.setup
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -17,14 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,8 +52,11 @@ import dev.phoneagent.app.setup.StepView
  * search for the pairing dialog goes on longer then.
  *
  * From Android 13, the first "pair" or "pair again" on this page without the notification
- * permission explains the pairing notification before the system asks for it (design §3.3); asked
- * or skipped, pairing then starts. A code typed on the page goes to the pairing.
+ * permission explains the pairing notification before the system asks for it (design §3.3). The
+ * code is typed in that notification, as leaving the settings closes the dialog: where it cannot
+ * show, asked or not, "pair" opens nothing and starts no search, and the pairing step asks to turn
+ * it on (decisions 11-21 02:4x); only "open wireless debugging" there pairs without it. A code
+ * typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -78,13 +73,10 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
             copied = true
         }
     }
-    val pair = {
-        viewModel.startPairing()
-        if (!SettingsLinks.open(context, SetupAction.START_PAIRING)) unavailable(context)
-    }
-    // Asked once per page: after that, the panel says notifications are off, with their settings.
+    val toPair = { goToPair(context, viewModel) }
+    // Asked once per page: after that, the pairing step asks to turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { pair() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { toPair() }
     SetupScreen(
         state = state,
         copied = copied,
@@ -95,12 +87,16 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                         copy()
                     }
 
+                    action == SetupAction.PAIR_IN_APP -> {
+                        goToPair(context, viewModel, anyway = true)
+                    }
+
                     action.pairs && explanation == Explanation.DUE && notificationsToAsk(context) != null -> {
                         explanation = Explanation.SHOWN
                     }
 
                     action.pairs -> {
-                        pair()
+                        toPair()
                     }
 
                     !SettingsLinks.open(context, action) -> {
@@ -118,58 +114,14 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                 explanation = Explanation.GIVEN
                 // Granted meanwhile, there is nothing to ask.
                 val ask = notificationsToAsk(context)
-                if (ask != null) permission.launch(ask) else pair()
+                if (ask != null) permission.launch(ask) else toPair()
             },
             onSkip = {
                 explanation = Explanation.GIVEN
-                pair()
+                toPair()
             },
         )
     }
-}
-
-/** Where the page stands with explaining the pairing notification: due, on screen, or given. */
-private enum class Explanation { DUE, SHOWN, GIVEN }
-
-/** Pairing, the first time or again: both go the same way. */
-private val SetupAction.pairs: Boolean get() = this == SetupAction.START_PAIRING || this == SetupAction.RE_PAIR
-
-/**
- * The notification permission pairing asks for first: from Android 13, until it is granted;
- * `null` when there is none to ask for.
- */
-private fun notificationsToAsk(context: Context): String? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-    val permission = Manifest.permission.POST_NOTIFICATIONS
-    return permission.takeIf { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-}
-
-/** Why the pairing wants a notification, before the system asks (design §3.3). Dismissed, it is skipped. */
-@Composable
-private fun NotificationsAsk(
-    onAsk: () -> Unit,
-    onSkip: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onSkip,
-        title = { Text(stringResource(R.string.setup_notifications_title)) },
-        text = { Text(stringResource(R.string.setup_notifications_text)) },
-        confirmButton = {
-            TextButton(onClick = onAsk, modifier = Modifier.testTag(SetupTags.NOTIFICATIONS_ASK)) {
-                Text(stringResource(R.string.setup_notifications_ask))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onSkip, modifier = Modifier.testTag(SetupTags.NOTIFICATIONS_SKIP)) {
-                Text(stringResource(R.string.setup_notifications_skip))
-            }
-        },
-    )
-}
-
-/** Asks the user to open the settings themselves: not even the settings home opened. */
-private fun unavailable(context: Context) {
-    Toast.makeText(context, R.string.setup_settings_unavailable, Toast.LENGTH_LONG).show()
 }
 
 /**

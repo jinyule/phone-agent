@@ -86,9 +86,17 @@ class RePairingStepTest {
     }
 
     @Test
-    fun `the panel says what keeps the notification from showing, also while pairing again`() {
+    fun `while pairing again the step asks to turn the notification on, and the panel says it is quiet`() {
         val paired = SET_UP.copy(pairing = searching)
-        assertEquals(SetupIssue.PAIRING_NOTIFICATIONS_OFF, shown(paired.copy(notificationsOn = false)).third?.notice)
+        val first = PairingView(busy = false, notice = null, noticeActions = emptyList(), withoutNotifications = true)
+        val off =
+            StepView(
+                SetupStep.PAIRING,
+                StepStatus.TODO,
+                SetupIssue.PAIRING_NOTIFICATIONS_OFF,
+                listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS),
+            )
+        assertEquals(Triple(off, SetupStep.PAIRING, first), shown(paired.copy(notificationsOn = false)))
         assertEquals(SetupIssue.PAIRING_CHANNEL_QUIET, shown(paired.copy(pairingChannelQuiet = true)).third?.notice)
     }
 

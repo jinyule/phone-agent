@@ -61,10 +61,14 @@ internal enum class SetupIssue {
     PAIRING_CODE_INVALID,
 
     /**
-     * The pairing notification cannot show, as notifications are off, or seldom pops up, as its
-     * channel was made quiet (design §3.1, §3.3): said on the pairing panel ([PairingView]).
+     * The pairing notification cannot show, as this app's notifications are off or its channel was
+     * turned off, and the code is typed in it (design §3.3, decisions 11-21 02:2x): on the pairing
+     * step once the user went to pair, with what turns it on; else on the pairing panel.
      */
     PAIRING_NOTIFICATIONS_OFF,
+    PAIRING_CHANNEL_OFF,
+
+    /** The pairing notification may not pop up, as its channel was made quiet (design §3.1): on the panel. */
     PAIRING_CHANNEL_QUIET,
 
     /**
@@ -172,6 +176,13 @@ internal enum class SetupAction {
     /** The pairing notification's channel settings. */
     OPEN_CHANNEL_SETTINGS,
 
+    /**
+     * "Open wireless debugging" while the pairing notification cannot show (design §3.3): pairs as
+     * [START_PAIRING] does all the same, for a phone whose dialog stays open once the user leaves
+     * the settings to type the code in the app.
+     */
+    PAIR_IN_APP,
+
     OPEN_ACCESSIBILITY_SETTINGS,
 
     /** The app's page in the system settings, where restricted settings are allowed. */
@@ -224,12 +235,15 @@ internal enum class ModeReason {
  * The pairing step's panel, where the user types the code in the app (design §3.3): shown while that
  * step is the current one ([SetupView.current]). [busy] while a code is paired with. Once the user went to pair,
  * [notice] says why the pairing notification may not show ([SetupIssue.PAIRING_NOTIFICATIONS_OFF],
- * [SetupIssue.PAIRING_CHANNEL_QUIET]), with what to do in [noticeActions].
+ * [SetupIssue.PAIRING_CHANNEL_OFF], [SetupIssue.PAIRING_CHANNEL_QUIET]), with what to do in
+ * [noticeActions]. [withoutNotifications] when the step itself asks to turn the notification on: the
+ * panel is then the way left ([SetupAction.PAIR_IN_APP]), and [notice] is the last try's problem.
  */
 internal data class PairingView(
     val busy: Boolean,
     val notice: SetupIssue? = null,
     val noticeActions: List<SetupAction> = notice?.let(::actions).orEmpty(),
+    val withoutNotifications: Boolean = false,
 )
 
 /**
@@ -417,18 +431,18 @@ internal class SetupSteps(
     /**
      * The pairing panel, for the pairing step as the current one. What keeps the notification from
      * showing is said once the user went to pair: before that, the permission is still to be asked
-     * for.
+     * for. While the step asks to turn the notification on ([notificationsFirst]), the panel is
+     * the way left, with the last try's problem.
      */
     private fun pairingPanel(facts: SetupFacts): PairingView {
+        val busy = facts.pairing.stage == PairingStage.PAIRING
+        if (notificationsFirst(facts) != null) {
+            val problem = facts.pairing.problem?.let(PAIRING_PROBLEMS::getValue)
+            return PairingView(busy, problem, noticeActions = emptyList(), withoutNotifications = true)
+        }
         val asked = facts.pairing.stage != PairingStage.IDLE || facts.pairing.problem != null
-        val notice =
-            when {
-                !asked -> null
-                !facts.notificationsOn -> SetupIssue.PAIRING_NOTIFICATIONS_OFF
-                facts.pairingChannelQuiet -> SetupIssue.PAIRING_CHANNEL_QUIET
-                else -> null
-            }
-        return PairingView(busy = facts.pairing.stage == PairingStage.PAIRING, notice = notice)
+        val quiet = SetupIssue.PAIRING_CHANNEL_QUIET.takeIf { facts.pairingChannelQuiet }
+        return PairingView(busy, if (asked) notificationsBlocked(facts) ?: quiet else null)
     }
 
     /**
@@ -467,16 +481,23 @@ internal class SetupSteps(
      * problem if any, so the panel shows. Once that ends it is as before, whatever problem the
      * last try left; the helper step says when the old pairing no longer works, except for an
      * identity a launch cannot use ([identityUnusable]): pairing again is the way on, so this step
-     * says so.
+     * says so. Whether paired or not, while it asks to turn the notification on first
+     * ([notificationsFirst]) it is to do with that.
      */
     private fun pairing(facts: SetupFacts): StepView {
         val step = SetupStep.PAIRING
+        val first = notificationsFirst(facts)
         val problem = facts.pairing.problem
         val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
         val paired = facts.notPaired == null || facts.helperConnected
         return when {
             facts.pairing.stage == PairingStage.PAIRING -> {
                 StepView(step, StepStatus.WORKING)
+            }
+
+            // The code is typed in the notification, which cannot show: first turn it on.
+            first != null -> {
+                view(step, StepStatus.TODO, first)
             }
 
             paired && facts.pairing.stage == PairingStage.SEARCHING -> {
@@ -725,6 +746,25 @@ private val NOT_BOUND: Map<RepairStage, SetupIssue> =
 private fun identityUnusable(facts: SetupFacts): Boolean =
     facts.notPaired == null && !facts.helperConnected && facts.launch?.kind == LaunchKind.IDENTITY_UNUSABLE
 
+/** What keeps the pairing notification from showing at all, or `null` when it can show (design §3.3). */
+private fun notificationsBlocked(facts: SetupFacts): SetupIssue? =
+    when {
+        !facts.notificationsOn -> SetupIssue.PAIRING_NOTIFICATIONS_OFF
+        facts.pairingChannelOff -> SetupIssue.PAIRING_CHANNEL_OFF
+        else -> null
+    }
+
+/**
+ * What the pairing step asks to turn on first (decisions 11-21 02:4x): the notification cannot
+ * show ([notificationsBlocked]) and the user went to pair without it, or a pairing is under way;
+ * `null` otherwise. The code is typed in the notification, as leaving the settings closes the
+ * dialog.
+ */
+private fun notificationsFirst(facts: SetupFacts): SetupIssue? =
+    notificationsBlocked(facts)?.takeIf {
+        facts.pairing.withoutNotifications || facts.pairing.stage != PairingStage.IDLE
+    }
+
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
     mapOf(
@@ -865,7 +905,9 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS)
         }
 
-        SetupIssue.PAIRING_CHANNEL_QUIET -> {
+        SetupIssue.PAIRING_CHANNEL_OFF,
+        SetupIssue.PAIRING_CHANNEL_QUIET,
+        -> {
             listOf(SetupAction.OPEN_CHANNEL_SETTINGS)
         }
 

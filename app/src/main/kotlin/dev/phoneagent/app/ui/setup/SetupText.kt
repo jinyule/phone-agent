@@ -47,6 +47,7 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.OPEN_DEVELOPER_OPTIONS -> R.string.setup_action_developer_options
         SetupAction.OPEN_NOTIFICATION_SETTINGS -> R.string.setup_action_notification_settings
         SetupAction.OPEN_CHANNEL_SETTINGS -> R.string.setup_action_channel_settings
+        SetupAction.PAIR_IN_APP -> R.string.setup_action_pair_in_app
         SetupAction.OPEN_ACCESSIBILITY_SETTINGS -> R.string.setup_action_accessibility
         SetupAction.OPEN_APP_INFO -> R.string.setup_action_app_info
         SetupAction.RETRY_LAUNCH -> R.string.setup_action_retry
@@ -81,6 +82,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.PAIRING_KEY_STORE_FAILED to R.string.setup_issue_pairing_key_store_failed,
         SetupIssue.PAIRING_CODE_INVALID to R.string.setup_issue_pairing_code_invalid,
         SetupIssue.PAIRING_NOTIFICATIONS_OFF to R.string.setup_issue_pairing_notifications_off,
+        SetupIssue.PAIRING_CHANNEL_OFF to R.string.setup_issue_pairing_channel_off,
         SetupIssue.PAIRING_CHANNEL_QUIET to R.string.setup_issue_pairing_channel_quiet,
         SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
         SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,

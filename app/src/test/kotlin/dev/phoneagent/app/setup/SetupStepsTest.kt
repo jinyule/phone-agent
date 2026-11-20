@@ -278,32 +278,43 @@ class SetupStepsTest {
     @Test
     fun `what keeps the pairing notification from showing is said once the user went to pair`() {
         val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
-        val went =
-            listOf(
-                PairingState(PairingStage.SEARCHING, null),
-                PairingState(PairingStage.PAIRING, null),
-                PairingState(PairingStage.IDLE, PairingProblem.NO_SERVICE),
-            )
         val off =
             PairingView(false, SetupIssue.PAIRING_NOTIFICATIONS_OFF, listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS))
+        val channelOff = PairingView(false, SetupIssue.PAIRING_CHANNEL_OFF, listOf(SetupAction.OPEN_CHANNEL_SETTINGS))
         val quiet = PairingView(false, SetupIssue.PAIRING_CHANNEL_QUIET, listOf(SetupAction.OPEN_CHANNEL_SETTINGS))
-        val rows =
-            went.flatMap { pairing ->
-                val facts = notPaired.copy(pairing = pairing)
-                val busy = pairing.stage == PairingStage.PAIRING
+        // Under way, where it cannot show, the step asks to turn it on, and the panel is the way left.
+        val first = PairingView(false, null, emptyList(), withoutNotifications = true)
+        val underWay =
+            listOf(PairingState(PairingStage.SEARCHING, null), PairingState(PairingStage.PAIRING, null)).flatMap {
+                val facts = notPaired.copy(pairing = it)
+                val busy = it.stage == PairingStage.PAIRING
                 listOf(
-                    Triple("$pairing off", facts.copy(notificationsOn = false), off.copy(busy = busy)),
-                    Triple("$pairing quiet", facts.copy(pairingChannelQuiet = true), quiet.copy(busy = busy)),
+                    Triple("$it off", facts.copy(notificationsOn = false), first.copy(busy = busy)),
+                    Triple("$it channel off", facts.copy(pairingChannelOff = true), first.copy(busy = busy)),
+                    Triple("$it quiet", facts.copy(pairingChannelQuiet = true), quiet.copy(busy = busy)),
                     Triple(
-                        "$pairing both",
+                        "$it off and quiet",
                         facts.copy(notificationsOn = false, pairingChannelQuiet = true),
-                        off.copy(busy = busy),
+                        first.copy(busy = busy),
                     ),
-                    Triple("$pairing on", facts, PairingView(busy)),
+                    Triple("$it on", facts, PairingView(busy)),
                 )
-            } +
+            }
+        // A problem from before: said on the panel, the step as it was (it asks once the user goes to pair).
+        val before = notPaired.copy(pairing = PairingState(PairingStage.IDLE, PairingProblem.NO_SERVICE))
+        val rows =
+            underWay +
                 listOf(
+                    Triple("a problem kept, off", before.copy(notificationsOn = false), off),
+                    Triple("a problem kept, channel off", before.copy(pairingChannelOff = true), channelOff),
+                    Triple(
+                        "a problem kept, off and channel off",
+                        before.copy(notificationsOn = false, pairingChannelOff = true),
+                        off,
+                    ),
+                    Triple("a problem kept, quiet", before.copy(pairingChannelQuiet = true), quiet),
                     Triple("not yet, off", notPaired.copy(notificationsOn = false), PairingView(false)),
+                    Triple("not yet, channel off", notPaired.copy(pairingChannelOff = true), PairingView(false)),
                     Triple("not yet, quiet", notPaired.copy(pairingChannelQuiet = true), PairingView(false)),
                 )
         assertRows(rows.map { (label, facts, want) -> Triple(label, STEPS.evaluate(facts).pairing, want) })

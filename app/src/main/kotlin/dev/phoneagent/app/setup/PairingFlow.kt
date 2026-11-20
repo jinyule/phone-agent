@@ -29,12 +29,24 @@ internal interface PairingNotices {
      * the notification is posted again: the next notice is posted even when it shows the same.
      */
     fun replied()
+
+    /** Whether the notification can show: this app's notifications are on, and its channel is not off. */
+    fun available(): Boolean
+
+    /**
+     * Asks for the code, saying [problem] first, unless a pairing notification is up: one asked
+     * for while it could not show never was.
+     */
+    fun askAgain(problem: PairingProblem?)
 }
 
 /** What the setup screens ask of the pairing ([PairingFlow] in the app); each returns at once. */
 internal interface PairingActions {
     /** The user goes to pair. */
     fun start()
+
+    /** The user goes to pair while the notification cannot show (design §3.3). */
+    fun withoutNotifications()
 
     /** The user is back at the setup. */
     fun touch()
@@ -65,9 +77,28 @@ internal class PairingFlow(
         }
     }
 
-    /** The user is back at the pairing step: the search goes on longer. */
+    /**
+     * The user went to pair while the notification could not show: nothing is searched for, the
+     * page asks to turn it on first ([PairingState.withoutNotifications]).
+     */
+    override fun withoutNotifications() {
+        scope.launch { pairing.withoutNotifications() }
+    }
+
+    /**
+     * The user is back at the pairing step: the search goes on longer. Once the notification can
+     * show, the page goes to pair as usual again; while a search runs, the notification asks for
+     * the code unless it is up already (decisions 11-21 02:4x).
+     */
     override fun touch() {
-        scope.launch { pairing.touch() }
+        scope.launch {
+            pairing.touch()
+            if (notices.available()) {
+                pairing.notificationsBack()
+                val now = pairing.state.value
+                if (now.stage == PairingStage.SEARCHING) notices.askAgain(now.problem)
+            }
+        }
     }
 
     /**

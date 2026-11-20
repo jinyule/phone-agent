@@ -19,8 +19,14 @@ class PairingFlowTest {
     private var answer: suspend () -> PairingOutcome = { PairingOutcome.PAIRED }
     private val paired = mutableListOf<String>()
 
-    /** The notices in order, as `ask(problem, invalid)`, `pairing`, `paired`, `withdraw`, `replied`. */
+    /**
+     * The notices in order, as `ask(problem, invalid)`, `pairing`, `paired`, `withdraw`, `replied`,
+     * `askAgain(problem)`.
+     */
     private val shown = mutableListOf<String>()
+
+    /** What [PairingNotices.available] answers. */
+    private var notificationsShow = true
 
     private val notices =
         object : PairingNotices {
@@ -46,7 +52,16 @@ class PairingFlowTest {
             override fun replied() {
                 shown += "replied"
             }
+
+            override fun available(): Boolean = notificationsShow
+
+            override fun askAgain(problem: PairingProblem?) {
+                shown += "askAgain($problem)"
+            }
         }
+
+    /** The pairing under the last [flow]. */
+    private lateinit var core: Pairing
 
     private fun TestScope.flow(): PairingFlow {
         lateinit var pairing: Pairing
@@ -71,6 +86,7 @@ class PairingFlowTest {
                 note,
                 paired = {},
             )
+        core = pairing
         return PairingFlow(pairing, notices, backgroundScope, BUDGET_MS)
     }
 
@@ -172,6 +188,67 @@ class PairingFlowTest {
             runCurrent()
             assertEquals(listOf("37000 482913"), paired)
             assertEquals("only the search's end withdraws it", listOf("withdraw"), shown)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `going to pair without the notification searches nothing and posts nothing`() =
+        runTest {
+            notificationsShow = false
+            val flow = flow()
+            flow.withoutNotifications()
+            runCurrent()
+            assertEquals(emptyList<String>(), shown)
+            assertEquals(PairingState(PairingStage.IDLE, null, withoutNotifications = true), core.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back while the notification still cannot show, nothing changes`() =
+        runTest {
+            notificationsShow = false
+            val flow = flow()
+            flow.withoutNotifications()
+            flow.start()
+            runCurrent()
+            shown.clear()
+            flow.touch()
+            runCurrent()
+            assertEquals(emptyList<String>(), shown)
+            assertEquals(PairingState(PairingStage.SEARCHING, null, withoutNotifications = true), core.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back once it can show, while a search runs, the notification asks again with the last problem`() =
+        runTest {
+            notificationsShow = false
+            val flow = flow()
+            flow.withoutNotifications()
+            // "Open wireless debugging": the search runs, the code typed here does not pair.
+            flow.start()
+            runCurrent()
+            announced.emit(40_001)
+            answer = { PairingOutcome.WRONG_CODE }
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            shown.clear()
+            notificationsShow = true
+            flow.touch()
+            runCurrent()
+            assertEquals(listOf("askAgain(WRONG_CODE)"), shown)
+            assertEquals(PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE), core.state.value)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back once it can show, with no search, the pairing goes as usual again and nothing is posted`() =
+        runTest {
+            notificationsShow = false
+            val flow = flow()
+            flow.withoutNotifications()
+            runCurrent()
+            notificationsShow = true
+            flow.touch()
+            runCurrent()
+            assertEquals(emptyList<String>(), shown)
+            assertEquals(PairingState.IDLE, core.state.value)
         }
 
     private companion object {

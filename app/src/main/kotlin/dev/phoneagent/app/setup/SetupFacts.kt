@@ -27,8 +27,10 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property notificationsOn this app may post notifications: from Android 13 its permission, and
  *   its switch in the system settings.
  * @property pairingChannelQuiet the pairing notification's channel ([PairingNotifier.CHANNEL]) was
- *   turned below high importance, or off, so the notification does not pop up; `false` before the
- *   channel exists (design §3.1).
+ *   turned below high importance but not off, so the notification may not pop up; `false` before
+ *   the channel exists (design §3.1).
+ * @property pairingChannelOff that channel was turned off (importance none): the notification does
+ *   not show at all, as with [notificationsOn] `false` (design §3.3); `false` before it exists.
  * @property refusals how many searches in a row adbd refused our key, with no launch connecting and
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
@@ -60,6 +62,7 @@ internal data class SetupFacts(
     val pairing: PairingState,
     val notificationsOn: Boolean,
     val pairingChannelQuiet: Boolean,
+    val pairingChannelOff: Boolean,
     val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,

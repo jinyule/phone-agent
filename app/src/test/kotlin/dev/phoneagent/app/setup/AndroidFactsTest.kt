@@ -117,6 +117,7 @@ class AndroidFactsTest {
                 // Robolectric lets an app notify by default; no pairing notification was posted yet.
                 notificationsOn = true,
                 pairingChannelQuiet = false,
+                pairingChannelOff = false,
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
@@ -195,21 +196,26 @@ class AndroidFactsTest {
         assertFalse(facts.read().notificationsOn)
         shadowOf(manager).setNotificationsEnabled(true)
         assertTrue(facts.read().notificationsOn)
+        val none = facts.read()
+        assertEquals("no channel yet", false to false, none.pairingChannelQuiet to none.pairingChannelOff)
         manager.createNotificationChannel(
             NotificationChannel(PairingNotifier.CHANNEL, "pairing", NotificationManager.IMPORTANCE_HIGH),
         )
         val channel = checkNotNull(manager.getNotificationChannel(PairingNotifier.CHANNEL))
+        // Quiet, then off (decisions 11-21 02:4x: turned off is not quiet, it shows nothing).
         val rows =
             listOf(
-                NotificationManager.IMPORTANCE_HIGH to false,
-                NotificationManager.IMPORTANCE_MAX to false,
-                NotificationManager.IMPORTANCE_DEFAULT to true,
-                NotificationManager.IMPORTANCE_LOW to true,
-                NotificationManager.IMPORTANCE_NONE to true,
-            ).map { (importance, quiet) ->
+                NotificationManager.IMPORTANCE_HIGH to (false to false),
+                NotificationManager.IMPORTANCE_MAX to (false to false),
+                NotificationManager.IMPORTANCE_DEFAULT to (true to false),
+                NotificationManager.IMPORTANCE_LOW to (true to false),
+                NotificationManager.IMPORTANCE_MIN to (true to false),
+                NotificationManager.IMPORTANCE_NONE to (false to true),
+            ).map { (importance, want) ->
                 // As the user sets it: the app cannot lower its own channel.
                 channel.importance = importance
-                Triple("importance $importance", facts.read().pairingChannelQuiet, quiet)
+                val read = facts.read()
+                Triple("importance $importance", read.pairingChannelQuiet to read.pairingChannelOff, want)
             }
         assertRows(rows)
     }
