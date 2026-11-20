@@ -16,6 +16,7 @@ import dev.phoneagent.core.testing.text
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -49,6 +50,10 @@ class WaitNoWindowTest {
 
     private fun ToolResult.shown(): String = "$status met=${detail("met")} ${text()}"
 
+    private companion object {
+        const val UNCHECKED = "等了 1 秒，截止时这块屏没有可读的窗口，条件无法核实：按页面上的提示打开 App、请用户处理或者结束。"
+    }
+
     @Test
     fun `a text on a display with no window is neither there nor gone, and the result says it cannot be checked`() =
         runTest {
@@ -59,7 +64,43 @@ class WaitNoWindowTest {
                 ).map { wait(it, FakeScreen(noWindow)).shown() }
 
             val page = formatter.page(noWindow, SnapshotDetail.BRIEF)
-            assertEquals(List(2) { "ERROR met=false 这块屏没有可读的窗口，条件无法核实。\n$page" }, ended)
+            assertEquals(List(2) { "ERROR met=false $UNCHECKED\n$page" }, ended)
+        }
+
+    @Test
+    fun `stable not met on a display with no window says it cannot be checked, not that the screen kept changing`() =
+        runTest {
+            // WP14 D PR1 r2 M3: changes all along (wp04 N1, C1), or none before reads that take
+            // longer than the wait (Codex S1).
+            val changing =
+                FakeScreen(noWindow).apply {
+                    onAwaitChange = {
+                        delay(100)
+                        true
+                    }
+                }
+            val slow =
+                FakeScreen(noWindow).apply {
+                    onAwaitChange = { limit ->
+                        delay(limit)
+                        false
+                    }
+                    onSnapshot = {
+                        delay(2_000)
+                        noWindow
+                    }
+                }
+
+            val took = ArrayList<Long>()
+            val ended =
+                listOf(changing, slow).map {
+                    val start = currentTime
+                    wait("""{"condition":"stable","timeoutMs":1000}""", it).also { took += currentTime - start }
+                }
+
+            val page = formatter.page(noWindow, SnapshotDetail.BRIEF)
+            assertEquals(List(2) { "ERROR met=false $UNCHECKED\n$page" }, ended.map { it.shown() })
+            assertEquals(listOf(1_000L, 3_000L), took)
         }
 
     @Test

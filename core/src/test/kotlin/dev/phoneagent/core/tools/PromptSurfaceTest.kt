@@ -451,7 +451,7 @@ class PromptSurfaceTest {
         }
 
     @Test
-    fun `results - a wait for a text to disappear and one for stable on a display with no window`() =
+    fun `results - a wait for a text to disappear, and stable met and not met, on a display with no window`() =
         runTest {
             val none =
                 snapshot("s41", emptyList()).copy(
@@ -463,9 +463,16 @@ class PromptSurfaceTest {
             val wait = tools.getValue("phone_wait")
             val waits =
                 listOf(
-                    """{"condition":"disappear","text":"加载中","timeoutMs":1000}""",
-                    """{"condition":"stable","timeoutMs":1000}""",
-                ).map { wait.execute(call("phone_wait", it), FakeContext(FakeScreen(none))).surface() }
+                    """{"condition":"disappear","text":"加载中","timeoutMs":1000}""" to FakeScreen(none),
+                    """{"condition":"stable","timeoutMs":1000}""" to FakeScreen(none),
+                    """{"condition":"stable","timeoutMs":1000}""" to
+                        FakeScreen(none).apply {
+                            onAwaitChange = {
+                                delay(100)
+                                true
+                            }
+                        },
+                ).map { (args, screen) -> wait.execute(call("phone_wait", args), FakeContext(screen)).surface() }
             Golden.assertMatches("results/wait-no-window.expected.txt", waits.joinToString("\n\n=====\n\n"))
         }
 
