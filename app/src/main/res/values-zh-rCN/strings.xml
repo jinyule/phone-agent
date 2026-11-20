@@ -326,6 +326,7 @@
     <string name="setup_action_start_auto_setup">开始</string>
     <string name="setup_action_reopen_accessibility">重新打开</string>
     <string name="setup_action_reprobe">重新探测</string>
+    <string name="setup_action_re_pair">重新配对</string>
     <string name="setup_issue_accessibility_not_saved">无障碍设置没有保存下来。点“重新探测”再试一次，或者在无障碍设置里手动打开。</string>
     <string name="setup_issue_accessibility_off_by_user">无障碍服务已被关闭，需要时可以重新打开。</string>
     <string name="setup_agreement_title">自动设置</string>

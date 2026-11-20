@@ -82,7 +82,10 @@ internal class SetupViewModel(
     /** "Copy diagnostics" now, or `null` before the first read. */
     fun diagnostics(): String? = monitor.diagnostics()
 
-    /** The user goes to pair ([dev.phoneagent.app.setup.SetupAction.START_PAIRING]). */
+    /**
+     * The user goes to pair ([dev.phoneagent.app.setup.SetupAction.START_PAIRING]), or to pair again
+     * ([dev.phoneagent.app.setup.SetupAction.RE_PAIR]).
+     */
     fun startPairing() {
         pairing().start()
     }

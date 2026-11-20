@@ -317,6 +317,42 @@ class SetupDestinationTest {
     }
 
     @Test
+    fun `pair again at the page's foot pairs as pair does, explaining the notification first`() {
+        source.facts = SET_UP
+        show()
+        val again = SetupTags.page(SetupAction.RE_PAIR)
+        scrollTo(again)
+        compose.onNodeWithTag(again).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertExists()
+        assertEquals("not before the answer", listOf("touch"), pairing.asked)
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_SKIP).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        compose.onNodeWithTag(again).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("touch", "start", "start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        assertEquals(emptyList<String>(), autoSetup.asked)
+        assertEquals(0, launches)
+    }
+
+    @Test
+    fun `probe again at the page's foot goes to the automatic steps, and opens nothing`() {
+        source.facts = SET_UP
+        show()
+        val reprobe = SetupTags.page(SetupAction.REPROBE)
+        scrollTo(reprobe)
+        compose.onNodeWithTag(reprobe).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("reprobe"), autoSetup.asked)
+        assertEquals(listOf("touch"), pairing.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(0, launches)
+    }
+
+    @Test
     fun `a code typed on the page goes to the pairing, with its port`() {
         showPairing()
         scrollTo(SetupTags.PAIRING_SUBMIT)

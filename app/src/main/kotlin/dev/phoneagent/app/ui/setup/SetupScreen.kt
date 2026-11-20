@@ -53,15 +53,15 @@ import dev.phoneagent.app.setup.StepView
 
 /**
  * The setup page of [viewModel]: its buttons open system settings, retry a launch, copy the
- * diagnostics, start pairing (which also opens the developer options) or agree to the automatic
- * steps; when not even the settings home opens, a toast asks the user to open the settings
- * themselves.
+ * diagnostics, start pairing or pair again (which also open the developer options) or agree to the
+ * automatic steps; when not even the settings home opens, a toast asks the user to open the
+ * settings themselves.
  * It reads the setup again whenever it comes back, from the system settings above all, and a
  * search for the pairing dialog goes on longer then.
  *
- * From Android 13, the first "pair" on this page without the notification permission explains the
- * pairing notification before the system asks for it (design §3.3); asked or skipped, pairing then
- * starts. A code typed on the page goes to the pairing.
+ * From Android 13, the first "pair" or "pair again" on this page without the notification
+ * permission explains the pairing notification before the system asks for it (design §3.3); asked
+ * or skipped, pairing then starts. A code typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -95,12 +95,11 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                         copy()
                     }
 
-                    action == SetupAction.START_PAIRING && explanation == Explanation.DUE &&
-                        notificationsToAsk(context) != null -> {
+                    action.pairs && explanation == Explanation.DUE && notificationsToAsk(context) != null -> {
                         explanation = Explanation.SHOWN
                     }
 
-                    action == SetupAction.START_PAIRING -> {
+                    action.pairs -> {
                         pair()
                     }
 
@@ -131,6 +130,9 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
 
 /** Where the page stands with explaining the pairing notification: due, on screen, or given. */
 private enum class Explanation { DUE, SHOWN, GIVEN }
+
+/** Pairing, the first time or again: both go the same way. */
+private val SetupAction.pairs: Boolean get() = this == SetupAction.START_PAIRING || this == SetupAction.RE_PAIR
 
 /**
  * The notification permission pairing asks for first: from Android 13, until it is granted;
@@ -204,10 +206,11 @@ internal fun SetupBanner(
 
 /**
  * The setup as a list of the steps this phone needs, each with where it stands, what is wrong and
- * what the user can do; where tasks run; and "copy diagnostics", [copied] once done. Above the
- * steps, while the page asks for it ([SetupView.askAgreement]), what the automatic steps do, with
- * "start". The pairing step has the pairing panel while it is to do ([SetupView.pairing]); a code
- * typed there goes to [onPair], with the port typed or `null`.
+ * what the user can do; where tasks run; and at the foot the page's own actions
+ * ([SetupView.pageActions]) and "copy diagnostics", [copied] once done, in one row that wraps.
+ * Above the steps, while the page asks for it ([SetupView.askAgreement]), what the automatic steps
+ * do, with "start". The pairing step has the pairing panel while it is to do ([SetupView.pairing]);
+ * a code typed there goes to [onPair], with the port typed or `null`.
  */
 @Composable
 internal fun SetupScreen(
@@ -234,7 +237,7 @@ internal fun SetupScreen(
             }
         }
         item { Mode(view) }
-        item { Copy(copied, onCopy) }
+        item { PageActions(view.pageActions, copied, onAction, onCopy) }
     }
 }
 
@@ -305,14 +308,27 @@ private fun Mode(view: SetupView) {
     }
 }
 
+/** The page's own [actions] and "copy diagnostics", in one row that wraps rather than cuts a label. */
 @Composable
-private fun Copy(
+private fun PageActions(
+    actions: List<SetupAction>,
     copied: Boolean,
+    onAction: (SetupAction) -> Unit,
     onCopy: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick = onCopy, modifier = Modifier.testTag(SetupTags.COPY)) {
-            Text(stringResource(R.string.setup_copy_diagnostics))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag(SetupTags.PAGE_ACTIONS),
+        ) {
+            actions.forEach { action ->
+                OutlinedButton(onClick = { onAction(action) }, modifier = Modifier.testTag(SetupTags.page(action))) {
+                    Text(stringResource(actionText(action)))
+                }
+            }
+            OutlinedButton(onClick = onCopy, modifier = Modifier.testTag(SetupTags.COPY)) {
+                Text(stringResource(R.string.setup_copy_diagnostics))
+            }
         }
         if (copied) Text(stringResource(R.string.setup_diagnostics_copied), style = MaterialTheme.typography.bodySmall)
     }

@@ -86,9 +86,9 @@ class SettingsLinksTest {
     }
 
     @Test
-    fun `the developer options are asked to highlight wireless debugging, also to pair`() {
+    fun `the developer options are asked to highlight wireless debugging, also to pair and to pair again`() {
         val rows =
-            listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.START_PAIRING).map { action ->
+            listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.START_PAIRING, SetupAction.RE_PAIR).map { action ->
                 val intent = SettingsLinks.intentFor(action, PACKAGE)!!
                 val shown: Bundle? = intent.getBundleExtra(SettingsLinks.SHOW_FRAGMENT_ARGS)
                 Triple(
@@ -303,6 +303,7 @@ class SettingsLinksTest {
         val PAGES: Map<SetupAction, Pair<String, Uri?>?> =
             mapOf(
                 SetupAction.START_PAIRING to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),
+                SetupAction.RE_PAIR to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),
                 SetupAction.OPEN_WIFI_SETTINGS to (Settings.ACTION_WIFI_SETTINGS to null),
                 SetupAction.OPEN_DEVICE_INFO to (Settings.ACTION_DEVICE_INFO_SETTINGS to null),
                 SetupAction.OPEN_DEVELOPER_OPTIONS to (Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to null),

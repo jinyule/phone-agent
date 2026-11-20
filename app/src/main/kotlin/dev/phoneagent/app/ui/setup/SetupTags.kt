@@ -8,6 +8,9 @@ internal object SetupTags {
     const val BANNER = "setup.banner"
     const val LIST = "setup.list"
     const val COPY = "setup.copy"
+
+    /** The row at the page's foot: its own actions and [COPY]. */
+    const val PAGE_ACTIONS = "setup.page"
     const val AGREEMENT = "setup.agreement"
     const val AGREE = "setup.agreement.start"
     const val PAIRING_CODE = "setup.pairing.code"
@@ -25,4 +28,7 @@ internal object SetupTags {
         step: SetupStep,
         action: SetupAction,
     ): String = "setup.step.${step.name}.${action.name}"
+
+    /** The button for the page's own [action], at its foot. */
+    fun page(action: SetupAction): String = "setup.page.${action.name}"
 }

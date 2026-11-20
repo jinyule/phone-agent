@@ -37,9 +37,11 @@ internal fun statusText(status: StepStatus): Int? =
 internal fun issueText(issue: SetupIssue): Int = ISSUE_TEXT.getValue(issue)
 
 @StringRes
+@Suppress("CyclomaticComplexMethod") // One flat branch per action, kept exhaustive by the compiler.
 internal fun actionText(action: SetupAction): Int =
     when (action) {
         SetupAction.START_PAIRING -> R.string.setup_action_start_pairing
+        SetupAction.RE_PAIR -> R.string.setup_action_re_pair
         SetupAction.OPEN_WIFI_SETTINGS -> R.string.setup_action_wifi
         SetupAction.OPEN_DEVICE_INFO -> R.string.setup_action_device_info
         SetupAction.OPEN_DEVELOPER_OPTIONS -> R.string.setup_action_developer_options

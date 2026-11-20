@@ -42,7 +42,7 @@ internal object SettingsLinks {
             }
 
             // Pairing is under wireless debugging, in the developer options (design §2.3 step 3).
-            SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.START_PAIRING -> {
+            SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.START_PAIRING, SetupAction.RE_PAIR -> {
                 Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                     .putExtra(FRAGMENT_ARGS_KEY, WIRELESS_DEBUGGING_KEY)
                     .putExtra(SHOW_FRAGMENT_ARGS, highlighted())

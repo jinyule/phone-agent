@@ -276,6 +276,35 @@ class SetupScreenTest {
     }
 
     @Test
+    fun `the page's own actions show as the view has them, in the row of copy diagnostics, and do what they say`() {
+        val view = STEPS.evaluate(SET_UP)
+        val row = hasAnyAncestor(hasTestTag(SetupTags.PAGE_ACTIONS))
+        val again = SetupTags.page(SetupAction.RE_PAIR)
+        val reprobe = SetupTags.page(SetupAction.REPROBE)
+        show(SetupState(SET_UP, view.copy(pageActions = listOf(SetupAction.RE_PAIR)), false))
+        scrollTo(SetupTags.COPY)
+        compose.onNode(hasTestTag(SetupTags.COPY) and row).assertExists()
+        compose
+            .onNode(hasTestTag(again) and row)
+            .assert(hasText(context.getString(R.string.setup_action_re_pair)))
+            .performClick()
+        compose.onNodeWithTag(reprobe).assertDoesNotExist()
+        show(SetupState(SET_UP, view.copy(pageActions = listOf(SetupAction.REPROBE, SetupAction.RE_PAIR)), false))
+        scrollTo(SetupTags.COPY)
+        compose
+            .onNode(hasTestTag(reprobe) and row)
+            .assert(hasText(context.getString(R.string.setup_action_reprobe)))
+            .performClick()
+        compose.onNode(hasTestTag(again) and row).assertExists()
+        show(SetupState(SET_UP, view.copy(pageActions = emptyList()), false))
+        scrollTo(SetupTags.COPY)
+        compose.onNodeWithTag(again).assertDoesNotExist()
+        compose.onNodeWithTag(reprobe).assertDoesNotExist()
+        assertEquals(listOf(SetupAction.RE_PAIR, SetupAction.REPROBE), actions)
+        assertEquals(0, copies)
+    }
+
+    @Test
     fun `the banner names the step that holds the setup up and opens the setup`() {
         showBanner(stateOf(NO_HELPER.copy(wifi = false)))
         val step = context.getString(R.string.setup_step_wifi)

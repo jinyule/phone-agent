@@ -150,6 +150,12 @@ internal enum class SetupAction {
      */
     START_PAIRING,
 
+    /**
+     * Pair again while the pairing record says paired (design §8.1, §8.2): as [START_PAIRING]. A
+     * pairing that succeeds starts the count of refusals over.
+     */
+    RE_PAIR,
+
     OPEN_WIFI_SETTINGS,
     OPEN_DEVICE_INFO,
     OPEN_DEVELOPER_OPTIONS,
@@ -224,7 +230,10 @@ internal data class PairingView(
  * The setup as shown: every step in order ([SetupStep]), where tasks run, and the pairing panel
  * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
  * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
- * on), before they agreed, while the permission or accessibility is to do.
+ * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
+ * page's own, at its foot beside "copy diagnostics" (decisions 11-20 08:4x): from Android 14,
+ * [SetupAction.REPROBE] always and [SetupAction.RE_PAIR] while the pairing record says paired; none
+ * below 14.
  */
 internal data class SetupView(
     val steps: List<StepView>,
@@ -232,6 +241,7 @@ internal data class SetupView(
     val modeReason: ModeReason?,
     val pairing: PairingView? = null,
     val askAgreement: Boolean = false,
+    val pageActions: List<SetupAction> = emptyList(),
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -370,7 +380,14 @@ internal class SetupSteps(
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
         val toDo = permission.status == StepStatus.TODO || accessibility.status == StepStatus.TODO
-        val view = SetupView(steps, mode, reason, askAgreement = !facts.autoSetupAgreed && toDo)
+        val view =
+            SetupView(
+                steps,
+                mode,
+                reason,
+                askAgreement = !facts.autoSetupAgreed && toDo,
+                pageActions = pageActions(facts),
+            )
         return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
     }
 
@@ -637,6 +654,10 @@ private fun permissionAsGranted(stage: GrantStage?): StepView {
     val status = if (stage == GrantStage.GRANTING) StepStatus.WORKING else StepStatus.TODO
     return StepView(SetupStep.PERMISSION, status, issue, issue?.let(::actions).orEmpty())
 }
+
+/** The page's own actions from Android 14 ([SetupView.pageActions]). */
+private fun pageActions(facts: SetupFacts): List<SetupAction> =
+    listOfNotNull(SetupAction.REPROBE, SetupAction.RE_PAIR.takeIf { facts.notPaired == null })
 
 /**
  * The app is at accessibility: turning it on; asking the helper for the permission again after a

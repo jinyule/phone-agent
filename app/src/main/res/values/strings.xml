@@ -328,6 +328,7 @@
     <string name="setup_action_start_auto_setup">Start</string>
     <string name="setup_action_reopen_accessibility">Turn on again</string>
     <string name="setup_action_reprobe">Probe again</string>
+    <string name="setup_action_re_pair">Pair again</string>
     <string name="setup_issue_accessibility_not_saved">The accessibility setting was not saved. Tap Probe again to try once more, or turn the service on by hand in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off_by_user">The accessibility service was turned off. Turn it on again when you need it.</string>
     <string name="setup_agreement_title">Set up automatically</string>
