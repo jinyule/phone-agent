@@ -6,7 +6,7 @@
  *
  * Modified by PhoneAgent contributors: English documentation; the wrap is an interface so the file
  * logic is tested without a keystore; a format byte and a fixed 12-byte IV instead of an IV length;
- * AtomicFile writes; an unopenable key reads as unusable (replaced) instead of absent.
+ * AtomicFile writes; an unopenable key reads as unusable (pairing replaces it) instead of absent.
  */
 package dev.phoneagent.app.adb
 
@@ -70,8 +70,9 @@ internal interface KeyWrap {
  *
  * Only a file that can never be opened reads as unusable bytes: the sealing key is gone
  * ([WrapKeyLost]), the sealed key does not authenticate (`AEADBadTagException`), or the file is
- * empty or has another format byte. `AdbIdentity.loadOrCreate` then replaces the identity and
- * reports `REPLACED`, and the device has to be paired again. Any other failure to open, checked or
+ * empty or has another format byte. A launch (`AdbIdentity.loadStoredOrCreate`) then leaves the
+ * file as it is and asks for pairing again (decisions 11-21 02:4x); pairing sets it aside
+ * ([setAside]) for a new identity. Any other failure to open, checked or
  * Keystore-internal, fails [read] with [IOException] and leaves the file, so a later read may open
  * it. A key that cannot be sealed fails [write] with [IOException] and leaves the file as it was. A
  * key that did not reach the disk fails [write] with [IOException] too, and leaves the file as it
@@ -176,7 +177,7 @@ internal class SealedFileKeyStore(
 
     /** Logs which way the stored key is unusable, nothing of the file, and reads as [UNUSABLE]. */
     private fun unusable(why: String): ByteArray {
-        Log.w(TAG, "$why; a new identity replaces it")
+        Log.w(TAG, "$why; only pairing again replaces it")
         return UNUSABLE
     }
 
@@ -199,7 +200,7 @@ internal class SealedFileKeyStore(
         /** Between the file's name and the time in the name of a key set aside. */
         const val ASIDE = ".unreadable-"
 
-        /** No PKCS#8 key is empty, so the identity is replaced. */
+        /** No PKCS#8 key is empty, so the identity reads as not usable. */
         val UNUSABLE = ByteArray(0)
     }
 }

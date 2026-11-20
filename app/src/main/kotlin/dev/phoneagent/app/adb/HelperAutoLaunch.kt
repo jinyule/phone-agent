@@ -114,6 +114,9 @@ internal data class LaunchConfig(
  * when the launch threw anything else but a cancellation), with how many runs in a row ended so.
  * Every round of runs that ends, however it ended (a request that found one running joins its
  * round), counts in [rounds]: the setup's retry waits for one, since not every end reports.
+ * [paired] takes back a report of [LaunchKind.IDENTITY_UNUSABLE], and one from a launch that
+ * started before it is not published: the pairing replaced the identity that launch could not use
+ * (decisions 11-21 03:1x).
  */
 @Suppress("LongParameterList") // The parts the companion wires; the two flows are what the setup reads.
 internal class HelperAutoLaunch(
@@ -135,6 +138,9 @@ internal class HelperAutoLaunch(
 
     /** Consecutive early exits. Guarded by [lock]. */
     private var earlyExits = 0
+
+    /** How many times [paired] was called. Guarded by [lock]. */
+    private var pairings = 0L
 
     /** Bumped after each helper state change and pairing, which a waiting run must look at again. */
     private val changes = MutableStateFlow(0L)
@@ -174,8 +180,17 @@ internal class HelperAutoLaunch(
         }
     }
 
-    /** A pairing succeeded: the early-exit count starts over, and a launch is requested at once. */
-    internal fun paired() = startOver()
+    /**
+     * A pairing succeeded: the early-exit count starts over, and a launch is requested at once. A
+     * report of an identity a launch could not use is taken back: the pairing replaced it.
+     */
+    internal fun paired() {
+        synchronized(lock) {
+            pairings++
+            reports.update { last -> last?.takeUnless { it.kind == LaunchKind.IDENTITY_UNUSABLE } }
+        }
+        startOver()
+    }
 
     /**
      * The user asked to try again (the setup screen's "try again", after any failed launch): as
@@ -236,7 +251,7 @@ internal class HelperAutoLaunch(
             val exits = synchronized(lock) { earlyExits }
             if (exits >= config.maxEarlyExits) {
                 Log.w(TAG, "helper launch: ${LaunchOutcome.TooManyEarlyExits(exits).logged()}")
-                report(LaunchKind.TOO_MANY_EARLY_EXITS)
+                report(LaunchKind.TOO_MANY_EARLY_EXITS, null)
                 return
             }
             if (helper.state is HelperState.Connected) return
@@ -246,13 +261,24 @@ internal class HelperAutoLaunch(
             withTimeoutOrNull(wait) { changes.first { it != seen } }
         }
         lastStart = clock()
-        report(launchLogged())
+        val pairing = synchronized(lock) { pairings }
+        report(launchLogged(), pairing)
     }
 
-    private fun report(kind: LaunchKind) {
-        val exits = synchronized(lock) { earlyExits }
+    /**
+     * Publishes [kind]; for a launch, [pairing] is [pairings] when it started. An identity it could
+     * not use is not published once a pairing came since ([paired]).
+     */
+    private fun report(
+        kind: LaunchKind,
+        pairing: Long?,
+    ) {
         val at = clock()
-        reports.update { last -> LaunchReport(kind, at, if (last?.kind == kind) last.repeats + 1 else 1, exits) }
+        synchronized(lock) {
+            if (kind == LaunchKind.IDENTITY_UNUSABLE && pairing != pairings) return
+            val exits = earlyExits
+            reports.update { last -> LaunchReport(kind, at, if (last?.kind == kind) last.repeats + 1 else 1, exits) }
+        }
     }
 
     /**

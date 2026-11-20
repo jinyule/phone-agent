@@ -94,7 +94,8 @@ class SealedFileKeyStoreTest {
 
     /**
      * After [damage] to a stored identity, the read is unusable, logged as [logged] alone (no
-     * failure, nothing of the file), and the identity is replaced once, then stored again.
+     * failure, nothing of the file); a launch's load leaves the file as it is, each time; and the
+     * identity is replaced once, then stored again.
      */
     private fun replacedAfter(
         logged: String,
@@ -102,11 +103,14 @@ class SealedFileKeyStoreTest {
     ) {
         assertEquals(IdentityLoad.Origin.CREATED, load("first"))
         damage(file)
+        val damaged = file.readBytes()
         val since = ShadowLog.getLogs().size
         assertArrayEquals(ByteArray(0), store.read())
         val lines = ShadowLog.getLogs().drop(since).filter { it.tag == "PhoneAgentBuiltinAdb" }
-        assertEquals(listOf("$logged; a new identity replaces it"), lines.map { it.msg })
+        assertEquals(listOf("$logged; only pairing again replaces it"), lines.map { it.msg })
         assertNull(lines.single().throwable)
+        repeat(2) { assertNull(runBlocking { AdbIdentity.loadStoredOrCreate(store, "launch") }) }
+        assertArrayEquals(damaged, file.readBytes())
         assertEquals(IdentityLoad.Origin.REPLACED, load("again"))
         assertEquals(IdentityLoad.Origin.STORED, load("again"))
     }

@@ -110,6 +110,53 @@ class RePairingStepTest {
     }
 
     @Test
+    fun `an identity a launch cannot use asks on step 3 to pair again, while step 4 waits without a hint`() {
+        // Decisions 11-21 03:1x: the record still holds the pairing; only the launch says so.
+        val unusable = NO_HELPER.copy(launch = report(LaunchKind.IDENTITY_UNUSABLE))
+        val again =
+            StepView(
+                SetupStep.PAIRING,
+                StepStatus.TODO,
+                SetupIssue.IDENTITY_REPLACED,
+                listOf(SetupAction.START_PAIRING),
+            )
+        val panel = PairingView(busy = false)
+        assertRows(
+            listOf(
+                Triple("idle", shown(unusable), Triple(again, SetupStep.PAIRING, panel)),
+                Triple("step 4", unusable.step(SetupStep.HELPER), StepView(SetupStep.HELPER, StepStatus.TODO)),
+                Triple("left failed", shown(unusable.copy(pairing = leftFailed)).first, again),
+                Triple(
+                    "searching",
+                    shown(unusable.copy(pairing = searching)),
+                    Triple(StepView(SetupStep.PAIRING, StepStatus.TODO), SetupStep.PAIRING, panel),
+                ),
+                Triple(
+                    "pairing",
+                    shown(unusable.copy(pairing = pairing)).first,
+                    StepView(SetupStep.PAIRING, StepStatus.WORKING),
+                ),
+                Triple(
+                    "a helper connected since",
+                    shown(unusable.copy(helperConnected = true)).first,
+                    StepView(SetupStep.PAIRING, StepStatus.DONE),
+                ),
+                // A pairing that failed after setting it aside: the record holds none, and says why.
+                Triple(
+                    "not paired since",
+                    shown(unusable.copy(notPaired = NotPairedReason.IDENTITY_REPLACED)).first,
+                    again,
+                ),
+                Triple(
+                    "not paired since, a wrong code left",
+                    shown(unusable.copy(notPaired = NotPairedReason.IDENTITY_REPLACED, pairing = leftFailed)).first,
+                    wrong,
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `not paired, step 3 is as before`() {
         val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
         assertRows(

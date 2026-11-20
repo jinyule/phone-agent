@@ -25,18 +25,19 @@
 1. **只在 Android 12（API 31）及以上提供内置 ADB。** 配对要的 TLS 1.3 exporter 在 Android 上只有 `android.net.ssl.SSLSockets.exportKeyingMaterial`，它从 API 31 才有（`SSLSockets` 类本身从 29 就有）。Android 11 走兜底：Shizuku 或 USB 脚本（已被 2026-11-14-onboarding 决定 4 修订：M2 不做 Shizuku）。`BuiltinAdb` 标了 `@RequiresApi(S)`，调用方先判断 `SDK_INT`。
 2. **身份私钥封存在 App 私有存储里。** PKCS#8 私钥用 AndroidKeyStore 里的 AES-256-GCM 密钥加密（别名 `phoneagent_adb_key_wrap`），写进 `noBackupFilesDir/adb/adbkey.sealed`：
    - 文件格式是一个格式字节加上 IV 和密文，经 AtomicFile 写入；
-   - 只有确定打不开的才当作不可用，`AdbIdentity.loadOrCreate` 会换新身份并报 `REPLACED`。确定打不开的有三种，各打一行 Log.w，只说是哪一种，不带文件内容和异常：
+   - 只有确定打不开的才当作不可用。确定打不开的有三种，各打一行 Log.w，只说是哪一种，不带文件内容和异常：
      - 封存密钥没了（Keystore 里找不到这个别名，`WrapKeyLost`）；
      - 密文认证不过（`AEADBadTagException`：文件坏了，或者是别的密钥封存的；比 IV 加 tag 还短的也算）；
      - 空文件，或者格式字节不认识。
+   - 自动拉起不替换不可用的身份（2026-11-21 修订，WP15 B15）：拉起用 `AdbIdentity.loadStoredOrCreate`，存着的字节打不开或不是可用的密钥时返回 null，不写文件；`BuiltinAdb.connect` 返回 `Connection.IdentityUnusable`，不搜端口、不连 adbd，拉起报 `IdentityUnusable`，状态页在配对那一步请用户重新配对。配对记录不动，结果也不缓存：下一次拉起重新读，封存密钥又能用了就照常用旧身份。原来的做法是 `loadOrCreate` 在拉起时就换新身份：设备只认旧公钥，新身份必然被拒，白白多一次被拒；旧身份也就此丢了，哪怕封存密钥后来又能用。只有用户发起的配对才换新身份，见下面"例外"。什么都没存的时候（第一次用）照旧自动生成。
    - 其他打开失败（检查型的 `GeneralSecurityException`、Keystore 内部的 `ProviderException`）可能是一时的：`read` 抛 IOException，文件不动，下一次请求再试，和 core 的 `AdbKeyStore.read` 约定一致。一次偶发的 Keystore 失败不能永久换掉身份。
-   - 例外是用户自己发起的配对（`BuiltinAdb.pair`）：这时读不出旧身份，就把旧文件改名留底（`adbkey.sealed.unreadable-<毫秒时间>`，只留最近一份），换一个新身份去配对；原来有配对记录的，原因记为 `IDENTITY_REPLACED`。打一行 Log.w，只写异常链上的类名。否则一直读不出（比如 Keystore 一直报 `UnrecoverableKeyException`）的时候，连重新配对都做不了。自动拉起仍然是读不出就不换。
+   - 例外是用户自己发起的配对（`BuiltinAdb.pair`）：这时旧身份读不出或者不可用，就把旧文件改名留底（`adbkey.sealed.unreadable-<毫秒时间>`，只留最近一份），换一个新身份去配对；原来有配对记录的，原因记为 `IDENTITY_REPLACED`。读不出时打一行 Log.w，只写异常链上的类名。否则一直读不出（比如 Keystore 一直报 `UnrecoverableKeyException`）的时候，连重新配对都做不了。自动拉起不论读不出还是不可用，都不换。
    - 封存失败时 `write` 抛 IOException，旧文件不动；自动拉起记一笔日志，等下一次请求再试。
    - 没有写进文件也抛 IOException：`AtomicFile.finishWrite` 对同步、关闭、改名的失败只打日志。所以在 `finishWrite` 之前自己先同步一次（`fd.sync()`），失败就 `failWrite` 回滚、抛 IOException；写完还要读回来比对，兜住关闭和改名的失败。否则下一个进程读到的是旧文件或者没有文件，会悄悄换掉身份。
    - Keystore 自己内部的失败是非检查型的 `ProviderException`，封存和打开时都和检查型的 `GeneralSecurityException` 一样处理（凭据存储的 `KeystoreCipher` 也是这样）。
 3. **配对记录、"上次被拒"和端口缓存放在 SharedPreferences 里，用 `apply` 写**（`AdbPairingRecord`）。本机任何进程都能冒充 adbd（`docs/adr/2026-11-03-adb-trust-model.md`），所以它能给出的结果都不当成定论：
    - 新建或替换了身份，清掉配对记录。清掉以后不再自动拉起，直到用户重新配对。配对成功时连同身份指纹（`AdbIdentity.fingerprint`，公钥的 SHA-256）一起记下，加载身份时比对：不是配对时那个身份，也按替换处理。身份文件和配对记录是两处存储，写完新身份、还没清配对记录时进程死了，下一个进程会把新身份读成"已存储"，靠指纹才认得出来；
-   - 没有配对记录时，原因也记下来（`notPaired`），拉起报 `NotPaired(reason)`，给界面解释用：从来没配对过是 `NEVER_PAIRED`；已经配对的身份被换掉（`REPLACED`，或者配对时文件没了、新建了身份）是 `IDENTITY_REPLACED`，一直保留到配对成功。身份是在连接时才加载的，所以那一次搜索失败也报 `NotPaired`，不报 `Unauthorized`；
+   - 没有配对记录时，原因也记下来（`notPaired`），拉起报 `NotPaired(reason)`，给界面解释用：从来没配对过是 `NEVER_PAIRED`；已经配对的身份被换掉（文件没了、新建了身份，或者配对时旧身份不可用、留底后新建了身份）是 `IDENTITY_REPLACED`，一直保留到配对成功。身份是在连接时才加载的，所以那一次搜索失败也报 `NotPaired`，不报 `Unauthorized`；
    - 搜索以 UNAUTHORIZED 结束（`AdbConnectPort` 已经对同一个端点试过两次）：配对记录保留，只记下"上次被拒"（`lastRefused`），拉起报 `Unauthorized`，下一次请求照样去连（受 `minLaunchIntervalMs` 约束）。配对成功、或者以后有一次拉起连上了，"上次被拒"就清掉；
    - 端口缓存只在交接成功（`Launched`）以后写，`AdbConnectPort` 连上时自己的写入被丢掉（`portCache`）。搜索试过缓存端口而没有在它上面连上，就清掉缓存（失败在哪都算：被拒、超时、TLS、连不上；最后从别处连上了也算）；在缓存端口上连上以后，`NoHandoff`、`CommandFailed` 也清掉它，`AlreadyConnected`、`NoNonce` 不动它。清掉以后，下一次搜索回到 mDNS 和扫描。
 

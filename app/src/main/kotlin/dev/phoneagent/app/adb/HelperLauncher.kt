@@ -42,6 +42,13 @@ internal sealed interface LaunchOutcome {
     data object WirelessDebuggingOff : LaunchOutcome
 
     /**
+     * The stored identity is not usable (its sealing key is gone, it does not authenticate, or it
+     * holds no usable key), and a launch does not replace it: nothing was searched or connected, so
+     * adbd refused nothing. The user must pair again; the next request reads the identity again.
+     */
+    data object IdentityUnusable : LaunchOutcome
+
+    /**
      * adbd refused our key twice on the same endpoint: the device forgot the pairing, or something
      * on this device posing as adbd answered first. The pairing is kept and the next request tries
      * again; when this persists, the user has to pair again.
@@ -144,6 +151,9 @@ internal class HelperLauncher(
         data class Failed(
             val search: PortSearchResult.Failed,
         ) : Connection
+
+        /** The stored identity is not usable, and a launch does not replace it: nothing was tried. */
+        data object IdentityUnusable : Connection
     }
 
     /** What the launcher needs of the app's helper client. */
@@ -173,6 +183,7 @@ internal class HelperLauncher(
         return when (val connection = adb.connect()) {
             is Connection.Open -> connection.use { run(it).also(it::ended) }
             is Connection.Failed -> failed(connection.search)
+            Connection.IdentityUnusable -> LaunchOutcome.IdentityUnusable
         }
     }
 

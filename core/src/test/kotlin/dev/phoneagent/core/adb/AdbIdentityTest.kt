@@ -188,6 +188,74 @@ class AdbIdentityTest {
         }
 
     @Test
+    fun `loadStoredOrCreate creates when nothing is stored, and reads back what is`() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val store = MemoryStore()
+            val created = AdbIdentity.loadStoredOrCreate(store, "phoneagent@phone", io)
+            assertEquals(IdentityLoad.Origin.CREATED, created?.origin)
+            assertEquals(1, store.writes)
+            assertArrayEquals(created?.identity?.privateKey?.encoded, store.bytes)
+            val stored = AdbIdentity.loadStoredOrCreate(store, "phoneagent@phone", io)
+            assertEquals(IdentityLoad.Origin.STORED, stored?.origin)
+            assertEquals(created?.identity?.fingerprint, stored?.identity?.fingerprint)
+            assertEquals(1, store.writes)
+            assertEquals(IdentityLoad.Origin.STORED, AdbIdentity.loadStoredOrCreate(store, "default io")?.origin)
+        }
+
+    @Test
+    fun `loadStoredOrCreate leaves a key it cannot use in place, and reads it again each time`() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            val small = KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
+            val key = rsa(F4)
+            val blobs =
+                mapOf(
+                    "not a key" to byteArrayOf(1, 2, 3),
+                    "RSA-1024" to small.private.encoded,
+                    "cannot sign" to crt(key, primeExponentP = key.primeExponentP + BigInteger.TWO),
+                    "public exponent 3" to rsa(BigInteger.valueOf(3)).encoded,
+                )
+            for ((what, blob) in blobs) {
+                val store = MemoryStore(blob.copyOf())
+                assertNull(AdbIdentity.loadStoredOrCreate(store, "x", io), what)
+                assertNull(AdbIdentity.loadStoredOrCreate(store, "x", io), what)
+                assertEquals(0, store.writes, what)
+                assertEquals(2, store.reads, what)
+                assertArrayEquals(blob, store.bytes, what)
+            }
+        }
+
+    @Test
+    fun `loadStoredOrCreate checks the name first and lets store failures through`() =
+        runTest {
+            val io = StandardTestDispatcher(testScheduler)
+            for (name in listOf(" ", "x".repeat(7_490))) {
+                val untouched = MemoryStore(identity.privateKey.encoded)
+                assertThrows<IllegalArgumentException> { AdbIdentity.loadStoredOrCreate(untouched, name, io) }
+                assertEquals(0, untouched.reads, "checked before the store is read")
+            }
+            val unreadable =
+                object : AdbKeyStore {
+                    override fun read(): ByteArray = throw IOException("disk gone")
+
+                    override fun write(pkcs8: ByteArray) = Unit
+                }
+            val full =
+                object : AdbKeyStore {
+                    override fun read(): ByteArray? = null
+
+                    override fun write(pkcs8: ByteArray) = throw IOException("disk full")
+                }
+            assertEquals(
+                listOf("disk gone", "disk full"),
+                listOf(unreadable, full).map {
+                    assertThrows<IOException> { AdbIdentity.loadStoredOrCreate(it, "x", io) }.message
+                },
+            )
+        }
+
+    @Test
     fun `fromPkcs8 reads only RSA-2048 private keys`() {
         val copy = AdbIdentity.fromPkcs8(identity.privateKey.encoded, "copy")
         assertEquals(identity.fingerprint, copy?.fingerprint)

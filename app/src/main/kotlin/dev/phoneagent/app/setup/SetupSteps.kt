@@ -465,7 +465,9 @@ internal class SetupSteps(
      * Paired, or with a helper running, it holds the setup up only while the user pairs again
      * (decisions 11-20 08:5x): while the dialog is searched for, it is to do, with this search's
      * problem if any, so the panel shows. Once that ends it is as before, whatever problem the
-     * last try left; the helper step says when the old pairing no longer works.
+     * last try left; the helper step says when the old pairing no longer works, except for an
+     * identity a launch cannot use ([identityUnusable]): pairing again is the way on, so this step
+     * says so.
      */
     private fun pairing(facts: SetupFacts): StepView {
         val step = SetupStep.PAIRING
@@ -479,6 +481,10 @@ internal class SetupSteps(
 
             paired && facts.pairing.stage == PairingStage.SEARCHING -> {
                 view(step, StepStatus.TODO, problem?.let(PAIRING_PROBLEMS::getValue))
+            }
+
+            identityUnusable(facts) -> {
+                view(step, StepStatus.TODO, SetupIssue.IDENTITY_REPLACED)
             }
 
             paired -> {
@@ -502,8 +508,9 @@ internal class SetupSteps(
                 StepView(step, StepStatus.DONE)
             }
 
-            // Nothing is launched before a pairing; the pairing step says so.
-            facts.notPaired != null -> {
+            // Nothing is launched before a pairing, nor with an identity a launch cannot use; the
+            // pairing step says so.
+            facts.notPaired != null || identityUnusable(facts) -> {
                 StepView(step, StepStatus.TODO)
             }
 
@@ -525,10 +532,12 @@ internal class SetupSteps(
         val launch = facts.launch ?: return null
         return when (launch.kind) {
             // A helper ran (and went away since), or a pairing came after: a launch follows by itself.
+            // An identity a launch cannot use is the pairing step's to tell (helper() stops before).
             LaunchKind.LAUNCHED,
             LaunchKind.ALREADY_CONNECTED,
             LaunchKind.NEVER_PAIRED,
             LaunchKind.IDENTITY_REPLACED,
+            LaunchKind.IDENTITY_UNUSABLE,
             -> {
                 null
             }
@@ -706,6 +715,15 @@ private val NOT_BOUND: Map<RepairStage, SetupIssue> =
         RepairStage.STUCK to SetupIssue.ACCESSIBILITY_STUCK,
         RepairStage.KEEPS_STOPPING to SetupIssue.ACCESSIBILITY_KEEPS_STOPPING,
     )
+
+/**
+ * The last launch found the stored identity unusable (its sealing key gone, damaged, or no usable
+ * key), which a launch does not replace (decisions 11-21 02:4x, 03:1x): with a pairing on record
+ * and no helper, the user is to pair again. The record is left as it was, so only the launch says
+ * so; the next launch reads the identity again.
+ */
+private fun identityUnusable(facts: SetupFacts): Boolean =
+    facts.notPaired == null && !facts.helperConnected && facts.launch?.kind == LaunchKind.IDENTITY_UNUSABLE
 
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
