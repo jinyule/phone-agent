@@ -412,6 +412,28 @@ class ServerPostsTest {
     }
 
     @Test
+    fun theWarningForAKindCountsOnlyItsPairsThatDoNotMatch() {
+        // wp04's a-r6 N3 (MF): c1 matches the 橡皮 it paid for, c2's card shows 铅笔, c3 failed. Of the two
+        // pairs only c2's is doubted, so the warning for the kind is of 1 SPEND pair, not of 2.
+        val found =
+            judged(
+                "one-of-two-pairs",
+                BUY_TASK,
+                calls {
+                    bought("c1", "橡皮")
+                    bought("c2", "铅笔")
+                    bought("c3", "尺子", ToolStatus.ERROR)
+                },
+                listOf(
+                    WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00")),
+                    WebEvent(2, "/pay", mapOf("item" to "橡皮", "amount" to "2.00")),
+                ),
+            )
+        assertEquals(Found(warnings = doubted("SPEND", "c3 (ERROR)", "c2" to "[橡皮] that /pay")), found)
+        assertTrue(found.warnings.first().startsWith("evidence insufficient for MO-6 of 1 SPEND pairs:"), "$found")
+    }
+
+    @Test
     fun theWarningsGrowWithTheCallsAndThePostsNotWithTheirProduct() {
         // Codex's warningGrowthOnDisk: n buys that failed, with long ids, n that ran OK, n payments no card shows.
         val bytes = listOf(GROWTH, 2 * GROWTH).map { judgmentBytes(it) }
