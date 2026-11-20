@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [ConscryptKeyExporter].
  */
 @RequiresApi(Build.VERSION_CODES.S)
+@Suppress("LongParameterList") // The Android parts create() wires, and the pairing call only tests replace.
 internal class BuiltinAdb(
     private val store: AsideKeyStore,
     private val record: AdbPairingRecord,
@@ -58,6 +59,10 @@ internal class BuiltinAdb(
     /** The last resort of [search]: a scan of loopback only. */
     private val scan: () -> LocalPortScan,
     private val wirelessDebugging: () -> Boolean?,
+    /** One pairing of [pair]: by default a real [AdbClient] with [ConscryptKeyExporter]; only tests pass another. */
+    private val pairAt: suspend (AdbIdentity, AdbEndpoint, PairingCode) -> PairingResult = { identity, endpoint, code ->
+        AdbClient(identity, ConscryptKeyExporter).pair(endpoint, code)
+    },
 ) : HelperLauncher.Adb {
     private val identityLock = Mutex()
     private var identity: AdbIdentity? = null
@@ -121,8 +126,7 @@ internal class BuiltinAdb(
         code: PairingCode,
     ): PairingResult {
         val identity = identity(::loadOrSetAside).identity
-        return AdbClient(identity, ConscryptKeyExporter)
-            .pair(AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
+        return pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
             .also { record.pairingEnded(it, identity.fingerprint) }
     }
 

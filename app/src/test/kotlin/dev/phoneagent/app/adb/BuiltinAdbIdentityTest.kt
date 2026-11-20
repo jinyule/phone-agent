@@ -2,6 +2,7 @@ package dev.phoneagent.app.adb
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import dev.phoneagent.core.adb.AdbEndpoint
 import dev.phoneagent.core.adb.AdbIdentity
 import dev.phoneagent.core.adb.AdbServiceFinder
 import dev.phoneagent.core.adb.IdentityLoad
@@ -23,7 +24,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.IOException
-import java.net.ServerSocket
 import java.security.UnrecoverableKeyException
 
 /**
@@ -53,6 +53,8 @@ class BuiltinAdbIdentityTest {
         }
     }
 
+    private val pairingFailure = PairingResult.Failed(PairingFailure.UNREACHABLE, "test endpoint")
+    private var triedPairingWith: AdbIdentity? = null
     private val wrap = PlainWrap()
     private val file: File by lazy { File(folder.root, "adb/adbkey.sealed") }
     private val store by lazy { SealedFileKeyStore(file, wrap) }
@@ -66,6 +68,12 @@ class BuiltinAdbIdentityTest {
             identityName = NAME,
             scan = { loopbackScan(IntRange.EMPTY) },
             wirelessDebugging = { true },
+            pairAt = { identity, endpoint, code ->
+                assertEquals(AdbEndpoint(host = "127.0.0.1", port = TEST_PORT), endpoint)
+                assertEquals(CODE, code)
+                triedPairingWith = identity
+                pairingFailure
+            },
         )
 
     @Test(timeout = TIMEOUT_MS)
@@ -99,8 +107,8 @@ class BuiltinAdbIdentityTest {
         runBlocking {
             val before = pairedThenUnreadable()
             val adb = adb()
-            val result = adb.pair(closedPort(), PairingCode("123456"))
-            assertEquals(PairingFailure.UNREACHABLE, (result as PairingResult.Failed).reason)
+            assertEquals(pairingFailure, adb.pair(TEST_PORT, CODE))
+            assertEquals(adb.identity().identity.fingerprint, triedPairingWith?.fingerprint)
             assertArrayEquals(before, asides().single().readBytes())
             assertFalse(before.contentEquals(file.readBytes()))
             assertEquals(NotPairedReason.IDENTITY_REPLACED, adb.notPaired)
@@ -151,7 +159,7 @@ class BuiltinAdbIdentityTest {
         const val NAME = "test"
         const val TIMEOUT_MS = 30_000L
 
-        /** A loopback port nothing listens on any more. */
-        fun closedPort(): Int = ServerSocket(0).use { it.localPort }
+        const val TEST_PORT = 12345
+        val CODE = PairingCode("123456")
     }
 }
