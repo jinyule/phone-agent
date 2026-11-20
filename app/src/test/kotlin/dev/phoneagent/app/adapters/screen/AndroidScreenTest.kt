@@ -643,8 +643,8 @@ class AndroidScreenTest {
             assertEquals(ActionOutcome.Status.Failed("com.mail did not come to the front within 5000 ms"), cold.status)
             assertEquals(
                 ActionOutcome.Status.Failed(
-                    "com.mail did not come to the front within 5000 ms; " +
-                        "its process was not restarted (the app has tasks elsewhere, or the restart failed)",
+                    "com.mail did not come to the front within 5000 ms; a restart of its process was not confirmed " +
+                        "(the app has tasks elsewhere, or the restart failed or could not be confirmed)",
                 ),
                 warm.status,
             )

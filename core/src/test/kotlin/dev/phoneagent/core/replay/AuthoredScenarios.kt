@@ -251,15 +251,16 @@ object AuthoredScenarios {
         )
 
     /**
-     * Opens WeChat cold while the helper could not restart it (it has tasks elsewhere, or the
-     * restart failed): the launch's outcome carries [OutcomeNote.NOT_RESTARTED], and the result
-     * tells the model the process was not restarted (WP14 D PR1 r1 S4). Guards the note through
-     * the log, the replayed port and the requests rebuilt from the log.
+     * Opens WeChat cold while the helper does not confirm it restarted it (it has tasks elsewhere,
+     * or the restart failed or could not be confirmed): the launch's outcome carries
+     * [OutcomeNote.NOT_RESTARTED], and the result tells the model the restart was not confirmed
+     * (WP14 D PR1 r1 S4, r2 M4). Guards the note through the log, the replayed port and the
+     * requests rebuilt from the log.
      */
     val COLD_LAUNCH_NOT_RESTARTED: AuthoredScenario =
         AuthoredScenario(
             name = "cold-launch-not-restarted",
-            description = "A cold launch whose process was not restarted: the result says so, the model passes it on.",
+            description = "A cold launch whose restart was not confirmed: the result says so, the model passes it on.",
             info = model("test-openai", "gpt-test", ModelProtocol.OPENAI_RESPONSES),
             stimuli = listOf(followup("从首页重新打开微信")),
             replies = { model ->

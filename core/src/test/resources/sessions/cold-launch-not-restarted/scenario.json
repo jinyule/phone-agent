@@ -1,7 +1,7 @@
 {
     "format": 1,
     "recording": "authored",
-    "description": "A cold launch whose process was not restarted: the result says so, the model passes it on.",
+    "description": "A cold launch whose restart was not confirmed: the result says so, the model passes it on.",
     "model": {
         "provider": "test-openai",
         "model": "gpt-test",

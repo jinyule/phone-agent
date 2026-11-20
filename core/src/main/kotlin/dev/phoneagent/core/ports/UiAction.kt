@@ -139,8 +139,8 @@ public sealed interface LaunchTarget {
      * An installed app by package name. [cold] opens it fresh: its task stack is cleared and it
      * starts at its launcher activity. On the main display the process is not restarted (in-memory
      * state may survive); on the agent display the privileged helper tries to restart it too, and
-     * when it does not (the app has tasks elsewhere, WP14 §3.6, or the restart failed) the
-     * outcome carries [OutcomeNote.NOT_RESTARTED].
+     * when it does not confirm the restart (the app has tasks elsewhere, WP14 §3.6, or the restart
+     * failed or could not be confirmed) the outcome carries [OutcomeNote.NOT_RESTARTED].
      */
     @Serializable
     @SerialName("app")

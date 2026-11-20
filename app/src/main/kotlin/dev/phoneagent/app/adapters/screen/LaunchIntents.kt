@@ -74,7 +74,7 @@ internal object LaunchIntents {
     /**
      * The launcher intent of [target]'s package; [launchIntent] is `ScreenSystem.launchIntent`.
      * A cold launch clears the app's task and reopens it at its first screen; the process keeps
-     * running unless the start goes through the helper, which restarts it (`HelperScreenSystem`).
+     * running unless the start goes through the helper, which tries to restart it (`HelperScreenSystem`).
      */
     fun app(
         target: LaunchTarget.App,

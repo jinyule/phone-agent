@@ -280,7 +280,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - 参数解析不了 → Refuse `call.unresolved`；
    - 不认识的工具，且 intent 不是 READ → Refuse `call.unknown_tool`；
    - `request_confirmation` → 一律 Confirm（`REQUESTED_BY_MODEL`），任何档位都一样；
-   - `phone_key back / home` → Allow，任何屏都放行，保证 agent 能离开被拒绝的页面；
+   - `phone_key back / home` → Allow，任何屏都放行，好让 agent 能离开被拒绝的页面；这是策略层放行，端口仍可拒绝（本 App 的界面上拦按键，后台屏上没有 HOME）；
    - `phone_swipe` 的起点和终点在两个轴上都相距不超过 slop（§2：快照带屏幕参数时按那块屏换算，不小于 `pressSlop`；否则是 `pressSlop`；`PressRules.withinSlop`）→ Refuse `call.swipe_in_place`，有没有屏幕都拒绝（9 起）：设备把它当作点按或长按，不是滑动；按滑动或按点击去确认都不对，用户批准了"滑动"，设备上却点了下去，或者批准了点按，模型以为自己在滑动。提示改用 `phone_tap`（长按加 `long=true`）。工具自己也按同一条规则拒绝（`INVALID_ARGS`），这里是第一层；工具没有屏，slop 是 `pressSlop`，所以 policy 拒绝的只多不少；
    - 屏幕动作（点击、输入、滚动、滑动、回车）而 `ctx.screen` 为 null → Refuse `call.no_screen`，提示先 `phone_observe`；
    - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；

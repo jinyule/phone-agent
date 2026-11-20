@@ -148,7 +148,7 @@ internal object ToolResults {
     private fun noteLine(note: OutcomeNote): String =
         when (note) {
             OutcomeNote.NOT_RESTARTED -> {
-                "这次没有重启它的进程（App 在别处还有任务，或者重启没有成功），App 里原来的状态可能还在。"
+                "这次没有确认它的进程已经重启（App 在别处还有任务，或者重启没有成功、没有确认），App 里原来的状态可能还在。"
             }
         }
 

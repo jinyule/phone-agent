@@ -149,7 +149,7 @@ class AppsAndLaunchTest {
 
                 assertEquals(
                     "已重新打开 微信（com.tencent.mm），前台换成了另一个 App。" +
-                        "这次没有重启它的进程（App 在别处还有任务，或者重启没有成功），App 里原来的状态可能还在。",
+                        "这次没有确认它的进程已经重启（App 在别处还有任务，或者重启没有成功、没有确认），App 里原来的状态可能还在。",
                     opened.text().lines().first(),
                 )
                 assertEquals(
@@ -213,10 +213,10 @@ class AppsAndLaunchTest {
             assertTrue(text("app").startsWith("包名"), text("app"))
             for (cold in listOf(def.description, text("cold"))) {
                 assertTrue(cold.contains("清掉这个 App 的任务栈"), cold)
-                // Both displays (WP14 D9): the helper tries to restart the process on the agent display
-                // only, and the result says when it did not (WP14 D PR1 r1 S4).
+                // Both displays (WP14 D9; wp04 r2 N7): no restart on the main display; the helper tries
+                // one on the agent display, and the result says when it is not confirmed (WP14 D PR1 r2 M4).
                 assertTrue(
-                    cold.contains("在后台屏上还会尝试重启它的进程（App 在别处还有任务、或者重启没有成功时不重启，结果里会说明）"),
+                    cold.contains("主屏上不重启它的进程，后台屏上还会尝试重启（没有确认重启时，结果里会说明）"),
                     cold,
                 )
                 assertFalse(cold.contains("（进程不重启）"), cold)

@@ -110,14 +110,16 @@ internal class LaunchRun(
 
         /**
          * Added to a failed cold launch on the main display: the app cannot restart the process there
-         * (see [LaunchIntents.app]); on the agent display the helper does.
+         * (see [LaunchIntents.app]); on the agent display the helper tries to.
          */
         const val COLD_NOT_RESTARTED = "; a cold launch only clears its task, the process was not restarted"
 
         /**
-         * Added to a failed launch the helper started without the cold restart asked for (WP14 §3.6):
-         * it does not tell the two reasons apart.
+         * Added to a failed launch the helper started without confirming the cold restart asked for
+         * (WP14 §3.6): it does not tell the reasons apart.
          */
-        const val STARTED_WARM = "; its process was not restarted (the app has tasks elsewhere, or the restart failed)"
+        const val STARTED_WARM =
+            "; a restart of its process was not confirmed " +
+                "(the app has tasks elsewhere, or the restart failed or could not be confirmed)"
     }
 }
