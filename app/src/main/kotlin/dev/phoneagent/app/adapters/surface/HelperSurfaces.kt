@@ -89,7 +89,7 @@ internal class HelperSurfaces(
     private val device: SurfaceDevice,
     scope: CoroutineScope,
     val config: SurfaceConfig = SurfaceConfig(),
-    io: CoroutineDispatcher = Dispatchers.IO,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : SurfaceManager {
     private val state = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
     override val capability: StateFlow<SurfaceCapability> = state.asStateFlow()
@@ -242,6 +242,9 @@ internal class HelperSurfaces(
         kind: HandoffKind,
     ): HandoffTicket {
         currentCoroutineContext().ensureActive()
+        // Read before the lock: following a change, releasing and making a display do not wait
+        // for it (WP14 D PR1 r2 M7). Nothing moves a task of the agent display meanwhile.
+        val shown = device.topAppOn(displayOf(task), io)
         return mutex.withLock {
             val display = held.live(task, source)
             if (held.values.any { it.handed != null }) {
@@ -249,12 +252,7 @@ internal class HelperSurfaces(
             }
             // What the user does on the main display from now on is not the last action's.
             display.spills.clear()
-            // Read under the mutex, as the helper calls of the hand-out are: following a change,
-            // releasing and making a display wait for it; the screen port and the spill watch
-            // do not take the mutex.
-            moves.handOut(display, task, kind) {
-                device.accessibility.value?.let { ScreenReader.topPackage(it.windowsOn(display.displayId)) }
-            }
+            moves.handOut(display, task, kind, shown)
         }
     }
 
@@ -446,6 +444,19 @@ private fun Map<TaskId, HeldDisplay>.goneUnless(
         lost.tryEmit(task)
     }
     return marked
+}
+
+/**
+ * The package of the top application window on [display] ([ScreenReader.topPackage]), read on
+ * [io]; `null` without a display or a connected service, or when it cannot be read.
+ */
+private suspend fun SurfaceDevice.topAppOn(
+    display: HeldDisplay?,
+    io: CoroutineDispatcher,
+): String? {
+    val host = accessibility.value
+    if (display == null || host == null) return null
+    return withContext(io) { ScreenReader.topPackage(host.windowsOn(display.displayId)) }
 }
 
 /** [task]'s display, while the helper that made it is the one connected. */

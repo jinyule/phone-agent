@@ -28,8 +28,9 @@ import org.junit.runner.RunWith
  * A hand-out dropped by a caller off io cancelled while the helper moves the app (WP14 D PR1 r2
  * M7, wp04 N3): the app stays with the user, so the packages it took along are forgotten, as if
  * the user had opened it on the main display, and a later take-back does not mute them there. The
- * top window the packages are read from is read before the last check for a cancellation. The drop
- * itself is in [HelperSurfacesTest].
+ * top window the packages are read from is read before the surfaces' lock is taken: a caller
+ * cancelled meanwhile moves nothing, and a release asked for meanwhile does not wait for it. The
+ * drop itself is in [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutDroppedTest {
@@ -48,10 +49,10 @@ class HandOutDroppedTest {
             inner.windowsOn(displayId).also { during() }
     }
 
-    private fun TestScope.surfaces(): HelperSurfaces {
+    private fun TestScope.surfaces(config: SurfaceConfig = SurfaceConfig()): HelperSurfaces {
         val source = FakeSource()
         val device = FakeDevice().apply { host = reads }
-        return helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler)).also {
+        return helperSurfaces(source, device, config, StandardTestDispatcher(testScheduler)).also {
             source.connect(helper)
             runCurrent()
         }
@@ -118,6 +119,32 @@ class HandOutDroppedTest {
                     "moves ${helper.calls.filter { it.startsWith("moveTask") }}, on main ${helper.top[0]}, " +
                     "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}",
             )
+        }
+
+    @Test
+    fun theTopWindowIsReadWithoutHoldingTheSurfacesLock() =
+        runTest {
+            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
+            val display = surfaces.ready(task).displayId
+            val second = surfaces.ready(TaskId("t2")).displayId
+            surfaces.started(task, "com.mail")
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            // Another task's display is released while the window is read: it does not wait for the hand-out.
+            reads.during = {
+                reads.during = {}
+                launch { surfaces.release(TaskId("t2")) }
+            }
+            val before = helper.calls.size
+
+            surfaces.handToUser(task, HandoffKind.LOGIN)
+
+            val order =
+                helper.calls
+                    .drop(
+                        before,
+                    ).filter { it.startsWith("releaseDisplay") || it.startsWith("moveTask") }
+            assertEquals(listOf("releaseDisplay $second", "moveTask 77 0"), order)
         }
 
     private fun appWindow(

@@ -26,11 +26,11 @@ import java.io.IOException
  * block's result is dropped as it ends), so its handoff is dropped: [HeldDisplay.handed] cleared
  * and the app's packages forgotten ([HeldDisplay.kept]), as if the user had opened the app on the
  * main display. Those are the ones muted when its task was moved back and the package of the top
- * application window on the display, read in the block before the move ([HeldDisplay.carried]);
- * another package of the task is not known and stays among the mutes. Only a failure before the
- * move is a [ScreenUnavailableException]; a helper that does not answer the move, or a refused move
- * after which the agent display's top changed, leaves it unknown whether the app moved (a plain
- * [IOException]).
+ * application window on the display, read by the caller before the hand-out
+ * ([HeldDisplay.carried]); another package of the task is not known and stays among the mutes. Only
+ * a failure before the move is a [ScreenUnavailableException]; a helper that does not answer the
+ * move, or a refused move after which the agent display's top changed, leaves it unknown whether
+ * the app moved (a plain [IOException]).
  *
  * Back: the app goes back and is waited for on top of the agent display
  * ([SurfaceConfig.takeBackWaitMs]). A caller cancelled before the move starts, while it waits for
@@ -49,14 +49,14 @@ internal class TaskMoves(
 ) {
     /**
      * Hands the app on top of [held]'s display to the user; the ticket's token is its Android task
-     * id. [topApp] gives the package of the top application window there, `null` when it cannot be
-     * read; it is asked on [io], before the last check for a cancellation.
+     * id. [shown] is the package of the top application window there, read just before; `null`
+     * when it could not be read.
      */
     suspend fun handOut(
         held: HeldDisplay,
         task: TaskId,
         kind: HandoffKind,
-        topApp: () -> String?,
+        shown: String?,
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
@@ -64,14 +64,10 @@ internal class TaskMoves(
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
         var issued: HandoffTicket? = null
-        var shown: String? = null
         var delivered = false
         try {
             val ticket =
                 withContext(io + NonCancellable) {
-                    // Before the check: a caller whose time runs out while the window is read
-                    // moves nothing.
-                    shown = topApp()
                     // The last point where a cancellation moves nothing, the wait for [io] included;
                     // from here the block runs to its end.
                     caller.ensureActive()
