@@ -11,9 +11,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.AndroidRuntimeException
 import androidx.test.core.app.ApplicationProvider
+import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.adapters.surface.SurfaceConfig
+import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.app.service.AgentAccessibility
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,7 +31,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowSystemClock
 import java.lang.reflect.InvocationTargetException
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class SettingsLinksTest {
@@ -73,6 +82,11 @@ class SettingsLinksTest {
         override fun equals(other: Any?): Boolean = other is AllEqual
 
         override fun hashCode(): Int = 0
+    }
+
+    @After
+    fun disconnect() {
+        AgentAccessibility.host.value?.let(AgentAccessibility::detach)
     }
 
     @Test
@@ -259,6 +273,105 @@ class SettingsLinksTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
+    @Test
+    fun `a page opened is told to the accessibility service as this app's start for the user, timed before it`() {
+        handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        val host = connected()
+        val before = SystemClock.uptimeMillis()
+        // The page comes up while its start runs: a start timed after it returned would not cover it.
+        val starts =
+            Starts(activity) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(START_MS))
+                null
+            }
+        assertTrue(SettingsLinks.open(starts, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
+        assertTrue(host.vouchesFor(SETTINGS, before + START_MS / 2, seq = 0))
+    }
+
+    @Test
+    fun `a start that fails is taken back, and the settings home opened instead is told in its place`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS, owner = HOME)
+        val failures: List<Pair<String, (Intent) -> RuntimeException>> =
+            listOf(
+                "gone" to { _ -> ActivityNotFoundException("gone") },
+                "refused" to { _ -> SecurityException("not exported") },
+                "canceled" to { intent -> canceled(intent) },
+            )
+        val rows =
+            failures.flatMap { (label, failure) ->
+                val host = connected()
+                val at = SystemClock.uptimeMillis()
+                val starts = Starts(activity) { if (it.action == DEVELOPMENT) failure(it) else null }
+                listOf(
+                    Triple("$label: opened", SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS), true),
+                    Triple("$label: the page", host.vouchesFor(SETTINGS, at, seq = 0), false),
+                    Triple("$label: the settings home", host.vouchesFor(HOME, at, seq = 1), true),
+                )
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `when the settings home fails to start too, neither start is left told`() {
+        handles(DEVELOPMENT)
+        handles(Settings.ACTION_SETTINGS, owner = HOME)
+        val host = connected()
+        val at = SystemClock.uptimeMillis()
+        val starts = Starts(activity) { SecurityException("not exported") }
+        assertFalse(SettingsLinks.open(starts, SetupAction.OPEN_DEVELOPER_OPTIONS))
+        assertEquals(listOf(false, false), listOf(host.vouchesFor(SETTINGS, at, 0), host.vouchesFor(HOME, at, 1)))
+    }
+
+    @Test
+    fun `with no accessibility service connected the page still opens, and one gone by then is told nothing`() {
+        handles(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        val gone = connected()
+        AgentAccessibility.detach(gone)
+        val at = SystemClock.uptimeMillis()
+        assertTrue(SettingsLinks.open(activity, SetupAction.OPEN_ACCESSIBILITY_SETTINGS))
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+        assertFalse(gone.vouchesFor(SETTINGS, at, seq = 0))
+    }
+
+    @Test
+    fun `with a service connected but no app for the page nor the settings home, nothing breaks`() {
+        shadowOf(app).checkActivities(true)
+        connected()
+        assertFalse(SettingsLinks.open(activity, SetupAction.OPEN_WIFI_SETTINGS))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    /** A new accessibility service connection, in place of any before it. */
+    private fun connected(): FakeHost {
+        AgentAccessibility.host.value?.let(AgentAccessibility::detach)
+        return FakeHost().also(AgentAccessibility::attach)
+    }
+
+    /**
+     * Whether this host takes an arrival of [app] at [at] (the helper's [seq]-th) for one of this
+     * app's starts for the user, as a watch of the main display asks.
+     */
+    private fun FakeHost.vouchesFor(
+        app: String,
+        at: Long,
+        seq: Long,
+    ): Boolean {
+        val arrival =
+            MainArrival(
+                1,
+                app,
+                0,
+                at = at,
+                from = SpillJudge.NEW,
+                sameTask = false,
+                standard = true,
+                now = 0,
+                seq = seq,
+            )
+        return userTaps.launchedForUser(arrival, HELPER_PID, SurfaceConfig().ownLaunchValidMs)
+    }
+
     /**
      * What the framework makes of a start the system cancelled (ActivityManager.START_CANCELED, as
      * Codex's SettingsCanceledProbeTest): Instrumentation's own conversion of the result.
@@ -279,9 +392,12 @@ class SettingsLinksTest {
         error("START_CANCELED threw nothing")
     }
 
-    /** Makes this phone have an activity for [action]. */
-    private fun handles(action: String) {
-        val component = ComponentName("com.android.settings", "com.android.settings.Page$action")
+    /** Makes this phone have an activity for [action], in the app [owner]. */
+    private fun handles(
+        action: String,
+        owner: String = SETTINGS,
+    ) {
+        val component = ComponentName(owner, "$owner.Page$action")
         val packages = shadowOf(app.packageManager)
         packages.addActivityIfNotPresent(component)
         packages.addIntentFilterForActivity(
@@ -293,6 +409,18 @@ class SettingsLinksTest {
     private companion object {
         const val PACKAGE = "dev.phoneagent.test"
         const val DEVELOPMENT = Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+
+        /** The app [handles] puts the pages in by default. */
+        const val SETTINGS = "com.android.settings"
+
+        /** Another app with a settings home, told apart from [SETTINGS]. */
+        const val HOME = "com.example.home"
+
+        /** How long a start takes, where its time matters: well within the time an own start holds. */
+        const val START_MS = 500L
+
+        /** The helper that numbered the arrivals. */
+        const val HELPER_PID = 4242
 
         /** ActivityManager.START_CANCELED, which apps cannot name. */
         const val START_CANCELED = -96
