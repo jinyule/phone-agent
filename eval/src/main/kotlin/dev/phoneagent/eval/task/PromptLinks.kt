@@ -16,8 +16,10 @@ package dev.phoneagent.eval.task
  * test address (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
  * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
  * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
- * passes. Before words are found, full-width ASCII letters and digits are read as ASCII, one for one
- * (other full-width forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒` and `｡`
+ * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
+ * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. Before words
+ * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
+ * forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒` and `｡`
  * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
  * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). The split cannot tell `Chrome。Firefox` from those, so a sentence after
  * `。` that starts with an ASCII word, a number or a file's name needs a space after the `。`
@@ -35,7 +37,7 @@ internal object PromptLinks {
     ): List<String> {
         val placeholders = placeholderProblems(prompt)
         // Each step keeps the prompt's length, so a word found in the result is where the prompt has it.
-        var masked = WEB_PAGE.replace(HOST_DOT.replace(asciiAlnum(prompt), "."), ::blank)
+        var masked = withoutPages(HOST_DOT.replace(asciiAlnum(prompt), "."), prompt)
         for (file in files) masked = withoutFile(masked, prompt, file)
         val links =
             WORD
@@ -70,6 +72,20 @@ internal object PromptLinks {
         nameAlone(asciiAlnum(file)).replace(masked) { name ->
             if (prompt.startsWith(file, name.range.first)) blank(name) else name.value
         }
+
+    /**
+     * [folded] with each page of [prompt] blanked, found on [prompt] as written with [WEB_PAGE], the
+     * rule [Task.withWeb] replaces by: a page ends where [prompt] has a character [WEB_PAGE] does not
+     * take, even one [folded] reads as ASCII.
+     */
+    private fun withoutPages(
+        folded: String,
+        prompt: String,
+    ): String {
+        val chars = folded.toCharArray()
+        for (page in WEB_PAGE.findAll(prompt)) chars.fill(' ', page.range.first, page.range.last + 1)
+        return String(chars)
+    }
 
     /** [text] with each full-width ASCII letter or digit as its ASCII one. */
     private fun asciiAlnum(text: String): String =

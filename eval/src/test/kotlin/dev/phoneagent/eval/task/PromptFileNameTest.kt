@@ -190,16 +190,22 @@ class PromptFileNameTest {
         )
     }
 
+    @Test
+    fun aPageEndsWhereWithWebEndsItSoAFullWidthPathFails() {
+        // Codex's a-r4 S3: `{{web}}/ｓｈｏｐ/cart` loaded, yet withWeb replaces only `{{web}}/` before `ｓｈｏｐ`.
+        val ascii = loader.tasks(taskDir("ascii-page", Cell("打开 {{web}}/shop/cart"))).single()
+        assertEquals(
+            listOf("打开 http://127.0.0.1:43123/shop/cart", link("fullwidth-page", "ｓｈｏｐ/cart")),
+            listOf(ascii.withWeb(PORT)) + outcome("fullwidth-page", Cell("打开 {{web}}/ｓｈｏｐ/cart")),
+        )
+    }
+
     /** The problems of [cell]'s task file, alone in the directory [name], or [LOADED] with its prompt kept. */
     private fun outcome(
         name: String,
         cell: Cell,
     ): List<String> {
-        val taskDir = Files.createDirectories(dir.resolve(name))
-        val pushes = cell.files.joinToString("") { "\n  - file: {name: $it, from: temp-1.txt}" }
-        val text = sampleTask(SAMPLE_PROMPT, "prompt: '${cell.prompt}'").replace(SAMPLE_HOME, "$SAMPLE_HOME$pushes")
-        taskDir.resolve(FILE_NAME).writeText(text)
-        val failure = runCatching { loader.tasks(taskDir) }
+        val failure = runCatching { loader.tasks(taskDir(name, cell)) }
         val problems = (failure.exceptionOrNull() as? InvalidEvalFilesException)?.problems
         return when {
             problems != null -> problems.map { it.message.orEmpty() }
@@ -207,6 +213,18 @@ class PromptFileNameTest {
             failure.getOrThrow().single().prompt == cell.prompt -> listOf(LOADED)
             else -> listOf("loaded with another prompt")
         }
+    }
+
+    /** The directory [name] holding [cell]'s task file alone. */
+    private fun taskDir(
+        name: String,
+        cell: Cell,
+    ): Path {
+        val taskDir = Files.createDirectories(dir.resolve(name))
+        val pushes = cell.files.joinToString("") { "\n  - file: {name: $it, from: temp-1.txt}" }
+        val text = sampleTask(SAMPLE_PROMPT, "prompt: '${cell.prompt}'").replace(SAMPLE_HOME, "$SAMPLE_HOME$pushes")
+        taskDir.resolve(FILE_NAME).writeText(text)
+        return taskDir
     }
 
     private fun link(
@@ -228,3 +246,4 @@ private const val FILE_NAME = "sample-task.yaml"
 private const val SAMPLE_PROMPT = "prompt: 把屏幕自动关闭的时间改成 1 分钟。"
 private const val SAMPLE_HOME = "  - home: {}"
 private const val LOADED = "loaded"
+private const val PORT = 43_123
