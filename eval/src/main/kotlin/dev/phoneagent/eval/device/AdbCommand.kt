@@ -116,9 +116,10 @@ internal data class ContentDelete(
 /**
  * `content write` of [request] to the debug provider's `config` (design §5.4): the request, with its
  * key, goes on stdin and into no argument; [toString] shows only its size. It has at most
- * [MAX_STDIN_BYTES] bytes, one page, or [IllegalArgumentException]: every pipe's buffer holds a page,
- * so writing it always fits at once, and the write never waits for adb, nor destroying adb for the
- * write. A config request is far smaller, about 1 KiB with long fields.
+ * [MAX_STDIN_BYTES] bytes, the harness's own limit, or [IllegalArgumentException] here, when the
+ * command is made, before any adb starts. A config request is far smaller: 262 bytes with the
+ * defaults, 2076 with a key of 1024 characters and model names of 256. Whether writing it waits for
+ * adb is in [MAX_STDIN_BYTES].
  */
 internal class ContentWriteStdin(
     request: ByteArray,
@@ -409,10 +410,13 @@ private fun requireOtherApp(pkg: String) =
 private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a port" }
 
 /**
- * The most bytes a command's stdin has: one page, 4096 bytes, which a pipe's buffer always holds. A
- * pipe on Linux has at least one page even once its user is past `pipe-user-pages-soft` (then a new
- * pipe gets one or two pages, not the 64 KiB of 16), and a small pipe on macOS is one page. So the
- * stdin goes into an empty pipe in one write, whatever adb reads; more has no such promise.
+ * The most bytes a command's stdin has: 4096, the harness's own limit, about twice a config request
+ * with a key of 1024 characters ([ContentWriteStdin]); a larger one fails when its command is made.
+ * On Linux a pipe has at least one page even once its user is past `pipe-user-pages-soft` (then a
+ * new pipe gets one or two pages, not the 64 KiB of 16), so the stdin goes into the empty pipe in one
+ * write, whatever adb reads. On macOS a new pipe starts at 512 bytes (PIPE_BUF) and grows to hold a
+ * write while the system's pipe memory is below `kern.ipc.maxpipekva`; past that it does not grow,
+ * and a stdin of more than 512 bytes waits until adb reads it or ends.
  */
 internal const val MAX_STDIN_BYTES: Int = 4096
 
