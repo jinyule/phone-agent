@@ -119,14 +119,14 @@ internal data class ContentDelete(
  * [MAX_STDIN_BYTES] bytes, the harness's own limit, or [IllegalArgumentException] here, when the
  * command is made, before any adb starts. A config request is far smaller: 262 bytes with the
  * defaults, 2076 with a key of 1024 characters and model names of 256. Whether writing it waits for
- * adb is in [MAX_STDIN_BYTES].
+ * a reader of the pipe is in [MAX_STDIN_BYTES].
  */
 internal class ContentWriteStdin(
     request: ByteArray,
 ) : AdbCommand() {
     init {
         require(request.size <= MAX_STDIN_BYTES) {
-            "a request of ${request.size} bytes is more than the $MAX_STDIN_BYTES that surely fit in a pipe's buffer"
+            "a request of ${request.size} bytes is more than $MAX_STDIN_BYTES, the harness's own limit on a stdin"
         }
     }
 
@@ -416,7 +416,9 @@ private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a po
  * new pipe gets one or two pages, not the 64 KiB of 16), so the stdin goes into the empty pipe in one
  * write, whatever adb reads. On macOS a new pipe starts at 512 bytes (PIPE_BUF) and grows to hold a
  * write while the system's pipe memory is below `kern.ipc.maxpipekva`; past that it does not grow,
- * and a stdin of more than 512 bytes waits until adb reads it or ends.
+ * and a stdin of more than 512 bytes waits until a reader takes the data in or the last read end is
+ * closed. adb's descendants inherit the read end, so adb ending need not end the wait, and cleaning up
+ * the stdin may then run past the run's deadline.
  */
 internal const val MAX_STDIN_BYTES: Int = 4096
 

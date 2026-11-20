@@ -26,9 +26,11 @@ import kotlin.concurrent.thread
  * Only the process is destroyed, not what it started: an adb server it forks must live on. Such a
  * descendant keeps the pipes it inherited, so the thread reading an output it holds lives until it
  * closes it or ends, after [run] returned. A stdin has at most [MAX_STDIN_BYTES], so it goes into its
- * pipe in one write, and neither the write nor destroying the process waits for adb, unless macOS's
- * pipe memory is used up (`kern.ipc.maxpipekva`): then a stdin of more than 512 bytes waits until
- * adb reads it or ends ([MAX_STDIN_BYTES]).
+ * pipe in one write, and neither the write nor destroying the process waits for a reader, unless
+ * macOS's pipe memory is used up (`kern.ipc.maxpipekva`): then a stdin of more than 512 bytes waits
+ * until a reader takes the data in or the last read end is closed ([MAX_STDIN_BYTES]). A descendant
+ * of adb that inherited the read end keeps it open after adb ends, so cleaning up the stdin may run
+ * past the deadline.
  */
 @ExcludeFromCoverage(reason = "spawns the host adb binary")
 internal class ProcessAdb(

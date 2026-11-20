@@ -88,7 +88,7 @@ class ProcessAdbGrandchildTest {
             .toSet()
 
     private fun tooBig(size: Int): String =
-        "a request of $size bytes is more than the $MAX_STDIN_BYTES that surely fit in a pipe's buffer"
+        "a request of $size bytes is more than $MAX_STDIN_BYTES, the harness's own limit on a stdin"
 }
 
 private const val SERIAL = "emulator-5554"
