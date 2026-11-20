@@ -10,9 +10,11 @@ import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.node
 import dev.phoneagent.app.adapters.screen.window
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -30,8 +32,9 @@ import org.junit.runner.RunWith
  * the user had opened it on the main display, and a later take-back does not mute them there. The
  * top window the packages are read from is read before the surfaces' lock is taken: a caller
  * cancelled meanwhile moves nothing, and a release asked for meanwhile does not wait for it. A
- * package read on another task than the one moved does not go with it (r3 T3). The drop itself is
- * in [HelperSurfacesTest].
+ * package read on another task than the one moved does not go with it (r3 T3), and a helper that
+ * does not say which task that is makes the display unavailable. The drop itself is in
+ * [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutDroppedTest {
@@ -212,6 +215,38 @@ class HandOutDroppedTest {
                     "handoff: helper {com.mail=true, com.browser=false, com.news=true}, " +
                     "muted for the task [com.mail, com.news]",
                 "$dropped; after com.news's handoff: helper ${helper.muted}, muted for the task ${held.mutes()}",
+            )
+        }
+
+    @Test
+    fun aHandOutWhoseLookAtTheTaskOnTopBeforeTheLockIsNotAnsweredMovesNothing() =
+        runTest {
+            // WP14 D PR1 r3 T3: the helper call the read before the lock adds fails as the one in
+            // the hand-out does: the display is unavailable, and nothing moved.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            var looks = 0
+            helper.onCall = { call ->
+                if (call == "topTask $display" && ++looks == 1) {
+                    throw HelperCallException("$call: the helper is gone", IllegalStateException("gone"))
+                }
+            }
+
+            val got =
+                try {
+                    "handed out ${surfaces.handToUser(task, HandoffKind.LOGIN).token}"
+                } catch (unavailable: ScreenUnavailableException) {
+                    "unavailable: ${unavailable.message}"
+                }
+
+            assertEquals(
+                "unavailable: topTask $display: the helper is gone; " +
+                    "looks 1, moves [], muted {com.mail=true}, handed null",
+                "$got; looks $looks, moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
+                    "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}",
             )
         }
 
