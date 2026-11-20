@@ -20,11 +20,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.app.setup.AutoSetupActions
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
 import dev.phoneagent.app.setup.PairingActions
 import dev.phoneagent.app.setup.PairingDigits
+import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupConfig
 import dev.phoneagent.app.setup.SetupFacts
@@ -92,6 +94,17 @@ class SetupDestinationTest {
 
     private val pairing = FakePairing()
 
+    /** What the page asked of the automatic steps, in order. */
+    private class FakeAutoSetup : AutoSetupActions {
+        val asked = mutableListOf<String>()
+
+        override fun agree() {
+            asked += "agree"
+        }
+    }
+
+    private val autoSetup = FakeAutoSetup()
+
     /** Runs the monitor's reads where they are asked for, so the page has them at once. */
     private val inline = Executor(Runnable::run).asCoroutineDispatcher()
 
@@ -101,6 +114,7 @@ class SetupDestinationTest {
                 SetupMonitor(source, scope, inline, SetupConfig(), { launches++ }, { "diagnostics ${it.facts.sdk}" })
             },
             { pairing },
+            { autoSetup },
         )
 
     /** The activity the page shows in, for the permission request. */
@@ -135,6 +149,21 @@ class SetupDestinationTest {
         compose.onNodeWithTag(retry).performClick()
         compose.waitForIdle()
         assertEquals(1, launches)
+    }
+
+    @Test
+    fun `start, on the card or on a step, agrees to the automatic steps and opens nothing`() {
+        source.facts = SET_UP.copy(autoSetupAgreed = false, accessibilityListed = false)
+        show()
+        scrollTo(SetupTags.AGREE)
+        compose.onNodeWithTag(SetupTags.AGREE).performClick()
+        val onStep = SetupTags.action(SetupStep.PERMISSION, SetupAction.START_AUTO_SETUP)
+        scrollTo(onStep)
+        compose.onNodeWithTag(onStep).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("agree", "agree"), autoSetup.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(0, launches)
     }
 
     @Test

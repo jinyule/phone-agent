@@ -12,8 +12,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.AutoSetupActions
 import dev.phoneagent.app.setup.PairingActions
 import dev.phoneagent.app.setup.PairingDigits
+import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupCoordinator
 import dev.phoneagent.app.setup.SetupMonitor
 import dev.phoneagent.app.setup.SetupState
@@ -23,11 +25,13 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The setup screens' state: the phone's setup as a [SetupMonitor] made in [viewModelScope] reads
  * it ([monitorIn]), watched while a screen shows it. The pairing the user starts runs in the
- * process's [pairing], so leaving the screen cuts it off nowhere.
+ * process's [pairing], and the automatic steps in its [autoSetup], so leaving the screen cuts them
+ * off nowhere.
  */
 internal class SetupViewModel(
     monitorIn: (CoroutineScope) -> SetupMonitor,
     private val pairing: () -> PairingActions,
+    private val autoSetup: () -> AutoSetupActions,
 ) : ViewModel() {
     private val monitor = monitorIn(viewModelScope)
 
@@ -44,12 +48,35 @@ internal class SetupViewModel(
         monitor.retry()
     }
 
+    /** Does [action] when only the view model has a part in it ([retry], [agree]); `false` for any other. */
+    fun handled(action: SetupAction): Boolean =
+        when {
+            action == SetupAction.RETRY_LAUNCH -> {
+                retry()
+                true
+            }
+
+            action == SetupAction.START_AUTO_SETUP -> {
+                agree()
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
+
     /** "Copy diagnostics" now, or `null` before the first read. */
     fun diagnostics(): String? = monitor.diagnostics()
 
     /** The user goes to pair ([dev.phoneagent.app.setup.SetupAction.START_PAIRING]). */
     fun startPairing() {
         pairing().start()
+    }
+
+    /** The user agreed to the automatic steps ([SetupAction.START_AUTO_SETUP]). */
+    fun agree() {
+        autoSetup().agree()
     }
 
     /** A screen is back: a search for the pairing dialog goes on longer. */
@@ -71,7 +98,11 @@ internal class SetupViewModel(
             viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
-                    SetupViewModel({ scope -> SetupMonitor.of(app, scope) }, { SetupCoordinator.of(app).pairing })
+                    SetupViewModel(
+                        { scope -> SetupMonitor.of(app, scope) },
+                        { SetupCoordinator.of(app).pairing },
+                        { SetupCoordinator.of(app).autoSetup.actions },
+                    )
                 }
             }
     }

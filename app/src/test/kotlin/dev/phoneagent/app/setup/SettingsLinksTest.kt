@@ -313,6 +313,7 @@ class SettingsLinksTest {
                     (Settings.ACTION_APPLICATION_DETAILS_SETTINGS to Uri.parse("package:$PACKAGE")),
                 SetupAction.RETRY_LAUNCH to null,
                 SetupAction.COPY_DIAGNOSTICS to null,
+                SetupAction.START_AUTO_SETUP to null,
             )
     }
 }

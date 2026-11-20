@@ -8,6 +8,8 @@ internal object SetupTags {
     const val BANNER = "setup.banner"
     const val LIST = "setup.list"
     const val COPY = "setup.copy"
+    const val AGREEMENT = "setup.agreement"
+    const val AGREE = "setup.agreement.start"
     const val PAIRING_CODE = "setup.pairing.code"
     const val PAIRING_PORT = "setup.pairing.port"
     const val PAIRING_SUBMIT = "setup.pairing.submit"

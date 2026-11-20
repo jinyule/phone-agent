@@ -49,6 +49,7 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.OPEN_APP_INFO -> R.string.setup_action_app_info
         SetupAction.RETRY_LAUNCH -> R.string.setup_action_retry
         SetupAction.COPY_DIAGNOSTICS -> R.string.setup_copy_diagnostics
+        SetupAction.START_AUTO_SETUP -> R.string.setup_action_start_auto_setup
     }
 
 @StringRes

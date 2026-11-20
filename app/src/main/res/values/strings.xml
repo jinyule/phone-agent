@@ -311,7 +311,7 @@
     <string name="setup_issue_too_many_early_exits">The enhanced service quit soon after starting several times in a row, so automatic starts are paused. Tap Retry, and see the notes on background limits for your phone model.</string>
     <string name="setup_issue_identity_unreadable">This app\'s pairing key cannot be read (the system key store failed). This may pass: try again. If it keeps failing, pair again, which makes a new key.</string>
     <string name="setup_issue_unexpected_failure">Starting the enhanced service failed unexpectedly. Try again. If it keeps failing, you can copy the diagnostics and send them to us.</string>
-    <string name="setup_issue_permission_missing">This app may not change secure settings yet, so it cannot turn its accessibility service on by itself. Turn it on by hand in the accessibility settings.</string>
+    <string name="setup_issue_permission_missing">This app may not change secure settings yet, so it cannot turn its accessibility service on by itself. Tap Start to let it set this up, or turn the service on by hand in the accessibility settings.</string>
     <string name="setup_issue_permission_grant_failed">The system did not give this app the permission to change secure settings. Some phones block it: on MIUI, for one, turn on USB debugging (Security settings) in the developer options. Or turn the accessibility service on by hand.</string>
     <string name="setup_issue_permission_grant_refused">Internal error: the enhanced service may not grant this app the permission. Copy the diagnostics and report it to us.</string>
     <string name="setup_issue_accessibility_off">The accessibility service is off. Turn on PhoneAgent in the accessibility settings.</string>
@@ -324,6 +324,9 @@
     <string name="setup_action_accessibility">Open accessibility settings</string>
     <string name="setup_action_app_info">Open app info</string>
     <string name="setup_action_retry">Retry</string>
+    <string name="setup_action_start_auto_setup">Start</string>
+    <string name="setup_agreement_title">Set up automatically</string>
+    <string name="setup_agreement_text">Tap Start and PhoneAgent sets itself up: once paired, it starts its enhanced service over wireless debugging; the enhanced service gives the app the permission to change secure settings; with it, the app turns on its own accessibility service, and turns it off and on again when the system leaves it stuck. If you turn the accessibility service off yourself, the app does not turn it back on.</string>
     <string name="setup_retrying">Retrying…</string>
     <string name="setup_settings_unavailable">The system settings cannot be opened from here. Please open Settings yourself.</string>
     <string name="setup_mode_background_screen">Tasks run on a background screen, out of your way.</string>

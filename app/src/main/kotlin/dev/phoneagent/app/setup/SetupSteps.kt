@@ -100,7 +100,7 @@ internal enum class SetupIssue {
 
     /**
      * The helper runs but the app may not write secure settings, and the user has not agreed to
-     * the automatic steps: accessibility must be turned on by hand.
+     * the automatic steps: they start them, or turn accessibility on by hand.
      */
     PERMISSION_MISSING,
 
@@ -120,7 +120,10 @@ internal enum class SetupIssue {
     BACKGROUND_SCREEN_CREATE_FAILED,
 }
 
-/** What the user can do from a step; none of these writes a setting. */
+/**
+ * What the user can do from a step. Only [START_AUTO_SETUP] leads to settings written: it is the
+ * user's agreement to the automatic steps, which write them (design §2.5).
+ */
 internal enum class SetupAction {
     /**
      * Pair: search for the pairing dialog, post the pairing notification and open the developer
@@ -148,6 +151,12 @@ internal enum class SetupAction {
 
     /** The page's own "copy diagnostics", on a card whose only way on is to report it. */
     COPY_DIAGNOSTICS,
+
+    /**
+     * "Start": the user agrees to the automatic steps, the grant and accessibility ([AutoSetup]),
+     * from now on and across processes.
+     */
+    START_AUTO_SETUP,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -185,13 +194,16 @@ internal data class PairingView(
 
 /**
  * The setup as shown: every step in order ([SetupStep]), where tasks run, and the pairing panel
- * ([pairing], `null` when it is not shown).
+ * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
+ * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
+ * on), before they agreed, while the permission or accessibility is to do.
  */
 internal data class SetupView(
     val steps: List<StepView>,
     val mode: SetupMode,
     val modeReason: ModeReason?,
     val pairing: PairingView? = null,
+    val askAgreement: Boolean = false,
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -283,14 +295,16 @@ internal data class SetupConfig(
  * - The helper step reads the last launch ([SetupFacts.launch]) for why there is none.
  * - Until the app grants itself WRITE_SECURE_SETTINGS, the permission is only needed for
  *   accessibility: not once accessibility is on. Once the user agreed, the helper is asked for it
- *   ([SetupFacts.grant]); before, it says to turn accessibility on by hand.
+ *   ([SetupFacts.grant]); before, the permission and accessibility offer to start the automatic
+ *   steps, or to turn accessibility on by hand, and the page asks for the agreement
+ *   ([SetupView.askAgreement]). Below 14 there are no automatic steps.
  */
 internal class SetupSteps(
     private val config: SetupConfig,
 ) {
     fun evaluate(facts: SetupFacts): SetupView {
-        val accessibility = accessibility(facts)
         if (facts.sdk < BACKGROUND_SCREEN_SDK) {
+            val accessibility = accessibility(facts, whole = false)
             val steps =
                 SetupStep.entries.map { step ->
                     if (step == SetupStep.ACCESSIBILITY) accessibility else StepView(step, StepStatus.NOT_NEEDED)
@@ -298,6 +312,8 @@ internal class SetupSteps(
             return SetupView(steps, SetupMode.MAIN_SCREEN, ModeReason.API_TOO_OLD)
         }
         val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
+        val accessibility = accessibility(facts, whole = true)
+        val permission = permission(facts, accessibility.status == StepStatus.DONE)
         val steps =
             listOf(
                 wifi(facts),
@@ -311,14 +327,15 @@ internal class SetupSteps(
                 ),
                 pairing(facts),
                 helper(facts),
-                permission(facts, accessibility.status == StepStatus.DONE),
+                permission,
                 accessibility,
                 backgroundScreen(facts.capability),
             )
         val capability = facts.capability
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
-        val view = SetupView(steps, mode, reason)
+        val toDo = permission.status == StepStatus.TODO || accessibility.status == StepStatus.TODO
+        val view = SetupView(steps, mode, reason, askAgreement = !facts.autoSetupAgreed && toDo)
         return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
     }
 
@@ -478,17 +495,6 @@ internal class SetupSteps(
         }
     }
 
-    private fun accessibility(facts: SetupFacts): StepView {
-        val step = SetupStep.ACCESSIBILITY
-        return when {
-            facts.accessibilityListed && facts.accessibilityConnected -> StepView(step, StepStatus.DONE)
-            facts.accessibilitySwitch == SwitchStage.SWITCHING -> StepView(step, StepStatus.WORKING)
-            facts.accessibilityListed -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
-            facts.sdk >= RESTRICTED_SETTINGS_SDK -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF_RESTRICTED)
-            else -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF)
-        }
-    }
-
     private fun backgroundScreen(capability: SurfaceCapability?): StepView {
         val step = SetupStep.BACKGROUND_SCREEN
         return when (capability) {
@@ -526,12 +532,44 @@ internal class SetupSteps(
             }
         }
     }
+}
 
-    private fun view(
-        step: SetupStep,
-        status: StepStatus,
-        issue: SetupIssue?,
-    ): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
+/** [step] with [issue]'s actions. */
+private fun view(
+    step: SetupStep,
+    status: StepStatus,
+    issue: SetupIssue?,
+): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
+
+/**
+ * Accessibility. On the [whole] setup (Android 14 on), a service that is off offers to start the
+ * automatic steps too, until the user agreed; below, it is turned on by hand only.
+ */
+private fun accessibility(
+    facts: SetupFacts,
+    whole: Boolean,
+): StepView {
+    val step = SetupStep.ACCESSIBILITY
+    return when {
+        facts.accessibilityListed && facts.accessibilityConnected -> {
+            StepView(step, StepStatus.DONE)
+        }
+
+        facts.accessibilitySwitch == SwitchStage.SWITCHING -> {
+            StepView(step, StepStatus.WORKING)
+        }
+
+        facts.accessibilityListed -> {
+            view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
+        }
+
+        else -> {
+            val restricted = facts.sdk >= RESTRICTED_SETTINGS_SDK
+            val issue = if (restricted) SetupIssue.ACCESSIBILITY_OFF_RESTRICTED else SetupIssue.ACCESSIBILITY_OFF
+            val start = if (whole && !facts.autoSetupAgreed) listOf(SetupAction.START_AUTO_SETUP) else emptyList()
+            StepView(step, StepStatus.TODO, issue, start + actions(issue))
+        }
+    }
 }
 
 /**
@@ -592,7 +630,7 @@ private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
     }
 
 /** What the user can do about [issue]. */
-@Suppress("LongMethod") // One flat branch per issue, kept exhaustive by the compiler.
+@Suppress("LongMethod", "CyclomaticComplexMethod") // One flat branch per issue, kept exhaustive by the compiler.
 internal fun actions(issue: SetupIssue): List<SetupAction> =
     when (issue) {
         SetupIssue.NO_WIFI -> {
@@ -631,7 +669,12 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.COPY_DIAGNOSTICS)
         }
 
-        SetupIssue.PERMISSION_MISSING, SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
+        // Not agreed yet: start the automatic steps, or turn accessibility on by hand.
+        SetupIssue.PERMISSION_MISSING -> {
+            listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         }
 

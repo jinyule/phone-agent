@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -35,6 +36,7 @@ import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.setup.report
 import dev.phoneagent.core.ports.SurfaceCapability
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,6 +134,19 @@ class SetupScreenTest {
         scrollTo(SetupTags.COPY)
         text(R.string.setup_mode_main_screen).assertDoesNotExist()
         text(R.string.setup_mode_background_screen).assertDoesNotExist()
+    }
+
+    @Test
+    fun `what the automatic steps do shows above the steps while the page asks, and start agrees to them`() {
+        show(stateOf(SET_UP))
+        compose.onNodeWithTag(SetupTags.AGREEMENT).assertDoesNotExist()
+        show(stateOf(SET_UP.copy(autoSetupAgreed = false, accessibilityListed = false)))
+        text(R.string.setup_agreement_text).assertExists()
+        val card = compose.onNodeWithTag(SetupTags.AGREEMENT).getBoundsInRoot()
+        val first = compose.onNodeWithTag(SetupTags.step(SetupStep.WIFI)).getBoundsInRoot()
+        assertTrue("$card above $first", card.bottom <= first.top)
+        compose.onNodeWithTag(SetupTags.AGREE).performClick()
+        assertEquals(listOf(SetupAction.START_AUTO_SETUP), actions)
     }
 
     @Test

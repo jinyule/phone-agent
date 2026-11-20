@@ -66,7 +66,7 @@ internal object SettingsLinks {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             }
 
-            SetupAction.RETRY_LAUNCH, SetupAction.COPY_DIAGNOSTICS -> {
+            SetupAction.RETRY_LAUNCH, SetupAction.COPY_DIAGNOSTICS, SetupAction.START_AUTO_SETUP -> {
                 null
             }
         }

@@ -145,7 +145,7 @@ class HelperStepTest {
                         SetupStep.PERMISSION,
                         StepStatus.TODO,
                         SetupIssue.PERMISSION_MISSING,
-                        listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                        listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                     ),
                 ),
             ),
@@ -316,7 +316,8 @@ class HelperStepTest {
                 SetupIssue.TOO_MANY_EARLY_EXITS to retry,
                 SetupIssue.IDENTITY_UNREADABLE to retry,
                 SetupIssue.UNEXPECTED_FAILURE to retry,
-                SetupIssue.PERMISSION_MISSING to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.PERMISSION_MISSING to
+                    listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.PERMISSION_GRANT_FAILED to
                     listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS),
                 SetupIssue.PERMISSION_GRANT_REFUSED to copy,

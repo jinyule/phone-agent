@@ -53,8 +53,9 @@ import dev.phoneagent.app.setup.StepView
 
 /**
  * The setup page of [viewModel]: its buttons open system settings, retry a launch, copy the
- * diagnostics or start pairing (which also opens the developer options); when not even the
- * settings home opens, a toast asks the user to open the settings themselves.
+ * diagnostics, start pairing (which also opens the developer options) or agree to the automatic
+ * steps; when not even the settings home opens, a toast asks the user to open the settings
+ * themselves.
  * It reads the setup again whenever it comes back, from the system settings above all, and a
  * search for the pairing dialog goes on longer then.
  *
@@ -88,26 +89,24 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         state = state,
         copied = copied,
         onAction = { action ->
-            when {
-                action == SetupAction.RETRY_LAUNCH -> {
-                    viewModel.retry()
-                }
+            if (!viewModel.handled(action)) {
+                when {
+                    action == SetupAction.COPY_DIAGNOSTICS -> {
+                        copy()
+                    }
 
-                action == SetupAction.COPY_DIAGNOSTICS -> {
-                    copy()
-                }
+                    action == SetupAction.START_PAIRING && explanation == Explanation.DUE &&
+                        notificationsToAsk(context) != null -> {
+                        explanation = Explanation.SHOWN
+                    }
 
-                action == SetupAction.START_PAIRING && explanation == Explanation.DUE &&
-                    notificationsToAsk(context) != null -> {
-                    explanation = Explanation.SHOWN
-                }
+                    action == SetupAction.START_PAIRING -> {
+                        pair()
+                    }
 
-                action == SetupAction.START_PAIRING -> {
-                    pair()
-                }
-
-                !SettingsLinks.open(context, action) -> {
-                    unavailable(context)
+                    !SettingsLinks.open(context, action) -> {
+                        unavailable(context)
+                    }
                 }
             }
         },
@@ -205,9 +204,10 @@ internal fun SetupBanner(
 
 /**
  * The setup as a list of the steps this phone needs, each with where it stands, what is wrong and
- * what the user can do; where tasks run; and "copy diagnostics", [copied] once done. The pairing
- * step has the pairing panel while it is to do ([SetupView.pairing]); a code typed there goes to
- * [onPair], with the port typed or `null`.
+ * what the user can do; where tasks run; and "copy diagnostics", [copied] once done. Above the
+ * steps, while the page asks for it ([SetupView.askAgreement]), what the automatic steps do, with
+ * "start". The pairing step has the pairing panel while it is to do ([SetupView.pairing]); a code
+ * typed there goes to [onPair], with the port typed or `null`.
  */
 @Composable
 internal fun SetupScreen(
@@ -227,6 +227,7 @@ internal fun SetupScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Text(stringResource(R.string.setup_intro), modifier = Modifier.padding(top = 16.dp)) }
+        if (view.askAgreement) item { Agreement(onAction) }
         items(view.steps.filter { it.status != StepStatus.NOT_NEEDED }, key = { it.step }) { step ->
             StepCard(step, current = step.step == view.current?.step, retrying = state.retrying, onAction) {
                 if (step.step == SetupStep.PAIRING) view.pairing?.let { PairingPanel(it, onAction, onPair) }
@@ -273,6 +274,20 @@ private fun StepCard(
                 }
             }
             more()
+        }
+    }
+}
+
+/** What the automatic steps do, and "start", which is the user's agreement to them (design §2.5). */
+@Composable
+private fun Agreement(onAction: (SetupAction) -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().testTag(SetupTags.AGREEMENT)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.setup_agreement_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.setup_agreement_text), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { onAction(SetupAction.START_AUTO_SETUP) }, modifier = Modifier.testTag(SetupTags.AGREE)) {
+                Text(stringResource(actionText(SetupAction.START_AUTO_SETUP)))
+            }
         }
     }
 }

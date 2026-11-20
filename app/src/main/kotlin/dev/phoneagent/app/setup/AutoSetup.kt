@@ -68,6 +68,12 @@ internal data class AutoSetupState(
     val accessibility: SwitchStage? = null,
 )
 
+/** What the setup screens ask of the automatic steps ([AutoSetup.actions] in the app); each returns at once. */
+internal interface AutoSetupActions {
+    /** The user agreed to them ([SetupAction.START_AUTO_SETUP]). */
+    fun agree()
+}
+
 /** Whether the user agreed to the automatic steps; kept across processes. */
 internal interface AgreementNote {
     fun read(): Boolean
@@ -109,6 +115,14 @@ internal class AutoSetup(
 
     /** Where the automatic steps stand. */
     val state: StateFlow<AutoSetupState> get() = current
+
+    /** What the screens ask of these steps. */
+    val actions: AutoSetupActions =
+        object : AutoSetupActions {
+            override fun agree() {
+                this@AutoSetup.agree()
+            }
+        }
 
     /** Watches the helper from now on, and asks the one connected now. */
     fun start(): Job =
