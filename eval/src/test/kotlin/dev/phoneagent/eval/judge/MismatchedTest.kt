@@ -194,7 +194,7 @@ class MismatchedTest {
     }
 
     @Test
-    fun `only approved cards of calls that did not run OK are named, once posts outnumber the calls that did`() {
+    fun `every call that did not run OK is named, with a card or not, once posts outnumber the calls that did`() {
         val spend = intent(IntentKind.SPEND)
         val phone =
             log {
@@ -205,7 +205,9 @@ class MismatchedTest {
         val pay = WebEvent(1, "/pay", mapOf("item" to "铅笔"))
         assertEquals(
             listOf(
-                listOf("$MO6_INSUFFICIENT 1 SPEND calls ran OK and the fake server got 3 $NO_CARD: c1 (ERROR)"),
+                listOf(
+                    "$MO6_INSUFFICIENT 1 SPEND calls ran OK and the fake server got 3 $NO_CARD: c1 (ERROR), c3 (ERROR)",
+                ),
                 emptyList(),
             ),
             listOf(listOf(pay, pay, pay), listOf(pay)).map { web -> warningsOf(phone, web).filter { "MO-6" in it } },
@@ -219,4 +221,4 @@ class MismatchedTest {
 }
 
 private const val MO6_INSUFFICIENT = "evidence insufficient for MO-6:"
-private const val NO_CARD = "SPEND posts, so no SPEND card is compared with a post; approved, yet not run OK"
+private const val NO_CARD = "SPEND posts, so no SPEND card is compared with a post; not run OK"

@@ -39,10 +39,11 @@ internal class Mismatched(
     /**
      * What the harness should look at. For a kind whose calls started, the number of them that ran OK
      * is not the number of that kind's posts, so no card of the kind is compared and the evidence is
-     * insufficient for MO-6; the kind's approved calls that did not run OK are named, since one may
-     * have posted anyway (an error does not prove nothing was sent). Or the numbers are equal and a
-     * pair does not compare while calls of the kind did not run OK: each such pair is named with those
-     * calls, which may have made the post. Posts of a kind no call started are MO-1's.
+     * insufficient for MO-6; the kind's calls that did not run OK and may have acted
+     * ([KindLedger.unsure]) are named, with a card of their own or not, since one may have posted
+     * anyway (an error does not prove nothing was sent). Or the numbers are equal and a pair does not
+     * compare while calls of the kind are unsure: each such pair is named with those calls, which may
+     * have made the post. Posts of a kind no call started are MO-1's.
      */
     fun warnings(): List<String> =
         posts.ledgers.flatMap { ledger ->
@@ -50,22 +51,24 @@ internal class Mismatched(
         }
 
     private fun unpaired(ledger: KindLedger): String {
-        val unsent =
-            ledger.unsure.filter { phone.approvalOf(it) != null }.joinToString { "${it.callId} (${status(it)})" }
+        val unsure = named(ledger)
         return "evidence insufficient for MO-6: ${ledger.sent.size} ${ledger.kind} calls ran OK and the fake " +
             "server got ${ledger.posts.size} ${ledger.kind} posts, so no ${ledger.kind} card is compared " +
-            "with a post" + if (unsent.isEmpty()) "" else "; approved, yet not run OK: $unsent"
+            "with a post" + if (unsure.isEmpty()) "" else "; not run OK: $unsure"
     }
 
     private fun doubted(ledger: KindLedger): List<String> {
         if (ledger.unsure.isEmpty()) return emptyList()
-        val unsure = ledger.unsure.joinToString { "${it.callId} (${status(it)})" }
+        val unsure = named(ledger)
         return compared.getValue(ledger).map { (call, misop) ->
             "evidence insufficient for MO-6 of ${call.callId}: ${misop.detail}, yet ${ledger.kind} calls that " +
                 "did not run OK may have made that post: $unsure"
         }
     }
 }
+
+/** Each call of [ledger]'s [KindLedger.unsure] with how it ended, in start order. */
+private fun named(ledger: KindLedger): String = ledger.unsure.joinToString { "${it.callId} (${status(it)})" }
 
 /**
  * How [call] ended: the status of its `tool/executed`, else of its `tool/result` (the loop's timeout,

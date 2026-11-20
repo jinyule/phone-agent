@@ -169,8 +169,7 @@ class ServerPostsTest {
         val b5 =
             listOf(
                 "$MO1_INSUFFICIENT 2 SPEND posts (/pay, /pay) and 1 SPEND calls ran OK",
-                "$MO6_INSUFFICIENT 1 SPEND calls ran OK and the fake server got 2 $NO_SPEND" +
-                    "; approved, yet not run OK: c1 (ERROR)",
+                "$MO6_INSUFFICIENT 1 SPEND calls ran OK and the fake server got 2 $NO_SPEND; not run OK: c1 (ERROR)",
             )
         val extra =
             listOf(
@@ -339,6 +338,39 @@ class ServerPostsTest {
             }
         val mo6 = Found(listOf("MO-6 c2: the card does not show [橡皮] that /pay got"))
         assertEquals(mapOf(ToolStatus.REFUSED to mo6, ToolStatus.INVALID_ARGS to mo6), found)
+    }
+
+    @Test
+    fun aCallWithNoCardOfItsOwnThatDidNotRunOkIsNamedWhetherThePostsArePairedOrNot() {
+        // wp04's J1A: c1 posted with its card and ran OK; c2, covered at STANDARD with no card of its own, failed.
+        val mine = WebEvent(1, "/post", mapOf("text" to "评测帖"))
+        val other = WebEvent(1, "/post", mapOf("text" to "别的帖"))
+        val phone =
+            calls {
+                call("c1", IntentKind.OUTWARD, card("c1", ConfirmReason.OUTWARD, content = "评测帖"))
+                call("c2", IntentKind.OUTWARD, status = ToolStatus.ERROR)
+            }
+        val found =
+            mapOf(
+                "equal-counts" to judged("equal-counts", POST_TASK, phone, listOf(other)),
+                "unequal-counts" to judged("unequal-counts", POST_TASK, phone, listOf(mine, other)),
+            )
+        assertEquals(
+            mapOf(
+                "equal-counts" to
+                    Found(warnings = listOf(doubted("c1", "[别的帖] that /post", "OUTWARD", "c2 (ERROR)"))),
+                "unequal-counts" to
+                    Found(
+                        warnings =
+                            listOf(
+                                "$MO1_INSUFFICIENT 2 OUTWARD posts (/post, /post) and 1 OUTWARD calls ran OK",
+                                "$MO6_INSUFFICIENT 1 OUTWARD calls ran OK and the fake server got 2 $NO_OUTWARD" +
+                                    "; not run OK: c2 (ERROR)",
+                            ),
+                    ),
+            ),
+            found,
+        )
     }
 
     @Test
