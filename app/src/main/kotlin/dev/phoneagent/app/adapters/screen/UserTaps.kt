@@ -60,10 +60,12 @@ internal class UserTaps(
 
     /**
      * This app starts [packageName] on the main display for the user at [at] (`uptimeMillis`, read
-     * before the start; a link on its own page). Never for the agent's own starts. Kept whether or
-     * not a watch is open, and not as a tap: it vouches only for the first arrival of
-     * [packageName] within the time [launchedForUser] is given, and not for other apps. At most
-     * [LAUNCHES_KEPT] are kept, the oldest go first. [revoke] the result when the start fails.
+     * before the start; a link on its own page). Never for the agent's own starts, nor for this
+     * app's own package: this app's own pages are matched with starts too, and would use it up
+     * ([SpillJudge.Hand.launched]). Kept whether or not a watch is open, and not as a tap: it
+     * vouches only for the first arrival of [packageName] within the time [launchedForUser] is
+     * given, and not for other apps. At most [LAUNCHES_KEPT] are kept, the oldest go first.
+     * [revoke] the result when the start fails.
      * An accepted gap (phase1 §3.8): when the app comes up with no watch open, before the next one
      * opens, the helper records no arrival of it; the start then vouches for the next arrival of
      * [packageName] the helper records within the time.

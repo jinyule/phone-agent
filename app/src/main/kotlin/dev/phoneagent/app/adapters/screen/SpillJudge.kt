@@ -77,13 +77,13 @@ internal object SpillJudge {
     /**
      * What shows the user's own hand on the main display: their [taps], and [launched], whether
      * this app started an arrival for them ([UserTaps.launchedForUser]). [decide] asks [launched]
-     * once for each arrival it is given whose task was not started with this app, oldest first,
-     * also for one outside the watch or that is no spill (gone by the read, not an ordinary page,
-     * from another display), so that a start is matched with the first arrival of its app; also
-     * for the next pages of a task it said yes to, asked before they count as that task's while it
-     * stays on top ([MainArrival.sameTask]): a start of an app that has a task already mostly
-     * lands in it as a new page, the first arrival of that start. It is the only thing [decide]
-     * reads that is not pure.
+     * once for each arrival it is given, oldest first, also for one outside the watch or that is no
+     * spill (gone by the read, not an ordinary page, from another display, in a task started with
+     * this app: a page of another app it opened without a new task), so that a start is matched
+     * with the first arrival of its app; also for the next pages of a task it said yes to, asked
+     * before they count as that task's while it stays on top ([MainArrival.sameTask]): a start of
+     * an app that has a task already mostly lands in it as a new page, the first arrival of that
+     * start. It is the only thing [decide] reads that is not pure.
      */
     class Hand(
         val taps: List<Tap>,
@@ -140,14 +140,16 @@ internal object SpillJudge {
         val verdicts = LinkedHashMap<Int, Verdict>()
         // The tasks on top that this app started for the user: their next pages are theirs too.
         val launchedTasks = HashSet<Int>()
-        // A task started with this app: its page opened another app's in its own task, the user's link.
-        for (arrival in ordered.filter { it.basePackage != ownPackage }) {
+        for (arrival in ordered) {
             // Asked first, of every arrival read, so that this app's start is matched with the first
-            // arrival of its app, also one outside the watch or that is no spill, or a next page of a
-            // task this app started. A task on top again after another app is asked again.
+            // arrival of its app, also one outside the watch or that is no spill, in a task started
+            // with this app, or a next page of a task this app started. A task on top again after
+            // another app is asked again.
             val launched = user.launched(arrival) || (arrival.sameTask && arrival.taskId in launchedTasks)
             if (launched) launchedTasks += arrival.taskId else launchedTasks -= arrival.taskId
-            if (outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
+            // A task started with this app: its page opened another app's in its own task, the user's link.
+            val inOwnTask = arrival.basePackage == ownPackage
+            if (inOwnTask || outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
             if (launched || openedByTheUser(arrival, watch, userTaps, homeReturns)) {
                 // The user opened it again: what of its task spilled before is theirs now.
                 if (verdicts[arrival.taskId] is Verdict.PullBack) verdicts.remove(arrival.taskId)

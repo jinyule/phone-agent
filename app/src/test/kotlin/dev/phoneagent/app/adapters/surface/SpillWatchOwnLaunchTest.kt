@@ -9,6 +9,7 @@ import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.SnapshotOptions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -123,6 +124,46 @@ class SpillWatchOwnLaunchTest {
 
             assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
         }
+
+    @Test
+    fun aStartWhoseFirstArrivalIsAPageInThisAppsOwnTaskVouchesForNoOtherTaskOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 N1, finding K1 (C r5 L4): this app opens a page of Settings without a new
+            // task (an app's details page), so it lands in this app's own task, on top of this app's
+            // page; then another task of Settings comes up. anotherTaskOfTheAppThisAppStartedIsMovedBack
+            // is its control, the first arrival in a task of its own (wp04's control K1).
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = OWN_TASK
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 400).inThisAppsOwnTask())
+                rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    @Test
+    fun aPageInThisAppsOwnTaskWithNoStartUsesNothingUpAndIsNoSpillNorInUse() =
+        runTest(timeout = 30.seconds) {
+            // The cell above with no start (C r5 L4): the page in this app's task is neither moved
+            // nor the user's app in use, and it leaves the other task of Settings a spill.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = OWN_TASK
+            rig.inner.during = {
+                rig.up(settings.copy(at = SINCE + 400).inThisAppsOwnTask())
+                rig.up(settings.copy(taskId = 9, at = SINCE + 1_000))
+            }
+
+            val outcome = watch().act(rig.tap, null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    /** This arrival as a page turned in this app's own task, [OWN_TASK], on top of the main display. */
+    private fun MainArrival.inThisAppsOwnTask() =
+        copy(taskId = OWN_TASK, basePackage = rig.system.ownPackage, from = SpillJudge.MAIN, sameTask = true)
 
     @Test
     fun theNextPagesOfTheTaskThisAppStartedAreTheUsersToo() =
@@ -328,5 +369,8 @@ class SpillWatchOwnLaunchTest {
     private companion object {
         const val SETTINGS = "com.android.settings"
         const val VALID_MS = 2_000L
+
+        /** This app's own task, on top of the main display. */
+        const val OWN_TASK = 3
     }
 }
