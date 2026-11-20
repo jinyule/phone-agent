@@ -11,7 +11,8 @@ import kotlin.io.path.writeText
  * Prompts beside the names of the files a task pushes, and dots of other scripts, in task files loaded
  * from disk as the harness loads them: a file's name is taken out of the prompt only where nothing a
  * name or a link is made of touches it, so a domain that holds a pushed name still fails, and `。`, `．`,
- * `․`, `﹒` and `︒` between ASCII letters or digits are dots of a host name.
+ * `․`, `﹒` and `︒` between ASCII letters or digits are dots of a host name. A page stands apart from
+ * the words around it, and its path fits a link to the fake server.
  */
 class PromptFileNameTest {
     @TempDir
@@ -208,8 +209,128 @@ class PromptFileNameTest {
         // Codex's a-r4 S3: `{{web}}/ｓｈｏｐ/cart` loaded, yet withWeb replaces only `{{web}}/` before `ｓｈｏｐ`.
         val ascii = loader.tasks(taskDir("ascii-page", Cell("打开 {{web}}/shop/cart"))).single()
         assertEquals(
-            listOf("打开 http://127.0.0.1:43123/shop/cart", link("fullwidth-page", "ｓｈｏｐ/cart")),
+            listOf(
+                "打开 http://127.0.0.1:43123/shop/cart",
+                touches("fullwidth-page", "{{web}}/", "'ｓ' after"),
+                link("fullwidth-page", "ｓｈｏｐ/cart"),
+            ),
             listOf(ascii.withWeb(PORT)) + outcome("fullwidth-page", Cell("打开 {{web}}/ｓｈｏｐ/cart")),
+        )
+    }
+
+    @Test
+    fun aPageStandsApartFromTheWordsAroundIt() {
+        // wp04's a-r6 N2 and Codex's a-r6 S1: what touches a page joins the link withWeb puts there.
+        val cells =
+            mapOf(
+                "letter-before" to Cell("打开 x{{web}}/shop"),
+                "scheme-before" to Cell("打开 ftp{{web}}/shop"),
+                "fullwidth-letter-before" to Cell("打开 ｘ{{web}}/shop"),
+                "hyphen-before" to Cell("打开 -{{web}}/shop"),
+                "link-char-before" to Cell("打开 @{{web}}/shop"),
+                "fullwidth-colon-before" to Cell("打开网址：{{web}}/shop"),
+                "capital-after" to Cell("打开 {{web}}/Shop"),
+                "low-line-after" to Cell("打开 {{web}}/shop_cart"),
+                "latin-after" to Cell("打开 {{web}}/shopé"),
+                // A Cyrillic а (U+0430), which reads as an ASCII a.
+                "cyrillic-after" to Cell("打开 {{web}}/shopа"),
+                "fullwidth-digit-after" to Cell("打开 {{web}}/shop１"),
+                "fullwidth-tail" to Cell("打开 {{web}}/shop/ｃａｒｔ"),
+                // The name pushed is not taken out beside the page either.
+                "fullwidth-name-pushed" to Cell("打开 {{web}}/ｎｏｔｅｓ.txt", "ｎｏｔｅｓ.txt"),
+            )
+        assertEquals(
+            mapOf(
+                "letter-before" to listOf(touches("letter-before", "{{web}}/shop", "'x' before")),
+                "scheme-before" to listOf(touches("scheme-before", "{{web}}/shop", "'p' before")),
+                "fullwidth-letter-before" to listOf(touches("fullwidth-letter-before", "{{web}}/shop", "'ｘ' before")),
+                "hyphen-before" to listOf(touches("hyphen-before", "{{web}}/shop", "'-' before")),
+                "link-char-before" to
+                    listOf(touches("link-char-before", "{{web}}/shop", "'@' before"), link("link-char-before", "@")),
+                "fullwidth-colon-before" to listOf(touches("fullwidth-colon-before", "{{web}}/shop", "'：' before")),
+                "capital-after" to listOf(touches("capital-after", "{{web}}/", "'S' after")),
+                "low-line-after" to listOf(touches("low-line-after", "{{web}}/shop", "'_' after")),
+                "latin-after" to listOf(touches("latin-after", "{{web}}/shop", "'é' after")),
+                "cyrillic-after" to listOf(touches("cyrillic-after", "{{web}}/shop", "'а' after")),
+                "fullwidth-digit-after" to listOf(touches("fullwidth-digit-after", "{{web}}/shop", "'１' after")),
+                "fullwidth-tail" to listOf(touches("fullwidth-tail", "{{web}}/shop/", "'ｃ' after")),
+                "fullwidth-name-pushed" to
+                    listOf(
+                        touches("fullwidth-name-pushed", "{{web}}/", "'ｎ' after"),
+                        link("fullwidth-name-pushed", "ｎｏｔｅｓ.txt"),
+                    ),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun aPageMayStandBesideSpacesPunctuationAndChineseJapaneseOrKoreanText() {
+        val cells =
+            mapOf(
+                "space-after" to "打开 {{web}}/shop 看看",
+                "comma-after" to "打开 {{web}}/shop，买一把雨伞",
+                "full-stop-after" to "打开 {{web}}/shop。然后付款",
+                "han-after" to "打开 {{web}}/shop/cart之后",
+                "hiragana-after" to "打开 {{web}}/shopの画面",
+                "katakana-after" to "打开 {{web}}/shopページ",
+                "hangul-after" to "打开 {{web}}/shop페이지",
+                "bopomofo-after" to "打开 {{web}}/shopㄅ",
+                "han-before" to "打开{{web}}/shop",
+                "fullwidth-colon-and-a-space-before" to "打开网址： {{web}}/shop",
+            )
+        assertEquals(
+            cells.mapValues { listOf(LOADED) } +
+                ("fullwidth-stop-host" to listOf(link("fullwidth-stop-host", "．evil．com"))),
+            cells.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) } +
+                ("fullwidth-stop-host" to outcome("fullwidth-stop-host", Cell("打开 {{web}}/shop．evil．com"))),
+        )
+    }
+
+    @Test
+    fun aMarkOrAFormatCharacterAfterAPageIsNamedByItsNumber() {
+        val tail = "after it; a page stands apart from the words around it"
+        assertEquals(
+            listOf(listOf("'{{web}}/shop' touches U+0301 $tail"), listOf("'{{web}}/shop' touches U+200B $tail")),
+            listOf(Char(0x301), Char(0x200B)).map { PromptLinks.problems("打开 {{web}}/shop${it}evil", emptyList()) },
+        )
+    }
+
+    @Test
+    fun aPushedNameBesideAPageIsNotTakenOut() {
+        // Codex's a-r6 S1: the blanks of a page made the name after it stand alone.
+        val cells =
+            mapOf(
+                "after-a-page" to Cell("打开 {{web}}/笔记.txt", "笔记.txt"),
+                "before-a-page" to Cell("打开 a.笔记{{web}}/shop", "a.笔记"),
+                "apart" to Cell("打开 {{web}}/shop 笔记.txt", "笔记.txt"),
+            )
+        assertEquals(
+            mapOf(
+                "after-a-page" to listOf(link("after-a-page", "笔记.txt")),
+                "before-a-page" to listOf(link("before-a-page", "a.笔记")),
+                "apart" to listOf(LOADED),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun aPathTooLongForALinkToTheFakeServerFailsWhenTheTaskLoads() {
+        // Codex's a-r6 S1: 2,040 letters loaded, and only withWeb failed, when the task ran.
+        val longest = "/" + "a".repeat(MAX_PAGE_PATH - 1)
+        val task = loader.tasks(taskDir("longest", Cell("打开 {{web}}$longest"))).single()
+        val shown = "{{web}}/" + "a".repeat(12) + "…"
+        assertEquals(
+            listOf(
+                MAX_PAGE_PATH_ON_A_FIVE_DIGIT_PORT,
+                "打开 http://127.0.0.1:65535$longest",
+                tooLong("one-more", shown, MAX_PAGE_PATH + 1),
+                tooLong("codex-2040", shown, 2_041),
+            ),
+            listOf(MAX_PAGE_PATH, task.withWeb(65_535)) +
+                outcome("one-more", Cell("打开 {{web}}/" + "a".repeat(MAX_PAGE_PATH))) +
+                outcome("codex-2040", Cell("打开 {{web}}/" + "a".repeat(2_040))),
         )
     }
 
@@ -247,6 +368,22 @@ class PromptFileNameTest {
         "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$word' could be a link or an address; " +
             "prompts link only to {{web}}/<page>"
 
+    private fun touches(
+        name: String,
+        page: String,
+        what: String,
+    ): String =
+        "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' touches $what it; " +
+            "a page stands apart from the words around it"
+
+    private fun tooLong(
+        name: String,
+        page: String,
+        path: Int,
+    ): String =
+        "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' has a path of $path characters; " +
+            "a link to the fake server has room for $MAX_PAGE_PATH"
+
     /** A task whose prompt is [prompt] and whose setup pushes [files], in this order. */
     private class Cell(
         val prompt: String,
@@ -260,3 +397,6 @@ private const val SAMPLE_PROMPT = "prompt: 把屏幕自动关闭的时间改成 
 private const val SAMPLE_HOME = "  - home: {}"
 private const val LOADED = "loaded"
 private const val PORT = 43_123
+
+/** 2,048 characters of a link less the 22 of `http://127.0.0.1:65535`. */
+private const val MAX_PAGE_PATH_ON_A_FIVE_DIGIT_PORT = 2_026

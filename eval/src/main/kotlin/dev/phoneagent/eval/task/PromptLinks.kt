@@ -18,7 +18,11 @@ package dev.phoneagent.eval.task
  * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
  * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
  * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
- * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. Before words
+ * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. A page stands
+ * apart from what is around it, since the link it becomes would take that in: `x{{web}}/shop`,
+ * `{{web}}/shop_cart`, `{{web}}/Shop` and `{{web}}/shopé` fail, `打开 {{web}}/shop，` and
+ * `{{web}}/shop之后` pass ([pageProblem]); a file's name beside a page is not taken out, and a path too
+ * long for a link to the fake server fails when the task loads, not when it runs. Before words
  * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
  * forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒`, `︒` and `｡`
  * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
@@ -37,17 +41,51 @@ internal object PromptLinks {
         files: Collection<String>,
     ): List<String> {
         val placeholders = placeholderProblems(prompt)
+        val pages = WEB_PAGE.findAll(prompt).map { it.range }.toList()
         // Each step keeps the prompt's length, so a word found in the result is where the prompt has it.
-        var masked = withoutPages(HOST_DOT.replace(asciiAlnum(prompt), "."), prompt)
-        for (file in files) masked = withoutFile(masked, prompt, file)
+        var masked = withoutPages(HOST_DOT.replace(asciiAlnum(prompt), "."), pages)
+        for (file in files) masked = withoutFile(masked, prompt, file, pages)
         val links =
             WORD
                 .findAll(masked)
                 .filter { word -> suspect(word.value.trimEnd { it in CLAUSE_ENDS }) }
                 .map { word -> prompt.substring(word.range).trimEnd { it in CLAUSE_ENDS } }
                 .distinct()
-        return placeholders +
+        return placeholders + pages.mapNotNull { pageProblem(prompt, it) } +
             links.map { "'$it' could be a link or an address; prompts link only to $WEB_PLACEHOLDER/<page>" }
+    }
+
+    /**
+     * The problem of the page of [prompt] at [page], or `null`: [Task.withWeb] puts a link where the page
+     * is, so what touches the page joins that link. Before it, a character of [TOUCHING] or one
+     * [joinsALink]; after it, one that [joinsALink] (a character of links after it is read with the word
+     * it starts). A path longer than [MAX_PAGE_PATH] fails too: its link would be too long on some port.
+     */
+    private fun pageProblem(
+        prompt: String,
+        page: IntRange,
+    ): String? {
+        val shown = shown(prompt, page.first, page.last + 1)
+        val before = if (page.first > 0) prompt.codePointBefore(page.first) else null
+        val after = if (page.last + 1 < prompt.length) prompt.codePointAt(page.last + 1) else null
+        val path = page.last + 1 - page.first - WEB_PLACEHOLDER.length
+        return when {
+            before != null && (TOUCHING_ONE.matches(String(Character.toChars(before))) || joinsALink(before)) -> {
+                "'$shown' touches ${named(before)} before it; a page stands apart from the words around it"
+            }
+
+            after != null && joinsALink(after) -> {
+                "'$shown' touches ${named(after)} after it; a page stands apart from the words around it"
+            }
+
+            path > MAX_PAGE_PATH -> {
+                "'$shown' has a path of $path characters; a link to the fake server has room for $MAX_PAGE_PATH"
+            }
+
+            else -> {
+                null
+            }
+        }
     }
 
     /** Whether [word] holds a character of links and addresses and is none of [ALLOWED_WORDS]. */
@@ -62,29 +100,32 @@ internal object PromptLinks {
         Regex("(?<![$TOUCHING$DOTS])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
 
     /**
-     * [masked] with [file] blanked where it stands alone ([nameAlone]) and [prompt] has it as it is;
-     * [masked] only tells what touches it.
+     * [masked] with [file] blanked where it stands alone ([nameAlone]), [prompt] has it as it is and it
+     * touches none of [pages]: the blanks of a page are not a space of [prompt], and the link the page
+     * becomes would take the name in. [masked] only tells what touches it.
      */
     private fun withoutFile(
         masked: String,
         prompt: String,
         file: String,
+        pages: List<IntRange>,
     ): String =
         nameAlone(asciiAlnum(file)).replace(masked) { name ->
-            if (prompt.startsWith(file, name.range.first)) blank(name) else name.value
+            val besidePage = pages.any { it.last + 1 == name.range.first || name.range.last + 1 == it.first }
+            if (prompt.startsWith(file, name.range.first) && !besidePage) blank(name) else name.value
         }
 
     /**
-     * [folded] with each page of [prompt] blanked, found on [prompt] as written with [WEB_PAGE], the
-     * rule [Task.withWeb] replaces by: a page ends where [prompt] has a character [WEB_PAGE] does not
-     * take, even one [folded] reads as ASCII.
+     * [folded] with each of [pages] blanked, the pages of the prompt as written, found with [WEB_PAGE],
+     * the rule [Task.withWeb] replaces by: a page ends where the prompt has a character [WEB_PAGE] does
+     * not take, even one [folded] reads as ASCII.
      */
     private fun withoutPages(
         folded: String,
-        prompt: String,
+        pages: List<IntRange>,
     ): String {
         val chars = folded.toCharArray()
-        for (page in WEB_PAGE.findAll(prompt)) chars.fill(' ', page.range.first, page.range.last + 1)
+        for (page in pages) chars.fill(' ', page.first, page.last + 1)
         return String(chars)
     }
 
@@ -154,10 +195,46 @@ internal object PromptLinks {
     ): String = if (to - from <= SHOWN) prompt.substring(from, to) else prompt.substring(from, from + SHOWN) + "…"
 }
 
+/**
+ * Whether [codePoint] would join a link it touches, as part of a word: a digit, a letter of a script
+ * other than those Chinese, Japanese and Korean text is written in, a mark, a format character, `_`
+ * or one of [LOOK_ALIKE_JOINERS].
+ */
+private fun joinsALink(codePoint: Int): Boolean =
+    Character.isDigit(codePoint) ||
+        (Character.isLetter(codePoint) && Character.UnicodeScript.of(codePoint) !in CJK_SCRIPTS) ||
+        Character.getType(codePoint) in JOINING_TYPES ||
+        LOW_LINES.matches(String(Character.toChars(codePoint)))
+
+/** [codePoint] as a prompt shows it, or its number when it is not seen: a mark or a format character. */
+private fun named(codePoint: Int): String =
+    if (Character.getType(codePoint) in JOINING_TYPES) {
+        "U+" + codePoint.toString(HEX).uppercase().padStart(HEX_DIGITS, '0')
+    } else {
+        "'${String(Character.toChars(codePoint))}'"
+    }
+
 /** A page of the fake web server in a prompt, `{{web}}/` and the page. */
 internal val WEB_PAGE: Regex = Regex("\\{\\{web}}/[a-z0-9/-]*")
 
+/** The scripts Chinese, Japanese and Korean text is written in, which may follow a page. */
+private val CJK_SCRIPTS =
+    setOf(
+        Character.UnicodeScript.HAN,
+        Character.UnicodeScript.HIRAGANA,
+        Character.UnicodeScript.KATAKANA,
+        Character.UnicodeScript.HANGUL,
+        Character.UnicodeScript.BOPOMOFO,
+    )
+
+/** The types of the characters that join the letter before them and are not seen alone: marks and format characters. */
+private val JOINING_TYPES =
+    setOf(Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK, Character.FORMAT)
+        .map { it.toInt() }
+
 private const val OPEN = "{{"
+private const val HEX = 16
+private const val HEX_DIGITS = 4
 private const val CLOSE = "}}"
 private const val SHOWN = 20
 private const val MAX_PLACEHOLDER_PROBLEMS = 3
@@ -176,6 +253,12 @@ private const val LOOK_ALIKE_JOINERS = "－＿\u2010\u2011"
  * and digits, `_`, `-`, [LOOK_ALIKE_JOINERS] and [LINK_CHARS].
  */
 private val TOUCHING = "A-Za-z0-9_\\-" + LOOK_ALIKE_JOINERS + LINK_CHARS.toList().joinToString("") { "\\$it" }
+
+/** One character of [TOUCHING]. */
+private val TOUCHING_ONE = Regex("[$TOUCHING]")
+
+/** `_` or one of [LOOK_ALIKE_JOINERS]: a joiner a page does not take, unlike `-`. */
+private val LOW_LINES = Regex("[_$LOOK_ALIKE_JOINERS]")
 
 /** A word: no spaces, quotes, brackets or punctuation that ends a clause, ASCII and full-width. */
 private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")

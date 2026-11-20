@@ -36,4 +36,10 @@ private fun uriOf(url: String): URI? =
 internal const val LOOPBACK: String = "127.0.0.1"
 private const val MAX_URL_LENGTH = 2048
 private val PORTS = 1..65_535
+
+/**
+ * The longest path, `/` included, of a page [localPagePort] takes on every port: [MAX_URL_LENGTH] less
+ * `http://127.0.0.1:65535`. [PromptLinks] fails a longer one when the task loads.
+ */
+internal val MAX_PAGE_PATH: Int = MAX_URL_LENGTH - "http://$LOOPBACK:${PORTS.last}".length
 private val PAGE_SEGMENT = Regex("[a-z0-9-]*")
