@@ -29,9 +29,9 @@ import java.nio.file.Path
 
 /**
  * Where record mode gets a session from (WP08 design §7): the model, the device and the user of
- * one scenario, and what `scenario.json` says about them. M1 has one kind, the authored scenarios
- * on the JVM ([AuthoredScenario]); WP11 adds a real model and a real device behind the same
- * interface.
+ * one scenario, and what `scenario.json` says about them. Two kinds: the authored scenarios on the
+ * JVM ([AuthoredScenario]), and a session a real model ran on a real device, imported from the
+ * phone's log (WP11 design §7.2).
  */
 interface RecordingSource {
     /** The fixture directory's name. */
@@ -61,11 +61,25 @@ interface RecordingSource {
     /** What the user and the app do, in order. */
     val stimuli: List<Stimulus>
 
+    /**
+     * The normalized `session.jsonl` the recording must come out as, or `null` when nothing says
+     * so beforehand (an authored script). An imported log gives its own: a recording that differs
+     * from it is not installed ([SessionRecorder.record]).
+     */
+    val expected: String? get() = null
+
     /** A fresh model for one recording. */
     fun model(): ChatModel
 
-    /** A fresh device for one recording. */
-    fun screen(): ScreenPort
+    /**
+     * A fresh device for one recording, for a device that analyzes its snapshots with [analyzer]
+     * (the product's) and answers per tool call, the one [currentCall] says is being executed
+     * ([OpenCall] over the recorded log).
+     */
+    fun screen(
+        analyzer: SnapshotAnalyzer,
+        currentCall: suspend () -> ToolCallId?,
+    ): ScreenPort
 }
 
 /**
@@ -192,7 +206,9 @@ class FactRecorder(
  * blobs, the sidecars and the current policy pin. The fixture is staged outside the sources and
  * scanned there with gitleaks; only then is it installed, and the privacy checklist
  * ([PrivacyChecklist]) is written next to the staged copy. A fixture is only committed after a
- * person went through that list.
+ * person went through that list. A live source is held to two more rules (WP11 design §7.2): its
+ * recording must be the session it says it is ([RecordingSource.expected]), and none of its keys
+ * may be anywhere in the fixture.
  */
 object SessionRecorder {
     /** The staged fixture's directory under `<work>/<name>/`. */
@@ -208,7 +224,10 @@ object SessionRecorder {
      *
      * Fails with [AssertionError] when the run did not use up its stimuli or failed, and with
      * [IllegalStateException], [dir] untouched, when gitleaks found something, failed itself, or
-     * is not installed for a live source or one with keys.
+     * is not installed for a live source or one with keys; for a live source also when one of its
+     * keys had to be replaced by `{{credential:n}}` anywhere in the session or the requests, and
+     * when the normalized `session.jsonl` is not [RecordingSource.expected] line for line (the
+     * first difference is named).
      */
     suspend fun record(
         scope: TestScope,
@@ -232,7 +251,7 @@ object SessionRecorder {
         val now = { scope.testScheduler.currentTime }
         val harness =
             ReplayHarness(scope, scenario, model) { analyzer, current ->
-                FactRecorder(source.screen(), analyzer, current, now)
+                FactRecorder(source.screen(analyzer, current), analyzer, current, now)
             }
         val driver =
             SessionDriver(scope, harness, source.stimuli, TaskStarted(source.task.level, source.task.unattended))
@@ -273,7 +292,33 @@ object SessionRecorder {
             "${source.name}: gitleaks is not installed; a ${source.recording.name.lowercase()} recording" +
                 " with ${source.secrets.size} key(s) is installed only after a scan, $dir untouched"
         }
+        if (source.recording == Recording.LIVE) checkLive(source, texts, dir)
         FixtureTexts.install(staged, dir)
+    }
+
+    /**
+     * The two rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
+     * [texts] (a hit means it reached the phone's log, which is never imported, not even
+     * redacted), and [texts]' session is the one [source] expects. The messages give the
+     * placeholders and counts, never a key.
+     */
+    private fun checkLive(
+        source: RecordingSource,
+        texts: FixtureTexts.Normalized,
+        dir: Path,
+    ) {
+        val hits = texts.normalizer.credentialHits.toSortedMap()
+        check(hits.isEmpty()) {
+            val counts = hits.entries.joinToString { (n, count) -> "${Credentials.placeholder(n)} $count time(s)" }
+            "${source.name}: keys of the run are in the recording, $dir untouched: $counts; " +
+                "find out how they got into the phone's log"
+        }
+        val expected = source.expected
+        check(expected == null || expected == texts.session) {
+            "${source.name}: run again on the JVM, the session is not the one the phone logged, $dir untouched " +
+                "(another build on the phone, or a device fact the log does not hold): " +
+                FixtureTexts.firstDifference(expected, texts.session, FixtureTexts::recordLine)
+        }
     }
 
     private suspend fun blobs(
