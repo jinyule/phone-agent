@@ -107,6 +107,12 @@ class PairingInputTest {
         assertNull(PairingInput.port("4a"))
     }
 
+    @Test
+    fun `a port with more digits than a number holds is no port, and does not throw`() {
+        assertNull(PairingInput.port("99999999999"))
+        assertNull(PairingInput.port("4".repeat(1_000)))
+    }
+
     private fun chars(codePoint: Int): String = String(Character.toChars(codePoint))
 
     private companion object {
