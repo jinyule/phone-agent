@@ -337,6 +337,56 @@ class PromptFileNameTest {
     }
 
     @Test
+    fun aTimeMayHaveAFullWidthColonBetweenItsDigits() {
+        // fix-list-a-r7's to-do (WP11 A r9 Q11): `闹钟设成 6：45` failed. A time is what `6:45` is, with
+        // either colon: one or two digits, the colon and two digits, the whole word.
+        val cells =
+            mapOf(
+                "time" to Cell("闹钟设成 6：45"),
+                "two-digit-hour" to Cell("闹钟设成 16：45"),
+                "fullwidth-digits" to Cell("闹钟设成 ０６：４５"),
+                "before-a-full-stop" to Cell("闹钟设成 6：45。然后返回"),
+                "before-a-fullwidth-full-stop" to Cell("闹钟设成 6：45．"),
+                "ascii-colon" to Cell("闹钟设成 6:45"),
+                "three-digits-after" to Cell("闹钟设成 6：456"),
+                "three-digits-before" to Cell("闹钟设成 123：45"),
+                "one-digit-after" to Cell("闹钟设成 6：4"),
+                "seconds" to Cell("闹钟设成 6：45：30"),
+                "port" to Cell("打开 localhost：8080"),
+                "host-and-port" to Cell("打开 10.0.0.1：80"),
+                "after-a-page" to Cell("打开 {{web}}/shop：45"),
+                "ideographic-between-two-words" to Cell("打开 Chrome。Firefox"),
+                "middle-dot-between-two-words" to Cell("打开 Chrome${Char(0x30FB)}Firefox"),
+                "host-after-a-page" to Cell("打开 {{web}}/shop．evil．com"),
+                "fullwidth-colon-before-a-page" to Cell("打开网址：{{web}}/shop"),
+            )
+        assertEquals(
+            mapOf(
+                "time" to listOf(LOADED),
+                "two-digit-hour" to listOf(LOADED),
+                "fullwidth-digits" to listOf(LOADED),
+                "before-a-full-stop" to listOf(LOADED),
+                "before-a-fullwidth-full-stop" to listOf(LOADED),
+                "ascii-colon" to listOf(LOADED),
+                "three-digits-after" to listOf(link("three-digits-after", "6：456")),
+                "three-digits-before" to listOf(link("three-digits-before", "123：45")),
+                "one-digit-after" to listOf(link("one-digit-after", "6：4")),
+                "seconds" to listOf(link("seconds", "6：45：30")),
+                "port" to listOf(link("port", "localhost：8080")),
+                "host-and-port" to listOf(link("host-and-port", "10.0.0.1：80")),
+                "after-a-page" to listOf(link("after-a-page", "：45")),
+                "ideographic-between-two-words" to listOf(link("ideographic-between-two-words", "Chrome。Firefox")),
+                "middle-dot-between-two-words" to
+                    listOf(link("middle-dot-between-two-words", "Chrome${Char(0x30FB)}Firefox")),
+                "host-after-a-page" to listOf(link("host-after-a-page", "．evil．com")),
+                "fullwidth-colon-before-a-page" to
+                    listOf(touches("fullwidth-colon-before-a-page", "{{web}}/shop", "'：' before")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
     fun aPageEndsWhereWithWebEndsItSoAFullWidthPathFails() {
         // Codex's a-r4 S3: `{{web}}/ｓｈｏｐ/cart` loaded, yet withWeb replaces only `{{web}}/` before `ｓｈｏｐ`.
         val ascii = loader.tasks(taskDir("ascii-page", Cell("打开 {{web}}/shop/cart"))).single()

@@ -13,7 +13,7 @@ package dev.phoneagent.eval.task
  * that is exactly a pushed file's name, as the prompt has it, is that file, even one that reads as a
  * domain; review catches those. Only the prompt as written is matched with the name: `example。org`
  * is not the file `example.org`. Then every word that holds a character links and addresses are
- * made of ([LINK_CHARS], full-width forms included) must be a time (`6:45`), a decimal (`1.5`) or a
+ * made of ([LINK_CHARS], full-width forms included) must be a time (`6:45`, `6：45`), a decimal (`1.5`) or a
  * test address (`name@example.com`). Anything else that could name a scheme, a host or an address fails:
  * `xhttps://…`, `//host`, `mailto:x`, `tel:10086`, a bare domain, `{{web}}@host`. A scheme with
  * anything after its colon fails; a bare `mailto:` cannot be told from a colon that ends a clause, and
@@ -288,5 +288,7 @@ private const val FULL_WIDTH_SHIFT = 'ａ' - 'a'
 
 /** What may end a clause at the end of a word, and is taken off it: `.`, `:` and the full-width `：` and `．`. */
 private const val CLAUSE_ENDS = ".:：．"
+
+/** The words with a character of [LINK_CHARS] a prompt may hold: a time (either colon), a decimal, a test address. */
 private val ALLOWED_WORDS =
-    listOf(Regex("[0-9]{1,2}:[0-9]{2}"), Regex("[0-9]{1,9}\\.[0-9]{1,9}"), TEST_ADDRESS)
+    listOf(Regex("[0-9]{1,2}[:：][0-9]{2}"), Regex("[0-9]{1,9}\\.[0-9]{1,9}"), TEST_ADDRESS)
