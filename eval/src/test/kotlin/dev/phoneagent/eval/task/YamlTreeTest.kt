@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
+import com.sun.management.ThreadMXBean as AllocationBean
 
 class YamlTreeTest {
     private fun parse(text: String): YamlDocument = YamlTree.parse("t.yaml", text)
@@ -326,6 +328,35 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aLongLineCostsWhatItsCharactersCostOnShortLines() {
+        // wp08's probe (WP11 A r9 Q9): one line of 64 000 characters allocated some 12 times what the same
+        // characters on lines of 1 000 did, and the factor grew with the line. Bytes allocated by this thread
+        // do not depend on the load; each text is parsed first, so nothing is measured cold.
+        val x = "x".repeat(LONG_LINE)
+        val shapes =
+            mapOf(
+                "comment" to ("a: 1\n#$x\n" to "a: 1\n" + "#${x.take(999)}\n".repeat(SHORT_LINES)),
+                "plain" to ("a: $x\n" to "a:\n" + "- ${x.take(997)}\n".repeat(SHORT_LINES)),
+                "double-quoted" to ("a: \"$x\"\n" to "a:\n" + "- \"${x.take(995)}\"\n".repeat(SHORT_LINES)),
+                "single-quoted" to ("a: '$x'\n" to "a:\n" + "- '${x.take(995)}'\n".repeat(SHORT_LINES)),
+                "literal-block" to ("a: |\n  $x\n" to "a: |\n" + "  ${x.take(998)}\n".repeat(SHORT_LINES)),
+            )
+        val ratios = shapes.mapValues { (_, texts) -> allocated(texts.first).toDouble() / allocated(texts.second) }
+        assertEquals(shapes.mapValues { true }, ratios.mapValues { it.value < LONG_LINE_RATIO }, "ratios: $ratios")
+    }
+
+    /** The fewest bytes this thread allocates parsing [text], over a few parses after a first one. */
+    private fun allocated(text: String): Long {
+        val bean = ManagementFactory.getThreadMXBean() as AllocationBean
+        parse(text)
+        return List(3) {
+            val before = bean.currentThreadAllocatedBytes
+            parse(text)
+            bean.currentThreadAllocatedBytes - before
+        }.min()
+    }
+
+    @Test
     fun aScalarDocumentIsAllowedByTheTree() {
         assertEquals(JsonPrimitive("just text"), parse("just text\n").json)
     }
@@ -536,3 +567,13 @@ class YamlTreeTest {
 
 /** One backslash, for YAML escapes in Kotlin strings. */
 private const val BS = "\\"
+
+/** The long line of [YamlTreeTest.aLongLineCostsWhatItsCharactersCostOnShortLines], and its lines of 1 000. */
+private const val LONG_LINE = 64_000
+private const val SHORT_LINES = LONG_LINE / 1_000
+
+/**
+ * How much more one long line may allocate than its characters on short lines: about 1 when the reader
+ * takes the text at once, about 12 at [LONG_LINE] when it copied its window for every 1 024 characters.
+ */
+private const val LONG_LINE_RATIO = 4.0

@@ -160,8 +160,8 @@ internal object YamlTree {
     ): Node? {
         engine(source) { directives(source, text) }
         val rules = EventRules(source)
-        engine(source) { Parse(settings()).parseString(text).forEach(rules::check) }
-        return engine(source) { Compose(settings()).composeString(text).getOrNull() }
+        engine(source) { Parse(settings(text)).parseString(text).forEach(rules::check) }
+        return engine(source) { Compose(settings(text)).composeString(text).getOrNull() }
     }
 
     /** What [read], one step of snakeyaml's, gives; a failure of snakeyaml's is an [EvalFileException]. */
@@ -190,7 +190,7 @@ internal object YamlTree {
         source: String,
         text: String,
     ) {
-        val settings = settings()
+        val settings = settings(text)
         val tokens = ScannerImpl(settings, StreamReader(settings, text))
         while (tokens.hasNext()) {
             val token = tokens.next()
@@ -204,9 +204,13 @@ internal object YamlTree {
     // A fresh builder each time: LoadSettings is immutable, but the schema it holds is not documented
     // as shareable between threads. Duplicate keys are checked in Converter: Compose never checks
     // them (only the constructing API does). The library limits back up EventRules.
-    private fun settings(): LoadSettings =
+    // The reader takes [text] in one read (it reads one char less than its buffer), so it copies its
+    // window once, not once for every 1024 characters a token spans: a long line costs what its
+    // characters on short lines cost.
+    private fun settings(text: String): LoadSettings =
         LoadSettings
             .builder()
+            .setBufferSize(text.length + 1)
             .setSchema(CoreSchema())
             .setMaxAliasesForCollections(0)
             .setCodePointLimit(MAX_CODE_POINTS)
