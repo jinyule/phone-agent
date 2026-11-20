@@ -209,6 +209,33 @@ class UserTapsTest {
     }
 
     @Test
+    fun aNewStartVouchesForTheArrivalOfANewHelperWhoseNumberAnOldMatchHolds() {
+        // wp04's C r4 S2 (C r5 L3): the old helper's arrival 0 was matched with a start of
+        // Settings; an hour later a new helper got the same pid and numbers from 0. This app starts
+        // Chat for the user: Chat's first arrival is the new helper's 0, then another task of Chat.
+        taps.ownLaunch(1_000, SETTINGS)
+        val old = launched(arrival(0))
+        taps.ownLaunch(1_000 + HOUR_MS, CHAT)
+        val first = launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT))
+        val next = launched(arrival(1, at = 1_000 + HOUR_MS + 300, pkg = CHAT, task = 9))
+
+        assertEquals(listOf(true, true, false), listOf(old, first, next))
+        assertEquals("the new arrival, read again", true, launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT)))
+    }
+
+    @Test
+    fun aNewStartVouchesForTheArrivalOfANewHelperAlsoWhenTheOldMatchHoldsAnotherNumber() {
+        // wp04's control to the cell above.
+        taps.ownLaunch(1_000, SETTINGS)
+        val old = launched(arrival(5))
+        taps.ownLaunch(1_000 + HOUR_MS, CHAT)
+        val first = launched(arrival(0, at = 1_000 + HOUR_MS + 200, pkg = CHAT))
+        val next = launched(arrival(1, at = 1_000 + HOUR_MS + 300, pkg = CHAT, task = 9))
+
+        assertEquals(listOf(true, true, false), listOf(old, first, next))
+    }
+
+    @Test
     fun aRevokedStartVouchesForNoArrival() {
         val failed = taps.ownLaunch(1_000, SETTINGS)
 

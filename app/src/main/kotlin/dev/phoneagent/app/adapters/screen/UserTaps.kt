@@ -100,7 +100,8 @@ internal class UserTaps(
      * helper and the arrival's number, so the same arrival read again is still answered yes, and
      * any other arrival of that package no. Called for the arrivals oldest first, the first one is
      * the one matched. An arrival with the number of one matched before that the start does not
-     * fit is another one, of a new helper that got the old one's pid: answered no.
+     * fit is another one, of a new helper that got the old one's pid: that start does not vouch for
+     * it, another one can, as for any arrival not matched yet.
      */
     fun launchedForUser(
         arrival: MainArrival,
@@ -110,9 +111,13 @@ internal class UserTaps(
         val id = ArrivalId(helper, arrival.seq)
         val packages = setOfNotNull(arrival.packageName, arrival.basePackage)
         return synchronized(taps) {
-            val again = matched.entries.firstOrNull { it.value == id }?.key
-            if (again != null) {
-                again.fits(arrival, packages, validMs)
+            val again =
+                matched.entries.any { (launch, matchedId) ->
+                    matchedId == id &&
+                        launch.fits(arrival, packages, validMs)
+                }
+            if (again) {
+                true
             } else {
                 val launch =
                     launches.firstOrNull { launch -> launch !in matched && launch.fits(arrival, packages, validMs) }
