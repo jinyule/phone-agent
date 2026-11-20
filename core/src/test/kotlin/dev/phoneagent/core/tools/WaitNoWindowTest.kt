@@ -1,12 +1,14 @@
 package dev.phoneagent.core.tools
 
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.testing.FakeContext
+import dev.phoneagent.core.testing.FakeInteraction
 import dev.phoneagent.core.testing.FakeScreen
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.el
@@ -113,6 +115,26 @@ class WaitNoWindowTest {
             assertEquals(1_000, currentTime)
             assertEquals("OK met=true 等到了：「加载中」消失了。", gone.shown().lineSequence().first())
             assertEquals("s21", gone.detail("screen"))
+        }
+
+    @Test
+    fun `a hand-off that fails after a stable wait on a display with no window says when to end`() =
+        runTest {
+            // WP14 D PR1 r3 T5 (Codex S2): the wait says not to wait again and to follow the page,
+            // whose hand-off fails; its result does not only send the model back to observe.
+            val screen = FakeScreen(noWindow)
+            val context = FakeContext(screen, interaction = FakeInteraction(handoffResult = HandoffResult.FAILED))
+            val tools = PhaseOneTools.create(formatter).associateBy { it.def.name }
+
+            val waited = wait("""{"condition":"stable","timeoutMs":1000}""", screen)
+            val handed = tools.getValue("hand_to_user").execute(call("hand_to_user", """{"kind":"other"}"""), context)
+
+            assertEquals("OK met=true", "${waited.status} met=${waited.detail("met")}")
+            assertEquals(
+                "ERROR 切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先 phone_observe 看看现在的画面，再决定。" +
+                    "如果刚等过，重读还是没有可读的窗口，就用 end_not_done(cause=blocked) 结束，说明卡在哪里。",
+                "${handed.status} ${handed.text()}",
+            )
         }
 
     @Test

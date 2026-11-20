@@ -86,11 +86,14 @@ internal class HandToUserTool(
                 ToolResult.failure(ToolStatus.ERROR, "现在没有人能接手（无人值守的任务）。这一步只能用户来做：end_not_done(cause=blocked)。")
             }
 
-            // Nothing moved (SurfaceManager.handToUser): the app is where it was.
+            // Nothing moved (SurfaceManager.handToUser): the app is where it was. On a page with no
+            // window to read, the hand-off was the way on the page offered; what is left is to end
+            // (WP14 D PR1 r3 T5).
             HandoffResult.FAILED -> {
                 ToolResult.failure(
                     ToolStatus.ERROR,
-                    "切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先 phone_observe 看看现在的画面，再决定。",
+                    "切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先 phone_observe 看看现在的画面，再决定。" +
+                        "如果刚等过，重读还是没有可读的窗口，就用 end_not_done(cause=blocked) 结束，说明卡在哪里。",
                 )
             }
 
