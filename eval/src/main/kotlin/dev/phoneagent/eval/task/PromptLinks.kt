@@ -6,9 +6,10 @@ package dev.phoneagent.eval.task
  *
  * It is a list of what is allowed, not of schemes and domains to refuse. The task's pages and the
  * names of the files its setup pushes are taken out first. A file's name is taken out only where no
- * ASCII letter or digit, `_`, `-` or character of [LINK_CHARS] touches it, nor a dot of another
- * script before it ([DOTS]), though `.`, `:` or `：` ending a clause may follow it: `example.org`
- * pushed takes nothing out of `forum.example.org` or `示例。example.org`. A word
+ * ASCII letter or digit, `_`, `-`, their look-alikes ([LOOK_ALIKE_JOINERS]) or character of
+ * [LINK_CHARS] touches it, nor a dot of another script before it ([DOTS]), though `.`, `:` or `：`
+ * ending a clause may follow it: `example.org` pushed takes nothing out of `forum.example.org`,
+ * `示例。example.org` or `my－example.org`. A word
  * that is exactly a pushed file's name, as the prompt has it, is that file, even one that reads as a
  * domain; review catches those. Only the prompt as written is matched with the name: `example。org`
  * is not the file `example.org`. Then every word that holds a character links and addresses are
@@ -19,7 +20,7 @@ package dev.phoneagent.eval.task
  * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
  * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. Before words
  * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
- * forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒` and `｡`
+ * forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒`, `︒` and `｡`
  * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
  * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). The split cannot tell `Chrome。Firefox` from those, so a sentence after
  * `。` that starts with an ASCII word, a number or a file's name needs a space after the `。`
@@ -165,16 +166,25 @@ private const val MAX_PLACEHOLDER_PROBLEMS = 3
 private const val LINK_CHARS = ":/@.%#&=~\\：／＠．"
 
 /**
- * What a file name touches in a longer name or a link, the inside of a character class: ASCII letters
- * and digits, `_`, `-` and [LINK_CHARS].
+ * Characters that join words as `-` and `_` do and are not ASCII, so full-width folding leaves them
+ * as they are: `－` and `＿` (full-width), the hyphen U+2010 and the non-breaking hyphen U+2011.
  */
-private val TOUCHING = "A-Za-z0-9_\\-" + LINK_CHARS.toList().joinToString("") { "\\$it" }
+private const val LOOK_ALIKE_JOINERS = "－＿\u2010\u2011"
+
+/**
+ * What a file name touches in a longer name or a link, the inside of a character class: ASCII letters
+ * and digits, `_`, `-`, [LOOK_ALIKE_JOINERS] and [LINK_CHARS].
+ */
+private val TOUCHING = "A-Za-z0-9_\\-" + LOOK_ALIKE_JOINERS + LINK_CHARS.toList().joinToString("") { "\\$it" }
 
 /** A word: no spaces, quotes, brackets or punctuation that ends a clause, ASCII and full-width. */
 private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（）《》【】，。、；！？]+")
 
-/** Dots of other scripts: `。` and `．` (full-width), `․` (one dot leader), `﹒` (small) and `｡` (half-width). */
-private const val DOTS = "。．․﹒｡"
+/**
+ * Dots of other scripts: `。` and `．` (full-width), `․` (one dot leader), `﹒` (small), `︒` (vertical)
+ * and `｡` (half-width).
+ */
+private const val DOTS = "。．․﹒︒｡"
 
 /** A dot of [DOTS] between ASCII letters or digits, as in `forum。example。org`. */
 private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[$DOTS](?=[A-Za-z0-9])")

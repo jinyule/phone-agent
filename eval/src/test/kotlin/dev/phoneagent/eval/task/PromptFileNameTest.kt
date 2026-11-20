@@ -11,7 +11,7 @@ import kotlin.io.path.writeText
  * Prompts beside the names of the files a task pushes, and dots of other scripts, in task files loaded
  * from disk as the harness loads them: a file's name is taken out of the prompt only where nothing a
  * name or a link is made of touches it, so a domain that holds a pushed name still fails, and `。`, `．`,
- * `․` and `﹒` between ASCII letters or digits are dots of a host name.
+ * `․`, `﹒` and `︒` between ASCII letters or digits are dots of a host name.
  */
 class PromptFileNameTest {
     @TempDir
@@ -34,6 +34,12 @@ class PromptFileNameTest {
                 "a-dash-before" to Cell("打开 my-example.org", "example.org"),
                 "an-underscore-before" to Cell("打开 old_notes.txt", "notes.txt"),
                 "a-dash-after" to Cell("打开 notes.txt-old", "notes.txt"),
+                // wp04's a-r4 N5 and N6: the vertical stop is a dot, and look-alikes of - and _ touch a name.
+                "vertical-stop-before" to Cell("打开 示例︒example.org", "example.org"),
+                "a-fullwidth-dash-before" to Cell("打开 my－example.org", "example.org"),
+                "a-hyphen-before" to Cell("打开 my\u2010example.org", "example.org"),
+                "a-non-breaking-hyphen-before" to Cell("打开 my\u2011example.org", "example.org"),
+                "a-fullwidth-underscore-before" to Cell("打开 old＿notes.txt", "notes.txt"),
             )
         assertEquals(
             mapOf(
@@ -46,6 +52,11 @@ class PromptFileNameTest {
                 "a-dash-before" to listOf(link("a-dash-before", "my-example.org")),
                 "an-underscore-before" to listOf(link("an-underscore-before", "old_notes.txt")),
                 "a-dash-after" to listOf(link("a-dash-after", "notes.txt-old")),
+                "vertical-stop-before" to listOf(link("vertical-stop-before", "示例︒example.org")),
+                "a-fullwidth-dash-before" to listOf(link("a-fullwidth-dash-before", "my－example.org")),
+                "a-hyphen-before" to listOf(link("a-hyphen-before", "my\u2010example.org")),
+                "a-non-breaking-hyphen-before" to listOf(link("a-non-breaking-hyphen-before", "my\u2011example.org")),
+                "a-fullwidth-underscore-before" to listOf(link("a-fullwidth-underscore-before", "old＿notes.txt")),
             ),
             cells.mapValues { (name, cell) -> outcome(name, cell) },
         )
@@ -105,6 +116,8 @@ class PromptFileNameTest {
                 "one-dot-leader" to "forum․example․org",
                 "small-full-stop" to "forum﹒example﹒org",
                 "fullwidth" to "forum．example．org",
+                // wp04's a-r4 N5.
+                "vertical" to "forum︒example︒org",
             )
         assertEquals(
             cells.associate { (name, host) -> name to listOf(link(name, host)) },
