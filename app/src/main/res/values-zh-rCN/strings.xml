@@ -244,7 +244,8 @@
     <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">手机设置还没完成：%1$s</string>
     <string name="setup_loading">正在读取手机设置…</string>
-    <string name="setup_intro">PhoneAgent 需要几项系统设置。这里的按钮只会打开系统设置，“去配对”还会发一条通知让你填码；不会替你改任何设置。</string>
+    <string name="setup_intro">PhoneAgent 需要几项系统设置。这里的按钮大多只是打开系统设置，由你自己去改。</string>
+    <string name="setup_intro_automatic">“去配对”还会发一条通知让你填码。点“开始”或“重新打开”以前，App 不会替你改任何设置。点了以后，App 会自己改这几项：给自己授予“修改安全设置”的权限；把自己的无障碍服务加进已开启的服务（其他服务不动），并打开无障碍；系统让服务卡住时，把它从这个列表里拿掉一秒再放回去。</string>
     <string name="setup_step_wifi">Wi-Fi</string>
     <string name="setup_step_developer_options">开发者选项</string>
     <string name="setup_step_wireless_debugging">无线调试</string>

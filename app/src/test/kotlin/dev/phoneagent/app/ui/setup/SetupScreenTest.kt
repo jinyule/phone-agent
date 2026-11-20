@@ -131,6 +131,16 @@ class SetupScreenTest {
     }
 
     @Test
+    fun `the opening says what the buttons do, and from Android 14 what the app changes once agreed`() {
+        show(stateOf(SET_UP))
+        text(R.string.setup_intro).assertExists()
+        text(R.string.setup_intro_automatic).assertExists()
+        show(stateOf(SET_UP.copy(sdk = 33, accessibilityListed = false)))
+        text(R.string.setup_intro).assertExists()
+        text(R.string.setup_intro_automatic).assertDoesNotExist()
+    }
+
+    @Test
     fun `where tasks run shows only once it is settled`() {
         show(stateOf(SET_UP.copy(capability = SurfaceCapability.Available(false))))
         scrollTo(SetupTags.COPY)

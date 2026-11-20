@@ -16,6 +16,19 @@ class AgreementStepTest {
     }
 
     @Test
+    fun `the page has the automatic steps from Android 14 on, agreed or not, and none below`() {
+        assertRows(
+            listOf(
+                Triple("16, not agreed", STEPS.evaluate(notAgreed).automatic, true),
+                Triple("16, agreed and set up", STEPS.evaluate(SET_UP).automatic, true),
+                Triple("on 14", STEPS.evaluate(notAgreed.copy(sdk = BACKGROUND_SCREEN_SDK)).automatic, true),
+                Triple("13", STEPS.evaluate(notAgreed.copy(sdk = BACKGROUND_SCREEN_SDK - 1)).automatic, false),
+                Triple("11", STEPS.evaluate(notAgreed.copy(sdk = 30)).automatic, false),
+            ),
+        )
+    }
+
+    @Test
     fun `from Android 14 it asks before the user agreed, while the permission is to do`() {
         assertRows(
             listOf(

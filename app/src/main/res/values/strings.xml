@@ -246,7 +246,8 @@
     <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">Phone setup is not finished: %1$s</string>
     <string name="setup_loading">Reading the phone\'s settings…</string>
-    <string name="setup_intro">PhoneAgent needs a few system settings. The buttons here only open the system settings, and Pair also posts a notification for the code; nothing is changed for you.</string>
+    <string name="setup_intro">PhoneAgent needs a few system settings. Most buttons here open the system settings, where you change them yourself.</string>
+    <string name="setup_intro_automatic">Pair also posts a notification for the code. Until you tap Start or Turn on again, the app changes no setting for you. After that it changes these itself: it gives itself the permission to change secure settings; it adds its accessibility service to the services that are on, others staying as they are, and turns accessibility on; and when the system leaves its service stuck, it takes the service out of that list for a second and puts it back.</string>
     <string name="setup_step_wifi">Wi-Fi</string>
     <string name="setup_step_developer_options">Developer options</string>
     <string name="setup_step_wireless_debugging">Wireless debugging</string>

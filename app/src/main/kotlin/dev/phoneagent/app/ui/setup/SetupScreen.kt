@@ -206,8 +206,10 @@ internal fun SetupBanner(
 
 /**
  * The setup as a list of the steps this phone needs, each with where it stands, what is wrong and
- * what the user can do; where tasks run; and at the foot the page's own actions
- * ([SetupView.pageActions]) and "copy diagnostics", [copied] once done, in one row that wraps.
+ * what the user can do, under what the buttons do and, on a phone with the automatic steps
+ * ([SetupView.automatic]), what the app changes itself once the user agreed; where tasks run; and
+ * at the foot the page's own actions ([SetupView.pageActions]) and "copy diagnostics", [copied]
+ * once done, in one row that wraps.
  * Above the steps, while the page asks for it ([SetupView.askAgreement]), what the automatic steps
  * do, with "start". The pairing step has the pairing panel while it is to do ([SetupView.pairing]);
  * a code typed there goes to [onPair], with the port typed or `null`.
@@ -229,7 +231,12 @@ internal fun SetupScreen(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag(SetupTags.LIST),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item { Text(stringResource(R.string.setup_intro), modifier = Modifier.padding(top = 16.dp)) }
+        item {
+            Column(modifier = Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.setup_intro))
+                if (view.automatic) Text(stringResource(R.string.setup_intro_automatic))
+            }
+        }
         if (view.askAgreement) item { Agreement(onAction) }
         items(view.steps.filter { it.status != StepStatus.NOT_NEEDED }, key = { it.step }) { step ->
             StepCard(step, current = step.step == view.current?.step, retrying = state.retrying, onAction) {

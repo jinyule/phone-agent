@@ -233,7 +233,8 @@ internal data class PairingView(
  * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
  * page's own, at its foot beside "copy diagnostics" (decisions 11-20 08:4x): from Android 14,
  * [SetupAction.REPROBE] always and [SetupAction.RE_PAIR] while the pairing record says paired; none
- * below 14.
+ * below 14. [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the
+ * page says what the app changes itself once the user agrees.
  */
 internal data class SetupView(
     val steps: List<StepView>,
@@ -242,6 +243,7 @@ internal data class SetupView(
     val pairing: PairingView? = null,
     val askAgreement: Boolean = false,
     val pageActions: List<SetupAction> = emptyList(),
+    val automatic: Boolean = false,
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -387,6 +389,7 @@ internal class SetupSteps(
                 reason,
                 askAgreement = !facts.autoSetupAgreed && toDo,
                 pageActions = pageActions(facts),
+                automatic = true,
             )
         return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
     }
