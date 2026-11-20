@@ -32,6 +32,7 @@ import dev.phoneagent.app.setup.SetupConfig
 import dev.phoneagent.app.setup.SetupFacts
 import dev.phoneagent.app.setup.SetupMonitor
 import dev.phoneagent.app.setup.SetupStep
+import dev.phoneagent.app.setup.SwitchStage
 import dev.phoneagent.app.setup.report
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -101,6 +102,14 @@ class SetupDestinationTest {
         override fun agree() {
             asked += "agree"
         }
+
+        override fun reopen() {
+            asked += "reopen"
+        }
+
+        override fun reprobe() {
+            asked += "reprobe"
+        }
     }
 
     private val autoSetup = FakeAutoSetup()
@@ -162,6 +171,25 @@ class SetupDestinationTest {
         compose.onNodeWithTag(onStep).performClick()
         compose.waitForIdle()
         assertEquals(listOf("agree", "agree"), autoSetup.asked)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertEquals(0, launches)
+    }
+
+    @Test
+    fun `turn on again and probe again go to the automatic steps, and open nothing`() {
+        source.facts = SET_UP.copy(permissionGranted = true, accessibilityListed = false)
+        show()
+        val reopen = SetupTags.action(SetupStep.ACCESSIBILITY, SetupAction.REOPEN_ACCESSIBILITY)
+        scrollTo(reopen)
+        compose.onNodeWithTag(reopen).performClick()
+        source.facts = source.facts.copy(accessibilitySwitch = SwitchStage.NOT_KEPT)
+        viewModel.refresh()
+        compose.waitForIdle()
+        val reprobe = SetupTags.action(SetupStep.ACCESSIBILITY, SetupAction.REPROBE)
+        scrollTo(reprobe)
+        compose.onNodeWithTag(reprobe).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("reopen", "reprobe"), autoSetup.asked)
         assertNull(shadowOf(app).nextStartedActivity)
         assertEquals(0, launches)
     }

@@ -54,24 +54,36 @@ internal enum class SwitchStage {
     /** The read back did not have what was written ([SwitchResult.NOT_KEPT]). */
     NOT_KEPT,
 
-    /** The system refused the write ([SwitchResult.REFUSED]). */
+    /**
+     * The system refused the write ([SwitchResult.REFUSED]): the app may not write secure settings.
+     * The helper connected then is asked to grant the permission again, once per helper
+     * ([AutoSetupState.regranted]); while it answers, [AutoSetupState.grant] is under way.
+     */
     REFUSED,
 }
 
 /**
  * The automatic steps as they stand (design §2.5): whether the user [agreed] to them, the [grant]
- * asked of the last helper, and the last turning on of [accessibility]; `null` before any.
+ * asked of the last helper, the last turning on of [accessibility], and the pid of the helper that
+ * was asked to grant the permission again after a refused write ([regranted]); `null` before any.
  */
 internal data class AutoSetupState(
     val agreed: Boolean,
     val grant: GrantMark? = null,
     val accessibility: SwitchStage? = null,
+    val regranted: Int? = null,
 )
 
 /** What the setup screens ask of the automatic steps ([AutoSetup.actions] in the app); each returns at once. */
 internal interface AutoSetupActions {
     /** The user agreed to them ([SetupAction.START_AUTO_SETUP]). */
     fun agree()
+
+    /** The user turns accessibility on again ([SetupAction.REOPEN_ACCESSIBILITY]). */
+    fun reopen()
+
+    /** The user probes again ([SetupAction.REPROBE]). */
+    fun reprobe()
 }
 
 /** Whether the user agreed to the automatic steps; kept across processes. */
@@ -89,9 +101,12 @@ internal interface AgreementNote {
  *   user [agree]s. A helper is told by its pid, which only memory keeps: a new process asks again,
  *   and a helper whose grant failed is not asked again until [reprobe].
  * - Accessibility: [switch] turns our service on when a grant was just granted, and when the user
- *   agrees with the permission held; then the system has [connectTimeoutMs] to bind it, as
- *   [service] tells. Never at any other time: once the permission is held, a service that is off
- *   was turned off by the user (design §4.2), and stays so.
+ *   agrees or [reopen]s with the permission held; then the system has [connectTimeoutMs] to bind
+ *   it, as [service] tells. A write the system refuses has the helper connected then asked for the
+ *   permission again, once per helper: granted, it is turned on once more. [reprobe] turns it on
+ *   again only after a write of this process failed (not kept, or refused). Never at any other
+ *   time: once the permission is held, a service that is off was turned off by the user (design
+ *   §4.2, decisions 11-20 02:4x), and stays so.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
  * [grantOf]'s, and [switch] reads and writes the settings. Each returns that work, which ends once
@@ -122,6 +137,14 @@ internal class AutoSetup(
             override fun agree() {
                 this@AutoSetup.agree()
             }
+
+            override fun reopen() {
+                this@AutoSetup.reopen()
+            }
+
+            override fun reprobe() {
+                this@AutoSetup.reprobe()
+            }
         }
 
     /** Watches the helper from now on, and asks the one connected now. */
@@ -144,8 +167,16 @@ internal class AutoSetup(
         }
 
     /**
-     * Asks the helper connected now again, also one that was asked already. One that is still
-     * answering is not asked a second time.
+     * The user turns accessibility on again (design §4.2): that is their agreement too, so as
+     * [agree].
+     */
+    fun reopen(): Job = agree()
+
+    /**
+     * The user probes again: asks the helper connected now again, also one that was asked already
+     * (one that is still answering is not asked a second time); then, after a write of this
+     * process that failed, turns accessibility on again. A service that is off with no such
+     * failure was turned off by the user: only [reopen] turns it on.
      */
     fun reprobe(): Job =
         scope.launch {
@@ -153,6 +184,7 @@ internal class AutoSetup(
                 current.update { now -> if (now.grant?.stage == GrantStage.GRANTING) now else now.copy(grant = null) }
             }
             ask()
+            if (current.value.accessibility in FAILED_WRITES) switchOn()
         }
 
     private suspend fun ask() {
@@ -163,6 +195,14 @@ internal class AutoSetup(
                 if (!now.agreed || now.grant?.pid == connected.pid || held()) return
                 GrantMark(connected.pid, GrantStage.GRANTING).also { mark -> current.value = now.copy(grant = mark) }
             }
+        grant(connected, asked)
+    }
+
+    /** Asks [connected] for the permission, as [asked] marks it; granted, accessibility is turned on. */
+    private suspend fun grant(
+        connected: HelperState.Connected,
+        asked: GrantMark,
+    ) {
         var stage = GrantStage.NO_ANSWER
         try {
             stage = stageOf(grantOf(connected).grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS))
@@ -187,12 +227,36 @@ internal class AutoSetup(
         }
         // Also when switching failed otherwise: nothing stays under way for good.
         var stage = SwitchStage.NOT_KEPT
+        var again: Pair<HelperState.Connected, GrantMark>? = null
         try {
             stage = switched(switch())
         } finally {
-            current.update { it.copy(accessibility = stage) }
+            again = settle(stage)
         }
+        again?.let { (connected, asked) -> grant(connected, asked) }
     }
+
+    /**
+     * Records where switching ended, [stage]. After a refused write, also the grant asked again of
+     * the helper connected now, which it returns, unless that helper was asked again already: once
+     * per helper (design §8.1), so a ROM that refuses the write whatever is granted is not asked
+     * round and round.
+     */
+    private fun settle(stage: SwitchStage): Pair<HelperState.Connected, GrantMark>? =
+        synchronized(lock) {
+            val now = current.value
+            val connected =
+                (helper.value.state as? HelperState.Connected)?.takeIf {
+                    stage == SwitchStage.REFUSED && it.pid != now.regranted
+                }
+            if (connected == null) {
+                current.value = now.copy(accessibility = stage)
+                return null
+            }
+            val asked = GrantMark(connected.pid, GrantStage.GRANTING)
+            current.value = now.copy(accessibility = stage, grant = asked, regranted = connected.pid)
+            connected to asked
+        }
 
     private suspend fun switched(result: SwitchResult): SwitchStage =
         when (result) {
@@ -230,5 +294,11 @@ internal class AutoSetup(
             }
         }
 }
+
+/**
+ * How a write of the accessibility settings fails ([SwitchStage]): after one in this process,
+ * [AutoSetup.reprobe] turns accessibility on again, and the setup says it was not saved.
+ */
+internal val FAILED_WRITES: Set<SwitchStage> = setOf(SwitchStage.NOT_KEPT, SwitchStage.REFUSED)
 
 private const val TAG = "PhoneAgentSetup"

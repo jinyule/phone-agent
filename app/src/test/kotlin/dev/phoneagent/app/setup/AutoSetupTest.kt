@@ -95,6 +95,8 @@ class AutoSetupTest {
             },
             switch = {
                 switched++
+                // Turning on that does not stop fails here, not by running on.
+                check(switched <= MAX_SWITCHES) { "turned on more than $MAX_SWITCHES times" }
                 switching().also { if (it == SwitchResult.ON && bindOnSwitch) service.value = Any() }
             },
             service = service,
@@ -401,6 +403,125 @@ class AutoSetupTest {
             assertEquals(SwitchStage.NOT_BOUND, auto.state.value.accessibility)
         }
 
+    @Test
+    fun `a refused write has the helper asked for the permission once more, and granted, it is turned on again`() =
+        runTest {
+            held = true
+            val results = ArrayDeque(listOf(SwitchResult.REFUSED, SwitchResult.ON))
+            switching = { results.removeFirst() }
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.agree()
+            runCurrent()
+            assertEquals(listOf("$PID $PERMISSION"), asked)
+            assertEquals(2, switched)
+            val connected = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTED), SwitchStage.CONNECTED, PID)
+            assertEquals(connected, auto.state.value)
+        }
+
+    @Test
+    fun `refused again after that, it stays refused, and that helper is not asked a third time`() =
+        runTest {
+            held = true
+            switching = { SwitchResult.REFUSED }
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.start()
+            auto.agree()
+            runCurrent()
+            assertEquals(listOf(1, 2), listOf(asked.size, switched))
+            assertEquals(SwitchStage.REFUSED, auto.state.value.accessibility)
+            // Connecting again asks nothing; probing again writes once more, and asks nothing either.
+            helper.set(FakeHelperPort.connected(PID))
+            runCurrent()
+            auto.reprobe()
+            runCurrent()
+            assertEquals(listOf(1, 3), listOf(asked.size, switched))
+            assertEquals(AutoSetupState(true, null, SwitchStage.REFUSED, PID), auto.state.value)
+        }
+
+    @Test
+    fun `another helper is asked once more too`() =
+        runTest {
+            held = true
+            switching = { SwitchResult.REFUSED }
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.agree()
+            runCurrent()
+            helper.set(FakeHelperPort.connected(OTHER_PID))
+            auto.reprobe()
+            runCurrent()
+            assertEquals(listOf("$PID $PERMISSION", "$OTHER_PID $PERMISSION"), asked)
+            assertEquals(listOf(4, OTHER_PID), listOf(switched, auto.state.value.regranted))
+        }
+
+    @Test
+    fun `while the helper is asked once more, the write is refused and the grant under way`() =
+        runTest {
+            held = true
+            switching = { SwitchResult.REFUSED }
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            val seen = mutableListOf<AutoSetupState>()
+            answer = {
+                seen += auto.state.value
+                GrantResult.FAILED
+            }
+            auto.agree()
+            runCurrent()
+            val asking = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING), SwitchStage.REFUSED, PID)
+            assertEquals(listOf(asking), seen)
+            assertEquals(
+                AutoSetupState(true, GrantMark(PID, GrantStage.FAILED), SwitchStage.REFUSED, PID),
+                auto.state.value,
+            )
+            assertEquals(1, switched)
+        }
+
+    @Test
+    fun `turning it on again is the user's agreement too, and turns it on`() =
+        runTest {
+            note.agreed = false
+            held = true
+            val auto = autoSetup()
+            auto.reopen()
+            runCurrent()
+            assertEquals(listOf(1, 1), listOf(note.writes, switched))
+            assertEquals(AutoSetupState(true, accessibility = SwitchStage.CONNECTED), auto.state.value)
+        }
+
+    @Test
+    fun `a reprobe turns accessibility on again only after a write of this process failed`() =
+        runTest {
+            held = true
+            val rows =
+                listOf(
+                    Triple("never turned on", null, 0),
+                    Triple("connected", SwitchResult.ON, 0),
+                    Triple("not bound", SwitchResult.ON, 0),
+                    Triple("not kept", SwitchResult.NOT_KEPT, 1),
+                    Triple("refused", SwitchResult.REFUSED, 1),
+                ).map { (label, first, want) ->
+                    service.value = null
+                    bindOnSwitch = label != "not bound"
+                    val auto = autoSetup()
+                    if (first != null) {
+                        switching = { first }
+                        auto.agree()
+                        runCurrent()
+                        advanceTimeBy(CONNECT_MS + 1)
+                        runCurrent()
+                    }
+                    switching = { SwitchResult.ON }
+                    val before = switched
+                    auto.reprobe()
+                    runCurrent()
+                    Triple("$label, ${auto.state.value.accessibility}", switched - before, want)
+                }
+            assertRows(rows)
+        }
+
     /** The helper's answer once it granted: the app holds the permission from then on. */
     private fun grants(): () -> Int =
         {
@@ -458,6 +579,7 @@ class AutoSetupTest {
 
     private companion object {
         const val TIMEOUT_S = 20L
+        const val MAX_SWITCHES = 6
         const val CONNECT_MS = 10_000L
         const val PID = 4_321
         const val OTHER_PID = 4_400

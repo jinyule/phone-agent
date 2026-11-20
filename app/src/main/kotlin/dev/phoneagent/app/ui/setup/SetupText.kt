@@ -50,6 +50,8 @@ internal fun actionText(action: SetupAction): Int =
         SetupAction.RETRY_LAUNCH -> R.string.setup_action_retry
         SetupAction.COPY_DIAGNOSTICS -> R.string.setup_copy_diagnostics
         SetupAction.START_AUTO_SETUP -> R.string.setup_action_start_auto_setup
+        SetupAction.REOPEN_ACCESSIBILITY -> R.string.setup_action_reopen_accessibility
+        SetupAction.REPROBE -> R.string.setup_action_reprobe
     }
 
 @StringRes
@@ -99,6 +101,8 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.ACCESSIBILITY_OFF to R.string.setup_issue_accessibility_off,
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to R.string.setup_issue_accessibility_off_restricted,
         SetupIssue.ACCESSIBILITY_NOT_BOUND to R.string.setup_issue_accessibility_not_bound,
+        SetupIssue.ACCESSIBILITY_NOT_SAVED to R.string.setup_issue_accessibility_not_saved,
+        SetupIssue.ACCESSIBILITY_OFF_BY_USER to R.string.setup_issue_accessibility_off_by_user,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to R.string.setup_issue_background_screen_unavailable,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED to R.string.setup_issue_background_screen_unavailable,
     )

@@ -48,7 +48,10 @@ internal class SetupViewModel(
         monitor.retry()
     }
 
-    /** Does [action] when only the view model has a part in it ([retry], [agree]); `false` for any other. */
+    /**
+     * Does [action] when only the view model has a part in it (a retry, or one of the automatic
+     * steps'); `false` for any other.
+     */
     fun handled(action: SetupAction): Boolean =
         when {
             action == SetupAction.RETRY_LAUNCH -> {
@@ -57,7 +60,17 @@ internal class SetupViewModel(
             }
 
             action == SetupAction.START_AUTO_SETUP -> {
-                agree()
+                autoSetup().agree()
+                true
+            }
+
+            action == SetupAction.REOPEN_ACCESSIBILITY -> {
+                autoSetup().reopen()
+                true
+            }
+
+            action == SetupAction.REPROBE -> {
+                autoSetup().reprobe()
                 true
             }
 
@@ -72,11 +85,6 @@ internal class SetupViewModel(
     /** The user goes to pair ([dev.phoneagent.app.setup.SetupAction.START_PAIRING]). */
     fun startPairing() {
         pairing().start()
-    }
-
-    /** The user agreed to the automatic steps ([SetupAction.START_AUTO_SETUP]). */
-    fun agree() {
-        autoSetup().agree()
     }
 
     /** A screen is back: a search for the pairing dialog goes on longer. */

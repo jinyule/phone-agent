@@ -314,6 +314,8 @@ class SettingsLinksTest {
                 SetupAction.RETRY_LAUNCH to null,
                 SetupAction.COPY_DIAGNOSTICS to null,
                 SetupAction.START_AUTO_SETUP to null,
+                SetupAction.REOPEN_ACCESSIBILITY to null,
+                SetupAction.REPROBE to null,
             )
     }
 }

@@ -116,6 +116,19 @@ internal enum class SetupIssue {
 
     /** Listed in the setting, but the system has not bound the service. */
     ACCESSIBILITY_NOT_BOUND,
+
+    /**
+     * The app's write of the accessibility settings did not hold ([SwitchStage.NOT_KEPT]), or was
+     * refused after the helper was asked for the permission again ([SwitchStage.REFUSED]).
+     */
+    ACCESSIBILITY_NOT_SAVED,
+
+    /**
+     * Ours is not listed though the app may write the settings and the user agreed, with no write
+     * of this process that failed: the user turned it off (design §4.2), and it stays off until
+     * they turn it on again.
+     */
+    ACCESSIBILITY_OFF_BY_USER,
     BACKGROUND_SCREEN_PROBE_FAILED,
     BACKGROUND_SCREEN_CREATE_FAILED,
 }
@@ -157,6 +170,15 @@ internal enum class SetupAction {
      * from now on and across processes.
      */
     START_AUTO_SETUP,
+
+    /** "Turn on again" (design §4.2): accessibility is written on again; the user's agreement too. */
+    REOPEN_ACCESSIBILITY,
+
+    /**
+     * "Probe again" (decisions 11-20 02:4x): the helper is asked for the permission anew, and after
+     * a write of this process that failed, accessibility is written on again.
+     */
+    REPROBE,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -543,7 +565,10 @@ private fun view(
 
 /**
  * Accessibility. On the [whole] setup (Android 14 on), a service that is off offers to start the
- * automatic steps too, until the user agreed; below, it is turned on by hand only.
+ * automatic steps too, until the user agreed; below, it is turned on by hand only. Once the user
+ * agreed and the app holds the permission, a service that is not listed is a write that failed,
+ * when this process has one, or else one the user turned off (decisions 11-20 02:4x). While the
+ * helper is asked for the permission again after a refused write, the app is at it.
  */
 private fun accessibility(
     facts: SetupFacts,
@@ -555,12 +580,18 @@ private fun accessibility(
             StepView(step, StepStatus.DONE)
         }
 
-        facts.accessibilitySwitch == SwitchStage.SWITCHING -> {
+        facts.accessibilitySwitch == SwitchStage.SWITCHING || regranting(facts) -> {
             StepView(step, StepStatus.WORKING)
         }
 
         facts.accessibilityListed -> {
             view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
+        }
+
+        whole && facts.autoSetupAgreed && facts.permissionGranted -> {
+            val failed = facts.accessibilitySwitch in FAILED_WRITES
+            val issue = if (failed) SetupIssue.ACCESSIBILITY_NOT_SAVED else SetupIssue.ACCESSIBILITY_OFF_BY_USER
+            view(step, StepStatus.TODO, issue)
         }
 
         else -> {
@@ -587,6 +618,10 @@ private fun permissionAsGranted(stage: GrantStage?): StepView {
     val status = if (stage == GrantStage.GRANTING) StepStatus.WORKING else StepStatus.TODO
     return StepView(SetupStep.PERMISSION, status, issue, issue?.let(::actions).orEmpty())
 }
+
+/** A refused write, and the helper asked for the permission again: it is answering. */
+private fun regranting(facts: SetupFacts): Boolean =
+    facts.accessibilitySwitch == SwitchStage.REFUSED && facts.grant == GrantStage.GRANTING
 
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
@@ -685,6 +720,16 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
 
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
+        }
+
+        // Try the write once more, or turn it on by hand.
+        SetupIssue.ACCESSIBILITY_NOT_SAVED -> {
+            listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        // Only the user turns it on again.
+        SetupIssue.ACCESSIBILITY_OFF_BY_USER -> {
+            listOf(SetupAction.REOPEN_ACCESSIBILITY)
         }
 
         // Pairing anew: the dialog gives a new code each time it opens.

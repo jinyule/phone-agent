@@ -323,6 +323,10 @@
     <string name="setup_action_app_info">打开应用信息</string>
     <string name="setup_action_retry">重试</string>
     <string name="setup_action_start_auto_setup">开始</string>
+    <string name="setup_action_reopen_accessibility">重新打开</string>
+    <string name="setup_action_reprobe">重新探测</string>
+    <string name="setup_issue_accessibility_not_saved">无障碍设置没有保存下来。点“重新探测”再试一次，或者在无障碍设置里手动打开。</string>
+    <string name="setup_issue_accessibility_off_by_user">无障碍服务已被关闭，需要时可以重新打开。</string>
     <string name="setup_agreement_title">自动设置</string>
     <string name="setup_agreement_text">点“开始”以后，PhoneAgent 会自己完成设置：配对以后，经无线调试启动增强服务；增强服务给本 App 授予“修改安全设置”的权限；本 App 用这个权限打开自己的无障碍服务，系统让它卡住时，会把它关掉再打开。你自己关掉无障碍服务以后，App 不会再把它打开。</string>
     <string name="setup_retrying">正在重试…</string>
