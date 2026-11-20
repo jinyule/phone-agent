@@ -2,6 +2,7 @@ package dev.phoneagent.app.ui.setup
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
@@ -40,6 +42,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The setup page and the chat's banner, for each kind of state. */
 @RunWith(AndroidJUnit4::class)
@@ -302,6 +306,70 @@ class SetupScreenTest {
         compose.onNodeWithTag(reprobe).assertDoesNotExist()
         assertEquals(listOf(SetupAction.RE_PAIR, SetupAction.REPROBE), actions)
         assertEquals(0, copies)
+    }
+
+    /**
+     * Whether [layout] lost some of its text: lines past its most, an ellipsis, or a line wider than
+     * the text was given. Not [TextLayoutResult.hasVisualOverflow], which a line narrower than the
+     * width offered sets too.
+     */
+    private fun cut(layout: TextLayoutResult): Boolean =
+        layout.didOverflowHeight ||
+            layout.multiParagraph.didExceedMaxLines ||
+            (0 until layout.lineCount).any { line ->
+                layout.isLineEllipsized(line) || layout.getLineRight(line) > layout.size.width
+            }
+
+    /**
+     * On a page 160 dp wide, about a small phone at twice the font size: each button of the foot row
+     * is whole within the page, and no label is cut, so the row wraps. Native graphics, so text has
+     * its real width.
+     */
+    private fun assertFootWrapsWhole() {
+        show(stateOf(SET_UP))
+        scrollTo(SetupTags.COPY)
+        val page = compose.onNodeWithTag(SetupTags.LIST).getBoundsInRoot()
+        val buttons =
+            listOf(
+                SetupTags.page(SetupAction.REPROBE) to actionText(SetupAction.REPROBE),
+                SetupTags.page(SetupAction.RE_PAIR) to actionText(SetupAction.RE_PAIR),
+                SetupTags.COPY to R.string.setup_copy_diagnostics,
+            )
+        val wrong =
+            buttons.mapNotNull { (tag, label) ->
+                val bounds = compose.onNodeWithTag(tag).getBoundsInRoot()
+                val text =
+                    compose.onNode(
+                        hasText(context.getString(label)) and hasAnyAncestor(hasTestTag(tag)),
+                        useUnmergedTree = true,
+                    )
+                val layouts = mutableListOf<TextLayoutResult>()
+                text
+                    .fetchSemanticsNode()
+                    .config[SemanticsActions.GetTextLayoutResult]
+                    .action
+                    ?.invoke(layouts)
+                when {
+                    bounds.left < page.left || bounds.right > page.right -> "$tag out of the page: $bounds, $page"
+                    cut(layouts.single()) -> "$tag cut"
+                    else -> null
+                }
+            }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test
+    @Config(qualifiers = "w160dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a narrow page the foot row wraps, and no button or label is cut`() {
+        assertFootWrapsWhole()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w160dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `in Chinese on a narrow page the foot row wraps, and no button or label is cut`() {
+        assertFootWrapsWhole()
     }
 
     @Test
