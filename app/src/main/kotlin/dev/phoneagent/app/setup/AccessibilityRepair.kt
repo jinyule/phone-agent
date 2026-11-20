@@ -23,8 +23,8 @@ internal enum class RepairResult {
 }
 
 /**
- * Repairs our accessibility service, the class [className] of [packageName], when it is listed and
- * switched on but the system does not bind it ("crashed", design §4.3): takes it out of
+ * Repairs our accessibility service, the class [className] of [packageName], when it is listed but
+ * the system does not bind it ("crashed", design §4.3): takes it out of
  * `enabled_accessibility_services`, waits [SetupConfig.a11yRepairGapMs], turns it on again with
  * [switch] (back at the end, and `accessibility_enabled`, which the system may have cleared while
  * no service was listed), and gives the system [SetupConfig.a11yConnectTimeoutMs] to bind it, as

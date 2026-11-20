@@ -238,7 +238,7 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `our service counts only while listed and with accessibility switched on`() {
+    fun `our service counts while listed, also with accessibility_enabled cleared by the system`() {
         fun listed(
             enabled: Int,
             services: String,
@@ -250,8 +250,10 @@ class AndroidFactsTest {
         assertRows(
             listOf(
                 Triple("on, listed", listed(1, ours), true),
-                Triple("switched off", listed(0, ours), false),
+                // Crashed: the system cleared it, ours is still the user's choice.
+                Triple("cleared, listed", listed(0, ours), true),
                 Triple("on, another service", listed(1, "com.other/.S"), false),
+                Triple("cleared, another service", listed(0, "com.other/.S"), false),
             ),
         )
     }

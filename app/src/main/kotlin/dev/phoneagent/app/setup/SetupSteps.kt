@@ -118,10 +118,16 @@ internal enum class SetupIssue {
     ACCESSIBILITY_NOT_BOUND,
 
     /**
-     * Listed and on, and the app's repair could not get the system to bind it (design §4.3): the
-     * user turns it off and on again by hand.
+     * Listed, and the app's repair could not get the system to bind it (design §4.3): the user
+     * turns it off and on again by hand.
      */
     ACCESSIBILITY_STUCK,
+
+    /**
+     * Listed and not bound, and the app spent its repairs of the last while
+     * ([RepairStage.KEEPS_STOPPING]): the user turns it off and on again by hand, or reports it.
+     */
+    ACCESSIBILITY_KEEPS_STOPPING,
 
     /**
      * The app's write of the accessibility settings did not hold ([SwitchStage.NOT_KEPT]), or was
@@ -271,13 +277,17 @@ internal data class SetupView(
  * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
  * @property a11yConnectTimeoutMs how long the system gets to bind our accessibility service once the
  *   app turned it on (design §4.1). 1..[MAX_WAIT_MS].
- * @property a11yRepairAttempts how often a repair of our accessibility service, listed and on but
- *   not bound, takes it out and puts it back (design §4.3). 1..[MAX_REPAIRS].
+ * @property a11yRepairAttempts how often a repair of our accessibility service, listed but not
+ *   bound, takes it out and puts it back (design §4.3). 1..[MAX_REPAIRS].
  * @property a11yRepairGapMs how long a repair leaves it out before putting it back. 1..[MAX_WAIT_MS].
  * @property a11yRepairBackoffMs how long a repair waits between two tries. 1..[MAX_WAIT_MS].
- * @property a11yStuckGraceMs how long our accessibility service may be listed and on but not bound
- *   before it is repaired, from the watch's start or the last change of the settings or of the
- *   binding (design §4.3). 1..[MAX_WAIT_MS].
+ * @property a11yStuckGraceMs how long our accessibility service may be listed but not bound before
+ *   it is repaired, from the watch's start or the last change of the settings or of the binding
+ *   (design §4.3). 1..[MAX_WAIT_MS].
+ * @property a11yRepairLimit how many repairs may start within [a11yRepairWindowMs], counted across
+ *   processes ([RepairBudget]); past that the service keeps stopping and the user handles it
+ *   (decisions 11-21 02:3x). 1..[MAX_REPAIR_LIMIT].
+ * @property a11yRepairWindowMs the while [a11yRepairLimit] counts over. 1..[MAX_REPAIR_WINDOW_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -292,6 +302,8 @@ internal data class SetupConfig(
     val a11yRepairGapMs: Long = 1_000,
     val a11yRepairBackoffMs: Long = 5_000,
     val a11yStuckGraceMs: Long = 5_000,
+    val a11yRepairLimit: Int = 3,
+    val a11yRepairWindowMs: Long = 600_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -320,6 +332,12 @@ internal data class SetupConfig(
         require(a11yStuckGraceMs in 1..MAX_WAIT_MS) {
             "a11yStuckGraceMs must be 1..$MAX_WAIT_MS, got $a11yStuckGraceMs"
         }
+        require(a11yRepairLimit in 1..MAX_REPAIR_LIMIT) {
+            "a11yRepairLimit must be 1..$MAX_REPAIR_LIMIT, got $a11yRepairLimit"
+        }
+        require(a11yRepairWindowMs in 1..MAX_REPAIR_WINDOW_MS) {
+            "a11yRepairWindowMs must be 1..$MAX_REPAIR_WINDOW_MS, got $a11yRepairWindowMs"
+        }
     }
 
     companion object {
@@ -328,6 +346,8 @@ internal data class SetupConfig(
         const val MAX_SEARCH_MS: Long = 3_600_000
         const val MAX_REPLY_MS: Long = 9_000
         const val MAX_REPAIRS: Int = 5
+        const val MAX_REPAIR_LIMIT: Int = 20
+        const val MAX_REPAIR_WINDOW_MS: Long = 86_400_000
     }
 }
 
@@ -610,9 +630,11 @@ private fun view(
  * Accessibility. On the [whole] setup (Android 14 on), a service that is off offers to start the
  * automatic steps too, until the user agreed; below, it is turned on by hand only. Once the user
  * agreed and the app holds the permission, a service that is not listed is a write that failed,
- * when this process has one, or else one the user turned off (decisions 11-20 02:4x). While the
- * helper is asked for the permission again after a refused write, or a repair runs (when ours is
- * out of the list for a moment too), the app is at it; a repair that got stuck says so.
+ * when this process has one, or else one the user turned off (decisions 11-20 02:4x); one that is
+ * listed is the user's choice still, whatever `accessibility_enabled` says (decisions 11-21
+ * 02:3x). While the helper is asked for the permission again after a refused write, or a repair
+ * runs (when ours is out of the list for a moment too), the app is at it; a repair that got stuck,
+ * or none left to start, says so.
  */
 private fun accessibility(
     facts: SetupFacts,
@@ -629,12 +651,7 @@ private fun accessibility(
         }
 
         facts.accessibilityListed -> {
-            val stuck = facts.accessibilityRepair == RepairStage.STUCK
-            view(
-                step,
-                StepStatus.TODO,
-                if (stuck) SetupIssue.ACCESSIBILITY_STUCK else SetupIssue.ACCESSIBILITY_NOT_BOUND,
-            )
+            view(step, StepStatus.TODO, NOT_BOUND[facts.accessibilityRepair] ?: SetupIssue.ACCESSIBILITY_NOT_BOUND)
         }
 
         whole && facts.autoSetupAgreed && facts.permissionGranted -> {
@@ -682,6 +699,13 @@ private fun accessibilityUnderWay(facts: SetupFacts): Boolean {
         regranting ||
         facts.accessibilityRepair == RepairStage.REPAIRING
 }
+
+/** What a service that is listed and not bound tells the user, by the last repair; any other is not bound. */
+private val NOT_BOUND: Map<RepairStage, SetupIssue> =
+    mapOf(
+        RepairStage.STUCK to SetupIssue.ACCESSIBILITY_STUCK,
+        RepairStage.KEEPS_STOPPING to SetupIssue.ACCESSIBILITY_KEEPS_STOPPING,
+    )
 
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
@@ -778,7 +802,11 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         }
 
-        SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND, SetupIssue.ACCESSIBILITY_STUCK -> {
+        SetupIssue.ACCESSIBILITY_OFF,
+        SetupIssue.ACCESSIBILITY_NOT_BOUND,
+        SetupIssue.ACCESSIBILITY_STUCK,
+        SetupIssue.ACCESSIBILITY_KEEPS_STOPPING,
+        -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         }
 

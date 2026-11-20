@@ -88,6 +88,13 @@ internal class SetupCoordinator private constructor(
                 config,
             )::repair,
             unlocked = { app.getSystemService(UserManager::class.java).isUserUnlocked },
+            budget =
+                RepairBudget(
+                    PrefsRepairLog(app),
+                    SystemClock::elapsedRealtime,
+                    config.a11yRepairLimit,
+                    config.a11yRepairWindowMs,
+                ),
             probeScreens = { surfaces?.reprobe() },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
@@ -97,7 +104,7 @@ internal class SetupCoordinator private constructor(
     init {
         // For the process's life: a service that crashes while no screen shows is repaired too.
         StuckWatch(
-            listed = { serviceOn(settings, app.packageName, SERVICE) },
+            listed = { serviceListed(settings, app.packageName, SERVICE) },
             service = AgentAccessibility.host,
             changes = accessibilityChanges(app.contentResolver),
             graceMs = config.a11yStuckGraceMs,
@@ -178,6 +185,28 @@ internal class PrefsAgreementNote(
     }
 }
 
+/**
+ * [RepairLog] in the setup's preferences, the times joined by commas; what is no time reads as
+ * none, as losing them only lets the app repair again. Written at once, not later: a repair may be
+ * followed by a crash of this process.
+ */
+internal class PrefsRepairLog(
+    app: Context,
+) : RepairLog {
+    private val prefs: SharedPreferences by lazy { setupPrefs(app) }
+
+    override fun read(): List<Long> =
+        prefs
+            .getString(A11Y_REPAIRS, null)
+            ?.split(',')
+            ?.mapNotNull(String::toLongOrNull)
+            .orEmpty()
+
+    override fun write(times: List<Long>) {
+        prefs.edit(commit = true) { putString(A11Y_REPAIRS, times.joinToString(",")) }
+    }
+}
+
 /** The setup's own preferences (design §2.4): small, and losing them only makes the setup ask again. */
 internal fun setupPrefs(context: Context): SharedPreferences =
     context.applicationContext.getSharedPreferences(SETUP_PREFS, Context.MODE_PRIVATE)
@@ -185,6 +214,7 @@ internal fun setupPrefs(context: Context): SharedPreferences =
 private const val SETUP_PREFS = "setup"
 private const val LAST_PAIRING_FAILURE = "last_pairing_failure"
 private const val AUTO_SETUP_AGREED = "auto_setup_agreed"
+private const val A11Y_REPAIRS = "a11y_repairs"
 
 /** Our accessibility service's class. */
 private val SERVICE: String = AgentAccessibilityService::class.java.name

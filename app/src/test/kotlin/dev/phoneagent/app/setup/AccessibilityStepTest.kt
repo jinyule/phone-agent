@@ -107,6 +107,12 @@ class AccessibilityStepTest {
                     repair(listed, RepairStage.REPAIRED),
                     StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND, open),
                 ),
+                Triple(
+                    "repairs spent",
+                    repair(listed, RepairStage.KEEPS_STOPPING),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_KEEPS_STOPPING, open),
+                ),
+                Triple("repairs spent, then bound", repair(SET_UP, RepairStage.KEEPS_STOPPING).status, StepStatus.DONE),
                 Triple("left out", repair(off, RepairStage.LEFT_OUT).issue, SetupIssue.ACCESSIBILITY_OFF_BY_USER),
                 Triple("stuck, then bound", repair(SET_UP, RepairStage.STUCK).status, StepStatus.DONE),
             ),

@@ -38,8 +38,9 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   (design §2.5; [AutoSetup]).
  * @property grant where the grant asked of the helper connected now stands; `null` while none is
  *   connected, or it was not asked.
- * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`
- *   and `accessibility_enabled` is 1.
+ * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`,
+ *   whatever `accessibility_enabled` says: the system clears that one while no service is bound
+ *   ([serviceListed]). Not listed is the user's choice, or a write that failed.
  * @property accessibilityConnected the system has bound our accessibility service.
  * @property accessibilitySwitch where the app's last turning on of that service in this process
  *   stands ([AutoSetup]); `null` before any.

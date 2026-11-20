@@ -94,28 +94,42 @@ class StuckWatchTest {
         }
 
     @Test
-    fun `the service is on only when listed, with accessibility on`() {
+    fun `the service counts while listed, whatever accessibility_enabled says`() {
         val ours = "$PACKAGE/$CLASS"
 
-        fun on(
+        fun listed(
             list: String?,
             enabled: String?,
         ): Boolean {
             val settings = MapSecureSettings()
             list?.let { settings.values[Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES] = it }
             enabled?.let { settings.values[Settings.Secure.ACCESSIBILITY_ENABLED] = it }
-            return serviceOn(settings, PACKAGE, CLASS)
+            return serviceListed(settings, PACKAGE, CLASS)
         }
         assertRows(
             listOf(
-                Triple("listed, on", on("a/.A:$ours", "1"), true),
-                Triple("listed, off", on(ours, "0"), false),
-                Triple("listed, unset", on(ours, null), false),
-                Triple("another, on", on("a/.A", "1"), false),
-                Triple("none, on", on(null, "1"), false),
+                Triple("listed, on", listed("a/.A:$ours", "1"), true),
+                // The system clears it while no service is bound: ours crashed, the user chose nothing.
+                Triple("listed, off", listed(ours, "0"), true),
+                Triple("listed, unset", listed(ours, null), true),
+                Triple("another, on", listed("a/.A", "1"), false),
+                Triple("none, on", listed(null, "1"), false),
             ),
         )
     }
+
+    @Test
+    fun `listed, with accessibility_enabled cleared by the system, and not bound for the grace, it is stuck`() =
+        runTest {
+            val settings = MapSecureSettings()
+            settings.values[Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES] = "$PACKAGE/$CLASS"
+            settings.values[Settings.Secure.ACCESSIBILITY_ENABLED] = "0"
+            StuckWatch({ serviceListed(settings, PACKAGE, CLASS) }, service, changes, GRACE_MS, { stuck++ })
+                .start(backgroundScope)
+            runCurrent()
+            after(GRACE_MS)
+            assertEquals(1, stuck)
+        }
 
     @Test
     fun `a change of either accessibility setting is reported while collected`() =

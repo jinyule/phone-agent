@@ -317,6 +317,7 @@
     <string name="setup_issue_accessibility_off_restricted">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。如果系统提示这是受限制的设置，先打开本 App 的应用信息，在菜单里选“允许受限制的设置”。</string>
     <string name="setup_issue_accessibility_not_bound">无障碍服务在设置里开着，但系统还没有运行它。一直这样的话，请在无障碍设置里把 PhoneAgent 关掉再打开。</string>
     <string name="setup_issue_accessibility_stuck">无障碍服务卡住了：App 已经重启过它，系统还是没有运行它。请在无障碍设置里把 PhoneAgent 关掉再打开。</string>
+    <string name="setup_issue_accessibility_keeps_stopping">无障碍服务反复停止：App 在短时间里已经重启过它好几次，现在不再自动重启。请在无障碍设置里把 PhoneAgent 关掉再打开。还是会停的话，请复制下面的诊断信息并反馈。</string>
     <string name="setup_issue_background_screen_unavailable">这台手机暂时不能用后台屏，任务会在你眼前操作屏幕。</string>
     <string name="setup_action_wifi">打开 Wi-Fi 设置</string>
     <string name="setup_action_device_info">打开“关于手机”</string>

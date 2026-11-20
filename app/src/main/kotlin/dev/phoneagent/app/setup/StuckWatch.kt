@@ -17,10 +17,10 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
- * Watches for our accessibility service listed and on but not bound ("crashed", design §4.3): when
- * that holds [graceMs] after the watch starts, after a change of the settings ([changes]) or after
- * one of the binding ([service]), [onStuck] is told. Each change starts the grace over; only what
- * holds when it ends counts, as [listed] reads it then.
+ * Watches for our accessibility service listed but not bound ("crashed", design §4.3): when that
+ * holds [graceMs] after the watch starts, after a change of the settings ([changes]) or after one
+ * of the binding ([service]), [onStuck] is told. Each change starts the grace over; only what holds
+ * when it ends counts, as [listed] reads it then.
  */
 internal class StuckWatch(
     private val listed: () -> Boolean,
@@ -40,18 +40,22 @@ internal class StuckWatch(
         }
 }
 
-/** Whether [settings] list the service [className] of [packageName], with accessibility on. */
-internal fun serviceOn(
+/**
+ * Whether [settings] list the service [className] of [packageName] in
+ * `enabled_accessibility_services`: the user's choice. `accessibility_enabled` is not read: the
+ * system keeps it to whether some service is bound or being bound, and clears it when ours crashed
+ * (design §4.3, decisions 11-21 02:3x).
+ */
+internal fun serviceListed(
     settings: SecureSettings,
     packageName: String,
     className: String,
 ): Boolean =
-    settings.int(Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
-        AccessibilityList.contains(
-            settings.string(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-            packageName,
-            className,
-        )
+    AccessibilityList.contains(
+        settings.string(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+        packageName,
+        className,
+    )
 
 /** Each change of the accessibility settings [resolver] reports, while collected. */
 internal fun accessibilityChanges(resolver: ContentResolver): Flow<Unit> =

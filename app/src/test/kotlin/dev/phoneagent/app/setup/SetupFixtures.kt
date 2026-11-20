@@ -34,6 +34,30 @@ internal val SET_UP =
         capability = null,
     )
 
+/** A repair budget that never runs out: its log keeps nothing. */
+internal fun noRepairLimit(): RepairBudget =
+    RepairBudget(
+        object : RepairLog {
+            override fun read(): List<Long> = emptyList()
+
+            override fun write(times: List<Long>) = Unit
+        },
+        clock = { 0L },
+        limit = 1,
+        windowMs = 1,
+    )
+
+/** [RepairLog] in memory: what a process after this one would read. */
+internal class MemoryRepairLog : RepairLog {
+    var times: List<Long> = emptyList()
+
+    override fun read(): List<Long> = times
+
+    override fun write(times: List<Long>) {
+        this.times = times
+    }
+}
+
 /** Automatic steps the user has not agreed to, as the facts read them; a new one each time. */
 internal fun noAutoSetup(): Lazy<StateFlow<AutoSetupState>> = lazyOf(MutableStateFlow(AutoSetupState(agreed = false)))
 

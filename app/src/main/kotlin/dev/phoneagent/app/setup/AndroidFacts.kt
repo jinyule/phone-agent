@@ -118,7 +118,11 @@ internal class AndroidFacts(
             grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
             // As the watch for a stuck service reads it (StuckWatch).
             accessibilityListed =
-                serviceOn(AndroidSecureSettings(resolver), app.packageName, AgentAccessibilityService::class.java.name),
+                serviceListed(
+                    AndroidSecureSettings(resolver),
+                    app.packageName,
+                    AgentAccessibilityService::class.java.name,
+                ),
             accessibilityConnected = accessibility.value != null,
             accessibilitySwitch = auto.accessibility,
             accessibilityRepair = auto.repair,

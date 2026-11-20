@@ -319,6 +319,7 @@
     <string name="setup_issue_accessibility_off_restricted">The accessibility service is off. Turn on PhoneAgent in the accessibility settings. If the system says the setting is restricted, first open this app\'s info, open its menu and allow restricted settings.</string>
     <string name="setup_issue_accessibility_not_bound">The accessibility service is on in the settings, but the system has not started it. If it stays so, turn PhoneAgent off and on again in the accessibility settings.</string>
     <string name="setup_issue_accessibility_stuck">The accessibility service is stuck: the app restarted it, and the system still does not run it. Turn PhoneAgent off and on again in the accessibility settings.</string>
+    <string name="setup_issue_accessibility_keeps_stopping">The accessibility service keeps stopping: the app restarted it several times in a short while, and has stopped doing so. Turn PhoneAgent off and on again in the accessibility settings. If it still stops, copy the diagnostics below and report it.</string>
     <string name="setup_issue_background_screen_unavailable">This phone cannot use the background screen for now; tasks operate the screen in front of you.</string>
     <string name="setup_action_wifi">Open Wi-Fi settings</string>
     <string name="setup_action_device_info">Open About phone</string>

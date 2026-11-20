@@ -44,6 +44,11 @@ class AutoSetupRepairTest {
     private var repairs = 0
     private var unlocked = true
 
+    /** The repairs kept across processes, on a clock the test moves ([now]). */
+    private val log = MemoryRepairLog()
+    private var now = 1_000_000L
+    private var budget: RepairBudget = noRepairLimit()
+
     /** Over the fakes; a helper asked grants, and the app holds the permission from then on. */
     private fun TestScope.autoSetup(scope: CoroutineScope = backgroundScope): AutoSetup =
         AutoSetup(
@@ -72,6 +77,7 @@ class AutoSetupRepairTest {
                 repairing()
             },
             unlocked = { unlocked },
+            budget = budget,
             probeScreens = {},
             service = service,
             connectTimeoutMs = CONNECT_MS,
@@ -199,7 +205,106 @@ class AutoSetupRepairTest {
             assertEquals(listOf(IllegalStateException::class.java), failures.map { it.javaClass })
         }
 
+    @Test
+    fun `repairs that heal and break again stop once the budget is spent, until the window lets one again`() =
+        runTest {
+            held = true
+            budget = RepairBudget(log, { now }, limit = 3, windowMs = WINDOW_MS)
+            val auto = autoSetup()
+            auto.start()
+            val stages =
+                (1..4).map {
+                    // Repaired, bound, and stuck again a minute later.
+                    auto.repairStuck()
+                    runCurrent()
+                    val stage = auto.state.value.repair
+                    service.value = Any()
+                    runCurrent()
+                    service.value = null
+                    now += MINUTE_MS
+                    stage
+                }
+            val spent = repairs
+            // Bound again, then stuck again: still spent within the window.
+            auto.repairStuck()
+            runCurrent()
+            val stillSpent = repairs to auto.state.value.repair
+            // The first of the three falls out of the window: one more may start.
+            now = 1_000_000L + WINDOW_MS
+            service.value = Any()
+            runCurrent()
+            service.value = null
+            auto.repairStuck()
+            runCurrent()
+            assertRows(
+                listOf(
+                    Triple("stages", stages, List(3) { RepairStage.REPAIRED } + RepairStage.KEEPS_STOPPING),
+                    Triple("repairs", spent, 3),
+                    Triple("once bound, stuck again", stillSpent, 3 to RepairStage.KEEPS_STOPPING),
+                    Triple("after the window", repairs to auto.state.value.repair, 4 to RepairStage.REPAIRED),
+                ),
+            )
+        }
+
+    @Test
+    fun `once the budget is spent, none starts until the service is bound again, also when the window lets one`() =
+        runTest {
+            held = true
+            budget = RepairBudget(log, { now }, limit = 1, windowMs = WINDOW_MS)
+            val auto = autoSetup()
+            auto.start()
+            auto.repairStuck()
+            runCurrent()
+            auto.repairStuck()
+            runCurrent()
+            val spent = repairs to auto.state.value.repair
+            now += WINDOW_MS
+            auto.repairStuck()
+            runCurrent()
+            val notBound = repairs to auto.state.value.repair
+            service.value = Any()
+            runCurrent()
+            val bound = auto.state.value.repair
+            service.value = null
+            auto.repairStuck()
+            runCurrent()
+            assertRows(
+                listOf(
+                    Triple("spent", spent, 1 to RepairStage.KEEPS_STOPPING),
+                    Triple("window passed, not bound", notBound, 1 to RepairStage.KEEPS_STOPPING),
+                    Triple("bound", bound, null),
+                    Triple("stuck again", repairs to auto.state.value.repair, 2 to RepairStage.REPAIRED),
+                ),
+            )
+        }
+
+    @Test
+    fun `the repairs of earlier processes count, those from before a restart of the phone do not`() =
+        runTest {
+            held = true
+            budget = RepairBudget(log, { now }, limit = 2, windowMs = WINDOW_MS)
+            log.times = listOf(now - 2 * MINUTE_MS, now - MINUTE_MS)
+            val spent = autoSetup()
+            spent.repairStuck()
+            runCurrent()
+            val earlier = repairs to spent.state.value.repair
+            // Kept ahead of the clock: from before the phone restarted, when the clock began anew.
+            log.times = listOf(now + MINUTE_MS, now + 2 * MINUTE_MS)
+            val restarted = autoSetup()
+            restarted.repairStuck()
+            runCurrent()
+            assertRows(
+                listOf(
+                    Triple("earlier processes", earlier, 0 to RepairStage.KEEPS_STOPPING),
+                    Triple("before a restart", repairs to restarted.state.value.repair, 1 to RepairStage.REPAIRED),
+                    Triple("kept", log.times, listOf(now)),
+                ),
+            )
+        }
+
     private companion object {
+        const val WINDOW_MS = 600_000L
+        const val MINUTE_MS = 60_000L
         const val TIMEOUT_S = 20L
         const val CONNECT_MS = 10_000L
         const val PID = 4_321

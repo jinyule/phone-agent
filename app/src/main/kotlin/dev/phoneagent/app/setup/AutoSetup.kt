@@ -78,6 +78,12 @@ internal enum class RepairStage {
 
     /** A write was refused. */
     REFUSED,
+
+    /**
+     * Not started: the repairs of the last while were spent ([RepairBudget]), as the service
+     * stopped again after each.
+     */
+    KEEPS_STOPPING,
 }
 
 /**
@@ -127,17 +133,19 @@ internal interface AgreementNote {
  *   again only after a write of this process failed (not kept, or refused). Never at any other
  *   time: once the permission is held, a service that is off was turned off by the user (design
  *   §4.2, decisions 11-20 02:4x), and stays so.
- * - The repair (design §4.3): a service that is listed and on but not bound is [repair]ed, once
- *   the user agreed, with the permission held and the user [unlocked]: when turning it on found it
- *   not bound in time, and when the watch of the settings says so ([repairStuck], [StuckWatch]).
- *   One at a time, and neither a repair nor turning on while the other is under way; after one
- *   got stuck or was refused, none again until the system binds the service.
+ * - The repair (design §4.3): a service that is listed but not bound is [repair]ed, once the user
+ *   agreed, with the permission held and the user [unlocked]: when turning it on found it not
+ *   bound in time, and when the watch of the settings says so ([repairStuck], [StuckWatch]). One
+ *   at a time, and neither a repair nor turning on while the other is under way; after one got
+ *   stuck or was refused, none again until the system binds the service. Each one takes from
+ *   [budget], kept across processes: once that is spent, the service keeps stopping and none is
+ *   started ([RepairStage.KEEPS_STOPPING]) until the budget allows again.
  * - The background screens: [reprobe] has them probed again too ([probeScreens]), also before the
  *   user agreed, as a probe writes nothing.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
- * [grantOf]'s, and [switch] reads and writes the settings. Each returns that work, which ends once
- * it was done, or there was nothing to do. [state]'s first read reads [note].
+ * [grantOf]'s, [switch] reads and writes the settings, and [budget] the disk. Each returns that
+ * work, which ends once it was done, or there was nothing to do. [state]'s first read reads [note].
  */
 @Suppress("LongParameterList") // The feeds the coordinator wires, one each.
 internal class AutoSetup(
@@ -148,6 +156,7 @@ internal class AutoSetup(
     private val switch: () -> SwitchResult,
     private val repair: suspend () -> RepairResult,
     private val unlocked: () -> Boolean,
+    private val budget: RepairBudget,
     private val probeScreens: () -> Unit,
     private val service: StateFlow<Any?>,
     private val connectTimeoutMs: Long,
@@ -228,10 +237,11 @@ internal class AutoSetup(
         }
 
     /**
-     * Our service is listed and on, and the system has not bound it: repairs it (design §4.3),
-     * unless the user did not agree, the app does not hold the permission, the user has not
-     * unlocked the phone, it is being turned on or repaired already, or a repair of this process
-     * got stuck or was refused since it was last bound.
+     * Our service is listed, and the system has not bound it: repairs it (design §4.3), unless the
+     * user did not agree, the app does not hold the permission, the user has not unlocked the
+     * phone, it is being turned on or repaired already, or a repair of this process got stuck, was
+     * refused or found the [budget] spent since it was last bound. With the budget spent, it is
+     * [RepairStage.KEEPS_STOPPING] instead.
      */
     fun repairStuck(): Job =
         scope.launch {
@@ -239,6 +249,10 @@ internal class AutoSetup(
                 val now = current.value
                 val due = now.agreed && !now.busy && now.repair !in GAVE_UP
                 if (!due || !held() || !unlocked()) return@launch
+                if (!budget.take()) {
+                    current.value = now.copy(repair = RepairStage.KEEPS_STOPPING)
+                    return@launch
+                }
                 current.value = now.copy(repair = RepairStage.REPAIRING)
             }
             // Also when repairing failed otherwise: nothing stays under way for good.
@@ -376,7 +390,7 @@ private val AutoSetupState.busy: Boolean
     get() = accessibility == SwitchStage.SWITCHING || repair == RepairStage.REPAIRING
 
 /** Repairs after which none is tried again until the service is bound: they would end the same. */
-private val GAVE_UP = setOf(RepairStage.STUCK, RepairStage.REFUSED)
+private val GAVE_UP = setOf(RepairStage.STUCK, RepairStage.REFUSED, RepairStage.KEEPS_STOPPING)
 
 /**
  * How a write of the accessibility settings fails ([SwitchStage]): after one in this process,

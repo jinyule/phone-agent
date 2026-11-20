@@ -467,6 +467,8 @@ class SetupStepsTest {
             a11yRepairGapMs = 1,
             a11yRepairBackoffMs = 1,
             a11yStuckGraceMs = 1,
+            a11yRepairLimit = 1,
+            a11yRepairWindowMs = 1,
         )
         SetupConfig(
             a11yConnectTimeoutMs = max,
@@ -474,6 +476,8 @@ class SetupStepsTest {
             a11yRepairGapMs = max,
             a11yRepairBackoffMs = max,
             a11yStuckGraceMs = max,
+            a11yRepairLimit = SetupConfig.MAX_REPAIR_LIMIT,
+            a11yRepairWindowMs = SetupConfig.MAX_REPAIR_WINDOW_MS,
         )
         val wrong =
             listOf(
@@ -487,6 +491,10 @@ class SetupStepsTest {
                 "repair backoff over" to { SetupConfig(a11yRepairBackoffMs = max + 1) },
                 "stuck grace 0" to { SetupConfig(a11yStuckGraceMs = 0) },
                 "stuck grace over" to { SetupConfig(a11yStuckGraceMs = max + 1) },
+                "repair limit 0" to { SetupConfig(a11yRepairLimit = 0) },
+                "repair limit over" to { SetupConfig(a11yRepairLimit = SetupConfig.MAX_REPAIR_LIMIT + 1) },
+                "repair window 0" to { SetupConfig(a11yRepairWindowMs = 0) },
+                "repair window over" to { SetupConfig(a11yRepairWindowMs = SetupConfig.MAX_REPAIR_WINDOW_MS + 1) },
             )
         assertRows(
             wrong.map { (label, make) ->
