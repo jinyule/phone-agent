@@ -457,4 +457,32 @@ class SetupStepsTest {
             },
         )
     }
+
+    @Test
+    fun `the accessibility tunables are validated`() {
+        val max = SetupConfig.MAX_WAIT_MS
+        SetupConfig(a11yConnectTimeoutMs = 1, a11yRepairAttempts = 1, a11yRepairGapMs = 1, a11yRepairBackoffMs = 1)
+        SetupConfig(
+            a11yConnectTimeoutMs = max,
+            a11yRepairAttempts = SetupConfig.MAX_REPAIRS,
+            a11yRepairGapMs = max,
+            a11yRepairBackoffMs = max,
+        )
+        val wrong =
+            listOf(
+                "connect 0" to { SetupConfig(a11yConnectTimeoutMs = 0) },
+                "connect over" to { SetupConfig(a11yConnectTimeoutMs = max + 1) },
+                "repairs 0" to { SetupConfig(a11yRepairAttempts = 0) },
+                "repairs over" to { SetupConfig(a11yRepairAttempts = SetupConfig.MAX_REPAIRS + 1) },
+                "repair gap 0" to { SetupConfig(a11yRepairGapMs = 0) },
+                "repair gap over" to { SetupConfig(a11yRepairGapMs = max + 1) },
+                "repair backoff 0" to { SetupConfig(a11yRepairBackoffMs = 0) },
+                "repair backoff over" to { SetupConfig(a11yRepairBackoffMs = max + 1) },
+            )
+        assertRows(
+            wrong.map { (label, make) ->
+                Triple(label, runCatching(make).exceptionOrNull() is IllegalArgumentException, true)
+            },
+        )
+    }
 }

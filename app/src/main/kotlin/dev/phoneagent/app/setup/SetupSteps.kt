@@ -219,6 +219,10 @@ internal data class SetupView(
  * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
  * @property a11yConnectTimeoutMs how long the system gets to bind our accessibility service once the
  *   app turned it on (design §4.1). 1..[MAX_WAIT_MS].
+ * @property a11yRepairAttempts how often a repair of our accessibility service, listed and on but
+ *   not bound, takes it out and puts it back (design §4.3). 1..[MAX_REPAIRS].
+ * @property a11yRepairGapMs how long a repair leaves it out before putting it back. 1..[MAX_WAIT_MS].
+ * @property a11yRepairBackoffMs how long a repair waits between two tries. 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -229,6 +233,9 @@ internal data class SetupConfig(
     val replyBudgetMs: Long = 8_000,
     val pairedNoticeMs: Long = 5_000,
     val a11yConnectTimeoutMs: Long = 10_000,
+    val a11yRepairAttempts: Int = 2,
+    val a11yRepairGapMs: Long = 1_000,
+    val a11yRepairBackoffMs: Long = 5_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -247,6 +254,13 @@ internal data class SetupConfig(
         require(a11yConnectTimeoutMs in 1..MAX_WAIT_MS) {
             "a11yConnectTimeoutMs must be 1..$MAX_WAIT_MS, got $a11yConnectTimeoutMs"
         }
+        require(a11yRepairAttempts in 1..MAX_REPAIRS) {
+            "a11yRepairAttempts must be 1..$MAX_REPAIRS, got $a11yRepairAttempts"
+        }
+        require(a11yRepairGapMs in 1..MAX_WAIT_MS) { "a11yRepairGapMs must be 1..$MAX_WAIT_MS, got $a11yRepairGapMs" }
+        require(a11yRepairBackoffMs in 1..MAX_WAIT_MS) {
+            "a11yRepairBackoffMs must be 1..$MAX_WAIT_MS, got $a11yRepairBackoffMs"
+        }
     }
 
     companion object {
@@ -254,6 +268,7 @@ internal data class SetupConfig(
         const val MAX_WAIT_MS: Long = 60_000
         const val MAX_SEARCH_MS: Long = 3_600_000
         const val MAX_REPLY_MS: Long = 9_000
+        const val MAX_REPAIRS: Int = 5
     }
 }
 
