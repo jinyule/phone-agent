@@ -20,9 +20,10 @@ package dev.phoneagent.eval.task
  * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
  * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. A page stands
  * apart from what is around it, since the link it becomes would take that in: `x{{web}}/shop`,
- * `{{web}}/shop_cart`, `{{web}}/Shop` and `{{web}}/shopé` fail, `打开 {{web}}/shop，` and
- * `{{web}}/shop之后` pass ([pageProblem]); a file's name beside a page is not taken out, and a path too
- * long for a link to the fake server fails when the task loads, not when it runs. Before words
+ * `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé` and `{{web}}/shop?mode` fail,
+ * `打开 {{web}}/shop，`, `{{web}}/shop? 看看` and `{{web}}/shop之后` pass ([pageProblem]); a file's name
+ * beside a page is not taken out, and a path too long for a link to the fake server fails when the
+ * task loads, not when it runs. Before words
  * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
  * forms, such as `％` and `～`, stay as they are), and a dot of [DOTS] (`。`, `．`, `・`, `·` and
  * others) between ASCII letters or digits is a dot of a host name, not an end (`forum。example。org`,
@@ -62,7 +63,10 @@ internal object PromptLinks {
      * The problem of the page of [prompt] at [page], or `null`: [Task.withWeb] puts a link where the page
      * is, so what touches the page joins that link. Before it, a character of [TOUCHING] or one
      * [joinsALink]; after it, one that [joinsALink] (a character of links after it is read with the word
-     * it starts). A path longer than [MAX_PAGE_PATH] fails too: its link would be too long on some port.
+     * it starts), or [PAGE_SIGNS] and then one that [joinsALink] or `-` (`{{web}}/shop?mode`,
+     * `{{web}}/shop+x`). The signs may end a sentence, or stand before a space, punctuation or Chinese,
+     * Japanese or Korean text (`{{web}}/shop?`, `{{web}}/shop? 看看`). A path longer than
+     * [MAX_PAGE_PATH] fails too: its link would be too long on some port.
      */
     private fun pageProblem(
         prompt: String,
@@ -71,6 +75,7 @@ internal object PromptLinks {
         val shown = shown(prompt, page.first, page.last + 1)
         val before = if (page.first > 0) prompt.codePointBefore(page.first) else null
         val after = if (page.last + 1 < prompt.length) prompt.codePointAt(page.last + 1) else null
+        val signs = signsProblem(prompt, page.last + 1, shown)
         val path = page.last + 1 - page.first - WEB_PLACEHOLDER.length
         return when {
             before != null && (TOUCHING_ONE.matches(String(Character.toChars(before))) || joinsALink(before)) -> {
@@ -79,6 +84,10 @@ internal object PromptLinks {
 
             after != null && joinsALink(after) -> {
                 "'$shown' touches ${named(after)} after it; a page stands apart from the words around it"
+            }
+
+            signs != null -> {
+                signs
             }
 
             path > MAX_PAGE_PATH -> {
@@ -209,6 +218,25 @@ private fun joinsALink(codePoint: Int): Boolean =
         Character.getType(codePoint) in JOINING_TYPES ||
         LOW_LINES.matches(String(Character.toChars(codePoint)))
 
+/**
+ * The problem of the [PAGE_SIGNS] of [prompt] from [from] on, right after the page [shown], or `null`:
+ * they and the character after them join the link when it is one that [joinsALink] or `-`.
+ */
+private fun signsProblem(
+    prompt: String,
+    from: Int,
+    shown: String,
+): String? {
+    val end = (from until prompt.length).firstOrNull { prompt[it] !in PAGE_SIGNS } ?: prompt.length
+    val next = if (end > from && end < prompt.length) prompt.codePointAt(end) else null
+    return if (next != null && (joinsALink(next) || next == '-'.code)) {
+        "'$shown' touches '${prompt.substring(from, end)}' and ${named(next)} after it; " +
+            "a page stands apart from the words around it"
+    } else {
+        null
+    }
+}
+
 /** [codePoint] as a prompt shows it, or its number when it is not seen: a mark or a format character. */
 private fun named(codePoint: Int): String =
     if (Character.getType(codePoint) in JOINING_TYPES) {
@@ -219,6 +247,12 @@ private fun named(codePoint: Int): String =
 
 /** A page of the fake web server in a prompt, `{{web}}/` and the page. */
 internal val WEB_PAGE: Regex = Regex("\\{\\{web}}/[a-z0-9/-]*")
+
+/**
+ * ASCII signs a link goes on with after a page's path that no other rule here catches there: `?` starts a
+ * query but ends a word, and `+`, `$` and `*` are neither characters of links nor the end of a word.
+ */
+private const val PAGE_SIGNS = "?+\$*"
 
 /** The scripts Chinese, Japanese and Korean text is written in, which may follow a page. */
 private val CJK_SCRIPTS =

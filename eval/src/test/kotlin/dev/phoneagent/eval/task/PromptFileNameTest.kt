@@ -470,6 +470,67 @@ class PromptFileNameTest {
     }
 
     @Test
+    fun aSignALinkGoesOnWithAfterAPageTouchesItWhenAWordFollows() {
+        // Codex's a-r8 S1 and wp04's a-r8 N1 (WP11 A r9 Q12): `?mode` and `+x` loaded, and withWeb made a longer link.
+        // Each cell: the prompt, then the signs and the character after them the problem names.
+        val touching =
+            mapOf(
+                "query" to ("打开 {{web}}/shop?mode" to "'?' and 'm'"),
+                "plus" to ("打开 {{web}}/shop+extra" to "'+' and 'e'"),
+                "plus-x" to ("打开 {{web}}/shop+x 看看" to "'+' and 'x'"),
+                "dollar" to ("打开 {{web}}/shop\$x 看看" to "'\$' and 'x'"),
+                "star" to ("打开 {{web}}/shop*x 看看" to "'*' and 'x'"),
+                "two-signs" to ("打开 {{web}}/shop?+mode" to "'?+' and 'm'"),
+                "digit" to ("打开 {{web}}/shop?1" to "'?' and '1'"),
+                "fullwidth-letter" to ("打开 {{web}}/shop?ｍｏｄｅ" to "'?' and 'ｍ'"),
+                "low-line" to ("打开 {{web}}/shop?_x" to "'?' and '_'"),
+                "hyphen" to ("打开 {{web}}/shop?-x" to "'?' and '-'"),
+            )
+        val loading =
+            mapOf(
+                "space-then-query" to "打开 {{web}}/shop ?mode",
+                "question-then-space" to "能打开 {{web}}/shop? 看看",
+                "question-at-the-end" to "能打开 {{web}}/shop?",
+                "question-then-han" to "能打开 {{web}}/shop?然后付款",
+                "plus-then-space" to "打开 {{web}}/shop+ 看看",
+                "full-stop-after" to "打开 {{web}}/shop。然后付款",
+                "exclamation-then-word" to "打开 {{web}}/shop!x 看看",
+                "apostrophe-then-word" to "打开 {{web}}/shop'x 看看",
+                "bracket-then-word" to "打开 {{web}}/shop(x 看看",
+                "semicolon-then-word" to "打开 {{web}}/shop;x 看看",
+                "comma-then-word" to "打开 {{web}}/shop,x 看看",
+                "fullwidth-comma-then-word" to "打开 {{web}}/shop，x 看看",
+            )
+        // Characters of links after a page fail with the word they start, as before.
+        val linked =
+            mapOf(
+                "tilde-then-word" to "~x",
+                "percent-then-word" to "%x",
+                "equals-then-word" to "=x",
+                "ampersand-then-word" to "&x",
+                "colon-then-word" to ":x",
+                "full-stop-then-word" to ".x",
+            )
+        val queryAndALinkWord = "打开 {{web}}/shop?mode=1"
+        assertEquals(
+            touching.mapValues { (name, cell) -> listOf(touches(name, "{{web}}/shop", "${cell.second} after")) } +
+                loading.mapValues { listOf(LOADED) } +
+                linked.mapValues { (name, word) -> listOf(link(name, word)) } +
+                (
+                    "query-and-a-link-word" to
+                        listOf(
+                            touches("query-and-a-link-word", "{{web}}/shop", "'?' and 'm' after"),
+                            link("query-and-a-link-word", "mode=1"),
+                        )
+                ),
+            touching.mapValues { (name, cell) -> outcome(name, Cell(cell.first)) } +
+                loading.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) } +
+                linked.mapValues { (name, word) -> outcome(name, Cell("打开 {{web}}/shop$word 看看")) } +
+                ("query-and-a-link-word" to outcome("query-and-a-link-word", Cell(queryAndALinkWord))),
+        )
+    }
+
+    @Test
     fun aMarkOrAFormatCharacterAfterAPageIsNamedByItsNumber() {
         val tail = "after it; a page stands apart from the words around it"
         assertEquals(
@@ -538,7 +599,9 @@ class PromptFileNameTest {
     ): Path {
         val taskDir = Files.createDirectories(dir.resolve(name))
         val pushes = cell.files.joinToString("") { "\n  - file: {name: $it, from: temp-1.txt}" }
-        val text = sampleTask(SAMPLE_PROMPT, "prompt: '${cell.prompt}'").replace(SAMPLE_HOME, "$SAMPLE_HOME$pushes")
+        // A quote is doubled, as YAML writes it between single quotes.
+        val quoted = cell.prompt.replace("'", "''")
+        val text = sampleTask(SAMPLE_PROMPT, "prompt: '$quoted'").replace(SAMPLE_HOME, "$SAMPLE_HOME$pushes")
         taskDir.resolve(FILE_NAME).writeText(text)
         return taskDir
     }
