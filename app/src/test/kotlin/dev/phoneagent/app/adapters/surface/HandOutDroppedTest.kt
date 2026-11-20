@@ -1,0 +1,132 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.adapters.surface
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.node
+import dev.phoneagent.app.adapters.screen.window
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.ports.HandoffTicket
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * A hand-out dropped by a caller off io cancelled while the helper moves the app (WP14 D PR1 r2
+ * M7, wp04 N3): the app stays with the user, so the packages it took along are forgotten, as if
+ * the user had opened it on the main display, and a later take-back does not mute them there. The
+ * top window the packages are read from is read before the last check for a cancellation. The drop
+ * itself is in [HelperSurfacesTest].
+ */
+@RunWith(AndroidJUnit4::class)
+class HandOutDroppedTest {
+    private val helper = FakeHelperCore(pid = 100)
+    private val task = TaskId("t1")
+    private val windows = FakeHost()
+    private val reads = ReadHook(windows)
+
+    /** [inner], with [during] run as each read of a display's windows ends. */
+    private class ReadHook(
+        private val inner: FakeHost,
+    ) : ScreenHost by inner {
+        var during: () -> Unit = {}
+
+        override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> =
+            inner.windowsOn(displayId).also { during() }
+    }
+
+    private fun TestScope.surfaces(): HelperSurfaces {
+        val source = FakeSource()
+        val device = FakeDevice().apply { host = reads }
+        return helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler)).also {
+            source.connect(helper)
+            runCurrent()
+        }
+    }
+
+    /** [surfaces] handing over [task]'s app from a caller off io, whose cancellation [at] sets where to run. */
+    private suspend fun TestScope.handedOver(
+        surfaces: HelperSurfaces,
+        at: (cancel: () -> Unit) -> Unit,
+    ): Pair<Job, HandoffTicket?> {
+        lateinit var caller: Job
+        var got: HandoffTicket? = null
+        at { caller.cancel() }
+        caller = launch { got = surfaces.handToUser(task, HandoffKind.LOGIN) }
+        caller.join()
+        helper.onCall = {}
+        reads.during = {}
+        return caller to got
+    }
+
+    @Test
+    fun aDroppedHandOutForgetsTheAppsPackagesSoALaterTakeBackLeavesItsSoundOn() =
+        runTest {
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            val held = checkNotNull(surfaces.displayOf(task))
+            // com.video stays on the agent display under com.mail's task 77, which a spill of
+            // com.inbox was moved back into.
+            surfaces.started(task, "com.video")
+            surfaces.started(task, "com.mail")
+            held.muteMoved(77, listOf("com.inbox"))
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 77 0") cancel() } }
+            val dropped =
+                "got ${got?.token}, 77 on ${helper.on[77]}, handed ${held.handed}, muted for the task ${held.mutes()}"
+
+            surfaces.started(task, "com.news")
+            helper.top[display] = 78
+            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
+            surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+
+            assertEquals(
+                "got null, 77 on 0, handed null, muted for the task [com.video]; after com.news's handoff: " +
+                    "helper {com.video=true, com.mail=false, com.inbox=false, com.news=true}",
+                "$dropped; after com.news's handoff: helper ${helper.muted}",
+            )
+        }
+
+    @Test
+    fun aCallerCancelledWhileTheTopWindowIsReadMovesNothing() =
+        runTest {
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+
+            val (caller, got) = handedOver(surfaces) { cancel -> reads.during = cancel }
+
+            assertEquals(
+                "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
+                "cancelled ${caller.isCancelled}, got ${got?.token}, " +
+                    "moves ${helper.calls.filter { it.startsWith("moveTask") }}, on main ${helper.top[0]}, " +
+                    "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}",
+            )
+        }
+
+    private fun appWindow(
+        pkg: String,
+        display: Int,
+    ) = window(node("android.widget.FrameLayout", Rect(0, 0, WIDTH, HEIGHT), pkg), displayId = display)
+
+    private companion object {
+        const val WIDTH = 1000
+        const val HEIGHT = 2000
+    }
+}

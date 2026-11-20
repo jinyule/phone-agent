@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.surface
 
 import android.util.Log
 import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.ScreenReader
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
@@ -244,7 +245,12 @@ internal class HelperSurfaces(
             }
             // What the user does on the main display from now on is not the last action's.
             display.spills.clear()
-            moves.handOut(display, task, kind)
+            // Read under the mutex, as the helper calls of the hand-out are: following a change,
+            // releasing and making a display wait for it; the screen port and the spill watch
+            // do not take the mutex.
+            moves.handOut(display, task, kind) {
+                device.accessibility.value?.let { ScreenReader.topPackage(it.windowsOn(display.displayId)) }
+            }
         }
     }
 

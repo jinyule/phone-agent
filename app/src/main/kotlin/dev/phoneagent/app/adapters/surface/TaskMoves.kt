@@ -22,12 +22,15 @@ import java.io.IOException
  * move starts, while the helper says which app is on top or while the move waits for [io] included,
  * moves nothing. The move and its record ([HeldDisplay.handed], the mutes lifted) are one
  * non-cancellable block on [io]: a cancellation that comes while the helper moves cannot cut
- * between the move and its record. A caller on [io]
- * still gets its ticket; one off [io] cannot (the block's result is dropped as it ends), so its
- * handoff is dropped: [HeldDisplay.handed] cleared, as if the user had opened the app on the main
- * display. Only a failure before the move is a [ScreenUnavailableException]; a helper that does
- * not answer the move, or a refused move after which the agent display's top changed, leaves it
- * unknown whether the app moved (a plain [IOException]).
+ * between the move and its record. A caller on [io] still gets its ticket; one off [io] cannot
+ * (the block's result is dropped as it ends), so its handoff is dropped: [HeldDisplay.handed]
+ * cleared and the app's packages forgotten ([HeldDisplay.taken]), as if the user had opened the
+ * app on the main display. Those are the ones muted when its task was moved back and the package
+ * of the top application window on the display, read in the block before the move; another
+ * package of the task is not known and stays among the mutes. Only a failure before the move is a
+ * [ScreenUnavailableException]; a helper that does not answer the move, or a refused move after
+ * which the agent display's top changed, leaves it unknown whether the app moved (a plain
+ * [IOException]).
  *
  * Back: the app goes back and is waited for on top of the agent display ([SurfaceConfig.takeBackWaitMs]).
  * A caller cancelled before the move starts, while it waits for [io] included, moves nothing: the
@@ -42,11 +45,16 @@ internal class TaskMoves(
     private val io: CoroutineDispatcher,
     private val config: SurfaceConfig,
 ) {
-    /** Hands the app on top of [held]'s display to the user; the ticket's token is its Android task id. */
+    /**
+     * Hands the app on top of [held]'s display to the user; the ticket's token is its Android task
+     * id. [topApp] gives the package of the top application window there, `null` when it cannot be
+     * read; it is asked on [io], before the last check for a cancellation.
+     */
     suspend fun handOut(
         held: HeldDisplay,
         task: TaskId,
         kind: HandoffKind,
+        topApp: () -> String?,
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
@@ -54,10 +62,14 @@ internal class TaskMoves(
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
         var issued: HandoffTicket? = null
+        var shown: String? = null
         var delivered = false
         try {
             val ticket =
                 withContext(io + NonCancellable) {
+                    // Before the check: a caller whose time runs out while the window is read
+                    // moves nothing.
+                    shown = topApp()
                     // The last point where a cancellation moves nothing, the wait for [io] included;
                     // from here the block runs to its end.
                     caller.ensureActive()
@@ -68,7 +80,10 @@ internal class TaskMoves(
         } finally {
             // Handed over, but the ticket did not reach the caller, so nothing will take the app
             // back: the handoff is dropped, the app with the user as if opened there.
-            if (issued != null && !delivered) held.handed = null
+            if (issued != null && !delivered) {
+                held.handed = null
+                held.taken(top, listOfNotNull(shown))
+            }
         }
     }
 
