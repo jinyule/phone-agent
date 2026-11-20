@@ -122,11 +122,12 @@ class ScreenFormatterTest {
         }
 
         @Test
-        fun `a screen with no window says to wait once, then to hand off or end, with or without vision`() {
+        fun `a screen with no window says to open the app first, else to wait once, then to hand off or end`() {
             val blind = ScreenFormatter(lexicon = Screens.LEXICON, vision = false)
             val note =
-                "这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：" +
-                    "先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
+                "这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，" +
+                    "也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；" +
+                    "刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
                     "交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里"
             for (flags in listOf(setOf(ScreenFlag.NO_WINDOW), setOf(ScreenFlag.NO_WINDOW, ScreenFlag.SECURE))) {
                 val none = snapshot("s3", emptyList()).copy(flags = flags, quality = TreeQuality.EMPTY)

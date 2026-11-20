@@ -75,13 +75,11 @@ class WaitNoWindowTest {
         }
 
     @Test
-    fun `stable on a display with no window says the page is still unreadable`() =
+    fun `stable on a display with no window says the page is still unreadable and not to wait again`() =
         runTest {
             val settled = wait("""{"condition":"stable","timeoutMs":1000}""", FakeScreen(noWindow))
 
-            assertEquals(
-                "OK met=true 画面已经稳定，但这块屏还是没有可读的窗口。\n" + formatter.page(noWindow, SnapshotDetail.BRIEF),
-                settled.shown(),
-            )
+            val line = "画面已经稳定，但这块屏还是没有可读的窗口：不用再等了，按页面上的提示打开 App、请用户处理或者结束。"
+            assertEquals("OK met=true $line\n" + formatter.page(noWindow, SnapshotDetail.BRIEF), settled.shown())
         }
 }

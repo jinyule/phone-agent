@@ -254,7 +254,8 @@ internal class PhoneWaitTool(
         private val CONDITIONS = Condition.entries.associateBy { it.wire }
         private const val UNCHECKED = "这一屏不能显示，条件无法核实。"
         private const val NO_WINDOW_UNCHECKED = "这块屏没有可读的窗口，条件无法核实。"
-        private const val STABLE_NO_WINDOW = "画面已经稳定，但这块屏还是没有可读的窗口。"
+        private const val STABLE_NO_WINDOW =
+            "画面已经稳定，但这块屏还是没有可读的窗口：不用再等了，按页面上的提示打开 App、请用户处理或者结束。"
     }
 }
 

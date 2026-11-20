@@ -11,8 +11,8 @@ import dev.phoneagent.core.ports.TreeQuality
  * The tree-quality note says what to do instead of reading the tree. With [vision] it suggests a
  * screenshot; without, it never does (the model cannot read one): it points to the full text
  * page and the OCR coordinates, or to the user. A screen with no window ([ScreenFlag.NO_WINDOW])
- * has its own note instead, with or without [vision]: wait for the display to settle, then hand
- * the step to the user.
+ * has its own note instead, with or without [vision]: open the app when none is open (the agent
+ * display has no home screen), else wait for the display to settle, then hand the step to the user.
  */
 internal class PageHeader(
     private val vision: Boolean,
@@ -88,8 +88,9 @@ internal class PageHeader(
         const val EMPTY_TEXT_ONLY =
             "读不到界面元素：屏上文字可以按坐标点；没有屏上文字或不够用时，请用户处理（hand_to_user kind=other）"
         const val NO_WINDOW_NOTE =
-            "这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：" +
-                "先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
+            "这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，" +
+                "也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；" +
+                "刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；" +
                 "交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里"
     }
 

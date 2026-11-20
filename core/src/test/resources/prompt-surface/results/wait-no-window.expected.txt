@@ -3,15 +3,15 @@
 --- part 2: screen (page) ---
 screen s41 · 未知应用 · agent 屏 · 坐标 0–999
 状态：没有可读的窗口
-这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里
+这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里
 （没有读到界面元素）
 
 =====
 
 --- part 1: text ---
-画面已经稳定，但这块屏还是没有可读的窗口。
+画面已经稳定，但这块屏还是没有可读的窗口：不用再等了，按页面上的提示打开 App、请用户处理或者结束。
 --- part 2: screen (page) ---
 screen s41 · 未知应用 · agent 屏 · 坐标 0–999
 状态：没有可读的窗口
-这块屏现在没有可读的窗口，可能还在加载，也可能是读不到的系统对话框：先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里
+这块屏现在没有可读的窗口：可能还没有打开 App（或者 App 已经退出），可能还在加载，也可能是读不到的系统对话框。还没打开 App 或 App 已经退出，就用 phone_launch 打开；刚打开或刚操作过，先 phone_wait condition=stable 等一次；等过还是没有，请用户处理（hand_to_user kind=other）；交接不了，就用 end_not_done cause=blocked 结束，说明卡在哪里
 （没有读到界面元素）
