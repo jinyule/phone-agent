@@ -30,8 +30,8 @@ import java.nio.file.Path
 /**
  * Where record mode gets a session from (WP08 design §7): the model, the device and the user of
  * one scenario, and what `scenario.json` says about them. Two kinds: the authored scenarios on the
- * JVM ([AuthoredScenario]), and a session a real model ran on a real device, imported from the
- * phone's log (WP11 design §7.2).
+ * JVM ([AuthoredScenario]), and a session a real model ran on an emulator, imported from the
+ * phone's log ([LiveLogSource], WP11 design §7.2).
  */
 interface RecordingSource {
     /** The fixture directory's name. */

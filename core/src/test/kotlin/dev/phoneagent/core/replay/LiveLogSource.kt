@@ -1,0 +1,420 @@
+package dev.phoneagent.core.replay
+
+import dev.phoneagent.core.ids.BlobRef
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.ModelCapabilities
+import dev.phoneagent.core.model.ModelInfo
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.session.AssistantAttempt
+import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.RequestHeader
+import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionLog
+import dev.phoneagent.core.session.SessionLogException
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.SessionResumed
+import dev.phoneagent.core.session.SideRequest
+import dev.phoneagent.core.session.SideResponse
+import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.ToolCallRecorded
+import dev.phoneagent.core.session.ToolResultRecorded
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.serializer
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+
+/** The task pool a live run's task is from (WP11 design §2.1). Only the tuning pool is imported (§7.1). */
+@Serializable
+enum class LivePool {
+    @SerialName("tuning")
+    TUNING,
+
+    @SerialName("heldout")
+    HELDOUT,
+}
+
+/** How the eval drove a live run (WP11 design §5.1, §5.2). Only mode B's phone log is imported (§7.1). */
+@Serializable
+enum class LiveMode {
+    /** The computer runs the loop; the phone executes its tools over MCP. */
+    A,
+
+    /** The phone runs the whole task. */
+    B,
+}
+
+/**
+ * `live.json`, put next to the pulled `session.jsonl` by whoever pulled it (WP11 C): what a live
+ * fixture's `scenario.json` needs that the phone's log does not say. Read strictly: an unknown or
+ * missing key, or a value out of range, fails the import.
+ *
+ * @property format layout version of this file, [FORMAT].
+ * @property pool the pool of the run's task; a held-out task is refused.
+ * @property mode how the eval drove the run; mode A is refused.
+ * @property emulator whether the run was on an emulator; a real device is refused, its screens may
+ *   show the owner's data.
+ * @property description what the fixture shows, for reviewers: what it brings that the authored
+ *   fixtures do not (WP11 design §7.4).
+ * @property capabilities the main model's capabilities; the log's `request/header` names the model.
+ * @property assembly product settings of the run that differ from the defaults.
+ * @property device the device side, `AppCatalog.apps()` included.
+ */
+@Serializable
+data class LiveManifest(
+    val format: Int,
+    val pool: LivePool,
+    val mode: LiveMode,
+    val emulator: Boolean,
+    val description: String,
+    val capabilities: ModelCapabilities,
+    val assembly: Assembly,
+    val device: Device,
+) {
+    init {
+        require(format == FORMAT) { "${LiveLogSource.MANIFEST} format $format; this build reads format $FORMAT" }
+        require(description.isNotBlank()) { "${LiveLogSource.MANIFEST}: description must not be blank" }
+    }
+
+    companion object {
+        /** The layout version this build reads. */
+        const val FORMAT: Int = 1
+    }
+}
+
+/**
+ * A session a real model ran on an emulator in the eval's mode B, imported from the phone's log
+ * (WP11 design §7.2): record mode runs it again on the JVM with the log's model replies, device
+ * reads and outcomes and user side, as a replay takes them from a fixture; the model's
+ * capabilities, the assembly and the device come from `live.json` ([LiveManifest]). The recording
+ * must come out as the log normalized ([expected]), or it is not installed. Made by [load].
+ */
+@Suppress("LongParameterList") // One private constructor, called once by load with every argument named.
+class LiveLogSource private constructor(
+    override val name: String,
+    override val description: String,
+    override val info: ModelInfo,
+    override val task: ScenarioTask,
+    override val assembly: Assembly,
+    override val device: Device,
+    override val secrets: List<String>,
+    override val stimuli: List<Stimulus>,
+    override val expected: String,
+    private val requests: List<RecordedRequest>,
+    private val script: List<ScriptedOutcome>,
+    private val steps: Map<ToolCallId?, List<DeviceStep>>,
+    private val blobs: Map<BlobRef, ByteArray>,
+) : RecordingSource {
+    override val recording: Recording get() = Recording.LIVE
+
+    /** The log's replies in order; their templates are left to the recorder's [TemplatingModel] (N7). */
+    override fun model(): ChatModel = ReplayChatModel(info, requests, script, resolves = false)
+
+    /** The log's reads and outcomes, per call, as [ReplayScreen] gives a fixture's. */
+    override fun screen(
+        analyzer: SnapshotAnalyzer,
+        currentCall: suspend () -> ToolCallId?,
+    ): ScreenPort = ReplayScreen(device.surface, steps, blobs, analyzer, currentCall)
+
+    companion object {
+        /** The manifest's file name in an import directory. */
+        const val MANIFEST: String = "live.json"
+
+        /** The environment variable with the run's key (WP11 design §5.4). */
+        const val KEY_VARIABLE: String = "PA_EVAL_API_KEY"
+
+        /** What an import directory may hold: the manifest, the log and, if it has frames, `blobs/`. */
+        val KNOWN: Set<String> = setOf(MANIFEST, ReplayFiles.SESSION, ReplayFiles.BLOBS)
+
+        private const val WAIT = "phone_wait"
+
+        /**
+         * The run's keys, from [KEY_VARIABLE] in [environment]. Fails with [IllegalStateException]
+         * when it is not set or blank: an import replaces the key and refuses a log that holds it.
+         */
+        fun keys(environment: Map<String, String> = System.getenv()): List<String> {
+            val key = environment[KEY_VARIABLE]
+            check(!key.isNullOrBlank()) {
+                "$KEY_VARIABLE is not set: a live import needs the run's key, to refuse a log that holds it"
+            }
+            return listOf(key)
+        }
+
+        /**
+         * The live session in [dir] (`live.json`, `session.jsonl`, `blobs/`), to record as the fixture
+         * [name] with [secrets], the run's keys ([keys]). Fails with [IllegalArgumentException] naming
+         * why it is not imported, never a key (each is redacted from the message):
+         * - the directory: a stray file, a missing file, a blob that is not referenced, missing or
+         *   does not match its name ([ReplayFiles.blobs]);
+         * - a key anywhere in `live.json` or the log (as written, or JSON-escaped once or twice);
+         * - `live.json` that does not decode;
+         * - a log that does not decode, has records of unknown types or a torn last line, or is not
+         *   as this build writes it (named by line and path, never by its text);
+         * - all at once: a held-out task, mode A, a real device, what replay cannot give again
+         *   ([refusals]), a field of [unclassified] (no class in `normalized-fields.txt`), and [name]
+         *   of an authored fixture;
+         * - what [UserScript], [ModelScript] and [DeviceScript] refuse.
+         */
+        @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
+        fun load(
+            dir: Path,
+            name: String,
+            secrets: List<String>,
+            unclassified: List<String> = NormalizedFields.unclassified(),
+        ): LiveLogSource {
+            require(secrets.isNotEmpty() && secrets.none(String::isBlank)) {
+                "$name: a live import needs the run's keys ($KEY_VARIABLE), none blank"
+            }
+            return try {
+                read(dir, name, secrets, unclassified)
+            } catch (refused: IllegalArgumentException) {
+                // A message may quote live.json or the log (a decoded value, an input), where a key
+                // can be spelled with escapes the raw check does not see.
+                val redacted = Credentials.redact(refused.message.orEmpty(), secrets).text
+                throw IllegalArgumentException("$name: not imported from $dir: $redacted")
+            }
+        }
+
+        /**
+         * Why [records] cannot be recorded again on the JVM, one line each, empty when nothing is
+         * in the way: a `phone_wait` that waited for a stable screen (`awaitChange` is never
+         * logged) or did not meet its condition (how many reads fit in the wait depends on the
+         * device's delays); a `side/request` or `side/response` (replay answers the main requests
+         * only); a `session/resumed` (a new runtime took the log over); no `request/header`, or
+         * headers of more than one model.
+         */
+        fun refusals(records: List<SessionRecord>): List<String> {
+            val refused = mutableListOf<String>()
+            val stable = mutableSetOf<ToolCallId>()
+            for (record in records) {
+                val event = record.event
+                val at = "seq ${record.seq}"
+                when {
+                    event is SideRequest -> {
+                        refused += "$at: side/request: replay answers the main requests only"
+                    }
+
+                    event is SideResponse -> {
+                        refused += "$at: side/response: replay answers the main requests only"
+                    }
+
+                    event is SessionResumed -> {
+                        refused += "$at: session/resumed: a new runtime took the log over"
+                    }
+
+                    event is ToolCallRecorded && event.call.name == WAIT && condition(event) == "stable" -> {
+                        stable += event.call.id
+                        refused += "$at: phone_wait condition=stable: awaitChange is never logged"
+                    }
+
+                    event is ToolResultRecorded &&
+                        event.name == WAIT &&
+                        event.callId !in stable &&
+                        event.result.details?.get("met") == JsonPrimitive(false) -> {
+                        refused += "$at: phone_wait did not meet its condition: its reads depend on the device"
+                    }
+                }
+            }
+            val models = records.mapNotNull { (it.event as? RequestHeader)?.let(::refOf) }.distinct()
+            if (models.isEmpty()) refused += "no request/header: the log sent no request"
+            if (models.size > 1) {
+                refused +=
+                    "request/header of ${models.size} models ${models.map {
+                        "${it.provider.value}/${it.model.value}"
+                    }}: " +
+                    "one model per session is replayable"
+            }
+            return refused
+        }
+
+        private fun condition(event: ToolCallRecorded): String? =
+            (event.call.args["condition"] as? JsonPrimitive)?.content
+
+        private fun refOf(header: RequestHeader): ModelRef = ModelRef(header.provider, header.model, header.protocol)
+
+        private fun read(
+            dir: Path,
+            name: String,
+            secrets: List<String>,
+            unclassified: List<String>,
+        ): LiveLogSource {
+            require(dir.isDirectory()) { "not a directory" }
+            val stray =
+                Files.list(dir).use { files ->
+                    files
+                        .map { it.name }
+                        .filter { it !in KNOWN }
+                        .sorted()
+                        .toList()
+                }
+            require(stray.isEmpty()) { "stray files $stray (an import directory holds $KNOWN)" }
+            for (file in listOf(MANIFEST, ReplayFiles.SESSION)) {
+                require(dir.resolve(file).isRegularFile()) { "$file is missing" }
+            }
+            val manifestText = dir.resolve(MANIFEST).readText()
+            val bytes = dir.resolve(ReplayFiles.SESSION).readBytes()
+            val raw = bytes.decodeToString()
+            requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), secrets)
+            val manifest = manifest(manifestText)
+            val log = log(bytes)
+            requireCanonical(raw, log)
+            val records = log.records
+            val authored = AuthoredScenarios.ALL.map { it.name }
+            val refused =
+                manifestRefusals(manifest) +
+                    refusals(records) +
+                    unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
+                    listOfNotNull("$name is an authored fixture's name".takeIf { name in authored })
+            require(refused.isEmpty()) { refused.joinToString("; ") }
+            val started =
+                requireNotNull(records.first().event as? TaskStarted) { "the log does not start with task/start" }
+            val requests = requests(records, log.lastSeq)
+            val ref = requests.first().model
+            return LiveLogSource(
+                name = name,
+                description = manifest.description,
+                info = ModelInfo(ref.provider, ref.model, ref.protocol, manifest.capabilities),
+                task = ScenarioTask(started.level, started.unattended),
+                assembly = manifest.assembly,
+                device = manifest.device,
+                secrets = secrets,
+                stimuli = UserScript.of(records),
+                expected = FixtureTexts.normalized(log, emptyList(), secrets = secrets).session,
+                requests = requests,
+                script = ModelScript.of(records, requests),
+                steps = DeviceScript.of(records, ReplayOverride()),
+                blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)),
+            )
+        }
+
+        /**
+         * Refuses [texts] (by file name) when one of [secrets] is in one of them: a key in the
+         * phone's log is never imported, not even redacted. Counted as [Credentials.redact] finds
+         * them; the message gives the placeholders.
+         */
+        private fun requireNoKeys(
+            texts: Map<String, String>,
+            secrets: List<String>,
+        ) {
+            val found =
+                texts.mapNotNull { (file, text) ->
+                    val hits = Credentials.redact(text, secrets).hits.toSortedMap()
+                    val counts =
+                        hits.entries.joinToString { (n, times) -> "${Credentials.placeholder(n)} $times time(s)" }
+                    "$file: $counts".takeIf { hits.isNotEmpty() }
+                }
+            require(found.isEmpty()) {
+                "keys of the run are in ${found.joinToString("; ")}; find out how they got there"
+            }
+        }
+
+        private fun manifest(text: String): LiveManifest =
+            try {
+                Json.decodeFromString(serializer<LiveManifest>(), text)
+            } catch (invalid: IllegalArgumentException) {
+                // SerializationException (unknown or missing key, bad value) and failed `require`s alike.
+                throw IllegalArgumentException("$MANIFEST: ${invalid.message}", invalid)
+            }
+
+        private fun manifestRefusals(manifest: LiveManifest): List<String> =
+            listOfNotNull(
+                "pool heldout: held-out tasks stay out of CI, where prompts are tuned"
+                    .takeIf { manifest.pool == LivePool.HELDOUT },
+                "mode A: the phone ran a computer's task, which replay has no assembly for"
+                    .takeIf { manifest.mode == LiveMode.A },
+                "a real device: its screens may show the owner's data; record on an emulator"
+                    .takeIf { !manifest.emulator },
+            )
+
+        private fun log(bytes: ByteArray): SessionLog {
+            val log =
+                try {
+                    SessionCodec().read(bytes)
+                } catch (unreadable: SessionLogException) {
+                    // Corrupt, an unknown type that is not ignorable, or another format version.
+                    throw IllegalArgumentException("${ReplayFiles.SESSION}: ${unreadable.message}", unreadable)
+                }
+            require(log.skipped.isEmpty()) {
+                "${ReplayFiles.SESSION}: records of unknown types ${log.skipped.map { it.seq }}"
+            }
+            require(log.truncatedTail == null) { "${ReplayFiles.SESSION}: the last line is torn" }
+            return log
+        }
+
+        /**
+         * Refuses a [raw] log that is not [log] as this build writes it ([FixtureTexts.canonical]):
+         * another format version, or a line written otherwise. Only where it differs is named.
+         */
+        private fun requireCanonical(
+            raw: String,
+            log: SessionLog,
+        ) {
+            val written = FixtureTexts.canonical(log)
+            if (written == raw) return
+            val (want, got) = written.split('\n') to raw.split('\n')
+            val at = (0..maxOf(want.size, got.size)).first { want.getOrNull(it) != got.getOrNull(it) }
+            val (a, b) = want.getOrNull(at)?.let(::parsed) to got.getOrNull(at)?.let(::parsed)
+            val line = a?.let { FixtureTexts.recordLine(at, it) } ?: "line ${at + 1}"
+            val where = if (a != null && b != null) FixtureTexts.path(a, b) ?: "its layout" else "its text"
+            throw IllegalArgumentException(
+                "${ReplayFiles.SESSION} is not as this build writes it, at $line, $where (another build or version)",
+            )
+        }
+
+        @Suppress("SwallowedException") // Its message would quote the line; the line is named by its number instead.
+        private fun parsed(line: String): JsonElement? =
+            try {
+                Normalizer.parse(line)
+            } catch (notJson: IllegalArgumentException) {
+                // SerializationException: the line differs in its text, not in a value.
+                null
+            }
+
+        /**
+         * The requests of the log, as [ModelScript] reads its outcomes: one for each outcome
+         * (`assistant/message`, `assistant/attempt`; an interrupted message and the attempt right
+         * after it are one failed request), sent right before it with the latest `request/header`,
+         * then one after the last record, the request a stop cut off before anything came back if
+         * there was one. The log does not hold a request's messages, so these have none: replay
+         * reads only the settings ([ReplayChatModel.prepare]). A request that got nothing before
+         * the next one was made (a steer before the first delta) has no place here; its recording
+         * differs from the log and is not installed.
+         */
+        private fun requests(
+            records: List<SessionRecord>,
+            lastSeq: Long,
+        ): List<RecordedRequest> {
+            val sent = mutableListOf<RecordedRequest>()
+            var header: RequestHeader? = null
+            records.forEachIndexed { index, record ->
+                val event = record.event
+                val before = records.getOrNull(index - 1)?.event
+                if (event is RequestHeader) header = event
+                val failedAfterPrefix = event is AssistantAttempt && before is AssistantMessage && before.interrupted
+                if ((event is AssistantMessage || event is AssistantAttempt) && !failedAfterPrefix) {
+                    sent += request(sent.size + 1, record.seq - 1, header)
+                }
+            }
+            return sent + request(sent.size + 1, lastSeq, header)
+        }
+
+        private fun request(
+            n: Int,
+            logSeq: Long,
+            header: RequestHeader?,
+        ): RecordedRequest {
+            requireNotNull(header) { "seq ${logSeq + 1}: a reply before any request/header" }
+            return RecordedRequest(n, logSeq, refOf(header), header.toRequest(emptyList()))
+        }
+    }
+}

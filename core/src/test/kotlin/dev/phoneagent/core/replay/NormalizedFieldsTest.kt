@@ -4,9 +4,6 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ToolCallId
-import dev.phoneagent.core.session.Envelope
-import dev.phoneagent.core.session.SessionEvent
-import dev.phoneagent.core.session.SessionHeader
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -28,23 +25,9 @@ import java.nio.file.Path
 class NormalizedFieldsTest {
     private val actualFile: Path = Path.of("build/replay/normalized-fields.actual.txt")
 
-    /** What the serializers can write, as `scope path leaf`. */
-    private fun inventory(): List<String> {
-        val events = serializer<SessionEvent>().descriptor.getElementDescriptor(1)
-        val scopes =
-            listOf(
-                "header" to serializer<SessionHeader>().descriptor,
-                "envelope" to serializer<Envelope>().descriptor,
-                "requests" to serializer<RecordedRequests.Line>().descriptor,
-            ) + (0 until events.elementsCount).map { events.getElementName(it) to events.getElementDescriptor(it) }
-        return scopes.flatMap { (scope, descriptor) ->
-            FieldInventory.of(descriptor).map { "$scope ${it.path} ${it.type}" }
-        }
-    }
-
     @Test
     fun `every numeric and id field is in the table, and every line of the table is a field`() {
-        val actual = inventory()
+        val actual = NormalizedFields.inventory()
         val listed = NormalizedFields.entries.map { "${it.scope} ${it.path} ${it.leaf}" }
         if (actual.toSet() != listed.toSet()) {
             Files.createDirectories(actualFile.parent)
@@ -56,6 +39,7 @@ class NormalizedFieldsTest {
             "unclassified fields: add them to ${NormalizedFields.FILE} with a class (all of them: $actualFile)",
         )
         assertEquals(emptyList<String>(), listed - actual.toSet(), "lines for fields that no longer exist")
+        assertEquals(actual - listed.toSet(), NormalizedFields.unclassified(), "what a live import refuses to run with")
     }
 
     @Test

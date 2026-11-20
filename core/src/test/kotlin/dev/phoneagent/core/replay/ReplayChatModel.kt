@@ -140,11 +140,15 @@ object ModelScript {
  * @param info the recording's model ([Scenario.model]).
  * @param requests the recorded requests, all to this model.
  * @param script their outcomes, one each.
+ * @param resolves whether a reply's `{{fromRequest:…}}` templates are resolved here ([templates]);
+ *   `false` hands each reply over as recorded, for a [TemplatingModel] around this one to resolve
+ *   and keep them, as record mode does ([LiveLogSource]).
  */
 class ReplayChatModel(
     override val info: ModelInfo,
     private val requests: List<RecordedRequest>,
     private val script: List<ScriptedOutcome>,
+    private val resolves: Boolean = true,
 ) : ChatModel {
     init {
         val model = ModelRef.of(info)
@@ -190,7 +194,12 @@ class ReplayChatModel(
         sent++
         return when (outcome) {
             is ScriptedOutcome.Reply -> {
-                val reply = RequestTemplates.resolve(outcome.response, request, "request #${outcome.n}")
+                val reply =
+                    if (resolves) {
+                        RequestTemplates.resolve(outcome.response, request, "request #${outcome.n}")
+                    } else {
+                        outcome.response
+                    }
                 resolved += RequestTemplates.changes(outcome.response, reply)
                 reply.parts.filterIsInstance<Part.Text>().forEach { onDelta(Delta.Text(it.text)) }
                 reply
