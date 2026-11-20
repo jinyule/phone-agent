@@ -22,8 +22,9 @@ import dev.phoneagent.privileged.ArrivalKeys
  * system puts such starts: the agent display shows no change, and the model would try again and
  * again. What is told apart here as opened by the action is moved back to the agent display.
  *
- * Only the tasks that came up on top of the main display within an action's [Watch] are looked
- * at. Not a spill:
+ * Only the tasks that came up on top of the main display within an action's [Watch] are judged
+ * spills; this app's starts are matched with all the arrivals read ([Hand.launched]), also those
+ * outside the watch. Not a spill:
  * - one outside `[since, since + windowMs]`;
  * - one without a package, or not an ordinary app page (a launcher, recents);
  * - one of this app or a home app, and one whose task was started with this app (its page opening

@@ -66,9 +66,12 @@ internal class UserTaps(
      * vouches only for the first arrival of [packageName] within the time [launchedForUser] is
      * given, and not for other apps. At most [LAUNCHES_KEPT] are kept, the oldest go first.
      * [revoke] the result when the start fails.
-     * An accepted gap (phase1 §3.8): when the app comes up with no watch open, before the next one
-     * opens, the helper records no arrival of it; the start then vouches for the next arrival of
-     * [packageName] the helper records within the time.
+     * An accepted gap (phase1 §3.8): when this app never reads the app's first arrival, the start
+     * vouches for the first one of [packageName] it reads later that fits. The helper does not
+     * record an arrival that comes up between two watches, with no query in its grace after the
+     * first; and this app does not read one recorded within a watch after the action's own read,
+     * with no other act or snapshot while the watch is open: the next watch reads only from its
+     * own start on. Whether a watch is open as the app starts does not matter.
      */
     fun ownLaunch(
         at: Long,

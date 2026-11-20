@@ -26,7 +26,8 @@ import kotlin.time.Duration.Companion.seconds
  * pages of its task while it stays on top are the user's, whether or not a watch was open as it
  * started; another app, or another task of the same app, still spills. The first arrival read uses
  * the start up, also one that is no spill or after the window (C r4 K1); the task back on top after
- * another app is judged again. The cells of wp04 (p3, p3b, C r3 N1) and Codex (C r3 S1).
+ * another app is judged again. The cells of wp04 (p3, p3b, C r3 N1) and Codex (C r3 S1). The
+ * accepted gap of phase1 §3.8, a first arrival this app never reads, is pinned as it is.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchOwnLaunchTest {
@@ -360,6 +361,51 @@ class SpillWatchOwnLaunchTest {
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 8
             rig.system.now = SINCE + 7_500
             rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 7_800)) }
+
+            watch.act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.moves)
+        }
+
+    @Test
+    fun anAcceptedGapAStartMadeInAWatchWhoseAppCameUpAfterItVouchesForTheNextArrivalOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 N2 (i), record K1, pinned as it is (C r5 L5): the gap goes by the arrival,
+            // not the start. This app starts Settings at SINCE + 5900, the first window still open;
+            // Settings comes up after the window and after the app's last read, so the helper records
+            // no arrival of it. The next watch opens at SINCE + 6200 and another task of Settings
+            // comes up at SINCE + 6400: the start vouches for it.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            watch.act(rig.tap, null)
+            rig.system.now = SINCE + 5_900
+            rig.host.userTaps.ownLaunch(SINCE + 5_900, SETTINGS)
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 8
+            rig.system.now = SINCE + 6_200
+            rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_400)) }
+
+            watch.act(rig.tap, null)
+
+            assertEquals(emptyList<String>(), rig.moves)
+        }
+
+    @Test
+    fun anAcceptedGapAFirstArrivalRecordedButNeverReadLeavesTheStartToTheNextArrivalOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 N2 (ii), its finding K1 pinned as it is (C r5 L5): the action's own read is
+            // at its end. This app starts Settings at SINCE + 5000; it comes up at SINCE + 5300 and
+            // the helper records it within the window (the fake records whatever is up), but no act
+            // or snapshot follows within the window, so this app never reads it. The next watch opens
+            // at SINCE + 6100, past the first window, and reads from there on; another task of
+            // Settings comes up at SINCE + 6300, 1300 ms after the start: the start vouches for it.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            val watch = watch()
+            watch.act(rig.tap, null)
+            rig.system.now = SINCE + 5_000
+            rig.host.userTaps.ownLaunch(SINCE + 5_000, SETTINGS)
+            rig.up(settings.copy(at = SINCE + 5_300))
+            rig.system.now = SINCE + 6_100
+            rig.inner.during = { rig.up(settings.copy(taskId = 9, at = SINCE + 6_300)) }
 
             watch.act(rig.tap, null)
 
