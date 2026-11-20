@@ -24,9 +24,10 @@ package dev.phoneagent.eval.task
  * `{{web}}/shop之后` pass ([pageProblem]); a file's name beside a page is not taken out, and a path too
  * long for a link to the fake server fails when the task loads, not when it runs. Before words
  * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
- * forms, such as `％` and `～`, stay as they are), and `。`, `．`, `․`, `﹒`, `︒` and `｡`
- * between ASCII letters or digits are dots of a host name, not ends (`forum。example。org`,
- * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`). The split cannot tell `Chrome。Firefox` from those, so a sentence after
+ * forms, such as `％` and `～`, stay as they are), and a dot of [DOTS] (`。`, `．`, `・`, `·` and
+ * others) between ASCII letters or digits is a dot of a host name, not an end (`forum。example。org`,
+ * `ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ`, `forum・example・org`). The split cannot tell `Chrome。Firefox` or
+ * `Chrome・Firefox` from those, so a sentence after
  * `。` that starts with an ASCII word, a number or a file's name needs a space after the `。`
  * (`关闭 Wi-Fi。 5 分钟后再打开`); without it the prompt fails when it loads. Words end at spaces,
  * quotes, brackets and the punctuation that ends a clause. A word is shown as the prompt has it.
@@ -244,9 +245,15 @@ private const val LINK_CHARS = ":/@.%#&=~\\：／＠．"
 
 /**
  * Characters that join words as `-` and `_` do and are not ASCII, so full-width folding leaves them
- * as they are: `－` and `＿` (full-width), the hyphen U+2010 and the non-breaking hyphen U+2011.
+ * as they are. Dashes: `－` (full-width), `﹣` (small), the hyphen U+2010, the non-breaking hyphen
+ * U+2011, the figure dash U+2012, the en dash U+2013, the hyphen bullet U+2043 and the minus sign
+ * U+2212. Low lines: `＿` (full-width), `﹍`, `﹎` and `﹏` (dashed, centreline and wavy), `︳` and `︴`
+ * (vertical) and `‗` (double). Not the em dash `—` nor the wave dash `〜`: Chinese prose writes
+ * `——` and `〜` beside words.
  */
-private const val LOOK_ALIKE_JOINERS = "－＿\u2010\u2011"
+private const val LOOK_ALIKE_JOINERS =
+    "－\uFE63\u2010\u2011\u2012\u2013\u2043\u2212" +
+        "＿\uFE4D\uFE4E\uFE4F\uFE33\uFE34\u2017"
 
 /**
  * What a file name touches in a longer name or a link, the inside of a character class: ASCII letters
@@ -265,9 +272,11 @@ private val WORD = Regex("[^ \t\n　\"'()\\[\\]<>,;!?“”‘’「」『』（
 
 /**
  * Dots of other scripts: `。` and `．` (full-width), `․` (one dot leader), `﹒` (small), `︒` (vertical)
- * and `｡` (half-width).
+ * and `｡` (half-width); and the middle dots `・` (katakana), `･` (half-width katakana), the middle dot
+ * U+00B7, the Greek ano teleia U+0387, `‧` (hyphenation point), `∙` (bullet operator) and `⋅` (dot
+ * operator).
  */
-private const val DOTS = "。．․﹒︒｡"
+private const val DOTS = "。．․﹒︒｡\u30FB\uFF65\u00B7\u0387\u2027\u2219\u22C5"
 
 /** A dot of [DOTS] between ASCII letters or digits, as in `forum。example。org`. */
 private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[$DOTS](?=[A-Za-z0-9])")

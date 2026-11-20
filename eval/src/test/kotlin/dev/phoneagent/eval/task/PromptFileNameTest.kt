@@ -10,9 +10,10 @@ import kotlin.io.path.writeText
 /**
  * Prompts beside the names of the files a task pushes, and dots of other scripts, in task files loaded
  * from disk as the harness loads them: a file's name is taken out of the prompt only where nothing a
- * name or a link is made of touches it, so a domain that holds a pushed name still fails, and `。`, `．`,
- * `․`, `﹒` and `︒` between ASCII letters or digits are dots of a host name. A page stands apart from
- * the words around it, and its path fits a link to the fake server.
+ * name or a link is made of touches it, so a domain that holds a pushed name still fails, and dots of
+ * other scripts (`。`, `．`, `・`, `·` and others) between ASCII letters or digits are dots of a host
+ * name. A character a reader does not see fails. A page stands apart from the words around it, and its
+ * path fits a link to the fake server.
  */
 class PromptFileNameTest {
     @TempDir
@@ -119,10 +120,93 @@ class PromptFileNameTest {
                 "fullwidth" to "forum．example．org",
                 // wp04's a-r4 N5.
                 "vertical" to "forum︒example︒org",
+                // wp04's a-r6 N1: middle dots.
+                "katakana-middle-dot" to host(0x30FB),
+                "half-width-katakana-middle-dot" to host(0xFF65),
+                "middle-dot" to host(0x00B7),
+                "greek-ano-teleia" to host(0x0387),
+                "hyphenation-point" to host(0x2027),
+                "bullet-operator" to host(0x2219),
+                "dot-operator" to host(0x22C5),
             )
         assertEquals(
             cells.associate { (name, host) -> name to listOf(link(name, host)) },
             cells.associate { (name, host) -> name to outcome(name, Cell("打开 $host")) },
+        )
+    }
+
+    @Test
+    fun aMiddleDotBeforeAPushedNameTouchesItAndAMiddleDotInChineseTextIsNoDot() {
+        val cells =
+            mapOf(
+                "before-a-name" to Cell("打开 示例${Char(0x30FB)}example.org", "example.org"),
+                "between-han" to Cell("打开 设置${Char(0x30FB)}显示"),
+                "between-a-word-and-han" to Cell("打开 Wi-Fi${Char(0x00B7)}蓝牙"),
+                // As with `。`, the split cannot tell two names from a host.
+                "between-two-words" to Cell("打开 Chrome${Char(0x30FB)}Firefox"),
+            )
+        assertEquals(
+            mapOf(
+                "before-a-name" to listOf(link("before-a-name", "示例${Char(0x30FB)}example.org")),
+                "between-han" to listOf(LOADED),
+                "between-a-word-and-han" to listOf(LOADED),
+                "between-two-words" to listOf(link("between-two-words", "Chrome${Char(0x30FB)}Firefox")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun dashesAndLowLinesThatLookLikeJoinersTouchAPushedNameOnEitherSide() {
+        // wp04's a-r6 N1: these joined `my` or `old` to a pushed name. Codex's a-r6 M2: every joiner after a name.
+        val dashes = listOf(0xFE63, 0x2212, 0x2012, 0x2013, 0x2043)
+        val lowLines = listOf(0xFE4D, 0xFE4E, 0xFE4F, 0xFE33, 0xFE34, 0x2017)
+        val before =
+            dashes.associate { "dash-$it-before" to Cell("打开 my${Char(it)}example.org", "example.org") } +
+                lowLines.associate { "low-line-$it-before" to Cell("打开 old${Char(it)}notes.txt", "notes.txt") }
+        val after =
+            (listOf(0xFF0D, 0x2010, 0x2011, 0xFF3F) + dashes + lowLines).associate {
+                "joiner-$it-after" to Cell("打开 notes.txt${Char(it)}archive", "notes.txt")
+            }
+        val cells = before + after
+        assertEquals(
+            cells.mapValues { (name, cell) -> listOf(link(name, cell.prompt.removePrefix("打开 "))) },
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
+    fun theDashesAndTheWaveDashOfChineseProseDoNotTouchAPushedName() {
+        // Not all of Unicode's dashes: `——` and `〜` sit beside words in Chinese prose.
+        val cells =
+            mapOf(
+                "em-dashes-after" to Cell("删掉 notes.txt——别的不动", "notes.txt"),
+                "wave-dash-before" to Cell("等一下〜notes.txt 先别动", "notes.txt"),
+                "katakana-long-before" to Cell("打开 ノートnotes.txt", "notes.txt"),
+            )
+        assertEquals(cells.mapValues { listOf(LOADED) }, cells.mapValues { (name, cell) -> outcome(name, cell) })
+    }
+
+    @Test
+    fun aFormatCharacterInAPromptFailsWhenTheFileLoads() {
+        // wp04's a-r6 N1: unseen, each one split `my` from the pushed name, so the name was taken out.
+        val unseen =
+            mapOf(
+                0x00AD to "U+00AD",
+                0x200B to "U+200B",
+                0x200C to "U+200C",
+                0x200D to "U+200D",
+                0x2060 to "U+2060",
+            )
+        assertEquals(
+            unseen.values.associateWith {
+                listOf(
+                    "${dir.resolve(it).resolve(FILE_NAME)}:5:15: character $it is not allowed",
+                )
+            },
+            unseen.entries.associate { (code, name) ->
+                name to outcome(name, Cell("打开 my${Char(code)}example.org", "example.org"))
+            },
         )
     }
 
@@ -383,6 +467,9 @@ class PromptFileNameTest {
     ): String =
         "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' has a path of $path characters; " +
             "a link to the fake server has room for $MAX_PAGE_PATH"
+
+    /** `forum`, `example` and `org` joined by [dot]. */
+    private fun host(dot: Int): String = listOf("forum", "example", "org").joinToString(Char(dot).toString())
 
     /** A task whose prompt is [prompt] and whose setup pushes [files], in this order. */
     private class Cell(

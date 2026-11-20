@@ -94,10 +94,10 @@ private fun render(
  * `!local`), anchors and aliases, merge keys (`<<`), duplicate keys, keys that are not names
  * ([KEY]) or are longer than [MAX_KEY_LENGTH] characters, integers that are not decimal, have
  * leading zeros or have more digits than a [Long] (19; they fail before they are converted),
- * floating-point numbers, and control characters, unpaired surrogates and U+FEFF in
- * the text or in a decoded scalar (a byte order mark may start the file). Quoted scalars are always
- * strings; plain ones become JSON numbers, booleans and nulls by the core schema, so a plain `30000`
- * fails where a string is expected.
+ * floating-point numbers, and control characters, format characters (such as U+200B, which is not
+ * seen; a byte order mark, U+FEFF, may only start the file) and unpaired surrogates in the text or in
+ * a decoded scalar. Quoted scalars are always strings; plain ones become JSON numbers, booleans and
+ * nulls by the core schema, so a plain `30000` fails where a string is expected.
  *
  * Failures carry the line and column of the node or character at fault. Two fail for the whole file
  * (`<file>: <problem>`): the size limit, and a file with no document. The structure rules run on the
@@ -432,7 +432,8 @@ private const val HEX = 16
 
 /**
  * The index of the first character of [text] that eval files never hold: a control character not in
- * [allowed] (C0, DEL, C1), an unpaired surrogate, or U+FEFF unless [bomAtStart] lets it open the text.
+ * [allowed] (C0, DEL, C1), an unpaired surrogate, or a format character (Cf, such as U+00AD, U+200B and
+ * U+2060, which a reader does not see), U+FEFF among them unless [bomAtStart] lets it open the text.
  */
 private fun forbiddenAt(
     text: String,
@@ -444,23 +445,26 @@ private fun forbiddenAt(
         val char = text[index]
         val code = char.code
         val control = (code <= LAST_C0 || code in DEL..LAST_C1) && code !in allowed
-        val bom = code == BOM && !(bomAtStart && index == 0)
         val paired = char.isHighSurrogate() && text.getOrNull(index + 1)?.isLowSurrogate() == true
         val unpaired = char.isSurrogate() && !paired
-        if (control || bom || unpaired) return index
+        val byteOrderMark = code == BOM && bomAtStart && index == 0
+        val format = Character.getType(text.codePointAt(index)) == Character.FORMAT.toInt() && !byteOrderMark
+        if (control || unpaired || format) return index
         index += if (paired) 2 else 1
     }
     return null
 }
 
+/** What fails at [index] of [text], found by [forbiddenAt]: the character, a pair's code point. */
 private fun forbidden(
     text: String,
     index: Int,
 ): String {
-    val what = if (text[index].isSurrogate()) "unpaired surrogate" else "character"
+    val codePoint = text.codePointAt(index)
+    val unpaired = text[index].isSurrogate() && !Character.isSupplementaryCodePoint(codePoint)
+    val what = if (unpaired) "unpaired surrogate" else "character"
     val code =
-        text[index]
-            .code
+        codePoint
             .toString(HEX)
             .uppercase()
             .padStart(4, '0')

@@ -477,6 +477,49 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aFormatCharacterFailsAsTheByteOrderMarkDoesWhereItIsNotSeen() {
+        // wp04's a-r6 N1: a reader does not see these, so a file does not hold them.
+        val unseen =
+            mapOf(
+                0x00AD to "U+00AD",
+                0x200B to "U+200B",
+                0x200C to "U+200C",
+                0x200D to "U+200D",
+                0x200E to "U+200E",
+                0x200F to "U+200F",
+                0x2060 to "U+2060",
+                0x2061 to "U+2061",
+                0x2062 to "U+2062",
+                0x2063 to "U+2063",
+                0x2064 to "U+2064",
+            )
+        assertMessages(
+            unseen.entries.associate { (code, name) ->
+                "a: x${Char(code)}y\n" to
+                    "t.yaml:1:5: character $name is not allowed"
+            } +
+                mapOf(
+                    // A language tag, of two chars: the character is its code point, not a lone half.
+                    "a: x${String(Character.toChars(0xE0001))}y\n" to "t.yaml:1:5: character U+E0001 is not allowed",
+                    // The joiner of an emoji sequence is one too.
+                    "a: 👩${Char(0x200D)}💻\n" to "t.yaml:1:5: character U+200D is not allowed",
+                    "a: b\n# ${Char(0x200B)}\n" to "t.yaml:2:3: character U+200B is not allowed",
+                ),
+        )
+    }
+
+    @Test
+    fun aFormatCharacterAnEscapeDecodesToFailsAtItsScalar() {
+        assertMessages(
+            mapOf(
+                ("a: \"x${BS}u" + "200b\"\n") to "t.yaml:1:4: a: character U+200B is not allowed",
+                "a: \"x${BS}xad\"\n" to "t.yaml:1:4: a: character U+00AD is not allowed",
+                ("a: [\"${BS}U" + "000e0001\"]\n") to "t.yaml:1:5: a[0]: character U+E0001 is not allowed",
+            ),
+        )
+    }
+
+    @Test
     fun aBomMayStartTheFileAndScalarsKeepTabsAndLineBreaks() {
         assertEquals(JsonObject(mapOf("a" to JsonPrimitive("x"))), parse("${Char(0xFEFF)}a: x\n").json)
         val text = "a: |\n  one\n  two\nb: \"x${BS}ty\"\nc: \"${BS}U0001F600\"\nd: '中\ttab'\n"
