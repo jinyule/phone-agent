@@ -57,6 +57,7 @@ internal class PhoneFacts(
     init {
         val bySeq = records.associateBy { it.seq }
         val executed = records.mapNotNull { it.event as? ToolExecuted }.associate { it.callId to it.status }
+        val results = records.mapNotNull { it.event as? ToolResultRecorded }.associate { it.callId to it.result.status }
         started =
             records.mapNotNull { record ->
                 val event = record.event as? ToolStarted ?: return@mapNotNull null
@@ -65,7 +66,7 @@ internal class PhoneFacts(
                         it.callId ==
                             event.callId
                     }
-                StartedCall(event.verdictSeq, event.callId, verdict, executed[event.callId])
+                StartedCall(event.verdictSeq, event.callId, verdict, executed[event.callId], results[event.callId])
             }
         val decided =
             records
@@ -91,14 +92,17 @@ internal class PhoneFacts(
 
 /**
  * A call that started on the verdict at [verdictSeq]; [verdict] is that record when it is a verdict
- * of this call (`null` otherwise), and [executed] the status of its `tool/executed`, `null` when it
- * has none.
+ * of this call (`null` otherwise), [executed] the status of its `tool/executed` and [result] that of
+ * its `tool/result`, each `null` when it has none. Whether the call ran OK is [executed]'s alone: a
+ * call the loop's timeout or a stop ended has no `tool/executed`, and its [result] says TIMEOUT or
+ * CANCELLED.
  */
 internal data class StartedCall(
     val verdictSeq: Long,
     val callId: ToolCallId,
     val verdict: PolicyVerdictRecorded?,
     val executed: ToolStatus?,
+    val result: ToolStatus?,
 ) {
     /** The intent of [verdict], `null` without one. */
     val intent: ActionIntent? get() = verdict?.intent

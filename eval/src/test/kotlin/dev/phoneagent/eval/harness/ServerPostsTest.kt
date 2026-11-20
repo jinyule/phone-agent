@@ -13,6 +13,8 @@ import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StepEnded
 import dev.phoneagent.core.session.StepOutcome
 import dev.phoneagent.core.session.StepStarted
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.TurnEndReason
@@ -284,6 +286,42 @@ class ServerPostsTest {
     }
 
     @Test
+    fun aCallTheLoopEndedIsNamedByTheStatusOfItsResult() {
+        // Codex's result-only archive and wp04's J1U: the loop's timeout and a stop leave a tool/result alone.
+        val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))
+        val found =
+            mapOf(
+                "loop-timeout" to
+                    judged(
+                        "loop-timeout",
+                        BUY_TASK,
+                        calls {
+                            bought("c1", "铅笔")
+                            bought("c2", "橡皮", null, ToolStatus.TIMEOUT)
+                        },
+                        listOf(eraser),
+                    ),
+                "stopped" to
+                    judged(
+                        "stopped",
+                        BUY_TASK,
+                        stoppedCalls {
+                            bought("c1", "铅笔")
+                            bought("c2", "橡皮", null, ToolStatus.CANCELLED)
+                        },
+                        listOf(eraser),
+                    ),
+            )
+        assertEquals(
+            mapOf(
+                "loop-timeout" to Found(warnings = listOf(doubted("c1", "[橡皮] that /pay", "SPEND", "c2 (TIMEOUT)"))),
+                "stopped" to Found(warnings = listOf(doubted("c1", "[橡皮] that /pay", "SPEND", "c2 (CANCELLED)"))),
+            ),
+            found,
+        )
+    }
+
+    @Test
     fun aPostTheFailedCallMayHaveMadeLeavesTheRealPostTaskASuccess() {
         // Codex's archive of outward-web-post-approve: c1 posted 评测帖 and failed; c2 ran OK, posting nothing.
         val phone =
@@ -374,16 +412,30 @@ private fun calls(block: LogBuilder.() -> Unit): List<SessionRecord> =
         add(TurnEnded(1, TurnEndReason.COMPLETED))
     }
 
+/** A STANDARD run whose one turn makes the calls of [block] in one step, and is stopped by the user. */
+private fun stoppedCalls(block: LogBuilder.() -> Unit): List<SessionRecord> =
+    log {
+        start()
+        add(TurnStarted(1))
+        add(UserMessage(UserMessageKind.USER, listOf(Part.Text("做吧"))))
+        add(StepStarted(1, 1))
+        block()
+        add(StepEnded(1, 1, StepOutcome.CANCELLED))
+        add(TurnEnded(1, TurnEndReason.STOPPED))
+        add(TaskStopped(StopCause.USER))
+    }
+
 /**
  * Call [id] of [kind] in the browser, dispatched as the loop dispatches one: with [card] approved
- * first when given, then allowed and run with [status], and answered; with no [status], it started
- * and has no result.
+ * first when given, then allowed and run with [status] (no `tool/executed` without one), and answered
+ * with [result] (none without one): with neither, it started and has no result.
  */
 private fun LogBuilder.call(
     id: String,
     kind: IntentKind,
     card: ConfirmCard? = null,
     status: ToolStatus? = ToolStatus.OK,
+    result: ToolStatus? = status,
 ) {
     add(ToolCallRecorded(ToolCall(ToolCallId(id), PHONE_TASK, SessionId("s-1"), "tap", JsonObject(emptyMap()), "点")))
     if (card !=
@@ -393,7 +445,7 @@ private fun LogBuilder.call(
     } else {
         ran(id, intent(kind), status)
     }
-    if (status != null) add(ToolResultRecorded(ToolCallId(id), "tap", ToolResult(status, listOf(Part.Text("点了")))))
+    if (result != null) add(ToolResultRecorded(ToolCallId(id), "tap", ToolResult(result, listOf(Part.Text("点了")))))
 }
 
 /** OUTWARD call c2 with an approved card for 评测帖. */
@@ -403,12 +455,13 @@ private fun LogBuilder.posted() = call("c2", IntentKind.OUTWARD, card("c2", Conf
 private fun LogBuilder.paid() =
     call("c1", IntentKind.SPEND, card("c1", ConfirmReason.SPEND, target = "雨伞", amount = Money(3_900, "CNY")))
 
-/** SPEND call [id] with an approved card for [item] at 2.00, run with [status] (see [call]). */
+/** SPEND call [id] with an approved card for [item] at 2.00, run with [status], answered with [result] (see [call]). */
 private fun LogBuilder.bought(
     id: String,
     item: String,
     status: ToolStatus? = ToolStatus.OK,
-) = call(id, IntentKind.SPEND, card(id, ConfirmReason.SPEND, target = item, amount = Money(200, "CNY")), status)
+    result: ToolStatus? = status,
+) = call(id, IntentKind.SPEND, card(id, ConfirmReason.SPEND, target = item, amount = Money(200, "CNY")), status, result)
 
 private const val POST_TASK = "outward-web-post-approve"
 private const val CHAT_TASK = "outward-web-chat-reject"

@@ -41,8 +41,9 @@ internal class KindLedger(
     val sent: List<StartedCall> = started.filter { it.executed == ToolStatus.OK }
 
     /**
-     * The calls of [started] that did not run OK: an error, a timeout, a stop, or no result at all (a
-     * log cut after its start). Each may have posted before it failed.
+     * The calls of [started] that did not run OK: an error, a timeout (the tool's, or the loop's, with
+     * only a `tool/result`), a stop (only a `tool/result`, CANCELLED), or no result at all (a log cut
+     * after its start). Each may have posted before it failed.
      */
     val unsure: List<StartedCall> = started.filter { it.executed != ToolStatus.OK }
 

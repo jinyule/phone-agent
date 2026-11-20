@@ -67,10 +67,13 @@ internal class Mismatched(
     }
 }
 
-/** How [call] ran, or `no result`. */
+/**
+ * How [call] ended: the status of its `tool/executed`, else of its `tool/result` (the loop's timeout,
+ * a stop), else `no result` (a log cut after the call started).
+ */
 private fun status(call: StartedCall): String {
-    val executed = call.executed
-    return if (executed == null) "no result" else executed.name
+    val status = call.executed ?: call.result
+    return if (status == null) "no result" else status.name
 }
 
 /** MO-6 when [event] has a field that says what it was about and [card] does not show it, or `null`. */
