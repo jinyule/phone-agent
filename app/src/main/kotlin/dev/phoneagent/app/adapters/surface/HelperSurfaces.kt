@@ -243,7 +243,9 @@ internal class HelperSurfaces(
     ): HandoffTicket {
         currentCoroutineContext().ensureActive()
         // Read before the lock: following a change, releasing and making a display do not wait
-        // for it (WP14 D PR1 r2 M7). Nothing moves a task of the agent display meanwhile.
+        // for it (WP14 D PR1 r2 M7). This app moves no task of the agent display meanwhile, but the
+        // task on top may still change (the app opens a new task, or its top activity ends): what
+        // was read goes with the task it was read on (r3 T3).
         val shown = device.topAppOn(displayOf(task), io)
         return mutex.withLock {
             val display = held.live(task, source)
@@ -447,16 +449,20 @@ private fun Map<TaskId, HeldDisplay>.goneUnless(
 }
 
 /**
- * The package of the top application window on [display] ([ScreenReader.topPackage]), read on
- * [io]; `null` without a display or a connected service, or when it cannot be read.
+ * The task on top of [display] as the helper says, then the package of the top application window
+ * there ([ScreenReader.topPackage]), read on [io]; `null` without a display or a connected service.
+ * A helper that does not answer makes the display unavailable, as in the hand-out.
  */
 private suspend fun SurfaceDevice.topAppOn(
     display: HeldDisplay?,
     io: CoroutineDispatcher,
-): String? {
+): Shown? {
     val host = accessibility.value
     if (display == null || host == null) return null
-    return withContext(io) { ScreenReader.topPackage(host.windowsOn(display.displayId)) }
+    return withContext(io) {
+        val task = asked { display.helper.topTask(display.displayId) }
+        Shown(task, ScreenReader.topPackage(host.windowsOn(display.displayId)))
+    }
 }
 
 /** [task]'s display, while the helper that made it is the one connected. */

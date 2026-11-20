@@ -27,10 +27,11 @@ import java.io.IOException
  * and the app's packages forgotten ([HeldDisplay.kept]), as if the user had opened the app on the
  * main display. Those are the ones muted when its task was moved back and the package of the top
  * application window on the display, read by the caller before the hand-out
- * ([HeldDisplay.carried]); another package of the task is not known and stays among the mutes. Only
- * a failure before the move is a [ScreenUnavailableException]; a helper that does not answer the
- * move, or a refused move after which the agent display's top changed, leaves it unknown whether
- * the app moved (a plain [IOException]).
+ * ([HeldDisplay.carried]) if it was read on the task moved (WP14 D PR1 r3 T3); another package of
+ * the task is not known and stays among the mutes. Only a failure before the move is a
+ * [ScreenUnavailableException]; a helper that does not answer the move, or a refused move after
+ * which the agent display's top changed, leaves it unknown whether the app moved (a plain
+ * [IOException]).
  *
  * Back: the app goes back and is waited for on top of the agent display
  * ([SurfaceConfig.takeBackWaitMs]). A caller cancelled before the move starts, while it waits for
@@ -50,17 +51,19 @@ internal class TaskMoves(
 ) {
     /**
      * Hands the app on top of [held]'s display to the user; the ticket's token is its Android task
-     * id. [shown] is the package of the top application window there, read just before; `null`
-     * when it could not be read.
+     * id. [shown] is what was read on top there just before; its package goes with the app only if
+     * it was read on the task moved, and not when it could not be read.
      */
     suspend fun handOut(
         held: HeldDisplay,
         task: TaskId,
         kind: HandoffKind,
-        shown: String?,
+        shown: Shown?,
     ): HandoffTicket {
         val top = asked { held.helper.topTask(held.displayId) }
         if (top == NO_TASK) throw ScreenUnavailableException("no app is open on the agent display")
+        // Another task came on top since the read (WP14 D PR1 r3 T3): its package is not known.
+        val carried = shown?.takeIf { it.task == top }?.pkg
         val caller = currentCoroutineContext()
         // Set inside the move's block: a cancellation of a caller off [io] that comes during the
         // move drops the block's result when the block ends, not this.
@@ -72,7 +75,7 @@ internal class TaskMoves(
                     // The last point where a cancellation moves nothing, the wait for [io] included;
                     // from here the block runs to its end.
                     caller.ensureActive()
-                    committed(held, task, kind, top, shown).also { issued = it }
+                    committed(held, task, kind, top, carried).also { issued = it }
                 }
             delivered = true
             return ticket
@@ -174,11 +177,21 @@ internal class TaskMoves(
         }
 }
 
+/**
+ * What a hand-out read on top of the agent display before taking the surfaces' lock: Android task
+ * [task] as the helper said, then [pkg], the package of the top application window (`null` when it
+ * cannot be read).
+ */
+internal class Shown(
+    val task: Int,
+    val pkg: String?,
+)
+
 /** `topTask` of a display without a task. */
 private const val NO_TASK = -1
 
 /** [block], a helper call that settles nothing yet: one the helper does not answer makes the display unavailable. */
-private inline fun <T> asked(block: () -> T): T =
+internal inline fun <T> asked(block: () -> T): T =
     try {
         block()
     } catch (unanswered: HelperCallException) {

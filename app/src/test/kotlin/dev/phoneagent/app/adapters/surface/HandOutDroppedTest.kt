@@ -29,8 +29,9 @@ import org.junit.runner.RunWith
  * M7, wp04 N3): the app stays with the user, so the packages it took along are forgotten, as if
  * the user had opened it on the main display, and a later take-back does not mute them there. The
  * top window the packages are read from is read before the surfaces' lock is taken: a caller
- * cancelled meanwhile moves nothing, and a release asked for meanwhile does not wait for it. The
- * drop itself is in [HelperSurfacesTest].
+ * cancelled meanwhile moves nothing, and a release asked for meanwhile does not wait for it. A
+ * package read on another task than the one moved does not go with it (r3 T3). The drop itself is
+ * in [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutDroppedTest {
@@ -145,6 +146,73 @@ class HandOutDroppedTest {
                         before,
                     ).filter { it.startsWith("releaseDisplay") || it.startsWith("moveTask") }
             assertEquals(listOf("releaseDisplay $second", "moveTask 77 0"), order)
+        }
+
+    @Test
+    fun aPackageReadOnATaskThatLeftTheTopIsNotForgottenWithTheTaskMoved() =
+        runTest {
+            // WP14 D PR1 r3 T3 (Codex B3): read on com.mail's task 77, then com.video's task 78 is
+            // on top and is the one moved; the hand-out is dropped, com.mail stays on the agent display.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            val held = checkNotNull(surfaces.displayOf(task))
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.video")
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            reads.during = {
+                reads.during = {}
+                helper.top[display] = 78
+                windows.windows = mapOf(display to listOf(appWindow("com.video", display)))
+            }
+            val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 78 0") cancel() } }
+            val dropped = "got ${got?.token}, on main ${helper.top[0]}, muted for the task ${held.mutes()}"
+
+            surfaces.started(task, "com.news")
+            helper.top[display] = 79
+            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
+            surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+
+            assertEquals(
+                "got null, on main 78, muted for the task [com.mail, com.video]; after com.news's handoff: " +
+                    "helper {com.mail=true, com.video=true, com.news=true}",
+                "$dropped; after com.news's handoff: helper ${helper.muted}",
+            )
+        }
+
+    @Test
+    fun aPackageReadBeforeTheAppOpenedANewTaskIsNotForgottenWithThatTask() =
+        runTest {
+            // WP14 D PR1 r3 T3 (wp04 R1): read on com.mail's task 77, which then opens com.browser
+            // in a new task 88; 88 is moved and the hand-out dropped, 77 stays on the agent display.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            val held = checkNotNull(surfaces.displayOf(task))
+            surfaces.started(task, "com.mail")
+            helper.top[display] = 77
+            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            reads.during = {
+                reads.during = {}
+                surfaces.started(task, "com.browser")
+                helper.top[display] = 88
+            }
+            val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 88 0") cancel() } }
+            val dropped =
+                "got ${got?.token}, moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
+                    "muted for the task ${held.mutes()}"
+
+            surfaces.shownOnMain("com.browser")
+            surfaces.started(task, "com.news")
+            helper.top[display] = 78
+            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
+            surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+
+            assertEquals(
+                "got null, moves [moveTask 88 0], muted for the task [com.mail, com.browser]; after com.news's " +
+                    "handoff: helper {com.mail=true, com.browser=false, com.news=true}, " +
+                    "muted for the task [com.mail, com.news]",
+                "$dropped; after com.news's handoff: helper ${helper.muted}, muted for the task ${held.mutes()}",
+            )
         }
 
     private fun appWindow(
