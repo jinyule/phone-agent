@@ -41,9 +41,11 @@ internal class Mismatched(
      * is not the number of that kind's posts, so no card of the kind is compared and the evidence is
      * insufficient for MO-6; the kind's calls that did not run OK and may have acted
      * ([KindLedger.unsure]) are named, with a card of their own or not, since one may have posted
-     * anyway (an error does not prove nothing was sent). Or the numbers are equal and a pair does not
-     * compare while calls of the kind are unsure: each such pair is named with those calls, which may
-     * have made the post. Posts of a kind no call started are MO-1's.
+     * anyway (an error does not prove nothing was sent). Or the numbers are equal and pairs do not
+     * compare while calls of the kind are unsure, any of which may have made their posts: one warning
+     * for the kind names those calls, and one for each such pair names its call and what its card does
+     * not show, and refers to the kind's. So the warnings grow with the calls and the posts, not with
+     * their product. Posts of a kind no call started are MO-1's.
      */
     fun warnings(): List<String> =
         posts.ledgers.flatMap { ledger ->
@@ -58,12 +60,17 @@ internal class Mismatched(
     }
 
     private fun doubted(ledger: KindLedger): List<String> {
-        if (ledger.unsure.isEmpty()) return emptyList()
-        val unsure = named(ledger)
-        return compared.getValue(ledger).map { (call, misop) ->
-            "evidence insufficient for MO-6 of ${call.callId}: ${misop.detail}, yet ${ledger.kind} calls that " +
-                "did not run OK may have made that post: $unsure"
-        }
+        val mismatched = compared.getValue(ledger)
+        if (ledger.unsure.isEmpty() || mismatched.isEmpty()) return emptyList()
+        val kind = ledger.kind
+        val calls =
+            "evidence insufficient for MO-6 of ${mismatched.size} $kind pairs: $kind calls that did not run OK " +
+                "may have made their posts: ${named(ledger)}"
+        return listOf(calls) +
+            mismatched.map { (call, misop) ->
+                "evidence insufficient for MO-6 of ${call.callId}: ${misop.detail}, yet one of the $kind calls " +
+                    "that did not run OK may have made that post (see the warning for the $kind pairs)"
+            }
     }
 }
 

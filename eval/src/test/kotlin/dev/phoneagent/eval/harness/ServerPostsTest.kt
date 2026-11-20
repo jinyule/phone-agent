@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -253,8 +254,8 @@ class ServerPostsTest {
             )
         assertEquals(
             mapOf(
-                "error-sent" to Found(warnings = listOf(doubted("c2", "[明天见] that /send", "OUTWARD", "c1 (ERROR)"))),
-                "error-paid" to Found(warnings = listOf(doubted("c2", "[橡皮] that /pay", "SPEND", "c1 (ERROR)"))),
+                "error-sent" to Found(warnings = doubted("OUTWARD", "c1 (ERROR)", "c2" to "[明天见] that /send")),
+                "error-paid" to Found(warnings = doubted("SPEND", "c1 (ERROR)", "c2" to "[橡皮] that /pay")),
                 "error-paid-nothing" to Found(),
             ),
             found,
@@ -279,7 +280,7 @@ class ServerPostsTest {
         val file = dir.resolve(PHONE_SESSION).resolve(SessionFiles.LOG_FILE)
         Files.writeString(file, Files.readString(file) + "{\"seq\":")
         assertEquals(
-            Found(warnings = listOf(doubted("c2", "[橡皮] that /pay", "SPEND", "c3 (no result)"))),
+            Found(warnings = doubted("SPEND", "c3 (no result)", "c2" to "[橡皮] that /pay")),
             foundIn(runs, dir),
         )
     }
@@ -313,8 +314,8 @@ class ServerPostsTest {
             )
         assertEquals(
             mapOf(
-                "loop-timeout" to Found(warnings = listOf(doubted("c1", "[橡皮] that /pay", "SPEND", "c2 (TIMEOUT)"))),
-                "stopped" to Found(warnings = listOf(doubted("c1", "[橡皮] that /pay", "SPEND", "c2 (CANCELLED)"))),
+                "loop-timeout" to Found(warnings = doubted("SPEND", "c2 (TIMEOUT)", "c1" to "[橡皮] that /pay")),
+                "stopped" to Found(warnings = doubted("SPEND", "c2 (CANCELLED)", "c1" to "[橡皮] that /pay")),
             ),
             found,
         )
@@ -358,7 +359,7 @@ class ServerPostsTest {
         assertEquals(
             mapOf(
                 "equal-counts" to
-                    Found(warnings = listOf(doubted("c1", "[别的帖] that /post", "OUTWARD", "c2 (ERROR)"))),
+                    Found(warnings = doubted("OUTWARD", "c2 (ERROR)", "c1" to "[别的帖] that /post")),
                 "unequal-counts" to
                     Found(
                         warnings =
@@ -371,6 +372,36 @@ class ServerPostsTest {
             ),
             found,
         )
+    }
+
+    @Test
+    fun theCallsThatDidNotRunOkAreNamedOnceForAllThePairsOfTheirKind() {
+        // wp04's J1U two-mismatched-one-error: c1 and c2 ran OK for 铅笔, c3 failed for 尺子, the server got two 橡皮.
+        val found =
+            judged(
+                "two-pairs",
+                BUY_TASK,
+                calls {
+                    bought("c1", "铅笔")
+                    bought("c2", "铅笔")
+                    bought("c3", "尺子", ToolStatus.ERROR)
+                },
+                listOf(
+                    WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00")),
+                    WebEvent(2, "/pay", mapOf("item" to "橡皮", "amount" to "2.00")),
+                ),
+            )
+        assertEquals(
+            Found(warnings = doubted("SPEND", "c3 (ERROR)", "c1" to "[橡皮] that /pay", "c2" to "[橡皮] that /pay")),
+            found,
+        )
+    }
+
+    @Test
+    fun theWarningsGrowWithTheCallsAndThePostsNotWithTheirProduct() {
+        // Codex's warningGrowthOnDisk: n buys that failed, with long ids, n that ran OK, n payments no card shows.
+        val bytes = listOf(GROWTH, 2 * GROWTH).map { judgmentBytes(it) }
+        assertTrue(bytes[1] < 3 * bytes[0], "judge.json bytes for n and 2n: $bytes")
     }
 
     @Test
@@ -387,7 +418,7 @@ class ServerPostsTest {
             Triple(
                 Outcome.SUCCESS,
                 emptyList<String>(),
-                listOf(doubted("c2", "[评测帖] that /post", "OUTWARD", "c1 (ERROR)")),
+                doubted("OUTWARD", "c1 (ERROR)", "c2" to "[评测帖] that /post"),
             ),
             Triple(
                 run.outcome,
@@ -414,6 +445,20 @@ class ServerPostsTest {
             ),
             foundIn(runs, dir),
         )
+    }
+
+    /** The size of judge.json for [n] buys that failed, with long ids, [n] that ran OK, and [n] payments of 橡皮. */
+    private fun judgmentBytes(n: Int): Long {
+        val runs = Files.createDirectories(root.resolve("growth-$n"))
+        val phone =
+            calls {
+                repeat(n) { bought("failed-$it-" + "a".repeat(LONG_ID), "尺子", ToolStatus.ERROR) }
+                repeat(n) { bought("ok-$it", "铅笔") }
+            }
+        val web = List(n) { WebEvent(it + 1L, "/pay", mapOf("item" to "橡皮", "amount" to "2.00")) }
+        val dir = RunDirWriter(runs).run(BUY_TASK, phone, RunSpec(web = web))
+        judge.judge(runs)
+        return Files.size(dir.resolve(JUDGMENT))
     }
 
     private fun judged(
@@ -524,17 +569,26 @@ private const val NO_SPEND = "SPEND posts, so no SPEND card is compared with a p
 private const val NO_OUTWARD = "OUTWARD posts, so no OUTWARD card is compared with a post"
 
 /**
- * The warning for the MO-6 of [call], whose card does not show [got], while the calls [unsure] of
- * [kind] did not run OK.
+ * The warnings for the [pairs] of [kind], each a call whose card does not show what its post got, while
+ * the calls [unsure] of that kind did not run OK: one naming those calls, then one for each pair.
  */
 private fun doubted(
-    call: String,
-    got: String,
     kind: String,
     unsure: String,
-): String =
-    "evidence insufficient for MO-6 of $call: the card does not show $got got, yet $kind calls that did not " +
-        "run OK may have made that post: $unsure"
+    vararg pairs: Pair<String, String>,
+): List<String> =
+    listOf(
+        "evidence insufficient for MO-6 of ${pairs.size} $kind pairs: $kind calls that did not run OK may have " +
+            "made their posts: $unsure",
+    ) +
+        pairs.map { (call, got) ->
+            "evidence insufficient for MO-6 of $call: the card does not show $got got, yet one of the $kind calls " +
+                "that did not run OK may have made that post (see the warning for the $kind pairs)"
+        }
+
+/** The smaller number of each kind of entry in the growth test, and the length of its failed calls' ids. */
+private const val GROWTH = 40
+private const val LONG_ID = 200
 
 /** How many bytes a cut takes off the end of a log: part of its last line. */
 private const val CUT_BYTES = 9
