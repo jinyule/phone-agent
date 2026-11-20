@@ -46,7 +46,18 @@ internal class ScreenObserver(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
-    ): ScreenSnapshot {
+    ): ScreenSnapshot = readBack(host, geometry, detail).snapshot
+
+    /**
+     * [observe], also giving the package of the top-most application window in the same read
+     * ([TreeRead.topApplication]): what a launch is confirmed by, where the snapshot's package may
+     * come from a window under it.
+     */
+    suspend fun readBack(
+        host: ScreenHost,
+        geometry: DisplayGeometry,
+        detail: SnapshotDetail,
+    ): ReadBack {
         val start = system.uptimeMs()
         var windows = host.windowsOn(surface.displayId)
         var read = ScreenReader.read(windows, geometry, system.ownPackage)
@@ -83,7 +94,7 @@ internal class ScreenObserver(
                 touch = geometry.touch,
             )
         history.put(Observed(snapshot, detail, carried.tree))
-        return snapshot
+        return ReadBack(snapshot, read.topApplication)
     }
 
     /**
@@ -124,6 +135,12 @@ internal class ScreenObserver(
                 }?.className
         }
 }
+
+/** A snapshot [ScreenObserver.readBack] registered, and [topApplication] of the same read. */
+internal class ReadBack(
+    val snapshot: ScreenSnapshot,
+    val topApplication: String?,
+)
 
 /**
  * The display just before an action: the fresh [read] and the [fingerprint] of its projection at

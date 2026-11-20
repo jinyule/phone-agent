@@ -249,6 +249,35 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun aLaunchIsNotConfirmedByItsAppUnderAnAppWindowWhosePackageCannotBeRead() =
+        runTest {
+            // WP14 D PR1 r2 M1: the window on top is an app's without a tree, over the launched app's;
+            // it is there from the start (the wait for the app sees it), or only once the read after
+            // the settle is made again (Codex B3).
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val readAgain = timings.launchWaitMs + timings.settleCapMs + POLL_MS
+            val ended =
+                listOf("from the start" to 0L, "once read again" to readAgain).map { (name, hidden) ->
+                    val screen = port(SurfaceKind.AGENT, timings)
+                    val over = window(null, id = 2, layer = 10, displayId = AGENT)
+                    shadowOf(over).setFocused(true)
+                    host.windows += AGENT to host.windows.getValue(AGENT) + over
+                    emptyUntil[AGENT] = testScheduler.currentTime + hidden
+                    val outcome = screen.launch(LaunchTarget.App(APP))
+                    val status = outcome.status
+                    val described = if (status is ActionOutcome.Status.Failed) "failed: ${status.reason}" else "$status"
+                    "$name: $described; after ${outcome.after?.pkg} ${outcome.after?.flags}"
+                }
+
+            val unconfirmed =
+                "failed: could not confirm $APP came to the front within 1000 ms: the app window on top cannot be read"
+            assertEquals(
+                listOf("from the start: $unconfirmed; after $APP []", "once read again: $unconfirmed; after $APP []"),
+                ended,
+            )
+        }
+
+    @Test
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(

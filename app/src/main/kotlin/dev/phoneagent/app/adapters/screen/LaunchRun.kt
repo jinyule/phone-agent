@@ -76,19 +76,25 @@ internal class LaunchRun(
                 if (target is LaunchTarget.App) top == target.packageName else top != before.read.pkg
             }
         watch.awaitSettled(timings.settleCapMs)
-        val after = parts.observer.observe(host, geometry, before.detail)
+        val readBack = parts.observer.readBack(host, geometry, before.detail)
+        val after = readBack.snapshot
         // The read after may have been made again while the display showed no window (WP14 D7):
-        // what it found on top counts too.
+        // what it found on top counts too, but only the top-most app window, as in the wait above.
         val status =
-            if (target is LaunchTarget.App && !arrived && after.pkg != target.packageName) {
+            if (target is LaunchTarget.App && !arrived && readBack.topApplication != target.packageName) {
                 val note =
                     when {
                         warm -> STARTED_WARM
                         target.cold && parts.surface.kind == SurfaceKind.MAIN -> COLD_NOT_RESTARTED
                         else -> ""
                     }
+                val within = "within ${timings.launchWaitMs} ms"
                 ActionOutcome.Status.Failed(
-                    "${target.packageName} did not come to the front within ${timings.launchWaitMs} ms$note",
+                    if (readBack.topApplication == null && after.pkg != null) {
+                        "could not confirm ${target.packageName} came to the front $within: $UNREADABLE_TOP$note"
+                    } else {
+                        "${target.packageName} did not come to the front $within$note"
+                    },
                 )
             } else {
                 ActionOutcome.Status.Ok
@@ -99,6 +105,9 @@ internal class LaunchRun(
     }
 
     private companion object {
+        /** Why a launch is not confirmed while an app window is read under the top-most one. */
+        const val UNREADABLE_TOP = "the app window on top cannot be read"
+
         /**
          * Added to a failed cold launch on the main display: the app cannot restart the process there
          * (see [LaunchIntents.app]); on the agent display the helper does.
