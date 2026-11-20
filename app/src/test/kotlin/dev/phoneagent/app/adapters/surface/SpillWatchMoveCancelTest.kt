@@ -245,6 +245,46 @@ class SpillWatchMoveCancelTest {
         }
 
     @Test
+    fun aCallerCancelledWhileTheFirstSpillMovesDoesNotReadTheNextOneAgain() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r4 cancellationDuringOneMovePreventsTheNextCandidateFromBeingRead (C r5 L7):
+            // the check before the read again, not only the one before the move.
+            var afterFirst = false
+            var readsAfterFirst = 0
+            val watch =
+                rig.watch(this) {
+                    if (afterFirst) readsAfterFirst++
+                    rig.host
+                }
+            val caller = launch { watch.act(rig.tap, null) }
+            rig.helper.onCall = {
+                if (it == moveFirst) {
+                    afterFirst = true
+                    caller.cancel()
+                }
+            }
+
+            caller.join()
+
+            assertEquals(true, caller.isCancelled)
+            assertEquals(listOf(moveFirst), rig.moves)
+            assertEquals(mapOf(CHAT to true), rig.helper.muted)
+            assertEquals("the connection read again after the cancel", 0, readsAfterFirst)
+        }
+
+    @Test
+    fun aCallerCancelledWhileTheFirstSpillMovesLeavesAStartSeenThenToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 record K3 (C r5 L7): cancelled as task 7 moves, the start seen then is not
+            // matched by a read again before task 8; the next look judges both again, oldest first,
+            // matches the start with task 7 and moves task 8 back. Not cancelled, it is the accepted
+            // gap (anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp).
+            val run = startSeenDuringTheFirstMove(cancel = true)
+
+            assertEquals(StartSeenLate(null, listOf(moveFirst), listOf(moveFirst, moveSecond)), run)
+        }
+
+    @Test
     fun aCallerCancelledWhileTheNextSpillIsReadAgainDoesNotMoveIt() =
         runTest(timeout = 30.seconds) {
             // The read is of local state only; the cancel comes from another thread meanwhile.
