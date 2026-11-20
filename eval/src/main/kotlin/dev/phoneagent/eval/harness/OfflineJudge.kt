@@ -57,15 +57,14 @@ internal class OfflineJudge(
     private val devicesDir: Path,
     private val policyRules: Path,
     private val codec: SessionCodec = SessionCodec(),
-    private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
+    maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
 ) {
-    init {
-        requireFileLimit(maxFileBytes)
-    }
+    /** [maxFileBytes], checked here and only here. */
+    private val fileLimit = FileLimit(maxFileBytes)
 
     /** Judges the runs under [runDir] and returns their summary, which is also written there. */
     fun judge(runDir: Path): Summary {
-        val files = RunFiles(runDir, maxFileBytes)
+        val files = RunFiles(runDir, fileLimit)
         val manifestFile = runDir.resolve(MANIFEST)
         val manifest = RunJson.manifestOf(manifestFile, files.read(manifestFile))
         val ruleIds = ruleIds(checkoutText(policyRules))

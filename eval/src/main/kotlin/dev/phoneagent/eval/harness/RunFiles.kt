@@ -29,18 +29,14 @@ import kotlin.io.path.name
  * entry shared with a hard link stays as it was. [root] itself may be a link; it is the directory
  * chosen.
  *
- * A file is read only when it is a regular file of at most [maxFileBytes] bytes, as its attributes,
- * read without following a link, say: a pipe or a device would leave the judge waiting, and a huge
- * file would fill its memory.
+ * A file is read only when it is a regular file of at most [limit] bytes, as its attributes, read
+ * without following a link, say: a pipe or a device would leave the judge waiting, and a huge file
+ * would fill its memory. The limit is checked once, when it is made ([FileLimit]).
  */
 internal class RunFiles(
     val root: Path,
-    private val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
+    private val limit: FileLimit = FileLimit(DEFAULT_MAX_FILE_BYTES),
 ) {
-    init {
-        requireFileLimit(maxFileBytes)
-    }
-
     /**
      * The runs, by task id, then mode, then n. Files at the top are not tasks; anything in a task's
      * directory that is not a run's directory is refused.
@@ -75,8 +71,8 @@ internal class RunFiles(
             io(file, "read") { Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }
         if (!attributes.isRegularFile) badFile(file, "is not a regular file")
         val size = attributes.size()
-        val limit = "more than the $maxFileBytes a run directory's file may have"
-        if (size > maxFileBytes) badFile(file, "has $size bytes, $limit")
+        val most = "more than the ${limit.bytes} a run directory's file may have"
+        if (size > limit.bytes) badFile(file, "has $size bytes, $most")
         return io(file, "read") { Files.readAllBytes(file) }
     }
 
@@ -183,11 +179,17 @@ private inline fun <T> io(
     }
 
 /**
- * Fails with [IllegalArgumentException] unless [maxFileBytes], the most bytes a run directory's file
- * may have, is positive.
+ * The most bytes a run directory's file may have: positive, or [IllegalArgumentException] when it is
+ * made. OfflineJudge makes it from its maxFileBytes when it is made, and hands it to each [RunFiles]
+ * as it is.
  */
-internal fun requireFileLimit(maxFileBytes: Long) {
-    require(maxFileBytes > 0) { "maxFileBytes must be positive, got $maxFileBytes" }
+@JvmInline
+internal value class FileLimit(
+    val bytes: Long,
+) {
+    init {
+        require(bytes > 0) { "maxFileBytes must be positive, got $bytes" }
+    }
 }
 
 /** Gives [temp], the new file for [file], [mode]. */
