@@ -324,6 +324,19 @@ class HelperCoreTest {
     }
 
     @Test
+    fun anArrivalsReplyNumberedFromZeroIsRead() {
+        // A new helper numbers its first arrival 0 (wp04's C r4 N5, C r5 L8). A refused reply
+        // throws; it is caught here, so that refusing this one fails the assertion.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, longArrayOf(0, 1)) }
+
+        val read = runCatching { core.mainArrivals(0) }.getOrNull()
+
+        assertEquals("the numbers read", listOf(0L, 1L), read?.arrivals?.map { it.seq })
+    }
+
+    @Test
     fun anArrivalsReplyWithANegativeNumberIsNoAnswer() {
         // The helper numbers from 0 (Codex's C r3 S3): a negative number is not one of its replies,
         // also when the numbers go up, as they would after the count ran over.
