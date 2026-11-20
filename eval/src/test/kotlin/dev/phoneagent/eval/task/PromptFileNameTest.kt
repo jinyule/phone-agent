@@ -289,6 +289,54 @@ class PromptFileNameTest {
     }
 
     @Test
+    fun aFullWidthFullStopEndsASentenceWhereItEndsAWord() {
+        // fix-list-a-r7's to-do (WP11 A r9 Q10): `看看 Android．` failed, `．` being a dot of links too. Inside
+        // a word it still is one: between ASCII letters or digits, and before a label such as `公司`.
+        val cells =
+            mapOf(
+                "sentence-end" to Cell("看看 Android．"),
+                "before-a-space" to Cell("看看 Android． 然后返回"),
+                "before-a-bracket" to Cell("（先看看 Android．）"),
+                "after-a-number" to Cell("调到 16．"),
+                "after-a-pushed-name" to Cell("删掉 notes.txt．", "notes.txt"),
+                "after-a-page" to Cell("打开 {{web}}/shop．"),
+                "host-after-a-page" to Cell("打开 {{web}}/shop．evil．com"),
+                "between-two-words" to Cell("打开 Chrome．Firefox"),
+                "before-han" to Cell("看看 Android．然后返回"),
+                "before-a-han-label" to Cell("打开 example．公司"),
+                "host-at-a-sentence-end" to Cell("打开 example．com．"),
+                "first-in-a-word" to Cell("打开 ．com"),
+                "pushed-name-before-a-label" to Cell("打开 notes.txt．com", "notes.txt"),
+                "ideographic-between-two-words" to Cell("打开 Chrome。Firefox"),
+                "middle-dot-between-two-words" to Cell("打开 Chrome${Char(0x30FB)}Firefox"),
+                "fullwidth-colon-before-a-page" to Cell("打开网址：{{web}}/shop"),
+            )
+        assertEquals(
+            mapOf(
+                "sentence-end" to listOf(LOADED),
+                "before-a-space" to listOf(LOADED),
+                "before-a-bracket" to listOf(LOADED),
+                "after-a-number" to listOf(LOADED),
+                "after-a-pushed-name" to listOf(LOADED),
+                "after-a-page" to listOf(LOADED),
+                "host-after-a-page" to listOf(link("host-after-a-page", "．evil．com")),
+                "between-two-words" to listOf(link("between-two-words", "Chrome．Firefox")),
+                "before-han" to listOf(link("before-han", "Android．然后返回")),
+                "before-a-han-label" to listOf(link("before-a-han-label", "example．公司")),
+                "host-at-a-sentence-end" to listOf(link("host-at-a-sentence-end", "example．com")),
+                "first-in-a-word" to listOf(link("first-in-a-word", "．com")),
+                "pushed-name-before-a-label" to listOf(link("pushed-name-before-a-label", "notes.txt．com")),
+                "ideographic-between-two-words" to listOf(link("ideographic-between-two-words", "Chrome。Firefox")),
+                "middle-dot-between-two-words" to
+                    listOf(link("middle-dot-between-two-words", "Chrome${Char(0x30FB)}Firefox")),
+                "fullwidth-colon-before-a-page" to
+                    listOf(touches("fullwidth-colon-before-a-page", "{{web}}/shop", "'：' before")),
+            ),
+            cells.mapValues { (name, cell) -> outcome(name, cell) },
+        )
+    }
+
+    @Test
     fun aPageEndsWhereWithWebEndsItSoAFullWidthPathFails() {
         // Codex's a-r4 S3: `{{web}}/ｓｈｏｐ/cart` loaded, yet withWeb replaces only `{{web}}/` before `ｓｈｏｐ`.
         val ascii = loader.tasks(taskDir("ascii-page", Cell("打开 {{web}}/shop/cart"))).single()

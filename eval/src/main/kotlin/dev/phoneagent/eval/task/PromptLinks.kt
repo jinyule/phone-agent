@@ -7,7 +7,7 @@ package dev.phoneagent.eval.task
  * It is a list of what is allowed, not of schemes and domains to refuse. The task's pages and the
  * names of the files its setup pushes are taken out first. A file's name is taken out only where no
  * ASCII letter or digit, `_`, `-`, their look-alikes ([LOOK_ALIKE_JOINERS]) or character of
- * [LINK_CHARS] touches it, nor a dot of another script before it ([DOTS]), though `.`, `:` or `：`
+ * [LINK_CHARS] touches it, nor a dot of another script before it ([DOTS]), though `.`, `．`, `:` or `：`
  * ending a clause may follow it: `example.org` pushed takes nothing out of `forum.example.org`,
  * `示例。example.org` or `my－example.org`. A word
  * that is exactly a pushed file's name, as the prompt has it, is that file, even one that reads as a
@@ -30,7 +30,9 @@ package dev.phoneagent.eval.task
  * `Chrome・Firefox` from those, so a sentence after
  * `。` that starts with an ASCII word, a number or a file's name needs a space after the `。`
  * (`关闭 Wi-Fi。 5 分钟后再打开`); without it the prompt fails when it loads. Words end at spaces,
- * quotes, brackets and the punctuation that ends a clause. A word is shown as the prompt has it.
+ * quotes, brackets and the punctuation that ends a clause. A `.`, `．`, `:` or `：` that ends a word
+ * ends its clause and is not read with it (`看看 Android．`, `反馈：`); one inside a word is read with it,
+ * so `Android．然后返回` fails as `example．公司` does. A word is shown as the prompt has it.
  *
  * This keeps a task file from sending the model off the fake server by mistake. It is not a sandbox
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
@@ -94,8 +96,8 @@ internal object PromptLinks {
         word.any { it in LINK_CHARS } && ALLOWED_WORDS.none { it.matches(word) }
 
     /**
-     * [file] where nothing of a name or a link touches it, nor a dot of [DOTS] before it; `.`, `:` and
-     * `：` ending a clause may follow.
+     * [file] where nothing of a name or a link touches it, nor a dot of [DOTS] before it; `.`, `．`, `:`
+     * and `：` ending a clause may follow.
      */
     private fun nameAlone(file: String): Regex =
         Regex("(?<![$TOUCHING$DOTS])${Regex.escape(file)}(?=[$CLAUSE_ENDS]*(?![$TOUCHING]))")
@@ -283,6 +285,8 @@ private val HOST_DOT = Regex("(?<=[A-Za-z0-9])[$DOTS](?=[A-Za-z0-9])")
 
 /** How far a full-width ASCII form (U+FF01–FF5E) is from its ASCII character. */
 private const val FULL_WIDTH_SHIFT = 'ａ' - 'a'
-private const val CLAUSE_ENDS = ".:："
+
+/** What may end a clause at the end of a word, and is taken off it: `.`, `:` and the full-width `：` and `．`. */
+private const val CLAUSE_ENDS = ".:：．"
 private val ALLOWED_WORDS =
     listOf(Regex("[0-9]{1,2}:[0-9]{2}"), Regex("[0-9]{1,9}\\.[0-9]{1,9}"), TEST_ADDRESS)
