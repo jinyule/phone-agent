@@ -332,9 +332,11 @@ internal class HelperSurfaces(
         val helper = source.current()
         val host = device.accessibility.value
         mutex.withLock {
-            val left = held.goneUnless(helper?.pid, lostTasks)
-            // A helper that starts restores whatever an earlier one left muted.
-            leftMuted.value = if (helper == null) leftMuted.value + left else emptySet()
+            val gone = held.goneUnless(helper?.pid, lostTasks)
+            // A helper that starts restores whatever an earlier one left muted. Asked only while
+            // none is connected: a mute in flight on another thread holds its display's lock until
+            // the old helper answers, and a new helper is not to wait for that (WP14 D PR1 r2 M6).
+            leftMuted.value = if (helper == null) leftMuted.value + gone.flatMap { it.maybeMuted() } else emptySet()
             if (probeAgain && held.values.none { !it.gone }) {
                 probeAgain = false
                 probed = null
@@ -418,21 +420,21 @@ internal class HelperSurfaces(
 
 /**
  * Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. The
- * packages whose sound may still be off on them ([HeldDisplay.maybeMuted]).
+ * displays it marked; it does not take their locks.
  */
 private fun Map<TaskId, HeldDisplay>.goneUnless(
     pid: Int?,
     lost: MutableSharedFlow<TaskId>,
-): Set<String> {
-    val left = LinkedHashSet<String>()
+): List<HeldDisplay> {
+    val marked = ArrayList<HeldDisplay>()
     for ((task, display) in this) {
         if (display.gone || display.helper.pid == pid) continue
         display.gone = true
         display.frames.close()
-        left += display.maybeMuted()
+        marked += display
         lost.tryEmit(task)
     }
-    return left
+    return marked
 }
 
 /** [task]'s display, while the helper that made it is the one connected. */
