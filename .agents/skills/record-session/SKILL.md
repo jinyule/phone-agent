@@ -15,7 +15,7 @@ description: Use when a phone-agent change touches anything model-visible or use
 |---|---|
 | 模型输入没变，只是产品输出变了（提示词措辞、工具反馈、事件内容、判定、`RULES_VERSION`、analyzer） | `refresh` |
 | 新场景，或者场景的剧情（模型怎么回、屏幕上有什么、用户怎么答）要变 | 改 `AuthoredScenarios.kt`（新场景要加进 `ALL`），再 `record` |
-| 真模型加真机的录制（WP11 起） | `record` 的 live 来源；必须做第 4 节的隐私审查 |
+| 真模型在模拟器上跑出来的会话（WP11 模式 B，调优池） | `./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>`（见第 2 节）；必须做第 4 节的隐私审查 |
 
 `refresh` 永远不会改模型回复和设备事实。如果改动让录下的模型回复不再合理（比如工具改名了），那是剧情变了，走第二行。
 
@@ -27,6 +27,14 @@ description: Use when a phone-agent change touches anything model-visible or use
 ./gradlew :core:test -PsessionSnapshot=record
 git status core/src/test/resources/sessions/            # 新目录和改动都要审阅，然后做第 4 节
 ```
+
+导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、模型能力、assembly、device）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上：
+
+```bash
+./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>
+```
+
+导入前先检查，不过就报 "not imported from <目录>: …"，一次列出全部原因，信息里不会出现 key：key 出现在 `live.json` 或日志里；保留池、模式 A、真机；日志不是当前构建写的；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；名字和 authored 的重名。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是手机上不是同一个构建，或者日志里少了设备事实。
 
 改了模型可见内容时要跑的全部命令：
 
@@ -62,6 +70,6 @@ prompt-surface 金样和 loop 金样用上面同一条 `cp -R` 接受，会话 f
 
 - 打开 `core/build/session-record/<scenario>/privacy-checklist.md`，逐项确认截图和用户图片、屏幕文字、用户输入和回答、App 列表、App 版本和 ROM build、设备抛出的异常消息都来自测试账号。最前面一节是被扣下的屏（`screen/judged` WITHHELD，标着"没给模型看过"）：模型没看到，但文字照样在 fixture 里，一样要看；标着"suspected number"的项（像卡号、手机号）要逐个看；看一遍 `blobs/` 里的每张图。
 - 录制先把 fixture 写到 `core/build/session-record/<scenario>/fixture/`，用 gitleaks 扫这份暂存，扫描干净才搬进 `src`。扫出东西录制就失败，信息里有规则、文件和行（密钥是 REDACTED），`src` 里的 fixture 不动，暂存那份留着看。gitleaks 自己出错（配置读不了、超时）时录制也失败、`src` 不动，信息写的是 "gitleaks failed"、fixture 没扫过，不是"有泄漏"。本机没装 gitleaks 时，只有 authored 且没有密钥的来源会搬进 `src`（测试输出里有警告，清单写"gitleaks 未扫描"：本机装上 gitleaks 再扫一次，或者在 PR 里写明）；live 来源或带 `secrets` 的来源直接失败。
-- 清单里 `{{credential:n}}` 有命中，说明 key 进了日志：先查清楚是怎么进去的。
+- 清单里 `{{credential:n}}` 有命中，说明 key 进了日志：先查清楚是怎么进去的。live 来源更严：key 在 `live.json` 或手机日志里就不导入，录出来的 fixture 里有命中也不装进 `src`。
 - 任何模式装载 fixture 时，出现 `sk-`、JWT、`Bearer` 形状的文字都会失败。不要为了过检查去改写这类文字：它本来就不该在 fixture 里。
 - 测试用的假 key 写成明显的占位，例如 `sk-test-not-a-real-key`，只放在单测里，不放进 fixture。

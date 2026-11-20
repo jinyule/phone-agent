@@ -152,7 +152,7 @@ core/src/test/resources/sessions/<scenario>/
 
 **三种模式**（Gradle 属性 `-PsessionSnapshot=`，由约定插件 `phoneagent.session-replay` 解析并传给 `:core:test`）：
 - `replay`：默认，CI 只跑这个。取值非法，或 `CI=true` 时不是 `replay`，在配置阶段就失败。
-- `record`：跑录制来源并写出新 fixture。M1 的来源是 JVM 上的 authored 场景；真模型加真机的来源留给 WP11。跑完自动归一化，先写到 `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进 `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored 且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets` 的来源直接失败。同时生成一份**人工隐私审查清单** `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许来自测试账号）。
+- `record`：跑录制来源并写出新 fixture。来源有两种：JVM 上的 authored 场景；从手机日志导入的 live 会话（WP11 模式 B，`-PliveSession`、`-PliveName`，导入器 `LiveLogSource`，命令见 `record-session` 技能）。live 来源另有两条规则：JVM 上重跑出来的 `session.jsonl` 归一化以后，必须和手机日志归一化以后逐行相同；本次运行的 key 在日志里或 fixture 里有一处，就失败。跑完自动归一化，先写到 `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进 `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored 且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets` 的来源直接失败。同时生成一份**人工隐私审查清单** `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许来自测试账号）。
 - `refresh`：无 key。用 fixture 里的模型回复、设备事实和外部输入跑一遍，先要求"走了同一条路"（模型和设备的脚本、外部输入都恰好用完，铁律 1 严格检查通过），再就地重写日志、请求文件、边车和 policy pin；模型回复和设备事实永远不会被它改掉。它不碰 prompt-surface 金样和 loop 金样：三者共用比对和接受的写法，各自一个接受开关。
 - `record` 和 `refresh` 只跑回放测试，并且不进缓存、不算 up-to-date（它们写 `src/`）。
 
@@ -182,7 +182,7 @@ core/src/test/resources/sessions/<scenario>/
 - `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：本轮未做，留给下一轮或 WP11；SurfaceManager 移屏失败的 hand-off 装载即失败。
 - 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
-- live 录制（真模型、真机）：WP11。
+- live 录制：导入器有了，往返测试把每个 authored fixture 当成手机日志导入，逐字节得到原样（只有 `recording` 不同）；还没有 live fixture（WP11 C 段录）。
 - 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
 
 **原则**：修 fixture，不修归一化器。任何非平凡的、模型可见或用户可见的改动，**同一个 PR 里**就要更新相应的 fixture（`record-session` 技能列出要跑的命令）。
