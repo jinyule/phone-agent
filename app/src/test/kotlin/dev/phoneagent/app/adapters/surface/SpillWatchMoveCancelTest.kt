@@ -5,6 +5,7 @@ import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.CHAT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.MAIL
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
+import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.SnapshotOptions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -20,6 +21,8 @@ import kotlin.time.Duration.Companion.seconds
  * read throws, no other spill is read again nor moved; the one moved before is muted still; the
  * spills not tried are left to the next look in their window. So are they when the cut comes after
  * the ledger took the arrivals and before the first move (C r5 L1: Codex's C r4 S2, wp04's S1).
+ * A start of this app seen only during the first move is matched by the read again before the
+ * second, an accepted gap (C r5 L6).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -64,6 +67,48 @@ class SpillWatchMoveCancelTest {
 
         return cut to rig.moves
     }
+
+    /**
+     * Two tasks of [CHAT], 7 and 8, judged spills; this app's start of [CHAT] before both is made
+     * only as task 7 moves, and then the caller is cancelled when [cancel]. Then a snapshot in the
+     * same window.
+     */
+    private suspend fun TestScope.startSeenDuringTheFirstMove(cancel: Boolean): StartSeenLate {
+        rig.inner.during = {
+            rig.up(rig.spill.copy(at = SINCE + 200))
+            rig.up(rig.spill.copy(taskId = 8, at = SINCE + 400))
+        }
+        var caller: Job? = null
+        rig.helper.onCall = { call ->
+            if (call == moveFirst) {
+                rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+                if (cancel) caller?.cancel()
+            }
+        }
+        val watch = rig.watch(this)
+        var effect: ActionOutcome.Effect? = null
+        val acting = launch { effect = watch.act(rig.tap, null).effect }
+        caller = acting
+        acting.join()
+        assertEquals("the action cancelled", cancel, acting.isCancelled)
+        val cut = rig.moves.toList()
+
+        rig.system.now = SINCE + 500
+        watch.snapshot(SnapshotOptions())
+
+        return StartSeenLate(effect, cut, rig.moves.toList())
+    }
+
+    @Test
+    fun anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r4 N3, its finding K5 pinned as it is (C r5 L6, phase1 §3.8): by the first
+            // arrival rule the start is task 7's, moved before the start was seen; the read again
+            // before task 8 matches it with task 8, which is left with the user.
+            val run = startSeenDuringTheFirstMove(cancel = false)
+
+            assertEquals(StartSeenLate(ActionOutcome.Effect.OPENED_FOR_USER, listOf(moveFirst), listOf(moveFirst)), run)
+        }
 
     @Test
     fun aCallerCancelledAfterTheLedgerTookTheArrivalsLeavesBothSpillsToTheNextLook() =
@@ -255,6 +300,13 @@ class SpillWatchMoveCancelTest {
             assertEquals(mapOf(CHAT to true, MAIL to true), rig.helper.muted)
         }
 }
+
+/** An action with a start seen only during its first move: its [effect], its [cut] moves, and [all] the moves. */
+private data class StartSeenLate(
+    val effect: ActionOutcome.Effect?,
+    val cut: List<String>,
+    val all: List<String>,
+)
 
 /** A fault injected into a local read (not an [IllegalStateException]: a cancellation is one). */
 private class LocalReadFault : RuntimeException("the local read")

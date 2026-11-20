@@ -104,7 +104,8 @@ internal class UserTaps(
      * is read) at most [validMs] after it started. That one is matched with it from now on, by the
      * helper and the arrival's number, so the same arrival read again is still answered yes, and
      * any other arrival of that package no. Called for the arrivals oldest first, the first one is
-     * the one matched. An arrival with the number of one matched before that the start does not
+     * the one matched; the read again before a move asks for one spill at a time, an accepted gap
+     * (phase1 §3.8). An arrival with the number of one matched before that the start does not
      * fit is another one, of a new helper that got the old one's pid: that start does not vouch for
      * it, another one can, as for any arrival not matched yet.
      */
