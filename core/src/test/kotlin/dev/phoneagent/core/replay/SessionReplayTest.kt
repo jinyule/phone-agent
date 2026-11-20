@@ -21,18 +21,30 @@ import kotlin.io.path.name
  *   [Replayed.compareChecks]); mismatching files are kept under `core/build/session-actual/`;
  * - refresh: run it, require [Replayed.runChecks], write the product outputs back, then replay the
  *   rewritten fixture;
- * - record: record each [AuthoredScenarios] scenario into its directory, then replay it.
+ * - record: record each [AuthoredScenarios] scenario into its directory, then replay it; with
+ *   `-PliveSession` and `-PliveName` ([SnapshotMode.currentLive]), import that live session
+ *   instead ([LiveLogSource]) with the key in `PA_EVAL_API_KEY`.
  */
 class SessionReplayTest {
     private val mode = SnapshotMode.current()
     private val root = SnapshotMode.fixtures
+    private val live = SnapshotMode.currentLive()
 
     @TestFactory
     fun sessions(): List<DynamicTest> =
         when (mode) {
-            SnapshotMode.REPLAY -> fixtures().map { dir -> dynamicTest(dir.name) { replay(dir) } }
-            SnapshotMode.REFRESH -> fixtures().map { dir -> dynamicTest(dir.name) { refresh(dir) } }
-            SnapshotMode.RECORD -> AuthoredScenarios.ALL.map { source -> dynamicTest(source.name) { record(source) } }
+            SnapshotMode.REPLAY -> {
+                fixtures().map { dir -> dynamicTest(dir.name) { replay(dir) } }
+            }
+
+            SnapshotMode.REFRESH -> {
+                fixtures().map { dir -> dynamicTest(dir.name) { refresh(dir) } }
+            }
+
+            SnapshotMode.RECORD -> {
+                live?.let { listOf(dynamicTest(it.name) { import(it) }) }
+                    ?: AuthoredScenarios.ALL.map { source -> dynamicTest(source.name) { record(source) } }
+            }
         }
 
     @Test
@@ -73,6 +85,8 @@ class SessionReplayTest {
         runTest { SessionRecorder.record(this, source, dir, Path.of("build/session-record")) }
         replay(dir)
     }
+
+    private fun import(live: LiveImport) = record(LiveLogSource.load(live.session, live.name, LiveLogSource.keys()))
 
     private fun goldens(dir: Path) = GoldenFiles(dir, Path.of("build/session-actual", dir.name), SessionReplay.ACCEPT)
 }
