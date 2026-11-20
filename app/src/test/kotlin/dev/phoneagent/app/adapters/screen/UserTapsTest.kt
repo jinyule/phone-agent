@@ -179,6 +179,36 @@ class UserTapsTest {
     }
 
     @Test
+    fun aNextPageOfAStartsTaskIsAskedFirstAndUsesUpAnotherStartItFits() {
+        // wp04's C r4 control MY2 with what it expected turned round (C r5 L2): two starts of
+        // Settings; the first one's task turns a page, which uses the second start up; then
+        // another task of Settings, vouched for by no start, is pulled back.
+        taps.ownLaunch(1_000, SETTINGS)
+        taps.ownLaunch(1_050, SETTINGS)
+        val first = arrival(0, at = 1_100)
+        val page = first.copy(seq = 1, at = 1_200, from = SpillJudge.MAIN, sameTask = true)
+        val other = arrival(2, at = 1_300, task = 9)
+        val asked = ArrayList<Long>()
+        val hand =
+            SpillJudge.Hand(emptyList()) {
+                asked += it.seq
+                launched(it)
+            }
+
+        val verdicts =
+            SpillJudge.decide(
+                listOf(first, page, other),
+                SpillJudge.Watch(1_000, 6_000, topBefore = 3),
+                OWN,
+                emptySet(),
+                hand,
+            )
+
+        assertEquals(listOf(SpillJudge.Verdict.PullBack(other)), verdicts)
+        assertEquals(listOf(0L, 1L, 2L), asked)
+    }
+
+    @Test
     fun aRevokedStartVouchesForNoArrival() {
         val failed = taps.ownLaunch(1_000, SETTINGS)
 

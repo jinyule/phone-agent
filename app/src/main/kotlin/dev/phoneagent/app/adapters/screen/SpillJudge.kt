@@ -79,9 +79,11 @@ internal object SpillJudge {
      * this app started an arrival for them ([UserTaps.launchedForUser]). [decide] asks [launched]
      * once for each arrival it is given whose task was not started with this app, oldest first,
      * also for one outside the watch or that is no spill (gone by the read, not an ordinary page,
-     * from another display), so that a start is matched with the first arrival of its app; but not
-     * for the next pages of a task it said yes to while that task stays on top
-     * ([MainArrival.sameTask]). It is the only thing [decide] reads that is not pure.
+     * from another display), so that a start is matched with the first arrival of its app; also
+     * for the next pages of a task it said yes to, asked before they count as that task's while it
+     * stays on top ([MainArrival.sameTask]): a start of an app that has a task already mostly
+     * lands in it as a new page, the first arrival of that start. It is the only thing [decide]
+     * reads that is not pure.
      */
     class Hand(
         val taps: List<Tap>,
@@ -141,9 +143,9 @@ internal object SpillJudge {
         // A task started with this app: its page opened another app's in its own task, the user's link.
         for (arrival in ordered.filter { it.basePackage != ownPackage }) {
             // Asked first, of every arrival read, so that this app's start is matched with the first
-            // arrival of its app, also one outside the watch or that is no spill. A task on top again
-            // after another app is asked again.
-            val launched = (arrival.sameTask && arrival.taskId in launchedTasks) || user.launched(arrival)
+            // arrival of its app, also one outside the watch or that is no spill, or a next page of a
+            // task this app started. A task on top again after another app is asked again.
+            val launched = user.launched(arrival) || (arrival.sameTask && arrival.taskId in launchedTasks)
             if (launched) launchedTasks += arrival.taskId else launchedTasks -= arrival.taskId
             if (outside(arrival, watch) || notAnAppOpened(arrival, excluded)) continue
             if (launched || openedByTheUser(arrival, watch, userTaps, homeReturns)) {

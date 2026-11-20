@@ -141,6 +141,26 @@ class SpillWatchOwnLaunchTest {
         }
 
     @Test
+    fun aNextPageOfTheTaskThisAppStartedUsesUpAnotherStartOfItsAppItFits() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r4 S1 (C r5 L2): two starts of Settings; the first one's task turns a page
+            // within the second one's time, the second start's first arrival (a start of an app
+            // with a task lands in it); then another task of Settings comes up, a spill.
+            rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
+            rig.inner.during = {
+                rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 200))
+                rig.host.userTaps.ownLaunch(SINCE + 220, SETTINGS)
+                rig.up(settings.copy(at = SINCE + 250, from = SpillJudge.MAIN, sameTask = true))
+                rig.up(settings.copy(taskId = 9, at = SINCE + 300))
+            }
+
+            watch().act(rig.tap, null)
+
+            assertEquals(listOf("moveTask 9 $AGENT"), rig.moves)
+        }
+
+    @Test
     fun anAppThisAppStartedIsLeftWithTheUserWhenItsArrivalIsReadLate() =
         runTest(timeout = 30.seconds) {
             // Settings came up within the time of the start; the action ends long after that.
