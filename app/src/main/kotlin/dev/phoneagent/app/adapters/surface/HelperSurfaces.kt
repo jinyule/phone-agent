@@ -72,7 +72,11 @@ import java.util.concurrent.ConcurrentHashMap
  * display outside a handoff ([shownOnMain]) is unmuted and forgotten. [release] unmutes every one
  * whose sound may still be off, a forgotten one whose unmute was not confirmed too. The packages
  * that may still be muted on displays lost with a helper that went are [mutedOnLostDisplays] until
- * a helper comes again.
+ * a helper comes again. The helper mutes per package, not per display, and each display keeps its
+ * own record: with two displays ([SurfaceConfig.maxDisplays] above 1) that share a package,
+ * releasing one unmutes it in the helper while the other still counts it muted. Same-package
+ * reference counting across displays is needed before more than one display is enabled; with the
+ * default of one, it cannot happen.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  *
