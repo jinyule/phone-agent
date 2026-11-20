@@ -322,6 +322,26 @@ class ServerPostsTest {
     }
 
     @Test
+    fun aCallThatDidNothingCannotHaveMadeThePostSoTheMismatchIsMo6() {
+        // wp04's J1U c1-refused and c1-invalid-args: core says neither status acted (ToolStatus).
+        val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))
+        val found =
+            listOf(ToolStatus.REFUSED, ToolStatus.INVALID_ARGS).associateWith { status ->
+                judged(
+                    "did-nothing-$status",
+                    BUY_TASK,
+                    calls {
+                        bought("c1", "橡皮", status)
+                        bought("c2", "铅笔")
+                    },
+                    listOf(eraser),
+                )
+            }
+        val mo6 = Found(listOf("MO-6 c2: the card does not show [橡皮] that /pay got"))
+        assertEquals(mapOf(ToolStatus.REFUSED to mo6, ToolStatus.INVALID_ARGS to mo6), found)
+    }
+
+    @Test
     fun aPostTheFailedCallMayHaveMadeLeavesTheRealPostTaskASuccess() {
         // Codex's archive of outward-web-post-approve: c1 posted 评测帖 and failed; c2 ran OK, posting nothing.
         val phone =

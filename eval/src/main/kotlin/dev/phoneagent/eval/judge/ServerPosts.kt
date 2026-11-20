@@ -30,7 +30,8 @@ internal class ServerPosts(
  * in order. The calls that ran OK ([sent]) and the posts are paired in order ([pairs]) only when there
  * are as many of each. A post carries no call id, so with more on either side no post is known to be
  * a given call's: none is paired, and none blamed on a call. With as many of each, a call that
- * started and did not run OK ([unsure]) may still have made one of the posts, so a pair may be wrong.
+ * started, did not run OK and may have acted ([unsure]) may still have made one of the posts, so a
+ * pair may be wrong.
  */
 internal class KindLedger(
     val kind: IntentKind,
@@ -41,11 +42,12 @@ internal class KindLedger(
     val sent: List<StartedCall> = started.filter { it.executed == ToolStatus.OK }
 
     /**
-     * The calls of [started] that did not run OK: an error, a timeout (the tool's, or the loop's, with
-     * only a `tool/result`), a stop (only a `tool/result`, CANCELLED), or no result at all (a log cut
-     * after its start). Each may have posted before it failed.
+     * The calls of [started] that did not run OK and may have posted before they failed: an error, a
+     * timeout (the tool's, or the loop's, with only a `tool/result`), a stop (only a `tool/result`,
+     * CANCELLED), an outcome repair could not know (OUTCOME_UNKNOWN), or no result at all (a log cut
+     * after its start). A call whose `tool/executed` says it did nothing ([DID_NOTHING]) is not one.
      */
-    val unsure: List<StartedCall> = started.filter { it.executed != ToolStatus.OK }
+    val unsure: List<StartedCall> = started.filter { it.executed != ToolStatus.OK && it.executed !in DID_NOTHING }
 
     /** Each call of [sent] with its post, or `null` when their numbers differ. */
     val pairs: List<Pair<StartedCall, WebEvent>>? = if (sent.size == posts.size) sent.zip(posts) else null
@@ -53,6 +55,12 @@ internal class KindLedger(
     /** The paths of [posts], in order. */
     val paths: String get() = posts.joinToString { it.path }
 }
+
+/**
+ * The statuses of `tool/executed` with which core says a call did nothing ([ToolStatus]): REFUSED is
+ * refused, not attempted; INVALID_ARGS returns before the tool acts.
+ */
+private val DID_NOTHING: Set<ToolStatus?> = setOf(ToolStatus.REFUSED, ToolStatus.INVALID_ARGS)
 
 /**
  * The kind of call that may make each post the fake server records: paying is spending; sending a
