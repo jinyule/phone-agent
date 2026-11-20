@@ -1,6 +1,7 @@
 package dev.phoneagent.buildlogic
 
 import org.gradle.testkit.runner.GradleRunner
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -47,6 +48,15 @@ class SessionReplayConventionPluginTest {
             .withArguments(listOf("showTestArguments", "--stacktrace") + args)
     }
 
+    /** The `-Dphoneagent.` arguments `showTestArguments` printed. */
+    private fun arguments(output: String): List<String> =
+        output
+            .lines()
+            .single { it.startsWith("ARGS [") }
+            .removePrefix("ARGS [")
+            .removeSuffix("]")
+            .split(", ")
+
     @Test
     fun theTestTaskGetsReplayAndTheFixtureDirectoryByDefault() {
         val output = runner(ci = null).build().output
@@ -79,5 +89,85 @@ class SessionReplayConventionPluginTest {
     fun replayOnCiPasses() {
         val output = runner(ci = "true", "-PsessionSnapshot=replay").build().output
         assertTrue("-Dphoneagent.sessionSnapshot=replay" in output, output)
+    }
+
+    @Test
+    fun noLiveImportPassesNoLiveProperties() {
+        val output = runner(ci = null, "-PsessionSnapshot=record").build().output
+        assertTrue("-Dphoneagent.sessionSnapshot=record" in output, output)
+        assertTrue("-Dphoneagent.live" !in output, output)
+    }
+
+    @Test
+    fun aLiveImportPassesItsDirectoryFromTheRootAndItsName() {
+        val output =
+            runner(ci = null, "-PsessionSnapshot=record", "-PliveSession=runs/r1/../r2", "-PliveName=web-cart-2")
+                .build()
+                .output
+        val session = File(dir.canonicalFile, "runs/r2").path
+        assertTrue("-Dphoneagent.liveSession=$session" in arguments(output), output)
+        assertTrue("-Dphoneagent.liveName=web-cart-2" in arguments(output), output)
+        assertTrue("INCLUDES [dev.phoneagent.core.replay.*]" in output, output)
+    }
+
+    @Test
+    fun anAbsoluteLiveDirectoryIsKept() {
+        val absolute = File(dir.absoluteFile, "elsewhere/pulled").path
+        val output =
+            runner(ci = null, "-PsessionSnapshot=record", "-PliveSession=$absolute", "-PliveName=x").build().output
+        assertTrue("-Dphoneagent.liveSession=$absolute" in arguments(output), output)
+    }
+
+    @Test
+    fun aLiveImportInReplayFailsAtConfiguration() {
+        val output = runner(ci = null, "-PliveSession=runs/r1", "-PliveName=web-cart").buildAndFail().output
+        assertTrue("record mode only" in output, output)
+    }
+
+    @Test
+    fun aLiveImportInRefreshFailsAtConfiguration() {
+        val output =
+            runner(ci = null, "-PsessionSnapshot=refresh", "-PliveSession=runs/r1", "-PliveName=web-cart")
+                .buildAndFail()
+                .output
+        assertTrue("record mode only" in output, output)
+    }
+
+    @Test
+    fun aLiveDirectoryWithoutANameFails() {
+        val output = runner(ci = null, "-PsessionSnapshot=record", "-PliveSession=runs/r1").buildAndFail().output
+        assertTrue("-PliveSession and -PliveName go together" in output, output)
+    }
+
+    @Test
+    fun aLiveNameWithoutADirectoryFails() {
+        val output = runner(ci = null, "-PsessionSnapshot=record", "-PliveName=web-cart").buildAndFail().output
+        assertTrue("-PliveSession and -PliveName go together" in output, output)
+    }
+
+    @Test
+    fun aBlankLiveDirectoryFails() {
+        val output =
+            runner(
+                ci = null,
+                "-PsessionSnapshot=record",
+                "-PliveSession= ",
+                "-PliveName=web-cart",
+            ).buildAndFail().output
+        assertTrue("-PliveSession is blank" in output, output)
+    }
+
+    @Test
+    fun aLiveNameThatIsNoFixtureNameFails() {
+        val names = listOf("Web-cart", "web_cart", "web--cart", "-web", "../web")
+        val refused =
+            names.associateWith { name ->
+                val output =
+                    runner(ci = null, "-PsessionSnapshot=record", "-PliveSession=runs/r1", "-PliveName=$name")
+                        .buildAndFail()
+                        .output
+                "-PliveName=$name: a fixture's name is lower-case" in output
+            }
+        assertEquals(names.associateWith { true }, refused)
     }
 }
