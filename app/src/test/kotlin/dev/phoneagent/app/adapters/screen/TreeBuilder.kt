@@ -85,7 +85,7 @@ internal class TreeBuilder(
                     emptyMap(),
                     emptyList(),
                     top = window,
-                    topApplication = APP,
+                    appOnTop = AppOnTop(APP),
                     front = APP,
                     bars = emptySet(),
                 ),

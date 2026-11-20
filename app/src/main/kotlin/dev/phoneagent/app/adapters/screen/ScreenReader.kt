@@ -96,8 +96,8 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   unreadable), the status and navigation bars included: the own-UI guard needs every window.
  * @property bounds bounds in pixels of each content window by id, top-most first, bars included.
  * @property top id of the top-most application window with a readable package, or `null`.
- * @property topApplication package of the top-most application window, `null` when there is none
- *   or its package cannot be read ([ScreenReader.topPackage]): what a launch is confirmed by.
+ * @property appOnTop the top-most application window, `null` when there is none: what a launch is
+ *   confirmed by.
  * @property front package of the window keys act on: the focused content window, else the
  *   top-most one (`null` when unknown).
  * @property bars ids of the status and navigation bar windows, which the read leaves out.
@@ -106,9 +106,17 @@ internal class WindowFacts(
     val packages: Map<Int, String?>,
     val bounds: List<Pair<Int, Rect>>,
     val top: Int?,
-    val topApplication: String?,
+    val appOnTop: AppOnTop?,
     val front: String?,
     val bars: Set<Int>,
+)
+
+/**
+ * The top-most application window of a read, by its [pkg]: `null` when it cannot be read, and then
+ * what is on top is unknown, not another app.
+ */
+internal class AppOnTop(
+    val pkg: String?,
 )
 
 /**
@@ -137,8 +145,14 @@ internal class TreeRead(
     /** Id of the window [pkg] comes from, or `null` when there is none. */
     val topWindow: Int? get() = windows.top
 
-    /** See [WindowFacts.topApplication]. */
-    val topApplication: String? get() = windows.topApplication
+    /**
+     * Package of the top-most application window, `null` when there is none or its package cannot
+     * be read ([ScreenReader.topPackage], [WindowFacts.appOnTop]).
+     */
+    val topApplication: String? get() = windows.appOnTop?.pkg
+
+    /** Whether there is a top-most application window and its package cannot be read. */
+    val topUnreadable: Boolean get() = windows.appOnTop.let { it != null && it.pkg == null }
 
     /** Package of the window keys act on (`null` when unknown). */
     val frontPackage: String? get() = windows.front
@@ -288,6 +302,7 @@ internal object ScreenReader {
             }
         }
         val (elements, nodes) = walker.finish()
+        val appOnTop = topApplicationWindow(all)
         return TreeRead(
             elements = elements,
             nodes = nodes,
@@ -298,7 +313,7 @@ internal object ScreenReader {
                     packages = packages,
                     bounds = windowBounds,
                     top = topWindow,
-                    topApplication = topApplicationWindow(all)?.let { packages[it.id] },
+                    appOnTop = appOnTop?.let { AppOnTop(packages[it.id]) },
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
                 ),

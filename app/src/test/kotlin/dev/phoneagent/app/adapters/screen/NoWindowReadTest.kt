@@ -278,6 +278,52 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun aLaunchIsConfirmedOnlyByTheTopMostAppWindowOfTheReadAfter() =
+        runTest {
+            // WP14 D PR1 r3 T1: the wait for the app sees it on top, then the read after finds an
+            // app window without a tree over it (Codex B1) or another app's window over it; or the
+            // only app window on top has no tree from the start (wp04 L1).
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val cells = listOf("covered by an unreadable window", "covered by another app", "only an unreadable window")
+            val ended =
+                cells.map { name ->
+                    val screen = port(SurfaceKind.AGENT, timings)
+                    val app = host.windows.getValue(AGENT).single()
+                    val over =
+                        if (name == "covered by another app") {
+                            val root = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                            window(root, id = 2, layer = 10, displayId = AGENT)
+                        } else {
+                            window(null, id = 2, layer = 10, displayId = AGENT).also { shadowOf(it).setFocused(true) }
+                        }
+                    if (name == "only an unreadable window") {
+                        host.windows += AGENT to listOf(over)
+                    } else {
+                        // The read before the launch, the wait's first look, then the read after.
+                        val third = (reads[AGENT]?.size ?: 0) + 3
+                        onRead = { if (reads.getValue(AGENT).size >= third) host.windows += AGENT to listOf(app, over) }
+                    }
+                    val outcome = screen.launch(LaunchTarget.App(APP))
+                    onRead = {}
+                    val status = outcome.status
+                    val described = if (status is ActionOutcome.Status.Failed) "failed: ${status.reason}" else "$status"
+                    "$name: $described; after ${outcome.after?.pkg} ${outcome.after?.flags}"
+                }
+
+            val unconfirmed =
+                "failed: could not confirm $APP came to the front within 1000 ms: the app window on top cannot be read"
+            assertEquals(
+                listOf(
+                    "covered by an unreadable window: $unconfirmed; after $APP []",
+                    "covered by another app: failed: $APP came to the front within 1000 ms " +
+                        "but is not on top any more; after $OTHER []",
+                    "only an unreadable window: $unconfirmed; after null []",
+                ),
+                ended,
+            )
+        }
+
+    @Test
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(

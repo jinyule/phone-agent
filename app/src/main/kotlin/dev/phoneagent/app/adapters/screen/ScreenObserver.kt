@@ -50,8 +50,8 @@ internal class ScreenObserver(
 
     /**
      * [observe], also giving the package of the top-most application window in the same read
-     * ([TreeRead.topApplication]): what a launch is confirmed by, where the snapshot's package may
-     * come from a window under it.
+     * ([TreeRead.topApplication]), and whether that window's package cannot be read: what a launch
+     * is confirmed by, where the snapshot's package may come from a window under it.
      */
     suspend fun readBack(
         host: ScreenHost,
@@ -94,7 +94,7 @@ internal class ScreenObserver(
                 touch = geometry.touch,
             )
         history.put(Observed(snapshot, detail, carried.tree))
-        return ReadBack(snapshot, read.topApplication)
+        return ReadBack(snapshot, read.topApplication, read.topUnreadable)
     }
 
     /**
@@ -136,10 +136,14 @@ internal class ScreenObserver(
         }
 }
 
-/** A snapshot [ScreenObserver.readBack] registered, and [topApplication] of the same read. */
+/**
+ * A snapshot [ScreenObserver.readBack] registered, with [topApplication] and [topUnreadable] of
+ * the same read ([WindowFacts]).
+ */
 internal class ReadBack(
     val snapshot: ScreenSnapshot,
     val topApplication: String?,
+    val topUnreadable: Boolean,
 )
 
 /**

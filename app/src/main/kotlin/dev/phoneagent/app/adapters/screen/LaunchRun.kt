@@ -10,9 +10,10 @@ import dev.phoneagent.core.ports.SurfaceKind
  * One `ScreenPort.launch`: build the whitelisted intent, start it on the surface's display
  * (`ScreenSystem.start` passes the launch display id and whether a cold start is asked for), wait
  * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
- * screen, `null` before any), and diff [base] with the screen after. An app is opened when it
- * reached the front during the wait or is on top of the read back. A start the helper did warm
- * although a cold one was asked for carries [OutcomeNote.NOT_RESTARTED], opened or not.
+ * screen, `null` before any), and diff [base] with the screen after. An app is opened when the
+ * top-most app window of the read back is its (WP14 D PR1 r3 T1): the wait only decides how long
+ * to wait, and one whose top-most app window cannot be read is not confirmed. A start the helper
+ * did warm although a cold one was asked for carries [OutcomeNote.NOT_RESTARTED], opened or not.
  */
 internal class LaunchRun(
     private val parts: PortParts,
@@ -79,22 +80,23 @@ internal class LaunchRun(
         val readBack = parts.observer.readBack(host, geometry, before.detail)
         val after = readBack.snapshot
         // The read after may have been made again while the display showed no window (WP14 D7):
-        // what it found on top counts too, but only the top-most app window, as in the wait above.
+        // its top-most app window is what counts, the one the wait above looked at too.
         val status =
-            if (target is LaunchTarget.App && !arrived && readBack.topApplication != target.packageName) {
+            if (target is LaunchTarget.App && readBack.topApplication != target.packageName) {
                 val note =
                     when {
                         warm -> STARTED_WARM
                         target.cold && parts.surface.kind == SurfaceKind.MAIN -> COLD_NOT_RESTARTED
                         else -> ""
                     }
+                val app = target.packageName
                 val within = "within ${timings.launchWaitMs} ms"
                 ActionOutcome.Status.Failed(
-                    if (readBack.topApplication == null && after.pkg != null) {
-                        "could not confirm ${target.packageName} came to the front $within: $UNREADABLE_TOP$note"
-                    } else {
-                        "${target.packageName} did not come to the front $within$note"
-                    },
+                    when {
+                        readBack.topUnreadable -> "could not confirm $app came to the front $within: $UNREADABLE_TOP"
+                        arrived -> "$app came to the front $within but is not on top any more"
+                        else -> "$app did not come to the front $within"
+                    } + note,
                 )
             } else {
                 ActionOutcome.Status.Ok
@@ -105,7 +107,7 @@ internal class LaunchRun(
     }
 
     private companion object {
-        /** Why a launch is not confirmed while an app window is read under the top-most one. */
+        /** Why a launch is not confirmed while the top-most app window's package cannot be read. */
         const val UNREADABLE_TOP = "the app window on top cannot be read"
 
         /**
