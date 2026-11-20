@@ -45,7 +45,9 @@ internal class Mismatched(
      * compare while calls of the kind are unsure, any of which may have made their posts: one warning
      * for the kind names those calls, and one for each such pair names its call and what its card does
      * not show, and refers to the kind's. So the warnings grow with the calls and the posts, not with
-     * their product. Posts of a kind no call started are MO-1's.
+     * their product. Posts of a kind no call started are not MO-6's: they go to MO-1's path
+     * ([Unapproved]), which finds MO-1 with the phone's log whole and warns that the evidence is
+     * insufficient with it cut.
      */
     fun warnings(): List<String> =
         posts.ledgers.flatMap { ledger ->
