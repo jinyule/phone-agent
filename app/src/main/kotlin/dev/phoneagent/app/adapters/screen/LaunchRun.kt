@@ -73,8 +73,7 @@ internal class LaunchRun(
     ): ActionOutcome {
         val arrived =
             watch.awaitUntil(timings.launchWaitMs) {
-                val top = ScreenReader.topPackage(host.windowsOn(displayId))
-                if (target is LaunchTarget.App) top == target.packageName else top != before.read.pkg
+                reached(target, ScreenReader.topPackage(host.windowsOn(displayId)), before)
             }
         watch.awaitSettled(timings.settleCapMs)
         val readBack = parts.observer.readBack(host, geometry, before.detail)
@@ -105,6 +104,21 @@ internal class LaunchRun(
         val notes = if (warm) setOf(OutcomeNote.NOT_RESTARTED) else emptySet()
         return ActionOutcome(status, before.effectOf(after), after = after, diff = diff, notes = notes)
     }
+
+    /**
+     * Whether [target] reached the front, [top] the package of the top-most app window now
+     * ([ScreenReader.topPackage]). One with no package to wait for did once another app is known to
+     * be on top (WP14 D PR1 r3 T4): not a window whose package cannot be read, nor one under it.
+     */
+    private fun reached(
+        target: LaunchTarget,
+        top: String?,
+        before: Baseline,
+    ): Boolean =
+        when (target) {
+            is LaunchTarget.App -> top == target.packageName
+            is LaunchTarget.Link, is LaunchTarget.SystemIntent -> top != null && top != before.read.topApplication
+        }
 
     private companion object {
         /** Why a launch is not confirmed while the top-most app window's package cannot be read. */

@@ -324,6 +324,42 @@ class NoWindowReadTest {
         }
 
     @Test
+    fun aLinkIsWaitedForUntilAnotherAppIsKnownToBeOnTop() =
+        runTest {
+            // WP14 D PR1 r3 T4 (Codex S1): once the link is opened, the window on top is an app's
+            // without a tree, over the app that was on top before; or another app is on top. The
+            // reads: before the launch, the wait's first look, then the read after.
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val settled = timings.settleCapMs
+            val ended =
+                listOf("an unreadable window on top", "another app on top").map { name ->
+                    val screen = port(SurfaceKind.AGENT, timings)
+                    val app = host.windows.getValue(AGENT).single()
+                    val over =
+                        if (name == "another app on top") {
+                            val root = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                            window(root, id = 2, layer = 10, displayId = AGENT)
+                        } else {
+                            window(null, id = 2, layer = 10, displayId = AGENT)
+                        }
+                    val start = testScheduler.currentTime
+                    val second = (reads[AGENT]?.size ?: 0) + 2
+                    onRead = { if (reads.getValue(AGENT).size >= second) host.windows += AGENT to listOf(app, over) }
+                    screen.launch(LaunchTarget.Link("https://example.test/"))
+                    onRead = {}
+                    "$name: ${reads.getValue(AGENT).takeLast(3).map { it - start }}"
+                }
+
+            assertEquals(
+                listOf(
+                    "an unreadable window on top: [0, 0, ${timings.launchWaitMs + settled}]",
+                    "another app on top: [0, 0, $settled]",
+                ),
+                ended,
+            )
+        }
+
+    @Test
     fun theWaitsAreCheckedWhenTheTimingsAreMade() {
         val made =
             listOf(
