@@ -118,6 +118,12 @@ internal enum class SetupIssue {
     ACCESSIBILITY_NOT_BOUND,
 
     /**
+     * Listed and on, and the app's repair could not get the system to bind it (design §4.3): the
+     * user turns it off and on again by hand.
+     */
+    ACCESSIBILITY_STUCK,
+
+    /**
      * The app's write of the accessibility settings did not hold ([SwitchStage.NOT_KEPT]), or was
      * refused after the helper was asked for the permission again ([SwitchStage.REFUSED]).
      */
@@ -257,6 +263,9 @@ internal data class SetupView(
  *   not bound, takes it out and puts it back (design §4.3). 1..[MAX_REPAIRS].
  * @property a11yRepairGapMs how long a repair leaves it out before putting it back. 1..[MAX_WAIT_MS].
  * @property a11yRepairBackoffMs how long a repair waits between two tries. 1..[MAX_WAIT_MS].
+ * @property a11yStuckGraceMs how long our accessibility service may be listed and on but not bound
+ *   before it is repaired, from the watch's start or the last change of the settings or of the
+ *   binding (design §4.3). 1..[MAX_WAIT_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
@@ -270,6 +279,7 @@ internal data class SetupConfig(
     val a11yRepairAttempts: Int = 2,
     val a11yRepairGapMs: Long = 1_000,
     val a11yRepairBackoffMs: Long = 5_000,
+    val a11yStuckGraceMs: Long = 5_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -294,6 +304,9 @@ internal data class SetupConfig(
         require(a11yRepairGapMs in 1..MAX_WAIT_MS) { "a11yRepairGapMs must be 1..$MAX_WAIT_MS, got $a11yRepairGapMs" }
         require(a11yRepairBackoffMs in 1..MAX_WAIT_MS) {
             "a11yRepairBackoffMs must be 1..$MAX_WAIT_MS, got $a11yRepairBackoffMs"
+        }
+        require(a11yStuckGraceMs in 1..MAX_WAIT_MS) {
+            "a11yStuckGraceMs must be 1..$MAX_WAIT_MS, got $a11yStuckGraceMs"
         }
     }
 
@@ -568,7 +581,8 @@ private fun view(
  * automatic steps too, until the user agreed; below, it is turned on by hand only. Once the user
  * agreed and the app holds the permission, a service that is not listed is a write that failed,
  * when this process has one, or else one the user turned off (decisions 11-20 02:4x). While the
- * helper is asked for the permission again after a refused write, the app is at it.
+ * helper is asked for the permission again after a refused write, or a repair runs (when ours is
+ * out of the list for a moment too), the app is at it; a repair that got stuck says so.
  */
 private fun accessibility(
     facts: SetupFacts,
@@ -580,12 +594,17 @@ private fun accessibility(
             StepView(step, StepStatus.DONE)
         }
 
-        facts.accessibilitySwitch == SwitchStage.SWITCHING || regranting(facts) -> {
+        accessibilityUnderWay(facts) -> {
             StepView(step, StepStatus.WORKING)
         }
 
         facts.accessibilityListed -> {
-            view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
+            val stuck = facts.accessibilityRepair == RepairStage.STUCK
+            view(
+                step,
+                StepStatus.TODO,
+                if (stuck) SetupIssue.ACCESSIBILITY_STUCK else SetupIssue.ACCESSIBILITY_NOT_BOUND,
+            )
         }
 
         whole && facts.autoSetupAgreed && facts.permissionGranted -> {
@@ -619,9 +638,16 @@ private fun permissionAsGranted(stage: GrantStage?): StepView {
     return StepView(SetupStep.PERMISSION, status, issue, issue?.let(::actions).orEmpty())
 }
 
-/** A refused write, and the helper asked for the permission again: it is answering. */
-private fun regranting(facts: SetupFacts): Boolean =
-    facts.accessibilitySwitch == SwitchStage.REFUSED && facts.grant == GrantStage.GRANTING
+/**
+ * The app is at accessibility: turning it on; asking the helper for the permission again after a
+ * refused write, while it answers; or repairing it.
+ */
+private fun accessibilityUnderWay(facts: SetupFacts): Boolean {
+    val regranting = facts.accessibilitySwitch == SwitchStage.REFUSED && facts.grant == GrantStage.GRANTING
+    return facts.accessibilitySwitch == SwitchStage.SWITCHING ||
+        regranting ||
+        facts.accessibilityRepair == RepairStage.REPAIRING
+}
 
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
@@ -709,7 +735,7 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
             listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         }
 
-        SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
+        SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND, SetupIssue.ACCESSIBILITY_STUCK -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
         }
 

@@ -99,6 +99,8 @@ class AutoSetupTest {
                 check(switched <= MAX_SWITCHES) { "turned on more than $MAX_SWITCHES times" }
                 switching().also { if (it == SwitchResult.ON && bindOnSwitch) service.value = Any() }
             },
+            repair = { RepairResult.REPAIRED },
+            unlocked = { true },
             service = service,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,
@@ -554,6 +556,8 @@ class AutoSetupTest {
                         }
                     },
                     switch = { SwitchResult.ON },
+                    repair = { RepairResult.REPAIRED },
+                    unlocked = { true },
                     service = MutableStateFlow(Any()),
                     connectTimeoutMs = CONNECT_MS,
                     scope = scope,

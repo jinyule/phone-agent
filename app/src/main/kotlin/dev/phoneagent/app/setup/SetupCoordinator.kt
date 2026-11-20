@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
 import dev.phoneagent.app.adb.BuiltinAdb
@@ -58,7 +59,10 @@ internal class SetupCoordinator private constructor(
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
-    /** The automatic steps (design §2.5), which watch the helper from the start. */
+    private val settings = AndroidSecureSettings(app.contentResolver)
+    private val switch = AccessibilitySwitch(settings, app.packageName, SERVICE)::turnOn
+
+    /** The automatic steps (design §2.5), which watch the helper and the service from the start. */
     val autoSetup: AutoSetup =
         AutoSetup(
             note = PrefsAgreementNote(app),
@@ -67,16 +71,31 @@ internal class SetupCoordinator private constructor(
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
             },
             grantOf = { AidlSelfGrant(it.core) },
-            switch =
-                AccessibilitySwitch(
-                    AndroidSecureSettings(app.contentResolver),
-                    app.packageName,
-                    AgentAccessibilityService::class.java.name,
-                )::turnOn,
+            switch = switch,
+            repair = AccessibilityRepair(
+                settings,
+                app.packageName,
+                SERVICE,
+                switch,
+                AgentAccessibility.host,
+                config,
+            )::repair,
+            unlocked = { app.getSystemService(UserManager::class.java).isUserUnlocked },
             service = AgentAccessibility.host,
             connectTimeoutMs = config.a11yConnectTimeoutMs,
             scope = scope,
         ).also { it.start() }
+
+    init {
+        // For the process's life: a service that crashes while no screen shows is repaired too.
+        StuckWatch(
+            listed = { serviceOn(settings, app.packageName, SERVICE) },
+            service = AgentAccessibility.host,
+            changes = accessibilityChanges(app.contentResolver),
+            graceMs = config.a11yStuckGraceMs,
+            onStuck = { autoSetup.repairStuck() },
+        ).start(scope)
+    }
 
     private fun searchEnded() {
         pairingCore.searchEnded()
@@ -158,4 +177,7 @@ internal fun setupPrefs(context: Context): SharedPreferences =
 private const val SETUP_PREFS = "setup"
 private const val LAST_PAIRING_FAILURE = "last_pairing_failure"
 private const val AUTO_SETUP_AGREED = "auto_setup_agreed"
+
+/** Our accessibility service's class. */
+private val SERVICE: String = AgentAccessibilityService::class.java.name
 private const val TAG = "PhoneAgentSetup"

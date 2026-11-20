@@ -29,6 +29,7 @@ internal val SET_UP =
         accessibilityListed = true,
         accessibilityConnected = true,
         accessibilitySwitch = null,
+        accessibilityRepair = null,
         capability = null,
     )
 

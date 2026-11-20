@@ -325,6 +325,7 @@ class HelperStepTest {
                 SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to
                     listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO),
                 SetupIssue.ACCESSIBILITY_NOT_BOUND to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.ACCESSIBILITY_STUCK to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_NOT_SAVED to
                     listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
                 SetupIssue.ACCESSIBILITY_OFF_BY_USER to listOf(SetupAction.REOPEN_ACCESSIBILITY),

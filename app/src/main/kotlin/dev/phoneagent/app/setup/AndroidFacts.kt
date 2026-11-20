@@ -112,15 +112,12 @@ internal class AndroidFacts(
             autoSetupAgreed = auto.agreed,
             // Only the helper connected now: one asked before it says nothing about it.
             grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
+            // As the watch for a stuck service reads it (StuckWatch).
             accessibilityListed =
-                Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
-                    AccessibilityList.contains(
-                        Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-                        app.packageName,
-                        AgentAccessibilityService::class.java.name,
-                    ),
+                serviceOn(AndroidSecureSettings(resolver), app.packageName, AgentAccessibilityService::class.java.name),
             accessibilityConnected = accessibility.value != null,
             accessibilitySwitch = auto.accessibility,
+            accessibilityRepair = auto.repair,
             // No build provides the background screen to the setup yet (WP15 B wires WP14's).
             capability = null,
         )

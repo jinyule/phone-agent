@@ -101,6 +101,7 @@ private val ISSUE_TEXT: Map<SetupIssue, Int> =
         SetupIssue.ACCESSIBILITY_OFF to R.string.setup_issue_accessibility_off,
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to R.string.setup_issue_accessibility_off_restricted,
         SetupIssue.ACCESSIBILITY_NOT_BOUND to R.string.setup_issue_accessibility_not_bound,
+        SetupIssue.ACCESSIBILITY_STUCK to R.string.setup_issue_accessibility_stuck,
         SetupIssue.ACCESSIBILITY_NOT_SAVED to R.string.setup_issue_accessibility_not_saved,
         SetupIssue.ACCESSIBILITY_OFF_BY_USER to R.string.setup_issue_accessibility_off_by_user,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to R.string.setup_issue_background_screen_unavailable,

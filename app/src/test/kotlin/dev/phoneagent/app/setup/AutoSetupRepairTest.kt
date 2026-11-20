@@ -1,0 +1,206 @@
+package dev.phoneagent.app.setup
+
+import dev.phoneagent.app.adb.FakeHelperPort
+import dev.phoneagent.app.helper.SelfGrant
+import dev.phoneagent.privileged.GrantResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * [AutoSetup]'s repair of our accessibility service when the system does not bind it (design
+ * §4.3): when one runs, one at a time, and where it stands; over fakes, in virtual time.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class AutoSetupRepairTest {
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(TIMEOUT_S)
+
+    private val helper = FakeHelperPort()
+    private var agreed = true
+    private var held = false
+
+    /** The service as bound; turning it on does not bind it, as when it is stuck. */
+    private val service = MutableStateFlow<Any?>(null)
+    private var switched = 0
+
+    /** What a repair comes to; each counts in [repairs]. */
+    private var repairing: suspend () -> RepairResult = { RepairResult.REPAIRED }
+    private var repairs = 0
+    private var unlocked = true
+
+    /** Over the fakes; a helper asked grants, and the app holds the permission from then on. */
+    private fun TestScope.autoSetup(scope: CoroutineScope = backgroundScope): AutoSetup =
+        AutoSetup(
+            note =
+                object : AgreementNote {
+                    override fun read(): Boolean = agreed
+
+                    override fun write() {
+                        agreed = true
+                    }
+                },
+            helper = lazyOf(helper),
+            held = { held },
+            grantOf = {
+                SelfGrant {
+                    held = true
+                    GrantResult.GRANTED
+                }
+            },
+            switch = {
+                switched++
+                SwitchResult.ON
+            },
+            repair = {
+                repairs++
+                repairing()
+            },
+            unlocked = { unlocked },
+            service = service,
+            connectTimeoutMs = CONNECT_MS,
+            scope = scope,
+        )
+
+    @Test
+    fun `a service not bound in time is repaired, and the repair is where it stands`() =
+        runTest {
+            helper.set(FakeHelperPort.connected(PID))
+            val auto = autoSetup()
+            auto.start()
+            runCurrent()
+            assertEquals(0, repairs)
+            advanceTimeBy(CONNECT_MS + 1)
+            runCurrent()
+            assertEquals(1, repairs)
+            val now = auto.state.value
+            assertEquals(SwitchStage.NOT_BOUND to RepairStage.REPAIRED, now.accessibility to now.repair)
+        }
+
+    @Test
+    fun `a repair needs the agreement, the permission and an unlocked phone`() =
+        runTest {
+            val rows =
+                listOf(
+                    Triple("all", Triple(true, true, true), 1),
+                    Triple("not agreed", Triple(false, true, true), 0),
+                    Triple("not held", Triple(true, false, true), 0),
+                    Triple("locked", Triple(true, true, false), 0),
+                ).map { (label, given, want) ->
+                    agreed = given.first
+                    held = given.second
+                    unlocked = given.third
+                    val before = repairs
+                    autoSetup().repairStuck()
+                    runCurrent()
+                    Triple(label, repairs - before, want)
+                }
+            assertRows(rows)
+        }
+
+    @Test
+    fun `one repair at a time, and neither it nor turning on while the other is under way`() =
+        runTest {
+            held = true
+            val done = CompletableDeferred<RepairResult>()
+            repairing = { done.await() }
+            val auto = autoSetup()
+            auto.repairStuck()
+            auto.repairStuck()
+            runCurrent()
+            assertEquals(1 to RepairStage.REPAIRING, repairs to auto.state.value.repair)
+            // Turning it on would write the list the repair is writing.
+            auto.reopen()
+            runCurrent()
+            assertEquals(0, switched)
+            done.complete(RepairResult.REPAIRED)
+            runCurrent()
+            assertEquals(RepairStage.REPAIRED, auto.state.value.repair)
+            auto.reopen()
+            runCurrent()
+            auto.repairStuck()
+            runCurrent()
+            assertEquals(Triple(1, 1, SwitchStage.SWITCHING), Triple(switched, repairs, auto.state.value.accessibility))
+        }
+
+    @Test
+    fun `after a repair got stuck or was refused, none runs again until the service is bound`() =
+        runTest {
+            held = true
+            val rows =
+                listOf(RepairResult.STUCK, RepairResult.REFUSED).flatMap { result ->
+                    service.value = null
+                    repairing = { result }
+                    val auto = autoSetup()
+                    auto.start()
+                    val before = repairs
+                    auto.repairStuck()
+                    runCurrent()
+                    auto.repairStuck()
+                    runCurrent()
+                    val gaveUp = repairs - before
+                    service.value = Any()
+                    runCurrent()
+                    val bound = auto.state.value.repair
+                    service.value = null
+                    auto.repairStuck()
+                    runCurrent()
+                    listOf(
+                        Triple("$result, tried", gaveUp, 1),
+                        Triple("$result, once bound", bound, null),
+                        Triple("$result, tried after", repairs - before, 2),
+                    )
+                }
+            assertRows(rows)
+        }
+
+    @Test
+    fun `each way a repair ends is where it stands, also one that throws`() =
+        runTest {
+            held = true
+            val rows =
+                RepairResult.entries.map { result ->
+                    repairing = { result }
+                    val auto = autoSetup()
+                    auto.repairStuck()
+                    runCurrent()
+                    Triple(
+                        "$result",
+                        auto.state.value.repair
+                            ?.name,
+                        result.name,
+                    )
+                }
+            assertRows(rows)
+            repairing = { throw IllegalStateException("the settings provider went away") }
+            val failures = mutableListOf<Throwable>()
+            val handler = CoroutineExceptionHandler { _, failed -> failures += failed }
+            val auto =
+                autoSetup(scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + handler))
+            auto.repairStuck()
+            runCurrent()
+            assertEquals(RepairStage.STUCK, auto.state.value.repair)
+            assertEquals(listOf(IllegalStateException::class.java), failures.map { it.javaClass })
+        }
+
+    private companion object {
+        const val TIMEOUT_S = 20L
+        const val CONNECT_MS = 10_000L
+        const val PID = 4_321
+    }
+}

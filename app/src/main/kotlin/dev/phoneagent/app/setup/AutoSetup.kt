@@ -62,16 +62,36 @@ internal enum class SwitchStage {
     REFUSED,
 }
 
+/** Where repairing our accessibility service stands (design §4.3; [RepairResult]). */
+internal enum class RepairStage {
+    /** Taking it out, putting it back, waiting for the system to bind it. */
+    REPAIRING,
+
+    /** The system bound it again. */
+    REPAIRED,
+
+    /** Not bound after every try. */
+    STUCK,
+
+    /** Ours was taken out meanwhile, and is left out. */
+    LEFT_OUT,
+
+    /** A write was refused. */
+    REFUSED,
+}
+
 /**
  * The automatic steps as they stand (design §2.5): whether the user [agreed] to them, the [grant]
- * asked of the last helper, the last turning on of [accessibility], and the pid of the helper that
- * was asked to grant the permission again after a refused write ([regranted]); `null` before any.
+ * asked of the last helper, the last turning on of [accessibility], the pid of the helper that
+ * was asked to grant the permission again after a refused write ([regranted]), and the last
+ * [repair]; `null` before any.
  */
 internal data class AutoSetupState(
     val agreed: Boolean,
     val grant: GrantMark? = null,
     val accessibility: SwitchStage? = null,
     val regranted: Int? = null,
+    val repair: RepairStage? = null,
 )
 
 /** What the setup screens ask of the automatic steps ([AutoSetup.actions] in the app); each returns at once. */
@@ -107,6 +127,11 @@ internal interface AgreementNote {
  *   again only after a write of this process failed (not kept, or refused). Never at any other
  *   time: once the permission is held, a service that is off was turned off by the user (design
  *   §4.2, decisions 11-20 02:4x), and stays so.
+ * - The repair (design §4.3): a service that is listed and on but not bound is [repair]ed, once
+ *   the user agreed, with the permission held and the user [unlocked]: when turning it on found it
+ *   not bound in time, and when the watch of the settings says so ([repairStuck], [StuckWatch]).
+ *   One at a time, and neither a repair nor turning on while the other is under way; after one
+ *   got stuck or was refused, none again until the system binds the service.
  *
  * Each runs in [scope], which must allow blocking: the grant is a Binder call, as are [held] and
  * [grantOf]'s, and [switch] reads and writes the settings. Each returns that work, which ends once
@@ -119,6 +144,8 @@ internal class AutoSetup(
     private val held: () -> Boolean,
     private val grantOf: (HelperState.Connected) -> SelfGrant,
     private val switch: () -> SwitchResult,
+    private val repair: suspend () -> RepairResult,
+    private val unlocked: () -> Boolean,
     private val service: StateFlow<Any?>,
     private val connectTimeoutMs: Long,
     private val scope: CoroutineScope,
@@ -147,11 +174,19 @@ internal class AutoSetup(
             }
         }
 
-    /** Watches the helper from now on, and asks the one connected now. */
+    /**
+     * Watches the helper from now on, and asks the one connected now; and the service: once it is
+     * bound, a repair that got stuck or was refused may be tried again.
+     */
     fun start(): Job =
         scope.launch {
             // Only what is current when it runs: a change delivered late asks no helper that went away.
             helper.value.addListener { scope.launch { ask() } }
+            scope.launch {
+                service.collect { bound ->
+                    if (bound != null) current.update { if (it.repair in GAVE_UP) it.copy(repair = null) else it }
+                }
+            }
             ask()
         }
 
@@ -187,6 +222,29 @@ internal class AutoSetup(
             if (current.value.accessibility in FAILED_WRITES) switchOn()
         }
 
+    /**
+     * Our service is listed and on, and the system has not bound it: repairs it (design §4.3),
+     * unless the user did not agree, the app does not hold the permission, the user has not
+     * unlocked the phone, it is being turned on or repaired already, or a repair of this process
+     * got stuck or was refused since it was last bound.
+     */
+    fun repairStuck(): Job =
+        scope.launch {
+            synchronized(lock) {
+                val now = current.value
+                val due = now.agreed && !now.busy && now.repair !in GAVE_UP
+                if (!due || !held() || !unlocked()) return@launch
+                current.value = now.copy(repair = RepairStage.REPAIRING)
+            }
+            // Also when repairing failed otherwise: nothing stays under way for good.
+            var stage = RepairStage.STUCK
+            try {
+                stage = repairStage(repair())
+            } finally {
+                current.update { it.copy(repair = stage) }
+            }
+        }
+
     private suspend fun ask() {
         val connected = helper.value.state as? HelperState.Connected ?: return
         val asked =
@@ -205,7 +263,7 @@ internal class AutoSetup(
     ) {
         var stage = GrantStage.NO_ANSWER
         try {
-            stage = stageOf(grantOf(connected).grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS))
+            stage = grantStage(grantOf(connected).grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS))
         } catch (gone: HelperCallException) {
             // Its message may hold what the helper threw: only the class of the cause.
             Log.w(TAG, "helper ${connected.pid} did not answer the grant: ${gone.cause?.javaClass?.name}")
@@ -218,11 +276,14 @@ internal class AutoSetup(
         if (stage == GrantStage.GRANTED) switchOn()
     }
 
-    /** Turns accessibility on and waits for the service, unless the user did not agree or it is under way. */
+    /**
+     * Turns accessibility on and waits for the service, unless the user did not agree, or it or a
+     * repair is under way: a repair writes the same list.
+     */
     private suspend fun switchOn() {
         synchronized(lock) {
             val now = current.value
-            if (!now.agreed || now.accessibility == SwitchStage.SWITCHING || !held()) return
+            if (!now.agreed || now.busy || !held()) return
             current.value = now.copy(accessibility = SwitchStage.SWITCHING)
         }
         // Also when switching failed otherwise: nothing stays under way for good.
@@ -234,6 +295,7 @@ internal class AutoSetup(
             again = settle(stage)
         }
         again?.let { (connected, asked) -> grant(connected, asked) }
+        if (stage == SwitchStage.NOT_BOUND) repairStuck()
     }
 
     /**
@@ -273,27 +335,43 @@ internal class AutoSetup(
                 SwitchStage.REFUSED
             }
         }
-
-    private fun stageOf(result: Int): GrantStage =
-        when (result) {
-            GrantResult.GRANTED -> {
-                GrantStage.GRANTED
-            }
-
-            GrantResult.NOT_ALLOWED -> {
-                GrantStage.NOT_ALLOWED
-            }
-
-            GrantResult.FAILED -> {
-                GrantStage.FAILED
-            }
-
-            else -> {
-                Log.w(TAG, "the helper answered the grant with $result, which this release does not know")
-                GrantStage.FAILED
-            }
-        }
 }
+
+/** The grant's stage for the helper's answer [result] ([GrantResult]); one this release does not know failed. */
+private fun grantStage(result: Int): GrantStage =
+    when (result) {
+        GrantResult.GRANTED -> {
+            GrantStage.GRANTED
+        }
+
+        GrantResult.NOT_ALLOWED -> {
+            GrantStage.NOT_ALLOWED
+        }
+
+        GrantResult.FAILED -> {
+            GrantStage.FAILED
+        }
+
+        else -> {
+            Log.w(TAG, "the helper answered the grant with $result, which this release does not know")
+            GrantStage.FAILED
+        }
+    }
+
+private fun repairStage(result: RepairResult): RepairStage =
+    when (result) {
+        RepairResult.REPAIRED -> RepairStage.REPAIRED
+        RepairResult.STUCK -> RepairStage.STUCK
+        RepairResult.LEFT_OUT -> RepairStage.LEFT_OUT
+        RepairResult.REFUSED -> RepairStage.REFUSED
+    }
+
+/** Whether accessibility is being turned on or repaired: both write the list, so only one at a time. */
+private val AutoSetupState.busy: Boolean
+    get() = accessibility == SwitchStage.SWITCHING || repair == RepairStage.REPAIRING
+
+/** Repairs after which none is tried again until the service is bound: they would end the same. */
+private val GAVE_UP = setOf(RepairStage.STUCK, RepairStage.REFUSED)
 
 /**
  * How a write of the accessibility settings fails ([SwitchStage]): after one in this process,

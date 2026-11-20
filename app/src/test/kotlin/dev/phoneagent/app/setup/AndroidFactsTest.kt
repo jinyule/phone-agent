@@ -106,6 +106,7 @@ class AndroidFactsTest {
                 accessibilityListed = false,
                 accessibilityConnected = false,
                 accessibilitySwitch = null,
+                accessibilityRepair = null,
                 capability = null,
             ),
             facts.read(),
@@ -160,8 +161,11 @@ class AndroidFactsTest {
                 Triple("none asked", read(null, PID), true to null),
             ),
         )
-        auto.value = AutoSetupState(agreed = false, accessibility = SwitchStage.NOT_BOUND)
-        assertEquals(false to SwitchStage.NOT_BOUND, facts.read().let { it.autoSetupAgreed to it.accessibilitySwitch })
+        auto.value = AutoSetupState(agreed = false, accessibility = SwitchStage.NOT_BOUND, repair = RepairStage.STUCK)
+        assertEquals(
+            Triple(false, SwitchStage.NOT_BOUND, RepairStage.STUCK),
+            facts.read().let { Triple(it.autoSetupAgreed, it.accessibilitySwitch, it.accessibilityRepair) },
+        )
     }
 
     @Test

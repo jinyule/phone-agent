@@ -77,6 +77,43 @@ class AccessibilityStepTest {
     }
 
     @Test
+    fun `a repair is under way, also while ours is out of the list, and one that got stuck says so`() {
+        val listed = off.copy(accessibilityListed = true)
+        val open = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+
+        fun repair(
+            facts: SetupFacts,
+            stage: RepairStage?,
+        ) = at(facts.copy(accessibilityRepair = stage))
+        assertRows(
+            listOf(
+                Triple(
+                    "repairing, listed",
+                    repair(listed, RepairStage.REPAIRING),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.WORKING),
+                ),
+                Triple(
+                    "repairing, out for a moment",
+                    repair(off, RepairStage.REPAIRING),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.WORKING),
+                ),
+                Triple(
+                    "stuck",
+                    repair(listed, RepairStage.STUCK),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_STUCK, open),
+                ),
+                Triple(
+                    "repaired, not bound again",
+                    repair(listed, RepairStage.REPAIRED),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND, open),
+                ),
+                Triple("left out", repair(off, RepairStage.LEFT_OUT).issue, SetupIssue.ACCESSIBILITY_OFF_BY_USER),
+                Triple("stuck, then bound", repair(SET_UP, RepairStage.STUCK).status, StepStatus.DONE),
+            ),
+        )
+    }
+
+    @Test
     fun `without the agreement or the permission, or below Android 14, it is turned on by hand as before`() {
         val open = SetupAction.OPEN_ACCESSIBILITY_SETTINGS
         val info = SetupAction.OPEN_APP_INFO

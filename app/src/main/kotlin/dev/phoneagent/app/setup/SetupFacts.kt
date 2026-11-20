@@ -43,6 +43,9 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property accessibilityConnected the system has bound our accessibility service.
  * @property accessibilitySwitch where the app's last turning on of that service in this process
  *   stands ([AutoSetup]); `null` before any.
+ * @property accessibilityRepair where the app's last repair of that service in this process stands
+ *   ([AutoSetup], design §4.3); `null` before any, and again once the service was bound after one
+ *   that got stuck or was refused.
  * @property capability the background screen's, or `null` in a build where nothing provides it
  *   (tasks then run on the main screen).
  */
@@ -65,5 +68,6 @@ internal data class SetupFacts(
     val accessibilityListed: Boolean,
     val accessibilityConnected: Boolean,
     val accessibilitySwitch: SwitchStage?,
+    val accessibilityRepair: RepairStage?,
     val capability: SurfaceCapability?,
 )

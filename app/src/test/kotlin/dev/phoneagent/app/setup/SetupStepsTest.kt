@@ -461,12 +461,19 @@ class SetupStepsTest {
     @Test
     fun `the accessibility tunables are validated`() {
         val max = SetupConfig.MAX_WAIT_MS
-        SetupConfig(a11yConnectTimeoutMs = 1, a11yRepairAttempts = 1, a11yRepairGapMs = 1, a11yRepairBackoffMs = 1)
+        SetupConfig(
+            a11yConnectTimeoutMs = 1,
+            a11yRepairAttempts = 1,
+            a11yRepairGapMs = 1,
+            a11yRepairBackoffMs = 1,
+            a11yStuckGraceMs = 1,
+        )
         SetupConfig(
             a11yConnectTimeoutMs = max,
             a11yRepairAttempts = SetupConfig.MAX_REPAIRS,
             a11yRepairGapMs = max,
             a11yRepairBackoffMs = max,
+            a11yStuckGraceMs = max,
         )
         val wrong =
             listOf(
@@ -478,6 +485,8 @@ class SetupStepsTest {
                 "repair gap over" to { SetupConfig(a11yRepairGapMs = max + 1) },
                 "repair backoff 0" to { SetupConfig(a11yRepairBackoffMs = 0) },
                 "repair backoff over" to { SetupConfig(a11yRepairBackoffMs = max + 1) },
+                "stuck grace 0" to { SetupConfig(a11yStuckGraceMs = 0) },
+                "stuck grace over" to { SetupConfig(a11yStuckGraceMs = max + 1) },
             )
         assertRows(
             wrong.map { (label, make) ->
