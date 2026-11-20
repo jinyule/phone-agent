@@ -1,10 +1,12 @@
 package dev.phoneagent.app.ui.setup
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +40,25 @@ internal fun goToPair(
     if (!SettingsLinks.open(context, SetupAction.START_PAIRING)) unavailable(context)
 }
 
+/**
+ * "Ask" in the explanation: the system asks for the notification permission, which [viewModel]
+ * notes first (decisions 11-21 04:0x); its answer goes to [permission]'s callback. Granted
+ * meanwhile, there is nothing to ask, and the page goes to pair.
+ */
+internal fun askNotifications(
+    context: Context,
+    viewModel: SetupViewModel,
+    permission: ActivityResultLauncher<String>,
+) {
+    val ask = notificationsToAsk(context)
+    if (ask == null) {
+        goToPair(context, viewModel)
+        return
+    }
+    viewModel.notificationsAsked()
+    permission.launch(ask)
+}
+
 /** Where the page stands with explaining the pairing notification: due, on screen, or given. */
 internal enum class Explanation { DUE, SHOWN, GIVEN }
 
@@ -52,6 +73,22 @@ internal fun notificationsToAsk(context: Context): String? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
     val permission = Manifest.permission.POST_NOTIFICATIONS
     return permission.takeIf { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+}
+
+/**
+ * Whether "pair" explains the pairing notification before the system asks for its permission:
+ * while there is one to ask for ([notificationsToAsk]), unless the user denied it for good, as the
+ * system would not ask again (decisions 11-21 04:0x): the setup page had it asked before ([asked])
+ * and [activity] has no rationale to show. A permission revoked in the settings reads the same
+ * way; either way the pairing step asks to turn notifications on. Without an activity, it does.
+ */
+internal fun explainsFirst(
+    context: Context,
+    activity: Activity?,
+    asked: Boolean,
+): Boolean {
+    val permission = notificationsToAsk(context) ?: return false
+    return !asked || activity?.shouldShowRequestPermissionRationale(permission) != false
 }
 
 /** Why the pairing wants a notification, before the system asks (design §3.3). Dismissed, it is skipped. */

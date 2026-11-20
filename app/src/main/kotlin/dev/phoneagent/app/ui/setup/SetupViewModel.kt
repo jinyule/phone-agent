@@ -26,12 +26,13 @@ import kotlinx.coroutines.flow.StateFlow
  * The setup screens' state: the phone's setup as a [SetupMonitor] made in [viewModelScope] reads
  * it ([monitorIn]), watched while a screen shows it. The pairing the user starts runs in the
  * process's [pairing], and the automatic steps in its [autoSetup], so leaving the screen cuts them
- * off nowhere.
+ * off nowhere; so does noting that the system asked for notifications ([noteAsked]).
  */
 internal class SetupViewModel(
     monitorIn: (CoroutineScope) -> SetupMonitor,
     private val pairing: () -> PairingActions,
     private val autoSetup: () -> AutoSetupActions,
+    private val noteAsked: () -> Unit,
 ) : ViewModel() {
     private val monitor = monitorIn(viewModelScope)
 
@@ -96,6 +97,14 @@ internal class SetupViewModel(
     }
 
     /**
+     * The system asks for the notification permission now: noted for good, so that once the user
+     * denied it for good no page explains it again (decisions 11-21 04:0x).
+     */
+    fun notificationsAsked() {
+        noteAsked()
+    }
+
+    /**
      * A screen is back: a search for the pairing dialog goes on longer, and the pairing goes as
      * usual again once the notification can show.
      */
@@ -121,6 +130,7 @@ internal class SetupViewModel(
                         { scope -> SetupMonitor.of(app, scope) },
                         { SetupCoordinator.of(app).pairing },
                         { SetupCoordinator.of(app).autoSetup.actions },
+                        { SetupCoordinator.of(app).notificationsAsked() },
                     )
                 }
             }

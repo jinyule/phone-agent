@@ -1,5 +1,6 @@
 package dev.phoneagent.app.ui.setup
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -52,11 +53,12 @@ import dev.phoneagent.app.setup.StepView
  * search for the pairing dialog goes on longer then.
  *
  * From Android 13, the first "pair" or "pair again" on this page without the notification
- * permission explains the pairing notification before the system asks for it (design §3.3). The
- * code is typed in that notification, as leaving the settings closes the dialog: where it cannot
- * show, asked or not, "pair" opens nothing and starts no search, and the pairing step asks to turn
- * it on (decisions 11-21 02:4x); only "open wireless debugging" there pairs without it. A code
- * typed on the page goes to the pairing.
+ * permission explains the pairing notification before the system asks for it (design §3.3), and
+ * the view model notes that the system asked; once the user denied it for good, no page explains
+ * or asks again (decisions 11-21 04:0x). The code is typed in that notification, as leaving the
+ * settings closes the dialog: where it cannot show, asked or not, "pair" opens nothing and starts
+ * no search, and the pairing step asks to turn it on (decisions 11-21 02:4x); only "open wireless
+ * debugging" there pairs without it. A code typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -66,6 +68,8 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = LocalActivity.current
+    val asked = state?.facts?.notificationsAsked == true
     var copied by rememberSaveable { mutableStateOf(false) }
     val copy = {
         viewModel.diagnostics()?.let { text ->
@@ -74,7 +78,8 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         }
     }
     val toPair = { goToPair(context, viewModel) }
-    // Asked once per page: after that, the pairing step asks to turn notifications on.
+    // Asked once per page, and on none once denied for good: after that, the pairing step asks to
+    // turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { toPair() }
     SetupScreen(
@@ -91,7 +96,7 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                         goToPair(context, viewModel, anyway = true)
                     }
 
-                    action.pairs && explanation == Explanation.DUE && notificationsToAsk(context) != null -> {
+                    action.pairs && explanation == Explanation.DUE && explainsFirst(context, activity, asked) -> {
                         explanation = Explanation.SHOWN
                     }
 
@@ -112,9 +117,7 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         NotificationsAsk(
             onAsk = {
                 explanation = Explanation.GIVEN
-                // Granted meanwhile, there is nothing to ask.
-                val ask = notificationsToAsk(context)
-                if (ask != null) permission.launch(ask) else toPair()
+                askNotifications(context, viewModel, permission)
             },
             onSkip = {
                 explanation = Explanation.GIVEN

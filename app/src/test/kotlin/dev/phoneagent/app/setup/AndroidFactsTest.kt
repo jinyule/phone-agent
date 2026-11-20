@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adb.FakeHelperPort
 import dev.phoneagent.app.adb.HelperLauncher
@@ -118,6 +119,7 @@ class AndroidFactsTest {
                 notificationsOn = true,
                 pairingChannelQuiet = false,
                 pairingChannelOff = false,
+                notificationsAsked = false,
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
@@ -218,6 +220,14 @@ class AndroidFactsTest {
                 Triple("importance $importance", read.pairingChannelQuiet to read.pairingChannelOff, want)
             }
         assertRows(rows)
+    }
+
+    @Test
+    fun `that the setup page had the system ask for notifications is read from the setup's preferences`() {
+        assertFalse("none there: never asked", facts.read().notificationsAsked)
+        // The key as decisions 11-21 04:0x name it, written as the page has it written.
+        setupPrefs(app).edit(commit = true) { putBoolean("notifications_asked", true) }
+        assertTrue(facts.read().notificationsAsked)
     }
 
     @Test

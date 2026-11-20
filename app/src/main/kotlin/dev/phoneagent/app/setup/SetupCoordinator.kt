@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The setup's work that outlives a screen (design §10.1): what the user starts from the setup or
@@ -65,6 +66,8 @@ internal class SetupCoordinator private constructor(
      * 21:0x): `null` in a build where nothing provides them. WP14 D10 gives the app's one here.
      */
     val surfaces: HelperSurfaces? = null
+
+    private val askedNote = PrefsNotificationsAsked(app)
 
     private val settings = AndroidSecureSettings(app.contentResolver)
     private val switch = AccessibilitySwitch(settings, app.packageName, SERVICE)::turnOn
@@ -110,6 +113,14 @@ internal class SetupCoordinator private constructor(
             graceMs = config.a11yStuckGraceMs,
             onStuck = { autoSetup.repairStuck() },
         ).start(scope)
+    }
+
+    /**
+     * The setup page has the system ask for the notification permission now: noted on the io
+     * dispatcher, for good (decisions 11-21 04:0x).
+     */
+    fun notificationsAsked() {
+        scope.launch { askedNote.write() }
     }
 
     private fun searchEnded() {
@@ -186,6 +197,25 @@ internal class PrefsAgreementNote(
 }
 
 /**
+ * Whether the setup page had the system ask for the notification permission (decisions 11-21
+ * 04:0x), in the setup's preferences; none there reads as never asked. It is this phone's setup
+ * state only: no session log has it, nothing uploads it, and clearing the app's data forgets it,
+ * as the system then forgets the answer. Written at once, not later: the process may be killed
+ * while the system asks.
+ */
+internal class PrefsNotificationsAsked(
+    app: Context,
+) {
+    private val prefs: SharedPreferences by lazy { setupPrefs(app) }
+
+    fun read(): Boolean = prefs.getBoolean(NOTIFICATIONS_ASKED, false)
+
+    fun write() {
+        prefs.edit(commit = true) { putBoolean(NOTIFICATIONS_ASKED, true) }
+    }
+}
+
+/**
  * [RepairLog] in the setup's preferences, the times joined by commas; what is no time reads as
  * none, as losing them only lets the app repair again. Written at once, not later: a repair may be
  * followed by a crash of this process.
@@ -215,6 +245,7 @@ private const val SETUP_PREFS = "setup"
 private const val LAST_PAIRING_FAILURE = "last_pairing_failure"
 private const val AUTO_SETUP_AGREED = "auto_setup_agreed"
 private const val A11Y_REPAIRS = "a11y_repairs"
+private const val NOTIFICATIONS_ASKED = "notifications_asked"
 
 /** Our accessibility service's class. */
 private val SERVICE: String = AgentAccessibilityService::class.java.name

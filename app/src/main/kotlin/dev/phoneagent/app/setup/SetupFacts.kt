@@ -11,9 +11,10 @@ internal const val BACKGROUND_SCREEN_SDK = 34
 internal const val RESTRICTED_SETTINGS_SDK = 33
 
 /**
- * What the setup reads of the phone at one moment. The setup stores none of it: each fact comes from
- * the system or from another part of the app, and the steps are derived from it anew each time, so a
- * killed process, a reboot or a change in the system settings needs no migration.
+ * What the setup reads of the phone at one moment. The setup stores none of it but
+ * [notificationsAsked], a note of its page's: each other fact comes from the system or from another
+ * part of the app, and the steps are derived from it anew each time, so a killed process, a reboot
+ * or a change in the system settings needs no migration.
  *
  * @property sdk `Build.VERSION.SDK_INT`.
  * @property wifi whether a Wi-Fi network is connected (with or without internet); `null` when not
@@ -31,6 +32,9 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   the channel exists (design §3.1).
  * @property pairingChannelOff that channel was turned off (importance none): the notification does
  *   not show at all, as with [notificationsOn] `false` (design §3.3); `false` before it exists.
+ * @property notificationsAsked the setup page had the system ask for the notification permission
+ *   before, in this app's data ([PrefsNotificationsAsked], decisions 11-21 04:0x): with no
+ *   rationale to show, the user denied it for good.
  * @property refusals how many searches in a row adbd refused our key, with no launch connecting and
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
@@ -63,6 +67,7 @@ internal data class SetupFacts(
     val notificationsOn: Boolean,
     val pairingChannelQuiet: Boolean,
     val pairingChannelOff: Boolean,
+    val notificationsAsked: Boolean,
     val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,

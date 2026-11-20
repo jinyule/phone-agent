@@ -22,6 +22,7 @@ internal val SET_UP =
         notificationsOn = true,
         pairingChannelQuiet = false,
         pairingChannelOff = false,
+        notificationsAsked = false,
         refusals = 0,
         helperConnected = true,
         launch = null,

@@ -47,16 +47,17 @@ import java.util.concurrent.ConcurrentHashMap
  * - the helper, the launch reports and rounds, and the accessibility connection;
  * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
  * - the background screens' capability, when there are any ([surfaces]).
- * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
+ * WRITE_SECURE_SETTINGS has no callback, nor has the note that the system asked for notifications
+ * (written as it asks); the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
  * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
  * system's answer, and no network seen before counts. Each watch keeps what it saw of Wi-Fi on its
  * own ([WifiWatch]): a network callback the system dispatched before a watch ended, or its answer
  * timer, changes only that watch's, which nothing reads any more.
  *
- * Making one touches no disk, as the screens make it on the main thread: the pairing record and
- * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
- * which run on the monitor's io dispatcher.
+ * Making one touches no disk, as the screens make it on the main thread: the pairing record, the
+ * setup's preferences and the [helper] (whose client reads its own preferences) are first reached
+ * by [read] and [changes], which run on the monitor's io dispatcher.
  */
 @Suppress("LongParameterList") // The feeds [of] wires, one each; the lazy ones read the disk on first use.
 internal class AndroidFacts(
@@ -76,6 +77,7 @@ internal class AndroidFacts(
     private val resolver = app.contentResolver
     private val notifications by lazy { NotificationManagerCompat.from(app) }
     private val pairing by lazy { pairingRecordOf(app) }
+    private val asked = PrefsNotificationsAsked(app)
 
     /** What [read] reads of Wi-Fi: the watch under way, or one that saw nothing while none is. */
     @Volatile
@@ -108,6 +110,7 @@ internal class AndroidFacts(
             notificationsOn = notifications.areNotificationsEnabled(),
             pairingChannelQuiet = !channelOff && channel != null && channel < NotificationManagerCompat.IMPORTANCE_HIGH,
             pairingChannelOff = channelOff,
+            notificationsAsked = asked.read(),
             refusals = pairing.refusals,
             helperConnected = connected != null,
             launch = reports.value,
