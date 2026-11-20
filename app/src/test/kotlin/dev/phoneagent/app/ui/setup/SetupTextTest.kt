@@ -11,6 +11,7 @@ import dev.phoneagent.app.setup.SetupIssue
 import dev.phoneagent.app.setup.SetupMode
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.setup.StepStatus
+import dev.phoneagent.app.setup.actions
 import dev.phoneagent.app.setup.report
 import dev.phoneagent.app.setup.step
 import org.junit.Assert.assertEquals
@@ -115,6 +116,26 @@ class SetupTextTest {
     @Config(qualifiers = "zh-rCN")
     fun `in Chinese only a helper step the app is at says it is retrying, a refusal asks for Retry`() {
         assertOnlyWorkingSaysRetrying("正在重试") { "请点“$it”" }
+    }
+
+    /** Each card that offers to pair again says to, in the button's words (design §8.1, §8.2). */
+    private fun assertPairAgainIsSaid() {
+        val words = context.getString(actionText(SetupAction.RE_PAIR)).lowercase()
+        val offered = SetupIssue.entries.filter { SetupAction.RE_PAIR in actions(it) }
+        val unsaid = offered.filterNot { words in context.getString(issueText(it)).lowercase() }
+        assertEquals(emptyList<SetupIssue>(), unsaid)
+        assertTrue(offered.isNotEmpty())
+    }
+
+    @Test
+    fun `a card that offers to pair again says to`() {
+        assertPairAgainIsSaid()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese a card that offers to pair again says to`() {
+        assertPairAgainIsSaid()
     }
 
     /** Each issue's text in [named] holds its label, as AOSP labels the setting: users look for these words. */

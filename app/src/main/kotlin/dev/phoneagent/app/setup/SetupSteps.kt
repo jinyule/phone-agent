@@ -732,7 +732,6 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         }
 
         SetupIssue.UNAUTHORIZED_RETRY,
-        SetupIssue.UNAUTHORIZED_PERSISTENT,
         SetupIssue.HELPER_STOPPED,
         SetupIssue.CONNECTION_ERROR,
         SetupIssue.COMMAND_REFUSED,
@@ -740,10 +739,20 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.COMMAND_EXIT_STATUS,
         SetupIssue.NO_HANDOFF,
         SetupIssue.TOO_MANY_EARLY_EXITS,
-        SetupIssue.IDENTITY_UNREADABLE,
         SetupIssue.UNEXPECTED_FAILURE,
         -> {
             listOf(SetupAction.RETRY_LAUNCH)
+        }
+
+        // Refused again and again while paired: only pairing again helps (design §8.2).
+        SetupIssue.UNAUTHORIZED_PERSISTENT -> {
+            listOf(SetupAction.RE_PAIR)
+        }
+
+        // Shown the first time already, which may be the key store failing for a moment: the
+        // cheap way first; pairing again sets the key aside for a new one (decisions 11-20 09:0x).
+        SetupIssue.IDENTITY_UNREADABLE -> {
+            listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR)
         }
 
         // Our own bug, or a phone without a boot count: nothing to retry, only to report.

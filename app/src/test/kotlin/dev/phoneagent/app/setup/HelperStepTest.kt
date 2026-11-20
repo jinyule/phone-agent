@@ -59,7 +59,12 @@ class HelperStepTest {
                 LaunchKind.TOO_MANY_EARLY_EXITS to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.TOO_MANY_EARLY_EXITS, retry),
                 LaunchKind.IDENTITY_UNREADABLE to
-                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.IDENTITY_UNREADABLE, retry),
+                    StepView(
+                        SetupStep.HELPER,
+                        StepStatus.TODO,
+                        SetupIssue.IDENTITY_UNREADABLE,
+                        listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR),
+                    ),
                 LaunchKind.UNEXPECTED_FAILURE to
                     StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.UNEXPECTED_FAILURE, retry),
             )
@@ -114,6 +119,20 @@ class HelperStepTest {
                 Triple("1 of 2, 5 in this process", issue(1, repeats = 5), SetupIssue.UNAUTHORIZED_RETRY),
                 Triple("2 of 2, 1 in this process", issue(2, repeats = 1), SetupIssue.UNAUTHORIZED_PERSISTENT),
             ),
+        )
+    }
+
+    @Test
+    fun `a first refusal offers to retry, one that persists only to pair again`() {
+        val refused = NO_HELPER.copy(launch = report(LaunchKind.UNAUTHORIZED))
+        val todo = StepStatus.TODO
+        assertEquals(
+            StepView(SetupStep.HELPER, todo, SetupIssue.UNAUTHORIZED_RETRY, listOf(SetupAction.RETRY_LAUNCH)),
+            helper(refused.copy(refusals = 1)),
+        )
+        assertEquals(
+            StepView(SetupStep.HELPER, todo, SetupIssue.UNAUTHORIZED_PERSISTENT, listOf(SetupAction.RE_PAIR)),
+            helper(refused.copy(refusals = 2)),
         )
     }
 
@@ -303,7 +322,7 @@ class HelperStepTest {
                 SetupIssue.PAIRING_CHANNEL_QUIET to listOf(SetupAction.OPEN_CHANNEL_SETTINGS),
                 SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
                 SetupIssue.UNAUTHORIZED_RETRY to retry,
-                SetupIssue.UNAUTHORIZED_PERSISTENT to retry,
+                SetupIssue.UNAUTHORIZED_PERSISTENT to listOf(SetupAction.RE_PAIR),
                 SetupIssue.HELPER_STOPPED to retry,
                 SetupIssue.NO_CONNECTION to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH),
                 SetupIssue.CONNECTION_ERROR to retry,
@@ -314,7 +333,7 @@ class HelperStepTest {
                 SetupIssue.COMMAND_EXIT_STATUS to retry,
                 SetupIssue.NO_HANDOFF to retry,
                 SetupIssue.TOO_MANY_EARLY_EXITS to retry,
-                SetupIssue.IDENTITY_UNREADABLE to retry,
+                SetupIssue.IDENTITY_UNREADABLE to listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR),
                 SetupIssue.UNEXPECTED_FAILURE to retry,
                 SetupIssue.PERMISSION_MISSING to
                     listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
