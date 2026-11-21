@@ -12,8 +12,9 @@ import dev.phoneagent.core.ports.SurfaceKind
  * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
  * screen, `null` before any), and diff [base] with the screen after. An app is opened when the
  * top-most app window of the read back is its (WP14 D PR1 r3 T1): the wait only decides how long
- * to wait, and one whose top-most app window cannot be read is not confirmed. A start the helper
- * did warm although a cold one was asked for carries [OutcomeNote.NOT_RESTARTED], opened or not.
+ * to wait, and one whose top-most app window cannot be read is not confirmed; a failure names the
+ * app on top of the read back. A start the helper did warm although a cold one was asked for
+ * carries [OutcomeNote.NOT_RESTARTED], opened or not.
  */
 internal class LaunchRun(
     private val parts: PortParts,
@@ -88,21 +89,34 @@ internal class LaunchRun(
                         target.cold && parts.surface.kind == SurfaceKind.MAIN -> COLD_NOT_RESTARTED
                         else -> ""
                     }
-                val app = target.packageName
-                val within = "within ${timings.launchWaitMs} ms"
-                ActionOutcome.Status.Failed(
-                    when {
-                        readBack.topUnreadable -> "could not confirm $app came to the front $within: $UNREADABLE_TOP"
-                        arrived -> "$app came to the front $within but is not on top any more"
-                        else -> "$app did not come to the front $within"
-                    } + note,
-                )
+                ActionOutcome.Status.Failed(notOpened(target.packageName, arrived, readBack) + note)
             } else {
                 ActionOutcome.Status.Ok
             }
         val diff = base?.let { parts.analyzer.diff(it.snapshot, after) }
         val notes = if (warm) setOf(OutcomeNote.NOT_RESTARTED) else emptySet()
         return ActionOutcome(status, before.effectOf(after), after = after, diff = diff, notes = notes)
+    }
+
+    /**
+     * Why [app] is not confirmed opened, [arrived] whether the wait saw it on top. The app on top
+     * of [readBack] is named by its package; a window on top whose package
+     * cannot be read is not confirmed, and with no app window on top none is named.
+     */
+    private fun notOpened(
+        app: String,
+        arrived: Boolean,
+        readBack: ReadBack,
+    ): String {
+        val within = "within ${timings.launchWaitMs} ms"
+        val top = readBack.topApplication
+        return when {
+            readBack.topUnreadable -> "could not confirm $app came to the front $within: $UNREADABLE_TOP"
+            top == null && arrived -> "$app came to the front $within but is not on top any more"
+            top == null -> "$app did not come to the front $within"
+            arrived -> "$app came to the front $within but $top is on top now"
+            else -> "$app did not come to the front $within; $top is on top"
+        }
     }
 
     /**

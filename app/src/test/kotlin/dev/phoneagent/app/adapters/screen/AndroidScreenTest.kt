@@ -593,7 +593,9 @@ class AndroidScreenTest {
             val outcome = screen().launch(LaunchTarget.App("com.mail"))
 
             assertEquals(
-                ActionOutcome.Status.Failed("com.mail did not come to the front within 5000 ms"),
+                ActionOutcome.Status.Failed(
+                    "com.mail did not come to the front within 5000 ms; com.launcher is on top",
+                ),
                 outcome.status,
             )
         }
@@ -608,7 +610,7 @@ class AndroidScreenTest {
 
             assertEquals(
                 ActionOutcome.Status.Failed(
-                    "com.mail did not come to the front within 5000 ms; " +
+                    "com.mail did not come to the front within 5000 ms; com.launcher is on top; " +
                         "a cold launch only clears its task, the process was not restarted",
                 ),
                 outcome.status,
@@ -641,10 +643,16 @@ class AndroidScreenTest {
             system.onStart = { StartResult.StartedWarm }
             val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
 
-            assertEquals(ActionOutcome.Status.Failed("com.mail did not come to the front within 5000 ms"), cold.status)
             assertEquals(
                 ActionOutcome.Status.Failed(
-                    "com.mail did not come to the front within 5000 ms; a restart of its process was not confirmed " +
+                    "com.mail did not come to the front within 5000 ms; com.launcher is on top",
+                ),
+                cold.status,
+            )
+            assertEquals(
+                ActionOutcome.Status.Failed(
+                    "com.mail did not come to the front within 5000 ms; com.launcher is on top; " +
+                        "a restart of its process was not confirmed " +
                         "(the app has tasks elsewhere, or the restart failed or could not be confirmed), " +
                         "so the app's earlier state may still be there",
                 ),

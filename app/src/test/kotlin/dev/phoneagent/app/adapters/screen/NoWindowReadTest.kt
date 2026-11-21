@@ -249,7 +249,8 @@ class NoWindowReadTest {
             assertEquals(
                 listOf(
                     "the app: Ok; after $APP []",
-                    "another app: failed: $APP did not come to the front within 1000 ms; after $OTHER []",
+                    "another app: failed: $APP did not come to the front within 1000 ms; $OTHER is on top; " +
+                        "after $OTHER []",
                     "no window: failed: $APP did not come to the front within 1000 ms; after null [NO_WINDOW]",
                 ),
                 ended,
@@ -324,10 +325,31 @@ class NoWindowReadTest {
                 listOf(
                     "covered by an unreadable window: $unconfirmed; after $APP []",
                     "covered by another app: failed: $APP came to the front within 1000 ms " +
-                        "but is not on top any more; after $OTHER []",
+                        "but $OTHER is on top now; after $OTHER []",
                     "only an unreadable window: $unconfirmed; after null []",
                 ),
                 ended,
+            )
+        }
+
+    @Test
+    fun aLaunchedAppThatCameToTheFrontAndLeftNoWindowNamesNoAppOnTop() =
+        runTest {
+            // The wait sees the app on top, then the display shows no window from the read after
+            // on; no app is on top to name.
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val screen = port(SurfaceKind.AGENT, timings)
+            // The read before the launch, the wait's first look, then the read after.
+            val third = (reads[AGENT]?.size ?: 0) + 3
+            onRead = { if (reads.getValue(AGENT).size >= third) emptyUntil[AGENT] = Long.MAX_VALUE }
+
+            val outcome = screen.launch(LaunchTarget.App(APP))
+
+            val status = outcome.status
+            val described = if (status is ActionOutcome.Status.Failed) "failed: ${status.reason}" else "$status"
+            assertEquals(
+                "failed: $APP came to the front within 1000 ms but is not on top any more; after null [NO_WINDOW]",
+                "$described; after ${outcome.after?.pkg} ${outcome.after?.flags}",
             )
         }
 
