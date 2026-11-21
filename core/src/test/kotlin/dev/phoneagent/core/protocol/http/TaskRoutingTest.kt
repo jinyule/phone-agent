@@ -8,6 +8,7 @@ import dev.phoneagent.core.protocol.FakePhone
 import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.McpDispatcher
 import dev.phoneagent.core.protocol.McpTool
+import dev.phoneagent.core.protocol.PhoneTasks
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.protocol.TaskRunOutcome
 import dev.phoneagent.core.protocol.TaskRunRequest
@@ -43,6 +44,9 @@ class TaskRoutingTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val servers = mutableListOf<ToolServer>()
+
+    /** The sockets [serve] bound, closed after each test whether or not a server took them. */
+    private val sockets = mutableListOf<ServerSocket>()
     private val phone = FakePhone()
     private val read = FakeTool("phone_read")
     private val client = ClientRig(scope, listOf(read))
@@ -50,15 +54,20 @@ class TaskRoutingTest {
     @AfterEach
     fun stop() {
         servers.forEach(ToolServer::close)
+        sockets.forEach(ServerSocket::close)
         scope.cancel()
     }
 
-    private fun freePort(): Int = ServerSocket(0, 1, loopback).use { it.localPort }
-
-    /** A started server whose task-level calls reach [phone]; its port. */
-    private fun serve(): Int {
-        val rig = HttpRig(scope, client, ToolServerConfig(port = freePort()), phoneTasks = phone)
-        val server = rig.server()
+    /**
+     * A started server whose task-level calls reach [phoneTasks]; its port. The port is one the
+     * system picks, bound here and handed to the server, so nothing else can take it in between.
+     */
+    private fun serve(phoneTasks: PhoneTasks? = phone): Int {
+        val socket = ServerSocket(0, BACKLOG, loopback).also { sockets += it }
+        val rig = HttpRig(scope, client, ToolServerConfig(port = socket.localPort), phoneTasks = phoneTasks)
+        val io = Dispatchers.IO.limitedParallelism(rig.config.threads)
+        val host = ToolServer.Host(rig.time, io, ToolServerEvents(), { socket })
+        val server = ToolServer(rig.config, rig.tokens, rig.dispatcher, client.tasks, host, phoneTasks)
         servers += server
         return server.start(scope).port
     }
@@ -156,10 +165,7 @@ class TaskRoutingTest {
     @Test
     @Timeout(TEST_TIMEOUT_S)
     fun `a task-level name is no task-level call without the phone's tasks`() {
-        val rig = HttpRig(scope, client, ToolServerConfig(port = freePort()))
-        val server = rig.server()
-        servers += server
-        val port = server.start(scope).port
+        val port = serve(phoneTasks = null)
         val answer = exchange(port, Http.call(TaskTools.RUN, """{"prompt":"a"}"""), done = true)
         assertTrue("error" in answer.json(), answer.body)
         assertEquals(emptyList<TaskRunRequest>(), phone.runs)
@@ -170,7 +176,7 @@ class TaskRoutingTest {
     fun `the dispatcher lists the task-level tools last, for the tasks' settings, only with phone tasks`() {
         val own = McpTool.of(read)
         val tasks = TaskTools.listed(client.config)
-        val config = ToolServerConfig(port = freePort())
+        val config = ToolServerConfig()
 
         fun server(
             listed: List<McpTool>,
@@ -205,4 +211,5 @@ class TaskRoutingTest {
 private const val SOCKET_TIMEOUT_MS = 20_000
 private const val EXCHANGE_LIMIT_NS = 30_000_000_000L
 private const val CHUNK = 4096
+private const val BACKLOG = 16
 private const val TEST_TIMEOUT_S = 60L
