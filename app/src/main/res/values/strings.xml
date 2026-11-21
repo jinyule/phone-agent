@@ -56,6 +56,7 @@
     <string name="form_protocol">Protocol</string>
     <string name="form_protocol_chat">Chat Completions</string>
     <string name="form_protocol_responses">Responses</string>
+    <string name="form_protocol_anthropic">Anthropic Messages</string>
     <string name="form_main_model">Main model</string>
     <string name="form_light_model">Light model (optional)</string>
     <string name="form_vision_model">Vision model (optional)</string>
@@ -66,6 +67,7 @@
     <string name="hint_short_key">A key this short makes replies get rejected often. If the local service needs no authentication, choose None.</string>
     <string name="hint_use_preset">This is the official address of %1$s. Use its preset instead.</string>
     <string name="hint_use_preset_action">Use the preset</string>
+    <string name="hint_server_side_on">On the Claude API, requests turn on context compaction on the server, and the server\'s fallback model after a refusal where the model has one.</string>
 
     <!-- Model settings: what keeps a form from being tested -->
     <string name="problem_main_model_missing">Enter the main model.</string>
@@ -77,6 +79,7 @@
     <string name="problem_unknown_preset">This preset is not known.</string>
     <string name="problem_protocol_unsupported">This protocol cannot be called yet.</string>
     <string name="problem_context_invalid">The context window is too small. Enter the main model\'s context window in tokens, or leave it empty.</string>
+    <string name="problem_context_below_compaction">On the Claude API, the server compacts the conversation once it is longer than this many tokens: %1$d. Enter a larger context window, or leave it empty.</string>
     <string name="problem_vision_needs_images">A vision model must accept images.</string>
     <string name="problem_not_sendable">The address or a header cannot be sent. Nothing was saved.</string>
 

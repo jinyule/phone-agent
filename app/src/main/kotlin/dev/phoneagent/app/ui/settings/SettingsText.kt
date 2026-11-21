@@ -167,6 +167,7 @@ internal fun problemText(problem: FormProblem): Int =
         FormProblem.UNKNOWN_PRESET -> R.string.problem_unknown_preset
         FormProblem.PROTOCOL_UNSUPPORTED -> R.string.problem_protocol_unsupported
         FormProblem.CONTEXT_INVALID -> R.string.problem_context_invalid
+        FormProblem.CONTEXT_BELOW_COMPACTION -> R.string.problem_context_below_compaction
         FormProblem.VISION_NEEDS_IMAGES -> R.string.problem_vision_needs_images
         FormProblem.NOT_SENDABLE -> R.string.problem_not_sendable
     }

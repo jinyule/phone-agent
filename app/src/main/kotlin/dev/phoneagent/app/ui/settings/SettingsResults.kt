@@ -12,8 +12,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.core.model.anthropic.AnthropicSettings
 
 /** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
 @Composable
@@ -42,10 +44,14 @@ private fun Outcome(outcome: SetupOutcome) {
     when (outcome) {
         is SetupOutcome.Invalid -> {
             for (problem in outcome.problems) {
-                Text(
-                    stringResource(problemText(problem)),
-                    color = MaterialTheme.colorScheme.error,
-                )
+                // The one problem with a number: the threshold of the recommended settings.
+                val text =
+                    if (problem == FormProblem.CONTEXT_BELOW_COMPACTION) {
+                        stringResource(problemText(problem), AnthropicSettings.COMPACT_ABOVE_TOKENS)
+                    } else {
+                        stringResource(problemText(problem))
+                    }
+                Text(text, color = MaterialTheme.colorScheme.error)
             }
         }
 

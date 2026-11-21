@@ -54,6 +54,7 @@
     <string name="form_protocol">协议</string>
     <string name="form_protocol_chat">Chat Completions</string>
     <string name="form_protocol_responses">Responses</string>
+    <string name="form_protocol_anthropic">Anthropic Messages</string>
     <string name="form_main_model">主模型</string>
     <string name="form_light_model">轻量模型（可选）</string>
     <string name="form_vision_model">看图模型（可选）</string>
@@ -64,6 +65,7 @@
     <string name="hint_short_key">这么短的 key 会让回复常被误拒；本地服务不需要认证时请选“无”。</string>
     <string name="hint_use_preset">这是 %1$s 的官方地址，建议改用对应的预设。</string>
     <string name="hint_use_preset_action">改用预设</string>
+    <string name="hint_server_side_on">使用 Claude API 时，请求会打开服务端的上下文压缩；模型支持时，还会打开拒答后由服务端换用的备用模型。</string>
 
     <!-- Model settings: what keeps a form from being tested -->
     <string name="problem_main_model_missing">请填写主模型。</string>
@@ -75,6 +77,7 @@
     <string name="problem_unknown_preset">不认识这个预设。</string>
     <string name="problem_protocol_unsupported">这个协议还不能调用。</string>
     <string name="problem_context_invalid">上下文长度太小。请填写主模型的上下文长度（token 数），或者留空。</string>
+    <string name="problem_context_below_compaction">在 Claude API 上，对话超过 %1$d 个 token 时由服务端压缩。请填写更大的上下文长度，或者留空。</string>
     <string name="problem_vision_needs_images">看图模型必须能接收图片。</string>
     <string name="problem_not_sendable">地址或某个请求头无法发送。没有保存任何内容。</string>
 

@@ -4,6 +4,7 @@ import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SUPPORTED_PROTOCOLS
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.app.model.settings.serverContextFloor
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
@@ -12,8 +13,7 @@ import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
-import dev.phoneagent.core.model.openai.ProviderPreset
-import dev.phoneagent.core.model.openai.ProviderPresets
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -54,7 +54,7 @@ internal data class ProviderForm(
     val contextTokens: Int? = null,
 ) {
     /** The preset this form starts from, or `null` for a custom provider (or an unknown id). */
-    val preset: ProviderPreset? get() = presetId?.let(ProviderPresets::byId)
+    val preset: FormPreset? get() = presetId?.let(FormPreset::byId)
 
     /** The provider id the settings store this form under: the preset's, or [CUSTOM_PROVIDER]. */
     val providerId: ProviderId get() = ProviderId(presetId ?: CUSTOM_PROVIDER)
@@ -80,7 +80,7 @@ internal data class ProviderForm(
         val url = baseUrl.trim()
         val preset = preset
         val profile =
-            preset?.profile(providerId, credential, baseUrl = url)
+            preset?.profile(providerId, credential, url)
                 ?: ProviderProfile(
                     id = providerId,
                     displayName = hostOf(url) ?: CUSTOM_PROVIDER,
@@ -154,16 +154,34 @@ internal data class ProviderForm(
 
         /**
          * A new form for [preset] (`null`: custom). A preset that needs no key starts with no
-         * authentication; every other form starts with a key.
+         * authentication; every other form starts with a key. The Claude API starts with its
+         * default models ([prefilledFor]).
          */
-        fun start(preset: ProviderPreset?): ProviderForm =
+        fun start(preset: FormPreset?): ProviderForm =
             ProviderForm(
                 presetId = preset?.id,
                 baseUrl = preset?.baseUrl.orEmpty(),
                 protocol = preset?.protocol ?: ModelProtocol.OPENAI_CHAT_COMPLETIONS,
                 auth = if (preset?.needsKey == false) AuthChoice.NONE else AuthChoice.API_KEY,
-            )
+            ).prefilledFor(preset)
     }
+
+    /**
+     * This form with the default models of [preset] when it has some and the main and light model
+     * fields are both blank: for the Claude API, [AnthropicPresets.MAIN_MODEL] (which also reads
+     * the screenshots, so images are on) and [AnthropicPresets.LIGHT_MODEL] (model-layer §3.3).
+     * Models the user typed are kept.
+     */
+    private fun prefilledFor(preset: FormPreset?): ProviderForm =
+        if (preset == FormPreset.Anthropic && mainModel.isBlank() && lightModel.isBlank()) {
+            copy(
+                mainModel = AnthropicPresets.MAIN_MODEL.value,
+                lightModel = AnthropicPresets.LIGHT_MODEL.value,
+                visionImages = true,
+            )
+        } else {
+            this
+        }
 
     /**
      * This form as an edit of [before] leaves it. When the edit names another main model (spaces
@@ -191,21 +209,24 @@ internal data class ProviderForm(
      * This form moved to [preset] (`null`: custom): its address and authentication, keeping what was
      * typed. The typed key stays only when the address stays on the same origin (custom keeps the
      * address; the "use the preset" hint moves to the same official address); another preset
-     * starts with an empty key, so a key typed for one provider is never sent to another.
+     * starts with an empty key, so a key typed for one provider is never sent to another. The
+     * Claude API fills in its default models when neither the main nor the light model is typed
+     * ([prefilledFor]).
      */
-    fun switchedTo(preset: ProviderPreset?): ProviderForm {
+    fun switchedTo(preset: FormPreset?): ProviderForm {
         val url = preset?.baseUrl ?: baseUrl
-        return start(preset).copy(
-            baseUrl = url,
-            protocol = preset?.protocol ?: effectiveProtocol,
-            apiKey = apiKey.takeIf { originOf(url) == originOf(baseUrl) }.orEmpty(),
-            headers = headers,
-            mainModel = mainModel,
-            lightModel = lightModel,
-            visionModel = visionModel,
-            visionImages = visionImages,
-            contextTokens = contextTokens,
-        )
+        return start(preset)
+            .copy(
+                baseUrl = url,
+                protocol = preset?.protocol ?: effectiveProtocol,
+                apiKey = apiKey.takeIf { originOf(url) == originOf(baseUrl) }.orEmpty(),
+                headers = headers,
+                mainModel = mainModel,
+                lightModel = lightModel,
+                visionModel = visionModel,
+                visionImages = visionImages,
+                contextTokens = contextTokens,
+            ).prefilledFor(preset)
     }
 }
 
@@ -268,6 +289,13 @@ internal enum class FormProblem {
     /** A context window that is not positive. */
     CONTEXT_INVALID,
 
+    /**
+     * The main model's context window is not above the point where the server compacts the
+     * conversation ([dev.phoneagent.core.model.anthropic.AnthropicSettings.COMPACT_ABOVE_TOKENS] on
+     * the Claude API): its requests would be refused before they are sent.
+     */
+    CONTEXT_BELOW_COMPACTION,
+
     /** A vision model is named but not marked as accepting images. */
     VISION_NEEDS_IMAGES,
 
@@ -286,8 +314,14 @@ internal sealed interface FormHint {
 
     /** A custom address is [preset]'s official one (model-layer §4.1 step 5): suggest the preset. */
     data class UsePreset(
-        val preset: ProviderPreset,
+        val preset: FormPreset,
     ) : FormHint
+
+    /**
+     * The form calls the Claude API, whose requests turn on server-side context compaction and,
+     * for the models that have one, the server-side fallback after a refusal (model-layer §3.3).
+     */
+    data object ServerSideOn : FormHint
 }
 
 /** Checks of a [ProviderForm] that need no network. */
@@ -307,10 +341,14 @@ internal object FormCheck {
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
             FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: MIN_CONTEXT_TOKENS) < MIN_CONTEXT_TOKENS },
+            FormProblem.CONTEXT_BELOW_COMPACTION.takeIf { belowServerFloor(form) },
             FormProblem.VISION_NEEDS_IMAGES.takeIf { form.visionModel.isNotBlank() && !form.visionImages },
         ) + profileProblems(form)
 
-    /** Advice for [form]: a short key, an official address in a custom form. */
+    /**
+     * Advice for [form]: a short key, an official address in a custom form, what the Claude API's
+     * requests turn on.
+     */
     fun hints(form: ProviderForm): List<FormHint> =
         listOfNotNull(
             FormHint.ShortKey.takeIf {
@@ -318,10 +356,32 @@ internal object FormCheck {
                     form.typedKey.length < ProviderForm.SHORT_KEY_CHARS
             },
             officialPreset(form)?.let { FormHint.UsePreset(it) },
+            FormHint.ServerSideOn.takeIf { serverSideOn(form) },
         )
 
-    private fun officialPreset(form: ProviderForm): ProviderPreset? =
-        if (form.presetId == null) ProviderPresets.matchingOfficial(form.baseUrl) else null
+    /** Whether [form] calls the Claude API with a model whose requests turn on server-side features. */
+    private fun serverSideOn(form: ProviderForm): Boolean =
+        form.effectiveProtocol == ModelProtocol.ANTHROPIC_MESSAGES &&
+            AnthropicPresets.isOfficial(form.baseUrl.trim()) &&
+            form.models.any { name -> isModelId(name) && AnthropicPresets.hasServerContext(ModelId(name)) }
+
+    private fun officialPreset(form: ProviderForm): FormPreset? =
+        if (form.presetId == null) FormPreset.matchingOfficial(form.baseUrl) else null
+
+    /**
+     * Whether the main model's window [form] gives is at least the loop's minimum but not above the
+     * threshold its server-side context management uses ([serverContextFloor]); `false` when the
+     * form gives none, or its address or main model does not make a profile (reported otherwise).
+     */
+    private fun belowServerFloor(form: ProviderForm): Boolean {
+        val tokens = form.contextTokens?.takeIf { it >= MIN_CONTEXT_TOKENS } ?: return false
+        return try {
+            tokens < serverContextFloor(form.profile(Credential.None), ModelId(form.mainModel.trim()))
+        } catch (ignoredInvalid: IllegalArgumentException) {
+            // An address, header or model name that fails is its own problem.
+            false
+        }
+    }
 
     private fun keyProblem(
         form: ProviderForm,

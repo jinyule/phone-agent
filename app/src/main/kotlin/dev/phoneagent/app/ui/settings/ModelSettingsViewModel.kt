@@ -8,10 +8,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
-import dev.phoneagent.core.model.openai.ProviderPreset
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +27,7 @@ internal interface SettingsActions {
     fun edit(form: ProviderForm)
 
     /** The user picked [preset] (`null`: custom); what was typed stays (ignored while it is being tested). */
-    fun choosePreset(preset: ProviderPreset?)
+    fun choosePreset(preset: FormPreset?)
 
     /** "Test and save" of the current form. */
     fun testAndSave()
@@ -103,7 +103,7 @@ internal class ModelSettingsViewModel(
         currentForm.value = form.editedFrom(currentForm.value, saved)
     }
 
-    override fun choosePreset(preset: ProviderPreset?) {
+    override fun choosePreset(preset: FormPreset?) {
         if (currentRun.value is RunState.Testing) return
         currentForm.value = currentForm.value.switchedTo(preset)
     }

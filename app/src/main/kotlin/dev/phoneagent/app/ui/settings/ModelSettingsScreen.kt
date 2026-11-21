@@ -33,11 +33,11 @@ import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.setup.AuthChoice
 import dev.phoneagent.app.model.setup.FormCheck
 import dev.phoneagent.app.model.setup.FormHint
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.storedKeyRef
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
-import dev.phoneagent.core.model.openai.ProviderPresets
 
 /**
  * The model settings: a full-page error with a reset when the saved settings cannot be used;
@@ -153,6 +153,7 @@ private fun ProviderFormSection(
                 Text(stringResource(R.string.hint_use_preset_action))
             }
         }
+        if (hint == FormHint.ServerSideOn) Text(stringResource(R.string.hint_server_side_on))
     }
     if (form.presetId == null) ProtocolChoice(form, enabled, actions)
     Field(form.mainModel, TextField.MAIN_MODEL, enabled) { actions.edit(form.copy(mainModel = it)) }
@@ -182,7 +183,7 @@ private fun PresetChoice(
 ) {
     Text(stringResource(R.string.form_provider))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (preset in ProviderPresets.ALL) {
+        for (preset in FormPreset.ALL) {
             FilterChip(
                 selected = form.presetId == preset.id,
                 onClick = { actions.choosePreset(preset) },
@@ -268,6 +269,7 @@ private val PROTOCOL_TEXTS =
     listOf(
         ModelProtocol.OPENAI_CHAT_COMPLETIONS to R.string.form_protocol_chat,
         ModelProtocol.OPENAI_RESPONSES to R.string.form_protocol_responses,
+        ModelProtocol.ANTHROPIC_MESSAGES to R.string.form_protocol_anthropic,
     )
 
 /** The form's plain text fields: label, test tag and keyboard. */

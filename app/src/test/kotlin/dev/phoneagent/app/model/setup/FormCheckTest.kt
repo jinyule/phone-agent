@@ -1,9 +1,11 @@
 package dev.phoneagent.app.model.setup
 
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.openai.ProviderPresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FormCheckTest {
-    private val deepseek = ProviderForm.start(ProviderPresets.DEEPSEEK).copy(apiKey = KEY, mainModel = "deepseek-chat")
+    private val deepseek =
+        ProviderForm.start(FormPreset.OpenAi(ProviderPresets.DEEPSEEK)).copy(apiKey = KEY, mainModel = "deepseek-chat")
     private val custom =
         ProviderForm
             .start(
@@ -25,14 +28,14 @@ class FormCheckTest {
 
     @Test
     fun presetsThatNeedNoKeyStartWithoutAuthenticationAndOthersWithAKey() {
-        for (preset in ProviderPresets.ALL) {
+        for (preset in FormPreset.ALL) {
             val start = ProviderForm.start(preset)
             assertEquals(preset.id, if (preset.needsKey) AuthChoice.API_KEY else AuthChoice.NONE, start.auth)
             assertEquals(preset.baseUrl, start.baseUrl)
             assertEquals(preset.protocol, start.effectiveProtocol)
         }
-        assertEquals(AuthChoice.NONE, ProviderForm.start(ProviderPresets.OLLAMA).auth)
-        assertEquals(AuthChoice.NONE, ProviderForm.start(ProviderPresets.LM_STUDIO).auth)
+        assertEquals(AuthChoice.NONE, ProviderForm.start(FormPreset.OpenAi(ProviderPresets.OLLAMA)).auth)
+        assertEquals(AuthChoice.NONE, ProviderForm.start(FormPreset.OpenAi(ProviderPresets.LM_STUDIO)).auth)
         assertEquals(AuthChoice.API_KEY, ProviderForm.start(null).auth)
     }
 
@@ -54,13 +57,103 @@ class FormCheckTest {
     @Test
     fun aCustomFormOnAnOfficialAddressGetsThePresetHint() {
         val official = custom.copy(baseUrl = "https://api.deepseek.com", auth = AuthChoice.API_KEY, apiKey = KEY)
-        assertEquals(listOf(FormHint.UsePreset(ProviderPresets.DEEPSEEK)), FormCheck.hints(official))
+        assertEquals(listOf(FormHint.UsePreset(FormPreset.OpenAi(ProviderPresets.DEEPSEEK))), FormCheck.hints(official))
         assertEquals(
-            listOf(FormHint.UsePreset(ProviderPresets.KIMI)),
+            listOf(FormHint.UsePreset(FormPreset.OpenAi(ProviderPresets.KIMI))),
             FormCheck.hints(official.copy(baseUrl = "https://api.moonshot.ai/v1")),
         )
         assertEquals(emptyList<FormHint>(), FormCheck.hints(deepseek))
         assertEquals(emptyList<FormHint>(), FormCheck.hints(custom))
+    }
+
+    @Test
+    fun theChipsAreOpenAiAndAnthropicThenTheOtherPresets() {
+        assertEquals(
+            listOf("openai", "anthropic") + ProviderPresets.ALL.drop(1).map { it.id },
+            FormPreset.ALL.map { it.id },
+        )
+        assertEquals(FormPreset.Anthropic, FormPreset.byId("anthropic"))
+        assertEquals(FormPreset.OpenAi(ProviderPresets.DEEPSEEK), FormPreset.byId("deepseek"))
+        assertEquals(null, FormPreset.byId("nope"))
+    }
+
+    @Test
+    fun theAnthropicPresetStartsOnTheClaudeApiWithItsDefaultModels() {
+        val start = ProviderForm.start(FormPreset.Anthropic)
+        assertEquals("anthropic", start.presetId)
+        assertEquals(AnthropicPresets.OFFICIAL_BASE_URL, start.baseUrl)
+        assertEquals(ModelProtocol.ANTHROPIC_MESSAGES, start.effectiveProtocol)
+        assertEquals(AuthChoice.API_KEY, start.auth)
+        assertEquals(listOf("claude-opus-5-5", "claude-haiku-5-5"), start.models)
+        assertTrue(start.visionImages)
+        assertEquals(listOf(FormProblem.KEY_MISSING), problems(start))
+        assertEquals(emptyList<FormProblem>(), problems(start.copy(apiKey = KEY)))
+        val ref = Credential.ApiKey(SecretRef("api-key/anthropic/1"))
+        assertEquals(AnthropicPresets.profile(ProviderId("anthropic"), ref), start.profile(ref))
+    }
+
+    @Test
+    fun switchingToAnthropicFillsInItsModelsOnlyWhenNoneAreTyped() {
+        val switched = deepseek.switchedTo(FormPreset.Anthropic)
+        assertEquals(listOf("deepseek-chat"), switched.models)
+        assertFalse(switched.visionImages)
+        assertEquals("", switched.apiKey)
+        val blank = deepseek.copy(mainModel = " ").switchedTo(FormPreset.Anthropic)
+        assertEquals(listOf("claude-opus-5-5", "claude-haiku-5-5"), blank.models)
+        assertTrue(blank.visionImages)
+        // A light model alone is typed, so nothing is filled in.
+        val light = deepseek.copy(mainModel = "", lightModel = "small")
+        assertEquals(listOf("small"), light.switchedTo(FormPreset.Anthropic).models)
+    }
+
+    @Test
+    fun aCustomFormOnTheClaudeApisHostSuggestsTheAnthropicPreset() {
+        val official =
+            custom.copy(
+                baseUrl = AnthropicPresets.OFFICIAL_BASE_URL,
+                protocol = ModelProtocol.ANTHROPIC_MESSAGES,
+                auth = AuthChoice.API_KEY,
+                apiKey = KEY,
+                mainModel = "claude-opus-5-5",
+            )
+        assertEquals(listOf(FormHint.UsePreset(FormPreset.Anthropic), FormHint.ServerSideOn), FormCheck.hints(official))
+        // An address with /v1 added is the usual mistake: same host, and the preset's address fixes it.
+        val path = official.copy(baseUrl = "https://API.anthropic.com/v1")
+        assertEquals(listOf(FormHint.UsePreset(FormPreset.Anthropic)), FormCheck.hints(path))
+        val switched = path.switchedTo(FormPreset.Anthropic)
+        assertEquals(AnthropicPresets.OFFICIAL_BASE_URL, switched.baseUrl)
+        assertEquals(KEY, switched.apiKey)
+        val lookalike = official.copy(baseUrl = "https://api.anthropic.com.example")
+        assertEquals(emptyList<FormHint>(), FormCheck.hints(lookalike))
+    }
+
+    @Test
+    fun theServerSideLineShowsOnTheClaudeApiWithAModelThatTurnsItOn() {
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY)
+        assertEquals(listOf(FormHint.ServerSideOn), FormCheck.hints(claude))
+        assertEquals(listOf(FormHint.ServerSideOn), FormCheck.hints(claude.copy(mainModel = "claude-3-x")))
+        assertEquals(
+            emptyList<FormHint>(),
+            FormCheck.hints(claude.copy(mainModel = "claude-3-x", lightModel = "")),
+        )
+        assertEquals(emptyList<FormHint>(), FormCheck.hints(claude.copy(baseUrl = GATEWAY)))
+        assertEquals(emptyList<FormHint>(), FormCheck.hints(deepseek))
+    }
+
+    @Test
+    fun onTheClaudeApiTheMainWindowMustBeAboveTheCompactionThreshold() {
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY)
+        assertEquals(listOf(FormProblem.CONTEXT_BELOW_COMPACTION), problems(claude.copy(contextTokens = 150_000)))
+        assertEquals(emptyList<FormProblem>(), problems(claude.copy(contextTokens = 150_001)))
+        // A gateway compacts on the client, and a model the preset does not know gets no compaction.
+        assertEquals(emptyList<FormProblem>(), problems(claude.copy(baseUrl = GATEWAY, contextTokens = 150_000)))
+        assertEquals(emptyList<FormProblem>(), problems(claude.copy(mainModel = "claude-3-x", contextTokens = 150_000)))
+        // Below the loop's minimum it is that problem only; an address that makes no profile is its own.
+        assertEquals(listOf(FormProblem.CONTEXT_INVALID), problems(claude.copy(contextTokens = 1)))
+        assertEquals(
+            listOf(FormProblem.BASE_URL_INVALID),
+            problems(claude.copy(baseUrl = "nope", contextTokens = 150_000)),
+        )
     }
 
     @Test
@@ -115,13 +208,13 @@ class FormCheckTest {
 
     @Test
     fun anotherPresetDropsTheTypedKey() {
-        val kimi = deepseek.switchedTo(ProviderPresets.KIMI)
+        val kimi = deepseek.switchedTo(FormPreset.OpenAi(ProviderPresets.KIMI))
         assertEquals(ProviderPresets.KIMI.baseUrl, kimi.baseUrl)
         assertEquals("", kimi.apiKey)
         assertEquals("deepseek-chat", kimi.mainModel)
         // Custom keeps the address, and with it the key.
         assertEquals(KEY, deepseek.switchedTo(null).apiKey)
-        assertEquals(KEY, deepseek.switchedTo(ProviderPresets.DEEPSEEK).apiKey)
+        assertEquals(KEY, deepseek.switchedTo(FormPreset.OpenAi(ProviderPresets.DEEPSEEK)).apiKey)
     }
 
     @Test
@@ -175,6 +268,7 @@ class FormCheckTest {
     }
 
     private companion object {
+        const val GATEWAY = "http://127.0.0.1:3425"
         const val KEY = "sk-test-not-a-real-key"
     }
 }

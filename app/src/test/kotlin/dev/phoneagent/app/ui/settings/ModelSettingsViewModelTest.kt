@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.setup.FakeProvider
+import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
@@ -138,7 +139,7 @@ class ModelSettingsViewModelTest {
                 awaitHeld(hold, model)
                 model.edit(model.form.value.copy(mainModel = "newer-model"))
                 val afterEdit = model.form.value.mainModel
-                model.choosePreset(ProviderPresets.DEEPSEEK)
+                model.choosePreset(FormPreset.OpenAi(ProviderPresets.DEEPSEEK))
                 listOf(afterEdit, model.form.value.presetId)
             } finally {
                 hold.release()
@@ -183,7 +184,7 @@ class ModelSettingsViewModelTest {
                 "window typed, then the light model changed" to after(typed, { copy(lightModel = "") }),
                 "window typed, then the main model changed" to after(typed, { copy(mainModel = "small") }),
                 "another provider, then a model stored for the old one" to
-                    after({ switchedTo(ProviderPresets.DEEPSEEK) }, { copy(mainModel = "small") }),
+                    after({ switchedTo(FormPreset.OpenAi(ProviderPresets.DEEPSEEK)) }, { copy(mainModel = "small") }),
             )
         assertEquals(
             mapOf(
