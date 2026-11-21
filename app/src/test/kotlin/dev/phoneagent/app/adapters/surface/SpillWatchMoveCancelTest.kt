@@ -1,15 +1,21 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package dev.phoneagent.app.adapters.surface
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.ScreenSystem
 import dev.phoneagent.app.adapters.screen.UserTaps
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.CHAT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.MAIL
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.SINCE
+import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.SnapshotOptions
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,7 +31,9 @@ import kotlin.time.Duration.Companion.seconds
  * A cancellation that comes as a local read returns is seen before a start of this app is matched
  * (C r6 C6-1). A look cut short gives back its own arrivals only (C r6 C6-2). A start of this app
  * seen only during the first move is matched by the read again before the second, an accepted gap
- * (C r5 L6).
+ * (C r5 L6). A cancellation that comes after a check is seen by the next one: one before the
+ * verdicts are given, one before a spill counts as tried; a start matched before it is seen stays
+ * matched (C r7 C7-1, Codex's C r6 S1).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -69,6 +77,17 @@ class SpillWatchMoveCancelTest {
         watch.snapshot(SnapshotOptions())
 
         return cut to rig.moves
+    }
+
+    /** The watch over [SpillRig.inner] as [SpillRig.watch] makes it, with [system] and [helper] for the rig's. */
+    private fun TestScope.watch(
+        system: ScreenSystem,
+        helper: HelperCore,
+    ): SpillWatch {
+        rig.inner.clock = { testScheduler.currentTime }
+        val held = HeldDisplay(helper, AGENT, rig.held.frames)
+        val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
+        return SpillWatch(rig.inner, held, { rig.host }, system, options)
     }
 
     /**
@@ -389,6 +408,126 @@ class SpillWatchMoveCancelTest {
             watch.snapshot(SnapshotOptions())
 
             assertEquals(listOf(moveFirst), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledAsTheVerdictsAreJudgedGivesNoVerdictAndLeavesTheSpillToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r6 S1 cancellationAfterTheVerdictReadPreventsAnEffectAndReopensTheArrival (C r7
+            // C7-1): the caller is cancelled after the check once the local reads return, as the
+            // verdicts are judged (this app's package is read); the check before they are given sees
+            // it. The action does not return, and task 7, matched with this app's start of CHAT, is
+            // not taken as judged: the start failed, and the next look in the window moves it back.
+            val start = rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+            rig.inner.during = { rig.up(rig.spill) }
+            var caller: Job? = null
+            val system =
+                object : ScreenSystem by rig.system {
+                    override val ownPackage: String
+                        get() {
+                            caller?.cancel()
+                            return rig.system.ownPackage
+                        }
+                }
+            val watch = watch(system, rig.helper)
+            var effect: ActionOutcome.Effect? = null
+            val acting = launch { effect = watch.act(rig.tap, null).effect }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals("the effect returned", null, effect)
+            assertEquals(emptyList<String>(), rig.moves)
+
+            rig.host.userTaps.revoke(start)
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledAsTheSpillIsMatchedBeforeItsMoveDoesNotMoveIt() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r6 S1 cancellationDuringMoveMatchingKeepsTheMoveUntried (C r7 C7-1): the caller
+            // is cancelled after the check before task 7 is matched with a start of this app, as the
+            // helper's pid is read for the match; the check before task 7 counts as tried sees it.
+            // Task 7 is neither moved nor muted, and the next look in the window moves it back.
+            rig.inner.during = { rig.up(rig.spill) }
+            var caller: Job? = null
+            var pidReads = 0
+            val helper =
+                object : HelperCore by rig.helper {
+                    override val pid: Int
+                        get() {
+                            pidReads++
+                            if (pidReads == 2) caller?.cancel()
+                            return rig.helper.pid
+                        }
+                }
+            val watch = watch(rig.system, helper)
+            val acting = launch { watch.act(rig.tap, null) }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals("the pid read for the verdicts, then before the move", 2, pidReads)
+            assertEquals(emptyList<String>(), rig.moves)
+            assertEquals(emptyMap<String, Boolean>(), rig.helper.muted)
+
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst), rig.moves)
+            assertEquals(mapOf(CHAT to true), rig.helper.muted)
+        }
+
+    @Test
+    fun aStartMatchedBeforeTheCancelIsSeenStaysMatchedWithTheSpillLeftToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r6 S1 aStartMatchedDuringTheCancelledRereadStillVouchesOnTheNextLook, the
+            // checks' bound (C r7 C7-1): tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that
+            // fits both is made as the helper's pid is read for task 8's match, after the check
+            // before it, and the caller is cancelled then. The check before task 8 counts as tried
+            // sees it: task 8 is not moved, and the next look judges it again. The start stays
+            // matched with task 8 and vouches for it: task 8 is left. Cancelled before the check
+            // before the match, the next look matches the start with task 7 and moves task 8 back
+            // (aCallerCancelledAsTheNextSpillIsReadAgainMatchesNoStartWithIt).
+            rig.inner.during = {
+                rig.up(rig.spill)
+                rig.up(rig.spill.copy(taskId = 8, at = SINCE + 400))
+            }
+            var caller: Job? = null
+            var pidReads = 0
+            val helper =
+                object : HelperCore by rig.helper {
+                    override val pid: Int
+                        get() {
+                            pidReads++
+                            if (pidReads == 4) {
+                                rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+                                caller?.cancel()
+                            }
+                            return rig.helper.pid
+                        }
+                }
+            val watch = watch(rig.system, helper)
+            val acting = launch { watch.act(rig.tap, null) }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals("the pid read for two verdicts, then before two moves", 4, pidReads)
+            assertEquals(listOf(moveFirst), rig.moves)
+
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals("task 8 left with the user", listOf(moveFirst), rig.moves)
+            assertEquals(mapOf(CHAT to true), rig.helper.muted)
         }
 
     @Test

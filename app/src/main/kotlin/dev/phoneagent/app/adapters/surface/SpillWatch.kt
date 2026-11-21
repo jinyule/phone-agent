@@ -213,7 +213,9 @@ private class MainDisplayWatch(
      * those not judged before are not judged: the next look in their window judges them again
      * ([SpillLedger.untried]), and the cancellation or the exception goes on. The caller's coroutine
      * is checked once the local reads return, before any arrival is matched with a start of this
-     * app, and again before the verdicts are given.
+     * app, and again before the verdicts are given. A check that sees it cancelled stops there; a
+     * start matched with an arrival before that stays matched ([UserTaps.launchedForUser]): only
+     * the arrivals are given back, and the start vouches for its arrival when it is judged again.
      */
     suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
         val arrivals =
@@ -287,10 +289,12 @@ private class MainDisplayWatch(
      * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
      *
      * The caller's coroutine is checked before each read, after it before the spill is matched
-     * with a start of this app, and before the spill counts as tried, so before its move: once it
-     * is cancelled, or a read throws, no other spill is read nor moved, one moved before is muted,
-     * and the cancellation or the exception goes on. [tried] counts the spills tried, in order:
-     * once cut short, those after them are not judged ([movedBack]).
+     * with a start of this app, and before the spill counts as tried, so before its move: once a
+     * check sees it cancelled, or a read throws, no other spill is read nor moved, one moved before
+     * is muted, and the cancellation or the exception goes on. A start matched with the spill before
+     * the check saw the cancellation stays matched ([UserTaps.launchedForUser]): the next look
+     * judges the spill again, and the start vouches for it. [tried] counts the spills tried, in
+     * order: once cut short, those after them are not judged ([movedBack]).
      *
      * An accepted gap (phase1 §3.8): the read again asks for the spill at hand only. When this app's
      * start of an app with two spills here is seen only as the first one is tried, the read again
