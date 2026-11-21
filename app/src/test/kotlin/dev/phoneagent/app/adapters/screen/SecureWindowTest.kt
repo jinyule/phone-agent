@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
 
 /**
  * FLAG_SECURE is found by capturing the top application window alone before a frame, and the
- * window's snapshots say so afterwards (fix list r1 S1).
+ * window's snapshots say so afterwards.
  */
 @RunWith(AndroidJUnit4::class)
 class SecureWindowTest {
@@ -64,7 +64,7 @@ class SecureWindowTest {
     @Test
     fun aWindowThatDroppedFlagSecureIsNoLongerSecureForAConsumerThatSkipsFramesOfSecureScreens() =
         runTest {
-            // Fix list r2 S5 (Codex R2-S3): WP06 takes a frame only when the snapshot is not SECURE.
+            // WP06 takes a frame only when the snapshot is not SECURE.
             host.takeWindowShot = { Screenshot.Secure }
             val port = mainPort(host)
             val observe =

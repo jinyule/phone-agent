@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 
 /**
  * A control whose nodes repeat its own label (a button "Like" holding a text "Like", as Compose
- * and many View buttons report it) is told apart by that label once (fix list r4 B1): the
+ * and many View buttons report it) is told apart by that label once: the
  * repeat is no more of what tells rows apart. Read by the real walker; the negatives assert that
  * nothing on the device was touched.
  */
@@ -80,7 +80,7 @@ class RepeatedLabelTest {
     @Test
     fun aRowCutDownToAControlThatRepeatsItsLabelIsStale() =
         runTest {
-            // Codex r4 B1: two screens with the same residue; nothing but the Like tells the row.
+            // Two screens with the same residue; nothing but the Like tells the row.
             host.show(cutRow())
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -123,7 +123,7 @@ class RepeatedLabelTest {
     @Test
     fun aControlThatRepeatsItsLabelIsTakenWithTheTextBeforeIt() =
         runTest {
-            // Fix list r4 B1, rule 2: counted twice, the Add was a row of its own, told by "Add" only.
+            // Rule 2: counted twice, the Add was a row of its own, told by "Add" only.
             host.show(flat("Kettle"))
             val port = mainPort(host)
             val s1 = port.snapshot()

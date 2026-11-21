@@ -121,7 +121,7 @@ class AndroidAppCatalogFailureTest {
     @Test
     fun aCancellationIsPassedOnNotSwallowed() =
         runTest {
-            // Codex r1 S1 / Claude x6 / fix list S4: a CancellationException is a RuntimeException too.
+            // A CancellationException is a RuntimeException too.
             installMailAndService()
             FailingPackageManager.failing = setOf(ManagerCall.LAUNCHER_QUERY)
             FailingPackageManager.failure = { CancellationException("stop") }

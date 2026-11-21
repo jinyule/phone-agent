@@ -177,7 +177,7 @@ class RefCarrierTest {
 
     @Test
     fun anElementInNoListKeepsItsRefOnlyWhileItsWindowHoldsTheSameLabels() {
-        // Fix list r3 B1 rule 1: a line coming, going or replaced, a number changing, all count.
+        // Rule 1: a line coming, going or replaced, a number changing, all count.
         val first = first(ok("Delete Ada?", "OK"))
 
         assertEquals(first.refs, first.then(ok("Delete Ada?", "OK")).refs)

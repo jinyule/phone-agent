@@ -12,7 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * The text-entry levels do not damage a field when they cannot place the cursor (fix list r1 B6).
+ * The text-entry levels do not damage a field when they cannot place the cursor.
  */
 @RunWith(AndroidJUnit4::class)
 class EntryLevelsSafetyTest {
@@ -71,7 +71,7 @@ class EntryLevelsSafetyTest {
     @Test
     fun theInputConnectionDoesNotCommitWhenTheCursorCannotBePlaced() =
         runTest {
-            // Claude x4: ACTION_SET_SELECTION refused; " world" would land wherever the cursor is.
+            // ACTION_SET_SELECTION refused; " world" would land wherever the cursor is.
             field.log.answer = { action, _ -> action != AccessibilityNodeInfo.ACTION_SET_SELECTION }
             val ime = Ime()
             val host = FakeHost().apply { this.ime = ime }
@@ -110,7 +110,7 @@ class EntryLevelsSafetyTest {
     @Test
     fun pasteDoesNotPasteWhereTheSelectionDidNotGo() =
         runTest {
-            // Fix list r2 S3 (Codex R2-S1): the editor says yes to SET_SELECTION, the cursor stays at 0.
+            // The editor says yes to SET_SELECTION, the cursor stays at 0.
             field.setTextSelection(0, 0)
             for (request in listOf(
                 TextEntry.Request(" world", append = true, before = "Hello"),
@@ -129,7 +129,7 @@ class EntryLevelsSafetyTest {
     @Test
     fun pasteDoesNotTrustASelectionItCouldNotReadAgain() =
         runTest {
-            // Fix list r3 S3 (Codex r3 S2): SET_SELECTION says yes, then the node cannot be refreshed;
+            // SET_SELECTION says yes, then the node cannot be refreshed;
             // the selection it still holds is from before.
             field.setTextSelection(0, 5)
             shadowOf(field).setRefreshReturnValue(false)
@@ -147,7 +147,7 @@ class EntryLevelsSafetyTest {
     @Test
     fun pasteDoesNotReplaceAPasswordWhoseLengthItCannotKnow() =
         runTest {
-            // Fix list r3 S2 (Claude r3 S2): the password is "oldpw"; accessibility shows nothing, or a
+            // The password is "oldpw"; accessibility shows nothing, or a
             // mask shorter than it. Selecting that many characters would paste beside the rest.
             for (shows in listOf(null, "••••")) {
                 val password =

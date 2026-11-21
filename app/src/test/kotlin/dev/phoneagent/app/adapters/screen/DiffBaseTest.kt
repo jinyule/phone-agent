@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** What an action's diff is against (fix list r1 B2). */
+/** What an action's diff is against. */
 @RunWith(AndroidJUnit4::class)
 class DiffBaseTest {
     private val host = FakeHost()
@@ -19,7 +19,6 @@ class DiffBaseTest {
     @Test
     fun aForgottenBaseScreenGivesNoDiffRatherThanAnotherBase() =
         runTest {
-            // Codex r1 B3 / Claude x2.
             host.show(button("Alice", Rect(0, 1000, 500, 1100)))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -47,7 +46,7 @@ class DiffBaseTest {
     @Test
     fun withoutABaseScreenTheDiffIsAgainstTheLatestOne() =
         runTest {
-            // A row added to a list; a label added outside lists would renumber the window (r3 B1).
+            // A row added to a list; a label added outside lists would renumber the window.
             host.show(people("Alice"))
             val port = mainPort(host)
             val latest = port.snapshot()

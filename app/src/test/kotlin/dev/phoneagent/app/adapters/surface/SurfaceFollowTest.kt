@@ -37,7 +37,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * How [HelperSurfaces] follows the helper and the accessibility service (WP14 r1 B-S2): each probe
+ * How [HelperSurfaces] follows the helper and the accessibility service: each probe
  * in its own job, which a change to another helper or connection cancels without waiting for it;
  * a failure while following is PROBE_FAILED naming only the exception's class, and the next change
  * is followed as usual.

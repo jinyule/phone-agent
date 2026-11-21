@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The late check of the last watch after the next one opened (WP14 C r2, C-S1): what comes up on
+ * The late check of the last watch after the next one opened: what comes up on
  * the main display as the next action starts is in one of the two watches, and each arrival is
  * judged by the watch whose window it is in.
  */

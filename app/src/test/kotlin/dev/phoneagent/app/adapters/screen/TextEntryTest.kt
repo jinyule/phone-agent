@@ -65,7 +65,7 @@ class TextEntryTest {
     @Test
     fun aFieldThatAlreadyShowsTheRequestRunsNoLevel() =
         runTest {
-            // Fix list r2 B2: typing it again would only fall through every level and fail.
+            // Typing it again would only fall through every level and fail.
             for ((before, request) in listOf(
                 "hello" to request("hello", before = "hello"),
                 "555-1234" to request("5551234", before = "555-1234", formatting = TextEntry.Formatting.SEPARATORS),
@@ -81,7 +81,7 @@ class TextEntryTest {
                 assertEquals(before, emptyList<String>(), field.log)
             }
 
-            // Fix list r3 S1: only a field that formats its text is taken as showing it formatted.
+            // Only a field that formats its text is taken as showing it formatted.
             for ((before, request) in listOf(
                 "555-1234" to request("5551234", before = "555-1234"),
                 "New York" to request("NewYork", before = "New York"),
@@ -239,7 +239,7 @@ class TextEntryTest {
         assertTrue(separators.matches("+1 (555) 010-9999", "+15550109999"))
         assertFalse(separators.matches("+1 (555) 010-9998", "+15550109999"))
         assertFalse(separators.matches(null, ""))
-        // Fix list r4 C2: in a number, a minus sign is not formatting; spaces are.
+        // In a number, a minus sign is not formatting; spaces are.
         val spaces = TextEntry.Formatting.SPACES
         assertTrue(spaces.matches("1 000 000", "1000000"))
         assertFalse(spaces.matches("-5", "5"))

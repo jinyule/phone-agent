@@ -41,7 +41,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * The capability of [HelperSurfaces] (WP14 design §5.1, C1; decisions "补充"): the Android version,
+ * The capability of [HelperSurfaces]: the Android version,
  * the helper, the accessibility service, and the probe ([SurfaceProber]) with its window check.
  */
 @RunWith(AndroidJUnit4::class)
@@ -60,7 +60,7 @@ class SurfaceCapabilityTest {
         runCurrent()
     }
 
-    // Capability (C1)
+    // Capability
 
     @Test
     fun beforeAndroid14ItIsTooOldAndNoHelperIsProbed() =
@@ -129,7 +129,7 @@ class SurfaceCapabilityTest {
         runTest {
             val unseen = FakeHost().apply { showWindow = { ProbeOverlay.Shown {} } }
             val refused = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: not trusted") } }
-            // WP14 r1 B-S11: another app's window there (a Presentation) is not the probe's overlay.
+            // Another app's window there (a Presentation) is not the probe's overlay.
             val presentation = FakeHost()
             presentation.showWindow = { displayId ->
                 val root = node("android.widget.FrameLayout", Rect(0, 0, 360, 720))
@@ -169,7 +169,7 @@ class SurfaceCapabilityTest {
     @Test
     fun aProbeWindowRequestNeverAnsweredFailsTheProbeOnceTheWindowWaitIsOver() =
         runTest {
-            // A service whose main thread is stuck: the first request counts too (WP14 r2 S3).
+            // A service whose main thread is stuck: the first request counts too.
             device.host = StuckWindows()
             val surfaces = surfaces()
             val timedOut =
@@ -232,7 +232,7 @@ class SurfaceCapabilityTest {
     fun aWindowRefusedWhileAccessibilityHasNoTokenForTheNewDisplayYetIsTriedAgainWithinTheWait() =
         runTest {
             // Accessibility adds the service's overlay token for a new display a little after the
-            // display exists (WP14 B, run6: refused 3 ms after the helper created it).
+            // display exists (seen on a device: refused 3 ms after the helper created it).
             val host = FakeHost()
             val show = host.showWindow
             var tries = 0
@@ -392,7 +392,7 @@ class SurfaceCapabilityTest {
             assertTrue(surfaces.agentDisplay(task) is SurfaceAllocation.Ready)
         }
 
-    // agentDisplay while a probe is under way (B-S2, B-S3)
+    // agentDisplay while a probe is under way
 
     /**
      * agentDisplay asked while the probe of a new helper over [host] is under way: the capability

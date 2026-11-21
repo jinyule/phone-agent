@@ -20,7 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * What a row is, and what tells two rows apart (fix list r2 B1): every label of the row counts,
+ * What a row is, and what tells two rows apart: every label of the row counts,
  * also beyond the first few and beyond any length, also where the row is clipped; a card outside
  * any list is a row too, and so is the only row of a list.
  */
@@ -75,7 +75,6 @@ class RowIdentityTest {
     @Test
     fun aRowReplacedInPlaceThatDiffersOnlyFromItsFourthLabelOnIsStale() =
         runTest {
-            // Claude r2 B1 (a) / Codex R2-B1.
             host.show(shop(listOf("Kettle"), top = 300))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -138,7 +137,7 @@ class RowIdentityTest {
     @Test
     fun aControlNextToATickingTimeIsStale() =
         runTest {
-            // The cost the user accepted (fix list r3 B1): any label of the window outside lists counts,
+            // The cost the user accepted: any label of the window outside lists counts,
             // numbers too, so a control beside a clock goes stale as the clock ticks.
             host.show(player("0:12"))
             val port = mainPort(host)
@@ -170,7 +169,7 @@ class RowIdentityTest {
     @Test
     fun aRowInsertedOnTopBetweenPlanAndActionMakesTheRefStale() =
         runTest {
-            // Claude r2 B1 (b): Kettle's button lands where Toaster's was.
+            // Kettle's button lands where Toaster's was.
             host.show(shop(listOf("Kettle", "Toaster"), top = 300))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -186,7 +185,7 @@ class RowIdentityTest {
     @Test
     fun aRowInsertedOnTopDoesNotHandItsRefsToAnotherProduct() =
         runTest {
-            // Claude r2 B1 (c): WP06's diff pairs by ref; a ref must not move to another product.
+            // WP06's diff pairs by ref; a ref must not move to another product.
             val full = SnapshotOptions(detail = SnapshotDetail.FULL)
             host.show(shop(listOf("Kettle", "Toaster"), top = 300))
             val port = mainPort(host)
@@ -204,7 +203,7 @@ class RowIdentityTest {
     @Test
     fun labelsThatShareTheirFirst64CharactersStillTellRowsApart() =
         runTest {
-            // Codex R2-B1: the labels differ only after the 64th character.
+            // The labels differ only after the 64th character.
             val feed = Feed()
             val prefix = "x".repeat(64)
             host.show(feed.list(listOf("${prefix}Bob"), top = 300))
@@ -221,7 +220,7 @@ class RowIdentityTest {
     @Test
     fun aCardOutsideAnyListIsARow() =
         runTest {
-            // Codex R2-B2 (a): an anonymous card that no list holds.
+            // An anonymous card that no list holds.
             val card = { person: String, like: AccessibilityNodeInfo ->
                 node("android.widget.LinearLayout", Rect(0, 300, 1000, 400)).with(
                     node("android.widget.TextView", Rect(0, 300, 600, 400)) { text = person },
@@ -243,7 +242,7 @@ class RowIdentityTest {
     @Test
     fun theOnlyRowOfAListIsARowEvenWhenItFillsTheList() =
         runTest {
-            // Codex R2-B2 (b): a full-page feed (short videos, a pager) shows one row at a time.
+            // A full-page feed (short videos, a pager) shows one row at a time.
             val page = { person: String, like: AccessibilityNodeInfo ->
                 node("androidx.recyclerview.widget.RecyclerView", Rect(0, LIST_TOP, 1000, LIST_BOTTOM)) {
                     isScrollable = true
@@ -331,7 +330,7 @@ class RowIdentityTest {
 
     private fun cardScrolledUp(clickable: Boolean) =
         runTest {
-            // Claude r2 S1 P2: scrolled up 150 px, Ada's author and time are clipped away.
+            // Scrolled up 150 px, Ada's author and time are clipped away.
             host.show(cards(listOf("Ada", "Bob", "Cy"), top = LIST_TOP, clickable))
             val port = mainPort(host)
             val full = SnapshotOptions(detail = SnapshotDetail.FULL)
@@ -384,7 +383,7 @@ class RowIdentityTest {
     @Test
     fun productsOfASectionWhoseTitleScrolledOutOfViewKeepTheirRefs() =
         runTest {
-            // Claude r2 S1 P3: the "Deals" title is clipped away; its products are fully visible.
+            // The "Deals" title is clipped away; its products are fully visible.
             host.show(sections(top = LIST_TOP))
             val port = mainPort(host)
             val s1 = port.snapshot()

@@ -20,7 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Element identity across screens (fix list r1 B1, B8): a ref names one element for as long as
+ * Element identity across screens: a ref names one element for as long as
  * the port can tell it is the same one; when it cannot (same name, same view id, other row), the
  * element gets a new ref and the old ref is void. WP06's diff pairs screens only by ref.
  */
@@ -37,7 +37,7 @@ class RefIdentityTest {
     @Test
     fun aLikeScrolledUpOneRowKeepsItsRefAndTheRefNeverHitsTheNextRow() =
         runTest {
-            // Claude r1 p1 / Codex r1 B1: every row has the same "Like" (same view id).
+            // Every row has the same "Like" (same view id).
             val list = feed.list(listOf("Ada", "Bob", "Cy", "Dee"), top = 300)
             host.show(list)
             list.log.answer = { action, _ ->
@@ -64,7 +64,7 @@ class RefIdentityTest {
     @Test
     fun aRowInsertedOnTopShiftsTheOthersWithoutTakingTheirRefs() =
         runTest {
-            // Claude r1 p2: a new row on top, everything 50 px lower; no element stays in place.
+            // A new row on top, everything 50 px lower; no element stays in place.
             host.show(feed.list(listOf("Ada", "Bob"), top = 300))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -111,7 +111,7 @@ class RefIdentityTest {
     @Test
     fun aRowInsertedBetweenPlanAndActionMakesTheRefStale() =
         runTest {
-            // Claude r1 p1b: Ada's Like lands exactly where Bob's was.
+            // Ada's Like lands exactly where Bob's was.
             host.show(feed.list(listOf("Ada", "Bob"), top = 300))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -127,7 +127,7 @@ class RefIdentityTest {
     @Test
     fun aButtonReplacedInPlaceByAnotherViewIsStale() =
         runTest {
-            // Codex r1 B2: same window, role, name and place; another view id.
+            // Same window, role, name and place; another view id.
             host.show(button("OK", Rect(0, 1000, 500, 1100), viewId = "save"))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -143,7 +143,7 @@ class RefIdentityTest {
     @Test
     fun aRowReplacedInPlaceByAnotherPersonIsStale() =
         runTest {
-            // Codex x1-1: Bob's row becomes Ada's; the Like keeps window, role, name, view id and place.
+            // Bob's row becomes Ada's; the Like keeps window, role, name, view id and place.
             host.show(feed.list(listOf("Bob"), top = 300))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -182,7 +182,7 @@ class RefIdentityTest {
     @Test
     fun refsSurviveAnActionBetweenTwoFullSnapshots() =
         runTest {
-            // Claude r1 S2 / Codex x1-2: FULL, tap OK, FULL again; nothing on screen changes.
+            // FULL, tap OK, FULL again; nothing on screen changes.
             val panel =
                 node("android.widget.LinearLayout", Rect(0, 0, 1000, 900)).with(
                     node("android.view.View", Rect(0, 0, 500, 400)),

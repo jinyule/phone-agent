@@ -62,7 +62,7 @@ class ChangeWatchTest {
     @Test
     fun aChangeIsTheFirstRelevantEventAndThenTheDisplaySettles() =
         runTest {
-            // Fix list r2 S4: the first relevant event at 200 (100 is not), more until 1_000.
+            // The first relevant event at 200 (100 is not), more until 1_000.
             emitAt(100, event = A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, APP, null, windowId = 9))
             emitAt(
                 200,

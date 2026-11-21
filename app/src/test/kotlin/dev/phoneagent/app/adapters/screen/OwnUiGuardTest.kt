@@ -39,7 +39,7 @@ class FocusShadow : ShadowAccessibilityNodeInfo() {
     }
 }
 
-/** The own-UI guard also covers actions without a target (fix list r1 B3). */
+/** The own-UI guard also covers actions without a target. */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [FocusShadow::class])
 class OwnUiGuardTest {
@@ -141,7 +141,7 @@ class OwnUiGuardTest {
     @Test
     fun aScrollWithoutTargetIsRefusedWhileItsOwnWindowIsInFront() =
         runTest {
-            // Fix list r2 S2 (Codex R2-B6): the app's list is still partly visible below PhoneAgent's window.
+            // The app's list is still partly visible below PhoneAgent's window.
             val list =
                 node("androidx.recyclerview.widget.RecyclerView", Rect(0, 0, 1000, 2000)) {
                     isScrollable = true
@@ -163,7 +163,7 @@ class OwnUiGuardTest {
     @Test
     fun aTapOnItsOwnBarShapedSystemWindowIsRefused() =
         runTest {
-            // Fix list r2 S6 (Claude r2 S3): a full-width strip at the bottom edge, of type
+            // A full-width strip at the bottom edge, of type
             // TYPE_SYSTEM like a navigation bar, but PhoneAgent's own (a future floating control).
             val strip = Rect(0, 1850, 1000, 2000)
             val own =

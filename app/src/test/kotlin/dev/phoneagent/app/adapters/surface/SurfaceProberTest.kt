@@ -15,7 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** [SurfaceProber]'s probe window when the probe is cancelled as the window shows (WP14 r2 S2). */
+/** [SurfaceProber]'s probe window when the probe is cancelled as the window shows. */
 @RunWith(AndroidJUnit4::class)
 class SurfaceProberTest {
     /**

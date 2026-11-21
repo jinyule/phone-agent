@@ -48,7 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * [HelperSurfaces]' take-back under core's real runtime (WP14 r2 B): where the session log's
+ * [HelperSurfaces]' take-back under core's real runtime: where the session log's
  * handoff/moved records put the app when the helper changes during the take-back, on both of the
  * runtime's ways back (the user answers, or the tool cuts the handoff off).
  */

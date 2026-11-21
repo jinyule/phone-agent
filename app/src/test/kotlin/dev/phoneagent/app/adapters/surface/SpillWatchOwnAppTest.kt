@@ -15,8 +15,8 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * This app's own page on the main display opening another app for the user while an action runs
- * (WP14 C r2, S1): neither a spill nor the user's app in use; this app's other clicks are still not
+ * This app's own page on the main display opening another app for the user while an action runs:
+ * neither a spill nor the user's app in use; this app's other clicks are still not
  * the user's hand.
  */
 @RunWith(AndroidJUnit4::class)

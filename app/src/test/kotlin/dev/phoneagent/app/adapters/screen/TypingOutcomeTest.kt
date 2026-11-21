@@ -31,9 +31,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * What typing reports when the field does not end up showing the request (fix list r1 B5), how
- * password fields are appended to (B7) and typed over (r4 C4), and a clipboard that could not be
- * restored (S3).
+ * What typing reports when the field does not end up showing the request, how
+ * password fields are appended to and typed over, and a clipboard that could not be
+ * restored.
  */
 @RunWith(AndroidJUnit4::class)
 class TypingOutcomeTest {
@@ -107,8 +107,8 @@ class TypingOutcomeTest {
     @Test
     fun aFieldThatAlreadyShowsTheRequestIsSubmittedWithoutTouchingItOrTheClipboard() =
         runTest {
-            // Fix list r2 B2 (Claude r2 B2 / Codex R2-B3): already right, as shown, as formatted, or empty.
-            // The formatted one is a phone field (fix list r3 S1): only there does formatting count.
+            // Already right, as shown, as formatted, or empty.
+            // The formatted one is a phone field: only there does formatting count.
             for ((shows, typed) in listOf("hello" to "hello", "555-1234" to "5551234", "" to "")) {
                 val field =
                     field {
@@ -129,7 +129,7 @@ class TypingOutcomeTest {
     @Test
     fun aFieldOtherThanANumberThatDiffersOnlyInSpacesOrDashesIsTypedInto() =
         runTest {
-            // Fix list r3 S1 (Claude r3 S1): before typing, the app has formatted nothing yet; a
+            // Before typing, the app has formatted nothing yet; a
             // text field that does not show exactly the request needs it typed.
             val table =
                 listOf(
@@ -171,9 +171,9 @@ class TypingOutcomeTest {
     @Test
     fun aMinusSignInANumberFieldIsTheNumbersNotFormatting() =
         runTest {
-            // Fix list r4 C2 (Claude r4 S-2): in a signed number field showing the request with its sign
-            // flipped, the request is typed (g1); an unsigned one whose app drops the minus sign has not
-            // taken "-5" (g2). The field ends up showing the request, or nothing is submitted.
+            // In a signed number field showing the request with its sign
+            // flipped, the request is typed; an unsigned one whose app drops the minus sign has not
+            // taken "-5". The field ends up showing the request, or nothing is submitted.
             val signed = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             val table =
                 listOf(
@@ -219,7 +219,7 @@ class TypingOutcomeTest {
     @Test
     fun aFieldThatShowsOtherTextFailsWithWhatItShowsAndIsNotSubmitted() =
         runTest {
-            // Codex r1 B6 / Claude x3c: the field takes four digits only.
+            // The field takes four digits only.
             val field = field()
             field.log.answer = { action, args ->
                 if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
@@ -281,7 +281,6 @@ class TypingOutcomeTest {
     @Test
     fun appendingToAMaskedPasswordNeverSendsTheMask() =
         runTest {
-            // Claude r1 p4 / Codex r1 B7.
             val field =
                 field {
                     isPassword = true
@@ -357,7 +356,7 @@ class TypingOutcomeTest {
     @Test
     fun aPasswordReplacedThroughTheInputConnectionIsTypedOnlyOverAllOfIt() =
         runTest {
-            // Fix list r3 S2 (Claude r3 S2): the password is "oldpw"; the field refuses SET_TEXT, and
+            // The password is "oldpw"; the field refuses SET_TEXT, and
             // the editor ignores select-all, so a commit would land beside the old password.
             val field =
                 field {
@@ -393,7 +392,7 @@ class TypingOutcomeTest {
     @Config(shadows = [InputMethodShadow::class, ConnectionShadow::class])
     fun aPasswordIsTypedOverWhollyOrNotAtAllWhateverTheEditorTellsOfIt() =
         runTest {
-            // Fix list r4 C4 (Claude r5 S-1, Codex r5 S1), through the service's own input connection as
+            // Through the service's own input connection as
             // built: the password is "oldpw", SET_TEXT is refused, the editor ignored select-all and
             // tells the text around its selection as each row has it, telling less than asked in some.
             // The field ends as "newpw", or nothing is committed and nothing submitted.
@@ -442,7 +441,7 @@ class TypingOutcomeTest {
     @Test
     fun aPasswordThatCannotBeReadIsNotPastedBesideItself() =
         runTest {
-            // Fix list r3 S2 (Claude r3 S2): no input connection, SET_TEXT refused, the clipboard readable.
+            // No input connection, SET_TEXT refused, the clipboard readable.
             val field =
                 field {
                     isPassword = true
@@ -462,7 +461,7 @@ class TypingOutcomeTest {
     @Test
     fun appendingToAPasswordGoesOnlyAtTheEndTheEditorConfirms() =
         runTest {
-            // Fix list r2 B3 (Codex R2-B4): the password is "secret"; accessibility shows nothing, or a
+            // The password is "secret"; accessibility shows nothing, or a
             // mask shorter than the password. Neither length is where the password ends.
             for (shows in listOf(null, "••••")) {
                 val field =
@@ -512,7 +511,7 @@ class TypingOutcomeTest {
     @Test
     fun aPasteThatCannotGiveTheClipboardBackSaysSoAndIsNotSubmitted() =
         runTest {
-            // Claude r1 x7 / fix list S3: the text is in, the user's clip is not back.
+            // The text is in, the user's clip is not back.
             val field = field()
             field.log.answer = { action, _ ->
                 if (action == AccessibilityNodeInfo.ACTION_PASTE) field.text = "Bye"

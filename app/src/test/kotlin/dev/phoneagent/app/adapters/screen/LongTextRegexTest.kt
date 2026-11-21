@@ -26,7 +26,7 @@ private const val SMALL_STACK = 256L * 1024
 
 /**
  * The regexes of app/src/main against long text from the model, the screen or the package
- * manager (fix list fwd, the regex sweep): a regex that repeats a group (`(…)+`, `(?:…)*`)
+ * manager: a regex that repeats a group (`(…)+`, `(?:…)*`)
  * recurses once per repeat on the JVM, which a few thousand repeats overflow. Each check runs on a
  * thread with a small stack, after a short warm-up on the test thread.
  *
@@ -80,7 +80,7 @@ class LongTextRegexTest {
     @Test
     fun anInstalledPackageOfManyPartsIsCheckedWithoutRecursion() {
         // The package manager's names reach core's AppEntry too, checked there without a regex
-        // since fix05 (core.ports isPackageName); before, AppEntry's init overflowed here.
+        // (core.ports isPackageName); before, AppEntry's init overflowed here.
         val name = dotted(LONG)
         for (pkg in listOf(name, "$name!")) {
             shadowOf(context.packageManager).installPackage(

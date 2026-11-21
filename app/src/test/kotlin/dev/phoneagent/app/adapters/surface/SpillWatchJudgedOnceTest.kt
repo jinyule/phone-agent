@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * That each arrival the watch reads is acted on once (WP14 C r2, C-S2): another arrival in the
+ * That each arrival the watch reads is acted on once: another arrival in the
  * millisecond of one judged before, or recorded after it with an earlier stamp, is still judged.
  * The helper stamps an arrival with the time it read before it took its log's lock.
  */

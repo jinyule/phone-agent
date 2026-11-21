@@ -42,8 +42,8 @@ private class CountingList<T>(
 }
 
 /**
- * A Like below nodes the read may leave out (out of view) whose context changes after the plan
- * (fix list fwd B1b): its ref is carried and matched as it would be were those nodes kept. Each
+ * A Like below nodes the read may leave out (out of view) whose context changes after the plan:
+ * its ref is carried and matched as it would be were those nodes kept. Each
  * shape runs with them kept and with them left out, at both details, and the two must agree cell
  * by cell. Read by the real walker; each table runs every cell and then fails with all the cells
  * that went wrong.
@@ -433,7 +433,7 @@ class LeftOutAncestorTest {
 
     @Test
     fun pairingAndExplainingAStaleRefReadEachNodeABoundedNumberOfTimes() {
-        // A count, not a clock (fix list fwd2 B1.5): pairing the 3280 nodes with those of the same
+        // A count, not a clock: pairing the 3280 nodes with those of the same
         // screen, or of one whose root changed (nothing pairs), and then explaining why the deepest
         // button is stale (80 nodes above it, none paired), read each node at most READS_PER_NODE
         // times.

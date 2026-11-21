@@ -335,7 +335,7 @@ class HelperAutoLaunchTest {
     @Test
     fun `an early exit that reaches the limit during the wait launches no more`() =
         runTest {
-            // Codex r2: a handoff 1 s before the death, and both at once.
+            // A handoff 1 s before the death, and both at once.
             fun limits() = ShadowLog.getLogs().count { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=1" }
             for (lived in listOf(1_000L, 0L)) {
                 starts.clear()

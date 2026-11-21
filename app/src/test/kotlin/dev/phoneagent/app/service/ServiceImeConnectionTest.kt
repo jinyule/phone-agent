@@ -136,9 +136,9 @@ internal fun boundServiceIme(): ServiceImeConnection {
 
 /**
  * [ServiceImeConnection.selectAll] as built, against the platform's input connection with only
- * the editor's answers replaced (fix list r4 S1): all is selected only when the editor's text
+ * the editor's answers replaced: all is selected only when the editor's text
  * around the selection shows nothing before it from the very start, and nothing after it; and
- * [ServiceImeConnection.commitThroughEnd], which deletes what the editor did not tell after it (C4).
+ * [ServiceImeConnection.commitThroughEnd], which deletes what the editor did not tell after it.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [InputMethodShadow::class, ConnectionShadow::class])
@@ -161,7 +161,7 @@ class ServiceImeConnectionTest {
         assertEquals(true, ime.selectAll())
         assertEquals("select-all was asked for", listOf(ConnectionShadow.SELECT_ALL), ConnectionShadow.calls)
 
-        // Codex r4 S1: only "pw" selected; the text around it starts at offset 3, after "old".
+        // Only "pw" selected; the text around it starts at offset 3, after "old".
         editor(3..4, SurroundingText("pw", 0, 2, 3))
         assertEquals("a selection from offset 3", false, ime.selectAll())
 
@@ -186,7 +186,7 @@ class ServiceImeConnectionTest {
 
     @Test
     fun typingThroughTheEndDeletesWhatFollowsTheTextTypedAndNothingBeforeIt() {
-        // Fix list r4 C4: "old" of "oldpw" selected, as an editor that did not tell the "pw" after it has.
+        // "old" of "oldpw" selected, as an editor that did not tell the "pw" after it has.
         editor(0..2, SurroundingText("old", 0, 3, 0))
         assertEquals(true, ime.commitThroughEnd("newpw"))
         assertEquals("newpw", ConnectionShadow.content)
@@ -209,7 +209,7 @@ class ServiceImeConnectionTest {
     @Test
     fun aPasswordOnlyPartlySelectedIsNotTypedOver() =
         runTest {
-            // Codex r4 S1, end to end through the input-connection level: the editor ignored select-all
+            // End to end through the input-connection level: the editor ignored select-all
             // and kept "pw" selected.
             editor(3..4, SurroundingText("pw", 0, 2, 3))
             val field =

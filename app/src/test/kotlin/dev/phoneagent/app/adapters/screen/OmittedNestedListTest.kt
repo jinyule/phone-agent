@@ -23,7 +23,7 @@ private val WHOLE = Rect(0, 300, 1000, 1800)
 
 /**
  * A list nested in a list, beside a child of the outer list that could not be read, that the read
- * leaves out (fix list fwd B1, Codex catch-up B1): what the nested list holds is as unreliable as
+ * leaves out: what the nested list holds is as unreliable as
  * the nested list would be, although the read gives it the outer list as parent. Read by the real
  * walker; each table runs every cell and then fails with all the cells that went wrong.
  */

@@ -268,7 +268,7 @@ class HandoffCrashTest {
     }
 
     /**
-     * Known gap, the order of the r4 review: the connected helper resumes to a restarted app and
+     * Known gap, a second interleaving: the connected helper resumes to a restarted app and
      * its reply is lost; a new helper is admitted next and the app dies right after saving it,
      * before the resumed one was told to stop. Neither the resume nonce the old helper still holds
      * nor the new helper's one-time nonce is live any more: both are refused and nothing is

@@ -98,7 +98,7 @@ class NodeFactsTest {
 
     @Test
     fun onlyCollectionsThatRecycleOrLoadLazilyAreLists() {
-        // Fix list r3 B1 rule 1: a scroll view holds all of its content and is no list.
+        // Rule 1: a scroll view holds all of its content and is no list.
         assertTrue(shapeOf("androidx.recyclerview.widget.RecyclerView").list)
         assertTrue(shapeOf("android.widget.ListView").list)
         assertTrue(shapeOf("androidx.viewpager2.widget.ViewPager2") { isScrollable = true }.list)
@@ -133,7 +133,7 @@ class NodeFactsTest {
 
     @Test
     fun aChildIsCutWhereTheListCanStillScroll() {
-        // Fix list r3 B1 rule 4: a child touching an edge the list can scroll past may have lost
+        // Rule 4: a child touching an edge the list can scroll past may have lost
         // nodes there; so may the first child of a list that can scroll back.
         val both =
             viewport {

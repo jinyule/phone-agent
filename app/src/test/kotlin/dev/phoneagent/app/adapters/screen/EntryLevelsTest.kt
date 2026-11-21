@@ -257,7 +257,7 @@ class EntryLevelsTest {
     @Test
     fun theInputConnectionCommitsOnlyWhereTheCursorWasConfirmed() =
         runTest {
-            // Claude r1 x4: the app keeps the cursor where it was; " world" would land in the middle.
+            // The app keeps the cursor where it was; " world" would land in the middle.
             field.isFocused = true
             val ime = FakeIme(editorPackage = APP, lands = { 1 })
             val host = FakeHost().apply { this.ime = ime }
