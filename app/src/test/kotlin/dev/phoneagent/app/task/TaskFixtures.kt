@@ -165,6 +165,13 @@ internal class FakeTask(
         return FakeRuntime().also { runs += it }
     }
 
+    /** The phase of the last run as of each [close]. */
+    val closes = mutableListOf<Phase>()
+
+    override suspend fun close() {
+        closes += run.phase.value
+    }
+
     override suspend fun log(): SessionLog {
         reads++
         val seen = log.toList()

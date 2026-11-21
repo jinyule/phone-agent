@@ -89,6 +89,7 @@ class NewTaskReclaimTest {
                                 null,
                             ),
                             work,
+                            SurfacePlan.Main(reason = null),
                         )
                     val run =
                         session.start(

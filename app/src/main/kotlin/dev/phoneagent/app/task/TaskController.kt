@@ -40,6 +40,12 @@ internal interface TaskSession {
 
     /** The cards of the task's tools. */
     val cards: StepCards
+
+    /**
+     * Gives back what the task holds (its agent display); called once, after its last run stopped,
+     * when the task is forgotten. Returns once done, also when the caller is cancelled.
+     */
+    suspend fun close()
 }
 
 /** A started task: its session and the runtime of its first run. */
@@ -253,8 +259,9 @@ internal class TaskController(
     /**
      * Forgets the task unless it is busy, so the next command starts a new one. Its run is stopped
      * first ([StopCause.USER]) and waited for until [Phase.Stopped], by when it has closed its log
-     * and ended its coroutines; only then does the view stop following it. A command sent while
-     * the run is waited for stays counted ([TaskView.queued]) and goes to the new task.
+     * and ended its coroutines; only then is the task closed ([TaskSession.close]) and does the
+     * view stop following it. A command sent while the run is waited for stays counted
+     * ([TaskView.queued]) and goes to the new task.
      */
     fun newTask() {
         scope.launch {
@@ -264,6 +271,7 @@ internal class TaskController(
                     if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
                     old.phase.first { it is Phase.Stopped }
                 }
+                session?.close()
                 watching?.cancel()
                 watching = null
                 session = null

@@ -1,0 +1,125 @@
+package dev.phoneagent.app.task
+
+import android.content.Context
+import android.view.Display
+import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.AndroidScreenSystem
+import dev.phoneagent.app.adapters.screen.FramedHost
+import dev.phoneagent.app.adapters.screen.HelperInput
+import dev.phoneagent.app.adapters.screen.HelperScreenSystem
+import dev.phoneagent.app.adapters.screen.ScreenTimings
+import dev.phoneagent.app.adapters.surface.HeldDisplay
+import dev.phoneagent.app.adapters.surface.HelperSurfaces
+import dev.phoneagent.app.adapters.surface.SpillWatch
+import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+/** Where a task runs (phase1 §2.2), chosen once as it starts, before its session exists. */
+internal sealed interface SurfacePlan {
+    /** Gives back what the task holds; returns once done, also when the caller is cancelled. */
+    suspend fun release()
+
+    /**
+     * On [task]'s own agent display [held], which [surfaces] made for it and keeps until [release];
+     * the helper's calls run on [io].
+     */
+    class Agent(
+        val task: TaskId,
+        val surfaces: HelperSurfaces,
+        val held: HeldDisplay,
+        private val io: CoroutineDispatcher = Dispatchers.IO,
+    ) : SurfacePlan {
+        override suspend fun release() {
+            withContext(NonCancellable + io) { surfaces.release(task) }
+        }
+    }
+
+    /**
+     * On the main display, in front of the user. [reason] is why the task has no agent display;
+     * `null` when it was not asked for one.
+     */
+    data class Main(
+        val reason: SurfaceUnavailableReason?,
+    ) : SurfacePlan {
+        override suspend fun release() = Unit
+    }
+}
+
+/** Chooses where a new task runs. */
+internal fun interface SurfacePlanner {
+    /** Where [task] runs; the caller gives back what the plan holds ([SurfacePlan.release]). */
+    suspend fun plan(task: TaskId): SurfacePlan
+}
+
+/**
+ * Runs a task on an agent display from [surfaces] when it gives one, else on the main display for
+ * the reason it gives. A display given whose helper went before [displayOf] found it is given back,
+ * and the task runs on the main display as the helper is not ready. The helper's calls run on [io].
+ */
+internal class DisplayPlanner(
+    private val surfaces: HelperSurfaces,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val displayOf: (TaskId) -> HeldDisplay? = surfaces::displayOf,
+) : SurfacePlanner {
+    override suspend fun plan(task: TaskId): SurfacePlan =
+        withContext(io) {
+            when (val allocation = surfaces.agentDisplay(task)) {
+                is SurfaceAllocation.Unavailable -> {
+                    SurfacePlan.Main(allocation.reason)
+                }
+
+                is SurfaceAllocation.Ready -> {
+                    val held = displayOf(task)
+                    if (held != null) {
+                        SurfacePlan.Agent(task, surfaces, held, io)
+                    } else {
+                        surfaces.release(task)
+                        SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
+                    }
+                }
+            }
+        }
+}
+
+/**
+ * [plan]'s screen port for [task], read with [analyzer]: the main display's, or the agent
+ * display's (its frames, the helper's input, the packages it starts muted) behind a [SpillWatch].
+ */
+internal fun screenPort(
+    context: Context,
+    plan: SurfacePlan,
+    task: TaskId,
+    analyzer: SnapshotAnalyzer,
+): ScreenPort {
+    val system = AndroidScreenSystem(context)
+    if (plan !is SurfacePlan.Agent) {
+        return AndroidScreen(
+            surface = SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN),
+            connection = { AgentAccessibility.host.value },
+            system = system,
+            analyzer = analyzer,
+        )
+    }
+    val held = plan.held
+    val timings = ScreenTimings()
+    val port =
+        AndroidScreen(
+            surface = held.ref,
+            connection = { AgentAccessibility.host.value?.let { FramedHost(it, held.displayId, held.frames) } },
+            system = HelperScreenSystem(system, held.helper) { plan.surfaces.started(task, it) },
+            analyzer = analyzer,
+            options = AndroidScreen.Options(timings = timings, injector = HelperInput(held.helper)),
+        )
+    val options = SpillWatch.Options(config = plan.surfaces.config, timings = timings)
+    return SpillWatch(port, held, { AgentAccessibility.host.value }, system, options)
+}

@@ -80,7 +80,7 @@ internal class HelperSurfaces(
     private val source: HelperSource,
     private val device: SurfaceDevice,
     scope: CoroutineScope,
-    private val config: SurfaceConfig = SurfaceConfig(),
+    val config: SurfaceConfig = SurfaceConfig(),
     io: CoroutineDispatcher = Dispatchers.IO,
 ) : SurfaceManager {
     private val state = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)

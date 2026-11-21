@@ -553,6 +553,27 @@ class TaskControllerTest {
         }
 
     @Test
+    fun aNewTaskClosesTheOldOneOnceItsRunHasStoppedAndOnlyThen() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            finishTurn("a")
+            runCurrent()
+
+            tasks.newTask()
+            runCurrent()
+            val beforeTheStop = task.closes.toList()
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            tasks.newTask()
+            runCurrent()
+
+            assertEquals("not while the run may still use it", emptyList<Phase>(), beforeTheStop)
+            assertEquals("once, with the run stopped", listOf<Phase>(Phase.Stopped(StopCause.USER)), task.closes)
+        }
+
+    @Test
     fun aCommandSentWhileANewTaskWaitsForTheOldRunGoesToTheNewTaskAndIsCountedOnce() =
         runTest {
             val made = mutableListOf<FakeTask>()
