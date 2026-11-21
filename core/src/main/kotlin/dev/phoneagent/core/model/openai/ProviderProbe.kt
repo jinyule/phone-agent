@@ -20,12 +20,14 @@ import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.WireProfile
+import dev.phoneagent.core.model.kind
 import dev.phoneagent.core.model.openai.WireSupport.array
 import dev.phoneagent.core.model.openai.WireSupport.int
 import dev.phoneagent.core.model.openai.WireSupport.obj
 import dev.phoneagent.core.model.openai.WireSupport.str
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -54,32 +56,39 @@ public class ProviderProbe internal constructor(
      * `GET {baseUrl}/models`. `null` when the provider has no listing endpoint (404/405/501); the
      * tool call step still checks the address. Throws [ModelError] for every other failure; the
      * address and header values were checked when [profile] was built, with the HTTP client's rules.
+     *
+     * With ChatGPT plan sign-in the listing is the signed-in account's catalog (Sign in with
+     * ChatGPT, "Models and inference"): an entry whose `visibility` is anything but `"list"` is not
+     * shown (one that says nothing about it is), failures map as plan errors, and a 401 gets one
+     * fresh token from the resolver, then fails as [ModelError.SignInExpired], as in [ResponsesModel].
      */
     public suspend fun listModels(profile: ProviderProfile): List<ListedModel>? =
         listing(profile, adapters.env, adapters.env.secret(profile.credential, rejected = false))?.models
 
-    /** The listing [profile] gives for a request that sends [secret]. */
+    /** The listing [profile] gives for a request that sends [secret] (see [listModels] for the plan). */
     private suspend fun listing(
         profile: ProviderProfile,
         env: AdapterEnv,
         secret: String?,
     ): Listing? {
+        val plan = profile.credential.kind == CredentialKind.CHATGPT_PLAN
         val url = "${profile.baseUrl}/models".toHttpUrl()
         val headers = profile.httpHeaders()
-        val redactor = env.redactor(secret)
-        val exchange = env.exchange(env.get(url, headers, secret), redactor) { it.text(LISTING_LIMIT) }
-        val body =
-            when (exchange) {
-                is Exchange.Done -> {
-                    exchange.value
-                }
-
-                is Exchange.Failed -> {
-                    if (exchange.failure.status in NO_LISTING) return null
-                    throw env.error(exchange.failure, plan = false, redactor)
-                }
-            }
-        return parseListing(body, redactor)
+        var sent = secret
+        // Every secret sent so far: after a refresh the rejected token may still be echoed.
+        var redactor = env.redactor(sent)
+        var refreshed = false
+        while (true) {
+            val exchange = env.exchange(env.get(url, headers, sent), redactor) { it.text(LISTING_LIMIT) }
+            if (exchange is Exchange.Done) return parseListing(exchange.value, redactor, plan)
+            val failure = (exchange as Exchange.Failed).failure
+            if (failure.status in NO_LISTING) return null
+            if (failure.status != Status.UNAUTHORIZED || !plan) throw env.error(failure, plan, redactor)
+            if (refreshed) throw ModelError.SignInExpired()
+            refreshed = true
+            sent = env.secret(profile.credential, rejected = true)
+            redactor = redactor.with(sent)
+        }
     }
 
     /**
@@ -235,7 +244,7 @@ public class ProviderProbe internal constructor(
             val problem = checkTrialCall(reply, token)
             val verified =
                 capabilities.copy(tools = true, verified = capabilities.verified + VerifiedCapability.TOOL_CALL)
-            val models = listing?.models?.filter { redactor.verbatim(it.id.value) != null }
+            val models = listing?.models?.mapNotNull { it.shownWith(redactor) }
             return problem?.let { (trial, text) -> ProbeResult.Failed(ProbeStep.TOOL_CALL, null, text, trial = trial) }
                 ?: ProbeResult.Passed(models, verified, listing?.let { candidate in it.ids }, wire)
         }
@@ -244,6 +253,7 @@ public class ProviderProbe internal constructor(
     private fun parseListing(
         body: String,
         redactor: Redactor,
+        plan: Boolean,
     ): Listing {
         val root =
             try {
@@ -254,10 +264,11 @@ public class ProviderProbe internal constructor(
             }
         val entries =
             root?.array("data") ?: root?.array("models") ?: throw ModelError.BadResponse("model list has no data array")
-        val usable = entries.mapNotNull { entry -> (entry as? JsonObject)?.let(::listed) }
+        val objects = entries.filterIsInstance<JsonObject>()
+        val shown = if (plan) objects.filter { it["visibility"].isForDisplay() } else objects
         return Listing(
-            models = usable.filter { redactor.verbatim(it.id.value) != null }.distinctBy { it.id },
-            ids = usable.mapTo(HashSet()) { it.id },
+            models = shown.mapNotNull(::listed).mapNotNull { it.shownWith(redactor) }.distinctBy { it.id },
+            ids = objects.mapNotNull(::listed).mapTo(HashSet()) { it.id },
         )
     }
 
@@ -276,6 +287,7 @@ public class ProviderProbe internal constructor(
             contextTokens = (entry.int("context_length") ?: entry.int("context_window"))?.takeIf { it > 0 },
             vision = modalities?.let { "image" in it },
             tools = parameters?.let { "tools" in it },
+            displayName = entry.str("display_name")?.trim()?.takeIf(::isDisplayName),
         )
     }
 
@@ -370,6 +382,26 @@ private val NO_LISTING = setOf(404, 405, 501)
 
 /** The message of the trial's failure when the reply echoed a secret ([CredentialEcho.error]). */
 private val ECHOED: String? = CredentialEcho.error().message
+
+/** The plan catalog's `visibility` of the entries meant for display. */
+private val FOR_DISPLAY = JsonPrimitive("list")
+
+private const val DISPLAY_NAME_LIMIT = 256
+
+/** Whether a plan catalog entry with this `visibility` is meant for a model picker: `"list"`, or none given. */
+private fun JsonElement?.isForDisplay(): Boolean = this == null || this == FOR_DISPLAY
+
+/** A name a model picker can show as it is: 1 to 256 characters, no control or format (bidi) characters. */
+private fun isDisplayName(name: String): Boolean =
+    name.length in 1..DISPLAY_NAME_LIMIT &&
+        name.none { Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() }
+
+/**
+ * This entry as it may be shown where [redactor]'s secrets must not appear: `null` when its id
+ * holds one (left out rather than shown rewritten), without its display name when that does.
+ */
+private fun ListedModel.shownWith(redactor: Redactor): ListedModel? =
+    redactor.verbatim(id.value)?.let { copy(displayName = displayName?.let(redactor::verbatim)) }
 
 /** Where "test and save" stopped before the trial call, or the listing it goes on with. */
 private sealed interface FirstStep {
@@ -565,12 +597,15 @@ private class Listing(
  * @property contextTokens context window, or `null`.
  * @property vision accepts images, or `null`.
  * @property tools supports tool calling, or `null`.
+ * @property displayName the listing's `display_name` (the ChatGPT plan catalog has one), to show
+ *   instead of [id]; `null` when there is none, or none a picker can show as it is.
  */
 public data class ListedModel(
     val id: ModelId,
     val contextTokens: Int? = null,
     val vision: Boolean? = null,
     val tools: Boolean? = null,
+    val displayName: String? = null,
 )
 
 /** Which "test and save" step failed. */
