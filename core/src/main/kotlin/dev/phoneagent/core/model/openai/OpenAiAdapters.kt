@@ -10,6 +10,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.ports.Clock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -273,12 +274,15 @@ internal class AdapterEnv(
      */
     fun redactor(secret: String?): Redactor = Redactor(known() + listOfNotNull(secret))
 
-    /** The secret for [credential]; refuses values HTTP headers cannot carry (without echoing them). */
+    /**
+     * The secret for [credential], as sent (trimmed); refuses values HTTP headers cannot carry
+     * (without echoing them). [rejected] is the value a 401 just refused ([CredentialResolver]).
+     */
     suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
+        rejected: String?,
     ): String? {
-        val secret = credentials.secret(credential, rejected)?.trim()
+        val secret = credentials.secret(credential, rejected?.let(::SecretValue))?.value?.trim()
         if (secret != null && secret.any { it < ' ' || it > '~' }) {
             throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
         }

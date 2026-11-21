@@ -6,6 +6,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.openai.Kit.assertBearer
 import dev.phoneagent.core.model.openai.Kit.base
@@ -67,7 +68,7 @@ class ResponsesModelTest {
             server.enqueueSse(completed)
             val keys = Keys("plan-token-old", "plan-token-new")
             model(Kit.PLAN, keys).send(Kit.request(maxOutputTokens = 100))
-            assertEquals(listOf(Kit.PLAN to false, Kit.PLAN to true), keys.asked)
+            assertEquals(listOf(Kit.PLAN to null, Kit.PLAN to SecretValue("plan-token-old")), keys.asked)
             server.next().assertBearer("plan-token-old")
             val retried = server.next()
             retried.assertBearer("plan-token-new")

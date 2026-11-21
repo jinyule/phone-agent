@@ -19,6 +19,7 @@ import dev.phoneagent.core.model.PromptBlock
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.RequestSettings
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.VerifiedCapability
@@ -538,10 +539,14 @@ internal class RecordingCredentials(
 
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? =
+        rejected: SecretValue?,
+    ): SecretValue? =
         credentials.secret(credential, rejected).also { secret ->
-            secret?.trim()?.takeIf { it.isNotEmpty() }?.let { handedOut += it }
+            secret
+                ?.value
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { handedOut += it }
         }
 }
 

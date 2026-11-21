@@ -63,7 +63,7 @@ public class ProviderProbe internal constructor(
      * fresh token from the resolver, then fails as [ModelError.SignInExpired], as in [ResponsesModel].
      */
     public suspend fun listModels(profile: ProviderProfile): List<ListedModel>? =
-        listing(profile, adapters.env, adapters.env.secret(profile.credential, rejected = false))?.models
+        listing(profile, adapters.env, adapters.env.secret(profile.credential, rejected = null))?.models
 
     /** The listing [profile] gives for a request that sends [secret] (see [listModels] for the plan). */
     private suspend fun listing(
@@ -86,7 +86,7 @@ public class ProviderProbe internal constructor(
             if (failure.status != Status.UNAUTHORIZED || !plan) throw env.error(failure, plan, redactor)
             if (refreshed) throw ModelError.SignInExpired()
             refreshed = true
-            sent = env.secret(profile.credential, rejected = true)
+            sent = env.secret(profile.credential, rejected = sent)
             redactor = redactor.with(sent)
         }
     }
@@ -166,7 +166,7 @@ public class ProviderProbe internal constructor(
         env: AdapterEnv,
         token: String,
     ): FirstStep {
-        val secret = env.secret(profile.credential, rejected = false)
+        val secret = env.secret(profile.credential, rejected = null)
         return if (secret != null && TrialCall.holds(secret, token, candidate)) {
             FirstStep.Stopped(IN_TRIAL)
         } else {

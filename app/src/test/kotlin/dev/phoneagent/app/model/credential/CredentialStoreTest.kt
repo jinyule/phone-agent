@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -29,7 +30,8 @@ class CredentialStoreTest {
     private val ref = SecretRef("api-key/deepseek/0a1b2c3d")
     private val other = SecretRef("api-key/deepseek/ffeeddcc")
 
-    private fun secret(credential: Credential): String? = runBlocking { store.secret(credential, rejected = false) }
+    private fun secret(credential: Credential): String? =
+        runBlocking { store.secret(credential, rejected = null)?.value }
 
     private fun onlyFile(): File = dir.listFiles()!!.single()
 
@@ -37,7 +39,7 @@ class CredentialStoreTest {
     fun storedKeysComeBackAndAreNotInTheFile() {
         store.put(ref, KEY)
         assertEquals(KEY, secret(Credential.ApiKey(ref)))
-        assertEquals(KEY, runBlocking { store.secret(Credential.ApiKey(ref), rejected = true) })
+        assertEquals(KEY, runBlocking { store.secret(Credential.ApiKey(ref), rejected = SecretValue(KEY))?.value })
         assertEquals(CredentialStatus.PRESENT, store.status(ref))
         val bytes = onlyFile().readBytes()
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains(KEY))

@@ -50,7 +50,7 @@ public class ResponsesModel internal constructor(
         val images = if (sent.vision) ImageData.load(request, blobs) else ImageData.NONE
         val built = ResponsesWire(profile.id, info.model, sent.wire).body(request, images)
         val body = if (plan) PlanMode.enforce(built) else built
-        var secret = env.secret(profile.credential, rejected = false)
+        var secret = env.secret(profile.credential, rejected = null)
         // Every secret sent so far: after a refresh the rejected token may still be echoed.
         var redactor = env.redactor(secret)
         var refreshed = false
@@ -62,7 +62,7 @@ public class ResponsesModel internal constructor(
             if (failure.status != Status.UNAUTHORIZED || !plan) throw env.error(failure, plan, redactor)
             if (refreshed) throw ModelError.SignInExpired()
             refreshed = true
-            secret = env.secret(profile.credential, rejected = true)
+            secret = env.secret(profile.credential, rejected = secret)
             redactor = redactor.with(secret)
         }
     }

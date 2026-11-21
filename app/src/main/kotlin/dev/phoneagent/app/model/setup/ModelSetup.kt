@@ -17,6 +17,7 @@ import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProviderProbe
@@ -125,7 +126,7 @@ internal class ModelSetup(
      */
     private suspend fun storedKey(ref: SecretRef): String? =
         try {
-            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = false) }?.let(::asSent)
+            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = null) }?.value?.let(::asSent)
         } catch (ignoredUnreadable: ModelError.Auth) {
             // Reported by the trial, which reads it the same way; there is no key to compare.
             null
@@ -392,8 +393,8 @@ private class TrialCredentials(
 ) : CredentialResolver {
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? =
+        rejected: SecretValue?,
+    ): SecretValue? =
         when {
             credential == Credential.None -> null
 
@@ -401,7 +402,7 @@ private class TrialCredentials(
                 "not this check's key",
             )
 
-            typed != null -> typed
+            typed != null -> SecretValue(typed)
 
             else -> stored.secret(credential, rejected)
         }

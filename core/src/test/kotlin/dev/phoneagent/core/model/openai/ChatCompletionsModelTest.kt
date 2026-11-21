@@ -87,7 +87,7 @@ class ChatCompletionsModelTest {
             val keys = Keys(null)
             model(Kit.profile(server.base(), credential = Credential.None), keys).send(Kit.request())
             server.next().assertBearer(null)
-            assertEquals(listOf(Credential.None to false), keys.asked)
+            assertEquals(listOf(Credential.None to null), keys.asked)
             model(keys = Keys("   ")).send(Kit.request())
             server.next().assertBearer(null)
         }

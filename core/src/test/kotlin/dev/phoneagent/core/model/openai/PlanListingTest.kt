@@ -4,6 +4,7 @@ import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.openai.Kit.assertBearer
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueError
@@ -128,7 +129,7 @@ class PlanListingTest {
             enqueueListing(catalog(entry("gpt-a", visibility = LIST)))
             val keys = Keys("plan-token-old", "plan-token-new")
             assertEquals(listOf(ListedModel(ModelId("gpt-a"))), Kit.adapters(keys).probe().listModels(profile()))
-            assertEquals(listOf(Kit.PLAN to false, Kit.PLAN to true), keys.asked)
+            assertEquals(listOf(Kit.PLAN to null, Kit.PLAN to SecretValue("plan-token-old")), keys.asked)
             server.next().assertBearer("plan-token-old")
             server.next().assertBearer("plan-token-new")
 

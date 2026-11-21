@@ -21,14 +21,30 @@ import dev.phoneagent.core.ids.BlobRef
  */
 public fun interface CredentialResolver {
     /**
-     * The secret for [credential], or `null` for [Credential.None]. [rejected] is `true` when the
-     * previous value was just refused with 401 and a fresh one is needed (refresh the token).
-     * Throws [ModelError.Auth] or [ModelError.SignInExpired] when no usable secret can be had.
+     * The secret for [credential], or `null` for [Credential.None]. Throws [ModelError.Auth] or
+     * [ModelError.SignInExpired] when no usable secret can be had.
+     *
+     * [rejected] is `null` for a first request. After a 401 it is the value that request sent:
+     * what this resolver handed out, with surrounding whitespace removed. A resolver that renews
+     * values (a ChatGPT sign-in) hands out its current value when that is not [rejected] (another
+     * request already renewed it), and renews only when it is; a key store ignores it.
      */
     public suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String?
+        rejected: SecretValue?,
+    ): SecretValue?
+}
+
+/**
+ * A secret a [CredentialResolver] hands out or gets back: an API key or an access token. Its
+ * `toString` shows no part of [value], so neither do logs, exception messages or data classes
+ * that hold it.
+ */
+@JvmInline
+public value class SecretValue(
+    public val value: String,
+) {
+    override fun toString(): String = "SecretValue(***)"
 }
 
 /**

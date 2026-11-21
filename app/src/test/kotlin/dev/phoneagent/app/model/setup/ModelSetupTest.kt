@@ -85,7 +85,7 @@ class ModelSetupTest {
 
         assertFalse(settingsFile.readText().contains(KEY))
         assertEquals(1, keyFiles.size)
-        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = false) })
+        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = null)?.value })
         val state = services.state.value as SettingsState.Ready
         assertEquals(outcome.settings, state.settings)
         assertEquals(mapOf(ProviderId("custom") to CredentialStatus.PRESENT), state.keys)

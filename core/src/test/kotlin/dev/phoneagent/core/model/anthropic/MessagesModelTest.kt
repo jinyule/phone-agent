@@ -112,7 +112,7 @@ class MessagesModelTest {
                 ).model(local, Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
                 .complete(Kit.request(wire = keyless))
             server.next().assertKey(null)
-            assertEquals(listOf(Credential.None to false), resolver.asked, "the key is never asked for again")
+            assertEquals(listOf(Credential.None to null), resolver.asked, "the key is never asked for again")
         }
 
     @Test

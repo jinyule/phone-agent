@@ -21,6 +21,7 @@ import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.Role
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.WireProfile
 import kotlinx.coroutines.Dispatchers
@@ -359,14 +360,14 @@ internal object Kit {
 internal class Keys(
     private vararg val values: String? = arrayOf(Kit.FAKE_KEY),
 ) : CredentialResolver {
-    val asked: MutableList<Pair<Credential, Boolean>> = CopyOnWriteArrayList()
+    val asked: MutableList<Pair<Credential, SecretValue?>> = CopyOnWriteArrayList()
 
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? {
+        rejected: SecretValue?,
+    ): SecretValue? {
         asked += credential to rejected
-        return values[minOf(asked.size - 1, values.size - 1)]
+        return values[minOf(asked.size - 1, values.size - 1)]?.let(::SecretValue)
     }
 }
 

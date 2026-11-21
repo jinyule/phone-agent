@@ -4,29 +4,54 @@ import dev.phoneagent.core.ids.BlobRef
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 
 class AdapterPortsTest {
     @Test
-    fun `a credential resolver refreshes after a rejection and has no secret for None`() =
+    fun `a credential resolver renews only the value a 401 refused and has no secret for None`() =
         runTest {
-            var issued = 0
+            var current = SecretValue("token-0")
+            var renewed = 0
             val resolver =
                 CredentialResolver { credential, rejected ->
                     when (credential) {
-                        Credential.None -> null
-                        is Credential.ApiKey -> "sk-test-not-a-real-key"
-                        is Credential.ChatGptPlan -> if (rejected) "token-${++issued}" else "token-$issued"
+                        Credential.None -> {
+                            null
+                        }
+
+                        is Credential.ApiKey -> {
+                            SecretValue("sk-test-not-a-real-key")
+                        }
+
+                        is Credential.ChatGptPlan -> {
+                            if (rejected == current) current = SecretValue("token-${++renewed}")
+                            current
+                        }
                     }
                 }
             val plan = Credential.ChatGptPlan(SecretRef("chatgpt"))
-            assertEquals(null, resolver.secret(Credential.None, rejected = false))
-            assertEquals("sk-test-not-a-real-key", resolver.secret(Credential.ApiKey(SecretRef("k")), false))
-            assertEquals("token-0", resolver.secret(plan, rejected = false))
-            assertEquals("token-1", resolver.secret(plan, rejected = true))
+            assertEquals(null, resolver.secret(Credential.None, rejected = null))
+            assertEquals(
+                SecretValue("sk-test-not-a-real-key"),
+                resolver.secret(Credential.ApiKey(SecretRef("k")), null),
+            )
+            assertEquals(SecretValue("token-0"), resolver.secret(plan, rejected = null))
+            assertEquals(SecretValue("token-1"), resolver.secret(plan, rejected = SecretValue("token-0")))
+            // A second request refused with the old value gets the renewed one, not another renewal.
+            assertEquals(SecretValue("token-1"), resolver.secret(plan, rejected = SecretValue("token-0")))
+            assertEquals(1, renewed)
         }
+
+    @Test
+    fun `a secret value never prints itself`() {
+        val secret = SecretValue("sk-test-not-a-real-key")
+        assertEquals("SecretValue(***)", secret.toString())
+        assertFalse("not-a-real" in "$secret" + listOf(secret) + Pair(secret, 1))
+        assertEquals("sk-test-not-a-real-key", secret.value)
+    }
 
     @Test
     fun `a blob source returns the bytes or throws IOException`() =

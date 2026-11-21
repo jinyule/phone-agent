@@ -6,6 +6,7 @@ import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,8 +137,8 @@ internal class CredentialStore(
      */
     override suspend fun secret(
         credential: Credential,
-        rejected: Boolean,
-    ): String? =
+        rejected: SecretValue?,
+    ): SecretValue? =
         when (credential) {
             Credential.None -> {
                 null
@@ -148,7 +149,7 @@ internal class CredentialStore(
             }
 
             is Credential.ApiKey -> {
-                key(credential.secretRef)
+                SecretValue(key(credential.secretRef))
             }
         }
 
