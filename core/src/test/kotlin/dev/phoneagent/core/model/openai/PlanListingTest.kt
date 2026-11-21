@@ -28,7 +28,9 @@ import org.junit.jupiter.api.assertThrows
 /**
  * The model list of ChatGPT plan sign-in (Sign in with ChatGPT, "Models and inference", checked
  * 2026-11-21): a `models` array of `slug`, `display_name` and `visibility`, where only `"list"`
- * entries are meant for a picker, read with the plan's token and its error rules.
+ * entries are meant for a picker, read with the plan's token and its error rules. Read strictly
+ * (plan-r2 §3.2): nothing but that array, those slugs and that exact string, and no model outside
+ * the shown entries is tried.
  */
 class PlanListingTest {
     @StartStop
@@ -66,17 +68,18 @@ class PlanListingTest {
             entry("gpt-c", "GPT C"),
             entry("gpt-null", "Null", JsonNull),
             entry("gpt-number", "Number", JsonPrimitive(1)),
+            entry("gpt-capital", "Capital", JsonPrimitive("List")),
+            entry("gpt-array", "Array", JsonArray(listOf(LIST))),
         )
 
     @Test
-    fun `the plan catalog shows only models meant for a picker, in its order, by their names`() =
+    fun `the plan catalog shows only entries whose visibility is the string list, in order, by name`() =
         runTest {
             enqueueListing(mixed)
             assertEquals(
                 listOf(
                     ListedModel(ModelId("gpt-a"), displayName = "GPT A"),
                     ListedModel(ModelId("gpt-b")),
-                    ListedModel(ModelId("gpt-c"), displayName = "GPT C"),
                 ),
                 adapters().probe().listModels(profile()),
             )
@@ -91,10 +94,94 @@ class PlanListingTest {
             enqueueListing(mixed)
             val models = adapters().probe().listModels(profile(Kit.KEY))!!
             assertEquals(
-                listOf("gpt-a", "gpt-hidden", "gpt-b", "gpt-c", "gpt-null", "gpt-number"),
+                listOf("gpt-a", "gpt-hidden", "gpt-b", "gpt-c", "gpt-null", "gpt-number", "gpt-capital", "gpt-array"),
                 models.map { it.id.value },
             )
-            assertEquals(listOf("GPT A", "Hidden", null, "GPT C", "Null", "Number"), models.map { it.displayName })
+            assertEquals(
+                listOf("GPT A", "Hidden", null, "GPT C", "Null", "Number", "Capital", "Array"),
+                models.map { it.displayName },
+            )
+        }
+
+    @Test
+    fun `a plan catalog entry is known by its slug only`() =
+        runTest {
+            enqueueListing(
+                """{"models":[""" +
+                    """{"id":"by-id","visibility":"list"},""" +
+                    """{"id":"id-of-b","slug":"by-slug","visibility":"list"},""" +
+                    """{"slug":7,"visibility":"list"}""" +
+                    "]}",
+            )
+            assertEquals(listOf(ListedModel(ModelId("by-slug"))), adapters().probe().listModels(profile()))
+
+            // An API key's listing still takes an id first.
+            enqueueListing("""{"data":[{"id":"id-of-b","slug":"by-slug"},{"slug":"slug-only"}]}""")
+            assertEquals(
+                listOf(ListedModel(ModelId("id-of-b")), ListedModel(ModelId("slug-only"))),
+                adapters().probe().listModels(profile(Kit.KEY)),
+            )
+        }
+
+    @Test
+    fun `a plan catalog is the models array only`() =
+        runTest {
+            enqueueListing("""{"data":[{"slug":"gpt-a","visibility":"list"}]}""")
+            val error = assertThrows<ModelError.BadResponse> { adapters().probe().listModels(profile()) }
+            assertEquals("bad response: model list has no models array", error.message)
+
+            enqueueListing("""{"data":[],"models":[{"slug":"gpt-a","visibility":"list"}]}""")
+            assertEquals(listOf(ListedModel(ModelId("gpt-a"))), adapters().probe().listModels(profile()))
+        }
+
+    @Test
+    fun `a plan catalog that is not found is an error, not a provider without a listing`() =
+        runTest {
+            for (status in listOf(404, 405, 501)) {
+                server.enqueueError(status, "{}")
+                assertThrows<ModelError> { adapters().probe().listModels(profile()) }
+                server.enqueueError(status, "{}")
+                assertEquals(null, adapters().probe().listModels(profile(Kit.KEY)), "API key, $status")
+            }
+            assertEquals(6, server.requestCount)
+        }
+
+    @Test
+    fun `test and save refuses a model the plan catalog does not show, before the trial`() =
+        runTest {
+            val withId = mixed.removeSuffix("]}") + """,{"id":"by-id","visibility":"list"}]}"""
+            for (candidate in listOf("gpt-hidden", "gpt-c", "gpt-null", "gpt-capital", "not-there", "by-id")) {
+                enqueueListing(withId)
+                val keys = Keys()
+                val result = adapters(keys).probe().testAndSave(profile(), ModelId(candidate), Kit.capabilities())
+                assertEquals(
+                    ProbeResult.Failed(
+                        ProbeStep.TOOL_CALL,
+                        null,
+                        "the signed-in ChatGPT account's model list does not show this model; pick one it shows",
+                        ProbeFailureReason.NOT_IN_CATALOG,
+                    ),
+                    result,
+                    candidate,
+                )
+                assertEquals(listOf(Kit.PLAN to null), keys.asked, candidate)
+                assertEquals("/v1/models", server.next().url.encodedPath, candidate)
+            }
+            assertEquals(6, server.requestCount, "a trial request was sent")
+        }
+
+    @Test
+    fun `an API key's test and save tries a model its listing lacks`() =
+        runTest {
+            enqueueListing("""{"data":[{"id":"gpt-a"}]}""")
+            server.enqueueSse(TRIAL_REPLY)
+            val passed =
+                adapters()
+                    .probe()
+                    .testAndSave(profile(Kit.KEY), ModelId("gpt-b"), Kit.capabilities(), token = "pa-1")
+                    as ProbeResult.Passed
+            assertEquals(false, passed.candidateListed)
+            assertEquals(2, server.requestCount)
         }
 
     @Test
@@ -111,7 +198,7 @@ class PlanListingTest {
                     "Right" + Char(0x202E) + "to left" to null,
                     "Shown with ${Kit.FAKE_KEY}" to null,
                 )
-            enqueueListing(catalog(*names.mapIndexed { i, (name, _) -> entry("m$i", name) }.toTypedArray()))
+            enqueueListing(catalog(*names.mapIndexed { i, (name, _) -> entry("m$i", name, LIST) }.toTypedArray()))
             val models = adapters().probe().listModels(profile())!!
             assertEquals(names.indices.map { "m$it" }, models.map { it.id.value })
             val mismatches =
@@ -147,10 +234,10 @@ class PlanListingTest {
             server.enqueueError(401, "{}")
             enqueueListing(
                 catalog(
-                    entry("gpt-a", "Holds plan-token-new"),
-                    entry("plan-token-new"),
-                    entry("plan-token-old"),
-                    entry("gpt-b", "Holds plan-token-old"),
+                    entry("gpt-a", "Holds plan-token-new", LIST),
+                    entry("plan-token-new", visibility = LIST),
+                    entry("plan-token-old", visibility = LIST),
+                    entry("gpt-b", "Holds plan-token-old", LIST),
                 ),
             )
             val models = adapters(Keys("plan-token-old", "plan-token-new")).probe().listModels(profile())!!
@@ -189,27 +276,29 @@ class PlanListingTest {
                     entry("gpt-hidden", "Hidden", JsonPrimitive("hide")),
                 ),
             )
-            server.enqueueSse(
-                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[" +
-                    "{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"confirm_connection\"," +
-                    "\"arguments\":\"{\\\"token\\\":\\\"pa-1\\\"}\"}]}}\n\n",
-            )
+            server.enqueueSse(TRIAL_REPLY)
             val keys = Keys("plan-token-one", "plan-token-two")
             val passed =
                 adapters(keys)
                     .probe()
-                    .testAndSave(profile(), ModelId("gpt-hidden"), Kit.capabilities(), token = "pa-1")
+                    .testAndSave(profile(), ModelId("gpt-b"), Kit.capabilities(), token = "pa-1")
                     as ProbeResult.Passed
             assertEquals(
                 listOf(ListedModel(ModelId("gpt-a"), displayName = "GPT A"), ListedModel(ModelId("gpt-b"))),
                 passed.models,
             )
-            assertEquals(true, passed.candidateListed, "a hidden entry is still listed")
+            assertEquals(true, passed.candidateListed)
             server.next().assertBearer("plan-token-one")
             server.next().assertBearer("plan-token-two")
         }
 
     private companion object {
         val LIST = JsonPrimitive("list")
+
+        /** A trial reply that passes with token `pa-1`. */
+        const val TRIAL_REPLY =
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[" +
+                "{\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"confirm_connection\"," +
+                "\"arguments\":\"{\\\"token\\\":\\\"pa-1\\\"}\"}]}}\n\n"
     }
 }

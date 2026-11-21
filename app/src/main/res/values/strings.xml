@@ -117,6 +117,7 @@
     <string name="trial_no_tool_call">The model answered in text and did not call the trial tool. Text length: %1$d. Choose a model that can call tools.</string>
     <string name="trial_written_as_text">The model wrote the trial call into its answer text instead of calling the tool. Choose a model that can call tools.</string>
     <string name="trial_wrong_arguments">The model called the trial tool, but without the token it was asked to send back. Try again, or choose another model.</string>
+    <string name="reason_not_in_catalog">The signed-in ChatGPT account\'s model list does not show this model, so it was not tried. Pick a model from that list.</string>
 
     <!-- Model errors, by kind -->
     <string name="kind_auth">The key was refused.</string>
