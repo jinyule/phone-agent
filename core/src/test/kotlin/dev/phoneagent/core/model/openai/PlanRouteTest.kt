@@ -166,6 +166,31 @@ class PlanRouteTest {
     }
 
     @Test
+    fun `a base URL is compared normalized, the default port and host case written either way`() {
+        fun checked(base: String) =
+            PRODUCTION_PLAN_ROUTE.checkedPlan(
+                Kit.profile(base, protocol = ModelProtocol.OPENAI_RESPONSES, credential = Kit.PLAN),
+            )
+        for (base in listOf(
+            "https://api.openai.com/v1",
+            "https://api.openai.com:443/v1",
+            "https://API.OpenAI.com/v1",
+        )) {
+            assertTrue(checked(base), base)
+        }
+        val others =
+            listOf(
+                "https://api.openai.com:8443/v1",
+                "https://api.openai.com/V1",
+                "https://api.openai.com.example/v1",
+                "https://api.openai.com/v1/responses",
+            )
+        for (base in others) {
+            assertEquals("baseUrl", assertThrows<ModelError.InvalidRequest>(base) { checked(base) }.param, base)
+        }
+    }
+
+    @Test
     fun `a plan profile carries no extra headers`() {
         val refused =
             assertThrows<IllegalArgumentException> {

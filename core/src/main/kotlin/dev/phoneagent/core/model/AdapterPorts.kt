@@ -24,10 +24,16 @@ public fun interface CredentialResolver {
      * The secret for [credential], or `null` for [Credential.None]. Throws [ModelError.Auth] or
      * [ModelError.SignInExpired] when no usable secret can be had.
      *
-     * [rejected] is `null` for a first request. After a 401 it is the value that request sent:
-     * what this resolver handed out, with surrounding whitespace removed. A resolver that renews
-     * values (a ChatGPT sign-in) hands out its current value when that is not [rejected] (another
-     * request already renewed it), and renews only when it is; a key store ignores it.
+     * [rejected] is `null` for a first request. After a 401 it is the value that request sent. A
+     * ChatGPT sign-in's tokens are sent unchanged (adapters refuse one they would have to change),
+     * so for it [rejected] is byte for byte a value it handed out; an API key is sent without
+     * surrounding whitespace. A resolver that renews values (a ChatGPT sign-in) hands out its
+     * current value when that is not [rejected] (another request already renewed it), and renews
+     * only when it is; a key store ignores it.
+     *
+     * A renewing resolver hands out only a value it still holds usable (not expired, its sign-in
+     * not ended), never one it has replaced. Requests that wait on the same renewal share its one
+     * outcome, value or failure, instead of renewing again.
      */
     public suspend fun secret(
         credential: Credential,
@@ -38,7 +44,7 @@ public fun interface CredentialResolver {
 /**
  * A secret a [CredentialResolver] hands out or gets back: an API key or an access token. Its
  * `toString` shows no part of [value], so neither do logs, exception messages or data classes
- * that hold it.
+ * that hold it. It is not serializable, and no public exception or diagnostic holds one.
  */
 @JvmInline
 public value class SecretValue(

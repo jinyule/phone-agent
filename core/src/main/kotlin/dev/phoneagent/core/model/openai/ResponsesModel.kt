@@ -66,7 +66,7 @@ public class ResponsesModel internal constructor(
             if (refreshed) throw ModelError.SignInExpired()
             refreshed = true
             secret = env.secret(profile.credential, rejected = secret)
-            redactor = redactor.with(secret)
+            redactor = redactor.with(secret?.value)
         }
     }
 

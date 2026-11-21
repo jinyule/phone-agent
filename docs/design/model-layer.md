@@ -88,13 +88,13 @@ sealed interface ModelError {
 fun interface CredentialResolver {      // Key 存储和 ChatGPT TokenSource 实现，app 组装
     suspend fun secret(credential: Credential, rejected: SecretValue?): SecretValue?   // None → null；换不了抛 Auth / SignInExpired
 }
-@JvmInline value class SecretValue(val value: String)   // toString 不带值
+@JvmInline value class SecretValue(val value: String)   // toString 不带值；不可序列化，不进公开的异常和诊断
 fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Image 的字节
     suspend fun bytes(ref: BlobRef): ByteArray   // 缺失或损坏抛 IOException，适配器转成 InvalidRequest
 }
 ```
 
-`rejected`：第一次要值时是 `null`；401 以后是那次请求发出去的值（resolver 给的值去掉首尾空白）。会续期的 resolver（ChatGPT 登录）在当前值不等于 `rejected` 时直接给当前值（别的请求已经续过了），相等才续期；Key 存储忽略它。
+`rejected`：第一次要值时是 `null`；401 以后是那次请求发出去的值。ChatGPT 登录的令牌原样发送：空的、含空白或可打印 ASCII 以外字符的令牌，适配器不改写，直接报 `SignInExpired`，所以交回的 `rejected` 和 resolver 给出的值逐字节相同；API Key 照旧去掉首尾空白再发。会续期的 resolver（ChatGPT 登录）在当前值不等于 `rejected` 时直接给当前值（别的请求已经续过了），相等才续期；Key 存储忽略它。会续期的 resolver 只发放仍然可用的值（没过期、登录没结束），不发放已被替换的值；等同一次续期的调用方共享同一个结果（值或失败），不再各自续期。
 
 - 密钥不进日志、异常消息和 `toString`。服务商的响应可能回显密钥：错误体、流内的 error 事件、解析失败的原文和 cause、OpenRouter 的 `metadata.raw`，进入 `ModelError`、探测结果之前一律脱敏（`core.model.openai.Redactor`）。响应头也算服务商的原文：OkHttp 校验服务端发来的值时抛的 `IllegalArgumentException` 会整段引用被拒的值，所以 `Retry-After` 搬运时不做值校验、原样保留，HTTP 不允许的值（比如含非 ASCII 字符）解析不出等待时间，就当没有这个头；传输边界再把 OkHttp 的这类异常换成固定文字的 `BadResponse`，不带 cause，并取消调用、关闭已经拿到的响应（两个适配器相同）。JSON 解析失败时（流的数据行、整段 JSON 回复、模型列表），错误只说哪一种数据不是 JSON、有多长，不引用原文（见下一条的"诊断不引用原文"），kotlinx 的异常也不进 message、不挂成 cause：它的 message 会按固定宽度引用出错位置附近的输入（`JSON input: …`）。本次调用发出过的每个密钥（套餐模式刷新前被拒的旧令牌也算）都换成 `***`，原样的和标准 JSON 转义后的（`"` → `\"`、`\` → `\\`）都算，再按形状兜底（`Bearer …`、`sk-…`、JWT）；错误体先解析、后按形状兜底，顺序见下面"诊断不引用原文"第二类。错误码和类型只用来匹配，脱敏会改动它们时就当没有；`param` 按服务商写的字段处理。成功的回复也一样，都用含本次实际请求密钥的 redactor 处理；"测试并保存"的诊断不引用模型的回答和试调用参数，只说哪里不对、文字有多长、参数是什么形状；**业务标识不改写**，列出的模型 id 和 `providerMetadata` 里服务端回显的 id、model、结束原因、状态，只要脱敏会改动它（`Redactor.verbatim` 为 `null`），就整条（整项）省略，不输出 `***` 形式的假 id。"测试并保存"生成 `Passed` 之前，列表再按这一轮发过的全部密钥（包括取得列表以后才换上的 key）过滤一次。`candidateListed` 在内部用通过合法性校验的原始 id 比较，原始 id 不进任何结果。
 - **模型产生的内容里出现本次请求的密钥，整条回复按 `BadResponse` 拒绝，不改写**（和 WP04 同一条规则，WP01 A11 写进契约）。模型产生的内容包括正文、调用参数（包括从正文还原出来的调用）、调用 id 和名字、推理摘要、推理的 opaque（Responses 的 `encrypted_content`、Chat 的推理字段；成员名和值都查）。opaque 按读到的写法查一次，再按日志写回的写法查一次：日志和由日志重建的请求用的是 kotlinx.serialization 写回的文字，它会改写数字（`1.23456e5`、`1.23456E+5`、`12345.6e1` 都写成 `123456.0`），所以很短的纯数字 key 可能只在写回的写法里出现。写不回去的数字（`1e400` 超出 double 的范围，日志根本记不下这条回复）让整条回复报 `BadResponse`，固定文字，不引用值。只有 Responses 的推理条目保留模型的 JSON 并原样写回；Chat 的推理是文字，调用参数按收到的文字保留，不重新写数字。

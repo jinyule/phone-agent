@@ -262,7 +262,7 @@ internal class AdapterEnv(
     /** A copy of this env that records the secrets it hands out ([known]) and its errors' statuses ([statusOf]). */
     fun recording(): AdapterEnv = AdapterEnv(transport, credentials, clock, newCallId, planRoute, Record())
 
-    /** The secrets a [recording] env has handed out so far (as sent: trimmed); none for any other env. */
+    /** The secrets a [recording] env has handed out so far, as sent ([secret]); none for any other env. */
     fun known(): List<String> = record?.secrets.orEmpty().toList()
 
     /**
@@ -275,28 +275,45 @@ internal class AdapterEnv(
      * The redactor of a request that sends [secret]: it masks the [known] secrets as well, so every
      * cut of the request's error text comes after masking with all of them.
      */
-    fun redactor(secret: String?): Redactor = Redactor(known() + listOfNotNull(secret))
+    fun redactor(secret: SecretValue?): Redactor = Redactor(known() + listOfNotNull(secret?.value))
 
     /**
-     * The secret for [credential], as sent (trimmed); refuses values HTTP headers cannot carry
-     * (without echoing them). [rejected] is the value a 401 just refused ([CredentialResolver]).
+     * The secret for [credential], as the request sends it; [rejected] is the value a 401 just
+     * refused, as this returned it ([CredentialResolver]). Values HTTP headers cannot carry are
+     * refused without being echoed.
+     *
+     * A ChatGPT plan's token is sent exactly as the resolver handed it out, so what goes back as
+     * [rejected] is byte for byte what the resolver handed out: a token that is empty or holds
+     * anything but printable ASCII without spaces fails as [ModelError.SignInExpired] instead of
+     * being changed. Any other secret is sent without surrounding whitespace, and an empty one
+     * sends no `Authorization` header.
      */
     suspend fun secret(
         credential: Credential,
-        rejected: String?,
-    ): String? {
-        val secret = credentials.secret(credential, rejected?.let(::SecretValue))?.value?.trim()
-        if (secret != null && secret.any { it < ' ' || it > '~' }) {
-            throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
-        }
-        return secret?.takeIf { it.isNotEmpty() }?.also { record?.secrets?.add(it) }
+        rejected: SecretValue?,
+    ): SecretValue? {
+        val handed = credentials.secret(credential, rejected) ?: return null
+        val secret =
+            if (credential is Credential.ChatGptPlan) {
+                if (handed.value.isEmpty() || handed.value.any { it <= ' ' || it > '~' }) {
+                    throw ModelError.SignInExpired()
+                }
+                handed
+            } else {
+                val trimmed = handed.value.trim()
+                if (trimmed.any { it < ' ' || it > '~' }) {
+                    throw ModelError.Auth("the stored credential contains characters an HTTP header cannot carry")
+                }
+                SecretValue(trimmed)
+            }
+        return secret.takeIf { it.value.isNotEmpty() }?.also { record?.secrets?.add(it.value) }
     }
 
     /** A JSON POST to [url] with the profile's [headers] and a bearer [secret]. */
     fun post(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
         body: JsonObject,
     ): Request = builder(url, headers, secret).post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
 
@@ -304,16 +321,16 @@ internal class AdapterEnv(
     fun get(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
     ): Request = builder(url, headers, secret).header("Accept", "application/json").get().build()
 
     private fun builder(
         url: HttpUrl,
         headers: Headers,
-        secret: String?,
+        secret: SecretValue?,
     ): Request.Builder {
         val builder = Request.Builder().url(url).headers(headers)
-        secret?.let { builder.header("Authorization", "Bearer $it") }
+        secret?.let { builder.header("Authorization", "Bearer ${it.value}") }
         return builder.header("Accept", "text/event-stream")
     }
 

@@ -16,6 +16,7 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.PromptBlock
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.ToolDef
 import dev.phoneagent.core.model.VerifiedCapability
@@ -75,7 +76,7 @@ public class ProviderProbe internal constructor(
         profile: ProviderProfile,
         env: AdapterEnv,
         plan: Boolean,
-        secret: String?,
+        secret: SecretValue?,
     ): Listing? {
         val url = if (plan) env.planRoute.models else "${profile.baseUrl}/models".toHttpUrl()
         val headers = profile.httpHeaders()
@@ -92,7 +93,7 @@ public class ProviderProbe internal constructor(
             if (refreshed) throw ModelError.SignInExpired()
             refreshed = true
             sent = env.secret(profile.credential, rejected = sent)
-            redactor = redactor.with(sent)
+            redactor = redactor.with(sent?.value)
         }
     }
 
@@ -178,7 +179,7 @@ public class ProviderProbe internal constructor(
     ): FirstStep {
         val plan = env.planRoute.checkedPlan(profile)
         val secret = env.secret(profile.credential, rejected = null)
-        if (secret != null && TrialCall.holds(secret, token, candidate)) return FirstStep.Stopped(IN_TRIAL)
+        if (secret != null && TrialCall.holds(secret.value, token, candidate)) return FirstStep.Stopped(IN_TRIAL)
         val listing = listing(profile, env, plan, secret)
         return if (plan && (listing == null || candidate !in listing.ids)) {
             FirstStep.Stopped(NOT_IN_CATALOG)

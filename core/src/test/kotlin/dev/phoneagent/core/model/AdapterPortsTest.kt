@@ -2,6 +2,9 @@ package dev.phoneagent.core.model
 
 import dev.phoneagent.core.ids.BlobRef
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -51,6 +54,12 @@ class AdapterPortsTest {
         assertEquals("SecretValue(***)", secret.toString())
         assertFalse("not-a-real" in "$secret" + listOf(secret) + Pair(secret, 1))
         assertEquals("sk-test-not-a-real-key", secret.value)
+    }
+
+    @Test
+    fun `a secret value has no serializer`() {
+        assertThrows<SerializationException> { serializer<SecretValue>() }
+        assertThrows<SerializationException> { Json.encodeToString(SecretValue("sk-test-not-a-real-key")) }
     }
 
     @Test
