@@ -21,6 +21,7 @@ internal enum class RefusalText(
     QUEUE_FULL("queueFull"),
     PAUSED("paused"),
     NOT_RUN("notRun"),
+    BUSY("busy"),
     ;
 
     /** The text itself, in [texts]. */
@@ -29,6 +30,7 @@ internal enum class RefusalText(
             QUEUE_FULL -> texts.queueFull
             PAUSED -> texts.paused
             NOT_RUN -> texts.notRun
+            BUSY -> texts.busy
         }
 }
 

@@ -74,6 +74,9 @@ internal class ClientRig(
     val storage = InMemoryStoragePort()
     private val sessions = sessionStorage(storage)
     val launches = mutableListOf<ClientLaunch>()
+
+    /** While set, the phone's task slot is taken: the launcher opens nothing. */
+    @Volatile var slotTaken = false
     val models = mutableListOf<ChatModel>()
     val uncaught = mutableListOf<Throwable>()
 
@@ -102,6 +105,7 @@ internal class ClientRig(
 
     private val launcher =
         ClientLauncher { model ->
+            if (slotTaken) return@ClientLauncher null
             models += model
             val n = launches.size + 1
             val own = toolsFor?.invoke(model.info.capabilities.vision) ?: tools

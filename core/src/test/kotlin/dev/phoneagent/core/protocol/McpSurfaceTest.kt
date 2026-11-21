@@ -121,6 +121,7 @@ class McpSurfaceTest {
                 "queueFull: ${texts.queueFull}",
                 "paused: ${texts.paused}",
                 "notRun: ${texts.notRun}",
+                "busy: ${texts.busy}",
                 "waiting(USER): ${texts.waiting(WaitReason.USER)}",
                 "waiting(HANDOFF): ${texts.waiting(WaitReason.HANDOFF)}",
                 "waiting(LOCK): ${texts.waiting(WaitReason.LOCK)}",

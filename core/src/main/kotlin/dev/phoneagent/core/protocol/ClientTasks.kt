@@ -37,8 +37,12 @@ public fun interface ClientLauncher {
      * the default interceptors only (anything that adds to the model view would show the log
      * something the client never saw); a new session id; and the start settings: the app's
      * security level, unattended when the server refuses what needs confirming (D9).
+     *
+     * `null` when the phone's one task slot is taken by a task of its own: nothing is opened, and
+     * the call is answered [ClientTexts.busy]. Must answer at once, never wait for the slot: it is
+     * called under the tasks' lock, which the phone takes to [pause][ClientTasks.pause] them.
      */
-    public suspend fun launch(model: ChatModel): ClientLaunch
+    public suspend fun launch(model: ChatModel): ClientLaunch?
 }
 
 /**
@@ -129,10 +133,14 @@ public interface ClientCall {
  *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
  *   was given up just then.
  * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
- * - A call answered [ClientTexts.queueFull], [ClientTexts.paused] or [ClientTexts.notRun] gets
- *   the text only once its line is in the audit file of [audit]; when the line cannot be written
- *   it gets an internal error instead. The audit is the one of its storage, created and closed by
- *   the storage's owner and shared by every [ClientTasks] on it; [close] leaves it open.
+ * - Opening while the phone's one task slot is taken by a task of its own (the launcher gives
+ *   `null`): the call is answered [ClientTexts.busy] and nothing is opened; the next call tries
+ *   again. Once open, the task holds the slot, so later calls never meet it taken.
+ * - A call answered [ClientTexts.queueFull], [ClientTexts.paused], [ClientTexts.notRun] or
+ *   [ClientTexts.busy] gets the text only once its line is in the audit file of [audit]; when the
+ *   line cannot be written it gets an internal error instead. The audit is the one of its storage,
+ *   created and closed by the storage's owner and shared by every [ClientTasks] on it; [close]
+ *   leaves it open.
  *
  * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
  * are answered only when their clients give up.
@@ -166,7 +174,8 @@ public class ClientTasks(
 
     /**
      * Queues [call] in the current task, opening one when there is none. Answered at once when the
-     * server is paused or closed, or the queue is full. Throws what the launcher and
+     * server is paused or closed, the queue is full, or a task would open while the phone's task
+     * slot is taken. Throws what the launcher and
      * `AgentLoop.start` or `resume` throw (the session could not be created or reopened).
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
@@ -221,10 +230,10 @@ public class ClientTasks(
         return queued
     }
 
-    /** A new task with [call] queued, its first turn opened. */
+    /** A new task with [call] queued, its first turn opened; refused when the phone's task slot is taken. */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
         val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit)
-        val launch = launcher.launch(driver)
+        val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
         val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
         val task = ClientTask(this, driver, launch, runtime)
         current = task
