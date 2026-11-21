@@ -42,7 +42,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * Error messages are fixed texts; none quotes a client value but the version it asked for.
  */
 public class McpDispatcher(
-    tools: List<McpTool>,
+    /** What `tools/list` lists, in its order; a `tools/call` may name only these. */
+    internal val tools: List<McpTool>,
     instructions: String,
     server: Implementation,
 ) {
