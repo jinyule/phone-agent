@@ -162,7 +162,7 @@ class AudioMuteLedgerTest {
 
     @Test
     fun aLedgerLineOf64KiBIsReadOrDroppedWithoutOverflowingTheStack() {
-        // FWD-B1 sweep: PackageNames checked the shape with a regex repeating a group, which overflowed the stack.
+        // PackageNames once checked the shape with a regex repeating a group, which overflowed the stack.
         val valid = "a.".repeat(KIB_64 / 2 - 1) + "aa"
         val malformed = "a.".repeat(KIB_64 / 2)
         val observed =

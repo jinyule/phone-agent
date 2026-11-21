@@ -129,7 +129,7 @@ class SystemOpsTest {
 
     @Test
     fun aPackageNameOf64KiBIsRefusedWithoutOverflowingTheStack() {
-        // FWD-B1 sweep: PackageNames checked the shape with a regex repeating a group, which overflowed the stack.
+        // PackageNames once checked the shape with a regex repeating a group, which overflowed the stack.
         val malformed = "a.".repeat(KIB_64 / 2)
         val absent = "a.".repeat(KIB_64 / 2 - 1) + "aa"
         val installed = helper.install(malformed, activity = malformed + "Main")
