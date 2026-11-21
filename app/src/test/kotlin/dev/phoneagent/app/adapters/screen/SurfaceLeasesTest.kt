@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -32,20 +33,28 @@ import java.util.concurrent.atomic.AtomicInteger
 class SurfaceLeasesTest {
     private val leases = SurfaceLeases()
 
-    /** A port on display [display] whose awaitChange runs [wait]; its other calls are not used. */
+    /**
+     * A port on display [display] whose awaitChange runs [wait]; an act is listed in [planned], with
+     * the screens it was planned and allowed on, and fails; its other calls are not used.
+     */
     private class Port(
         display: Int,
         private val wait: suspend () -> Boolean,
     ) : ScreenPort {
         override val surface = SurfaceRef(display, SurfaceKind.MAIN)
         var calls = 0
+        val planned = ArrayList<Pair<SnapshotId?, SnapshotId?>>()
 
         override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot = error("not used")
 
         override suspend fun act(
             action: UiAction,
             on: SnapshotId?,
-        ): ActionOutcome = error("not used")
+            judged: SnapshotId?,
+        ): ActionOutcome {
+            planned += on to judged
+            throw ScreenUnavailableException("acted")
+        }
 
         override suspend fun launch(target: LaunchTarget): ActionOutcome = error("not used")
 
@@ -102,6 +111,18 @@ class SurfaceLeasesTest {
             release.complete(Unit)
             holding.join()
             assertTrue("given back once it returned", LeasedScreen(second, leases).awaitChange(1))
+        }
+
+    @Test
+    fun anActionGoesToThePortWithTheScreensItWasPlannedAndAllowedOn() =
+        runTest {
+            val port = Port(0) { true }
+            val tap = UiAction.Tap(Target.Point(500, 500))
+            val leased = LeasedScreen(port, leases)
+            val refused = refusal { leased.act(tap, SnapshotId("s1"), SnapshotId("s2")).let { true } }
+
+            assertEquals("acted", refused)
+            assertEquals(listOf(SnapshotId("s1") to SnapshotId("s2")), port.planned)
         }
 
     @Test

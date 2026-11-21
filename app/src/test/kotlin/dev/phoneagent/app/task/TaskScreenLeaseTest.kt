@@ -102,6 +102,7 @@ class TaskScreenLeaseTest {
             override suspend fun act(
                 action: UiAction,
                 on: SnapshotId?,
+                judged: SnapshotId?,
             ): ActionOutcome = error("not used")
 
             override suspend fun launch(target: LaunchTarget): ActionOutcome = error("not used")

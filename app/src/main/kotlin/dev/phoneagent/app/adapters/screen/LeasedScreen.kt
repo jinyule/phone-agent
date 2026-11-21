@@ -34,7 +34,8 @@ internal class LeasedScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = leased { port.act(action, on) }
+        judged: SnapshotId?,
+    ): ActionOutcome = leased { port.act(action, on, judged) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = leased { port.launch(target) }
 

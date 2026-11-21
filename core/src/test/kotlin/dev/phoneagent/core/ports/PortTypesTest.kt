@@ -230,6 +230,7 @@ class PortTypesTest {
                     override suspend fun act(
                         action: UiAction,
                         on: SnapshotId?,
+                        judged: SnapshotId?,
                     ) = ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.NO_CHANGE)
 
                     override suspend fun launch(target: LaunchTarget) =

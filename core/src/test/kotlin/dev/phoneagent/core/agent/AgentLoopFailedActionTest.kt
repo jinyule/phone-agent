@@ -57,6 +57,7 @@ class AgentLoopFailedActionTest {
         override suspend fun act(
             action: UiAction,
             on: SnapshotId?,
+            judged: SnapshotId?,
         ): ActionOutcome {
             reached++
             return move()

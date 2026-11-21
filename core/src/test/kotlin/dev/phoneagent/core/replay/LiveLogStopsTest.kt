@@ -269,6 +269,7 @@ class LiveLogStopsTest {
                         override suspend fun act(
                             action: UiAction,
                             on: SnapshotId?,
+                            judged: SnapshotId?,
                         ): ActionOutcome {
                             acting.complete(Unit)
                             awaitCancellation()

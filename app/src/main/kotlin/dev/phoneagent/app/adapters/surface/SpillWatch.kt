@@ -123,7 +123,8 @@ internal class SpillWatch(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-    ): ActionOutcome = watched { port.act(action, on) }
+        judged: SnapshotId?,
+    ): ActionOutcome = watched { port.act(action, on, judged) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
 

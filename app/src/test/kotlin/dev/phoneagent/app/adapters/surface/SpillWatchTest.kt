@@ -163,6 +163,14 @@ class SpillWatchTest {
         }
 
     @Test
+    fun anActionGoesToTheDisplaysPortWithTheScreensItWasPlannedAndAllowedOn() =
+        runTest {
+            watch().act(tap, SnapshotId("s1"), SnapshotId("s2"))
+
+            assertEquals(listOf(SnapshotId("s1") to SnapshotId("s2")), inner.planned)
+        }
+
+    @Test
     fun anArrivalBeforeTheActionStartedIsNotLookedAt() =
         runTest {
             helper.arrivals += spill.copy(at = SINCE - 1)

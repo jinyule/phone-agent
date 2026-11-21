@@ -283,6 +283,14 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
 - 格和像素的换算也在 `core.ports`（`ScreenPixels`）：端口按它瞄准一格（`aim`）、把像素归到格（`cellOf`），policy 按它算一次按坐标的触摸按下点可能落进的格（`reach`，policy-rules §2）。宽高每边至少 64 px（`TouchSurface.MIN_SIDE_PX`，端口建的最小的屏）：轴越短，一个像素占的格越多，这个下限限住了每次触摸要看的格子数。
 
+### 22. 屏幕端口知道调用是在哪一屏上放行的（协调者决定）
+
+执行器按计划快照 `on` 找回目标、对齐按压目标，PolicyEngine 判的却是 `PolicyContext.screen`。普通流程里两者是同一屏（带 ref 的调用必须用最新一屏，`call.stale_screen`）；批准后复核时 policy 判的是新读的 S′。S′ 之后屏幕又变回 S 的话，执行器在 S 上对齐成功，按到的却可能是 policy 在 S′ 上没判过的元素。所以端口要知道放行用的是哪一屏：
+
+- `ScreenPort.act` 加参数 `judged: SnapshotId? = null`：PolicyEngine 放行这次动作时判的那一屏，policy 没有屏可判时为 null。runtime 总是传：Gate 放行时把判定用的屏随调用交出（`Ruling.Run.judged`），这个调用的 `RecordingScreen` 把它带进每一次 `act`，工具自己传的值不算。端口怎么用它见 phase1 §3.3"对齐的前提"。
+- 不记进日志，v1 格式不变，因为日志推得出来：看 `tool/started.verdictSeq` 指向的那条 Allow。它是这个调用的第一次判定时，`judged` 就是那次判定的 `PolicyContext.screen`，也就是它之前记的最新一屏（`latestSnapshot`）；否则调用经过批准，`judged` 是这条 Allow 和这个调用前一次判定之间记在调用名下的 `screen/snapshot`（复核读的 S′），没有这一条（复核没读到屏）就是 null。测试钉住"日志推出来的屏 = 实际传给 `act` 的屏"。
+- 默认值 null 只留给不经过 Gate 的调用方（测试、调试自检）；包在端口外面的适配器原样转交收到的值。null 时端口只按 `on` 判，和以前一样。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -354,6 +362,10 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - **主屏的取点间隔不记进快照，派发时低于 30 Hz 就按过期重读，文字写明假定 ≥ 30 Hz**（第 21 节）：改动更小，但 16 起刷新率读的是此刻排的渲染帧率，闲时可能低于 30，主屏上就一次都滑不了；34 ms 和可调的 `gestureFrameMs` 还要在端口里再写一份。
 - **快照只记读屏那一刻的取点间隔，不取见过的最大值**（第 21 节）：读屏时快、派发时慢的屏每次滑动都会被退回去重读，可能一直重读下去；取最大值的代价是见过一次慢档以后，这个端口上主屏滑动的长按一直按慢档判，只会多确认。
 - **截断的调用也写 `tool/call`**：`tool/call` 装的是校验过的 `ToolCall`，截断的参数可能根本不是 JSON；而且它们从未派发，写了反而让"有 `tool/call` = 派发过"不再成立。
+- **把 `judged` 记进 `screen/action`**（第 22 节）：日志本来就推得出来，同一个事实会有两个来源；还要给 v1 加字段、重新生成 fixture。
+- **复核时 policy 对 ref 按调用写明的那一屏 S 判，页面级规则仍看 S′**（第 22 节）：复核变弱。按钮在 S′ 上从"支付 ¥10"变成"支付 ¥1000"、身份没变时，复核看不到金额变了，执行器找回目标也不看文字，会按下去；复核本来就是为了抓"批准以后屏变了"。
+- **复核时 policy 要求 S′ 和 S 上的按压目标是同一个元素**（第 22 节）：也能关上这个窗口，但要在 policy 里加一种模型可见的拒绝原因，还要分别证明 S′ 和 S 相同、实时屏和 S 相同，才推得出实时屏和 S′ 相同。
+- **端口不收参数，按自己最新读到的屏对齐**（第 22 节）：它默认"端口最新的一屏就是 policy 判的屏"，可是溢出检查、截图前后的读屏、启动后的回读都会往端口历史里加屏，这个约定从日志上也核对不了。
 
 ## 后果
 

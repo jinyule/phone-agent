@@ -127,7 +127,7 @@ class RecordingRoundTripTest {
         log: Log,
         blobs: BlobStore = BlobStore(InMemoryStoragePort(), StoragePath("blobs")),
         policy: PolicyEngine = allow,
-    ) = RecordingScreen(port, toolCall, blobs, ScreenGate(resolver, policy), WITHHELD, log)
+    ) = RecordingScreen(port, toolCall, null, blobs, ScreenGate(resolver, policy), WITHHELD, log)
 
     /** A recording of [calls] on [port] ([device] by default), screens judged by [policy]. */
     private suspend fun TestScope.recorded(

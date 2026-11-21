@@ -78,7 +78,8 @@ class RecordingScreenTest {
     private fun screen(
         port: ScreenPort = this.port,
         policy: PolicyEngine = ScriptedPolicy(),
-    ) = RecordingScreen(port, call, blobs, ScreenGate(resolver, policy), WITHHELD_TEXT, log)
+        judged: SnapshotId? = null,
+    ) = RecordingScreen(port, call, judged, blobs, ScreenGate(resolver, policy), WITHHELD_TEXT, log)
 
     private val screen = screen()
 
@@ -158,6 +159,19 @@ class RecordingScreenTest {
         }
 
     @Test
+    fun `an action goes to the port with the screen the call was allowed on, not one the tool names`() =
+        runTest {
+            val allowedOn = screen(judged = SnapshotId("s7"))
+            val back = UiAction.Key(SystemKey.BACK)
+
+            val acted = allowedOn.act(back, on = SnapshotId("s1"), judged = SnapshotId("s9"))
+
+            assertEquals(listOf(SnapshotId("s7")), port.judged)
+            assertEquals(listOf(back to SnapshotId("s1")), port.actions)
+            assertEquals(ScreenActed(c1, SnapshotId("s1"), back, acted), recorded.first(), "the record keeps on only")
+        }
+
+    @Test
     fun `a screen is judged on itself and the log with its full record in it, as phone_observe of the call`() =
         runTest {
             val earlier = ScriptedScreen.snapshotOf("s0")
@@ -179,7 +193,16 @@ class RecordingScreenTest {
                     Verdict.Allow
                 }
 
-            val seen = RecordingScreen(port, call, blobs, ScreenGate(resolver, policy), WITHHELD_TEXT, log).snapshot()
+            val seen =
+                RecordingScreen(
+                    port,
+                    call,
+                    null,
+                    blobs,
+                    ScreenGate(resolver, policy),
+                    WITHHELD_TEXT,
+                    log,
+                ).snapshot()
 
             assertEquals(s1, seen)
             assertEquals(listOf<ScreenSnapshot?>(s1), resolvedOn)
@@ -379,6 +402,7 @@ class RecordingScreenTest {
                     override suspend fun act(
                         action: UiAction,
                         on: SnapshotId?,
+                        judged: SnapshotId?,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -445,7 +469,15 @@ class RecordingScreenTest {
                     }
                 }
             val screen =
-                RecordingScreen(port, call, blobs, ScreenGate(resolver, ScriptedPolicy()), WITHHELD_TEXT, cancelling)
+                RecordingScreen(
+                    port,
+                    call,
+                    null,
+                    blobs,
+                    ScreenGate(resolver, ScriptedPolicy()),
+                    WITHHELD_TEXT,
+                    cancelling,
+                )
 
             assertThrows<CancellationException> { screen.snapshot() }
             assertEquals(listOf(ScreenObserved(c1, s1)), recorded, "recorded in full, never judged")
@@ -498,7 +530,7 @@ class RecordingScreenTest {
                 val port = ScriptedScreen(first, second).apply { this.frame = frame }
                 val gate = ScreenGate(resolver, withholding("MARK_S2"))
                 val framed =
-                    RecordingScreen(port, call, files, gate, WITHHELD_TEXT, log)
+                    RecordingScreen(port, call, null, files, gate, WITHHELD_TEXT, log)
                         .framedSnapshot(SnapshotOptions(), maxEdge = 720, som = true)
                 val shown = if (case == "withheld") second.withheld() else second
                 val stored = frame?.let { files.get(BlobStore.refOf(it.bytes)) }
@@ -616,6 +648,7 @@ class RecordingScreenTest {
                     override suspend fun act(
                         action: UiAction,
                         on: SnapshotId?,
+                        judged: SnapshotId?,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -647,6 +680,7 @@ class RecordingScreenTest {
                     override suspend fun act(
                         action: UiAction,
                         on: SnapshotId?,
+                        judged: SnapshotId?,
                     ): ActionOutcome = throw bug
                 }
             val screen = screen(broken)

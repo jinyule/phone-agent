@@ -243,7 +243,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
 interface ScreenPort {
     val surface: SurfaceRef                         // displayId + 类型（AGENT / MAIN）
     suspend fun snapshot(opts: SnapshotOptions = SnapshotOptions()): ScreenSnapshot
-    suspend fun act(action: UiAction, on: SnapshotId?): ActionOutcome
+    suspend fun act(action: UiAction, on: SnapshotId?, judged: SnapshotId? = null): ActionOutcome   // judged：policy 放行时判的屏（§3.8）
     suspend fun launch(target: LaunchTarget): ActionOutcome   // App / 深链 / 分享 / 白名单系统 intent
     suspend fun frame(maxEdge: Int = 1280, som: Boolean = false): Frame?   // JPEG；som=true 时画编号框；只有 runtime 调（ToolContext.framedSnapshot）
     suspend fun awaitChange(timeoutMs: Long): Boolean          // 事件驱动
@@ -578,6 +578,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
   - Allow → 执行；
   - Refuse / HandOff → 按对应结局处理；
   - 又是 Confirm（屏幕在批准后变了）→ 再确认一次。**每个调用最多再问 `LoopConfig.maxReconfirmations` 次（默认 1）**，超过就拒绝，并告诉模型屏幕已变、请重新观察。
+- **放行用的屏交给屏幕端口**：Gate 放行一个调用时，把 PolicyEngine 这次判定用的屏（这条 Allow 的 `ctx.screen`，没有屏时为 null）随调用交出，这个调用的 `RecordingScreen` 把它作为 `judged` 带进每一次 `ScreenPort.act`，工具自己传的值不算。端口怎么用它见 §3.3"对齐的前提"。它不记进日志，从日志推得出来：`tool/started.verdictSeq` 指向的 Allow 是这个调用的第一次判定时，就是它之前记的最新一屏（上面的 `ctx.screen` 推导）；否则调用经过批准，是这条 Allow 和这个调用前一次判定之间记在调用名下的 `screen/snapshot`（复核读的 S'），没有这一条就是 null（ADR core-contracts 第 22 节）。
 
 **屏幕判定**（policy-rules §6.4）：工具拿到的屏，runtime 先交给 PolicyEngine 判，再决定给不给。由 `RecordingScreen`（每个调用的 `ToolContext.screen`）和 `ScreenGate` 固定做，不是拦截器，不能卸掉或重排；判定只在 PolicyEngine。
 - **范围**：工具读到的每一屏：`snapshot`（observe 和 wait 的每次读屏）、`act` / `launch` 的回读屏、`framedSnapshot` 的两屏。runtime 自己读、不交给工具的屏（批准后复核的 S'、接管结束后的回读）不判，也不给模型看。

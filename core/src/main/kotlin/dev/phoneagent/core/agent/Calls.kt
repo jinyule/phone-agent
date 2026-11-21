@@ -2,6 +2,7 @@ package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.ids.BlobRef
 import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.AppCatalog
@@ -142,7 +143,7 @@ internal class Calls(
         loop.emit(LoopEvent.Card(call.id, tool.presentCall(call)))
         val outcome =
             when (val ruling = gate.check(call, tool, prompts.interaction(call.id, UserWait.None))) {
-                is Ruling.Run -> execute(tool, call, ruling.verdictSeq)
+                is Ruling.Run -> execute(tool, call, ruling)
                 is Ruling.Answered -> ruling.result
             }
         val result = noted(call, outcome)
@@ -177,11 +178,12 @@ internal class Calls(
     private suspend fun execute(
         tool: Tool,
         call: ToolCall,
-        verdictSeq: Long,
+        ruling: Ruling.Run,
     ): ToolResult {
         val budget = TimeoutBudget(tool.timeoutMs, loop.setup.timeSource)
-        val judged = ExecuteInput(call, tool, CallContext(call, prompts.interaction(call.id, budget).forTools()))
-        val end = ExecutionEnd(judged, verdictSeq)
+        val context = CallContext(call, prompts.interaction(call.id, budget).forTools(), ruling.judged)
+        val judged = ExecuteInput(call, tool, context)
+        val end = ExecutionEnd(judged, ruling.verdictSeq)
         val chain = interceptors.toolExecute.chain(end::run)
         val result = budget.run { chain.proceed(judged) }
         if (result != null && !end.faulted) return result
@@ -240,9 +242,13 @@ internal class Calls(
         }
     }
 
-    private fun screenFor(call: ToolCall): RecordingScreen? =
+    /** The screen port of [call], allowed on the screen [judged]. */
+    private fun screenFor(
+        call: ToolCall,
+        judged: SnapshotId?,
+    ): RecordingScreen? =
         loop.setup.screen?.let { port ->
-            RecordingScreen(port, call, blobs, screenGate, loop.texts.reasonWithheld, screenLog)
+            RecordingScreen(port, call, judged, blobs, screenGate, loop.texts.reasonWithheld, screenLog)
         }
 
     private val screenLog =
@@ -254,14 +260,18 @@ internal class Calls(
             override suspend fun records(): List<SessionRecord> = loop.log.records()
         }
 
-    /** A call's own context: its tool may ask and hand off, never confirm (cards come from the policy only). */
+    /**
+     * A call's own context, the call allowed on the screen [judged]: its tool may ask and hand off,
+     * never confirm (cards come from the policy only).
+     */
     private inner class CallContext(
         call: ToolCall,
         override val interaction: ToolInteraction,
+        judged: SnapshotId?,
     ) : ToolContext {
         override val taskId: TaskId get() = loop.setup.taskId
         override val sessionId: SessionId get() = loop.sessionId
-        private val recording = screenFor(call)
+        private val recording = screenFor(call, judged)
         override val screen: ScreenPort? get() = recording
         override val clock: Clock get() = loop.setup.clock
         override val apps: AppCatalog? get() = loop.setup.apps

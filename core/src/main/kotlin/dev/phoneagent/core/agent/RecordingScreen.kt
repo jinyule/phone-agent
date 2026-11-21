@@ -64,10 +64,16 @@ import kotlinx.coroutines.withContext
  *
  * [frame] captures nothing: a frame comes only with [framedSnapshot], which checks it against the
  * screen read after it.
+ *
+ * An action goes to [port] with [judged], the screen the policy allowed [call] on, whatever the
+ * tool passes as `judged`: a tool does not know it (`ScreenPort.act`). The record of the action
+ * keeps [ScreenActed.on] only.
  */
+@Suppress("LongParameterList") // The call with what it was allowed on, then the loop's parts every call shares.
 internal class RecordingScreen(
     private val port: ScreenPort,
     private val call: ToolCall,
+    private val judged: SnapshotId?,
     private val blobs: BlobStore,
     private val gate: ScreenGate,
     private val reasonWithheld: String,
@@ -122,10 +128,11 @@ internal class RecordingScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome =
         shown(
             unavailable(reasonWithheld) {
-                moving({ port.act(action, on) }) { log.record(ScreenActed(callId, on, action, it)) }
+                moving({ port.act(action, on, this.judged) }) { log.record(ScreenActed(callId, on, action, it)) }
             },
         )
 

@@ -104,6 +104,7 @@ internal class AndroidScreen(
     override suspend fun act(
         action: UiAction,
         on: SnapshotId?,
+        judged: SnapshotId?,
     ): ActionOutcome =
         withContext(options.io) {
             val host = host()
