@@ -244,6 +244,13 @@ object SessionRecorder {
      * the three spellings of [Credentials.redact] only (as written, or JSON-escaped once or twice),
      * not in another case or split across values; the bytes of `blobs/` are scanned for them too,
      * and the pictures of its frames are reviewed by hand with the privacy checklist.
+     *
+     * For a live source every failure says only where and a fixed reason: a
+     * stimulus by its kind, number and the seq it is given after ([StimulusFailure.withoutContent]),
+     * what escaped the loop or failed otherwise by its class and the first seq or request its
+     * message names, gitleaks by how many findings, never the input, a tool's output or a cause;
+     * the keys are redacted from the whole message, the source's name and the directories
+     * included. An authored source's failures say everything.
      */
     suspend fun record(
         scope: TestScope,
@@ -252,6 +259,81 @@ object SessionRecorder {
         work: Path,
         gitleaks: Path? = Gitleaks.onPath(),
     ) {
+        if (source.recording != Recording.LIVE) return recorded(scope, source, dir, work, gitleaks)
+        try {
+            recorded(scope, source, dir, work, gitleaks)
+        } catch (cut: CancellationException) {
+            throw cut
+        } catch (failed: AssertionError) {
+            // Said again without its content or cause, which may quote the phone's log.
+            throw AssertionError(refusal(source, dir, failed))
+        } catch (failed: Exception) {
+            // As above; an exception of any class may quote the log, a file or a tool.
+            error(refusal(source, dir, failed))
+        }
+    }
+
+    /**
+     * Why recording live [source] into [dir] failed with [failed], for the reader: its own text
+     * when record mode refused it ([Refused], built from places, counts and fixed reasons), else
+     * its class and what [StimulusFailure.withoutContent] or [LiveDiagnostics.position] give;
+     * the keys redacted from the whole.
+     */
+    private fun refusal(
+        source: RecordingSource,
+        dir: Path,
+        failed: Throwable,
+    ): String {
+        val said =
+            when (failed) {
+                is Refused -> {
+                    failed.message.orEmpty()
+                }
+
+                is StimulusFailure -> {
+                    "${source.name}: not recorded, $dir untouched: ${failed.withoutContent}"
+                }
+
+                else -> {
+                    "${source.name}: not recorded, $dir untouched: the recording failed: " +
+                        failed.javaClass.simpleName + LiveDiagnostics.position(failed.message)
+                }
+            }
+        return Credentials.redact(said, source.secrets).text
+    }
+
+    /** A refusal of record mode that names places, counts and fixed reasons only. */
+    private sealed interface Refused
+
+    /** [Refused] of the run, an [AssertionError] as the run's failures are. */
+    private class RunRefused(
+        message: String,
+    ) : AssertionError(message),
+        Refused
+
+    /** [Refused] by a check, an [IllegalStateException] as the checks' failures are. */
+    private class CheckRefused(
+        message: String,
+    ) : IllegalStateException(message),
+        Refused
+
+    /** Fails with [message] unless [ok]: a [CheckRefused] when [live], else an [IllegalStateException]. */
+    private inline fun checkFor(
+        live: Boolean,
+        ok: Boolean,
+        message: () -> String,
+    ) {
+        if (!ok) throw if (live) CheckRefused(message()) else IllegalStateException(message())
+    }
+
+    private suspend fun recorded(
+        scope: TestScope,
+        source: RecordingSource,
+        dir: Path,
+        work: Path,
+        gitleaks: Path?,
+    ) {
+        val live = source.recording == Recording.LIVE
         val model = TemplatingModel(source.model())
         val scenario =
             Scenario(
@@ -273,10 +355,7 @@ object SessionRecorder {
         val driver =
             SessionDriver(scope, harness, source.stimuli, TaskStarted(source.task.level, source.task.unattended))
         driver.run()
-        if (harness.uncaught.isNotEmpty()) {
-            throw AssertionError("${source.name}: escaped the loop", harness.uncaught.first())
-        }
-        if (driver.left.isNotEmpty()) throw AssertionError("${source.name}: stimuli never given: ${driver.left}")
+        checkRan(source, dir, harness.uncaught.firstOrNull(), driver.left)
         val log = harness.log()
         val requests = harness.tape.requests
         val texts = FixtureTexts.normalized(log, requests, model.templates, source.secrets)
@@ -292,23 +371,95 @@ object SessionRecorder {
             )
         val staged = work.resolve(source.name).resolve(STAGED)
         FixtureTexts.write(staged, scenario, texts, override, blobs(harness.files, texts))
-        val scan = Gitleaks.scan(staged, gitleaks)
+        val scan = if (live) scanned(source, staged, dir, gitleaks) else Gitleaks.scan(staged, gitleaks)
         PrivacyChecklist.write(
             work.resolve(source.name),
             PrivacyChecklist.text(source.name, log, scenario, override, scan),
         )
-        check(scan !is Gitleaks.Scan.Found) {
-            "${source.name}: gitleaks found secrets in the staged fixture $staged, $dir untouched:\n" +
-                (scan as Gitleaks.Scan.Found).report
-        }
+        checkFor(
+            live,
+            scan !is Gitleaks.Scan.Found,
+        ) { found(source, staged, dir, (scan as Gitleaks.Scan.Found).report) }
         val scanOptional = source.recording == Recording.AUTHORED && source.secrets.isEmpty()
-        check(scan != Gitleaks.Scan.NotInstalled || scanOptional) {
+        checkFor(live, scan != Gitleaks.Scan.NotInstalled || scanOptional) {
             "${source.name}: gitleaks is not installed; a ${source.recording.name.lowercase()} recording" +
                 " with ${source.secrets.size} key(s) is installed only after a scan, $dir untouched"
         }
-        if (source.recording == Recording.LIVE) checkLive(source, texts, staged, dir)
+        if (live) checkLive(source, texts, staged, dir)
         FixtureTexts.install(staged, dir)
     }
+
+    /**
+     * [Gitleaks.scan] of a live source's [staged] fixture; its failure, which quotes gitleaks'
+     * output, said without it.
+     */
+    @Suppress("SwallowedException") // gitleaks' output may quote the fixture; the refusal says what failed instead.
+    private fun scanned(
+        source: RecordingSource,
+        staged: Path,
+        dir: Path,
+        gitleaks: Path?,
+    ): Gitleaks.Scan =
+        try {
+            Gitleaks.scan(staged, gitleaks)
+        } catch (failed: IllegalStateException) {
+            // gitleaks failed itself or did not finish.
+            throw CheckRefused(
+                "${source.name}: gitleaks failed or did not finish: the staged fixture $staged is not scanned, " +
+                    "$dir untouched",
+            )
+        }
+
+    /**
+     * Fails unless the run used up its stimuli ([left]) and nothing [escaped] its loop: with
+     * everything for an authored source, with the class of what escaped and the first seq or
+     * request its message names, or the count of stimuli, for a live one ([RunRefused]).
+     */
+    private fun checkRan(
+        source: RecordingSource,
+        dir: Path,
+        escaped: Throwable?,
+        left: List<Stimulus>,
+    ) {
+        val live = source.recording == Recording.LIVE
+        if (escaped != null) {
+            throw if (live) {
+                RunRefused(
+                    "${source.name}: not recorded, $dir untouched: the run failed: ${escaped.javaClass.simpleName} " +
+                        "escaped the loop" + LiveDiagnostics.position(escaped.message),
+                )
+            } else {
+                AssertionError("${source.name}: escaped the loop", escaped)
+            }
+        }
+        if (left.isNotEmpty()) {
+            throw if (live) {
+                RunRefused("${source.name}: not recorded, $dir untouched: stimuli never given: ${left.size}")
+            } else {
+                AssertionError("${source.name}: stimuli never given: $left")
+            }
+        }
+    }
+
+    /**
+     * Why gitleaks' [report] on [staged] refuses recording [source]: the report for an authored
+     * source; for a live one how many findings, since the report quotes the fixture.
+     */
+    private fun found(
+        source: RecordingSource,
+        staged: Path,
+        dir: Path,
+        report: String,
+    ): String =
+        if (source.recording == Recording.LIVE) {
+            "${source.name}: gitleaks found something in the staged fixture (findings: ${findings(report)}), " +
+                "$dir untouched; scan $staged again to see it (its report quotes the fixture)"
+        } else {
+            "${source.name}: gitleaks found secrets in the staged fixture $staged, $dir untouched:\n$report"
+        }
+
+    /** How many findings a gitleaks [report] (`--verbose`) gives: one `RuleID:` line each. */
+    private fun findings(report: String): Int = report.lineSequence().count { it.trimStart().startsWith("RuleID:") }
 
     /**
      * The rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
@@ -327,7 +478,7 @@ object SessionRecorder {
         dir: Path,
     ) {
         val hits = texts.normalizer.credentialHits.toSortedMap()
-        check(hits.isEmpty()) {
+        checkFor(live = true, hits.isEmpty()) {
             "${source.name}: keys of the run are in the recording, $dir untouched: ${counts(hits)}; " +
                 "find out how they got into the phone's log"
         }
@@ -343,12 +494,12 @@ object SessionRecorder {
             inFiles.mapNotNull { (place, inPlace) ->
                 "$place: ${counts(inPlace.toSortedMap())}".takeIf { inPlace.isNotEmpty() }
             }
-        check(found.isEmpty()) {
+        checkFor(live = true, found.isEmpty()) {
             "${source.name}: keys of the run are in the staged fixture, $dir untouched: ${found.joinToString("; ")}; " +
                 "find out how they got there"
         }
         val expected = source.expected
-        check(expected == null || expected == texts.session) {
+        checkFor(live = true, expected == null || expected == texts.session) {
             "${source.name}: run again on the JVM, the session is not the one the phone logged, $dir untouched " +
                 "(another build on the phone, or a device fact the log does not hold): " +
                 FixtureTexts.firstDifferenceAt(expected.orEmpty(), texts.session)

@@ -121,8 +121,9 @@ data class LiveImport(
             }
             if (session.isBlank()) throw InvalidUserDataException("-P$SESSION_PROPERTY is blank")
             if (!NAME.matches(name)) {
+                // Not quoted: it may be anything, a key too.
                 throw InvalidUserDataException(
-                    "-P$NAME_PROPERTY=$name: a fixture's name is lower-case letters and digits joined by hyphens",
+                    "-P$NAME_PROPERTY: a fixture's name is lower-case letters and digits joined by hyphens",
                 )
             }
             val given = File(session)

@@ -159,14 +159,15 @@ class SessionReplayConventionPluginTest {
 
     @Test
     fun aLiveNameThatIsNoFixtureNameFails() {
-        val names = listOf("Web-cart", "web_cart", "web--cart", "-web", "../web")
+        // The name is not quoted: it may be anything, a key too.
+        val names = listOf("Web-cart", "web_cart", "web--cart", "-web", "../web", "synthetic-MARKER-qz")
         val refused =
             names.associateWith { name ->
                 val output =
                     runner(ci = null, "-PsessionSnapshot=record", "-PliveSession=runs/r1", "-PliveName=$name")
                         .buildAndFail()
                         .output
-                "-PliveName=$name: a fixture's name is lower-case" in output
+                "-PliveName: a fixture's name is lower-case" in output && "MARKER" !in output
             }
         assertEquals(names.associateWith { true }, refused)
     }

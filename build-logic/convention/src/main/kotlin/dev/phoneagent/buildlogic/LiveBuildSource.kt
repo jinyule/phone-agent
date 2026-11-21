@@ -52,7 +52,12 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
         val changed = git(project, "diff", "--name-only", "--no-renames", "-z", commit, "--", MAIN)
         val untracked = git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", MAIN)
         for (run in listOf(changed, untracked)) {
-            if (run.code != 0) throw GradleException("git failed with ${run.code} on the live import's commit $commit")
+            // Not quoted: it is whatever live.json gives, a key too.
+            if (run.code !=
+                0
+            ) {
+                throw GradleException("git failed with exit code ${run.code} on the live import's commit")
+            }
         }
         val files = (changed.text.split(NUL) + untracked.text.split(NUL)).count { it.isNotEmpty() }
         return "$commit $files"

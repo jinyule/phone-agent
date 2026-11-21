@@ -100,9 +100,19 @@ object LiveDiagnostics {
         try {
             block()
         } catch (refused: IllegalArgumentException) {
-            val at = POSITION.find(refused.message.orEmpty())?.value
-            throw IllegalArgumentException(reason + at?.let { ", at $it" }.orEmpty(), refused)
+            throw IllegalArgumentException(reason + position(refused.message), refused)
         }
+
+    /**
+     * `, at <place>`, the first seq or request [message] (another code's, which may quote its
+     * input) names, as `seq N` or `request #N`; empty when it names none. Nothing else of it.
+     */
+    fun position(message: String?): String =
+        POSITION
+            .find(message.orEmpty())
+            ?.value
+            ?.let { ", at $it" }
+            .orEmpty()
 
     /** The first value of [element] that [descriptor] does not admit, as `path: reason`, or `null`. */
     private fun shape(

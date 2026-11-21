@@ -34,6 +34,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -215,10 +217,10 @@ class LiveLogSource private constructor(
          * [name] with [secrets], the run's keys ([keys]); [build] is what the Gradle convention found
          * about the phone's build ([LiveImport.build]). Fails with [IllegalArgumentException] naming
          * where and a fixed reason ([LiveDiagnostics]), never the input's text, field names or a
-         * parser's or script's message; the keys are redacted from the whole message, [name] and
-         * [dir] included:
+         * parser's or script's message, and with no cause; the keys are redacted from the whole
+         * message, [name] and [dir] included:
          * - the directory: a stray file, a missing file, a link or a file of another type
-         *   ([requireTypes]);
+         *   ([requireTypes]); a file that cannot be read, by its place ([readable]);
          * - a key anywhere in `live.json`, the log or the bytes of a blob, in the three spellings
          *   of [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in
          *   another case, or split across values, is not seen. A blob is named by its number;
@@ -231,10 +233,11 @@ class LiveLogSource private constructor(
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse (named by its first seq or
          *   request);
-         * - a blob that is not referenced, missing or does not match its name ([ReplayFiles.blobs]),
-         *   and one that is not the image the log says it is ([requireImages]): the pictures of the
-         *   frames are reviewed by hand with the privacy checklist, which takes each blob for the
-         *   image it was checked to be here.
+         * - blobs that do not match their names, are missing or not referenced ([blobs]: counted,
+         *   by the first seq that references one, never by a name), and blobs that are not the image
+         *   the log says they are ([requireImages]): the pictures of the frames are reviewed by
+         *   hand with the privacy checklist, which takes each blob for the image it was checked to
+         *   be here.
          */
         @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
         fun load(
@@ -391,19 +394,21 @@ class LiveLogSource private constructor(
         ): LiveLogSource {
             require(dir.isDirectory()) { "not a directory" }
             val stray =
-                Files.list(dir).use { files ->
-                    files
-                        .map { it.name }
-                        .filter { it !in KNOWN }
-                        .sorted()
-                        .toList()
+                readable("the import directory") {
+                    Files.list(dir).use { files ->
+                        files
+                            .map { it.name }
+                            .filter { it !in KNOWN }
+                            .sorted()
+                            .toList()
+                    }
                 }
             require(stray.isEmpty()) {
                 "stray entries: ${stray.size} (an import directory holds ${KNOWN.joinToString()} only)"
             }
             requireTypes(dir)
-            val manifestText = dir.resolve(MANIFEST).readText()
-            val bytes = dir.resolve(ReplayFiles.SESSION).readBytes()
+            val manifestText = readable(MANIFEST) { dir.resolve(MANIFEST).readText() }
+            val bytes = readable(ReplayFiles.SESSION) { dir.resolve(ReplayFiles.SESSION).readBytes() }
             val raw = bytes.decodeToString()
             val blobFiles = blobFiles(dir)
             requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), blobFiles, secrets)
@@ -441,41 +446,101 @@ class LiveLogSource private constructor(
                 requests = requests,
                 script = LiveDiagnostics.script(MODEL_SIDE) { ModelScript.of(records, requests) },
                 steps = LiveDiagnostics.script(DEVICE_SIDE) { DeviceScript.of(records, ReplayOverride()) },
-                blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)).also { requireImages(raw, records, it) },
+                blobs = blobs(blobFiles, references(raw, records)),
             )
         }
+
+        /**
+         * [read] of [place] (a fixed name: a file of the import directory, or a blob by number),
+         * refused naming [place] only when it throws an [IOException], whose message is the path.
+         */
+        private fun <T> readable(
+            place: String,
+            read: () -> T,
+        ): T =
+            try {
+                read()
+            } catch (unreadable: IOException) {
+                throw IllegalArgumentException("$place cannot be read", unreadable)
+            } catch (unreadable: UncheckedIOException) {
+                // A directory's listing that failed while it was read.
+                throw IllegalArgumentException("$place cannot be read", unreadable)
+            }
 
         /** The files of `blobs/` in [dir] by name, in name order; none when there is no `blobs/`. */
         private fun blobFiles(dir: Path): List<Pair<String, ByteArray>> {
             val blobs = dir.resolve(ReplayFiles.BLOBS)
             if (!blobs.exists(NOFOLLOW_LINKS)) return emptyList()
-            return Files
-                .list(blobs)
-                .use { it.toList() }
-                .sortedBy { it.name }
-                .map { it.name to it.readBytes() }
+            val files = readable("${ReplayFiles.BLOBS}/") { Files.list(blobs).use { it.toList() } }.sortedBy { it.name }
+            return files.mapIndexed { i, file ->
+                file.name to readable("${ReplayFiles.BLOBS}/ entry ${i + 1}") { file.readBytes() }
+            }
+        }
+
+        /** The objects of [records] ([raw], their lines) that name a blob, each with its record's seq. */
+        private fun references(
+            raw: String,
+            records: List<SessionRecord>,
+        ): List<Pair<Long, JsonObject>> =
+            records.zip(raw.split('\n').drop(1)).flatMap { (record, line) ->
+                blobObjects(Json.parseToJsonElement(line)).map { record.seq to it }
+            }
+
+        /**
+         * [files] (`blobs/`, by name in name order) by reference, checked against the log's
+         * [references] to them: each content matches its name; together they are exactly the
+         * blobs referenced; each is the image the log says it is ([requireImages]). Refused
+         * counted, and named by the first seq that references one, never by a blob's name.
+         */
+        private fun blobs(
+            files: List<Pair<String, ByteArray>>,
+            references: List<Pair<Long, JsonObject>>,
+        ): Map<BlobRef, ByteArray> {
+            val referenced = linkedMapOf<String, Long>()
+            for ((seq, named) in references) referenced.putIfAbsent(named.getValue(BLOB).jsonPrimitive.content, seq)
+            val names = files.map { it.first }.toSet()
+            val mismatched = files.count { (name, bytes) -> ReplayFiles.sha256(bytes) != name }
+            val missing = referenced.filterKeys { it !in names }.values
+            val unused = names.count { it !in referenced }
+            val problems =
+                buildList {
+                    if (mismatched >
+                        0
+                    ) {
+                        add(
+                            "${ReplayFiles.BLOBS}/ holds entries whose content does not match their name: $mismatched",
+                        )
+                    }
+                    if (missing.isNotEmpty()) {
+                        add(
+                            "the log references blobs that ${ReplayFiles.BLOBS}/ does not hold: ${missing.size}, " +
+                                "the first at seq ${missing.min()}",
+                        )
+                    }
+                    if (unused > 0) add("${ReplayFiles.BLOBS}/ holds entries the log does not reference: $unused")
+                }
+            require(problems.isEmpty()) { problems.joinToString("; ") }
+            val blobs = files.associate { (name, bytes) -> BlobRef(name) to bytes }
+            requireImages(references, blobs)
+            return blobs
         }
 
         /**
-         * Refuses [blobs] unless each is the image the log ([records], [raw] their lines) says it
-         * is: every object of a record that names a blob gives an image mime type
-         * ([Part.IMAGE_MIMES]) whose signature the blob starts with ([isImage]). A file of another
-         * kind (text, say) is not reviewed as a frame. Counted, and named by the first seq that
-         * references one.
+         * Refuses [blobs] unless each is the image the log's [references] say it is: every object
+         * that names a blob gives an image mime type ([Part.IMAGE_MIMES]) whose signature the blob
+         * starts with ([isImage]). A file of another kind (text, say) is not reviewed as a frame.
+         * Counted, and named by the first seq that references one.
          */
         private fun requireImages(
-            raw: String,
-            records: List<SessionRecord>,
+            references: List<Pair<Long, JsonObject>>,
             blobs: Map<BlobRef, ByteArray>,
         ) {
             val notImages = linkedMapOf<String, Long>()
-            for ((record, line) in records.zip(raw.split('\n').drop(1))) {
-                for (named in blobObjects(Json.parseToJsonElement(line))) {
-                    val blob = named.getValue(BLOB).jsonPrimitive.content
-                    val mime = (named[MIME] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    val bytes = blobs[BlobRef(blob)]
-                    if (mime == null || bytes == null || !isImage(mime, bytes)) notImages.putIfAbsent(blob, record.seq)
-                }
+            for ((seq, named) in references) {
+                val blob = named.getValue(BLOB).jsonPrimitive.content
+                val mime = (named[MIME] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                val bytes = blobs.getValue(BlobRef(blob))
+                if (mime == null || !isImage(mime, bytes)) notImages.putIfAbsent(blob, seq)
             }
             require(notImages.isEmpty()) {
                 "blobs that are not the image the log says they are: ${notImages.size}, " +
@@ -536,13 +601,15 @@ class LiveLogSource private constructor(
                 "${ReplayFiles.BLOBS} is not a directory (a link or another type)"
             }
             val odd =
-                Files.list(blobs).use { entries ->
-                    entries
-                        .filter {
-                            !it.isRegularFile(
-                                NOFOLLOW_LINKS,
-                            ) || !ReplayFiles.BLOB_NAME.matches(it.name)
-                        }.count()
+                readable("${ReplayFiles.BLOBS}/") {
+                    Files.list(blobs).use { entries ->
+                        entries
+                            .filter {
+                                !it.isRegularFile(
+                                    NOFOLLOW_LINKS,
+                                ) || !ReplayFiles.BLOB_NAME.matches(it.name)
+                            }.count()
+                    }
                 }
             require(odd == 0L) {
                 "${ReplayFiles.BLOBS} holds entries that are not blob files " +

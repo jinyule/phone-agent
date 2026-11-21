@@ -3,6 +3,7 @@ package dev.phoneagent.buildlogic
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -55,22 +56,24 @@ class LiveBuildSourceTest {
         )
     }
 
+    /** `:core:showTestArguments` with the live import of [pulled]. */
+    private fun runner(): GradleRunner =
+        GradleRunner
+            .create()
+            .withProjectDir(repo)
+            .withPluginClasspath()
+            .withEnvironment(System.getenv() - "CI")
+            .withArguments(
+                ":core:showTestArguments",
+                "--stacktrace",
+                "-PsessionSnapshot=record",
+                "-PliveSession=${pulled.path}",
+                "-PliveName=web-cart",
+            )
+
     /** The `-Dphoneagent.liveCommit` and `-Dphoneagent.liveCoreChanges` arguments of `:core:test`. */
     private fun build(): List<String> {
-        val output =
-            GradleRunner
-                .create()
-                .withProjectDir(repo)
-                .withPluginClasspath()
-                .withEnvironment(System.getenv() - "CI")
-                .withArguments(
-                    ":core:showTestArguments",
-                    "--stacktrace",
-                    "-PsessionSnapshot=record",
-                    "-PliveSession=${pulled.path}",
-                    "-PliveName=web-cart",
-                ).build()
-                .output
+        val output = runner().build().output
         return output
             .lines()
             .single { it.startsWith("ARGS [") }
@@ -163,6 +166,19 @@ class LiveBuildSourceTest {
         val absent = "ab".repeat(20)
         pull(absent)
         assertEquals(found(absent, "unknown"), build())
+    }
+
+    @Test
+    fun gitFailingOnACommitThisCloneHasFailsTheBuildWithoutQuotingIt() {
+        // The commit is any 40 hex digits live.json gives, which a key could be.
+        val base = commit()
+        pull(base)
+        val tree = git("rev-parse", "$base^{tree}")
+        val loose = File(repo, ".git/objects/${tree.take(2)}/${tree.drop(2)}")
+        assertTrue(loose.delete(), "the commit's tree is gone, so git diff fails on it")
+        val output = runner().buildAndFail().output
+        assertTrue("git failed with exit code" in output && "live import's commit" in output, output)
+        assertFalse(base in output, output)
     }
 
     @Test

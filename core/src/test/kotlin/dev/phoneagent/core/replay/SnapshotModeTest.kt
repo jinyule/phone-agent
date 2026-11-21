@@ -75,15 +75,15 @@ class SnapshotModeTest {
                     { SnapshotMode.live(SnapshotMode.REFRESH, "/pulled", "web-cart") },
                 "phoneagent.liveSession is blank" to { SnapshotMode.live(record, " ", "web-cart") },
             ) +
-                listOf("Web-cart", "web_cart", "web--cart", "-web", "web-", "../web", "", "web-٣", "ｗeb").map { name ->
-                    "phoneagent.liveName='$name': a fixture's name is lower-case" to {
+                NAMES.map { name ->
+                    "phoneagent.liveName: a fixture's name is lower-case" to {
                         SnapshotMode.live(record, "/pulled", name)
                     }
                 }
         val missed =
             cells
                 .map { (want, cell) -> want to failure(cell) }
-                .filter { (want, got) -> want !in got }
+                .filter { (want, got) -> want !in got || "marker" in got }
         assertEquals(emptyList<Pair<String, String>>(), missed)
     }
 
@@ -124,7 +124,7 @@ class SnapshotModeTest {
     fun `a build half given, without an import or with a count that is not one fails loudly`() {
         val record = SnapshotMode.RECORD
         val together = "phoneagent.liveCommit and phoneagent.liveCoreChanges go together, got only one"
-        val count = { changes: String -> "phoneagent.liveCoreChanges='$changes': expected a whole number or unknown" }
+        val count = "phoneagent.liveCoreChanges: expected a whole number or unknown"
         val cells =
             listOf(
                 together to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, null) },
@@ -133,13 +133,13 @@ class SnapshotModeTest {
                 "phoneagent.liveCommit is set without a live import" to
                     { SnapshotMode.live(record, null, null, COMMIT, "0") },
             ) +
-                listOf("-1", "", "x", "1.5", "Unknown").map { changes ->
-                    count(changes) to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, changes) }
+                listOf("-1", "", "x", "1.5", "Unknown", MARKED).map { changes ->
+                    count to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, changes) }
                 }
         val missed =
             cells
                 .map { (want, cell) -> want to failure(cell) }
-                .filter { (want, got) -> want !in got }
+                .filter { (want, got) -> want !in got || "marker" in got }
         assertEquals(emptyList<Pair<String, String>>(), missed)
     }
 
@@ -157,5 +157,11 @@ class SnapshotModeTest {
         const val GRADLE_WORKER = "org.gradle.test.worker"
 
         const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+        /** A value of a property, which a refusal does not quote (it may be anything, a key too). */
+        const val MARKED = "synthetic_marker_qz"
+
+        /** Names that are no fixture's name. */
+        val NAMES = listOf("Web-cart", "web_cart", "web--cart", "-web", "web-", "../web", "", "web-٣", "ｗeb", MARKED)
     }
 }

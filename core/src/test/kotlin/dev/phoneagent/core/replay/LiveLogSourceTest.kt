@@ -244,11 +244,13 @@ class LiveLogSourceTest {
                 "session.jsonl is missing" to {
                     refusal(pulled(observeTap).also { Files.delete(it.resolve(ReplayFiles.SESSION)) })
                 },
-                "content does not match its name" to {
+                "blobs/ holds entries whose content does not match their name: 1" to {
                     refusal(pulled(pruned).also { blobs(it).first().writeBytes(byteArrayOf(1)) })
                 },
-                "referenced blobs missing" to { refusal(pulled(pruned).also { Files.delete(blobs(it).first()) }) },
-                "blobs nothing references" to {
+                "the log references blobs that blobs/ does not hold: 1, the first at seq 19" to {
+                    refusal(pulled(pruned).also { Files.delete(blobs(it).first()) })
+                },
+                "blobs/ holds entries the log does not reference: 1" to {
                     val stray = byteArrayOf(1, 2, 3)
                     refusal(
                         pulled(pruned).also {

@@ -77,7 +77,7 @@ enum class SnapshotMode(
          * not [RECORD], when [name] is not a fixture's name (lower-case letters and digits joined
          * by single hyphens: it names a directory next to the others), when only one of [commit]
          * and [changes] is set or either is set without an import, and when [changes] is neither
-         * a whole number nor [UNKNOWN_COMMIT].
+         * a whole number nor [UNKNOWN_COMMIT]; a value is named by its property, never quoted.
          */
         fun live(
             mode: SnapshotMode,
@@ -98,12 +98,13 @@ enum class SnapshotMode(
             }
             require(mode == RECORD) { "$LIVE_SESSION_PROPERTY is for record mode only, this is ${mode.wire}" }
             require(session.isNotBlank()) { "$LIVE_SESSION_PROPERTY is blank" }
+            // The values are not quoted: they may be anything, a key too.
             require(name.split('-').all { word -> word.isNotEmpty() && word.all(::fixtureNameChar) }) {
-                "$LIVE_NAME_PROPERTY='$name': a fixture's name is lower-case letters and digits joined by hyphens"
+                "$LIVE_NAME_PROPERTY: a fixture's name is lower-case letters and digits joined by hyphens"
             }
             val count = changes?.takeUnless { it == UNKNOWN_COMMIT }?.toIntOrNull()
             require(changes == null || changes == UNKNOWN_COMMIT || (count != null && count >= 0)) {
-                "$LIVE_CORE_CHANGES_PROPERTY='$changes': expected a whole number or $UNKNOWN_COMMIT"
+                "$LIVE_CORE_CHANGES_PROPERTY: expected a whole number or $UNKNOWN_COMMIT"
             }
             return LiveImport(Path.of(session), name, commit?.let { LiveBuild(it, count) })
         }
