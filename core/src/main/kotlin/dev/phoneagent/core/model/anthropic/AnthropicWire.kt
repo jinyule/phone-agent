@@ -411,7 +411,7 @@ internal data class WireRules(
                     strict = options.flag(AnthropicWire.OPT_STRICT, AnthropicSettings.TRUE),
                     effort = effort(request),
                     inlineImages = wire.images == ImageMode.INLINE,
-                    headers = headers(wire.headers),
+                    headers = extraHeaders(wire.headers),
                 )
             options.unknown()?.let { invalid("wire.options", "unknown options $it") }
             if (!adaptive && (rules.display != null || rules.prefixMismatch != null)) {
@@ -454,7 +454,7 @@ internal data class WireRules(
          * [WireProfile] already refuses values HTTP cannot carry; should OkHttp still refuse one,
          * the error names the kind of problem, never the value.
          */
-        private fun headers(extra: Map<String, String>): Headers {
+        fun extraHeaders(extra: Map<String, String>): Headers {
             val reserved = extra.keys.filter { it.lowercase(Locale.ROOT) in RESERVED_HEADERS }
             if (reserved.isNotEmpty()) invalid("wire.headers", "headers $reserved are set by the adapter")
             return try {

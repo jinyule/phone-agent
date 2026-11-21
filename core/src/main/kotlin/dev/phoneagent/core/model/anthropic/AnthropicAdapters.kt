@@ -31,7 +31,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 public class AnthropicAdapters internal constructor(
     http: OkHttpClient,
-    credentials: CredentialResolver,
+    private val credentials: CredentialResolver,
     clock: Clock,
     io: CoroutineDispatcher,
     limits: AnthropicReplyLimits = AnthropicReplyLimits(),
@@ -72,16 +72,43 @@ public class AnthropicAdapters internal constructor(
         blobs: BlobSource,
         settings: AnthropicSettings = AnthropicSettings.defaultsFor(profile, model),
     ): ChatModel {
+        val info = ModelInfo(profile.id, model, profile.protocol, capabilities)
+        return model(profile, info, blobs, settings, env)
+    }
+
+    /**
+     * The model [info] describes, on [env] instead of this instance's own (a "test and save"
+     * run's, [AnthropicProbe]).
+     */
+    internal fun model(
+        profile: ProviderProfile,
+        info: ModelInfo,
+        blobs: BlobSource,
+        settings: AnthropicSettings,
+        env: AnthropicEnv,
+    ): ChatModel {
         require(profile.protocol == ModelProtocol.ANTHROPIC_MESSAGES) {
             "Provider ${profile.id}: ${profile.protocol} is not Anthropic Messages"
         }
+        val capabilities = info.capabilities
         val frozen =
             capabilities.copy(
                 reasoningLevels = capabilities.reasoningLevels?.toList(),
                 verified = capabilities.verified.toSet(),
             )
-        val info = ModelInfo(profile.id, model, profile.protocol, frozen)
-        return MessagesModel(profile, info, blobs, env, settings)
+        return MessagesModel(profile, info.copy(capabilities = frozen), blobs, env, settings)
+    }
+
+    /** "Test and save" for profiles of this adapter, with its HTTP client and credentials. */
+    public fun probe(): AnthropicProbe = AnthropicProbe(this)
+
+    /**
+     * An env for one "test and save" run: this instance's transport and clock, with its credentials
+     * behind a [RecordingCredentials], which keeps every secret the run's requests send.
+     */
+    internal fun recording(): Pair<AnthropicEnv, RecordingCredentials> {
+        val recording = RecordingCredentials(credentials)
+        return AnthropicEnv(env.transport, recording, env.clock) to recording
     }
 }
 
@@ -211,17 +238,39 @@ internal class AnthropicEnv(
                 .header("anthropic-version", rules.apiVersion)
                 .header("Accept", "text/event-stream")
         if (betas.isNotEmpty()) builder.header("anthropic-beta", betas.joinToString(","))
-        secret?.let {
-            if (rules.bearer) {
-                builder.header(
-                    "Authorization",
-                    "Bearer $it",
-                )
-            } else {
-                builder.header("x-api-key", it)
-            }
-        }
+        authorize(builder, rules.bearer, secret)
         return builder.post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
+    }
+
+    /**
+     * The GET of [url] that accepts JSON, with [headers] (checked like a snapshot's:
+     * [WireRules.extraHeaders]) and the API version and key [settings] send.
+     */
+    fun get(
+        url: HttpUrl,
+        headers: Map<String, String>,
+        settings: AnthropicSettings,
+        secret: String?,
+    ): Request {
+        val builder =
+            Request
+                .Builder()
+                .url(url)
+                .headers(WireRules.extraHeaders(headers))
+                .header("anthropic-version", settings.apiVersion)
+                .header("Accept", "application/json")
+        authorize(builder, settings.auth == AnthropicAuth.BEARER, secret)
+        return builder.get().build()
+    }
+
+    /** Puts [secret] into `Authorization: Bearer` when [bearer], else into `x-api-key`; nothing without one. */
+    private fun authorize(
+        builder: Request.Builder,
+        bearer: Boolean,
+        secret: String?,
+    ) {
+        secret ?: return
+        if (bearer) builder.header("Authorization", "Bearer $secret") else builder.header("x-api-key", secret)
     }
 }
 
