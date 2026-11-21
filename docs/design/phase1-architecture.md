@@ -48,7 +48,7 @@ phone-agent/
 ├─ core/         纯 Kotlin / JVM（不依赖 Android SDK），可在 PC 上单测
 │   agent/       主循环（turn/step 状态机）、Inbox、拦截链、上下文、压缩
 │   session/     SessionEvent、JSONL 存储、投影（推导模型消息 / UI 状态）、修复、版本
-│   model/       ChatModel 接口与协议适配（openai-compat、anthropic）
+│   model/       ChatModel 接口与协议适配（openai-compat、anthropic）；chatgpt/ 是套餐登录（隔离，见下）
 │   tool/        Tool 接口、ToolRegistry（静态 schema、分组展开）、ScreenPresenter（工具取屏幕文字的契约）
 │   policy/      PolicyEngine、IrreversibleDetector、包名/页面/字段分类
 │   screen/      屏幕格式（ScreenFormatter，实现 ScreenPresenter）、差分、指纹、TreeQuality、号码打码（ScreenAnalyzer 实现 SnapshotAnalyzer）；两者只由 ScreenComponents 用同一份配置创建，ScreenComponents 只由装配包创建（构造器 internal）
@@ -80,6 +80,7 @@ phone-agent/
 - **能力包**：其余所有包，例如 `model.openai`、`model.anthropic`、`policy.rules`、`screen`、`tools`、`storage`。能力包只引用契约包和自己。
 - **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 和上下文窗口只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`、失败请求的重试次数 `retries`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、拦截器（默认的那些，`RetryInterceptor` 按 `ProductConfig.retries` 重试，加上客户端裁剪：`withClientPruning(主模型的 capabilities.contextTokens, ProductConfig.prune)`，§3.8"客户端裁剪"）和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
 - **隔离能力包**：`adb`（内置无线 ADB 客户端）。它是 App 的设置代码，只用来配对、连接，并运行 App 写死的命令（拉起助手、自检），永远不是工具（AGENTS.md §3.4）。所以它和别的包互不引用：core 里其他包都不能用它，它自己也不引用任何契约包（包括 `tool`，免得被实现成工具）。唯一的例外是 `text`：那里只有字符集，没有工具契约（ADR `2026-11-01-core-contracts` 第 18 节）。公开 API 里没有交互式 shell，也没有任意 adb 服务，只有 `AdbSession.run(AdbCommand)`：跑完一条命令，返回输出和退出码。`PackageDependencyTest` 守住这两个方向，并带反例。
+- **隔离能力包**：`model.chatgpt`（ChatGPT 套餐登录，model-layer §4.2）。它保管套餐的令牌，只能用 `model` 契约（凭据、`CredentialResolver`、被拒绝的令牌怎么交回来），不能用别的契约包，包括 `tool` 和 `text`；装配包和别的包都不能用它，所以任何工具都碰不到它，只由 App 接到 `CredentialResolver` 上。各隔离能力包能用哪些契约包分别登记，`PackageDependencyTest` 带反例。
 
 分层和理由见 ADR `2026-11-01-core-contracts`。
 
