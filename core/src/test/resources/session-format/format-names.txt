@@ -3,6 +3,7 @@
 # Renaming or removing a line needs a new format version with a migration; additions are
 # listed here in the same commit.
 enum model.CredentialKind: API_KEY, CHATGPT_PLAN, NONE
+enum model.ErrorDiagnostic.BodyShape: ERROR_OBJECT, DETAIL, OTHER, EMPTY
 enum model.ImageMode: INLINE, PLACEHOLDER
 enum model.ModelErrorKind: AUTH, SIGN_IN_EXPIRED, PLAN_NOT_ELIGIBLE, QUOTA_EXCEEDED, RATE_LIMITED, OVERLOADED, CONTEXT_OVERFLOW, INVALID_REQUEST, REFUSAL, PREFIX_BINDING_MISMATCH, NETWORK, SERVER, BAD_RESPONSE
 enum model.ModelProtocol: OPENAI_CHAT_COMPLETIONS, OPENAI_RESPONSES, ANTHROPIC_MESSAGES, EXTERNAL

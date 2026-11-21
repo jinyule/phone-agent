@@ -13,6 +13,7 @@ import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.ContextEditPolicy
 import dev.phoneagent.core.model.CredentialKind
+import dev.phoneagent.core.model.ErrorDiagnostic
 import dev.phoneagent.core.model.ImageMode
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelErrorKind
@@ -258,7 +259,20 @@ object SessionSamples {
             SideResponse(
                 SideOutcome.Failed(ModelErrorKind.SERVER, "server error 503", httpStatus = 503, retryAfterMs = 0),
             ),
-            AssistantAttempt(1, ModelErrorKind.OVERLOADED, "provider overloaded", httpStatus = 529, retryAfterMs = 500),
+            AssistantAttempt(
+                1,
+                ModelErrorKind.OVERLOADED,
+                "provider overloaded",
+                httpStatus = 529,
+                retryAfterMs = 500,
+                diagnostic =
+                    ErrorDiagnostic(
+                        529,
+                        ErrorDiagnostic.BodyShape.ERROR_OBJECT,
+                        "server_is_overloaded",
+                        "req_1",
+                    ),
+            ),
             RequestRetry(2, 500, ModelErrorKind.OVERLOADED),
             AssistantMessage(2, provider, model, listOf(Part.Text("我先看看")), stopReason = null, interrupted = true),
             RequestRetry(3, 1000, ModelErrorKind.NETWORK),

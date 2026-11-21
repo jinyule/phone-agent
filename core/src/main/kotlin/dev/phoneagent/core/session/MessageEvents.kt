@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.CacheLayout
 import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.ContextEditPolicy
+import dev.phoneagent.core.model.ErrorDiagnostic
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
@@ -198,6 +199,9 @@ public data class AssistantMessage(
  * @property message the error's diagnostic message.
  * @property httpStatus HTTP status when there was one, else `null`.
  * @property retryAfterMs server-requested delay (>= 0), or `null`.
+ * @property diagnostic a ChatGPT plan failure's diagnostic (`ModelError.diagnostic`): the reply's
+ *   actual HTTP status, or `null` for an error inside a stream, the body's shape, the error code
+ *   and the request id. `null` for every other failure.
  */
 @Serializable
 @SerialName("assistant/attempt")
@@ -207,6 +211,7 @@ public data class AssistantAttempt(
     val message: String,
     val httpStatus: Int? = null,
     val retryAfterMs: Long? = null,
+    val diagnostic: ErrorDiagnostic? = null,
 ) : SessionEvent {
     init {
         require(attempt >= 1) { "assistant/attempt: attempt must be >= 1, got $attempt" }

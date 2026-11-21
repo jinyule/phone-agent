@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.Delta
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
@@ -44,8 +45,9 @@ import kotlinx.serialization.json.putJsonArray
  * request secret fails as [CredentialEcho] ([EchoGuard]), the deltas checked as they are shown and
  * the argument text shown for each call checked whole at the end (the final output may replace
  * it). A reply that fails otherwise after showing argument text that holds a secret fails as
- * [CredentialEcho] too ([failed]). [requestId] (ChatGPT plan only, [RequestId]) goes into the
- * details of the errors those events become.
+ * [CredentialEcho] too ([failed]). On the ChatGPT plan the errors those events become carry an
+ * [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic] with the reply's [requestId]
+ * ([RequestId]).
  */
 internal class ResponsesStream(
     private val provider: ProviderId,
@@ -77,7 +79,7 @@ internal class ResponsesStream(
     /** Consumes a whole response object (servers that ignore `stream:true`); it must be completed or incomplete. */
     fun acceptJson(body: String) {
         val root = parse(body)
-        root.obj("error")?.let { throw failure(it) }
+        root.obj("error")?.let { throw failure(it, root) }
         final = ResponsesOutput.terminal(root, event = null)
     }
 
@@ -154,8 +156,8 @@ internal class ResponsesStream(
             }
 
             "response.failed", "error" -> {
-                val error = if (type == "error") root.obj("error") else root.obj("response")?.obj("error")
-                throw failure(error ?: root)
+                val error = if (type == "error") root.obj("error") ?: root else root.obj("response")?.obj("error")
+                throw failure(error, root)
             }
         }
     }
@@ -168,8 +170,18 @@ internal class ResponsesStream(
             throw ModelError.BadResponse("event is not JSON (${Unquoted.size(data)})")
         }
 
-    private fun failure(error: JsonObject): ModelError =
-        ProviderErrors.fromStream(ProviderError.of(error, redactor).copy(requestId = requestId), plan)
+    /**
+     * The error an `error` event, a `response.failed` event or a whole JSON reply reports: from its
+     * error object [error] (an error event is one itself, with its fields at the top or under
+     * `error`), or from [root] when a failed response has none.
+     */
+    private fun failure(
+        error: JsonObject?,
+        root: JsonObject,
+    ): ModelError {
+        val shape = if (error == null) BodyShape.OTHER else BodyShape.ERROR_OBJECT
+        return ProviderErrors.fromStream(ProviderError.of(error ?: root, redactor).copy(body = shape), plan, requestId)
+    }
 
     /**
      * Shows a reasoning fragment of the first channel ([type]) seen; each summary or reasoning-text

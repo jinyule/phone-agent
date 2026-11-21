@@ -36,6 +36,13 @@ public sealed class ModelError(
      */
     public open val discardsStreamed: Boolean get() = false
 
+    /**
+     * What a ChatGPT plan failure leaves to report besides [kind] ([ErrorDiagnostic]); `null` for
+     * every other failure. The adapter that makes the error sets it before throwing it.
+     */
+    public var diagnostic: ErrorDiagnostic? = null
+        internal set
+
     /** The API key is invalid or lacks permission. */
     public class Auth(
         detail: String,

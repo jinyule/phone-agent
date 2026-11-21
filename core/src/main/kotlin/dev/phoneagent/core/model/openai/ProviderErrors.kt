@@ -1,6 +1,9 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.model.ErrorDiagnostic
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.isDiagnosticIdentifier
 import dev.phoneagent.core.text.ASCII_SPACES
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -19,18 +22,17 @@ import java.util.Locale
  * @property code `error.code` (string or number), or `null`.
  * @property type `error.type`, or `null`.
  * @property param `error.param` as [Redactor.quote] shows it, or `null`.
- * @property requestId the request id of a ChatGPT plan reply ([RequestId]), or `null`. It is not
- *   part of [message], so no mapping reads its letters as words.
+ * @property body what the body held ([ErrorDiagnostic.body]); a stream's error says where it found one.
  */
 internal data class ProviderError(
     val message: String,
     val code: String?,
     val type: String?,
     val param: String?,
-    val requestId: String? = null,
+    val body: BodyShape = BodyShape.ERROR_OBJECT,
 ) {
-    /** [message] cut to a size that fits a log line and an error dialog, then the [requestId] when there is one. */
-    val detail: String get() = message.take(DETAIL_LIMIT) + requestId?.let { " (request id $it)" }.orEmpty()
+    /** [message] cut to a size that fits a log line and an error dialog. */
+    val detail: String get() = message.take(DETAIL_LIMIT)
 
     companion object {
         private const val DETAIL_LIMIT = 500
@@ -56,16 +58,28 @@ internal data class ProviderError(
                 } catch (notJson: SerializationException) {
                     // HTML pages, plain-text proxies: the text itself is the best message we have.
                     val text = clean.trim().takeIf { it.isNotEmpty() }?.let(redactor::quote)
-                    return ProviderError(text ?: "(empty body: ${notJson::class.simpleName})", null, null, null)
+                    val shape = if (text == null) BodyShape.EMPTY else BodyShape.OTHER
+                    return ProviderError(text ?: "(empty body: ${notJson::class.simpleName})", null, null, null, shape)
                 }
             // Gemini's compatibility layer wraps the error object in an array.
             val obj = (if (root is JsonArray) root.firstOrNull() else root) as? JsonObject
-            return when {
-                root.holdsBareText() -> ProviderError(redactor.quote(clean.trim()), null, null, null)
-                obj != null -> of(obj, redactor)
-                else -> ProviderError(whole(root, redactor), null, null, null)
-            }
+            val parsed =
+                when {
+                    root.holdsBareText() -> ProviderError(redactor.quote(clean.trim()), null, null, null)
+                    obj != null -> of(obj, redactor)
+                    else -> ProviderError(whole(root, redactor), null, null, null)
+                }
+            return parsed.copy(body = shapeOf(root))
         }
+
+        /** What a parsed body held: an error object, an admission `detail`, or something else. */
+        private fun shapeOf(root: JsonElement): BodyShape =
+            when {
+                root !is JsonObject -> BodyShape.OTHER
+                root["error"] is JsonObject -> BodyShape.ERROR_OBJECT
+                "detail" in root -> BodyShape.DETAIL
+                else -> BodyShape.OTHER
+            }
 
         /**
          * Reads `{"error": {...}}`, `{"error": "text"}` and flat `{"message" | "detail" | "msg", "code"}`
@@ -179,12 +193,16 @@ internal data class ProviderError(
  * from the message where providers share a status for different causes (403 = bad key, unpaid
  * bill or model not enabled). A 429 is only ever a rate limit or an exhausted quota. Codes and
  * phrases come from provider docs and the gateway fixtures under `core/src/test/resources/wire/`.
+ *
+ * ChatGPT plan sign-in (Sign in with ChatGPT, "Errors and recovery") reads no phrases at all: its
+ * `detail` and messages are diagnostic text, not codes. Codes first, then the status alone
+ * ([PlanErrors.status]); a wait comes from the headers only; and every plan error carries an
+ * [ErrorDiagnostic].
  */
 internal object ProviderErrors {
     /**
-     * The error for an HTTP failure. [plan] = ChatGPT plan sign-in (403 means the plan cannot use
-     * this, and the details carry the reply's [RequestId]); [redactor] masks the credentials the
-     * body may echo.
+     * The error for an HTTP failure. [plan] = ChatGPT plan sign-in (see above); [redactor] masks
+     * the credentials the body may echo.
      */
     fun fromHttp(
         failure: HttpFailure,
@@ -192,36 +210,69 @@ internal object ProviderErrors {
         nowMs: Long,
         redactor: Redactor,
     ): ModelError {
-        if (failure.status in Status.REDIRECTS) {
-            // Redirects are not followed (one request per attempt): the same address fails again,
-            // so this is a configuration error the user fixes, not something to retry.
-            val target = failure.headers["Location"]?.let(redactor::quote)?.take(LOCATION_LIMIT) ?: "an unnamed address"
-            return ModelError.InvalidRequest(
-                param = null,
-                detail = "HTTP ${failure.status} redirect to $target: check the base URL and use the final address",
-            )
+        val error = ProviderError.parse(failure.body, redactor)
+        val mapped =
+            when {
+                failure.status in Status.REDIRECTS -> {
+                    redirect(failure, redactor)
+                }
+
+                plan -> {
+                    val wait = retryAfterHeaders(failure.headers, nowMs)
+                    byCode(error, wait) ?: PlanErrors.status(failure.status, error, wait)
+                }
+
+                else -> {
+                    val retryAfter = retryAfterMs(failure.headers, error.message, nowMs)
+                    byCode(error, retryAfter) ?: fromStatus(failure.status, error, retryAfter)
+                }
+            }
+        if (plan) {
+            mapped.diagnostic =
+                PlanErrors.diagnostic(failure.status, error, RequestId.of(failure.headers, redactor))
         }
-        val parsed = ProviderError.parse(failure.body, redactor)
-        val error = if (plan) parsed.copy(requestId = RequestId.of(failure.headers, redactor)) else parsed
-        val retryAfter = retryAfterMs(failure.headers, error.message, nowMs)
-        return byCode(error, retryAfter) ?: fromStatus(failure.status, error, plan, retryAfter)
+        return mapped
+    }
+
+    /**
+     * Redirects are not followed (one request per attempt): the same address fails again, so this
+     * is a configuration error the user fixes, not something to retry.
+     */
+    private fun redirect(
+        failure: HttpFailure,
+        redactor: Redactor,
+    ): ModelError {
+        val target = failure.headers["Location"]?.let(redactor::quote)?.take(LOCATION_LIMIT) ?: "an unnamed address"
+        return ModelError.InvalidRequest(
+            param = null,
+            detail = "HTTP ${failure.status} redirect to $target: check the base URL and use the final address",
+        )
     }
 
     /**
      * The error for a failure reported inside a 200 stream (`error` chunk, `response.failed`), as
      * read with the stream's redactor ([ProviderError.of]). There is no HTTP status, so numeric
      * codes in the 4xx/5xx range stand in for one and unrecognized failures count as a server
-     * error (500), which the caller may retry.
+     * error (500), which the caller may retry. A plan's ([plan]) reads no phrases and carries an
+     * [ErrorDiagnostic] with no status and the reply's [requestId].
      */
     fun fromStream(
         error: ProviderError,
         plan: Boolean,
+        requestId: String? = null,
     ): ModelError {
-        val retryAfter = waitFromMessage(error.message)
         val status = error.code?.toIntOrNull()?.takeIf { it in Status.CLIENT_ERRORS || it in Status.SERVER_ERRORS }
+        if (plan) {
+            val mapped =
+                byCode(error, null)
+                    ?: status?.let { PlanErrors.status(it, error, null) }
+                    ?: ModelError.Server(Status.INTERNAL_ERROR, error.detail)
+            return mapped.also { it.diagnostic = PlanErrors.diagnostic(null, error, requestId) }
+        }
+        val retryAfter = waitFromMessage(error.message)
         val overflow = Phrases.CONTEXT.any { it in error.message.lowercase(Locale.ROOT) }
         return byCode(error, retryAfter)
-            ?: status?.let { fromStatus(it, error, plan, retryAfter) }
+            ?: status?.let { fromStatus(it, error, retryAfter) }
             ?: if (overflow) {
                 ModelError.ContextOverflow(error.detail)
             } else {
@@ -240,11 +291,16 @@ internal object ProviderErrors {
         headers: Headers,
         message: String,
         nowMs: Long,
+    ): Long? = retryAfterHeaders(headers, nowMs) ?: waitFromMessage(message)
+
+    /** [retryAfterMs] from the headers alone. */
+    private fun retryAfterHeaders(
+        headers: Headers,
+        nowMs: Long,
     ): Long? =
         millis(headers["retry-after-ms"], 1.0)
             ?: millis(headers["retry-after"], MS_PER_SECOND)
             ?: headers.getDate("retry-after")?.let { (it.time - nowMs).coerceAtLeast(0) }
-            ?: waitFromMessage(message)
 
     private fun waitFromMessage(message: String): Long? =
         WAIT_PHRASE.find(message.lowercase(Locale.ROOT))?.let { match ->
@@ -273,11 +329,10 @@ internal object ProviderErrors {
     private fun fromStatus(
         status: Int,
         error: ProviderError,
-        plan: Boolean,
         retryAfter: Long?,
     ): ModelError =
         when (status) {
-            in Status.CLIENT_ERRORS -> clientError(status, error, plan, retryAfter)
+            in Status.CLIENT_ERRORS -> clientError(status, error, retryAfter)
             Status.UNAVAILABLE, Status.OVERLOADED -> ModelError.Overloaded(retryAfter)
             in Status.SERVER_ERRORS -> ModelError.Server(status, error.detail)
             else -> ModelError.BadResponse("unexpected HTTP $status: ${error.detail}")
@@ -287,7 +342,6 @@ internal object ProviderErrors {
     private fun clientError(
         status: Int,
         error: ProviderError,
-        plan: Boolean,
         retryAfter: Long?,
     ): ModelError {
         val lower = error.message.lowercase(Locale.ROOT)
@@ -300,8 +354,6 @@ internal object ProviderErrors {
 
             // Before the context phrases: "too many tokens per minute" is a rate limit, not an overflow.
             status == Status.TOO_MANY_REQUESTS -> ModelError.RateLimited(retryAfter)
-
-            status == Status.FORBIDDEN && plan -> ModelError.PlanNotEligible(error.detail)
 
             status == Status.REQUEST_TIMEOUT -> ModelError.Network("HTTP 408: ${error.detail}")
 
@@ -354,6 +406,56 @@ internal object ProviderErrors {
         )
 }
 
+/** The ChatGPT plan's part of the mapping ([ProviderErrors]): status alone, token renewal, diagnostics. */
+internal object PlanErrors {
+    /**
+     * A plan failure without a code [ProviderErrors] knows: the status alone decides, never the
+     * provider's words. The statuses the plan's docs name come first; the others keep what their
+     * status alone means for other providers.
+     */
+    fun status(
+        status: Int,
+        error: ProviderError,
+        wait: Long?,
+    ): ModelError =
+        when (status) {
+            Status.BAD_REQUEST -> ModelError.InvalidRequest(error.param, error.detail)
+            Status.UNAUTHORIZED -> ModelError.Auth(error.detail)
+            Status.FORBIDDEN -> ModelError.PlanNotEligible(error.detail)
+            Status.NOT_FOUND -> ModelError.InvalidRequest("model", error.detail)
+            Status.TOO_MANY_REQUESTS -> ModelError.RateLimited(wait)
+            Status.UNAVAILABLE, Status.OVERLOADED -> ModelError.Overloaded(wait)
+            Status.PAYMENT_REQUIRED -> ModelError.QuotaExceeded(error.detail)
+            Status.REQUEST_TIMEOUT -> ModelError.Network("HTTP 408: ${error.detail}")
+            Status.CONFLICT -> ModelError.Server(status, error.detail)
+            Status.TOO_LARGE -> ModelError.ContextOverflow(error.detail)
+            in Status.CLIENT_ERRORS -> ModelError.InvalidRequest(error.param, error.detail)
+            in Status.SERVER_ERRORS -> ModelError.Server(status, error.detail)
+            else -> ModelError.BadResponse("unexpected HTTP $status: ${error.detail}")
+        }
+
+    /**
+     * Whether a ChatGPT plan failure is worth one fresh token: a 401 that classifies as
+     * [ModelError.Auth] (no code, an unknown one, or a code for a refused token), unless its code
+     * says the grant itself does not authorize the request, which a new token from the same grant
+     * cannot change. Anything else a 401 classifies as is reported as it is.
+     */
+    fun renewsToken(
+        status: Int,
+        error: ModelError,
+    ): Boolean =
+        status == Status.UNAUTHORIZED &&
+            error is ModelError.Auth &&
+            error.diagnostic?.code?.lowercase(Locale.ROOT) !in Codes.GRANT
+
+    /** The diagnostic of a plan failure with [status] (`null` inside a stream). */
+    fun diagnostic(
+        status: Int?,
+        error: ProviderError,
+        requestId: String?,
+    ) = ErrorDiagnostic(status, error.body, error.code?.takeIf(::isDiagnosticIdentifier), requestId)
+}
+
 /** A code rule: which keys it matches and the error it makes (the matched key is the refusal category). */
 private class CodeRule(
     val matches: (String) -> Boolean,
@@ -368,7 +470,6 @@ private class CodeRule(
  */
 internal object RequestId {
     private const val HEADER = "x-request-id"
-    private val SHAPE = Regex("[A-Za-z0-9._:-]{1,128}")
 
     /** The request id in [headers], or `null` when there is none worth keeping. */
     fun of(
@@ -377,7 +478,7 @@ internal object RequestId {
     ): String? =
         headers[HEADER]
             ?.trim()
-            ?.takeIf(SHAPE::matches)
+            ?.takeIf(::isDiagnosticIdentifier)
             ?.let(redactor::verbatim)
 }
 
@@ -467,6 +568,9 @@ private object Codes {
             "chatpass_v2_scope_not_authorized",
             "chatpass_v2_invalid_authorization_context",
         )
+
+    /** The plan's codes for a grant that does not authorize the request ([PlanErrors.renewsToken]). */
+    val GRANT = setOf("chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context")
     val UNSUPPORTED = setOf("subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported")
     val MODEL =
         setOf(

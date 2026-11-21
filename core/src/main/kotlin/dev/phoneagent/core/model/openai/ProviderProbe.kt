@@ -6,6 +6,7 @@ import dev.phoneagent.core.model.CacheLayout
 import dev.phoneagent.core.model.ChatRequest
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.CredentialKind
+import dev.phoneagent.core.model.ErrorDiagnostic
 import dev.phoneagent.core.model.Message
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelError
@@ -60,8 +61,8 @@ public class ProviderProbe internal constructor(
      * ChatGPT, "Models and inference"): the `models` array only, each entry by its `slug` only, and
      * only entries whose `visibility` is the string `"list"` (one without it is not shown); a
      * missing `models` array is [ModelError.BadResponse], and every failure, 404/405/501 included,
-     * maps as a plan error (the catalog is part of the plan's API, never absent). A 401 gets one
-     * fresh token from the resolver, then fails as [ModelError.SignInExpired], as in [ResponsesModel].
+     * maps as a plan error (the catalog is part of the plan's API, never absent). A 401 that
+     * classifies as a refused token gets one fresh token and a second request, as in [ResponsesModel].
      * The plan's listing goes to the plan route only ([PlanRoute]): a profile naming another base
      * URL fails with [ModelError.InvalidRequest] before the token is fetched.
      */
@@ -89,8 +90,9 @@ public class ProviderProbe internal constructor(
             if (exchange is Exchange.Done) return parseListing(exchange.value, redactor, plan)
             val failure = (exchange as Exchange.Failed).failure
             if (failure.status in NO_LISTING && !plan) return null
-            if (failure.status != Status.UNAUTHORIZED || !plan) throw env.error(failure, plan, redactor)
-            if (refreshed) throw ModelError.SignInExpired()
+            // Classified first: only a refused token is worth a fresh one, and only once.
+            val error = env.error(failure, plan, redactor)
+            if (!plan || refreshed || !PlanErrors.renewsToken(failure.status, error)) throw error
             refreshed = true
             sent = env.secret(profile.credential, rejected = sent)
             redactor = redactor.with(sent?.value)
@@ -163,7 +165,7 @@ public class ProviderProbe internal constructor(
             listedUnlessInTrial(profile, candidate, env, token)
         } catch (e: ModelError) {
             FirstStep.Stopped(
-                ProbeResult.Failed(ProbeStep.LIST_MODELS, e.kind, Redactor(env.known()).text(e.message.orEmpty())),
+                failedWith(ProbeStep.LIST_MODELS, e, Redactor(env.known())),
             )
         }
 
@@ -242,7 +244,7 @@ public class ProviderProbe internal constructor(
                     adapters.limits.pastLimit(error),
                 )
             } else {
-                ProbeResult.Failed(ProbeStep.TOOL_CALL, error.kind, Redactor(env.known()).text(error.message.orEmpty()))
+                failedWith(ProbeStep.TOOL_CALL, error, Redactor(env.known()))
             }
 
         /**
@@ -434,6 +436,18 @@ private sealed interface FirstStep {
         val result: ProbeResult.Failed,
     ) : FirstStep
 }
+
+/**
+ * [step] failed with [error]: its words masked with [redactor] (every secret the run sent), and its
+ * diagnostic as it is (a run's failing request is its last, so the adapter already checked the
+ * diagnostic against every secret the run sent).
+ */
+private fun failedWith(
+    step: ProbeStep,
+    error: ModelError,
+    redactor: Redactor,
+): ProbeResult.Failed =
+    ProbeResult.Failed(step, error.kind, redactor.text(error.message.orEmpty()), diagnostic = error.diagnostic)
 
 private val NOT_IN_CATALOG =
     ProbeResult.Failed(
@@ -680,6 +694,8 @@ public sealed interface ProbeResult {
      *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
      * @property window the listing's window for the candidate when it is below the caller's floor
      *   (no [kind], [message] says the same in English); `null` for every other failure.
+     * @property diagnostic a ChatGPT plan failure's [ErrorDiagnostic] (a code or request id that one
+     *   of the run's secrets would mask is left out); `null` for every other failure.
      */
     public data class Failed(
         val step: ProbeStep,
@@ -689,6 +705,7 @@ public sealed interface ProbeResult {
         val pastLimit: PastLimit? = null,
         val trial: ProbeTrialProblem? = null,
         val window: WindowBelowFloor? = null,
+        val diagnostic: ErrorDiagnostic? = null,
     ) : ProbeResult
 }
 

@@ -2,6 +2,8 @@ package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.ErrorDiagnostic
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.SecretValue
@@ -212,7 +214,7 @@ class PlanListingTest {
         }
 
     @Test
-    fun `a 401 gets one fresh token, a second one means signing in again`() =
+    fun `a 401 gets one fresh token, a second one is reported as it classifies`() =
         runTest {
             server.enqueueError(401, """{"error":{"message":"token expired"}}""")
             enqueueListing(catalog(entry("gpt-a", visibility = LIST)))
@@ -223,9 +225,18 @@ class PlanListingTest {
             server.next().assertBearer("plan-token-new")
 
             server.enqueueError(401, "{}")
-            server.enqueueError(401, "{}")
-            assertThrows<ModelError.SignInExpired> { adapters(Keys("a", "b")).probe().listModels(profile()) }
+            server.enqueueError(401, """{"detail":"not accepted"}""", "x-request-id" to "req_list_2")
+            val twice = Keys("plan-token-one", "plan-token-two")
+            val second = assertThrows<ModelError.Auth> { adapters(twice).probe().listModels(profile()) }
+            assertEquals(ErrorDiagnostic(401, BodyShape.DETAIL, requestId = "req_list_2"), second.diagnostic)
             assertEquals(4, server.requestCount)
+
+            // A grant that does not authorize the request: a fresh token would not change it.
+            server.enqueueError(401, """{"error":{"code":"chatpass_v2_scope_not_authorized"}}""")
+            val grant = Keys("plan-token-one", "plan-token-two")
+            assertThrows<ModelError.Auth> { adapters(grant).probe().listModels(profile()) }
+            assertEquals(listOf(Kit.PLAN to null), grant.asked)
+            assertEquals(5, server.requestCount)
         }
 
     @Test
@@ -255,14 +266,41 @@ class PlanListingTest {
         }
 
     @Test
-    fun `plan listing failures map as plan errors, with the request id`() =
+    fun `plan listing failures map as plan errors, with a diagnostic`() =
         runTest {
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_1")
             val error = assertThrows<ModelError.PlanNotEligible> { adapters().probe().listModels(profile()) }
-            assertTrue(error.message!!.endsWith("Not in this region. (request id req_list_1)"), error.message)
+            assertEquals("plan not eligible: Not in this region.", error.message)
+            assertEquals(ErrorDiagnostic(403, BodyShape.DETAIL, requestId = "req_list_1"), error.diagnostic)
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_2")
             val keyed = assertThrows<ModelError.Auth> { adapters().probe().listModels(profile(Kit.KEY)) }
-            assertTrue("request id" !in keyed.message!!)
+            assertEquals(null, keyed.diagnostic)
+        }
+
+    @Test
+    fun `test and save keeps a plan failure's diagnostic, masked with every secret the run sent`() =
+        runTest {
+            // The listing's request id is the trial's token: the run sent it, so it is left out.
+            enqueueListing(catalog(entry("gpt-a", visibility = LIST)))
+            server.enqueueError(
+                429,
+                """{"error":{"code":"plan-token-two","message":"slow down"}}""",
+                "x-request-id" to "plan-token-one",
+            )
+            val keys = Keys("plan-token-one", "plan-token-two")
+            val failed =
+                adapters(
+                    keys,
+                ).probe().testAndSave(profile(), ModelId("gpt-a"), Kit.capabilities()) as ProbeResult.Failed
+            assertEquals(ProbeStep.TOOL_CALL, failed.step)
+            assertEquals(ErrorDiagnostic(429, BodyShape.ERROR_OBJECT), failed.diagnostic)
+
+            server.enqueueError(403, """{"error":{"code":"usage_not_included"}}""", "x-request-id" to "req_l")
+            val listing = adapters().probe().testAndSave(profile(), ModelId("gpt-a"), Kit.capabilities())
+            assertEquals(
+                ErrorDiagnostic(403, BodyShape.ERROR_OBJECT, "usage_not_included", "req_l"),
+                (listing as ProbeResult.Failed).diagnostic,
+            )
         }
 
     @Test

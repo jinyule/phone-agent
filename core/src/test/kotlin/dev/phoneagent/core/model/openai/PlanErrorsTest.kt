@@ -2,6 +2,8 @@ package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.ErrorDiagnostic
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
@@ -21,8 +23,9 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * ChatGPT plan errors as OpenAI documents them (Sign in with ChatGPT, "Errors and recovery",
- * checked 2026-11-21): every structured code, the `{"detail": …}` admission bodies, and the
- * request id kept with them. Tables collect every mismatch before failing.
+ * checked 2026-11-21): every structured code, the `{"detail": …}` admission bodies, the status
+ * alone when no code is known, and the diagnostic kept with them. Tables collect every mismatch
+ * before failing.
  */
 class PlanErrorsTest {
     @StartStop
@@ -134,23 +137,152 @@ class PlanErrorsTest {
     }
 
     @Test
-    fun `plan errors carry the reply's request id, other errors do not`() {
+    fun `plan errors carry a diagnostic, other errors do not, and no message holds the request id`() {
         val limit = body("You have reached your usage limit.", "subscription_sharing_usage_limit_exceeded")
         val id = headersOf("x-request-id", "req_abc123")
         val plan = http(429, limit, id)
         assertEquals(ModelErrorKind.QUOTA_EXCEEDED, plan.kind)
-        assertTrue(
-            plan.message!!.endsWith(": You have reached your usage limit. (request id req_abc123)"),
-            plan.message,
+        assertEquals("quota exceeded: You have reached your usage limit.", plan.message)
+        assertEquals(
+            ErrorDiagnostic(429, BodyShape.ERROR_OBJECT, "subscription_sharing_usage_limit_exceeded", "req_abc123"),
+            plan.diagnostic,
         )
-        assertFalse("request id" in http(429, limit, id, plan = false).message!!)
-        assertFalse("request id" in http(429, limit).message!!, "no header, no id")
+        assertEquals(null, http(429, limit, id, plan = false).diagnostic)
+        assertEquals(
+            ErrorDiagnostic(429, BodyShape.ERROR_OBJECT, "subscription_sharing_usage_limit_exceeded"),
+            http(429, limit).diagnostic,
+        )
+        val cut = http(400, body("x".repeat(600)), headersOf("x-request-id", "r1")) as ModelError.InvalidRequest
+        assertEquals("x".repeat(500), cut.detail)
     }
 
     @Test
-    fun `the id follows the provider's words when those are cut`() {
-        val error = http(400, body("x".repeat(600)), headersOf("x-request-id", "r1")) as ModelError.InvalidRequest
-        assertEquals("x".repeat(500) + " (request id r1)", error.detail)
+    fun `a plan diagnostic tells the body's shapes apart`() {
+        val mismatches = mutableListOf<String>()
+        val shapes =
+            listOf(
+                """{"error":{"message":"m"}}""" to BodyShape.ERROR_OBJECT,
+                """{"error":{"message":"m"},"detail":"d"}""" to BodyShape.ERROR_OBJECT,
+                """{"detail":"admission said no"}""" to BodyShape.DETAIL,
+                """{"detail":{"why":"no"}}""" to BodyShape.DETAIL,
+                """{"error":"text"}""" to BodyShape.OTHER,
+                """{"message":"m","code":"x"}""" to BodyShape.OTHER,
+                """[{"error":{"message":"m"}}]""" to BodyShape.OTHER,
+                "<html>Bad gateway</html>" to BodyShape.OTHER,
+                "" to BodyShape.EMPTY,
+                "  \n " to BodyShape.EMPTY,
+            )
+        for ((text, shape) in shapes) {
+            val seen = http(502, text).diagnostic
+            if (seen?.status != 502 || seen.body != shape) mismatches += "'$text': $seen, expected $shape"
+        }
+        assertEquals(emptyList<String>(), mismatches)
+    }
+
+    @Test
+    fun `a code that is not an identifier, or that a secret would mask, stays out of the diagnostic`() {
+        assertEquals(null, http(400, body("m", "has space")).diagnostic?.code)
+        assertEquals(null, http(400, body("m", "c".repeat(129))).diagnostic?.code)
+        assertEquals("c".repeat(128), http(400, body("m", "c".repeat(128))).diagnostic?.code)
+        val secret = Redactor(listOf("plan-token-code"))
+        assertEquals(null, http(400, body("m", "plan-token-code"), redactor = secret).diagnostic?.code)
+        assertEquals(
+            null,
+            http(400, body("m"), headersOf("x-request-id", "plan-token-code"), redactor = secret).diagnostic?.requestId,
+        )
+        // A numeric code is an identifier too.
+        assertEquals("1113", http(400, """{"error":{"code":1113}}""").diagnostic?.code)
+    }
+
+    @Test
+    fun `without a code it knows, a plan error classifies by status alone, never by its words`() {
+        val mismatches = mutableListOf<String>()
+        val words = "maximum context length; insufficient balance; does not support tools; model not found"
+        val expected =
+            listOf(
+                400 to "INVALID_REQUEST param=input",
+                401 to "AUTH param=null",
+                402 to "QUOTA_EXCEEDED param=null",
+                403 to "PLAN_NOT_ELIGIBLE param=null",
+                404 to "INVALID_REQUEST param=model",
+                405 to "INVALID_REQUEST param=input",
+                408 to "NETWORK param=null",
+                409 to "SERVER param=null",
+                413 to "CONTEXT_OVERFLOW param=null",
+                422 to "INVALID_REQUEST param=input",
+                429 to "RATE_LIMITED param=null",
+                500 to "SERVER param=null",
+                502 to "SERVER param=null",
+                503 to "OVERLOADED param=null",
+                529 to "OVERLOADED param=null",
+            )
+        for ((status, shown) in expected) {
+            val error = http(status, body(words, code = "not_a_known_code", param = "input"))
+            val seen = "${error.kind} param=${(error as? ModelError.InvalidRequest)?.param}"
+            if (seen != shown) mismatches += "$status: $seen, expected $shown"
+        }
+        assertEquals(emptyList<String>(), mismatches)
+        // The same words decide for an API key.
+        assertEquals(ModelErrorKind.QUOTA_EXCEEDED, http(429, body(words), plan = false).kind)
+    }
+
+    @Test
+    fun `a plan's wait comes from its headers only`() {
+        val words = body("Rate limit reached. Please try again in 7s.")
+        assertEquals(null, http(429, words).retryAfterMs)
+        assertEquals(2000L, http(429, words, headersOf("retry-after", "2")).retryAfterMs)
+        assertEquals(1500L, http(503, words, headersOf("retry-after-ms", "1500")).retryAfterMs)
+        assertEquals(7000L, http(429, words, plan = false).retryAfterMs)
+    }
+
+    @Test
+    fun `a plan stream error reads no words and has no status`() {
+        fun stream(
+            message: String,
+            code: String?,
+            plan: Boolean = true,
+        ) = ProviderErrors.fromStream(ProviderError(message, code, null, null), plan, requestId = "req_s")
+        val overflow = stream("maximum context length exceeded", null)
+        assertEquals(ModelErrorKind.SERVER, overflow.kind)
+        assertEquals(ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, requestId = "req_s"), overflow.diagnostic)
+        assertEquals(
+            ModelErrorKind.CONTEXT_OVERFLOW,
+            stream("maximum context length exceeded", null, plan = false).kind,
+        )
+        assertEquals(null, stream("maximum context length exceeded", null, plan = false).diagnostic)
+
+        val limited = stream("Please try again in 7s.", "rate_limit_exceeded")
+        assertEquals(null, limited.retryAfterMs)
+        assertEquals(7000L, stream("Please try again in 7s.", "rate_limit_exceeded", plan = false).retryAfterMs)
+
+        // A numeric code stands in for a status in the mapping, not in the diagnostic.
+        val numeric = stream("insufficient balance", "429")
+        assertEquals(ModelErrorKind.RATE_LIMITED, numeric.kind)
+        assertEquals(ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, "429", "req_s"), numeric.diagnostic)
+    }
+
+    @Test
+    fun `only a 401 that classifies as a refused token is worth a fresh one`() {
+        val mismatches = mutableListOf<String>()
+        val cases =
+            listOf(
+                Triple(401, "{}", true),
+                Triple(401, """{"detail":"not accepted"}""", true),
+                Triple(401, body("m", "token_expired"), true),
+                Triple(401, body("m", "invalid_api_key"), true),
+                Triple(401, body("m", "subscription_sharing_invalid_user"), true),
+                Triple(401, body("m", "chatpass_v2_scope_not_authorized"), false),
+                Triple(401, body("m", "CHATPASS_V2_INVALID_AUTHORIZATION_CONTEXT"), false),
+                Triple(401, body("m", "usage_not_included"), false),
+                Triple(401, body("m", "rate_limit_exceeded"), false),
+                Triple(403, "{}", false),
+                Triple(403, body("m", "invalid_api_key"), false),
+            )
+        for ((status, text, renews) in cases) {
+            val seen = PlanErrors.renewsToken(status, http(status, text))
+            if (seen != renews) mismatches += "$status $text: $seen"
+        }
+        assertEquals(emptyList<String>(), mismatches)
     }
 
     @Test
@@ -209,19 +341,42 @@ class PlanErrorsTest {
     }
 
     @Test
-    fun `a plan request's errors carry its id, on the reply and inside the stream`() =
+    fun `a plan request's errors carry its diagnostic, on the reply and inside the stream`() =
         runTest {
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_http_1")
             val refused = assertThrows<ModelError.PlanNotEligible> { model(Kit.PLAN).send(Kit.request()) }
-            assertTrue(refused.message!!.endsWith("Not in this region. (request id req_http_1)"), refused.message)
+            assertEquals("plan not eligible: Not in this region.", refused.message)
+            assertEquals(ErrorDiagnostic(403, BodyShape.DETAIL, requestId = "req_http_1"), refused.diagnostic)
 
             val failed = Kit.wire("openai-responses/failed-plan-limit.sse")
             enqueueStream(failed)
             val limit = assertThrows<ModelError.QuotaExceeded> { model(Kit.PLAN).send(Kit.request()) }
-            assertTrue(limit.message!!.endsWith("(request id req_stream_1)"), limit.message)
+            assertEquals("quota exceeded: You have reached your usage limit.", limit.message)
+            assertEquals(
+                ErrorDiagnostic(
+                    null,
+                    BodyShape.ERROR_OBJECT,
+                    "subscription_sharing_usage_limit_exceeded",
+                    "req_stream_1",
+                ),
+                limit.diagnostic,
+            )
+
+            // A failed response without an error object, and an error event.
+            enqueueStream(
+                "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\"}}\n\n",
+            )
+            val bare = assertThrows<ModelError> { model(Kit.PLAN).send(Kit.request()) }
+            assertEquals(ErrorDiagnostic(null, BodyShape.OTHER, requestId = "req_stream_1"), bare.diagnostic)
+            enqueueStream("data: {\"type\":\"error\",\"code\":\"server_is_overloaded\",\"message\":\"busy\"}\n\n")
+            val event = assertThrows<ModelError.Overloaded> { model(Kit.PLAN).send(Kit.request()) }
+            assertEquals(
+                ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, "server_is_overloaded", "req_stream_1"),
+                event.diagnostic,
+            )
 
             enqueueStream(failed)
             val keyed = assertThrows<ModelError.QuotaExceeded> { model(Kit.KEY).send(Kit.request()) }
-            assertFalse("request id" in keyed.message!!, "API-key requests keep their errors as they were")
+            assertEquals(null, keyed.diagnostic, "API-key requests keep their errors as they were")
         }
 }

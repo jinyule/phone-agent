@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import okhttp3.Headers.Companion.headersOf
@@ -123,7 +124,7 @@ class ProviderErrorsTest {
         assertEquals("plain words", ProviderError.parse("  plain words ", Redactor.SHAPES_ONLY).message)
         assertEquals("text error", ProviderError.parse("{\"error\":\"text error\"}", Redactor.SHAPES_ONLY).message)
         val flat = ProviderError.parse("{\"code\":30001,\"message\":\"balance\",\"data\":null}", Redactor.SHAPES_ONLY)
-        assertEquals(ProviderError("balance", "30001", null, null), flat)
+        assertEquals(ProviderError("balance", "30001", null, null, BodyShape.OTHER), flat)
         assertEquals(
             "gone",
             ProviderError.parse("[{\"error\":{\"code\":404,\"message\":\"gone\"}}]", Redactor.SHAPES_ONLY).message,
@@ -141,7 +142,7 @@ class ProviderErrorsTest {
             )
         assertEquals("Provider returned error: tool_choice requires tools", routed.message)
         assertEquals(
-            ProviderError("m", null, null, null),
+            ProviderError("m", null, null, null, BodyShape.OTHER),
             ProviderError.parse("{\"message\":\"m\",\"code\":null}", Redactor.SHAPES_ONLY),
         )
     }
