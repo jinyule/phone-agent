@@ -6,13 +6,16 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.name
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /**
  * The edges of what a live import reads (WP11 design §7.2): `live.json` in the one layout
  * [LiveManifest.encode] writes, so a duplicate field, a missing one (`device.apps` included) and
- * an empty object for one with defaults are refused at their first difference; the import
+ * an empty object for one with defaults are refused at their first difference, and bytes that are
+ * not UTF-8 where they start (a replacement character as such is a character); the import
  * directory and its files as they are, never through a link: the directory a directory, `live.json`
  * and `session.jsonl` regular files, `blobs/` a directory of regular files named by their SHA-256.
  */
@@ -163,9 +166,49 @@ class LiveLogBoundaryTest {
         assertEquals(want, refusal(link))
     }
 
+    @Test
+    fun `live json that is not UTF-8 is refused where the bad bytes start, and a replacement character is read`() {
+        // Each cell's bytes take the place of MARK in the description; the column is MARK's.
+        val cells =
+            mapOf(
+                "a byte UTF-8 never has" to bytes(0xFF),
+                "an overlong slash" to bytes(0xC0, 0xAF),
+                "an encoded surrogate" to bytes(0xED, 0xA0, 0x80),
+                "a sequence cut short" to bytes(0xE4, 0xB8),
+            )
+        val got =
+            cells.mapValues { (_, bad) ->
+                val dir =
+                    pulledFixture(temp, observeTap, manifest = { it.copy(description = "a synthetic $MARK session") })
+                val file = dir.resolve(LiveLogSource.MANIFEST)
+                val text = file.readText()
+                val lines = text.substring(0, text.indexOf(MARK)).split('\n')
+                val raw = file.readBytes()
+                val at = text.substring(0, text.indexOf(MARK)).encodeToByteArray().size
+                file.writeBytes(raw.copyOfRange(0, at) + bad + raw.copyOfRange(at + MARK.length, raw.size))
+                val want =
+                    "$NAME: not imported from $dir: ${LiveLogSource.MANIFEST} is not UTF-8, " +
+                        "at line ${lines.size}, column ${lines.last().length + 1}"
+                want to refusal(dir)
+            }
+        assertEquals(emptyMap<String, Pair<String, String>>(), got.filterValues { (want, refused) -> want != refused })
+        val replacement = Char(REPLACEMENT).toString()
+        val read =
+            pulledFixture(temp, observeTap, manifest = { it.copy(description = "a synthetic $replacement session") })
+        assertEquals("loaded", refusal(read), "U+FFFD written as UTF-8 is a character like any other")
+    }
+
+    private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
+
     private companion object {
         const val BLOBS = ReplayFiles.BLOBS
         const val NAME = "web-cart"
         val KEYS = listOf("not-a-real-key")
+
+        /** Where a cell's bytes go in the description. */
+        const val MARK = "SYNTHETICMARK"
+
+        /** U+FFFD, the replacement character. */
+        const val REPLACEMENT = 0xFFFD
     }
 }

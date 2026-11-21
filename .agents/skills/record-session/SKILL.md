@@ -28,13 +28,13 @@ description: Use when a phone-agent change touches anything model-visible or use
 git status core/src/test/resources/sessions/            # 新目录和改动都要审阅，然后做第 4 节
 ```
 
-导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、APK 构建时的完整 git commit、模型能力、assembly、device；必须是 `LiveManifest.encode` 写出来的样子，逐字节相同）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`（都不能是链接，`blobs/` 里只能是按 SHA-256 命名的普通文件，每个都要是日志里声明的那种图片：PNG、JPEG、WebP，按文件头查）。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上。要在有那个 commit 的 clone 里跑，`core/src/main` 和它一样（只差 `eval/`、`docs/` 没关系）：
+导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、APK 构建时的完整 git commit、模型能力、assembly、device；必须是 UTF-8，且是 `LiveManifest.encode` 写出来的样子，逐字节相同）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`（导入目录本身和这些文件都不能是链接，`blobs/` 里只能是按 SHA-256 命名的普通文件，每个都要是日志里声明的那种图片：PNG、JPEG、WebP，按文件头查）。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上。要在有那个 commit 的 clone 里跑，`core/src/main` 和它一样（只差 `eval/`、`docs/` 没关系）：
 
 ```bash
 ./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>
 ```
 
-导入前先检查，不过就报 "not imported from <目录>: …"，一次列出全部原因。信息只给位置（行和列、seq、请求号、`live.json` 的字段路径）和固定原因，不会出现 key，也不复述日志或 `live.json` 的内容；要看具体是什么，按位置去拉回来的目录里查：key 出现在 `live.json`、日志或附件的字节里（附件只报第几个）；`live.json` 不是 `LiveManifest.encode` 写出来的样子（只报行和列）；保留池、模式 A、真机；手机上的构建和这个检出不同（"the phone's build and this checkout differ in core/src/main"，插件用 git 比 `live.json` 的 commit 和工作区；commit 不在本 clone 里、不经 Gradle 跑也拒绝）；日志不是当前构建写的；附件不是日志声明的图片；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；日志看不出最后一个请求发没发（停止或 steer 发生在第一个 delta 以前，或者日志停在请求中间："whether it was sent cannot be told from the log"）；名字和 authored 的重名。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是日志里少了设备事实，或者构建有检查没覆盖到的差异（比如依赖版本）。录制阶段的失败也一样只给位置和固定原因（"not recorded"）：刺激只报类型、第几个和等在哪个 seq 之后，跑崩了只报异常的类名和它信息里第一个 seq 或请求号，gitleaks 只报条数（要看内容，按信息里的路径再扫一遍暂存目录）；附件只报个数、第几个或第一个引用它的 seq；文件读不了只报是哪个文件。名字和目录里的 key 也会换成占位符。
+导入前先检查，不过就报 "not imported from <目录>: …"，一次列出全部原因。信息只给位置（行和列、seq、请求号、`live.json` 的字段路径）和固定原因，不会出现 key，也不复述日志或 `live.json` 的内容；要看具体是什么，按位置去拉回来的目录里查：key 出现在 `live.json`、日志或附件的字节里（附件只报第几个）；`live.json` 不是 UTF-8 或者不是 `LiveManifest.encode` 写出来的样子（只报行和列）；保留池、模式 A、真机；手机上的构建和这个检出不同（"the phone's build and this checkout differ in core/src/main"，插件用 git 比 `live.json` 的 commit 和工作区；commit 不在本 clone 里、不经 Gradle 跑也拒绝）；日志不是当前构建写的；附件不是日志声明的图片；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；日志看不出最后一个请求发没发（停止或 steer 发生在第一个 delta 以前，或者日志停在请求中间："whether it was sent cannot be told from the log"）；名字和 authored 的重名。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是日志里少了设备事实，或者构建有检查没覆盖到的差异（比如依赖版本）。录制阶段的失败也一样只给位置和固定原因（"not recorded"）：刺激只报类型、第几个和等在哪个 seq 之后，跑崩了只报异常的类名和它信息里第一个 seq 或请求号，gitleaks 只报条数（要看内容，按信息里的路径再扫一遍暂存目录）；附件只报个数、第几个或第一个引用它的 seq；文件读不了只报是哪个文件。名字和目录里的 key 也会换成占位符。
 
 改了模型可见内容时要跑的全部命令：
 

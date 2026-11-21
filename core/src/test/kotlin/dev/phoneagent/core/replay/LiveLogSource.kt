@@ -36,6 +36,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -44,7 +47,6 @@ import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
-import kotlin.io.path.readText
 
 /** The task pool a live run's task is from (WP11 design §2.1). Only the tuning pool is imported (§7.1). */
 @Serializable
@@ -225,7 +227,8 @@ class LiveLogSource private constructor(
          * - a key anywhere in `live.json`, the log or the bytes of a blob, in the three spellings
          *   of [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in
          *   another case, or split across values, is not seen. A blob is named by its number;
-         * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
+         * - `live.json` that is not UTF-8 (where the bad bytes start), does not decode, or is not as
+         *   [LiveManifest.encode] writes it, byte for byte;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
          * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
@@ -410,13 +413,13 @@ class LiveLogSource private constructor(
                 "stray entries: ${stray.size} (an import directory holds ${KNOWN.joinToString()} only)"
             }
             requireTypes(dir)
-            val manifestText = readable(MANIFEST) { dir.resolve(MANIFEST).readText() }
+            val manifestBytes = readable(MANIFEST) { dir.resolve(MANIFEST).readBytes() }
+            val manifestText = utf8(manifestBytes)
             val bytes = readable(ReplayFiles.SESSION) { dir.resolve(ReplayFiles.SESSION).readBytes() }
             val raw = bytes.decodeToString()
             val blobFiles = blobFiles(dir)
             requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), blobFiles, secrets)
-            val manifest = manifest(manifestText)
-            requireEncoded(manifestText, manifest)
+            val manifest = manifest(manifestBytes, manifestText)
             val log = log(bytes)
             requireCanonical(raw, log)
             val records = log.records
@@ -650,33 +653,61 @@ class LiveLogSource private constructor(
             }
         }
 
-        private fun manifest(text: String): LiveManifest =
-            try {
-                LiveManifest.decode(text)
-            } catch (invalid: IllegalArgumentException) {
-                // SerializationException (unknown or missing key, bad value) and failed `require`s
-                // alike; their messages quote the input, so the reason is worked out again.
-                throw IllegalArgumentException(LiveDiagnostics.manifest(text), invalid)
-            }
+        /** [text], decoded from [bytes], as a [LiveManifest]; refused unless [requireEncoded] holds too. */
+        private fun manifest(
+            bytes: ByteArray,
+            text: String,
+        ): LiveManifest {
+            val manifest =
+                try {
+                    LiveManifest.decode(text)
+                } catch (invalid: IllegalArgumentException) {
+                    // SerializationException (unknown or missing key, bad value) and failed `require`s
+                    // alike; their messages quote the input, so the reason is worked out again.
+                    throw IllegalArgumentException(LiveDiagnostics.manifest(text), invalid)
+                }
+            requireEncoded(bytes, text, manifest)
+            return manifest
+        }
 
         /**
-         * Refuses [text] unless it is [manifest] as [LiveManifest.encode] writes it, byte for byte.
-         * Only where it first differs is named, by line and column.
+         * [bytes] of `live.json` decoded as UTF-8, strictly: bytes that are not UTF-8 are refused
+         * where they start, by line and column, never replaced (a replaced byte would read as the
+         * U+FFFD that the encoder writes back).
+         */
+        private fun utf8(bytes: ByteArray): String {
+            val decoder =
+                Charsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+            // UTF-8 never decodes to more chars than it has bytes.
+            val chars = CharBuffer.allocate(bytes.size)
+            val result = decoder.decode(ByteBuffer.wrap(bytes), chars, true)
+            val decoded = chars.flip().toString()
+            require(!result.isError) { "$MANIFEST is not UTF-8, at ${lineAndColumn(decoded)}" }
+            return decoded
+        }
+
+        /**
+         * Refuses [bytes], decoded as [text], unless they are [manifest] as [LiveManifest.encode]
+         * writes it, byte for byte. Only where it first differs is named, by line and column.
          */
         private fun requireEncoded(
+            bytes: ByteArray,
             text: String,
             manifest: LiveManifest,
         ) {
             val written = LiveManifest.encode(manifest)
-            if (written == text) return
+            if (written.encodeToByteArray().contentEquals(bytes)) return
             val at = text.indices.firstOrNull { it >= written.length || text[it] != written[it] } ?: text.length
-            val before = text.substring(0, at)
-            val line = before.count { it == '\n' } + 1
-            val column = at - before.lastIndexOf('\n')
-            throw IllegalArgumentException(
-                "$MANIFEST is not as this build writes it (LiveManifest.encode), at line $line, column $column",
-            )
+            val where = lineAndColumn(text.substring(0, at))
+            throw IllegalArgumentException("$MANIFEST is not as this build writes it (LiveManifest.encode), at $where")
         }
+
+        /** Where the text after [before] starts: its line and column, from 1. */
+        private fun lineAndColumn(before: String): String =
+            "line ${before.count { it == '\n' } + 1}, column ${before.length - before.lastIndexOf('\n')}"
 
         private fun manifestRefusals(manifest: LiveManifest): List<String> =
             listOfNotNull(
