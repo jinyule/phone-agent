@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBroadcastPendingResult
 import org.robolectric.shadows.ShadowLog
+import java.util.concurrent.TimeUnit
 
 /**
  * A code replied to the pairing notification, through the receiver, the real flow, search and
@@ -47,7 +49,7 @@ class PairingReplyReceiverTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val config = SetupConfig()
     private val asked = mutableListOf<String>()
-    private var answer: () -> PairingOutcome = { PairingOutcome.PAIRED }
+    private var answer: suspend () -> PairingOutcome = { PairingOutcome.PAIRED }
     private var launches = 0
 
     private val flow: PairingFlow by lazy {
@@ -127,6 +129,30 @@ class PairingReplyReceiverTest {
     }
 
     @Test
+    fun `the receiver holds the broadcast until the pairing ended`() {
+        val outcome = CompletableDeferred<PairingOutcome>()
+        answer = { outcome.await() }
+        reply("482913")
+        assertEquals("pairing", listOf("$PORT 482913"), asked)
+        assertFalse("held while it pairs", finished())
+        outcome.complete(PairingOutcome.PAIRED)
+        idle()
+        assertEquals(context.getString(R.string.pairing_paired), shownTitle())
+        assertTrue(finished())
+    }
+
+    @Test
+    fun `a pairing that does not end lets the receiver go once the reply's time is up`() {
+        answer = { CompletableDeferred<PairingOutcome>().await() }
+        reply("482913")
+        shadowOf(Looper.getMainLooper()).idleFor(config.replyBudgetMs - 1, TimeUnit.MILLISECONDS)
+        assertFalse("held until then", finished())
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.MILLISECONDS)
+        assertTrue(finished())
+        assertEquals("still pairing", context.getString(R.string.pairing_in_progress), shownTitle())
+    }
+
+    @Test
     fun `a code that does not pair asks again with why`() {
         answer = { PairingOutcome.WRONG_CODE }
         reply("482913")
@@ -173,7 +199,7 @@ class PairingReplyReceiverTest {
         val rows =
             answers.flatMap { (name, outcome) ->
                 typed.map { code ->
-                    answer = outcome
+                    answer = { outcome() }
                     reply(code)
                     Triple("$name '$code'", leaks(), emptyList<String>())
                 }
