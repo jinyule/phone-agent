@@ -76,6 +76,36 @@ internal fun rememberNotificationsQuestion(
         answered()
     }
 
+/**
+ * "Pair" or "pair again" on the page, with the explanation at this stage; returns its stage after
+ * the tap. Due and [explains] ([explainsFirst]): the explanation shows, and asks from there.
+ * Due without it while the permission is still to ask, read as denied for good: the system is
+ * asked anyway, once a page, as the user may only have dismissed its question. Denied for good, it
+ * answers at once without asking, and its answer goes to pair, where the pairing step asks to turn
+ * notifications on; dismissed, it asks again. Else the page goes to pair.
+ */
+internal fun Explanation.pair(
+    context: Context,
+    viewModel: SetupViewModel,
+    permission: ActivityResultLauncher<String>,
+    explains: Boolean,
+): Explanation =
+    when {
+        this == Explanation.DUE && explains -> {
+            Explanation.SHOWN
+        }
+
+        this == Explanation.DUE && notificationsToAsk(context) != null -> {
+            askNotifications(context, viewModel, permission)
+            Explanation.GIVEN
+        }
+
+        else -> {
+            goToPair(context, viewModel)
+            this
+        }
+    }
+
 /** Where the page stands with explaining the pairing notification: due, on screen, or given. */
 internal enum class Explanation { DUE, SHOWN, GIVEN }
 
@@ -96,8 +126,9 @@ internal fun notificationsToAsk(context: Context): String? {
  * Whether "pair" explains the pairing notification before the system asks for its permission:
  * while there is one to ask for ([notificationsToAsk]), unless the user denied it for good, as the
  * system would not ask again (decisions 11-21 04:0x): the setup page had it asked before ([asked])
- * and [activity] has no rationale to show. A permission revoked in the settings reads the same
- * way; either way the pairing step asks to turn notifications on. Without an activity, it does.
+ * and [activity] has no rationale to show. A question the user only dismissed, and a permission
+ * revoked in the settings, read the same way: [Explanation.pair] has the system asked anyway,
+ * once, and goes on with its answer. Without an activity, it explains.
  */
 internal fun explainsFirst(
     context: Context,

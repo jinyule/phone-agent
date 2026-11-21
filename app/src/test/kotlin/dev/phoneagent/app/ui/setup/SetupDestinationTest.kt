@@ -376,16 +376,28 @@ class SetupDestinationTest {
     }
 
     @Test
-    fun `denied for good, pair neither explains nor asks again, and asks to turn notifications on`() {
-        // Asked before and no rationale: the system would not ask again.
+    fun `read as denied for good, pair does not explain, asks the system once, and denied asks to turn them on`() {
+        // Asked before and no rationale: denied for good, or the question only dismissed, which
+        // reads the same. Denied for good, the system answers at once without asking; dismissed,
+        // it asks again.
         shadowOf(app.packageManager).setShouldShowRequestPermissionRationale(NOTIFICATIONS, false)
         val pair = showPairing(on = false, asked = true)
         compose.onNodeWithTag(pair).performClick()
         compose.waitForIdle()
         compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertDoesNotExist()
-        assertNull("the system was not asked", shadowOf(activity).lastRequestedPermission)
+        val request = shadowOf(activity).lastRequestedPermission
+        assertEquals("the system is asked", listOf(NOTIFICATIONS), request?.requestedPermissions?.toList())
+        assertEquals("not before the answer", listOf("touch"), pairing.asked)
+        @Suppress("DEPRECATION") // How the system answers a permission request; the registry reads it here.
+        activity.onRequestPermissionsResult(
+            request.requestCode,
+            request.requestedPermissions,
+            intArrayOf(PackageManager.PERMISSION_DENIED),
+        )
+        compose.waitForIdle()
         assertEquals(listOf("touch", "without notifications"), pairing.asked)
-        assertNull("nothing opened", shadowOf(app).nextStartedActivity)
+        val opened = generateSequence { shadowOf(app).nextStartedActivity }.map { it.action }.toList()
+        assertEquals("the system's question only", listOf("android.content.pm.action.REQUEST_PERMISSIONS"), opened)
         assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
     }
 

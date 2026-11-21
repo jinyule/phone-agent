@@ -53,11 +53,12 @@ import dev.phoneagent.app.setup.StepView
  * From Android 13, the first "pair" or "pair again" on this page without the notification
  * permission explains the pairing notification before the system asks for it (design §3.3), and
  * the view model notes that the system asked, as it asks and again with its answer; once the user
- * denied it for good, no page explains or asks again (decisions 11-21 04:0x). The code is typed in
- * that notification, as leaving the settings closes the dialog: where it cannot show, asked or not,
- * "pair" opens nothing and starts no search, and the pairing step asks to turn it on (decisions
- * 11-21 02:4x); only "open wireless debugging" there pairs without it. A code typed on the page
- * goes to the pairing.
+ * denied it for good, no page explains it again (decisions 11-21 04:0x), and the system, asked
+ * once a page as the user may only have dismissed its question, answers at once ([Explanation.pair]).
+ * The code is typed in that notification, as leaving the settings closes the dialog: where it
+ * cannot show, asked or not, "pair" opens nothing and starts no search, and the pairing step asks
+ * to turn it on (decisions 11-21 02:4x); only "open wireless debugging" there pairs without it. A
+ * code typed on the page goes to the pairing.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -77,8 +78,8 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         }
     }
     val toPair = { goToPair(context, viewModel) }
-    // Asked once per page, and on none once denied for good: after that, the pairing step asks to
-    // turn notifications on.
+    // Explained and asked once per page; read as denied for good, asked without the explanation:
+    // after that, the pairing step asks to turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
     val permission = rememberNotificationsQuestion(viewModel, toPair)
     SetupScreen(
@@ -95,12 +96,9 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
                         goToPair(context, viewModel, anyway = true)
                     }
 
-                    action.pairs && explanation == Explanation.DUE && explainsFirst(context, activity, asked) -> {
-                        explanation = Explanation.SHOWN
-                    }
-
                     action.pairs -> {
-                        toPair()
+                        explanation =
+                            explanation.pair(context, viewModel, permission, explainsFirst(context, activity, asked))
                     }
 
                     !SettingsLinks.open(context, action) -> {
