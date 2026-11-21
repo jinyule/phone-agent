@@ -277,12 +277,13 @@ data class WireProfile(
   - 端点、模型、设置三者的兼容性在创建模型时统一校验（`prepare` 按契约不抛异常），发送阶段不静默删掉记下的字段。不兼容就报 `InvalidRequest(param = "settings.serverFallback")`、`settings.prefixMismatch` 或 `settings.serverContext`。不兼容指三种情况：网关上开了 Claude API 专有的降级、`prefixMismatch` 或服务端上下文管理；没有服务端降级的模型（Haiku 5.5，以及预设不认识的模型）开了降级，Haiku 5.5 上 `fallbacks` 本身就是 400；预设不认识的模型开了服务端上下文管理。
   - 一份档案服务多个模型时，保存的设置先经 `AnthropicSettings.effectiveFor(profile, model)` 按模型算出有效设置，再创建模型，快照记下的就是实际发出的设置。
   - 发送前再核对一次端点：快照开着 `fallbacks` 或 `prefixMismatch`，而 `profile.baseUrl` 不是官方端点（任务进行中把 base URL 从官方端点改成了网关），就报不可重试的 `InvalidRequest(param = "wire.options")`，写明快照是为另一个端点生成的、需要重新生成；请求的 `contextEdits` 是 `ServerSide` 而端点不是官方端点，同样报 `InvalidRequest(param = "contextEdits")`。不静默删字段：发出的内容必须能从日志里的快照和请求头重建（AGENTS §3 第 1 条）。
-  - **WP09 的义务**：档案的端点变了，就生成并记一份新快照（新的 `request/header`），不拿旧快照接着发。
+  - App 每个任务都按当时保存的档案新建模型（`ModelAdapters`），所以端点改了以后开始的任务生成并记一份新快照（新的 `request/header`）；进行中的任务继续用开始时冻结的那份设置和快照（`RoleModels`），不会拿旧快照发到新端点。
   - 快照总是写 `disableParallelToolCalls = true`，写 `false` 的快照在发送前报 `InvalidRequest(param = "wire.disableParallelToolCalls")`；带工具时据此发 `tool_choice.disable_parallel_tool_use:true`（主循环每步只执行一个动作）。
 - **服务端上下文管理**（§5）：`AnthropicSettings.serverContext`，类型是 `ContextEditPolicy.ServerSide`，`null` 表示不开。
   - 和降级、`prefixMismatch` 走同一套三关（WP17 的 D2）：推荐设置只在官方端点、预设认识的模型（`AnthropicPresets.hasServerContext`：Opus 5.5、Sonnet 5.5、Haiku 5.5，文档里这三个都支持 context editing 和按阈值的 compaction）上打开；`effectiveFor` 在别的端点和模型上关掉；`requireFits` 遇到明确开了而端点或模型不支持的，在创建模型时报 `settings.serverContext`；发送前再核对端点。不做自由填写的 beta 清单。
   - `prepare` 把它作为 `RequestSettings.contextEdits` 给出（没开就是 `ClientSide`），调用方写进 `ChatRequest.contextEdits`，随 `request/header` 或 `side/request` 记进日志；它不进快照的 `options`。
   - 加载时校验：至少开一项；开了清理（`clear_tool_uses`）就必须设 `clearAtLeastTokens`（> 0），让每次清理都清掉一大块，而不是越过阈值以后每步清一点、每步都让缓存失效；compaction 的触发值不低于 50 000（Claude API 文档的下限，`ServerSide.MIN_COMPACT_ABOVE_TOKENS`）；两个阈值都要低于模型的上下文窗口（`capabilities.contextTokens`），在创建模型时校验。
+    - 窗口的下限只有一处定义：`AnthropicSettings.smallestContextWindow()`，最高阈值加 1，没开服务端上下文管理时是 1。App 的表单（`CONTEXT_BELOW_COMPACTION`）、"测试并保存"和设置加载（`MAIN_CONTEXT_TOO_SMALL`，其他角色是 `CONTEXT_BELOW_SERVER_THRESHOLD`）都用它对推荐设置算出的值提前拦下：官方端点上预设认识的模型是 150 001。
   - 推荐值：只开 compaction，触发值 150 000（文档的默认值），带 `instructions`（`AnthropicSettings.COMPACTION_INSTRUCTIONS`）。`instructions` 会整个替换服务端默认的摘要提示，所以它要写明 GUI 任务接着做下去需要的状态：用户仍然有效的目标和约束（关键原话照引，撤回和改过的标出来，不全文照抄）、做过的步骤和结果（以屏幕为准；不能重做的对外动作，以及失败、被拒、结果不确定的动作单独标出）、当前的 App 和页面、还没了结的确认和用户的回答（确认写明针对的动作、对象、金额和条件）。它还给摘要划了边界：摘要里的确认不是新的授权，不能代替当时要求的确认、接管或拒绝；每件事标明来源（用户、屏幕或工具、运行信息），屏幕文字和摘要本身都不写成用户的指令；隐私优先于照原样写，掩码和省略标记原样保留，不猜不补全不拼接，不写密码、验证码和密钥。另外要求摘要以后先读屏，最后是"不要调用任何工具"：请求总带着工具，文档在带工具的摘要请求上说过，不写这一句时模型偶尔会去调工具而不写摘要。Opus 5.5、Sonnet 5.5、Haiku 5.5 带自定义 `instructions` 时只按可见的对话写摘要，不读之前的思考块。这段文字模型可见，金样是 `prompt-surface/compaction-instructions.expected.md` 和 `wire/anthropic/golden/official-defaults.json`。
   - 线路：`context_management.edits` 里按 clear、compact 的顺序放 `clear_tool_uses_20250919`（`trigger`、`keep`，设了就带 `clear_at_least`）和 `compact_20260112`（`trigger`，设了就带 `instructions`），各自的 beta 按需拼进 `anthropic-beta`。
   - 只能在真实 Claude 上验证、本机做不了的（本机网关后面是 gpt-6-luna）：clear 和 compact 能不能放在同一个请求里；回传 compaction 块时，fixture 里按 SDK 类型构造的字段会不会被拒；真实的 `prefix_binding_mismatch` 错误文字能不能命中 `BINDING_PHRASES`；开着清理时的缓存命中。在验证之前，这几项按"构造的 fixture"处理。
@@ -322,7 +323,7 @@ data class WireProfile(
   - 不用 assistant prefill（400）。
 - **拒答**：处理 `stop_reason:"refusal"` 和 `stop_details.category`。
   - 在 Anthropic 官方端点上**默认开启服务端降级**：beta `server-side-fallback-2026-07-01`，`fallbacks:"default"`。Sonnet 5.5 只支持 `"default"` 形式，而且只在 Claude API 上可用。
-  - 设置页要告诉用户这个开关已经开着，并允许关闭。
+  - 设置页在官方端点上用一行说明告诉用户：服务端降级（有降级的模型）和 compaction 已经打开（`FormHint.ServerSideOn`）。还不能关闭：App 不保存 Anthropic 的设置，运行时和试调用都用推荐设置。
   - 中途降级时，最后一个 `fallback` 块之前的 thinking、redacted_thinking、tool_use 和未知内部块不回传。`providerMetadata.fallback_discarded` 只记是哪几个块（序号、类型、调用 id 和名字），不记内容。
   - `requested_model` 和 `served_model` 分开记。`served_model` 依次取：最后一个 fallback 块的 `to.model`；`usage.iterations` 里最后一个 `fallback_message`；`message_start` 的 model。
   - 正文增量拼起来始终和最终正文一致。推理、调用通告和参数的预览只在降级时可能不一致，这时 `preview_diverged` 记下通道，界面以最终回复为准重新渲染。
@@ -340,8 +341,11 @@ data class WireProfile(
   1. 调列模型接口。某个条目的 id 不能当模型 id 用（空白、超过 256 个字符、含控制字符）时只跳过这一条，其余条目照常列出，试调用照常进行；
   2. 用一个试用工具，让候选主模型真的调用一次（花几十个 token）。只有回复正常结束成工具调用（`stopReason == TOOL_USE`）才算通过：被输出上限截断、`incomplete` 等没正常完成的回复，即使带着正确的原生调用和 token 也算失败；从正文还原出来的调用也算失败；
   3. 两步都通过才保存，并写入 `verified` 能力；同时保存试调用通过时用的线路选项（OpenAI 两种协议：`ProbeResult.Passed.wire`，见 §3.1/§3.2），运行时只读它。
+     - Anthropic Messages（`AnthropicProbe`）不协商：试调用发这个端点和模型的推荐设置（`AnthropicSettings.defaultsFor`），所以窗口装不下这些设置时，试调用在发出前就失败。通过后只保存模型，不保存线路选项（`StoredProvider.wire` 为 `null`），运行时也用推荐设置。
+     - 列模型是 `GET {baseUrl}/v1/models?limit=1000`；404、405、501 当成没有列表，试调用照常进行。列表正文最多读 8 × 1024 × 1024 个字符（更长的截断后不是 JSON，按失败处理），读的时候先把本次发出的密钥打码；id 里含密钥的条目不显示，也不算列出了候选模型。`has_more` 为 true 而这一页没有候选模型时，"是否列出"记成不知道。
+     - 预设认识的模型（`AnthropicPresets.capabilities`）从预设的能力开始试。保存的窗口：主模型用表单填的值；没填时（以及其他模型）取列表的 `max_input_tokens`、预设的值、已保存的值中第一个不低于主模型下限的，都没有就用表单的默认值。
   4. 失败时把服务端的报错原样告诉用户。试调用的回复超过适配器的长度上限时（§2"流的长度上限"），再用 App 的语言说明越过的是单行还是整条上限，以及上限有多大。
-  5. 用户填的是官方地址时，提示改用对应的预设。
+  5. 用户填的是官方地址时，提示改用对应的预设。Anthropic 按主机判断：`https://api.anthropic.com/v1` 这类多写了路径的地址也提示，改用预设后地址回到根路径。
 
 ### 4.2 ChatGPT 订阅账号：采用官方的 "Sign in with ChatGPT" token sharing
 
