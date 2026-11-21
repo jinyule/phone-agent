@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import kotlin.random.Random
 
-/** [withoutFillers]: what it takes off, and that it takes off what the regex it replaced did (FWD-B1). */
+/** [withoutFillers]: what it takes off, and that it takes off what the regex it replaced did. */
 class WithoutFillersTest {
     @Test
     fun `also is taken off the start of a part as often as it is written, each time a whole word`() {
@@ -48,7 +48,7 @@ class WithoutFillersTest {
     }
 }
 
-/** The regex [withoutFillers] replaced (FWD-B1), the reference on short inputs only. */
+/** The regex [withoutFillers] replaced, the reference on short inputs only. */
 private val ORIGINAL = Regex("^(?:also\\b\\W*)+")
 
 /** [code points][points] as a string, so marks and characters beyond the basic plane are written as numbers. */

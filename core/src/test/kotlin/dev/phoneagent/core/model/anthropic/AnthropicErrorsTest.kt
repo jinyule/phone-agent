@@ -215,7 +215,7 @@ class AnthropicErrorsTest {
         /** Segments of a path that fills an error body (64 KiB). */
         private const val PATH_SEGMENTS = 32_000
 
-        /** The field path pattern before r10: a repeated group, whose stack grows with the segments. */
+        /** The earlier field path pattern: a repeated group, whose stack grows with the segments. */
         private val PATH_BEFORE = Regex("""^([a-z_][a-z0-9_]*(?:\.[a-z0-9_]+)*): """)
 
         /** Pieces of field paths and what may follow or break them. */

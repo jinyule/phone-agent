@@ -208,8 +208,8 @@ class ProviderTextQuoteTest {
     /**
      * A key written with one escape more than the JSON takes, in JSON with no message field to read
      * (an error object without one, also as a member name, JSON that is not an object, a stream
-     * error event without one): each string in it is checked once decoded, as a message field is
-     * (fix-list r7 S1). Checking the
+     * error event without one): each string in it is checked once decoded, as a message field is.
+     * Checking the
      * whole written back would miss it: writing back escapes each backslash again, and one decoding
      * only takes that layer off.
      */
@@ -254,7 +254,7 @@ class ProviderTextQuoteTest {
     }
 
     /**
-     * A header value is raw provider text, quoted as an error body is (fix-list r7 S2): the key as
+     * A header value is raw provider text, quoted as an error body is: the key as
      * sent or in its standard escaping is masked in place and the rest of the target kept, also
      * when the target has another escape in it; a key written with other escapes withholds it.
      */
@@ -282,8 +282,8 @@ class ProviderTextQuoteTest {
         }
 
     /**
-     * Gateway explanations that name the Bearer scheme or show another key's shape keep their words
-     * (fix-list r6 S2): the Bearer rule masks the token after the word and never withholds, and text
+     * Gateway explanations that name the Bearer scheme or show another key's shape keep their words:
+     * the Bearer rule masks the token after the word and never withholds, and text
      * with nothing to decode is masked in place.
      */
     @Test

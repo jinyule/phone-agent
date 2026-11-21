@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
-/** B4 (r2): what tools get to reach the user cannot show a confirmation card. */
+/** What tools get to reach the user cannot show a confirmation card. */
 class ToolContextTest {
     @Test
     fun `the interaction a tool gets can ask and hand off, but not confirm`() {

@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import kotlin.random.Random
 
-/** [splitJoiners]: where it splits, and that it splits where the regex it replaced did (FWD-B1 sweep). */
+/** [splitJoiners]: where it splits, and that it splits where the regex it replaced did. */
 class SplitJoinersTest {
     @Test
     fun `joiners are whole words, or signs between spaces`() {

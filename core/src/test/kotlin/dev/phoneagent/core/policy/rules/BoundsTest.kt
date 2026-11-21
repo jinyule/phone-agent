@@ -17,8 +17,8 @@ import java.util.concurrent.TimeUnit
  * ([BoundsProbe.exceeded]), and it is killed when it has not finished within [LIMIT_SECONDS].
  * The counts are what proves the bounds; time is not measured. The limit is only how long to wait
  * before calling a case hung: at least thirty times what any case takes on a developer machine,
- * JVM start included, so a slow machine does not fail it. On the rules before the first bounds
- * (81d14af) eight of the first nine cases did not finish within it; on 41f46f5 the cases of
+ * JVM start included, so a slow machine does not fail it. On the rules before the first bounds,
+ * eight of the first nine cases did not finish within it; on a later version, the cases of
  * touches over candidates and of drawn text over everything read OCR lines 4.1 and 8.2 billion
  * times, against a bound of about 10 million (`M·(2·E + 2)`).
  */

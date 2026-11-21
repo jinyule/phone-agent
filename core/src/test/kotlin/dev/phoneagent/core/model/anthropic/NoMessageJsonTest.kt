@@ -14,7 +14,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * JSON with no message field to read, written back whole (model-layer §2, fix-list r8 B1): an
+ * JSON with no message field to read, written back whole (model-layer §2): an
  * error object without one (the string a value or a member name), JSON that is not an object, a
  * stream error event without one. Each string is masked while it is still decoded text, where a
  * newline or a tab before a credential shape is a word boundary: written back, the control

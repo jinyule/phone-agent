@@ -135,7 +135,7 @@ class LexiconTest {
         val links =
             listOf("example.com/buy", "https://www.example.com/checkout/cart", "example.com/remove-background-tips")
         links.forEach { assertNull(lexicon.ofControl(it), it) }
-        // Claude r5's addresses; numbers are read as spaces, so "x=1&pay=2" leaves "&pay", which a sign starts.
+        // Addresses with signs in them; numbers are read as spaces, so "x=1&pay=2" leaves "&pay", which a sign starts.
         val addresses =
             listOf(
                 "https://a.com/?x=1&pay=2",
@@ -180,7 +180,6 @@ class LexiconTest {
 
     @Test
     fun `a sign written twice, or with punctuation around its word, still joins, and an address still does not`() {
-        // Claude r6 S-2.
         val deletes = Hit(IntentKind.DELETE, "delete", sends = true)
         val joined =
             listOf(
@@ -190,7 +189,7 @@ class LexiconTest {
                 "Send&delete. Continue?" to deletes,
                 "\"Send&delete\"" to deletes,
                 "Send && pay" to Hit(IntentKind.SPEND, "pay", sends = true),
-                // Quotes and the punctuation that ends a sentence (Claude r7 S-1).
+                // Quotes and the punctuation that ends a sentence.
                 "'Send+pay'" to Hit(IntentKind.SPEND, "pay", sends = true),
                 "“Send&delete”" to deletes,
                 "Send&delete。" to deletes,
@@ -198,7 +197,7 @@ class LexiconTest {
         val dialogs = listOf("Send+delete? This can't be undone.", "Send&delete. Continue?", "Send && delete?")
         // Two different signs are no one sign written twice; other punctuation joins nothing.
         val sends = listOf("Send &/ delete", "Send+&delete", "Send ... delete", "Send - delete")
-        // The addresses of the fix list, and names, with their punctuation.
+        // Addresses and names, with their punctuation.
         val none =
             listOf(
                 "https://www.example.com/checkout/cart",
@@ -226,8 +225,8 @@ class LexiconTest {
 
     @Test
     fun `a path, a hashtag, a mention or a word in other marks is not split at its signs`() {
-        // Claude r7 S-1: a path, a hashtag, a mention, a word in other marks. Only quotes and brackets
-        // come off its start, so it starts with a mark and is not split, by any reading, as before r6.
+        // A path, a hashtag, a mention, a word in other marks. Only quotes and brackets
+        // come off its start, so it starts with a mark and is not split, by any reading.
         val marked =
             listOf(
                 "/checkout/cart",
@@ -260,7 +259,7 @@ class LexiconTest {
 
     @Test
     fun `a word in other quotes or brackets, or before 、 or ⋯, joins as one in “ ” or before 。 does`() {
-        // Claude r8 S-1. Each mark once where it decides: an opening one at the start of a label (the
+        // Each mark once where it decides: an opening one at the start of a label (the
         // end of a label is left out anyway), a closing one before more text.
         val deletes = List(4) { Hit(IntentKind.DELETE, "delete", sends = true) }
         val pairs =
@@ -291,7 +290,7 @@ class LexiconTest {
 
     @Test
     fun `one English action in quotes or after half a bracket reads as without them, and a path stays one`() {
-        // Claude r8 S-2: a text read whole is read without the quotes and brackets it starts with.
+        // A text read whole is read without the quotes and brackets it starts with.
         val actions =
             listOf(
                 "\"Send\"" to IntentKind.OUTWARD,
@@ -328,7 +327,7 @@ class LexiconTest {
 
     @Test
     fun `a word of one other mark written several times keeps its length`() {
-        // Claude r7 S-2: only a sign written several times reads as one sign. Seven dots keep
+        // Only a sign written several times reads as one sign. Seven dots keep
         // "Send.......it" longer than labelMax, so the text is read whole; six do not.
         assertAll(
             Executable {
@@ -348,7 +347,7 @@ class LexiconTest {
 
     @Test
     fun `a strong word and an English part of one text both count, the most severe deciding`() {
-        // Claude r6 B-1: in a control's own label an English part that sends hides no Chinese word
+        // In a control's own label an English part that sends hides no Chinese word
         // that pays or deletes, wherever it stands and however long the label is.
         val own =
             listOf(

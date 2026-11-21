@@ -9,7 +9,7 @@ import kotlin.random.Random
 
 /**
  * Package names of any length are checked where they are built, a long one in time and stack in
- * proportion to it (FWD-B1 sweep: a regex repeating a group overflowed the stack on "a.a.a…").
+ * proportion to it (a regex repeating a group overflowed the stack on "a.a.a…").
  */
 class PackageNamesTest {
     @Test
