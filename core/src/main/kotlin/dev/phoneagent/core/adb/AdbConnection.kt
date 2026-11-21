@@ -93,6 +93,8 @@ internal class Handshake(
  */
 internal class AdbHandshake(
     private val tls: AdbTls,
+    /** The TCP connect; [TCP_DIAL] but in tests. */
+    private val dial: Dial = TCP_DIAL,
 ) {
     /**
      * Connects [plain] and runs the handshake, bounding each blocking step by [timeoutMs] (the
@@ -107,7 +109,7 @@ internal class AdbHandshake(
         val address = InetSocketAddress(endpoint.host, endpoint.port)
         step(ConnectFailure.UNREACHABLE) {
             plain.soTimeout = socketTimeoutBackstop(timeoutMs)
-            plain.connect(address, timeoutMs.toSocketTimeout())
+            dial.connect(plain, address, timeoutMs.toSocketTimeout())
         }
         startTls(plain)
         val socket = step(ConnectFailure.TLS) { tls.handshake(plain, endpoint) }

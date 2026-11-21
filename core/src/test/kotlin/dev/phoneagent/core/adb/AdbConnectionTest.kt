@@ -260,9 +260,10 @@ class AdbConnectionTest {
     }
 
     @Test
-    fun `a closed port is UNREACHABLE`() =
+    fun `a refused connection is UNREACHABLE`() =
         realTime {
-            assertConnectFailure(ConnectFailure.UNREACHABLE, client().connect(AdbPairingTest.closedPort()))
+            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, REFUSING_DIAL)
+            assertConnectFailure(ConnectFailure.UNREACHABLE, client.connect(REFUSED_ENDPOINT))
         }
 
     @Test

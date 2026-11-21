@@ -84,16 +84,26 @@ public data class AdbConfig(
  * the model or the tool layer (AGENTS.md §3.4); `PackageDependencyTest` keeps every other core
  * package from referring to it.
  */
-public class AdbClient(
+public class AdbClient internal constructor(
     private val identity: AdbIdentity,
     exporter: TlsKeyExporter,
-    private val config: AdbConfig = AdbConfig(),
+    private val config: AdbConfig,
     /** Where blocking socket and storage I/O runs; not shared with other long blocking work. */
-    internal val io: CoroutineDispatcher = Dispatchers.IO,
+    internal val io: CoroutineDispatcher,
+    /** The TCP connect of [pair] and [connect]: [TCP_DIAL], which only tests replace. */
+    dial: Dial,
 ) {
+    /** A client of [identity] that connects over TCP and runs its blocking I/O on [io]. */
+    public constructor(
+        identity: AdbIdentity,
+        exporter: TlsKeyExporter,
+        config: AdbConfig = AdbConfig(),
+        io: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(identity, exporter, config, io, TCP_DIAL)
+
     private val tls = AdbTls(identity, exporter)
-    private val pairing = AdbPairing(tls, identity)
-    private val handshake = AdbHandshake(tls)
+    private val pairing = AdbPairing(tls, identity, dial)
+    private val handshake = AdbHandshake(tls, dial)
 
     /** Pairs [identity] with the device whose pairing service listens at [endpoint], using [code]. */
     public suspend fun pair(

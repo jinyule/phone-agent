@@ -209,6 +209,8 @@ public class LocalPortScan internal constructor(
 internal class SocketPortProbe(
     private val config: PortScanConfig,
     private val io: CoroutineDispatcher,
+    /** The TCP connect; [TCP_DIAL] but in tests. */
+    private val dial: Dial = TCP_DIAL,
 ) : PortProbe {
     override suspend fun probe(
         host: String,
@@ -235,7 +237,7 @@ internal class SocketPortProbe(
     ): Boolean {
         socket.soTimeout = socketTimeoutBackstop(config.probeTimeoutMs)
         try {
-            socket.connect(InetSocketAddress(host, port), config.connectTimeoutMs)
+            dial.connect(socket, InetSocketAddress(host, port), config.connectTimeoutMs)
         } catch (expectedRefusal: IOException) {
             // Refused, unreachable or too slow: nothing usable listens there.
             return false
