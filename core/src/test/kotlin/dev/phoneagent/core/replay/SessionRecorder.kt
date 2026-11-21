@@ -237,7 +237,10 @@ object SessionRecorder {
      * is not installed for a live source or one with keys; for a live source also when one of its
      * keys had to be replaced by `{{credential:n}}` anywhere in the session or the requests, when
      * one is in a text file of the staged fixture, and when the normalized `session.jsonl` is not
-     * [RecordingSource.expected] line for line (the first difference is named).
+     * [RecordingSource.expected] line for line (the first difference is named). Keys are found in
+     * the three spellings of [Credentials.redact] only (as written, or JSON-escaped once or twice),
+     * not in another case or split across values; `blobs/` is not scanned, its frames are images,
+     * reviewed by hand with the privacy checklist.
      */
     suspend fun record(
         scope: TestScope,

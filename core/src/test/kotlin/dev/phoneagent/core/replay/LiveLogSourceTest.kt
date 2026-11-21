@@ -161,6 +161,10 @@ class LiveLogSourceTest {
     private fun liveScenario(text: String): String =
         text.replace("\"authored\"", "\"live\"").removeSuffix("\n}\n") + ",\n    \"commit\": \"$PULLED_COMMIT\"\n}\n"
 
+    /**
+     * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
+     * template (fix05 a2-r1 N-3): the recording keeps the value, the rest is the fixture.
+     */
     @TestFactory
     fun `each authored fixture pulled as a phone log records as itself`(): List<DynamicTest> =
         authored().map { fixture ->
@@ -170,7 +174,11 @@ class LiveLogSourceTest {
                 record(source, sessions.resolve(name))
                 val want =
                     tree(fixture)?.mapValues { (file, text) ->
-                        if (file == ReplayFiles.SCENARIO) liveScenario(text) else text
+                        when (file) {
+                            ReplayFiles.SCENARIO -> liveScenario(text)
+                            ReplayFiles.SESSION -> TEMPLATE.replace(text) { RESOLVED.getValue(fixture.name) }
+                            else -> text
+                        }
                     }
                 assertEquals(want, tree(sessions.resolve(name)))
             }
@@ -516,5 +524,11 @@ class LiveLogSourceTest {
 
         /** A backslash, so that an escape is spelled out in the test data and not in this file. */
         const val BS = "\\"
+
+        /** A `{{fromRequest:…}}` template as a fixture's `session.jsonl` spells it. */
+        val TEMPLATE = Regex("\\{\\{fromRequest:[^}]*}}")
+
+        /** What each fixture's templates resolve to: observe-tap taps 张三's row, @e3 ("已点击 @e3。"). */
+        val RESOLVED = mapOf("observe-tap" to "e3")
     }
 }

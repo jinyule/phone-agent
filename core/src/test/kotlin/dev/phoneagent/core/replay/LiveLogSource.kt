@@ -205,7 +205,10 @@ class LiveLogSource private constructor(
          * [dir] included:
          * - the directory: a stray file, a missing file, a link or a file of another type
          *   ([requireTypes]);
-         * - a key anywhere in `live.json` or the log (as written, or JSON-escaped once or twice);
+         * - a key anywhere in `live.json` or the log, in the three spellings of
+         *   [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in another
+         *   case, or split across values, is not seen; `blobs/` is not scanned, its frames are
+         *   images, reviewed by hand with the privacy checklist;
          * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
