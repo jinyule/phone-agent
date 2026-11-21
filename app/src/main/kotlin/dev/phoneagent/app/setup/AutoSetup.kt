@@ -162,9 +162,14 @@ internal class AutoSetup(
     private val connectTimeoutMs: Long,
     private val scope: CoroutineScope,
 ) {
+    /**
+     * Each write sets only the fields of the step that writes, also under [lock]: a step that decided
+     * on a read writes none of the rest of it back, so what another wrote meanwhile stays, such as
+     * the bind clearing a repair that gave up.
+     */
     private val current: MutableStateFlow<AutoSetupState> by lazy { MutableStateFlow(AutoSetupState(note.read())) }
 
-    /** Guards the step from [state]'s grant to a new one. */
+    /** Guards each step's decision on [state], from its read to its write: one grant asked, one list write at once. */
     private val lock = Any()
 
     /** Where the automatic steps stand. */
@@ -250,10 +255,10 @@ internal class AutoSetup(
                 val due = now.agreed && !now.busy && now.repair !in GAVE_UP
                 if (!due || !held() || !unlocked()) return@launch
                 if (!budget.take()) {
-                    current.value = now.copy(repair = RepairStage.KEEPS_STOPPING)
+                    current.update { it.copy(repair = RepairStage.KEEPS_STOPPING) }
                     return@launch
                 }
-                current.value = now.copy(repair = RepairStage.REPAIRING)
+                current.update { it.copy(repair = RepairStage.REPAIRING) }
             }
             // Also when repairing failed otherwise: nothing stays under way for good.
             var stage = RepairStage.STUCK
@@ -270,7 +275,7 @@ internal class AutoSetup(
             synchronized(lock) {
                 val now = current.value
                 if (!now.agreed || now.grant?.pid == connected.pid || held()) return
-                GrantMark(connected.pid, GrantStage.GRANTING).also { mark -> current.value = now.copy(grant = mark) }
+                GrantMark(connected.pid, GrantStage.GRANTING).also { mark -> current.update { it.copy(grant = mark) } }
             }
         grant(connected, asked)
     }
@@ -303,7 +308,7 @@ internal class AutoSetup(
         synchronized(lock) {
             val now = current.value
             if (!now.agreed || now.busy || !held()) return
-            current.value = now.copy(accessibility = SwitchStage.SWITCHING)
+            current.update { it.copy(accessibility = SwitchStage.SWITCHING) }
         }
         // Also when switching failed otherwise: nothing stays under way for good.
         var stage = SwitchStage.NOT_KEPT
@@ -331,11 +336,11 @@ internal class AutoSetup(
                     stage == SwitchStage.REFUSED && it.pid != now.regranted
                 }
             if (connected == null) {
-                current.value = now.copy(accessibility = stage)
+                current.update { it.copy(accessibility = stage) }
                 return null
             }
             val asked = GrantMark(connected.pid, GrantStage.GRANTING)
-            current.value = now.copy(accessibility = stage, grant = asked, regranted = connected.pid)
+            current.update { it.copy(accessibility = stage, grant = asked, regranted = connected.pid) }
             connected to asked
         }
 

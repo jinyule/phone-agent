@@ -1,25 +1,38 @@
 package dev.phoneagent.app.setup
 
 import dev.phoneagent.app.adb.FakeHelperPort
+import dev.phoneagent.app.adb.HelperLauncher
+import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.app.helper.SelfGrant
 import dev.phoneagent.privileged.GrantResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [AutoSetup]'s repair of our accessibility service when the system does not bind it (design
@@ -38,6 +51,11 @@ class AutoSetupRepairTest {
     /** The service as bound; turning it on does not bind it, as when it is stuck. */
     private val service = MutableStateFlow<Any?>(null)
     private var switched = 0
+    private var switching = SwitchResult.ON
+
+    /** The helper's state and the permission, read through holds the test may arm. */
+    private val stateRead = Hold()
+    private val heldCheck = Hold()
 
     /** What a repair comes to; each counts in [repairs]. */
     private var repairing: suspend () -> RepairResult = { RepairResult.REPAIRED }
@@ -49,8 +67,10 @@ class AutoSetupRepairTest {
     private var now = 1_000_000L
     private var budget: RepairBudget = noRepairLimit()
 
+    private fun TestScope.autoSetup(): AutoSetup = autoSetup(backgroundScope)
+
     /** Over the fakes; a helper asked grants, and the app holds the permission from then on. */
-    private fun TestScope.autoSetup(scope: CoroutineScope = backgroundScope): AutoSetup =
+    private fun autoSetup(scope: CoroutineScope): AutoSetup =
         AutoSetup(
             note =
                 object : AgreementNote {
@@ -60,8 +80,20 @@ class AutoSetupRepairTest {
                         agreed = true
                     }
                 },
-            helper = lazyOf(helper),
-            held = { held },
+            helper =
+                lazyOf(
+                    object : HelperLauncher.Helper by helper {
+                        override val state: HelperState
+                            get() {
+                                stateRead.pass()
+                                return helper.state
+                            }
+                    },
+                ),
+            held = {
+                heldCheck.pass()
+                held
+            },
             grantOf = {
                 SelfGrant {
                     held = true
@@ -70,7 +102,7 @@ class AutoSetupRepairTest {
             },
             switch = {
                 switched++
-                SwitchResult.ON
+                switching
             },
             repair = {
                 repairs++
@@ -302,7 +334,108 @@ class AutoSetupRepairTest {
             )
         }
 
+    @Test
+    fun `a bind while turning on ends clears a stuck repair for good, and the next crash is repaired`() =
+        onThreads { scope ->
+            val auto = stuck(scope)
+            // Turning on ends reading the helper's state, as it has read its own.
+            stateRead.arm()
+            boundWhileHeld(auto, stateRead, auto.reopen())
+            val bound = auto.state.value.repair
+            service.value = null
+            bounded { auto.repairStuck().join() }
+            assertEquals(null to 2, bound to repairs)
+        }
+
+    @Test
+    fun `a bind while turning on starts clears a stuck repair for good`() =
+        onThreads { scope ->
+            val auto = stuck(scope)
+            // The user's agreement checks the permission first, then turning on, as it has read its own state.
+            heldCheck.arm(skip = 1)
+            boundWhileHeld(auto, heldCheck, auto.reopen())
+            assertEquals(null, auto.state.value.repair)
+        }
+
+    @Test
+    fun `a bind while the helper is asked clears a stuck repair for good`() =
+        onThreads { scope ->
+            val auto = stuck(scope)
+            // The permission was taken back since: the helper is asked again.
+            held = false
+            heldCheck.arm()
+            boundWhileHeld(auto, heldCheck, auto.reprobe())
+            assertEquals(null to true, auto.state.value.repair to held)
+        }
+
+    /** On [scope], started with the helper connected, and a repair got stuck: the service is not bound. */
+    private fun stuck(scope: CoroutineScope): AutoSetup {
+        held = true
+        switching = SwitchResult.NOT_KEPT
+        repairing = { RepairResult.STUCK }
+        helper.set(FakeHelperPort.connected(PID))
+        val auto = autoSetup(scope)
+        bounded { auto.start().join() }
+        bounded { service.subscriptionCount.first { it >= 1 } }
+        bounded { auto.repairStuck().join() }
+        assertEquals(RepairStage.STUCK, auto.state.value.repair)
+        return auto
+    }
+
+    /** While [step] is held at [hold], the system binds the service, which clears the repair; then [step] goes on. */
+    private fun boundWhileHeld(
+        auto: AutoSetup,
+        hold: Hold,
+        step: Job,
+    ) {
+        assertTrue("the step reached the hold", hold.reached.await(TIMEOUT_S, TimeUnit.SECONDS))
+        service.value = Any()
+        bounded { auto.state.first { it.repair == null } }
+        hold.letGo()
+        bounded { step.join() }
+    }
+
+    /** [block] with a scope on real threads: a step held there holds only its own thread. */
+    private fun onThreads(block: (CoroutineScope) -> Unit) {
+        val threads = Executors.newFixedThreadPool(THREADS)
+        val scope = CoroutineScope(SupervisorJob() + threads.asCoroutineDispatcher())
+        try {
+            block(scope)
+        } finally {
+            stateRead.letGo()
+            heldCheck.letGo()
+            scope.cancel()
+            threads.shutdown()
+        }
+        assertTrue("the threads ended", threads.awaitTermination(TIMEOUT_S, TimeUnit.SECONDS))
+    }
+
+    private fun <T> bounded(block: suspend CoroutineScope.() -> T): T =
+        runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_S)) { block() } }
+
+    /** A call that passes until [arm]ed; then, after [skip] more pass, the next one waits until [letGo]. */
+    private class Hold {
+        private val left = AtomicInteger(-1)
+        val reached = CountDownLatch(1)
+        private val gone = CountDownLatch(1)
+
+        fun arm(skip: Int = 0) {
+            left.set(skip)
+        }
+
+        fun pass() {
+            if (left.getAndDecrement() != 0) return
+            reached.countDown()
+            check(gone.await(TIMEOUT_S, TimeUnit.SECONDS)) { "the held call was not let go" }
+        }
+
+        fun letGo() {
+            gone.countDown()
+        }
+    }
+
     private companion object {
+        const val THREADS = 4
         const val WINDOW_MS = 600_000L
         const val MINUTE_MS = 60_000L
         const val TIMEOUT_S = 20L
