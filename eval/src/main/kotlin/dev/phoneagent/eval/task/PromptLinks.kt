@@ -21,7 +21,9 @@ package dev.phoneagent.eval.task
  * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. A page stands
  * apart from what is around it, since the link it becomes would take that in: `x{{web}}/shop`,
  * `git+{{web}}/shop`, `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé` and `{{web}}/shop?mode` fail,
- * `打开 {{web}}/shop，`, `{{web}}/shop? 看看` and `{{web}}/shop之后` pass ([pageProblem]); a file's name
+ * `打开 {{web}}/shop，`, `{{web}}/shop? 看看` and `{{web}}/shop之后` pass ([pageProblem]); so do
+ * `打开 {{web}}/shop.` and `打开 {{web}}/shop．`, whose stop ends the sentence: the model may take it into
+ * the link's path, which keeps the fake server's host. A file's name
  * beside a page is not taken out, and a path too long for a link to the fake server fails when the
  * task loads, not when it runs. Before words
  * are found, full-width ASCII letters and digits are read as ASCII, one for one (other full-width
@@ -68,7 +70,9 @@ internal object PromptLinks {
      * that [joinsALink] (a character of links after it is read with the word it starts), or [PAGE_SIGNS]
      * and then one that [joinsALink] or `-` (`{{web}}/shop?mode`,
      * `{{web}}/shop+x`). The signs may end a sentence, or stand before a space, punctuation or Chinese,
-     * Japanese or Korean text (`{{web}}/shop?`, `{{web}}/shop? 看看`). A path longer than
+     * Japanese or Korean text (`{{web}}/shop?`, `{{web}}/shop? 看看`). A `.` or `．` after it is read with the
+     * word it starts, so one that ends the sentence passes (`{{web}}/shop．`): the link may take it into its
+     * path, not to another host (`{{web}}/shop．evil．com` fails as a word). A path longer than
      * [MAX_PAGE_PATH] fails too: its link would be too long on some port.
      */
     private fun pageProblem(

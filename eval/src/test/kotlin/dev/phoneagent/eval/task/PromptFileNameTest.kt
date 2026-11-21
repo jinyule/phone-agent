@@ -290,6 +290,8 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "after-a-number" to Cell("调到 16．"),
                 "after-a-pushed-name" to Cell("删掉 notes.txt．", "notes.txt"),
                 "after-a-page" to Cell("打开 {{web}}/shop．"),
+                // WP11 r10 R6: as the ASCII one does, which no cell pinned.
+                "ascii-after-a-page" to Cell("打开 {{web}}/shop."),
                 "host-after-a-page" to Cell("打开 {{web}}/shop．evil．com"),
                 "between-two-words" to Cell("打开 Chrome．Firefox"),
                 "before-han" to Cell("看看 Android．然后返回"),
@@ -309,6 +311,7 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "after-a-number" to listOf(LOADED),
                 "after-a-pushed-name" to listOf(LOADED),
                 "after-a-page" to listOf(LOADED),
+                "ascii-after-a-page" to listOf(LOADED),
                 "host-after-a-page" to listOf(link("host-after-a-page", "．evil．com")),
                 "between-two-words" to listOf(link("between-two-words", "Chrome．Firefox")),
                 "before-han" to listOf(link("before-han", "Android．然后返回")),
