@@ -112,6 +112,51 @@ public object ProviderPresets {
                 ),
         )
 
+    /**
+     * ChatGPT plan sign-in (model-layer §4.2): Responses at OpenAI's official address, paid from
+     * the user's ChatGPT plan with the access token of a "Sign in with ChatGPT" token sharing
+     * session ([Credential.ChatGptPlan]); [needsKey] is `false` because it signs in instead. Not
+     * in [ALL]: the app offers it on its own sign-in entry, and a custom profile at `api.openai.com`
+     * is [OPENAI] (no [officialHosts]). Its request shape is [OPENAI]'s; the plan's limits are
+     * applied by the adapter ([PlanMode]). Facts are from OpenAI's Sign in with ChatGPT docs,
+     * checked 2026-11-21.
+     */
+    public val CHATGPT: ProviderPreset =
+        ProviderPreset(
+            id = "chatgpt",
+            displayName = "ChatGPT",
+            protocol = ModelProtocol.OPENAI_RESPONSES,
+            baseUrl = "https://api.openai.com/v1",
+            needsKey = false,
+            reasoningField = null,
+            echoReasoning = false,
+            chat = OPENAI.chat,
+            officialHosts = emptySet(),
+            facts =
+                listOf(
+                    documented(
+                        "Signs in with ChatGPT (OAuth token sharing) and uses the plan's allowance; no API key.",
+                    ),
+                    documented(
+                        "Requests must send store:false and stream:true, without max_output_tokens, temperature, " +
+                            "top_p, truncation, metadata, user, previous_response_id and the other refused fields, " +
+                            "and without system-role input items.",
+                    ),
+                    documented(
+                        "Only response.completed is success; a usage limit can arrive as response.failed after " +
+                            "streaming began.",
+                    ),
+                    documented(
+                        "GET /v1/models lists models[] with slug, display_name and visibility; only " +
+                            "visibility \"list\" is meant for a model picker.",
+                    ),
+                    unverified(
+                        "The docs ask for function and custom tools grouped in namespaces or sent as " +
+                            "additional_tools input items; the adapter sends them as top-level tools.",
+                    ),
+                ),
+        )
+
     /** DeepSeek. */
     public val DEEPSEEK: ProviderPreset =
         ProviderPreset(
@@ -335,12 +380,12 @@ public object ProviderPresets {
                 ),
         )
 
-    /** All presets, in the order the app offers them. */
+    /** The presets the app offers in its provider list, in that order; [CHATGPT] has its own sign-in entry. */
     public val ALL: List<ProviderPreset> =
         listOf(OPENAI, DEEPSEEK, QWEN, KIMI, GLM, DOUBAO, SILICONFLOW, OPENROUTER, OLLAMA, LM_STUDIO)
 
-    /** The preset with [id], or `null`. */
-    public fun byId(id: String): ProviderPreset? = ALL.firstOrNull { it.id == id }
+    /** The preset with [id], [CHATGPT] included, or `null`. */
+    public fun byId(id: String): ProviderPreset? = (ALL + CHATGPT).firstOrNull { it.id == id }
 
     /**
      * The preset whose official host [baseUrl] points at, or `null`: a custom profile pointing at

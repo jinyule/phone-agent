@@ -79,6 +79,29 @@ class ProviderPresetsTest {
     }
 
     @Test
+    fun `the ChatGPT preset signs in, stays off the list and shapes requests as OpenAI's`() {
+        val chatGpt = ProviderPresets.CHATGPT
+        assertFalse(chatGpt in ProviderPresets.ALL, "the app offers it on its own sign-in entry")
+        assertSame(chatGpt, ProviderPresets.byId("chatgpt"))
+        assertEquals(ModelProtocol.OPENAI_RESPONSES, chatGpt.protocol)
+        assertEquals("https://api.openai.com/v1", chatGpt.baseUrl)
+        assertFalse(chatGpt.needsKey)
+        assertTrue(chatGpt.facts.isNotEmpty())
+        val profile = chatGpt.profile(ProviderId("chatgpt"), Kit.PLAN)
+        assertEquals("chatgpt", profile.preset)
+        assertEquals(Kit.PLAN, profile.credential)
+        assertSame(
+            ProviderPresets.OPENAI,
+            ProviderPresets.matchingOfficial(chatGpt.baseUrl),
+            "a custom profile at the same address is the API-key preset",
+        )
+        assertEquals(
+            WireOptions.defaultsFor(ProviderPresets.OPENAI.profile(ProviderId("openai"), Kit.KEY)),
+            WireOptions.defaultsFor(profile),
+        )
+    }
+
+    @Test
     fun `quirk defaults and output cap fields`() {
         assertEquals(ChatQuirks(), ChatQuirks.DEFAULT)
         assertEquals(MaxTokensField.MAX_TOKENS, ChatQuirks.DEFAULT.maxTokensField)
