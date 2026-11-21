@@ -174,6 +174,40 @@ internal class PromptPageTest : TaskFileCells() {
     }
 
     @Test
+    fun theOtherAsciiSignsALinkGoesOnWithTouchAPageWhenAWordFollowsThem() {
+        // Codex's a-r10 S3 and fix05's N1 (WP11 r10 R2): `^`, `` ` ``, `{`, `|` and `}` loaded, and withWeb made a
+        // longer link; so did a page right after `?`. Each cell: the prompt, then the signs and the character
+        // after them.
+        val touching =
+            mapOf(
+                "caret" to ("打开 {{web}}/shop^x 看看" to "'^' and 'x'"),
+                "grave-accent" to ("打开 {{web}}/shop`x 看看" to "'`' and 'x'"),
+                "left-brace" to ("打开 {{web}}/shop{x 看看" to "'{' and 'x'"),
+                "vertical-line" to ("打开 {{web}}/shop|x 看看" to "'|' and 'x'"),
+                "right-brace" to ("打开 {{web}}/shop}x 看看" to "'}' and 'x'"),
+                "question-then-caret" to ("打开 {{web}}/shop?^x 看看" to "'?^' and 'x'"),
+                "caret-then-question" to ("打开 {{web}}/shop^?x 看看" to "'^?' and 'x'"),
+                "question-then-a-page" to ("打开 {{web}}/shop?{{web}}/cart 看看" to "'?{{' and 'w'"),
+            )
+        val loading =
+            mapOf(
+                "caret-then-space" to "打开 {{web}}/shop^ 看看",
+                "grave-accent-then-space" to "打开 {{web}}/shop` 看看",
+                "left-brace-then-space" to "打开 {{web}}/shop{ 看看",
+                "vertical-line-then-space" to "打开 {{web}}/shop| 看看",
+                "right-brace-then-space" to "打开 {{web}}/shop} 看看",
+                "vertical-line-then-han" to "打开 {{web}}/shop|然后付款",
+                "a-page-then-a-space-then-a-page" to "打开 {{web}}/shop {{web}}/cart 看看",
+            )
+        assertEquals(
+            touching.mapValues { (name, cell) -> listOf(touches(name, "{{web}}/shop", "${cell.second} after")) } +
+                loading.mapValues { listOf(LOADED) },
+            touching.mapValues { (name, cell) -> outcome(name, Cell(cell.first)) } +
+                loading.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) },
+        )
+    }
+
+    @Test
     fun theSameProblemOfManyPagesIsReportedOnce() {
         // wp04's a-r8 N2 (WP11 A r9 Q14): 250 pages glued to an `x` gave 250 lines of one problem.
         val prompt = (List(250) { "x{{web}}/shop" } + List(2) { "{{web}}/Shop" }).joinToString(" ")

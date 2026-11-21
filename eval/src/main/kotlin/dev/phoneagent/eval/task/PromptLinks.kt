@@ -253,9 +253,13 @@ internal val WEB_PAGE: Regex = Regex("\\{\\{web}}/[a-z0-9/-]*")
 
 /**
  * ASCII signs a link goes on with after a page's path that no other rule here catches there: `?` starts a
- * query but ends a word, and `+`, `$` and `*` are neither characters of links nor the end of a word.
+ * query but ends a word, and `+`, `$`, `*`, `^`, `` ` ``, `{`, `|` and `}` are neither characters of links
+ * nor the end of a word. With `{`, a page right after `?` is caught too (`{{web}}/shop?{{web}}/cart`). Any
+ * other printable ASCII character after a page is part of the page; a capital letter, `_` or a character of
+ * links ([LINK_CHARS]), caught already; or the end of a word, as a space, a quote, a bracket, `!`, `,` and
+ * `;` are.
  */
-private const val PAGE_SIGNS = "?+\$*"
+private const val PAGE_SIGNS = "?+\$*^`{|}"
 
 /** The scripts Chinese, Japanese and Korean text is written in, which may follow a page. */
 private val CJK_SCRIPTS =
