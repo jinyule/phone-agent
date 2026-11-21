@@ -104,7 +104,7 @@ class DebugRetriesTest {
             )
         val rewired =
             provider.copy(
-                wire = provider.wire.copy(responses = ResponsesQuirks(includeEncryptedReasoning = false)),
+                wire = checkNotNull(provider.wire).copy(responses = ResponsesQuirks(includeEncryptedReasoning = false)),
             )
         val resized =
             provider.copy(

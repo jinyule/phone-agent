@@ -39,6 +39,7 @@
     <string name="settings_problem_main_without_tools">主模型没有通过工具调用测试。</string>
     <string name="settings_problem_vision_without_images">看图模型不能接收图片。</string>
     <string name="settings_problem_main_context_too_small">主模型的上下文长度太小，没法执行任务。</string>
+    <string name="settings_problem_context_below_server_threshold">有模型的上下文长度没有超过服务端压缩对话的阈值。</string>
 
     <!-- Model settings: form -->
     <string name="form_title">设置模型</string>

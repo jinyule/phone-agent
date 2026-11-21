@@ -41,6 +41,7 @@
     <string name="settings_problem_main_without_tools">The main model has not passed a tool call.</string>
     <string name="settings_problem_vision_without_images">The vision model does not accept images.</string>
     <string name="settings_problem_main_context_too_small">The main model\'s context window is too small to run tasks.</string>
+    <string name="settings_problem_context_below_server_threshold">A model\'s context window is not above the point where the server compacts the conversation.</string>
 
     <!-- Model settings: form -->
     <string name="form_title">Set up a model</string>

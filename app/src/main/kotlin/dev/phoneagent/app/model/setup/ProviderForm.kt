@@ -301,7 +301,7 @@ internal object FormCheck {
     ): List<FormProblem> =
         listOfNotNull(
             FormProblem.UNKNOWN_PRESET.takeIf { form.presetId != null && form.preset == null },
-            FormProblem.PROTOCOL_UNSUPPORTED.takeIf { form.effectiveProtocol !in SUPPORTED_PROTOCOLS },
+            FormProblem.PROTOCOL_UNSUPPORTED.takeIf { form.effectiveProtocol !in TESTED_PROTOCOLS },
             FormProblem.MAIN_MODEL_MISSING.takeIf { form.mainModel.isBlank() },
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
@@ -362,6 +362,9 @@ internal object FormCheck {
             false
         }
 }
+
+/** The protocols "test and save" checks: the ones the app has adapters for, but Anthropic Messages. */
+private val TESTED_PROTOCOLS = SUPPORTED_PROTOCOLS - ModelProtocol.ANTHROPIC_MESSAGES
 
 /**
  * The origin of [url]: scheme and host in lower case, and the port, the scheme's default when none

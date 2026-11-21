@@ -189,4 +189,5 @@ internal fun settingsProblemText(kind: SettingsProblemKind): Int =
         SettingsProblemKind.MAIN_WITHOUT_TOOLS -> R.string.settings_problem_main_without_tools
         SettingsProblemKind.VISION_WITHOUT_IMAGES -> R.string.settings_problem_vision_without_images
         SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL -> R.string.settings_problem_main_context_too_small
+        SettingsProblemKind.CONTEXT_BELOW_SERVER_THRESHOLD -> R.string.settings_problem_context_below_server_threshold
     }

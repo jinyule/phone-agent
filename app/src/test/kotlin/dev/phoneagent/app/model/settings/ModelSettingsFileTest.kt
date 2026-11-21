@@ -37,6 +37,16 @@ class ModelSettingsFileTest {
         assertEquals(listOf("$.$key[0].y, offset 12", "$.a", null), found)
     }
 
+    /**
+     * The file [SettingsFixtures.settings] made when every provider saved its request options: written
+     * by the app of that time, byte for byte, it loads as those settings today.
+     */
+    @Test
+    fun aFileWrittenBeforeRequestOptionsCouldBeLeftOutLoadsAsItDid() {
+        val old = checkNotNull(javaClass.getResource("/model-settings/written-before-anthropic.json")).readText()
+        assertEquals(SettingsLoad.Loaded(SettingsFixtures.settings()), loadAfter { it.writeText(old) })
+    }
+
     @Test
     fun aFileThatExistsButCannotBeReadIsBrokenNotMissing() {
         val unreadable = SettingsLoad.Broken(SettingsProblem(SettingsProblemKind.UNREADABLE_FILE, null))

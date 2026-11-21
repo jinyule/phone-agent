@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
+import dev.phoneagent.app.model.ModelAdapters
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.RoleModels
 import dev.phoneagent.app.model.SettingsState
@@ -19,7 +20,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.BlobSource
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
-import dev.phoneagent.core.model.openai.OpenAiAdapters
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
@@ -94,7 +94,7 @@ internal class AppTaskLauncher(
     private val leases: SurfaceLeases = SurfaceLeases.PROCESS,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : TaskLauncher {
-    private val adapters = OpenAiAdapters(services.credentials)
+    private val adapters = ModelAdapters(services.credentials)
     private val storage = lazy { sessionStorage(context) }
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
