@@ -5,7 +5,9 @@ import dev.phoneagent.core.agent.Interceptors
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.agent.PruneConfig
+import dev.phoneagent.core.agent.ReasoningDropRecovery
 import dev.phoneagent.core.agent.RequestPlan
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.withClientPruning
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ChatModel
@@ -48,6 +50,8 @@ import kotlin.time.TimeSource
  * @property tools the phase-1 tools' timeouts and waits.
  * @property loop the loop's limits, timeouts and texts.
  * @property prune what client pruning keeps of old tool results (phase1 §3.8 "客户端裁剪").
+ * @property retries how many times a failed request is retried within a step ([RetryInterceptor]),
+ *   >= 0; 0 fails the turn at the first failure, a rate limit included.
  */
 public data class ProductConfig(
     val ownPackages: Set<String>,
@@ -59,7 +63,12 @@ public data class ProductConfig(
     val tools: ToolsConfig = ToolsConfig(),
     val loop: LoopConfig = LoopConfig(),
     val prune: PruneConfig = PruneConfig(),
-)
+    val retries: Int = RetryInterceptor.DEFAULT_MAX_RETRIES,
+) {
+    init {
+        require(retries >= 0) { "retries must be >= 0, got $retries" }
+    }
+}
 
 /**
  * The product's agent for one session, assembled the one way the app and session replay share
@@ -100,12 +109,14 @@ public class ProductAssembly internal constructor(
     public val plan: RequestPlan = RequestPlan(model, SystemPrompt.BLOCKS, registry.manifest)
 
     /**
-     * The loop's extensions: the defaults (retrying failed requests, recovering from a stale
-     * thinking signature) with client pruning ([withClientPruning]) at the main model's context
-     * window (`capabilities.contextTokens`), keeping what [ProductConfig.prune] keeps.
+     * The loop's extensions: the defaults (retrying failed requests [ProductConfig.retries] times,
+     * recovering from a stale thinking signature) with client pruning ([withClientPruning]) at the
+     * main model's context window (`capabilities.contextTokens`), keeping what
+     * [ProductConfig.prune] keeps.
      */
     public val interceptors: Interceptors =
-        Interceptors().withClientPruning(model.info.capabilities.contextTokens, config.prune)
+        Interceptors(requestError = listOf(RetryInterceptor(maxRetries = config.retries), ReasoningDropRecovery()))
+            .withClientPruning(model.info.capabilities.contextTokens, config.prune)
 
     /** The loop's configuration. */
     public val loop: LoopConfig = config.loop

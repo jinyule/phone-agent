@@ -78,7 +78,7 @@ phone-agent/
 
 - **契约包**：`ids`、`text`、`model`、`ports`、`tool`、`policy`、`session`、`agent`，分层排列，只能引用更低的层。`text` 是共用的空白字符集，自己不引用任何包；
 - **能力包**：其余所有包，例如 `model.openai`、`model.anthropic`、`policy.rules`、`screen`、`tools`、`storage`。能力包只引用契约包和自己。
-- **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 和上下文窗口只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、拦截器（默认的那些加上客户端裁剪：`withClientPruning(主模型的 capabilities.contextTokens, ProductConfig.prune)`，§3.8"客户端裁剪"）和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
+- **装配包**：`assembly`。它是唯一把能力装在一起的地方：可以引用所有契约包和所有能力包（隔离能力包除外），core 里别的包都不能引用它。`assemble(model, config)` 是纯函数（没有 I/O），输入是会话的主模型（vision 和上下文窗口只从它的能力来）和 `ProductConfig`（本 App 的包名和名称、`PolicyTuning`、`ScreenFormatConfig`、`TreeQualityConfig`、`DiffConfig`、`ToolsConfig`、`LoopConfig`、`PruneConfig`、失败请求的重试次数 `retries`），输出 ScreenPort 要用的 analyzer、policy、intents、PHONE 和 GENERAL 两组的工具、`SystemPrompt.BLOCKS`、拦截器（默认的那些，`RetryInterceptor` 按 `ProductConfig.retries` 重试，加上客户端裁剪：`withClientPruning(主模型的 capabilities.contextTokens, ProductConfig.prune)`，§3.8"客户端裁剪"）和每次运行要记的 `policy/rules`；`setup(taskId, files, screen, surfaces, apps, …)` 再补上任务和设备的部分，得到 `AgentSetup`。理由见 ADR `2026-11-13-product-assembly`。
 - **隔离能力包**：`adb`（内置无线 ADB 客户端）。它是 App 的设置代码，只用来配对、连接，并运行 App 写死的命令（拉起助手、自检），永远不是工具（AGENTS.md §3.4）。所以它和别的包互不引用：core 里其他包都不能用它，它自己也不引用任何契约包（包括 `tool`，免得被实现成工具）。唯一的例外是 `text`：那里只有字符集，没有工具契约（ADR `2026-11-01-core-contracts` 第 18 节）。公开 API 里没有交互式 shell，也没有任意 adb 服务，只有 `AdbSession.run(AdbCommand)`：跑完一条命令，返回输出和退出码。`PackageDependencyTest` 守住这两个方向，并带反例。
 
 分层和理由见 ADR `2026-11-01-core-contracts`。
@@ -540,7 +540,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **协议**：`PressurePrune` 不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
 **`requestError` 默认行为**：
-- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
+- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次（产品装配用 `ProductConfig.retries`，默认 5，0 就是不重试）；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
 - `ReasoningDropRecovery`（model-layer §5"恢复兜底"）：错误是 `PrefixBindingMismatch` 时，写 `context/reasoning-dropped(upToSeq)`，`upToSeq` 是最近一条完整回复（不算被中断的回复）的 seq，然后立即重试（`Retry(0)`，占本 step 的重试次数）；下一次 attempt 不带此前回复里的推理块，compaction 块、文字、调用和结果都保留。只在这次删除真的会去掉东西时才重试：最近一次删除之后的完整回复里还有推理块。否则（还没有回复，或者删完以后又失配）交给链的下一环，最后 Fail，所以每次失配最多重试一次。全部从日志推导。其他错误原样交给下一环。
 
 **`toolPreExecute` 与 PolicyEngine**：
