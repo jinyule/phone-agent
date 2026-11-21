@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.RequestHeader
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
@@ -17,9 +18,12 @@ import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SessionResumed
 import dev.phoneagent.core.session.SideRequest
 import dev.phoneagent.core.session.SideResponse
+import dev.phoneagent.core.session.StepEnded
+import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.UserMessage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -138,6 +142,9 @@ class LiveLogSource private constructor(
 
         private const val WAIT = "phone_wait"
 
+        /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
+        private const val UNPLACED = "whether it was sent cannot be told from the log"
+
         /**
          * The run's keys, from [KEY_VARIABLE] in [environment]. Fails with [IllegalStateException]
          * when it is not set or blank: an import replaces the key and refuses a log that holds it.
@@ -161,8 +168,8 @@ class LiveLogSource private constructor(
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line and path, never by its text);
          * - all at once: a held-out task, mode A, a real device, what replay cannot give again
-         *   ([refusals]), a field of [unclassified] (no class in `normalized-fields.txt`), and [name]
-         *   of an authored fixture;
+         *   ([refusals], a request the log cannot tell was sent among them), a field of
+         *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse.
          */
         @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
@@ -190,8 +197,8 @@ class LiveLogSource private constructor(
          * in the way: a `phone_wait` that waited for a stable screen (`awaitChange` is never
          * logged) or did not meet its condition (how many reads fit in the wait depends on the
          * device's delays); a `side/request` or `side/response` (replay answers the main requests
-         * only); a `session/resumed` (a new runtime took the log over); no `request/header`, or
-         * headers of more than one model.
+         * only); a `session/resumed` (a new runtime took the log over); a request the log cannot
+         * tell was sent ([unplaced]); no `request/header`, or headers of more than one model.
          */
         fun refusals(records: List<SessionRecord>): List<String> {
             val refused = mutableListOf<String>()
@@ -225,6 +232,7 @@ class LiveLogSource private constructor(
                     }
                 }
             }
+            refused += unplaced(records)
             val models = records.mapNotNull { (it.event as? RequestHeader)?.let(::refOf) }.distinct()
             if (models.isEmpty()) refused += "no request/header: the log sent no request"
             if (models.size > 1) {
@@ -233,6 +241,68 @@ class LiveLogSource private constructor(
                         "${it.provider.value}/${it.model.value}"
                     }}: " +
                     "one model per session is replayable"
+            }
+            return refused
+        }
+
+        /**
+         * The requests of [records] that got nothing back and of which the log cannot tell
+         * whether they were sent. An attempt writes `request/header` (when it changed) and flushes
+         * before it calls the model, and a request that got nothing back writes nothing: a stop in
+         * the flush and a stop while the model holds the request leave the same log. Within a
+         * step, an attempt starts at `step/start`, at a taken steer (`user/message`) and at
+         * `request/retry`, and its outcome is an `assistant/message` or `assistant/attempt` with
+         * its number (an interrupted prefix is one). Refused at its seq, with one fixed reason:
+         * - a step that ends (`step/end`, as a stop or a crash's repair writes it) while its last
+         *   attempt has no outcome, and a log that ends so;
+         * - an outcome whose attempt is above the step's previous one plus 1: a steer cut the
+         *   attempt between off before anything came back, and the log holds nothing of it.
+         *
+         * A stop after the first delta is not refused: the stop writes the prefix, as an
+         * interrupted `assistant/message`. The phone would have to log the send itself to tell the
+         * others apart, a change to the log's format.
+         */
+        private fun unplaced(records: List<SessionRecord>): List<String> {
+            val refused = mutableListOf<String>()
+            var open = false
+            var pending = false
+            var attempts = 0
+            for (record in records) {
+                val event = record.event
+                val attempt = (event as? AssistantMessage)?.attempt ?: (event as? AssistantAttempt)?.attempt
+                when {
+                    event is StepStarted -> {
+                        open = true
+                        pending = true
+                        attempts = 0
+                    }
+
+                    event is UserMessage || event is RequestRetry -> {
+                        pending = true
+                    }
+
+                    attempt != null -> {
+                        if (attempt > attempts + 1) {
+                            refused += "seq ${record.seq}: attempt $attempt of the step, but attempt ${attempt - 1} " +
+                                "got nothing back: a steer cut it off before anything came back; $UNPLACED"
+                        }
+                        attempts = maxOf(attempts, attempt)
+                        pending = false
+                    }
+
+                    event is StepEnded -> {
+                        if (pending) {
+                            refused += "seq ${record.seq}: the step ended before its last request got anything back; " +
+                                UNPLACED
+                        }
+                        open = false
+                        pending = false
+                    }
+                }
+            }
+            if (open && pending) {
+                refused += "seq ${records.last().seq}: the log ends before the step's last request got anything " +
+                    "back; $UNPLACED"
             }
             return refused
         }
@@ -278,8 +348,8 @@ class LiveLogSource private constructor(
             require(refused.isEmpty()) { refused.joinToString("; ") }
             val started =
                 requireNotNull(records.first().event as? TaskStarted) { "the log does not start with task/start" }
-            val requests = requests(records, log.lastSeq)
-            val ref = requests.first().model
+            val requests = requests(records)
+            val ref = refOf(records.firstNotNullOf { it.event as? RequestHeader })
             return LiveLogSource(
                 name = name,
                 description = manifest.description,
@@ -383,17 +453,12 @@ class LiveLogSource private constructor(
         /**
          * The requests of the log, as [ModelScript] reads its outcomes: one for each outcome
          * (`assistant/message`, `assistant/attempt`; an interrupted message and the attempt right
-         * after it are one failed request), sent right before it with the latest `request/header`,
-         * then one after the last record, the request a stop cut off before anything came back if
-         * there was one. The log does not hold a request's messages, so these have none: replay
-         * reads only the settings ([ReplayChatModel.prepare]). A request that got nothing before
-         * the next one was made (a steer before the first delta) has no place here; its recording
-         * differs from the log and is not installed.
+         * after it are one failed request), sent right before it with the latest `request/header`.
+         * The log does not hold a request's messages, so these have none: replay reads only the
+         * settings ([ReplayChatModel.prepare]). A request that got nothing back has no outcome and
+         * no place here; [refusals] refuses the logs that may hold one ([unplaced]).
          */
-        private fun requests(
-            records: List<SessionRecord>,
-            lastSeq: Long,
-        ): List<RecordedRequest> {
+        private fun requests(records: List<SessionRecord>): List<RecordedRequest> {
             val sent = mutableListOf<RecordedRequest>()
             var header: RequestHeader? = null
             records.forEachIndexed { index, record ->
@@ -405,7 +470,7 @@ class LiveLogSource private constructor(
                     sent += request(sent.size + 1, record.seq - 1, header)
                 }
             }
-            return sent + request(sent.size + 1, lastSeq, header)
+            return sent
         }
 
         private fun request(

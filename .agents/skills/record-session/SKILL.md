@@ -34,7 +34,7 @@ git status core/src/test/resources/sessions/            # 新目录和改动都�
 ./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>
 ```
 
-导入前先检查，不过就报 "not imported from <目录>: …"，一次列出全部原因，信息里不会出现 key：key 出现在 `live.json` 或日志里；保留池、模式 A、真机；日志不是当前构建写的；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；名字和 authored 的重名。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是手机上不是同一个构建，或者日志里少了设备事实。
+导入前先检查，不过就报 "not imported from <目录>: …"，一次列出全部原因，信息里不会出现 key：key 出现在 `live.json` 或日志里；保留池、模式 A、真机；日志不是当前构建写的；有回放给不出的东西（`phone_wait` 等画面稳定或没等到、`side/*`、`session/resumed`、多个模型）；日志看不出最后一个请求发没发（停止或 steer 发生在第一个 delta 以前，或者日志停在请求中间："whether it was sent cannot be told from the log"）；名字和 authored 的重名。检查通过以后在 JVM 上重跑，归一化以后的 `session.jsonl` 和手机日志对不上（"the session is not the one the phone logged"）也不装进 `src`：通常是手机上不是同一个构建，或者日志里少了设备事实。
 
 改了模型可见内容时要跑的全部命令：
 
