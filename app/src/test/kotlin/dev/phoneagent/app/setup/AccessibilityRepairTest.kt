@@ -2,6 +2,7 @@ package dev.phoneagent.app.setup
 
 import android.provider.Settings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -255,13 +257,21 @@ class AccessibilityRepairTest {
             timeline.clear()
             val notKept = settings("$OURS:a/.A")
             var tries = 0
-            val result =
-                repair(notKept) {
-                    tries++
-                    SwitchResult.NOT_KEPT
-                }.repair()
-            assertEquals(listOf(RepairResult.STUCK, config.a11yRepairAttempts), listOf(result, tries))
-            // Ours, out as the put back was not kept, is added back at the end of the list as it is.
+            val running =
+                backgroundScope.async {
+                    repair(notKept) {
+                        // A repair that does not stop fails here, not by running on.
+                        check(++tries <= MAX_WRITES) { "more than $MAX_WRITES put backs" }
+                        SwitchResult.NOT_KEPT
+                    }.repair()
+                }
+            // The tries allowed, each a gap, with a backoff between two: then it is over.
+            val attempts = config.a11yRepairAttempts
+            advanceTimeBy(attempts * config.a11yRepairGapMs + (attempts - 1) * config.a11yRepairBackoffMs)
+            runCurrent()
+            assertTrue("over once the tries allowed are", running.isCompleted)
+            // Ours out once, then, as the put back was not kept, added back at the end of the list as it is.
+            assertEquals(listOf(RepairResult.STUCK, attempts, 2), listOf(running.await(), tries, timeline.size))
             assertEquals("a/.A:$OURS", notKept.values[LIST])
         }
 

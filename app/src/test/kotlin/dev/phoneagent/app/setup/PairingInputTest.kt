@@ -75,7 +75,12 @@ class PairingInputTest {
                 "Arabic-Indic digits" to (0..5).joinToString("") { chars(ARABIC_INDIC_ZERO + it) },
                 "a zero-width space" to "123${chars(ZERO_WIDTH_SPACE)}456",
             )
-        assertRows(rejected.map { (label, typed) -> Triple(label, PairingInput.code(typed), null) })
+        // Refused as null, not by throwing: a row that throws is a row that fails.
+        assertRows(
+            rejected.map { (label, typed) ->
+                Triple(label, runCatching { PairingInput.code(typed) }, Result.success(null))
+            },
+        )
     }
 
     @Test
@@ -109,8 +114,12 @@ class PairingInputTest {
 
     @Test
     fun `a port with more digits than a number holds is no port, and does not throw`() {
-        assertNull(PairingInput.port("99999999999"))
-        assertNull(PairingInput.port("4".repeat(1_000)))
+        assertRows(
+            listOf(
+                Triple("eleven digits", runCatching { PairingInput.port("99999999999") }, Result.success(null)),
+                Triple("a thousand digits", runCatching { PairingInput.port("4".repeat(1_000)) }, Result.success(null)),
+            ),
+        )
     }
 
     private fun chars(codePoint: Int): String = String(Character.toChars(codePoint))
