@@ -153,7 +153,9 @@ class LiveLogStopsTest {
         }
         val interrupted = log.records.mapNotNull { (it.event as? AssistantMessage)?.takeIf { m -> m.interrupted } }
         assertEquals(listOf(1, 2), interrupted.map { it.attempt }, "the steer's prefix, then the stop's")
-        val source = LiveLogSource.load(pulled(log), NAME, KEYS, SAME_BUILD, unclassified = emptyList())
+        val pulled = pulled(log)
+        assertEquals("loaded", refusal(pulled), "a stop after the steer was taken is imported")
+        val source = LiveLogSource.load(pulled, NAME, KEYS, SAME_BUILD, unclassified = emptyList())
         val dir = temp.resolve("sessions").resolve(NAME)
         runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
         assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
