@@ -43,8 +43,11 @@ class EvalConventionPlugin : Plugin<Project> {
         }
 }
 
-/** Packages of `:eval` that need 100 % branch coverage (design §1.3). */
-internal val EVAL_CRITICAL_PACKAGES: List<String> = listOf("dev.phoneagent.eval.judge")
+/**
+ * Packages of `:eval` that need 100 % branch coverage: the judge, whose errors are the
+ * metrics' errors, and the remote tools, whose pass-through policy is the only PolicyEngine outside core.
+ */
+internal val EVAL_CRITICAL_PACKAGES: List<String> = listOf("dev.phoneagent.eval.judge", "dev.phoneagent.eval.remote")
 
 /** Files eval's tests read, by system property, relative to the repository root. */
 internal val EVAL_TEST_FILES: Map<String, String> =

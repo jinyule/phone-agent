@@ -308,6 +308,8 @@ private val ALLOWED_EVAL: Map<String, Set<String>> =
 /**
  * The core packages each production unit may use, `null` for all but [FORBIDDEN_CORE]. Core itself
  * (only `ExcludeFromCoverage`) is allowed everywhere; the exclusion rule says where it may be used.
+ * Besides what a model-side unit needs, `remote` has `policy` (the engine `PassThroughPolicy` implements),
+ * `tools` (the screen format of the instructions), `ids` and `ports` (the task's id and clock).
  */
 private val ALLOWED_CORE: Map<String, Set<String>?> =
     mapOf(
@@ -318,7 +320,21 @@ private val ALLOWED_CORE: Map<String, Set<String>?> =
         "web" to emptySet(),
         "device" to setOf("ids"),
         "mcp" to setOf("protocol"),
-        "remote" to setOf("agent", "assembly", "model", "model.openai", "tool", "session", "storage", "protocol"),
+        "remote" to
+            setOf(
+                "agent",
+                "assembly",
+                "ids",
+                "model",
+                "model.openai",
+                "policy",
+                "ports",
+                "protocol",
+                "session",
+                "storage",
+                "tool",
+                "tools",
+            ),
         "harness" to null,
         "cli" to emptySet(),
     )
