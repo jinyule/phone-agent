@@ -141,7 +141,7 @@ class ReplayTest {
             } else {
                 Kit.recovering(profile, recover.toSet())
             }
-        return Kit.adapters().model(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs(), wire)
+        return Kit.adapters(planBase = server.base()).model(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs(), wire)
     }
 
     /**

@@ -37,6 +37,8 @@ class PlanListingTest {
     private fun profile(credential: Credential = Kit.PLAN) =
         Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = credential)
 
+    private fun adapters(keys: Keys = Keys()) = Kit.adapters(keys, planBase = server.base())
+
     /** A catalog entry; [visibility] `null` leaves the field out. */
     private fun entry(
         slug: String,
@@ -76,7 +78,7 @@ class PlanListingTest {
                     ListedModel(ModelId("gpt-b")),
                     ListedModel(ModelId("gpt-c"), displayName = "GPT C"),
                 ),
-                Kit.adapters().probe().listModels(profile()),
+                adapters().probe().listModels(profile()),
             )
             val sent = server.next()
             assertEquals("/v1/models", sent.url.encodedPath)
@@ -87,7 +89,7 @@ class PlanListingTest {
     fun `other listings ignore visibility but keep display names`() =
         runTest {
             enqueueListing(mixed)
-            val models = Kit.adapters().probe().listModels(profile(Kit.KEY))!!
+            val models = adapters().probe().listModels(profile(Kit.KEY))!!
             assertEquals(
                 listOf("gpt-a", "gpt-hidden", "gpt-b", "gpt-c", "gpt-null", "gpt-number"),
                 models.map { it.id.value },
@@ -110,7 +112,7 @@ class PlanListingTest {
                     "Shown with ${Kit.FAKE_KEY}" to null,
                 )
             enqueueListing(catalog(*names.mapIndexed { i, (name, _) -> entry("m$i", name) }.toTypedArray()))
-            val models = Kit.adapters().probe().listModels(profile())!!
+            val models = adapters().probe().listModels(profile())!!
             assertEquals(names.indices.map { "m$it" }, models.map { it.id.value })
             val mismatches =
                 names.zip(models).mapNotNull { (pair, model) ->
@@ -128,14 +130,14 @@ class PlanListingTest {
             server.enqueueError(401, """{"error":{"message":"token expired"}}""")
             enqueueListing(catalog(entry("gpt-a", visibility = LIST)))
             val keys = Keys("plan-token-old", "plan-token-new")
-            assertEquals(listOf(ListedModel(ModelId("gpt-a"))), Kit.adapters(keys).probe().listModels(profile()))
+            assertEquals(listOf(ListedModel(ModelId("gpt-a"))), adapters(keys).probe().listModels(profile()))
             assertEquals(listOf(Kit.PLAN to null, Kit.PLAN to SecretValue("plan-token-old")), keys.asked)
             server.next().assertBearer("plan-token-old")
             server.next().assertBearer("plan-token-new")
 
             server.enqueueError(401, "{}")
             server.enqueueError(401, "{}")
-            assertThrows<ModelError.SignInExpired> { Kit.adapters(Keys("a", "b")).probe().listModels(profile()) }
+            assertThrows<ModelError.SignInExpired> { adapters(Keys("a", "b")).probe().listModels(profile()) }
             assertEquals(4, server.requestCount)
         }
 
@@ -151,7 +153,7 @@ class PlanListingTest {
                     entry("gpt-b", "Holds plan-token-old"),
                 ),
             )
-            val models = Kit.adapters(Keys("plan-token-old", "plan-token-new")).probe().listModels(profile())!!
+            val models = adapters(Keys("plan-token-old", "plan-token-new")).probe().listModels(profile())!!
             assertEquals(listOf(ListedModel(ModelId("gpt-a")), ListedModel(ModelId("gpt-b"))), models)
         }
 
@@ -160,7 +162,7 @@ class PlanListingTest {
         runTest {
             server.enqueueError(401, """{"error":{"message":"Incorrect API key"}}""")
             val keys = Keys()
-            assertThrows<ModelError.Auth> { Kit.adapters(keys).probe().listModels(profile(Kit.KEY)) }
+            assertThrows<ModelError.Auth> { adapters(keys).probe().listModels(profile(Kit.KEY)) }
             assertEquals(1, keys.asked.size)
             assertEquals(1, server.requestCount)
         }
@@ -169,10 +171,10 @@ class PlanListingTest {
     fun `plan listing failures map as plan errors, with the request id`() =
         runTest {
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_1")
-            val error = assertThrows<ModelError.PlanNotEligible> { Kit.adapters().probe().listModels(profile()) }
+            val error = assertThrows<ModelError.PlanNotEligible> { adapters().probe().listModels(profile()) }
             assertTrue(error.message!!.endsWith("Not in this region. (request id req_list_1)"), error.message)
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_2")
-            val keyed = assertThrows<ModelError.Auth> { Kit.adapters().probe().listModels(profile(Kit.KEY)) }
+            val keyed = assertThrows<ModelError.Auth> { adapters().probe().listModels(profile(Kit.KEY)) }
             assertTrue("request id" !in keyed.message!!)
         }
 
@@ -194,8 +196,7 @@ class PlanListingTest {
             )
             val keys = Keys("plan-token-one", "plan-token-two")
             val passed =
-                Kit
-                    .adapters(keys)
+                adapters(keys)
                     .probe()
                     .testAndSave(profile(), ModelId("gpt-hidden"), Kit.capabilities(), token = "pa-1")
                     as ProbeResult.Passed

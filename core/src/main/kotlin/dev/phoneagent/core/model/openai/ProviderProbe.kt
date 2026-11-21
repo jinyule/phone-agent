@@ -61,18 +61,23 @@ public class ProviderProbe internal constructor(
      * ChatGPT, "Models and inference"): an entry whose `visibility` is anything but `"list"` is not
      * shown (one that says nothing about it is), failures map as plan errors, and a 401 gets one
      * fresh token from the resolver, then fails as [ModelError.SignInExpired], as in [ResponsesModel].
+     * The plan's listing goes to the plan route only ([PlanRoute]): a profile naming another base
+     * URL fails with [ModelError.InvalidRequest] before the token is fetched.
      */
-    public suspend fun listModels(profile: ProviderProfile): List<ListedModel>? =
-        listing(profile, adapters.env, adapters.env.secret(profile.credential, rejected = null))?.models
+    public suspend fun listModels(profile: ProviderProfile): List<ListedModel>? {
+        val env = adapters.env
+        val plan = env.planRoute.checkedPlan(profile)
+        return listing(profile, env, plan, env.secret(profile.credential, rejected = null))?.models
+    }
 
-    /** The listing [profile] gives for a request that sends [secret] (see [listModels] for the plan). */
+    /** The listing [profile] gives for a request that sends [secret]; [plan]: see [listModels]. */
     private suspend fun listing(
         profile: ProviderProfile,
         env: AdapterEnv,
+        plan: Boolean,
         secret: String?,
     ): Listing? {
-        val plan = profile.credential.kind == CredentialKind.CHATGPT_PLAN
-        val url = "${profile.baseUrl}/models".toHttpUrl()
+        val url = if (plan) env.planRoute.models else "${profile.baseUrl}/models".toHttpUrl()
         val headers = profile.httpHeaders()
         var sent = secret
         // Every secret sent so far: after a refresh the rejected token may still be echoed.
@@ -166,11 +171,12 @@ public class ProviderProbe internal constructor(
         env: AdapterEnv,
         token: String,
     ): FirstStep {
+        val plan = env.planRoute.checkedPlan(profile)
         val secret = env.secret(profile.credential, rejected = null)
         return if (secret != null && TrialCall.holds(secret, token, candidate)) {
             FirstStep.Stopped(IN_TRIAL)
         } else {
-            FirstStep.Listed(listing(profile, env, secret))
+            FirstStep.Listed(listing(profile, env, plan, secret))
         }
     }
 

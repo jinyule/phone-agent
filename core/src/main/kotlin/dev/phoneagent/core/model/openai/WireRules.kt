@@ -77,7 +77,8 @@ internal class WireRules private constructor(
      * [request]'s snapshot as this model sends it. Throws [ModelError.InvalidRequest], before
      * anything is sent, for a snapshot these rules cannot have given: another mapping version or
      * credential kind (the contract of [ChatModel.complete][dev.phoneagent.core.model.ChatModel.complete]),
-     * and, for a snapshot read back from a log, a header value HTTP cannot carry, a field or value
+     * and, for a snapshot read back from a log, a header value HTTP cannot carry, extra headers
+     * with a ChatGPT plan sign-in (its requests carry the adapter's own only), a field or value
      * these rules do not send, an option they do not know, or leaked-call formats the route does
      * not allow.
      */
@@ -91,6 +92,9 @@ internal class WireRules private constructor(
         }
         if (wire.credential != base.credential) {
             invalid("wire.credential", "the profile sends ${base.credential}, not ${wire.credential}")
+        }
+        if (wire.credential == CredentialKind.CHATGPT_PLAN && wire.headers.isNotEmpty()) {
+            invalid("wire.headers", "ChatGPT plan sign-in sends no extra headers")
         }
         val headers =
             try {

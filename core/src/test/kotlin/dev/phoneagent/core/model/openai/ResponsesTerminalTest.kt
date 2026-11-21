@@ -30,7 +30,7 @@ class ResponsesTerminalTest {
     private val server = Kit.server()
 
     private fun model(credential: Credential = Kit.KEY): ChatModel =
-        Kit.adapters().unprobed(
+        Kit.adapters(planBase = server.base()).unprobed(
             Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = credential),
             Kit.MODEL,
             Kit.capabilities(),

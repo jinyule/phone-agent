@@ -38,6 +38,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.InetAddress
@@ -139,12 +140,17 @@ internal object Kit {
         return { "call_gen_${next.incrementAndGet()}" }
     }
 
+    /** Adapters over [credentials]; a ChatGPT plan's route is [planBase] (a test server's base URL), else OpenAI's. */
     @Suppress("InjectDispatcher") // Real sockets: the I/O dispatcher is what production uses.
     fun adapters(
         credentials: CredentialResolver = Keys(),
         client: OkHttpClient = HttpTimeouts().client(),
         limits: ReplyLimits = ReplyLimits(),
-    ): OpenAiAdapters = OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids(), limits)
+        planBase: String? = null,
+    ): OpenAiAdapters {
+        val route = planBase?.let { PlanRoute(it.toHttpUrl()) } ?: PRODUCTION_PLAN_ROUTE
+        return OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids(), limits, route)
+    }
 
     fun clock(): Clock = Clock { NOW_MS }
 

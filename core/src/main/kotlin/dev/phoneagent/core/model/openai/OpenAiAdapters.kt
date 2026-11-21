@@ -36,6 +36,7 @@ import kotlin.time.Duration.Companion.minutes
  * [HttpTimeouts.idleConnectionKeepAlive]) that every model it creates shares. OkHttp stays an
  * implementation detail of `:core`.
  */
+@Suppress("LongParameterList") // The parts tests replace one by one; production passes only the first five.
 public class OpenAiAdapters internal constructor(
     http: OkHttpClient,
     credentials: CredentialResolver,
@@ -44,6 +45,7 @@ public class OpenAiAdapters internal constructor(
     newCallId: () -> String,
     /** How much of a successful reply is read. */
     internal val limits: ReplyLimits = ReplyLimits(),
+    planRoute: PlanRoute = PRODUCTION_PLAN_ROUTE,
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
@@ -58,7 +60,7 @@ public class OpenAiAdapters internal constructor(
         limits: ReplyLimits = ReplyLimits(),
     ) : this(timeouts.client(), credentials, clock, Dispatchers.IO, ::randomCallId, limits)
 
-    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io, limits), credentials, clock, newCallId)
+    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io, limits), credentials, clock, newCallId, planRoute)
 
     /**
      * The model [model] behind [profile]. [blobs] reads the images of the session it serves (blobs
@@ -246,6 +248,7 @@ internal class AdapterEnv(
     private val credentials: CredentialResolver,
     val clock: Clock,
     val newCallId: () -> String,
+    val planRoute: PlanRoute,
     private val record: Record? = null,
 ) {
     /** What a [recording] env saw. */
@@ -257,7 +260,7 @@ internal class AdapterEnv(
     }
 
     /** A copy of this env that records the secrets it hands out ([known]) and its errors' statuses ([statusOf]). */
-    fun recording(): AdapterEnv = AdapterEnv(transport, credentials, clock, newCallId, Record())
+    fun recording(): AdapterEnv = AdapterEnv(transport, credentials, clock, newCallId, planRoute, Record())
 
     /** The secrets a [recording] env has handed out so far (as sent: trimmed); none for any other env. */
     fun known(): List<String> = record?.secrets.orEmpty().toList()

@@ -22,7 +22,8 @@ import java.net.URISyntaxException
  * @property credential how to authenticate; secrets are referenced, never stored here.
  * @property headers extra non-secret request headers, with values the HTTP client accepts (tab and
  *   printable ASCII); names that look like credentials (containing `key`, `token`, `secret`, `auth`
- *   or `cookie`) are refused. [toString] shows names only.
+ *   or `cookie`) are refused. [toString] shows names only. A ChatGPT plan sign-in has none: its
+ *   requests carry the adapter's own headers only.
  * @property reasoningField Chat Completions response field carrying reasoning (e.g. `reasoning_content`),
  *   or `null` when the provider has none or it is unknown.
  * @property echoReasoning send [reasoningField] content back in later requests.
@@ -47,6 +48,9 @@ public data class ProviderProfile(
         require(protocol != ModelProtocol.EXTERNAL) { "Provider $id: EXTERNAL is not a provider protocol" }
         require(credential !is Credential.ChatGptPlan || protocol == ModelProtocol.OPENAI_RESPONSES) {
             "Provider $id: ChatGPT plan sign-in only works with the Responses protocol"
+        }
+        require(credential !is Credential.ChatGptPlan || headers.isEmpty()) {
+            "Provider $id: ChatGPT plan sign-in sends no extra headers"
         }
         require(reasoningField == null || protocol == ModelProtocol.OPENAI_CHAT_COMPLETIONS) {
             "Provider $id: reasoningField applies to Chat Completions only"

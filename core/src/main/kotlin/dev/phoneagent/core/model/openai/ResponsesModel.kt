@@ -21,7 +21,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  *
  * One `complete()` is one HTTP request, shaped by the request and its wire snapshot and nothing
  * else ([WireRules]; no mutable state). The one exception keeps the request as it is: with
- * [Credential.ChatGptPlan] the request is cut to the plan channel's constraints ([PlanMode]), a
+ * [Credential.ChatGptPlan] the request goes to the plan route only ([PlanRoute]; another base URL
+ * fails before the token is fetched), it is cut to the plan channel's constraints ([PlanMode]), a
  * 401 gets one fresh token from the resolver, then fails as [ModelError.SignInExpired], and the
  * errors carry the reply's request id ([RequestId]). Every
  * other failure goes to the caller (`requestError`); a 400 about `include` is
@@ -46,6 +47,8 @@ public class ResponsesModel internal constructor(
     ): ChatResponse {
         val sent = rules.accept(request)
         val plan = sent.plan
+        // A plan's token goes to the plan route only; a profile naming another address fails here.
+        val url = if (env.planRoute.checkedPlan(profile)) env.planRoute.responses else endpoint
         WireSupport.preflight(request)
         val images = if (sent.vision) ImageData.load(request, blobs) else ImageData.NONE
         val built = ResponsesWire(profile.id, info.model, sent.wire).body(request, images)
@@ -55,7 +58,7 @@ public class ResponsesModel internal constructor(
         var redactor = env.redactor(secret)
         var refreshed = false
         while (true) {
-            val post = env.post(endpoint, sent.headers, secret, body)
+            val post = env.post(url, sent.headers, secret, body)
             val exchange = env.exchange(post, redactor) { read(it, plan, redactor, onDelta) }
             if (exchange is Exchange.Done) return exchange.value
             val failure = (exchange as Exchange.Failed).failure

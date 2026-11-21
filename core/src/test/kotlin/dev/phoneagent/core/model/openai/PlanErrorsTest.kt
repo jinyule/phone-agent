@@ -194,7 +194,7 @@ class PlanErrorsTest {
 
     private fun model(credential: Credential): ChatModel {
         val profile = Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = credential)
-        return Kit.adapters().unprobed(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs())
+        return Kit.adapters(planBase = server.base()).unprobed(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs())
     }
 
     private fun enqueueStream(body: String) {
