@@ -636,6 +636,23 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aNoncharacterTheReaderRefusesIsKeptWhereAnEscapeWritesIt() {
+        // The reader refuses U+FFFE and U+FFFF in the text; an escape in a double-quoted scalar may write them,
+        // and the scalar keeps what the escape decodes to.
+        val escaped =
+            listOf("FFFE", "FFFF").associateWith { code ->
+                runCatching { parse("a: \"x${BS}u" + code + "y\"\n").json }.getOrElse { it.message }
+            }
+        assertEquals(
+            mapOf(
+                "FFFE" to JsonObject(mapOf("a" to JsonPrimitive("x${Char(0xFFFE)}y"))),
+                "FFFF" to JsonObject(mapOf("a" to JsonPrimitive("x${Char(0xFFFF)}y"))),
+            ),
+            escaped,
+        )
+    }
+
+    @Test
     fun aBomMayStartTheFileAndScalarsKeepTabsAndLineBreaks() {
         assertEquals(JsonObject(mapOf("a" to JsonPrimitive("x"))), parse("${Char(0xFEFF)}a: x\n").json)
         val text = "a: |\n  one\n  two\nb: \"x${BS}ty\"\nc: \"${BS}U0001F600\"\nd: '中\ttab'\n"
