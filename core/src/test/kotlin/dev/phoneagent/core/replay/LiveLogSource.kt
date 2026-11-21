@@ -25,6 +25,9 @@ import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
 import kotlinx.serialization.SerialName
@@ -207,6 +210,10 @@ class LiveLogSource private constructor(
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
+        /** The reason a log the runtime stopped writing in is refused ([unfinished]). */
+        private const val UNFINISHED =
+            "the runtime stopped writing (a crash, or a stop past its deadline), and replay cannot end a run so"
+
         /**
          * The run's keys, from [KEY_VARIABLE] in [environment]. Fails with [IllegalStateException]
          * when it is not set or blank: an import replaces the key and refuses a log that holds it.
@@ -311,6 +318,7 @@ class LiveLogSource private constructor(
                 }
             }
             refused += unplaced(records)
+            refused += unfinished(records)
             val models = records.mapNotNull { (it.event as? RequestHeader)?.let(::refOf) }.distinct()
             if (models.isEmpty()) refused += "no request/header: the log sent no request"
             if (models.size > 1) {
@@ -436,6 +444,21 @@ class LiveLogSource private constructor(
                 previous is AssistantMessage &&
                 previous.interrupted &&
                 previous.attempt == attempt
+
+        /**
+         * Why [records] end where the runtime stopped writing, at the last seq: inside a turn, or
+         * after `turn/end(STOPPED)` without its `task/stopped`. A crash leaves such a log, and so
+         * does a stop that ran past its deadline; replay cannot end a run there.
+         */
+        private fun unfinished(records: List<SessionRecord>): List<String> {
+            val last = records.lastOrNull() ?: return emptyList()
+            val turn = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event
+            return listOfNotNull(
+                "seq ${last.seq}: the log ends inside a turn: $UNFINISHED".takeIf { turn is TurnStarted },
+                "seq ${last.seq}: turn/end (STOPPED) is not followed by task/stopped: $UNFINISHED"
+                    .takeIf { (last.event as? TurnEnded)?.reason == TurnEndReason.STOPPED },
+            )
+        }
 
         private fun condition(event: ToolCallRecorded): String? =
             (event.call.args["condition"] as? JsonPrimitive)?.content

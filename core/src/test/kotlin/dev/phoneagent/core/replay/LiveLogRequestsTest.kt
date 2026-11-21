@@ -323,7 +323,10 @@ class LiveLogRequestsTest {
                 "the log ends in the step" to
                     (
                         stepWith(header) to
-                            listOf("seq 8: the log ends before the step's last request got anything back; $UNPLACED")
+                            listOf(
+                                "seq 8: the log ends before the step's last request got anything back; $UNPLACED",
+                                "seq 8: $IN_TURN",
+                            )
                     ),
                 "a stop before anything came back" to (stepWith(header, *stopped()) to listOf("seq 9: $ended")),
                 "a stop after a prefix" to (stepWith(header, prefix(1), *stopped()) to emptyList()),
@@ -441,6 +444,26 @@ class LiveLogRequestsTest {
     }
 
     @Test
+    fun `a log the runtime stopped writing in is refused, as a stop past its deadline leaves it`() {
+        val cells =
+            mapOf(
+                "the log ends after a reply, in its step" to (stepWith(header, reply(1)) to "seq 9: $IN_TURN"),
+                "the log ends after the step, in its turn" to
+                    (stepWith(header, reply(1), StepEnded(1, 1, StepOutcome.COMPLETED)) to "seq 10: $IN_TURN"),
+                "turn/end (STOPPED) without task/stopped" to (
+                    stepWith(header, prefix(1), *stopped().dropLast(1).toTypedArray()) to "seq 11: $NOT_STOPPED"
+                ),
+                "a stop that finished" to (stepWith(header, prefix(1), *stopped()) to null),
+            )
+        val got =
+            cells.mapValues { (_, cell) ->
+                val dir = pulled(observeTapLog.copy(records = cell.first))
+                (cell.second?.let { "$NAME: not imported from $dir: $it" } ?: "loaded") to refusal(dir)
+            }
+        assertEquals(emptyMap<String, Pair<String, String>>(), got.filterValues { (want, refused) -> want != refused })
+    }
+
+    @Test
     fun `each request is derived with the latest request header`() {
         // fix05 a2-r1 N1: taking the first header went unseen, every fixture has one. Two steps,
         // the second with a header of another level: the product asks for each level in turn.
@@ -479,6 +502,14 @@ class LiveLogRequestsTest {
 
         const val BEYOND =
             "runtime context after an attempt of the step: a log shape beyond what replay's request assembly supports"
+
+        const val IN_TURN =
+            "the log ends inside a turn: the runtime stopped writing (a crash, or a stop past its deadline), " +
+                "and replay cannot end a run so"
+
+        const val NOT_STOPPED =
+            "turn/end (STOPPED) is not followed by task/stopped: the runtime stopped writing (a crash, or a stop " +
+                "past its deadline), and replay cannot end a run so"
 
         /** The refusal of a second outcome of [attempt]. */
         fun twice(attempt: Int): String =
