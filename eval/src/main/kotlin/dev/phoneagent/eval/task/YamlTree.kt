@@ -500,7 +500,8 @@ private fun forbidden(
 
 /**
  * The [YamlMark] of the character at [index] of [text], placed as snakeyaml places its marks: CR,
- * LF and CRLF each end a line, and columns are counted in code points.
+ * LF and CRLF each end a line, columns are counted in code points, and a byte order mark that opens
+ * the text takes no column.
  */
 private fun markAt(
     text: String,
@@ -517,7 +518,8 @@ private fun markAt(
             lineStart = at + 1
         }
     }
-    return YamlMark(line, text.codePointCount(lineStart, index) + 1)
+    val counted = if (lineStart == 0 && index > 0 && text[0].code == BOM) 1 else lineStart
+    return YamlMark(line, text.codePointCount(counted, index) + 1)
 }
 
 private val KEY = Regex("[A-Za-z][A-Za-z0-9]*")

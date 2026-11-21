@@ -527,6 +527,9 @@ class YamlTreeTest {
                     "u-fffe-past-a-long-comment" to ("a: 1\n$longComment" to "t.yaml:2:2050: $fffe"),
                     "u-fffe-past-a-syntax-error" to ("a: b: c\n$longComment" to "t.yaml:2:2050: $fffe"),
                     "u-fffe-past-a-directive" to ("%FOO bar\n---\na: 1\n$longComment" to "t.yaml:4:2050: $fffe"),
+                    // A byte order mark opening the file takes no column.
+                    "u-ffff-after-a-byte-order-mark" to
+                        ("${Char(BOM)}a: x${Char(0xFFFF)}y\n" to "t.yaml:1:5: ${refusal(0xFFFF)}"),
                 )
         assertEquals(
             cells.associate { (name, cell) -> name to cell.second },
@@ -546,6 +549,27 @@ class YamlTreeTest {
                 .associateWith { runCatching { parse(text(it)) }.exceptionOrNull()?.message }
                 .filter { (code, message) -> message != "t.yaml:2:3: ${refusal(code)}" }
         assertEquals(listOf(REFUSED_BY_THE_READER, emptyMap<Int, String?>()), listOf(refused.size, wrong))
+    }
+
+    @Test
+    fun aByteOrderMarkOpeningTheFileTakesNoColumnAsTheParserCountsNone() {
+        // The check of the text places a character where the parser would: the parser counts no column for a
+        // byte order mark that opens the file, and counts columns in code points.
+        val refused = Char(0xFFFF)
+        val problem = refusal(0xFFFF)
+        val placed = { start: String ->
+            listOf(
+                parse("${start}a: x\n").markOf("$.a").toString(),
+                runCatching { parse("${start}a: $refused\n") }.exceptionOrNull()?.message,
+                runCatching { parse("${start}a: 😀$refused\n") }.exceptionOrNull()?.message,
+                runCatching { parse("${start}a: 1\n# $refused\n") }.exceptionOrNull()?.message,
+            )
+        }
+        val expected = listOf("1:4", "t.yaml:1:4: $problem", "t.yaml:1:5: $problem", "t.yaml:2:3: $problem")
+        assertEquals(
+            mapOf("without" to expected, "with" to expected),
+            mapOf("without" to placed(""), "with" to placed(Char(BOM).toString())),
+        )
     }
 
     /** The problem of the character [code], alone in the text: a surrogate is an unpaired one. */
@@ -628,6 +652,9 @@ class YamlTreeTest {
 
 /** How many code points snakeyaml's reader refuses: 29 + 31 + 2,048 + 2. */
 private const val REFUSED_BY_THE_READER = 2_110
+
+/** The byte order mark, U+FEFF. */
+private const val BOM = 0xFEFF
 private const val HEX = 16
 
 /** One backslash, for YAML escapes in Kotlin strings. */
