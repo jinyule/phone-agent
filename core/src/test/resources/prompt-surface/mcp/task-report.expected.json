@@ -1,0 +1,87 @@
+{
+  "running": {
+    "taskId": "task-7",
+    "state": "running",
+    "waitingFor": null,
+    "stopCause": null,
+    "turnEnd": null,
+    "answer": null,
+    "steps": 1,
+    "requests": 0,
+    "startedAt": 1000,
+    "updatedAt": 1020
+  },
+  "running, task_wait timed out": {
+    "taskId": "task-7",
+    "state": "running",
+    "waitingFor": null,
+    "stopCause": null,
+    "turnEnd": null,
+    "answer": null,
+    "steps": 1,
+    "requests": 0,
+    "startedAt": 1000,
+    "updatedAt": 1020,
+    "timedOut": true
+  },
+  "waiting for a confirmation": {
+    "taskId": "task-7",
+    "state": "waiting_for_user",
+    "waitingFor": "confirm",
+    "stopCause": null,
+    "turnEnd": null,
+    "answer": null,
+    "steps": 3,
+    "requests": 4,
+    "startedAt": 1000,
+    "updatedAt": 2000
+  },
+  "done": {
+    "taskId": "task-7",
+    "state": "done",
+    "waitingFor": null,
+    "stopCause": null,
+    "turnEnd": "COMPLETED",
+    "answer": "闹钟定好了：明早 7:30。",
+    "steps": 1,
+    "requests": 1,
+    "startedAt": 1000,
+    "updatedAt": 1050
+  },
+  "done, end_not_done": {
+    "taskId": "task-7",
+    "state": "done",
+    "waitingFor": null,
+    "stopCause": null,
+    "turnEnd": "END_NOT_DONE",
+    "answer": "找不到这个联系人。",
+    "steps": 0,
+    "requests": 0,
+    "startedAt": 1000,
+    "updatedAt": 1020
+  },
+  "idle after the step limit": {
+    "taskId": "task-7",
+    "state": "idle",
+    "waitingFor": null,
+    "stopCause": null,
+    "turnEnd": "LIMIT",
+    "answer": null,
+    "steps": 0,
+    "requests": 0,
+    "startedAt": 1000,
+    "updatedAt": 1020
+  },
+  "stopped by the user": {
+    "taskId": "task-7",
+    "state": "stopped",
+    "waitingFor": null,
+    "stopCause": "user",
+    "turnEnd": "STOPPED",
+    "answer": null,
+    "steps": 5,
+    "requests": 6,
+    "startedAt": 1000,
+    "updatedAt": 3000
+  }
+}
