@@ -25,7 +25,11 @@ import dev.phoneagent.core.session.TaskStarted
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.readText
 
 /**
  * Where record mode gets a session from (WP08 design §7): the model, the device and the user of
@@ -225,9 +229,9 @@ object SessionRecorder {
      * Fails with [AssertionError] when the run did not use up its stimuli or failed, and with
      * [IllegalStateException], [dir] untouched, when gitleaks found something, failed itself, or
      * is not installed for a live source or one with keys; for a live source also when one of its
-     * keys had to be replaced by `{{credential:n}}` anywhere in the session or the requests, and
-     * when the normalized `session.jsonl` is not [RecordingSource.expected] line for line (the
-     * first difference is named).
+     * keys had to be replaced by `{{credential:n}}` anywhere in the session or the requests, when
+     * one is in a text file of the staged fixture, and when the normalized `session.jsonl` is not
+     * [RecordingSource.expected] line for line (the first difference is named).
      */
     suspend fun record(
         scope: TestScope,
@@ -292,26 +296,38 @@ object SessionRecorder {
             "${source.name}: gitleaks is not installed; a ${source.recording.name.lowercase()} recording" +
                 " with ${source.secrets.size} key(s) is installed only after a scan, $dir untouched"
         }
-        if (source.recording == Recording.LIVE) checkLive(source, texts, dir)
+        if (source.recording == Recording.LIVE) checkLive(source, texts, staged, dir)
         FixtureTexts.install(staged, dir)
     }
 
     /**
-     * The two rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
+     * The rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
      * [texts] (a hit means it reached the phone's log, which is never imported, not even
-     * redacted), and [texts]' session is the one [source] expects. The messages give the
-     * placeholders and counts, never a key.
+     * redacted); no key is in a text file of the [staged] fixture, as [Credentials.redact] spells
+     * it (what the normalizer does not read, `scenario.json` among them; `blobs/` is not read, its
+     * frames are reviewed by hand with the privacy checklist); and [texts]' session is the one
+     * [source] expects. The messages give the files, placeholders and counts, never a key.
      */
     private fun checkLive(
         source: RecordingSource,
         texts: FixtureTexts.Normalized,
+        staged: Path,
         dir: Path,
     ) {
         val hits = texts.normalizer.credentialHits.toSortedMap()
         check(hits.isEmpty()) {
-            val counts = hits.entries.joinToString { (n, count) -> "${Credentials.placeholder(n)} $count time(s)" }
-            "${source.name}: keys of the run are in the recording, $dir untouched: $counts; " +
+            "${source.name}: keys of the run are in the recording, $dir untouched: ${counts(hits)}; " +
                 "find out how they got into the phone's log"
+        }
+        val files = Files.list(staged).use { list -> list.filter { it.isRegularFile() }.toList() }
+        val found =
+            files.sortedBy { it.name }.mapNotNull { file ->
+                val inFile = Credentials.redact(file.readText(), source.secrets).hits.toSortedMap()
+                "${file.name}: ${counts(inFile)}".takeIf { inFile.isNotEmpty() }
+            }
+        check(found.isEmpty()) {
+            "${source.name}: keys of the run are in the staged fixture, $dir untouched: ${found.joinToString("; ")}; " +
+                "find out how they got there"
         }
         val expected = source.expected
         check(expected == null || expected == texts.session) {
@@ -320,6 +336,9 @@ object SessionRecorder {
                 FixtureTexts.firstDifference(expected, texts.session, FixtureTexts::recordLine)
         }
     }
+
+    private fun counts(hits: Map<Int, Int>): String =
+        hits.entries.joinToString { (n, count) -> "${Credentials.placeholder(n)} $count time(s)" }
 
     private suspend fun blobs(
         files: SessionFiles,

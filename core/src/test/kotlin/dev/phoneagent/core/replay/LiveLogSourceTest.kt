@@ -20,10 +20,8 @@ import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -55,12 +53,6 @@ class LiveLogSourceTest {
     @TempDir
     lateinit var temp: Path
 
-    private val json =
-        Json {
-            prettyPrint = true
-            encodeDefaults = true
-        }
-
     private val sessions: Path get() = temp.resolve("sessions")
 
     private fun fixture(name: String): Path = SnapshotMode.fixtures.resolve(name)
@@ -76,38 +68,12 @@ class LiveLogSourceTest {
                     ).recording == Recording.AUTHORED
             }
 
-    /**
-     * [fixture] as a session pulled from a phone: its log with concrete ids, changed by [session];
-     * its blobs; and a `live.json` with its scenario's settings, changed by [manifest].
-     */
+    /** [fixture] pulled as a phone's session ([pulledFixture]), changed by [manifest] and [session]. */
     private fun pulled(
         fixture: Path,
         manifest: (LiveManifest) -> LiveManifest = { it },
         session: (String) -> String = { it },
-    ): Path {
-        val dir = Files.createTempDirectory(temp, "pulled-${fixture.name}-")
-        val scenario = ReplayFiles.scenario(fixture.resolve(ReplayFiles.SCENARIO).readText())
-        val live =
-            LiveManifest(
-                LiveManifest.FORMAT,
-                LivePool.TUNING,
-                LiveMode.B,
-                emulator = true,
-                scenario.description,
-                scenario.model.capabilities,
-                scenario.assembly,
-                scenario.device,
-            )
-        dir.resolve(LiveLogSource.MANIFEST).writeText(json.encodeToString(serializer<LiveManifest>(), manifest(live)))
-        val log = Tokens.materializeSession(fixture.resolve(ReplayFiles.SESSION).readText())
-        dir.resolve(ReplayFiles.SESSION).writeText(session(log))
-        val blobs = fixture.resolve(ReplayFiles.BLOBS)
-        if (blobs.isDirectory()) {
-            val into = Files.createDirectory(dir.resolve(ReplayFiles.BLOBS))
-            Files.list(blobs).use { it.toList() }.forEach { Files.copy(it, into.resolve(it.name)) }
-        }
-        return dir
-    }
+    ): Path = pulledFixture(temp, fixture, manifest, session = session)
 
     /** The log [text] with each record passed through [edit], written as this build writes it. */
     private fun edited(

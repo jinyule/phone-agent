@@ -33,8 +33,6 @@ import dev.phoneagent.core.testing.FakeChatModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -74,12 +72,6 @@ class LiveLogRequestsTest {
 
     private val settings = TaskStarted(scenario.task.level, scenario.task.unattended)
 
-    private val json =
-        Json {
-            prettyPrint = true
-            encodeDefaults = true
-        }
-
     private fun input(text: String) = UserInput(listOf(Part.Text(text)))
 
     private fun TestScope.harness(model: FakeChatModel) = ReplayHarness(this, scenario, model, authored::screen)
@@ -100,7 +92,7 @@ class LiveLogRequestsTest {
                 scenario.assembly,
                 scenario.device,
             )
-        dir.resolve(LiveLogSource.MANIFEST).writeText(json.encodeToString(serializer<LiveManifest>(), manifest))
+        dir.resolve(LiveLogSource.MANIFEST).writeText(LiveManifest.encode(manifest))
         dir.resolve(ReplayFiles.SESSION).writeText(log)
         return dir
     }

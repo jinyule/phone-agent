@@ -60,8 +60,13 @@ enum class LiveMode {
 
 /**
  * `live.json`, put next to the pulled `session.jsonl` by whoever pulled it (WP11 C): what a live
- * fixture's `scenario.json` needs that the phone's log does not say. Read strictly: an unknown or
- * missing key, or a value out of range, fails the import.
+ * fixture's `scenario.json` needs that the phone's log does not say. It must be as [encode] writes
+ * it, byte for byte: `Json { prettyPrint = true; encodeDefaults = true }` (four-space indents,
+ * every field in declaration order, defaults too, a string escaped only where JSON requires it),
+ * then one line break. Anything else fails the import at its first difference: an escape JSON
+ * does not need (a key spelled with JSON's unicode escapes would pass the key check, which reads
+ * the raw text, and decode to the key), a duplicate or missing field, another layout. An unknown
+ * field or a value out of range fails the decoding before that.
  *
  * @property format layout version of this file, [FORMAT].
  * @property pool the pool of the run's task; a held-out task is refused.
@@ -93,6 +98,22 @@ data class LiveManifest(
     companion object {
         /** The layout version this build reads. */
         const val FORMAT: Int = 1
+
+        /** The one layout of `live.json`; unknown fields fail decoding (the default). */
+        private val json =
+            Json {
+                prettyPrint = true
+                encodeDefaults = true
+            }
+
+        /** The text of [manifest] as `live.json`: the only text the import reads. */
+        fun encode(manifest: LiveManifest): String = json.encodeToString(serializer<LiveManifest>(), manifest) + "\n"
+
+        /**
+         * [text] decoded. Fails with [IllegalArgumentException] (a
+         * [kotlinx.serialization.SerializationException] or a failed `require`) when it does not decode.
+         */
+        fun decode(text: String): LiveManifest = json.decodeFromString(serializer<LiveManifest>(), text)
     }
 }
 
@@ -164,7 +185,7 @@ class LiveLogSource private constructor(
          * - the directory: a stray file, a missing file, a blob that is not referenced, missing or
          *   does not match its name ([ReplayFiles.blobs]);
          * - a key anywhere in `live.json` or the log (as written, or JSON-escaped once or twice);
-         * - `live.json` that does not decode;
+         * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line and path, never by its text);
          * - all at once: a held-out task, mode A, a real device, what replay cannot give again
@@ -336,6 +357,7 @@ class LiveLogSource private constructor(
             val raw = bytes.decodeToString()
             requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), secrets)
             val manifest = manifest(manifestText)
+            requireEncoded(manifestText, manifest)
             val log = log(bytes)
             requireCanonical(raw, log)
             val records = log.records
@@ -390,11 +412,30 @@ class LiveLogSource private constructor(
 
         private fun manifest(text: String): LiveManifest =
             try {
-                Json.decodeFromString(serializer<LiveManifest>(), text)
+                LiveManifest.decode(text)
             } catch (invalid: IllegalArgumentException) {
                 // SerializationException (unknown or missing key, bad value) and failed `require`s alike.
                 throw IllegalArgumentException("$MANIFEST: ${invalid.message}", invalid)
             }
+
+        /**
+         * Refuses [text] unless it is [manifest] as [LiveManifest.encode] writes it, byte for byte.
+         * Only where it first differs is named, by line and column.
+         */
+        private fun requireEncoded(
+            text: String,
+            manifest: LiveManifest,
+        ) {
+            val written = LiveManifest.encode(manifest)
+            if (written == text) return
+            val at = text.indices.firstOrNull { it >= written.length || text[it] != written[it] } ?: text.length
+            val before = text.substring(0, at)
+            val line = before.count { it == '\n' } + 1
+            val column = at - before.lastIndexOf('\n')
+            throw IllegalArgumentException(
+                "$MANIFEST is not as this build writes it (LiveManifest.encode), at line $line, column $column",
+            )
+        }
 
         private fun manifestRefusals(manifest: LiveManifest): List<String> =
             listOfNotNull(
