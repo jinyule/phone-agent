@@ -10,6 +10,8 @@ launch com.mail cold; the helper answers REFUSED: failed: the helper refused to 
 launch com.mail cold; the helper answers LOCKED: failed: the phone is locked; nothing is opened while the user is away
 launch com.mail cold; the helper answers an unknown code (99): failed: opening it failed on this device
 launch com.mail cold; the helper answers OK; the app comes to the front only once the display is read again: ok
+launch com.mail cold; the helper answers OK; the app comes to the front, then another app's window covers it: failed: com.mail came to the front within 5000 ms but com.other is on top now
+launch com.mail cold; the helper answers OK; the app window on top cannot be read: failed: could not confirm com.mail came to the front within 5000 ms: the app window on top cannot be read
 launch com.mail cold; the helper is gone: unavailable: the background display is gone with the privileged helper
 open a link that several apps and no default can open: failed: several apps can open it and none is the default; open one of them with phone_launch app=… instead
 open a link that no app can open: failed: no app on this device opens it

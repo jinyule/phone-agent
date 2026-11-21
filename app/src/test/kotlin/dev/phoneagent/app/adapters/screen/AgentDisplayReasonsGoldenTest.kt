@@ -33,11 +33,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import dev.phoneagent.privileged.StartResult as HelperStart
 
 /**
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
- * launch for each answer of the helper, links, HOME, touches without the helper or refused by it, a
+ * launch for each answer of the helper, one covered by another app after it came and one under an
+ * app window that cannot be read, links, HOME, touches without the helper or refused by it, a
  * refused click, typing no level could do; the effects of an app coming up on the main display
  * (WP14 C); the page of a display that shows no window (WP14 D7). Produced by the real port, in
  * its [SpillWatch], over a fake helper; core's goldens pin how a tool result frames a reason and
@@ -129,6 +131,10 @@ class AgentDisplayReasonsGoldenTest {
         }
         lines += "launch $MAIL cold; the helper answers OK; the app comes to the front only once the display is " +
             "read again: ${describe(launchShownOnTheReadAgain())}"
+        lines += "launch $MAIL cold; the helper answers OK; the app comes to the front, then another app's window " +
+            "covers it: ${describe(launchCovered())}"
+        lines += "launch $MAIL cold; the helper answers OK; the app window on top cannot be read: " +
+            describe(launchUnderAnUnreadableWindow())
         helper.onCall = {}
         helper.startAnswer = HelperStart.OK
         lines += "launch $MAIL cold; the helper is gone: ${launchWithTheHelperGone()}"
@@ -156,6 +162,42 @@ class AgentDisplayReasonsGoldenTest {
                     delay(timings.launchWaitMs + timings.settleCapMs + timings.noWindowPollMs)
                     inbox()
                 }
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
+    }
+
+    /**
+     * A launch whose app comes to the front, then another app's window covers it before the read
+     * after the settle: the read after decides, and names the app on top.
+     */
+    private suspend fun TestScope.launchCovered(): ActionOutcome {
+        val timings = ScreenTimings()
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                inbox()
+                backgroundScope.launch {
+                    delay(timings.settleCapMs / 2)
+                    val mail = host.windows.getValue(AGENT).single()
+                    val other = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                    host.windows = mapOf(AGENT to listOf(mail, window(other, id = 2, layer = 10, displayId = AGENT)))
+                }
+            }
+        }
+        return port().launch(LaunchTarget.App(MAIL, cold = true))
+    }
+
+    /** A launch whose app comes up under an app window whose package cannot be read: not confirmed. */
+    private suspend fun TestScope.launchUnderAnUnreadableWindow(): ActionOutcome {
+        launcher()
+        helper.startAnswer = HelperStart.OK
+        helper.onCall = { call ->
+            if (call.startsWith("startActivity")) {
+                inbox()
+                val over = window(null, id = 2, layer = 10, displayId = AGENT).also { shadowOf(it).setFocused(true) }
+                host.windows = mapOf(AGENT to host.windows.getValue(AGENT) + over)
             }
         }
         return port().launch(LaunchTarget.App(MAIL, cold = true))
@@ -295,6 +337,7 @@ class AgentDisplayReasonsGoldenTest {
         const val AGENT = 11
         const val LAUNCHER = "com.launcher"
         const val MAIL = "com.mail"
+        const val OTHER = "com.other"
         const val UNKNOWN_CODE = 99
         const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
         const val CLICKED = AccessibilityEvent.TYPE_VIEW_CLICKED
