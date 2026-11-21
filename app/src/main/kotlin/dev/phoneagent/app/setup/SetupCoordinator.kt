@@ -117,8 +117,8 @@ internal class SetupCoordinator private constructor(
     }
 
     /**
-     * The setup page has the system ask for the notification permission now: noted on the io
-     * dispatcher, for good (decisions 11-21 04:0x).
+     * The setup page has the system ask for the notification permission now, or has its answer:
+     * noted on the io dispatcher, for good (decisions 11-21 04:0x).
      */
     fun notificationsAsked() {
         scope.launch { askedNote.write() }
@@ -201,8 +201,8 @@ internal class PrefsAgreementNote(
  * Whether the setup page had the system ask for the notification permission (decisions 11-21
  * 04:0x), in the setup's preferences; none there reads as never asked. It is this phone's setup
  * state only: no session log has it, nothing uploads it, and clearing the app's data forgets it,
- * as the system then forgets the answer. Written at once, not later: the process may be killed
- * while the system asks.
+ * as the system then forgets the answer. Written at once, not later, as the system asks, and again
+ * with its answer: the process may be killed while the system asks, before the first write.
  */
 internal class PrefsNotificationsAsked(
     app: Context,

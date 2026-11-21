@@ -136,6 +136,9 @@ class SetupDestinationTest {
 
     private val autoSetup = FakeAutoSetup()
 
+    /** How many notes that the system asked are lost before they are written, as with the process. */
+    private var lostNotes = 0
+
     /** Runs the monitor's reads where they are asked for, so the page has them at once. */
     private val inline = Executor(Runnable::run).asCoroutineDispatcher()
 
@@ -146,7 +149,7 @@ class SetupDestinationTest {
             },
             { pairing },
             { autoSetup },
-            { PrefsNotificationsAsked(app).write() },
+            { if (lostNotes > 0) lostNotes-- else PrefsNotificationsAsked(app).write() },
         )
 
     /** The activity the page shows in, for the permission request. */
@@ -347,6 +350,29 @@ class SetupDestinationTest {
             listOf(Manifest.permission.POST_NOTIFICATIONS),
             shadowOf(activity).lastRequestedPermission.requestedPermissions.toList(),
         )
+    }
+
+    @Test
+    fun `a note of the question lost before it was written is written with the system's answer`() {
+        // Noted on the io dispatcher as the system asks: lost here, as with a process that ended
+        // before the write. The answer comes to the page, made again then.
+        lostNotes = 1
+        val pair = showPairing(on = false)
+        compose.onNodeWithTag(pair).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
+        compose.waitForIdle()
+        assertFalse("lost", noted())
+        val request = shadowOf(activity).lastRequestedPermission
+        @Suppress("DEPRECATION") // How the system answers a permission request; the registry reads it here.
+        activity.onRequestPermissionsResult(
+            request.requestCode,
+            request.requestedPermissions,
+            intArrayOf(PackageManager.PERMISSION_DENIED),
+        )
+        compose.waitForIdle()
+        assertTrue("noted with the answer", noted())
+        assertEquals(listOf("touch", "without notifications"), pairing.asked)
     }
 
     @Test

@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,8 +44,8 @@ internal fun goToPair(
 
 /**
  * "Ask" in the explanation: the system asks for the notification permission, which [viewModel]
- * notes first (decisions 11-21 04:0x); its answer goes to [permission]'s callback. Granted
- * meanwhile, there is nothing to ask, and the page goes to pair.
+ * notes first (decisions 11-21 04:0x); its answer goes to [permission]'s callback, which notes it
+ * again. Granted meanwhile, there is nothing to ask, and the page goes to pair.
  */
 internal fun askNotifications(
     context: Context,
@@ -58,6 +60,21 @@ internal fun askNotifications(
     viewModel.notificationsAsked()
     permission.launch(ask)
 }
+
+/**
+ * The system's question for the notification permission, on [viewModel]'s page: its answer notes
+ * the question again, then goes on with [answered]. A note lost with the process before it was
+ * written is so written once the answer comes, to the page made again.
+ */
+@Composable
+internal fun rememberNotificationsQuestion(
+    viewModel: SetupViewModel,
+    answered: () -> Unit,
+): ActivityResultLauncher<String> =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.notificationsAsked()
+        answered()
+    }
 
 /** Where the page stands with explaining the pairing notification: due, on screen, or given. */
 internal enum class Explanation { DUE, SHOWN, GIVEN }
