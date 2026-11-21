@@ -107,14 +107,13 @@ internal object SurfaceDiagnosis {
      * `reprobe`: a new connection of the accessibility service is probed again (WP14 B). [text] is
      * `off` once the script turned the service off (the capability must say it is not connected),
      * or `on` once it turned it on again (a new probe must pass: after `off` nothing else makes it
-     * Available). The process id tells the script whether [manager] lived on in between.
+     * Available). The process id tells the script whether [surfaces], the app's, lived on in between.
      */
     suspend fun reprobe(
-        manager: HelperSurfaces?,
+        surfaces: HelperSurfaces,
         text: String?,
         steps: SelfCheckSteps,
     ) {
-        val surfaces = manager ?: return steps.stop("reprobe", "no manager: run probe first")
         val off = text == "off"
         steps.note("pid ${Process.myPid()}")
         val reached =

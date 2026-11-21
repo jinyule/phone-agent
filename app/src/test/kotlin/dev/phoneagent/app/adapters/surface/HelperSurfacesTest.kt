@@ -181,6 +181,27 @@ class HelperSurfacesTest {
             )
         }
 
+    @Test
+    fun theHoldersAreTheTasksWithADisplayNotReleasedOrGone() =
+        runTest {
+            // What the debug self-checks read before they make a display of their own.
+            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
+            connected()
+            val none = surfaces.holders
+            surfaces.ready(task)
+            surfaces.ready(other)
+            val both = surfaces.holders
+
+            surfaces.release(task)
+            val afterRelease = surfaces.holders
+            connected(FakeHelperCore(pid = 101))
+
+            assertEquals(emptySet<TaskId>(), none)
+            assertEquals(setOf(task, other), both)
+            assertEquals(setOf(other), afterRelease)
+            assertEquals("a display gone with its helper is held by nobody", emptySet<TaskId>(), surfaces.holders)
+        }
+
     // release (C3) and mutes (D13)
 
     @Test

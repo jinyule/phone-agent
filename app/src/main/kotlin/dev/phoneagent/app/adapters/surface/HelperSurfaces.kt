@@ -275,6 +275,9 @@ internal class HelperSurfaces(
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
     fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { !it.gone }
 
+    /** The tasks holding a display not released and not gone; the debug self-checks keep off them. */
+    val holders: Set<TaskId> get() = held.filterValues { !it.gone }.keys
+
     /** Follows one change; a failure other than cancellation is PROBE_FAILED naming its class. */
     @Suppress("TooGenericExceptionCaught") // Helper, system and vendor code may throw anything; following goes on.
     private suspend fun followed() {

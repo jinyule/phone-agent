@@ -2,8 +2,6 @@ package dev.phoneagent.app.debug
 
 import android.content.Context
 import android.hardware.display.DisplayManager
-import android.os.Handler
-import android.os.HandlerThread
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import dev.phoneagent.app.adapters.screen.AndroidScreen
@@ -11,14 +9,11 @@ import dev.phoneagent.app.adapters.screen.AndroidScreenSystem
 import dev.phoneagent.app.adapters.screen.FramedHost
 import dev.phoneagent.app.adapters.screen.HelperInput
 import dev.phoneagent.app.adapters.screen.HelperScreenSystem
-import dev.phoneagent.app.adapters.surface.AndroidSurfaceDevice
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.adapters.surface.SpillWatch
-import dev.phoneagent.app.adapters.surface.SurfaceConfig
-import dev.phoneagent.app.helper.ClientHelperSource
 import dev.phoneagent.app.helper.HelperCallException
-import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.TaskId
@@ -31,10 +26,7 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.UiAction
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -43,7 +35,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import kotlin.time.TimeSource
 
 /**
@@ -67,8 +58,9 @@ import kotlin.time.TimeSource
  * - `release`: the display released.
  *
  * Every step but `touches` notes the packages muted for the task and how many of the user's taps
- * are kept (a count only: taps are never logged). The manager and the port live in this process
- * between broadcasts. Each step's last line is `PASS` or `FAIL: …`.
+ * are kept (a count only: taps are never logged). The steps use the app's agent displays
+ * ([AppSurfaces]); `open` stops as `busy` while a task the user started holds one. The port lives in
+ * this process between broadcasts. Each step's last line is `PASS` or `FAIL: …`.
  */
 internal object SpillSelfCheck {
     private const val WAIT_MS = 15_000L
@@ -76,9 +68,6 @@ internal object SpillSelfCheck {
     private const val TOUCHES_MS = 4_000L
     private const val LATE = "an app opened on the user's screen after the last action"
     private val task = TaskId("wp14c-device")
-    private val frameThread by lazy { HandlerThread("wp14c-frames").apply { start() } }
-    private val scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher())
-    private var surfaces: HelperSurfaces? = null
     private var port: ScreenPort? = null
     private var holding: HoldingPort? = null
     private var ticket: HandoffTicket? = null
@@ -105,32 +94,26 @@ internal object SpillSelfCheck {
         text: String?,
         steps: SelfCheckSteps,
     ) {
+        if (step == "open" && steps.freeSurfaces(context, setOf(task)) == null) return
+        val surfaces = AppSurfaces.of(context)
         when (step) {
-            "open" -> open(context, steps)
-            "act" -> act(text, steps)
-            "observe" -> observe(steps)
-            "handoff" -> handOff(steps)
-            "takeback" -> takeBack(steps)
+            "open" -> open(context, surfaces, steps)
+            "act" -> act(surfaces, text, steps)
+            "observe" -> observe(surfaces, steps)
+            "handoff" -> handOff(surfaces, steps)
+            "takeback" -> takeBack(surfaces, steps)
             "touches" -> touches(context, text, steps)
-            "release" -> release(context, steps)
+            "release" -> release(context, surfaces, steps)
             else -> steps.stop("step", "unknown step '$step'")
         }
     }
 
-    private fun surfaces(context: Context): HelperSurfaces =
-        surfaces ?: HelperSurfaces(
-            ClientHelperSource(HelperClient.of(context)),
-            AndroidSurfaceDevice(context, Handler(frameThread.looper), AgentAccessibility.host),
-            scope,
-            SurfaceConfig(),
-        ).also { surfaces = it }
-
     /** The probe, a display for the task, the watched port over it; Settings started and read back. */
     private suspend fun open(
         context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val manager = surfaces(context)
         val capability = withTimeoutOrNull(WAIT_MS) { manager.capability.first { it != SurfaceCapability.Unknown } }
         val allocation =
             if (steps.check("capability", capability is SurfaceCapability.Available, "$capability")) {
@@ -164,6 +147,7 @@ internal object SpillSelfCheck {
 
     /** One scroll, judged against what `text` expects (see the class). */
     private suspend fun act(
+        surfaces: HelperSurfaces,
         text: String?,
         steps: SelfCheckSteps,
     ) {
@@ -192,28 +176,35 @@ internal object SpillSelfCheck {
             }
         val ms = start.elapsedNow().inWholeMilliseconds
         steps.check("act $expected (held $holdMs ms, $ms ms in all)", passed, describeOutcome(outcome))
-        surfaces?.displayOf(task)?.let { noteState(it, steps) }
+        surfaces.displayOf(task)?.let { noteState(it, steps) }
     }
 
     /** A snapshot, the late check before it. */
-    private suspend fun observe(steps: SelfCheckSteps) {
+    private suspend fun observe(
+        surfaces: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
         val watched = port ?: return steps.stop("observe", "no port: run open first")
         val snapshot = watched.snapshot()
         steps.check("observe", true, describeScreen(snapshot))
-        surfaces?.displayOf(task)?.let { noteState(it, steps) }
+        surfaces.displayOf(task)?.let { noteState(it, steps) }
     }
 
-    private suspend fun handOff(steps: SelfCheckSteps) {
-        val manager = surfaces ?: return steps.stop("handoff", "no manager: run open first")
+    private suspend fun handOff(
+        manager: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
         val handed = manager.handToUser(task, HandoffKind.OTHER)
         ticket = handed
         steps.check("handToUser", true, "$handed")
     }
 
-    private suspend fun takeBack(steps: SelfCheckSteps) {
-        val manager = surfaces
+    private suspend fun takeBack(
+        manager: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
         val handed = ticket
-        if (manager == null || handed == null) return steps.stop("takeback", "no handoff: run open and handoff first")
+        if (handed == null) return steps.stop("takeback", "no handoff: run open and handoff first")
         val back = manager.takeBack(handed)
         ticket = null
         steps.check("takeBack", back == handed.from, "$back")
@@ -249,10 +240,11 @@ internal object SpillSelfCheck {
 
     private suspend fun release(
         context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val id = surfaces?.displayOf(task)?.displayId ?: return steps.stop("release", "no display")
-        surfaces?.release(task)
+        val id = manager.displayOf(task)?.displayId ?: return steps.stop("release", "no display")
+        manager.release(task)
         port = null
         holding = null
         ticket = null

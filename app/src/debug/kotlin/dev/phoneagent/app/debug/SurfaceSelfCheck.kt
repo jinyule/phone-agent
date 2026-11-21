@@ -4,37 +4,28 @@ import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
-import android.os.Handler
-import android.os.HandlerThread
 import android.provider.Settings
 import dev.phoneagent.app.adapters.screen.AndroidScreen
 import dev.phoneagent.app.adapters.screen.AndroidScreenSystem
 import dev.phoneagent.app.adapters.screen.FramedHost
 import dev.phoneagent.app.adapters.screen.HelperInput
 import dev.phoneagent.app.adapters.screen.HelperScreenSystem
-import dev.phoneagent.app.adapters.surface.AndroidSurfaceDevice
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
-import dev.phoneagent.app.adapters.surface.SurfaceConfig
-import dev.phoneagent.app.helper.ClientHelperSource
-import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.LaunchTarget
-import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
-import java.util.concurrent.Executors
 
 /**
  * Debug-only WP14 B device scenarios (design §8 B, 1–8) on an agent display, one step per broadcast:
@@ -48,19 +39,19 @@ import java.util.concurrent.Executors
  * `type`, what to type (default `wifi`): a system in another language names its rows differently.
  * Besides: `reprobe` with `text` `off` or `on`, and `diag`/`diag-release` ([SurfaceDiagnosis]).
  *
- * The manager and the task's screen port live in this process between broadcasts, so a script can
- * check the main display (`dumpsys`) between two steps. Each step's last line is `PASS` or `FAIL: …`.
+ * The steps use the app's agent displays ([AppSurfaces]), with its limit of one at a time; `open`,
+ * `p3` and `diag` stop as `busy` while a task the user started holds a display. The manager and the
+ * task's screen port live in this process between broadcasts, so a script can check the main
+ * display (`dumpsys`) between two steps. Each step's last line is `PASS` or `FAIL: …`.
  */
 internal object SurfaceSelfCheck {
     private const val WAIT_MS = 15_000L
     private const val POLL_MS = 100L
     private const val SETTLE_MS = 2_000L
-    private const val ONE_AT_A_TIME = "another app is with the user; one handoff at a time"
     private val task = TaskId("wp14b-device")
     private val second = TaskId("wp14b-device-second")
-    private val frameThread by lazy { HandlerThread("wp14b-frames").apply { start() } }
-    private val scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher())
-    private var surfaces: HelperSurfaces? = null
+    private val own = setOf(task, second)
+    private val makesDisplays = setOf("open", "p3", "diag")
     private var screen: AndroidScreen? = null
     private var ticket: HandoffTicket? = null
 
@@ -85,38 +76,33 @@ internal object SurfaceSelfCheck {
         text: String?,
         steps: SelfCheckSteps,
     ) {
+        if (step in makesDisplays && steps.freeSurfaces(context, own) == null) return
+        val surfaces = AppSurfaces.of(context)
         when (step) {
-            "probe" -> probe(context, steps)
+            "probe" -> probe(surfaces, steps)
             "diag", "diag-release" -> SurfaceDiagnosis.run(context, step, text, steps)
             "reprobe" -> SurfaceDiagnosis.reprobe(surfaces, text, steps)
-            "open" -> open(context, steps)
-            "input", "frame", "type" -> screenStep(step, text, steps)
-            "handoff" -> handOff(steps)
-            "takeback" -> takeBack(steps)
-            "release" -> release(context, steps)
-            "p3" -> p3(context, steps)
-            "cleanup" -> cleanup(steps)
+            "open" -> open(context, surfaces, steps)
+            "input", "frame", "type" -> screenStep(surfaces, step, text, steps)
+            "handoff" -> handOff(surfaces, steps)
+            "takeback" -> takeBack(surfaces, steps)
+            "release" -> release(context, surfaces, steps)
+            "p3" -> p3(context, surfaces, steps)
+            "cleanup" -> cleanup(surfaces, steps)
             else -> steps.stop("step", "unknown step '$step'")
         }
     }
 
     private suspend fun screenStep(
+        surfaces: HelperSurfaces,
         step: String,
         text: String?,
         steps: SelfCheckSteps,
     ) = when (step) {
         "input" -> SurfaceScreenChecks.input(screen, steps, text ?: "Network")
-        "frame" -> SurfaceScreenChecks.frame(screen, surfaces?.displayOf(task)?.displayId, steps)
+        "frame" -> SurfaceScreenChecks.frame(screen, surfaces.displayOf(task)?.displayId, steps)
         else -> SurfaceScreenChecks.type(screen, steps, text ?: "wifi")
     }
-
-    private fun surfaces(context: Context): HelperSurfaces =
-        surfaces ?: HelperSurfaces(
-            ClientHelperSource(HelperClient.of(context)),
-            AndroidSurfaceDevice(context, Handler(frameThread.looper), AgentAccessibility.host),
-            scope,
-            SurfaceConfig(maxDisplays = 2),
-        ).also { surfaces = it }
 
     /**
      * Scenario 0, risk ★1: the capability probe, with what its window check saw (how many windows
@@ -124,10 +110,9 @@ internal object SurfaceSelfCheck {
      * a later run reports the same probe until the helper is restarted.
      */
     private suspend fun probe(
-        context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val manager = surfaces(context)
         val capability = withTimeoutOrNull(WAIT_MS) { manager.capability.first { it != SurfaceCapability.Unknown } }
         steps.note("window check: ${manager.lastWindowCheck}")
         steps.check("probe", capability is SurfaceCapability.Available, "$capability")
@@ -136,9 +121,9 @@ internal object SurfaceSelfCheck {
     /** Scenario 1: probe, a display for the task, Settings started on it and read back. */
     private suspend fun open(
         context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val manager = surfaces(context)
         val capability = withTimeoutOrNull(WAIT_MS) { manager.capability.first { it != SurfaceCapability.Unknown } }
         val allocation =
             if (steps.check("capability", capability is SurfaceCapability.Available, "$capability")) {
@@ -165,30 +150,31 @@ internal object SurfaceSelfCheck {
         steps.check("snapshot pkg", snapshot.pkg == SETTINGS, describeScreen(snapshot))
     }
 
-    /** Scenario 5, first half: the task's app goes to the main display; a second task's handoff then fails. */
-    private suspend fun handOff(steps: SelfCheckSteps) {
-        val manager = surfaces ?: return steps.stop("handoff", "no manager: run open first")
+    /**
+     * Scenario 5, first half: the task's app goes to the main display; a second task then gets no
+     * display, the app's limit being one. That a second handoff fails while one is open needs two
+     * displays: it is in the unit tests only.
+     */
+    private suspend fun handOff(
+        manager: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
         val handed = manager.handToUser(task, HandoffKind.OTHER)
         ticket = handed
         steps.check("handToUser", true, "$handed")
         val other = manager.agentDisplay(second)
-        val refused =
-            try {
-                manager.handToUser(second, HandoffKind.OTHER)
-                "not refused"
-            } catch (expected: ScreenUnavailableException) {
-                // D12: a second handoff while one is open fails before anything moves.
-                expected.message
-            }
-        steps.check("second handoff refused", refused == ONE_AT_A_TIME, "$other: $refused")
+        val limited = (other as? SurfaceAllocation.Unavailable)?.reason == SurfaceUnavailableReason.CREATE_FAILED
+        steps.check("second task refused a display", limited, "$other")
         manager.release(second)
     }
 
     /** Scenario 5, second half: the app comes back on top of the agent display and is read again. */
-    private suspend fun takeBack(steps: SelfCheckSteps) {
-        val manager = surfaces
+    private suspend fun takeBack(
+        manager: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
         val handed = ticket
-        if (manager == null || handed == null) {
+        if (handed == null) {
             steps.fail("takeback", "no handoff: run open and handoff first")
         } else {
             val back = manager.takeBack(handed)
@@ -201,10 +187,11 @@ internal object SurfaceSelfCheck {
     /** Scenario 7: release; the display goes away (the script checks the mutes with `appops get`). */
     private suspend fun release(
         context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val id = surfaces?.displayOf(task)?.displayId ?: return steps.stop("release", "no display")
-        surfaces?.release(task)
+        val id = manager.displayOf(task)?.displayId ?: return steps.stop("release", "no display")
+        manager.release(task)
         screen = null
         val displays = context.getSystemService(DisplayManager::class.java)
         val gone = withTimeoutOrNull(WAIT_MS) { while (displays.getDisplay(id) != null) delay(POLL_MS) } != null
@@ -214,9 +201,9 @@ internal object SurfaceSelfCheck {
     /** Scenario 8, a measurement only: this app starts Settings on a display the helper made. */
     private suspend fun p3(
         context: Context,
+        manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
-        val manager = surfaces(context)
         val allocation = manager.agentDisplay(task)
         val id = (allocation as? SurfaceAllocation.Ready)?.surface?.displayId ?: return steps.stop("p3", "$allocation")
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle()
@@ -240,9 +227,12 @@ internal object SurfaceSelfCheck {
     }
 
     /** Scenario 9's app side: every display released. */
-    private suspend fun cleanup(steps: SelfCheckSteps) {
-        surfaces?.release(task)
-        surfaces?.release(second)
+    private suspend fun cleanup(
+        manager: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ) {
+        manager.release(task)
+        manager.release(second)
         screen = null
         ticket = null
         steps.check("cleanup", true)
