@@ -138,7 +138,8 @@ internal object Kit {
     fun adapters(
         credentials: CredentialResolver = Keys(),
         client: OkHttpClient = AnthropicTimeouts().client(),
-    ): AnthropicAdapters = AnthropicAdapters(client, credentials, { NOW_MS }, Dispatchers.IO)
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    ): AnthropicAdapters = AnthropicAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, limits)
 
     /** A model on [server] with the production client. */
     fun model(
@@ -146,7 +147,9 @@ internal object Kit {
         credential: Credential = KEY,
         credentials: CredentialResolver = Keys(),
         blobs: BlobSource = blobs(),
-    ): ChatModel = adapters(credentials).model(profile(server.base(), credential), MODEL, CAPABILITIES, blobs)
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    ): ChatModel =
+        adapters(credentials, limits = limits).model(profile(server.base(), credential), MODEL, CAPABILITIES, blobs)
 
     /** A model whose profile is the Claude API itself, with every request rerouted to [server] ([rerouted]). */
     fun official(

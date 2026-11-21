@@ -147,15 +147,14 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
       - 正文不做宽松解码：text、thinking 这类字面文字，下游不会把它们当 JSON 解码，字面的反斜杠写法不是密钥。所以正文里用转义、空格、编码等方式改写过的密钥不检测。检测只认三种形式：原样的，标准 JSON 转义的，以及调用参数宽松解码以后的。
 - **流式增量**：`Delta.Text` 依次拼起来一定是最终正文的前缀；推理和工具调用的预览不作保证，服务端降级时可能不出现在最终回复里，界面以最终的 `ChatResponse` 为准重新渲染。
 - **读的时候已被取消**（Anthropic Messages、Chat Completions、Responses 三条读路径相同）：每次读返回以后，先查调用方是否已被取消，再解析这次读到的行；读到 body 末尾时也是先查，再解析末尾补齐的最后一条事件或整份 JSON。读可能在调用方挂起之前就已做完，这时 `withContext` 直接交回结果、不查取消，所以要自己查。回复读完、判定之前再查一次。已被取消就以取消调用方时用的那个异常结束，不再解析，也不判定这份回复：截断的流不报 `Network`，畸形的最后一条事件或整份 JSON 不报 `BadResponse`。没被取消时分类照旧：截断报 `Network`，畸形报 `BadResponse`。
-- **流的长度上限**（OpenAI 适配器；配置是 `ReplyLimits`，随适配器的构造函数传入，构造时校验）：
-  - 单行 `maxLineBytes` 默认 16 MiB，不含行尾（LF、CR、CRLF），取值 64 KiB 到 `Int.MAX_VALUE`：下限是正常回复里的长事件（Responses 的 `response.completed` 带着整份 response，是一整行 `data:`），上限是一行要能读成一个字符串。整条 `maxReplyBytes` 默认 32 MiB，不小于单行上限。恰好等于上限的行和 body 都能过。
+- **流的长度上限**（两个适配器相同；配置是 `ReplyLimits` 和 `AnthropicReplyLimits`，随适配器的构造函数传入，构造时校验）：
+  - 单行 `maxLineBytes` 默认 16 MiB，不含行尾（LF、CR、CRLF），取值 64 KiB 到 `Int.MAX_VALUE`：下限是正常回复里的长事件（Responses 的 `response.completed` 带着整份 response，是一整行 `data:`；忽略 `stream:true` 的端点回的整份紧凑 JSON 也是一整行），上限是一行要能读成一个字符串。整条 `maxReplyBytes` 默认 32 MiB，不小于单行上限。恰好等于上限的行和 body 都能过。
   - 单行：找到的每一行都查；还没读到行尾的那一截也查，所以永不结束的一行在读过上限的那次读取就失败，不会读到 body 结束；body 结束时没有行尾的最后一行一样。整条：每次读取以后查已经收到的 body 字节数。一次读取取走当时已经到达的字节，所以 body 比上限长、终止事件却在上限以内结束时，过不过取决于终止事件后面的字节是和它一起到的还是后来才到。
   - 超出时报 `BadResponse`，固定文字只写上限的数值（"a line of the reply is longer than N bytes"、"the reply is longer than N bytes"），不引用回复的内容，并设上 `discardsStreamed`：不设的话，这次 attempt 已经流出的前缀（最多 32 MiB）会写成 interrupted 的 `assistant/message`，每次重试一份，最终失败以后还会进模型视图。
   - `BAD_RESPONSE` 照默认可以重试，最坏要下载 (1+5)×32 MiB；重试时模型重新采样，失控的回复下一次未必还会失控。"测试并保存"把超限报成 `BAD_RESPONSE`，不说成"回显了 key"：只有回显的固定文字才算 `CREDENTIAL_ECHOED`。
   - 默认值是估算，没有实测：正常情况下最长的一行是 `response.completed` 或者忽略 `stream:true` 的端点回的整份紧凑 JSON，估计在几 MB 以内；64k 个输出 token 按每个事件只带一个 token 算，整条约 7–15 MB。上限不再放宽是因为 Android 上的内存：正文按每字符 2 字节累积，扩容时新旧数组同时存在，UI 还有一份预览，峰值约为上限的 4–6 倍。
   - 时间是线性的：找行尾时每个字节只看一次，服务端按单字节分片发送也一样。
   - 错误体（64 KiB）和模型列表有各自的读取上限，不受这两项影响。
-  - 已知缺口：Anthropic 适配器还没有上限，成功的流整体和单行都不限，内存随服务端发来的内容增长。
 - blob 按会话存放：每个会话建一个 ChatModel，或者用会话感知的 `BlobSource`，组装时决定。
 
 **线路快照**（`core.model.WireProfile`，随 `ChatRequest.wire` 传给适配器，冻结在 `request/header` 和 `side/request` 里）：

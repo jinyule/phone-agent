@@ -34,19 +34,22 @@ public class AnthropicAdapters internal constructor(
     credentials: CredentialResolver,
     clock: Clock,
     io: CoroutineDispatcher,
+    limits: AnthropicReplyLimits = AnthropicReplyLimits(),
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
      * @param timeouts HTTP timeouts; validated on construction.
      * @param clock wall clock for HTTP-date `retry-after` values.
+     * @param limits how much of a successful reply is read; validated on construction.
      */
     public constructor(
         credentials: CredentialResolver,
         timeouts: AnthropicTimeouts = AnthropicTimeouts(),
         clock: Clock = Clock.System,
-    ) : this(timeouts.client(), credentials, clock, Dispatchers.IO)
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    ) : this(timeouts.client(), credentials, clock, Dispatchers.IO, limits)
 
-    internal val env: AnthropicEnv = AnthropicEnv(HttpTransport(http, io), credentials, clock)
+    internal val env: AnthropicEnv = AnthropicEnv(HttpTransport(http, io, limits), credentials, clock)
 
     /**
      * The model [model] behind [profile], sending [settings] (the ones saved with the profile;
@@ -141,6 +144,33 @@ private val MAX_KEEP_ALIVE = 5.minutes
 
 /** Idle connections a pool that keeps any may hold: OkHttp's default. */
 private const val MAX_IDLE_CONNECTIONS = 5
+
+/**
+ * How much of a successful reply the adapter reads ([HttpReply.lines]), in bytes. A reply past
+ * either limit fails with [ModelError.BadResponse] whose text names the limit and quotes nothing of
+ * the reply, and what the attempt streamed is not kept ([ModelError.discardsStreamed]): a cut-off
+ * prefix of that size would otherwise be logged once per attempt. Both are checked on construction.
+ *
+ * @property maxLineBytes the longest line, its terminator not counted: from 64 KiB (a long event of
+ *   a normal reply, or a whole JSON reply on one line) to [Int.MAX_VALUE] (a line is read as one
+ *   string).
+ * @property maxReplyBytes the most body bytes read, at least [maxLineBytes].
+ */
+public data class AnthropicReplyLimits(
+    val maxLineBytes: Long = DEFAULT_MAX_LINE_BYTES,
+    val maxReplyBytes: Long = DEFAULT_MAX_REPLY_BYTES,
+) {
+    init {
+        require(maxLineBytes >= MIN_LINE_BYTES && maxLineBytes <= Int.MAX_VALUE) {
+            "maxLineBytes must be between $MIN_LINE_BYTES and ${Int.MAX_VALUE}: $maxLineBytes"
+        }
+        require(maxReplyBytes >= maxLineBytes) { "maxReplyBytes must be at least maxLineBytes: $this" }
+    }
+}
+
+private const val MIN_LINE_BYTES = 64L * 1024
+private const val DEFAULT_MAX_LINE_BYTES = 16L * 1024 * 1024
+private const val DEFAULT_MAX_REPLY_BYTES = 32L * 1024 * 1024
 
 /** What every model of one [AnthropicAdapters] shares. */
 internal class AnthropicEnv(
