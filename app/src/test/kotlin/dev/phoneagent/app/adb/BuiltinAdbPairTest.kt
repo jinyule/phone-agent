@@ -3,8 +3,11 @@ package dev.phoneagent.app.adb
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.setup.assertRows
+import dev.phoneagent.core.adb.AdbEndpoint
+import dev.phoneagent.core.adb.AdbIdentity
 import dev.phoneagent.core.adb.AdbServiceFinder
 import dev.phoneagent.core.adb.PairedDevice
+import dev.phoneagent.core.adb.PairingCode
 import dev.phoneagent.core.adb.PairingFailure
 import dev.phoneagent.core.adb.PairingResult
 import kotlinx.coroutines.runBlocking
@@ -20,9 +23,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.io.IOException
-import java.net.ServerSocket
 
-/** [BuiltinAdb.pair] for the setup: the app's own outcome, and nothing of the code in the log. */
+/**
+ * [BuiltinAdb.pair] for the setup: the app's own outcome, and nothing of the code in the log. The pairing
+ * call is a stub that fails as unreachable: no port is opened, so nothing else can answer on it (WP-FLAKY).
+ */
 @RunWith(RobolectricTestRunner::class)
 class BuiltinAdbPairTest {
     @get:Rule
@@ -47,6 +52,10 @@ class BuiltinAdbPairTest {
     }
 
     private val wrap = PlainWrap()
+    private val unreachable = PairingResult.Failed(PairingFailure.UNREACHABLE, "test endpoint")
+
+    /** The identities the stub was asked to pair with, in order. */
+    private val pairedWith = mutableListOf<AdbIdentity>()
     private val file: File by lazy { File(folder.root, "adb/adbkey.sealed") }
 
     private fun adb(): BuiltinAdb =
@@ -57,6 +66,12 @@ class BuiltinAdbPairTest {
             identityName = "test",
             scan = { loopbackScan(IntRange.EMPTY) },
             wirelessDebugging = { true },
+            pairAt = { identity, endpoint, code ->
+                assertEquals(AdbEndpoint(host = "127.0.0.1", port = TEST_PORT), endpoint)
+                assertEquals(PairingCode(CODE), code)
+                pairedWith += identity
+                unreachable
+            },
         )
 
     @Test
@@ -70,10 +85,11 @@ class BuiltinAdbPairTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun `a port nothing answers is unreachable, and nothing is paired`() =
+    fun `a pairing that reaches nothing is unreachable, and nothing is paired`() =
         runBlocking {
             val adb = adb()
-            assertEquals(PairingOutcome.UNREACHABLE, adb.pair(closedPort(), CODE))
+            assertEquals(PairingOutcome.UNREACHABLE, adb.pair(TEST_PORT, CODE))
+            assertEquals(listOf(adb.identity()?.identity?.fingerprint), pairedWith.map { it.fingerprint })
             assertFalse(adb.isPaired)
         }
 
@@ -82,7 +98,8 @@ class BuiltinAdbPairTest {
         runBlocking {
             wrap.sealFailure = IOException("keystore says $SECRET_DETAIL")
             val adb = adb()
-            assertEquals(PairingOutcome.KEY_STORE_FAILED, adb.pair(closedPort(), CODE))
+            assertEquals(PairingOutcome.KEY_STORE_FAILED, adb.pair(TEST_PORT, CODE))
+            assertEquals(emptyList<AdbIdentity>(), pairedWith)
             assertFalse(adb.isPaired)
             val logged = ShadowLog.getLogs().single { "cannot store the adb identity" in it.msg }
             assertTrue(logged.msg, logged.msg.endsWith(": java.io.IOException"))
@@ -94,10 +111,10 @@ class BuiltinAdbPairTest {
     fun `no pairing puts the code in the log`() =
         runBlocking {
             val adb = adb()
-            adb.pair(closedPort(), CODE)
+            adb.pair(TEST_PORT, CODE)
             wrap.sealFailure = IOException("unavailable")
             folder.root.resolve("adb").deleteRecursively()
-            adb().pair(closedPort(), CODE)
+            adb().pair(TEST_PORT, CODE)
             val leaks = ShadowLog.getLogs().filter { CODE in it.msg || CODE in it.throwable?.toString().orEmpty() }
             assertEquals(emptyList<ShadowLog.LogItem>(), leaks)
             assertTrue(ShadowLog.getLogs().any { "pairing: UNREACHABLE" in it.msg })
@@ -105,10 +122,8 @@ class BuiltinAdbPairTest {
 
     private companion object {
         const val TIMEOUT_MS = 30_000L
+        const val TEST_PORT = 12345
         const val CODE = "482913"
         const val SECRET_DETAIL = "alias-7"
-
-        /** A loopback port nothing listens on any more. */
-        fun closedPort(): Int = ServerSocket(0).use { it.localPort }
     }
 }
