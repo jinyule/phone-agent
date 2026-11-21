@@ -59,13 +59,7 @@ public class ToolServer internal constructor(
         tasks: ClientTasks,
         time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
         acceptFailed: (exceptionClass: String) -> Unit = {},
-    ) : this(
-        config,
-        tokens,
-        dispatcher,
-        tasks,
-        Host(time, Dispatchers.IO.limitedParallelism(config.threads), acceptFailed, ::loopback),
-    )
+    ) : this(config, tokens, dispatcher, tasks, serverHost(config, time, acceptFailed))
 
     /**
      * What the server runs on: [time], the [io] its blocking socket calls run on, where accept
@@ -198,6 +192,19 @@ internal const val ACCEPT_PAUSE_MS: Long = 50
 
 /** The longest such wait: each failure in a row doubles it up to this. */
 internal const val ACCEPT_PAUSE_MAX_MS: Long = 1_000
+
+/**
+ * The [ToolServer.Host] the public constructor gives a server: [time], its own view of [io] that runs
+ * at most [ToolServerConfig.threads] of the blocking socket calls at once, [acceptFailed], and [bind]
+ * to make its listening socket. Tests build theirs here as well and pass only a [bind] of their own.
+ */
+internal fun serverHost(
+    config: ToolServerConfig,
+    time: TimeSource.WithComparableMarks,
+    acceptFailed: (exceptionClass: String) -> Unit,
+    bind: (port: Int) -> ServerSocket = ::loopback,
+    io: CoroutineDispatcher = Dispatchers.IO,
+): ToolServer.Host = ToolServer.Host(time, io.limitedParallelism(config.threads), acceptFailed, bind)
 
 private fun loopback(port: Int): ServerSocket = ServerSocket(port, BACKLOG, LOOPBACK)
 
