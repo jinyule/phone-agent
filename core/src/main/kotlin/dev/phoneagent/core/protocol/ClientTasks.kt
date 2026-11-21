@@ -165,7 +165,8 @@ public class ClientTasks(
     private val scope: CoroutineScope,
     /** Where refusals are written before they are answered: its storage's one audit, not closed here. */
     internal val audit: McpAudit,
-    private val config: ClientConfig = ClientConfig(),
+    /** The tasks' settings; the task-level tools' too ([ClientConfig.maxWaitMs]). */
+    internal val config: ClientConfig = ClientConfig(),
     /** The fixed texts of the tasks and their calls; the server's progress messages too. */
     public val texts: ClientTexts = ClientTexts(),
 ) {

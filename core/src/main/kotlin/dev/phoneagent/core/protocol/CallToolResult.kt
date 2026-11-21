@@ -57,11 +57,14 @@ public sealed interface ContentBlock {
  * @property content what the caller reads.
  * @property isError whether the call failed.
  * @property meta the result's `_meta`: keys under [META_PREFIX].
+ * @property structuredContent the same result as one JSON object, or `null` (left out): a
+ *   task-level report, whose text content is this object serialized (2025-06-18 §Structured Content).
  */
 public data class CallToolResult(
     val content: List<ContentBlock>,
     val isError: Boolean,
     val meta: JsonObject,
+    val structuredContent: JsonObject? = null,
 ) {
     /** The result object. */
     public fun toJson(): JsonObject =
@@ -69,6 +72,7 @@ public data class CallToolResult(
             put("content", buildJsonArray { content.forEach { add(it.toJson()) } })
             put("isError", isError)
             put("_meta", meta)
+            structuredContent?.let { put("structuredContent", it) }
         }
 
     /** Projection of a recorded call (D11). */

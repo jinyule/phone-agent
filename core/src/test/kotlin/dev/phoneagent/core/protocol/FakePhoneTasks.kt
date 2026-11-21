@@ -1,0 +1,72 @@
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.SessionFormat
+import dev.phoneagent.core.session.SessionHeader
+import dev.phoneagent.core.session.SessionLog
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnStarted
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** A phone whose tasks are fakes: [run] answers [outcome], [find] hands out the tasks made by [task]. */
+internal class FakePhone : PhoneTasks {
+    var outcome: TaskRunOutcome = TaskRunOutcome.Busy
+    var gate: suspend () -> Unit = {}
+    val runs = mutableListOf<TaskRunRequest>()
+    val found = mutableListOf<TaskId>()
+    private val tasks = mutableMapOf<TaskId, FakeTask>()
+    val cancels: Int get() = tasks.values.sumOf { it.cancels }
+
+    fun task(
+        id: String,
+        phase: Phase,
+    ): FakeTask = FakeTask(TaskId(id), MutableStateFlow(phase)).also { tasks[it.id] = it }
+
+    /** [find] no longer hands out [id], as when the user opened a new task on the phone. */
+    fun forget(id: String) {
+        tasks.remove(TaskId(id))
+    }
+
+    override suspend fun run(request: TaskRunRequest): TaskRunOutcome {
+        gate()
+        runs += request
+        return outcome
+    }
+
+    override fun find(id: TaskId): TaskHandle? {
+        found += id
+        return tasks[id]
+    }
+}
+
+internal class FakeTask(
+    override val id: TaskId,
+    val phaseFlow: MutableStateFlow<Phase>,
+) : TaskHandle {
+    var cancels = 0
+    var onLog: () -> Unit = {}
+
+    override val phase: StateFlow<Phase> get() = phaseFlow
+
+    override suspend fun log(): SessionLog {
+        onLog()
+        return SessionLog(
+            SessionHeader(
+                version = SessionFormat.CURRENT_VERSION,
+                sessionId = SessionId("s"),
+                taskId = id,
+                createdAt = 0,
+            ),
+            listOf(SessionRecord(1, 5, TurnStarted(1))),
+        )
+    }
+
+    override suspend fun cancel() {
+        cancels += 1
+        phaseFlow.value = Phase.Stopped(StopCause.USER)
+    }
+}

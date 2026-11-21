@@ -1,0 +1,229 @@
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.tool.ToolArguments
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.io.IOException
+import java.math.BigDecimal
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * A task-level refusal as the audit file names it: `task/` and the name of its [TaskTexts] field.
+ */
+internal enum class TaskRefusal(
+    override val key: String,
+) : AuditKey {
+    BUSY("task/busy"),
+    CLIENT_BUSY("task/clientBusy"),
+    NO_TASK("task/noTask"),
+    INVALID_ARGS("task/invalidArgs"),
+    NO_MODEL("task/noModel"),
+    KEY_MISSING("task/keyMissing"),
+    STORAGE("task/storage"),
+    UNEXPECTED("task/unexpected"),
+}
+
+/**
+ * Answers the task-level calls ([TaskTools]) from the phone's tasks ([phone]), never as
+ * steps of the computer's tool task: of [client], the server's tasks of the computer's tool calls,
+ * only its settings, pause, texts and audit file are used. Each call's work runs in [scope] from
+ * [submit] on, so a client that gives up only stops waiting for it: a `task_run` or `task_cancel`
+ * under way is not cut in half. Closing the server cancels [scope], and with it what still runs.
+ *
+ * - Arguments are checked against the tool's schema ([TaskTools.listed] for the client's
+ *   [ClientConfig]) first.
+ * - `task_run`: refused while the server is paused ([ClientTasks.paused]: the user stopped the
+ *   computer), else
+ *   [PhoneTasks.run]; started, it is answered with the task's report.
+ * - `task_status`, `task_wait`, `task_cancel` take only a task [PhoneTasks.find] gives, so only one
+ *   the computer started and the phone still has; they are answered with its report once
+ *   [TaskHandle.cancel] returned, or the wait ended: the task no longer [Phase.Running] (done,
+ *   idle, stopped, or waiting for the user), or `timeoutMs` passed (`timedOut`).
+ * - A report is one JSON object, the call's structured content, and its text content serialized.
+ *   Its phase is read before its log ([TaskReport.of]); a log that cannot be read is an internal
+ *   error, since nothing else may stand in for it.
+ * - A refusal ([TaskTexts], [ClientTexts.paused]) is an error result with its fixed text, sent only
+ *   once its line is in the client's audit file, else an internal error. Its line names the task only for
+ *   [TaskRunOutcome.ClientBusy], whose id the refusal gives; never the call's arguments.
+ */
+internal class TaskCalls(
+    private val phone: PhoneTasks,
+    private val client: ClientTasks,
+    private val scope: CoroutineScope,
+    private val texts: TaskTexts = TaskTexts(),
+) {
+    private val schemas = TaskTools.listed(client.config).associate { it.def.name to it.def.parameters }
+
+    /** [call], one of the [TaskTools], under way. */
+    fun submit(call: McpOutcome.Call): ClientCall = TaskCall(scope.async { answer(call) })
+
+    private suspend fun answer(call: McpOutcome.Call): ClientAnswer {
+        val args = call.arguments
+        if (ToolArguments.problems(schemas.getValue(call.tool), args).isNotEmpty()) {
+            return refuse(call, TaskRefusal.INVALID_ARGS, texts.invalidArgs)
+        }
+        return when (call.tool) {
+            TaskTools.RUN -> run(call, args)
+            TaskTools.WAIT -> handled(call, args) { wait(it, args) }
+            TaskTools.CANCEL -> handled(call, args) { cancel(it) }
+            else -> handled(call, args) { report(it, timedOut = null) }
+        }
+    }
+
+    private suspend fun run(
+        call: McpOutcome.Call,
+        args: JsonObject,
+    ): ClientAnswer {
+        if (client.paused.value) return refuse(call, RefusalText.PAUSED, client.texts.paused)
+        val request =
+            TaskRunRequest(
+                (args.getValue("prompt") as JsonPrimitive).content,
+                (args["unattended"] as JsonPrimitive?)?.content == "true",
+                number(args, "maxSteps")?.intValueExact(),
+            )
+        return when (val outcome = phone.run(request)) {
+            is TaskRunOutcome.Started -> {
+                report(outcome.handle, timedOut = null)
+            }
+
+            TaskRunOutcome.Busy -> {
+                refuse(call, TaskRefusal.BUSY, texts.busy)
+            }
+
+            is TaskRunOutcome.ClientBusy -> {
+                refuse(call, TaskRefusal.CLIENT_BUSY, texts.clientBusyFor(outcome.taskId), outcome.taskId)
+            }
+
+            is TaskRunOutcome.Unavailable -> {
+                unavailable(call, outcome.reason)
+            }
+        }
+    }
+
+    /** [answer] for the task the call names, or [TaskTexts.noTask] when the computer may not follow it. */
+    private suspend fun handled(
+        call: McpOutcome.Call,
+        args: JsonObject,
+        answer: suspend (TaskHandle) -> ClientAnswer,
+    ): ClientAnswer {
+        val handle = taskIdOf((args.getValue("taskId") as JsonPrimitive).content)?.let(phone::find)
+        return if (handle == null) refuse(call, TaskRefusal.NO_TASK, texts.noTask) else answer(handle)
+    }
+
+    private suspend fun wait(
+        handle: TaskHandle,
+        args: JsonObject,
+    ): ClientAnswer {
+        val timeoutMs = number(args, "timeoutMs")?.longValueExact() ?: TaskTools.defaultWaitMs(client.config)
+        val settled = withTimeoutOrNull(timeoutMs) { handle.phase.first { it !is Phase.Running } }
+        return report(handle, timedOut = settled == null)
+    }
+
+    private suspend fun cancel(handle: TaskHandle): ClientAnswer {
+        handle.cancel()
+        return report(handle, timedOut = null)
+    }
+
+    /** The report of [handle]: its phase, then its log. */
+    private suspend fun report(
+        handle: TaskHandle,
+        timedOut: Boolean?,
+    ): ClientAnswer {
+        val phase = handle.phase.value
+        val log =
+            try {
+                handle.log()
+            } catch (
+                @Suppress("SwallowedException") unreadable: IOException,
+            ) {
+                // A log that cannot be read has no report; its message may name files.
+                return INTERNAL
+            }
+        val report = TaskReport.of(log, phase).copy(timedOut = timedOut).toJson()
+        return ClientAnswer.Result(
+            CallToolResult(listOf(ContentBlock.Text(report.toString())), isError = false, NO_META, report),
+        )
+    }
+
+    /** [text], refused as [key], once its line (naming [task]) is in the audit file; else an internal error. */
+    private suspend fun refuse(
+        call: McpOutcome.Call,
+        key: AuditKey,
+        text: String,
+        task: TaskId? = null,
+    ): ClientAnswer =
+        if (client.audit.refused(call, key, task)) {
+            ClientAnswer.Result(CallToolResult(listOf(ContentBlock.Text(text)), isError = true, NO_META))
+        } else {
+            INTERNAL
+        }
+
+    private suspend fun unavailable(
+        call: McpOutcome.Call,
+        reason: TaskRunOutcome.Unavailable.Reason,
+    ): ClientAnswer =
+        when (reason) {
+            TaskRunOutcome.Unavailable.Reason.NO_MODEL -> refuse(call, TaskRefusal.NO_MODEL, texts.noModel)
+            TaskRunOutcome.Unavailable.Reason.KEY_MISSING -> refuse(call, TaskRefusal.KEY_MISSING, texts.keyMissing)
+            TaskRunOutcome.Unavailable.Reason.STORAGE -> refuse(call, TaskRefusal.STORAGE, texts.storage)
+            TaskRunOutcome.Unavailable.Reason.UNEXPECTED -> refuse(call, TaskRefusal.UNEXPECTED, texts.unexpected)
+        }
+}
+
+/**
+ * A task-level call whose [work] runs on its own: [answer] waits for it, [cancel] (the client gave
+ * up) ends that wait with [ClientAnswer.GivenUp], not the work. The answer is given once: asked
+ * again, it is an internal error.
+ */
+private class TaskCall(
+    private val work: Deferred<ClientAnswer>,
+) : ClientCall {
+    private val gaveUp = CompletableDeferred<Unit>()
+    private val given = AtomicBoolean(false)
+
+    /** Task-level calls send no progress: they never wait on the phone's user themselves. */
+    override val waitingFor: WaitReason? get() = null
+
+    override suspend fun answer(): ClientAnswer {
+        val answer =
+            select {
+                gaveUp.onAwait { ClientAnswer.GivenUp }
+                work.onAwait { it }
+            }
+        return if (answer == ClientAnswer.GivenUp || given.compareAndSet(false, true)) answer else INTERNAL
+    }
+
+    override suspend fun cancel() {
+        gaveUp.complete(Unit)
+    }
+}
+
+/** The task id [value] names, or `null` when it is no task id (blank, too long, control characters). */
+private fun taskIdOf(value: String): TaskId? =
+    try {
+        TaskId(value)
+    } catch (
+        @Suppress("SwallowedException") invalid: IllegalArgumentException,
+    ) {
+        // No task has such an id: the call is answered as for an unknown task.
+        null
+    }
+
+/** The number at [key] of checked arguments, exactly as written (`1.0` and `1e3` are integers too). */
+private fun number(
+    args: JsonObject,
+    key: String,
+): BigDecimal? = (args[key] as JsonPrimitive?)?.let { BigDecimal(it.content) }
+
+private val NO_META = JsonObject(emptyMap())
+private val INTERNAL = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))
