@@ -102,6 +102,23 @@ class BearerGapTest {
         )
     }
 
+    /**
+     * A letter outside the BMP is no gap, though the low 16 bits of its code point are a
+     * White_Space character: U+12000 (U+2000 EN QUAD) and U+10020 (U+0020 SPACE).
+     */
+    @Test
+    fun `a letter outside the BMP after the word is no gap`() {
+        assertAll(
+            listOf(0x12000, 0x10020).map { point ->
+                {
+                    assertEquals(Character.OTHER_LETTER, Character.getType(point).toByte(), "$point")
+                    val shown = "Bearer${text(point)}tok rest"
+                    assertEquals(shown, SHAPES.text(shown), "$point")
+                }
+            },
+        )
+    }
+
     /** Each kind of gap and a quoted token, each alone in a short text. */
     @Test
     fun `a token after a format or control character or in quotes is masked`() {
