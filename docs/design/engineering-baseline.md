@@ -91,7 +91,7 @@ phone-agent/
 | L9 性能 | kotlinx-benchmark 测 core 的格式化和压缩；Macrobenchmark 测冷启动 | 主干 | P2 |
 
 **覆盖率（Kover）**：
-- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent`、`core.protocol`（含 `core.protocol.http`）要求分支覆盖 100%（安全判定、主循环和 ToolServer 的边界校验是最不能出错的地方）。
+- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent`、`core.protocol`（含 `core.protocol.http`）、`core.model.chatgpt` 要求分支覆盖 100%（安全判定、主循环、ToolServer 的边界校验和 ChatGPT 登录令牌的处理是最不能出错的地方）。
 - `app` 不设门槛，只出报告。
 - 豁免必须用注解 `@ExcludeFromCoverage(reason = "...")`，reason 不能为空，由测试检查。
 
