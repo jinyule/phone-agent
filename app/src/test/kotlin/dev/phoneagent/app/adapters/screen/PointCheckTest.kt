@@ -1,0 +1,243 @@
+package dev.phoneagent.app.adapters.screen
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+
+private const val OTHER_APP = "com.example.other"
+
+/**
+ * A screen shown when a press is planned ([planned]) and the one shown when it is made ([acted]);
+ * [long] for a long press.
+ */
+private class PointCase(
+    val name: String,
+    val long: Boolean,
+    val planned: () -> Unit,
+    val acted: () -> Unit,
+)
+
+/**
+ * A touch at a point goes ahead only when what would take it there is what the screen it was
+ * planned on, and the one the policy judged it on, show there: the innermost elements at the point
+ * that take a touch of its kind (short: clickable; long: clickable or long-clickable; not
+ * disabled), told by the pairing, and the top-most window at the point. Else it is stale (MOVED)
+ * and nothing is touched; a screen the port has forgotten makes it FORGOTTEN. This holds for a
+ * press by ref that no element on the way up takes, pressed as a gesture at the element's center,
+ * and for a tap at a point.
+ */
+@RunWith(AndroidJUnit4::class)
+class PointCheckTest {
+    private val host = FakeHost()
+
+    /** The label's center, (500, 500) in pixels: (500, 250) in 0–999 coordinates. */
+    private val center = Target.Point(500, 250)
+    private val aroundCenter = Rect(450, 480, 550, 520)
+
+    private fun label(): AccessibilityNodeInfo =
+        node("android.widget.TextView", Rect(200, 450, 800, 550)) {
+            text = "Delete"
+            viewIdResourceName = "$APP:id/label"
+        }
+
+    /** A row that takes no touch, holding the label and then [extra] nodes, which are on top. */
+    private fun row(vararg extra: AccessibilityNodeInfo): AccessibilityNodeInfo =
+        node("android.widget.LinearLayout", Rect(0, 400, 1000, 600)) {
+            viewIdResourceName = "$APP:id/row"
+        }.with(label(), *extra)
+
+    /** A view with no text of its own at [bounds], set up by [setup]. */
+    private fun badge(
+        bounds: Rect = aroundCenter,
+        setup: AccessibilityNodeInfo.() -> Unit,
+    ): AccessibilityNodeInfo =
+        node("android.widget.ImageView", bounds) {
+            viewIdResourceName = "$APP:id/badge"
+            setup()
+        }
+
+    /** A clickable view at the point, around [inner], disabled unless [enabled]. */
+    private fun frame(
+        enabled: Boolean,
+        inner: AccessibilityNodeInfo,
+    ): AccessibilityNodeInfo =
+        node("android.widget.FrameLayout", Rect(420, 470, 580, 530)) {
+            viewIdResourceName = "$APP:id/frame"
+            isClickable = true
+            isEnabled = enabled
+        }.with(inner)
+
+    /** Another app's window over the whole display, holding [content]. */
+    private fun popup(vararg content: AccessibilityNodeInfo): AccessibilityWindowInfo =
+        window(node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER_APP).with(*content), id = 2, layer = 2)
+
+    private val plain = { host.show(row()) }
+
+    /** Changes after which something else at the point would take the touch. */
+    private val moved =
+        listOf(
+            PointCase("a control comes up at the point", long = false, plain) {
+                host.show(row(badge { isClickable = true }))
+            },
+            PointCase("another app's window with a button over the point", long = false, plain) {
+                host.show(row(), extra = listOf(popup(button("OK", aroundCenter, pkg = OTHER_APP))))
+            },
+            PointCase("another app's window over the point that takes nothing there", long = false, plain) {
+                host.show(row(), extra = listOf(popup()))
+            },
+            PointCase(
+                "the control at the point is enabled",
+                long = false,
+                planned = {
+                    host.show(
+                        row(
+                            badge {
+                                isClickable = true
+                                isEnabled = false
+                            },
+                        ),
+                    )
+                },
+                acted = { host.show(row(badge { isClickable = true })) },
+            ),
+            PointCase("a control that takes long clicks only comes up at the point", long = true, plain) {
+                host.show(row(badge { isLongClickable = true }))
+            },
+        )
+
+    /** Changes after which what would take the touch at the point is what it was. */
+    private val kept =
+        listOf(
+            PointCase("nothing changed", long = false, plain, plain),
+            PointCase("a control comes up elsewhere", long = false, plain) {
+                host.show(row(badge(Rect(0, 1500, 100, 1600)) { isClickable = true }))
+            },
+            PointCase("a control that takes long clicks only comes up at the point", long = false, plain) {
+                host.show(row(badge { isLongClickable = true }))
+            },
+            PointCase(
+                "a control around the point is disabled, the one inside it still takes clicks",
+                long = false,
+                planned = { host.show(row(frame(enabled = true, badge { isClickable = true }))) },
+                acted = { host.show(row(frame(enabled = false, badge { isClickable = true }))) },
+            ),
+        )
+
+    /**
+     * Reads another screen first, so that the refs of the planned one are not the places of its
+     * elements in a read. Then shows [case]'s planned screen and reads it, then, with [judged], that
+     * screen and reads it as the one the policy judged the press on, then shows the acted one and
+     * presses the label: by ref, or at its center by coordinates when [atPoint].
+     */
+    private suspend fun TestScope.press(
+        case: PointCase,
+        atPoint: Boolean,
+        judged: (() -> Unit)? = null,
+    ): ActionOutcome {
+        val port = mainPort(host)
+        host.show(node("android.widget.TextView", Rect(0, 100, 1000, 200)) { text = "Welcome" })
+        port.snapshot()
+        case.planned()
+        val planned = port.snapshot()
+        val allowed =
+            judged?.let {
+                it()
+                port.snapshot().id
+            }
+        case.acted()
+        host.gestures.clear()
+        val target = if (atPoint) center else Target.Ref(planned.elements.single { it.resourceId == "label" }.ref)
+        return port.act(UiAction.Tap(target, case.long), planned.id, allowed)
+    }
+
+    /** How [cases] went, pressed as [atPoint] says: each one's status and gestures. */
+    private suspend fun TestScope.pressEach(
+        cases: List<PointCase>,
+        atPoint: Boolean,
+        judged: (() -> Unit)? = null,
+    ): List<String> =
+        cases.map { case ->
+            val outcome = press(case, atPoint, judged)
+            "${case.name}: ${outcome.status}, gestures ${host.gestures.map { (_, strokes) -> strokes.single().points }}"
+        }
+
+    /** A press by ref is aimed at the label's center cell (499, 249), as a tap there. */
+    private fun pixelAt(atPoint: Boolean): PixelPoint =
+        if (atPoint) GEOMETRY.toPixel(center) else PixelPoint(499.5f, 499f)
+
+    @Test
+    fun aPressAtTheCenterIsStaleWhenSomethingElseThereWouldTakeIt() =
+        runTest {
+            val stale = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+
+            val seen = pressEach(moved, atPoint = false)
+
+            assertEquals(moved.map { "${it.name}: $stale, gestures []" }, seen)
+        }
+
+    @Test
+    fun aTapAtAPointIsStaleWhenSomethingElseThereWouldTakeIt() =
+        runTest {
+            val stale = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+
+            val seen = pressEach(moved, atPoint = true)
+
+            assertEquals(moved.map { "${it.name}: $stale, gestures []" }, seen)
+        }
+
+    @Test
+    fun aPressAtTheCenterGoesAheadWhenWhatWouldTakeItThereIsAsPlanned() =
+        runTest {
+            val seen = pressEach(kept, atPoint = false)
+
+            assertEquals(kept.map { "${it.name}: Ok, gestures [[${pixelAt(false)}]]" }, seen)
+        }
+
+    @Test
+    fun aTapAtAPointGoesAheadWhenWhatWouldTakeItThereIsAsPlanned() =
+        runTest {
+            val seen = pressEach(kept, atPoint = true)
+
+            assertEquals(kept.map { "${it.name}: Ok, gestures [[${pixelAt(true)}]]" }, seen)
+        }
+
+    @Test
+    fun aTouchIsCheckedAgainstTheScreenThePolicyJudgedToo() =
+        runTest {
+            // The policy judged S′, with another app's button over the point; the screen is back
+            // to the planned one since.
+            val overS = { host.show(row(), extra = listOf(popup(button("OK", aroundCenter, pkg = OTHER_APP)))) }
+            val stale = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+            val back = PointCase("back to the planned screen", long = false, plain, plain)
+
+            val seen = listOf(false, true).flatMap { atPoint -> pressEach(listOf(back), atPoint, judged = overS) }
+
+            assertEquals(List(2) { "${back.name}: $stale, gestures []" }, seen)
+        }
+
+    @Test
+    fun aTapAtAPointPlannedOnAForgottenScreenIsStale() =
+        runTest {
+            host.show(row())
+            val port = mainPort(host)
+            val planned = port.snapshot()
+
+            val forgottenPlan = port.act(UiAction.Tap(center), SnapshotId("s99"))
+            val forgottenJudged = port.act(UiAction.Tap(center), planned.id, SnapshotId("s99"))
+
+            val stale = ActionOutcome.Status.StaleRef(StaleReason.FORGOTTEN)
+            assertEquals(listOf(stale, stale), listOf(forgottenPlan.status, forgottenJudged.status))
+            assertEquals(emptyList<Any>(), host.gestures)
+        }
+}

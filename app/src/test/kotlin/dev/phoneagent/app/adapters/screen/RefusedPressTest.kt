@@ -5,6 +5,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
@@ -185,25 +186,33 @@ class RefusedPressTest {
         }
 
     @Test
-    fun withNothingToTakeThePressOnEitherScreenItIsStillATouchAtTheCenter() =
+    fun withNothingToTakeThePressOnEitherScreenItIsATouchAtTheCenterUnlessAWindowCameOverIt() =
         runTest {
-            // The known gap of phase1 §3.3 (M2): the center is not checked; unchanged here. The
-            // touch is at the label's center cell (499, 249), as a tap there, on the 1000 x 2000
+            // The sibling over the center was there when the press was planned; the window came since.
+            // The touch is at the label's center cell (499, 249), as a tap there, on the 1000 x 2000
             // display.
             val failures =
                 cells.flatMap { cell ->
                     val screen = Screen(cell, clickableRow = false)
                     val outcome = press(cell, screen)
-                    val gesture = screen.host.gestures.singleOrNull()
+                    val touched = cell.layout != Layout.NEW_WINDOW
+                    val status =
+                        if (touched) {
+                            ActionOutcome.Status.Ok
+                        } else {
+                            ActionOutcome.Status.StaleRef(
+                                StaleReason.MOVED,
+                            )
+                        }
+                    val touches = if (touched) listOf(listOf(PixelPoint(499.5f, 499f))) else emptyList()
+                    val made = screen.host.gestures.map { (_, strokes) -> strokes.single().points }
                     listOfNotNull(
-                        "Ok, got ${outcome.status}".takeUnless { outcome.status == ActionOutcome.Status.Ok },
+                        "$status, got ${outcome.status}".takeUnless { outcome.status == status },
                         "no node action".takeUnless {
                             screen.row.log.actions
                                 .isEmpty() && !screen.othersTouched()
                         },
-                        "one touch at the center, got ${screen.host.gestures}".takeUnless {
-                            gesture?.second?.single()?.points == listOf(PixelPoint(499.5f, 499f))
-                        },
+                        "touches $touches, got $made".takeUnless { made == touches },
                     ).map { "$cell: $it" }
                 }
 

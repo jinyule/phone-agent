@@ -47,8 +47,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * counts them on the screen the call names. A tap, typing or scrolling names the plan screen, by
  * ref, by point or with no target alike: the rules refuse, before approval, any screen but the
  * newest recorded one (`call.stale_screen`). The executor finds a ref again among that screen's
- * elements as it was read; a point, or no target, is pressed on the live display, counting on no
- * recorded one. A swipe or a key names no screen, so the newest screen serves it as well.
+ * elements as it was read; a point, or no target, names no element, and what takes a tap at a
+ * point is shown at every detail. A swipe or a key names no screen, so the newest screen serves it
+ * as well.
  *
  * The screen a call is allowed on ([Ruling.Run.judged]: the one of its first verdict, or the S'
  * of the re-check that allowed it, none when that read failed) goes with it to the screen port

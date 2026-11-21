@@ -68,10 +68,11 @@ internal class Actuator(
     /**
      * Taps (or long-presses) an element: the click (long click) action of [press], the node the press
      * goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the element's
-     * center as the policy judged the press (`ActionRun.press`). A press
-     * given to [press] is never followed by a gesture (ADR 2026-11-12-no-touch-after-refused-press):
-     * the policy judged [press], not what a touch at the center would reach (a sibling over it, a
-     * window come since). Apps may answer the action `false` although it ran, so a `false` after
+     * center as the policy judged the press (`ActionRun.press`), which the caller checked first for
+     * what takes a touch there ([PointCheck]). A press given to [press] is never followed by a
+     * gesture (ADR 2026-11-12-no-touch-after-refused-press): the policy judged [press], not what a
+     * touch at the center would reach (a sibling over it, a window come since). Apps may answer the
+     * action `false` although it ran, so a `false` after
      * which [probe] sees a change is done; any other `false` is [Result.NotDone], saying it may have
      * happened when the answer took [ScreenTimings.clickUncertainMs] or longer (the platform gave up
      * waiting), else that the app refused it. The touch may come back for a `false` answered quickly
@@ -365,9 +366,10 @@ internal object NodeActions {
      * Where a press by ref on [aim] goes in [read], the action's read at [detail]: [Press.To] the
      * element [pressTarget] gives it to in [read] when that is the element the same rule gives it
      * to on the planned snapshot, and on the one the policy judged when that is another
-     * ([Aim.AtElement.plans]; both none: a press at the center), else [Press.Elsewhere]. The fresh
-     * element is told for an element of each by that screen's [Planned.carried], the pairing the
-     * ref was found by there.
+     * ([Aim.AtElement.plans]; both none: a touch at the center, when it would reach there what
+     * each of those screens shows, [PointCheck]), else [Press.Elsewhere]. The fresh element is told
+     * for an element of each by that screen's [Planned.carried], the pairing the ref was found by
+     * there.
      */
     fun press(
         aim: Aim.AtElement,
@@ -382,7 +384,9 @@ internal object NodeActions {
                 val expected = pressTarget(planned.element, planned.elements, long)
                 if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
-        return if (agrees) Press.To(actual) else Press.Elsewhere
+        val reaches =
+            actual != null || PointCheck.holds(aim.plans.map(Planned::seen), read, PointCheck.center(aim.element, long))
+        return if (agrees && reaches) Press.To(actual) else Press.Elsewhere
     }
 
     /**

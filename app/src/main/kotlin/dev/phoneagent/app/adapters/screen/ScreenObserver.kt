@@ -93,7 +93,7 @@ internal class ScreenObserver(
                 detail = detail,
                 touch = geometry.touch,
             )
-        history.put(Observed(snapshot, detail, carried.tree))
+        history.put(Observed(snapshot, detail, carried.tree, read.windowBounds))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
     }
 

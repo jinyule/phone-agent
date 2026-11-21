@@ -25,7 +25,8 @@ class DiffBaseTest {
             host.show(button("Bob", Rect(0, 1000, 500, 1100)))
             repeat(ScreenTimings().snapshotsKept) { port.snapshot() }
 
-            val outcome = port.act(UiAction.Tap(Target.Point(250, 525)), on = s1.id)
+            // A swipe: a tap at a point would be checked against s1, and is stale when it is forgotten.
+            val outcome = port.act(UiAction.Swipe(Target.Point(250, 525), Target.Point(250, 700), 300), on = s1.id)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertNull(outcome.diff)

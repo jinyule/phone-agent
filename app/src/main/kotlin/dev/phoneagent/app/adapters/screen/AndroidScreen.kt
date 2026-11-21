@@ -122,7 +122,8 @@ internal class AndroidScreen(
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
                 val screens = NamedScreens(on, planned, allowed)
-                when (val resolved = Aims.resolve(targetOf(action), screens, baseline.read, geometry)) {
+                val tap = action is UiAction.Tap
+                when (val resolved = Aims.resolve(targetOf(action), tap, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         ActionRun(parts, host, geometry, baseline, base?.snapshot).perform(action, resolved.aim)
                     }

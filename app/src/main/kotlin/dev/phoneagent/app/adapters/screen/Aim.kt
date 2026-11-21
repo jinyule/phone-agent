@@ -26,10 +26,16 @@ internal sealed interface Aim {
         val plans: List<Planned> get() = listOfNotNull(planned, judged)
     }
 
-    /** A pixel; [windowPackage] is the package of the top-most window under it, or `null`. */
+    /**
+     * A pixel; [windowPackage] is the package of the top-most window under it, or `null`. A tap
+     * there was aimed at [point] (0–999) and must reach what each of [screens] shows there
+     * ([PointCheck]); for other actions [screens] is empty.
+     */
     class AtPixel(
         val pixel: PixelPoint,
         val windowPackage: String?,
+        val point: Target.Point,
+        val screens: List<Seen>,
     ) : Aim
 
     /** No explicit target: the focused field, the main list, the whole display. */
@@ -39,16 +45,21 @@ internal sealed interface Aim {
 /**
  * The element [ref] of the snapshot [on] an action was planned on, among the [elements] that
  * snapshot shows; [carried] holds, for each element of the fresh read, the ref of the planned
- * screen's element it is ([RefMatcher.Match.Found.carried]), or `null` for none.
+ * screen's element it is ([RefMatcher.Match.Found.carried]), or `null` for none; [windows] are
+ * that snapshot's windows ([Observed.windows]).
  */
 internal class Planned(
     val on: SnapshotId,
     val ref: ElementRef,
     val elements: List<UiElement>,
     val carried: List<ElementRef?>,
+    val windows: List<Pair<Int, Rect>>,
 ) {
     /** The element [ref] as the planned snapshot shows it. */
     val element: UiElement get() = elements.first { it.ref == ref }
+
+    /** This screen as a gesture at the center of [element] is checked against the fresh read. */
+    val seen: Seen get() = Seen(elements, windows, carried)
 }
 
 /**
@@ -90,7 +101,17 @@ internal class NamedScreens(
     val on: SnapshotId?,
     val planned: Observed?,
     val judged: JudgedScreen,
-)
+) {
+    /**
+     * Those of these screens the port remembers, the planned one first, each paired with [read] as
+     * a ref would be found ([RefCarrier.pair]), to check a touch at a point against ([PointCheck]).
+     */
+    fun seen(read: TreeRead): List<Seen> =
+        listOfNotNull(planned, (judged as? JudgedScreen.Other)?.observed).map { screen ->
+            val paired = RefCarrier.pair(screen.tree, read.nodes)
+            Seen(screen.snapshot.elements, screen.windows, RefCarrier.refsOf(screen.tree, read.nodes, paired))
+        }
+}
 
 /** Result of [Aims.resolve]. */
 internal sealed interface Resolution {
@@ -118,10 +139,13 @@ internal object Aims {
     /**
      * Resolves [target] against [read]. A ref is found on the snapshot the action was planned on
      * ([NamedScreens.on]), and, when the policy judged another screen ([NamedScreens.judged]), on
-     * that one too, which must give it to the same element of [read] ([alsoJudged]).
+     * that one too, which must give it to the same element of [read] ([alsoJudged]). A point a
+     * tap ([tap]) is aimed at carries those screens, to be checked before the touch
+     * ([PointCheck]); either one forgotten makes the tap stale (FORGOTTEN).
      */
     fun resolve(
         target: Target?,
+        tap: Boolean,
         screens: NamedScreens,
         read: TreeRead,
         geometry: DisplayGeometry,
@@ -133,7 +157,23 @@ internal object Aims {
 
             is Target.Point -> {
                 val pixel = geometry.toPixel(target)
-                Resolution.Aimed(Aim.AtPixel(pixel, windowPackageAt(read, pixel)))
+                val forgotten =
+                    (screens.on != null && screens.planned == null) || screens.judged == JudgedScreen.Forgotten
+                when {
+                    !tap -> {
+                        Resolution.Aimed(Aim.AtPixel(pixel, windowPackageAt(read, pixel), target, emptyList()))
+                    }
+
+                    forgotten -> {
+                        Resolution.Stale(StaleReason.FORGOTTEN)
+                    }
+
+                    else -> {
+                        Resolution.Aimed(
+                            Aim.AtPixel(pixel, windowPackageAt(read, pixel), target, screens.seen(read)),
+                        )
+                    }
+                }
             }
 
             is Target.Ref -> {
@@ -161,7 +201,7 @@ internal object Aims {
             else -> {
                 when (val match = RefMatcher.match(planned, target.ref, read)) {
                     is RefMatcher.Match.Found -> {
-                        val shown = Planned(on, target.ref, planned.snapshot.elements, match.carried)
+                        val shown = Planned(on, target.ref, planned.snapshot.elements, match.carried, planned.windows)
                         alsoJudged(match.element, shown, judged, read)
                     }
 
@@ -194,7 +234,7 @@ internal object Aims {
         return when (val match = RefMatcher.match(judged.observed, planned.ref, read)) {
             is RefMatcher.Match.Found -> {
                 if (match.element === element) {
-                    val shown = Planned(screen.id, planned.ref, screen.elements, match.carried)
+                    val shown = Planned(screen.id, planned.ref, screen.elements, match.carried, judged.observed.windows)
                     Resolution.Aimed(Aim.AtElement(element, planned, shown))
                 } else {
                     Resolution.Stale(StaleReason.MOVED)

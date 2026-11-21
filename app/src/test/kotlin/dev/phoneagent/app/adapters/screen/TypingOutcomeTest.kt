@@ -85,7 +85,11 @@ class TypingOutcomeTest {
                 true,
                 identity,
             )
-        val aim = Aim.AtElement(read, Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref)))
+        val aim =
+            Aim.AtElement(
+                read,
+                Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref), emptyList()),
+            )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)
     }

@@ -225,7 +225,11 @@ class AgentDisplayInputTest {
         val element = UiElement(ElementRef("e1"), ElementRole.INPUT, bounds = Bounds(0, 100, 999, 150))
         val identity = ElementIdentity(1, ElementRole.INPUT, resourceId = null, name = "Amount", context = null)
         val read = ReadElement(element, NodeTarget(field, Rect(bounds)), NodePlace(1, APP, null, 0), true, identity)
-        val aim = Aim.AtElement(read, Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref)))
+        val aim =
+            Aim.AtElement(
+                read,
+                Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref), emptyList()),
+            )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)
     }

@@ -97,6 +97,12 @@ internal class ActionRun(
                 moved("a point planned on ${compareWith?.id}", resizedFrom(compareWith, geometry))
             }
 
+            action is UiAction.Tap && aim is Aim.AtPixel &&
+                !PointCheck.holds(aim.screens, before, Touch(aim.point, aim.pixel, action.long)) -> {
+                // Only the coordinates and the reason: nothing of what the screen shows.
+                moved("the tap at (${aim.point.x},${aim.point.y})", "what takes it there")
+            }
+
             else -> {
                 ChangeWatch.watching(host.events, displayId, timings) { watch ->
                     watch.ignore(before.systemBars)
@@ -159,45 +165,47 @@ internal class ActionRun(
 
     /**
      * Presses [aim] where the planned snapshot, and the judged one, give the press
-     * ([NodeActions.press]); a press the fresh read gives elsewhere touches nothing and is stale
-     * (MOVED). Without a node to press, it is a touch at the planned element's center cell, aimed as
-     * a tap at that cell is ([DisplayGeometry.toPixel]): the touch the policy judged the press by,
-     * not made when the display was [resized]. On an element only one or two cells wide, that aim
-     * may lie a pixel beside it, in the cell next to it, which the policy judged too; the element's
-     * pixel center is on it but may lie in a cell the policy did not judge.
+     * ([NodeActions.press]); a press the fresh read gives elsewhere, or a touch at the center that
+     * would reach something else there now, touches nothing and is stale (MOVED). Without a node to
+     * press, it is a touch at the planned element's center cell, aimed as a tap at that cell is
+     * ([DisplayGeometry.toPixel]): the touch the policy judged the press by, not made when the
+     * display was [resized]. On an element only one or two cells wide, that aim may lie a pixel
+     * beside it, in the cell next to it, which the policy judged too; the element's pixel center is
+     * on it but may lie in a cell the policy did not judge.
      */
     private suspend fun press(
         action: UiAction.Tap,
         aim: Aim.AtElement,
-    ): ActionOutcome =
-        when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
+    ): ActionOutcome {
+        // No node takes it: a touch at the center, which a turned display puts elsewhere.
+        if (resized && NodeActions.pressTarget(aim.element, before, baseline.detail, action.long) == null) {
+            val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
+            return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
+        }
+        return when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
             Press.Elsewhere -> {
                 val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
                 moved("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", "the press")
             }
 
             is Press.To -> {
-                val node = press.element?.node
-                if (node == null && resized) {
-                    val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
-                    moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
-                } else {
-                    ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                        watch.ignore(before.systemBars)
-                        val probe =
-                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                                host.windowsOn(displayId)
-                            }
-                        val center =
-                            geometry.toPixel(
-                                aim.planned.element.bounds
-                                    .center(),
-                            )
-                        finish(actuator.tap(center, node, action.long, probe), watch, timings.settleCapMs)
-                    }
+                ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                    watch.ignore(before.systemBars)
+                    val probe =
+                        WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                            host.windowsOn(displayId)
+                        }
+                    val center =
+                        geometry.toPixel(
+                            aim.planned.element.bounds
+                                .center(),
+                        )
+                    val node = press.element?.node
+                    finish(actuator.tap(center, node, action.long, probe), watch, timings.settleCapMs)
                 }
             }
         }
+    }
 
     private fun container(aim: Aim): NodeTarget? =
         when (aim) {
