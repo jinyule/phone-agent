@@ -179,6 +179,22 @@ class UserTapsTest {
     }
 
     @Test
+    fun anAcceptedSeamANewHelperWithTheOldPidWithinTheTimeAStartIsGivenIsTakenForTheOldOne() {
+        // wp04's C r5 N4, its record L3 (C r6 C6-5), pinned as it is: the old helper's arrival 0 of
+        // Chat is matched with the start at 1000. A new helper got the old one's pid and numbers
+        // from 0 again; its 0, of Chat at 1500, still fits that start, so it is taken for the old
+        // one, and the start at 1400 is left to vouch for the next task of Chat. Telling the two
+        // apart needs the helper connection's identity (a todo).
+        taps.ownLaunch(1_000, CHAT)
+        val old = launched(arrival(0, at = 1_200, pkg = CHAT))
+        taps.ownLaunch(1_400, CHAT)
+        val newFirst = launched(arrival(0, at = 1_500, pkg = CHAT, task = 9))
+        val newSecond = launched(arrival(1, at = 1_800, pkg = CHAT, task = 10))
+
+        assertEquals(listOf(true, true, true), listOf(old, newFirst, newSecond))
+    }
+
+    @Test
     fun aNextPageOfAStartsTaskIsAskedFirstAndUsesUpAnotherStartItFits() {
         // wp04's C r4 control MY2 with what it expected turned round (C r5 L2): two starts of
         // Settings; the first one's task turns a page, which uses the second start up; then

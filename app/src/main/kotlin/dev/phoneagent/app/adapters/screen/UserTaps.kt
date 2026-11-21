@@ -109,7 +109,9 @@ internal class UserTaps(
      * the one matched; the read again before a move asks for one spill at a time, an accepted gap
      * (phase1 §3.8). An arrival with the number of one matched before that the start does not
      * fit is another one, of a new helper that got the old one's pid: that start does not vouch for
-     * it, another one can, as for any arrival not matched yet.
+     * it, another one can, as for any arrival not matched yet. One the start still fits, the pid
+     * used again within the time the start is given, is taken for the one matched before: an
+     * accepted seam until the helper's connection is told apart (a todo).
      */
     fun launchedForUser(
         arrival: MainArrival,
