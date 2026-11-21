@@ -105,7 +105,7 @@
       },
       {
         "name": "phone_tap",
-        "description": "点击一个元素。优先用 ref 指定最近一屏里的元素编号（如 @e10）；没有编号时用 x、y 坐标（0–999）。screen 填这个元素所在那一屏的编号（如 s12）。long=true 是长按。返回点击后的画面变化。",
+        "description": "点击一个元素。优先用 ref 指定最近一屏里的元素编号（如 @e10）；没有编号时用最近一屏上的 x、y 坐标（0–999）。screen 填最近一屏的编号（如 s12）。long=true 是长按。返回点击后的画面变化。",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -115,7 +115,7 @@
             },
             "screen": {
               "type": "string",
-              "description": "这次点击依据的那一屏的编号，如 s12。"
+              "description": "最近一屏的编号（最近一次结果里 screen 后面的 sN），如 s12。不是最新一屏会被拒绝。"
             },
             "ref": {
               "type": "string",
@@ -163,7 +163,7 @@
             },
             "screen": {
               "type": "string",
-              "description": "这次输入依据的那一屏的编号，如 s12。"
+              "description": "最近一屏的编号（最近一次结果里 screen 后面的 sN），如 s12。不是最新一屏会被拒绝。"
             },
             "ref": {
               "type": "string",
@@ -208,7 +208,7 @@
             },
             "screen": {
               "type": "string",
-              "description": "这次滚动依据的那一屏的编号，如 s12。"
+              "description": "最近一屏的编号（最近一次结果里 screen 后面的 sN），如 s12。不是最新一屏会被拒绝。"
             },
             "direction": {
               "type": "string",

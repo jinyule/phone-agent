@@ -10,12 +10,12 @@ internal class PhoneTapTool(
 ) : ScreenActionTool(
         name = "phone_tap",
         description =
-            "点击一个元素。优先用 ref 指定最近一屏里的元素编号（如 @e10）；没有编号时用 x、y 坐标（0–999）。" +
-                "screen 填这个元素所在那一屏的编号（如 s12）。long=true 是长按。返回点击后的画面变化。",
+            "点击一个元素。优先用 ref 指定最近一屏里的元素编号（如 @e10）；没有编号时用最近一屏上的 x、y 坐标（0–999）。" +
+                "screen 填最近一屏的编号（如 s12）。long=true 是长按。返回点击后的画面变化。",
         presenter = presenter,
         timeoutMs = timeoutMs,
         declare = {
-            string("screen", "这次点击依据的那一屏的编号，如 s12。", required = true)
+            string("screen", "最近一屏的编号（最近一次结果里 screen 后面的 sN），如 s12。不是最新一屏会被拒绝。", required = true)
             string("ref", "要点的元素编号，写 @e10 或 e10。和 x、y 二选一。")
             integer("x", "横坐标，0 在最左，999 在最右。和 ref 二选一，要和 y 一起给。", COORDINATES)
             integer("y", "纵坐标，0 在最上，999 在最下。", COORDINATES)
