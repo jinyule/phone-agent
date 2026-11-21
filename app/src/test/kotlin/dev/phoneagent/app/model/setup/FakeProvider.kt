@@ -1,5 +1,7 @@
 package dev.phoneagent.app.model.setup
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,10 +38,17 @@ internal class FakeProvider : AutoCloseable {
     /** Trials wait from now on, each until [Hold.release] lets it answer. */
     fun holdTrials(): Hold = Hold().also { hold = it }
 
-    /** Held trials: each one that starts waiting is reported once to [arrived]. */
+    /**
+     * Held trials: each one that starts waiting is reported once to [arrived]; the first one
+     * also completes [arrival].
+     */
     class Hold {
         private val arrivals = Semaphore(0)
         private val passes = Semaphore(0)
+        private val first = CompletableDeferred<Unit>()
+
+        /** Completes when the first trial starts waiting. */
+        val arrival: Deferred<Unit> get() = first
 
         /** Waits until one more trial waits; `false` when none does within [seconds]. */
         fun arrived(seconds: Long = WAIT_SECONDS): Boolean = arrivals.tryAcquire(seconds, TimeUnit.SECONDS)
@@ -49,6 +58,7 @@ internal class FakeProvider : AutoCloseable {
 
         internal fun await() {
             arrivals.release()
+            first.complete(Unit)
             passes.acquire()
         }
 
