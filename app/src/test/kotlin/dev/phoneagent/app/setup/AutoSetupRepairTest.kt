@@ -9,11 +9,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -32,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -73,8 +77,14 @@ class AutoSetupRepairTest {
 
     private fun TestScope.autoSetup(): AutoSetup = autoSetup(backgroundScope)
 
-    /** Over the fakes; a helper asked grants, and the app holds the permission from then on. */
-    private fun autoSetup(scope: CoroutineScope): AutoSetup =
+    /**
+     * Over the fakes, the service watched as [watch] shows it; a helper asked grants, and the app
+     * holds the permission from then on.
+     */
+    private fun autoSetup(
+        scope: CoroutineScope,
+        watch: StateFlow<Any?> = service,
+    ): AutoSetup =
         AutoSetup(
             note =
                 object : AgreementNote {
@@ -116,7 +126,7 @@ class AutoSetupRepairTest {
             unlocked = { unlocked },
             budget = budget,
             probeScreens = {},
-            service = service,
+            service = watch,
             connectTimeoutMs = CONNECT_MS,
             scope = scope,
         )
@@ -427,6 +437,32 @@ class AutoSetupRepairTest {
             assertEquals(null to true, auto.state.value.repair to held)
         }
 
+    @Test
+    fun `a bind as a spent budget is read clears its keeps stopping, and the next crash is repaired`() =
+        onThreads { scope ->
+            held = true
+            budget = RepairBudget(log, { now }, limit = 1, windowMs = WINDOW_MS)
+            val watched = Watched(service)
+            val auto = autoSetup(scope, watched)
+            bounded { auto.start().join() }
+            bounded { service.subscriptionCount.first { it >= 1 } }
+            bounded { auto.repairStuck().join() }
+            // The budget is spent: the next repair has read the service, and is held at the permission.
+            heldCheck.arm()
+            val spent = auto.repairStuck()
+            assertTrue("the repair reached the hold", heldCheck.reached.await(TIMEOUT_S, TimeUnit.SECONDS))
+            watched.handled.drainPermits()
+            service.value = Any()
+            assertTrue("the watch handled the bind", watched.handled.tryAcquire(TIMEOUT_S, TimeUnit.SECONDS))
+            heldCheck.letGo()
+            bounded { spent.join() }
+            val bound = auto.state.value.repair
+            service.value = null
+            now += WINDOW_MS
+            bounded { auto.repairStuck().join() }
+            assertEquals(null to 2, bound to repairs)
+        }
+
     /** On [scope], started with the helper connected, and a repair got stuck: the service is not bound. */
     private fun stuck(scope: CoroutineScope): AutoSetup {
         held = true
@@ -471,6 +507,20 @@ class AutoSetupRepairTest {
 
     private fun <T> bounded(block: suspend CoroutineScope.() -> T): T =
         runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_S)) { block() } }
+
+    /** [inner] as a watch sees it: [handled] counts each value a watch has handled. */
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    private class Watched(
+        private val inner: StateFlow<Any?>,
+    ) : StateFlow<Any?> by inner {
+        val handled = Semaphore(0)
+
+        override suspend fun collect(collector: FlowCollector<Any?>): Nothing =
+            inner.collect {
+                collector.emit(it)
+                handled.release()
+            }
+    }
 
     /** A call that passes until [arm]ed; then, after [skip] more pass, the next one waits until [letGo]. */
     private class Hold {

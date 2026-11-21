@@ -247,9 +247,9 @@ internal class AutoSetup(
      * hold the permission, the user has not unlocked the phone, it is being turned on or repaired
      * already, or a repair of this process got stuck, was refused or found the [budget] spent since
      * it was last bound. With the budget spent, it is [RepairStage.KEEPS_STOPPING] instead. A bind
-     * clears a repair that gave up: one seen after its stage is written, the watch of the service
-     * ([start]) clears; one seen before, while the repair was still under way, the repair clears
-     * itself once it wrote its stage.
+     * clears a repair that gave up, and the spent budget's stage: one seen after the stage is
+     * written, the watch of the service ([start]) clears; one seen before, since the service was
+     * read here, this clears once it wrote the stage.
      */
     fun repairStuck(): Job =
         scope.launch {
@@ -260,6 +260,9 @@ internal class AutoSetup(
                 if (!due || !held() || !unlocked()) return@launch
                 if (!budget.take()) {
                     current.update { it.copy(repair = RepairStage.KEEPS_STOPPING) }
+                    if (service.value != null) {
+                        current.update { if (it.repair == RepairStage.KEEPS_STOPPING) it.copy(repair = null) else it }
+                    }
                     return@launch
                 }
                 current.update { it.copy(repair = RepairStage.REPAIRING) }
