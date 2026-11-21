@@ -32,7 +32,7 @@ internal class TreeEntry(
  *
  * The nodes a read leaves out (out of view, too small, alike to a kept node) are paired with the
  * rest by the same rules, as were they kept, by their place in the tree; they take no ref and no
- * number (fix list fwd2 B1). So an element below them keeps its ref only below the very nodes it
+ * number. So an element below them keeps its ref only below the very nodes it
  * was below: one that comes in below another node alike, at the same place, gets a new ref. An
  * element keeps a ref only from an element: one that was left out and is kept now gets a new one.
  *

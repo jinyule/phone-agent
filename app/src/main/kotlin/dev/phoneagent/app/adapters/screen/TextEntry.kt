@@ -148,7 +148,7 @@ internal object TextEntry {
         /** Spaces, dashes and parentheses: phone numbers, dates and times, and text read back. */
         SEPARATORS(Regex("[$UNICODE_SPACES\\-()]")),
 
-        /** Spaces only: numbers, whose minus sign is the number's (fix list r4 C2). */
+        /** Spaces only: numbers, whose minus sign is the number's. */
         SPACES(Regex("[$UNICODE_SPACES]")),
         ;
 

@@ -134,7 +134,7 @@ internal sealed class Block(
             return JsonObject(fields)
         }
 
-        /** Without a signature the server refuses the block when it is echoed (B3): not a valid reply. */
+        /** Without a signature the server refuses the block when it is echoed: not a valid reply. */
         override fun part(
             bind: Bind,
             protocol: Protocol,
