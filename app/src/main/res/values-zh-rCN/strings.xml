@@ -247,6 +247,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">正在运行的任务</string>
+    <string name="handoff_channel">需要你在手机上操作</string>
+    <string name="handoff_notice_text">请在手机上完成这一步，然后点“%1$s”。</string>
     <string name="task_running">正在执行你的任务</string>
     <string name="task_waiting_user">等你回答</string>
     <string name="task_waiting_handoff">轮到你在手机上操作</string>

@@ -1,0 +1,119 @@
+package dev.phoneagent.app.service
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.R
+import dev.phoneagent.app.task.PendingPrompt
+import dev.phoneagent.app.ui.chat.kindText
+import dev.phoneagent.core.ids.PromptId
+
+/** The channel of the notifications that ask the user to do a step on the phone (a handoff). */
+internal const val HANDOFF_CHANNEL: String = "handoff"
+
+private const val HANDOFF_NOTIFICATION_ID = 2
+private const val PROMPT_SCHEME = "phoneagent-prompt"
+private const val TAG = "PhoneAgentHandoff"
+
+/**
+ * Creates [HANDOFF_CHANNEL], of high importance so that the notification may show on top of what
+ * the user does; the user may change it later, which this leaves alone.
+ */
+internal fun createHandoffChannel(context: Context) {
+    NotificationManagerCompat.from(context).createNotificationChannel(
+        NotificationChannelCompat
+            .Builder(HANDOFF_CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName(context.getString(R.string.handoff_channel))
+            .build(),
+    )
+}
+
+/**
+ * The prompt an intent of a handoff notification's action answers, from its data; `null` when the
+ * data names none, or not a valid prompt id. A boundary: the intent comes back through the system.
+ */
+internal fun handoffPromptOf(intent: Intent): PromptId? {
+    val data = intent.data?.takeIf { it.scheme == PROMPT_SCHEME } ?: return null
+    return try {
+        PromptId(data.schemeSpecificPart.orEmpty())
+    } catch (invalid: IllegalArgumentException) {
+        Log.w(TAG, "a handoff action named no valid prompt", invalid)
+        null
+    }
+}
+
+/**
+ * The notification of the handoff the task waits for, on [HANDOFF_CHANNEL]: it says what to do by
+ * the handoff's kind only, never in the model's words, and shows none of it on a locked screen. Its
+ * two actions start [TaskService] with [TaskService.ACTION_HANDOFF_DONE] or
+ * [TaskService.ACTION_HANDOFF_DECLINE] for that prompt, which is in the intent's data so that
+ * each prompt has intents of its own. Posted when the handoff starts, again only for another
+ * prompt, withdrawn once it ends. Called on one thread.
+ */
+internal class HandoffNotice(
+    private val context: Context,
+) {
+    private var posted: PendingPrompt.Handoff? = null
+
+    /** Shows [handoff], the prompt the task waits for, or withdraws the notification when `null`. */
+    fun show(handoff: PendingPrompt.Handoff?) {
+        if (handoff?.id == posted?.id && handoff?.kind == posted?.kind) return
+        val manager = NotificationManagerCompat.from(context)
+        if (handoff == null) {
+            manager.cancel(HANDOFF_NOTIFICATION_ID)
+            posted = null
+        } else if (manager.areNotificationsEnabled()) {
+            @Suppress("MissingPermission") // Checked just above; without it the chat still asks.
+            manager.notify(HANDOFF_NOTIFICATION_ID, notification(handoff))
+            posted = handoff
+        }
+    }
+
+    private fun notification(handoff: PendingPrompt.Handoff): Notification {
+        val open =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+        val done = context.getString(R.string.handoff_did_it)
+        return NotificationCompat
+            .Builder(context, HANDOFF_CHANNEL)
+            .setSmallIcon(R.drawable.ic_task_notification)
+            .setContentTitle(context.getString(kindText(handoff.kind)))
+            .setContentText(context.getString(R.string.handoff_notice_text, done))
+            .setContentIntent(open)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .addAction(0, done, answer(TaskService.ACTION_HANDOFF_DONE, handoff.id))
+            .addAction(
+                0,
+                context.getString(R.string.handoff_give_back),
+                answer(TaskService.ACTION_HANDOFF_DECLINE, handoff.id),
+            ).build()
+    }
+
+    private fun answer(
+        action: String,
+        id: PromptId,
+    ): PendingIntent =
+        PendingIntent.getService(
+            context,
+            0,
+            Intent(
+                context,
+                TaskService::class.java,
+            ).setAction(action).setData(Uri.fromParts(PROMPT_SCHEME, id.value, null)),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+}

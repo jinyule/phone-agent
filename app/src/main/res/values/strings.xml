@@ -249,6 +249,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>
+    <string name="handoff_channel">Your turn on the phone</string>
+    <string name="handoff_notice_text">Do this step on the phone, then tap “%1$s”.</string>
     <string name="task_running">Working on your task</string>
     <string name="task_waiting_user">Waiting for your answer</string>
     <string name="task_waiting_handoff">Your turn: do the step on the phone</string>
