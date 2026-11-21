@@ -61,7 +61,7 @@ class PairingReplyReceiverTest {
             }
         }
         val search =
-            PairingSearch(ports, scope, config, SystemClock::elapsedRealtime) {
+            PairingSearch(ports, scope, config, SystemClock::elapsedRealtime, notifier::extendTo) {
                 pairing.searchEnded()
                 notifier.withdraw()
             }

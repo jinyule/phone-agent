@@ -76,7 +76,7 @@ class PairingTest {
                 backgroundScope,
                 config,
                 { testScheduler.currentTime },
-                {
+                ended = {
                     ended++
                     made.searchEnded()
                 },

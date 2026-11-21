@@ -19,13 +19,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * port and calls [ended] (which withdraws the pairing notification); an [extend] after that starts
  * a new one. Discovery that ends by itself, failed or not, ends the search so at once. [ports]
  * gives the ports as mDNS announces and withdraws them while collected: a port withdrawn is not
- * the one to pair with any more. Thread-safe.
+ * the one to pair with any more. Each [extend] tells [extended] where the search ends now, on
+ * [now]'s clock (the pairing notification goes then), outside its lock. Thread-safe.
  */
 internal class PairingSearch(
     private val ports: () -> Flow<PortChange>,
     private val scope: CoroutineScope,
     private val config: SetupConfig,
     private val now: () -> Long,
+    private val extended: (Long) -> Unit = {},
     private val ended: () -> Unit,
 ) {
     private val lock = Any()
@@ -46,13 +48,16 @@ internal class PairingSearch(
 
     /** Starts the search, or moves its end to [SetupConfig.pairingSearchMs] from now. */
     fun extend() {
-        synchronized(lock) {
-            deadline = now() + config.pairingSearchMs
-            if (running == null) {
-                val search = ++searches
-                running = scope.launch { search(search) }
+        val until =
+            synchronized(lock) {
+                deadline = now() + config.pairingSearchMs
+                if (running == null) {
+                    val search = ++searches
+                    running = scope.launch { search(search) }
+                }
+                deadline
             }
-        }
+        extended(until)
     }
 
     /**

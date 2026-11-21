@@ -289,6 +289,9 @@ internal data class SetupView(
  *   broadcast at most (design §3.1); the pairing goes on after. 1..[MAX_REPLY_MS], as a broadcast
  *   must end within 10 s.
  * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
+ * @property pairingNoticeMs how long the notification that says a code is being paired with stays
+ *   at most, should nothing replace it (the process went): longer than a pairing takes, the port
+ *   wait and adb's pairing timeout (15 s). 1..[MAX_WAIT_MS].
  * @property a11yConnectTimeoutMs how long the system gets to bind our accessibility service once the
  *   app turned it on (design §4.1). 1..[MAX_WAIT_MS].
  * @property a11yRepairAttempts how often a repair of our accessibility service, listed but not
@@ -311,6 +314,7 @@ internal data class SetupConfig(
     val pairingPortWaitMs: Long = 5_000,
     val replyBudgetMs: Long = 8_000,
     val pairedNoticeMs: Long = 5_000,
+    val pairingNoticeMs: Long = 30_000,
     val a11yConnectTimeoutMs: Long = 10_000,
     val a11yRepairAttempts: Int = 2,
     val a11yRepairGapMs: Long = 1_000,
@@ -333,6 +337,7 @@ internal data class SetupConfig(
         }
         require(replyBudgetMs in 1..MAX_REPLY_MS) { "replyBudgetMs must be 1..$MAX_REPLY_MS, got $replyBudgetMs" }
         require(pairedNoticeMs in 1..MAX_WAIT_MS) { "pairedNoticeMs must be 1..$MAX_WAIT_MS, got $pairedNoticeMs" }
+        require(pairingNoticeMs in 1..MAX_WAIT_MS) { "pairingNoticeMs must be 1..$MAX_WAIT_MS, got $pairingNoticeMs" }
         require(a11yConnectTimeoutMs in 1..MAX_WAIT_MS) {
             "a11yConnectTimeoutMs must be 1..$MAX_WAIT_MS, got $a11yConnectTimeoutMs"
         }

@@ -45,6 +45,7 @@ internal class SetupCoordinator private constructor(
             scope = scope,
             config = config,
             now = SystemClock::elapsedRealtime,
+            extended = notifier::extendTo,
             ended = ::searchEnded,
         )
     private val pairingCore =

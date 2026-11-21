@@ -435,6 +435,7 @@ class SetupStepsTest {
             pairingPortWaitMs = 1,
             replyBudgetMs = 1,
             pairedNoticeMs = 1,
+            pairingNoticeMs = 1,
         )
         SetupConfig(
             unauthorizedRepeats = SetupConfig.MAX_REPEATS,
@@ -444,6 +445,7 @@ class SetupStepsTest {
             pairingPortWaitMs = max,
             replyBudgetMs = SetupConfig.MAX_REPLY_MS,
             pairedNoticeMs = max,
+            pairingNoticeMs = max,
         )
         val wrong =
             listOf(
@@ -461,6 +463,8 @@ class SetupStepsTest {
                 "reply budget over" to { SetupConfig(replyBudgetMs = SetupConfig.MAX_REPLY_MS + 1) },
                 "paired notice 0" to { SetupConfig(pairedNoticeMs = 0) },
                 "paired notice over" to { SetupConfig(pairedNoticeMs = max + 1) },
+                "pairing notice 0" to { SetupConfig(pairingNoticeMs = 0) },
+                "pairing notice over" to { SetupConfig(pairingNoticeMs = max + 1) },
             )
         assertRows(
             wrong.map { (label, make) ->

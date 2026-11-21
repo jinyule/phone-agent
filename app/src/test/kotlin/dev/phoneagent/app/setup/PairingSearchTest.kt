@@ -32,6 +32,9 @@ class PairingSearchTest {
     private var collections = 0
     private var ended = 0
 
+    /** The search's end after each extension, as it tells it. */
+    private val ends = mutableListOf<Long>()
+
     private fun TestScope.search(
         ports: () -> Flow<PortChange> = {
             announced
@@ -47,6 +50,7 @@ class PairingSearchTest {
             scope = scope,
             config = config,
             now = { testScheduler.currentTime },
+            extended = { ends += it },
             ended = { ended++ },
         )
 
@@ -73,6 +77,22 @@ class PairingSearchTest {
             assertEquals(1, ended)
             assertEquals(0, collecting)
             assertEquals(1, collections)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `each extension tells where the search ends now, also one that starts it`() =
+        runTest {
+            val search = search()
+            search.extend()
+            advanceTimeBy(WINDOW_MS / 2)
+            val code = async { search.port() }
+            runCurrent()
+            code.cancel()
+            advanceTimeBy(WINDOW_MS + 1)
+            runCurrent()
+            assertFalse(search.searching)
+            search.extend()
+            assertEquals(listOf(WINDOW_MS, WINDOW_MS / 2 + WINDOW_MS, WINDOW_MS / 2 + 2 * WINDOW_MS + 1), ends)
         }
 
     @Test(timeout = TIMEOUT_MS)

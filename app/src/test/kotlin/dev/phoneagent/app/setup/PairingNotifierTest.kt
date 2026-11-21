@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +27,10 @@ class PairingNotifierTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val config = SetupConfig()
-    private val notifier = PairingNotifier(context, config)
+
+    /** The notifier's clock, which the test moves. */
+    private var now = 1_000_000L
+    private val notifier = PairingNotifier(context, config) { now }
 
     private fun shown(): Notification? = shadowOf(manager).getNotification(PairingNotifier.NOTIFICATION_ID)
 
@@ -123,6 +127,64 @@ class PairingNotifierTest {
         assertTrue(paired.flags and Notification.FLAG_AUTO_CANCEL != 0)
         assertFalse(paired.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertEquals(config.pairedNoticeMs, paired.timeoutAfter)
+    }
+
+    @Test
+    fun `the notice that it pairs goes by itself after a pairing's time, should nothing replace it`() {
+        asked()
+        notifier.pairing()
+        assertEquals(config.pairingNoticeMs, checkNotNull(shown()).timeoutAfter)
+    }
+
+    @Test
+    fun `asking lasts what is left of the search, and a renewal moves its end without alerting again`() {
+        notifier.extendTo(now + LEFT_MS)
+        val first = asked()
+        assertEquals(LEFT_MS, first.timeoutAfter)
+        now += LEFT_MS / 2
+        notifier.extendTo(now + config.pairingSearchMs)
+        val renewed = checkNotNull(shown())
+        assertNotSame("posted again", first, renewed)
+        assertEquals(config.pairingSearchMs, renewed.timeoutAfter)
+        assertTrue("without alerting again", renewed.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(context.getString(R.string.pairing_ask_title), renewed.title())
+    }
+
+    @Test
+    fun `a renewal posts nothing while nothing asks`() {
+        notifier.extendTo(now + LEFT_MS)
+        assertNull(shown())
+        asked()
+        notifier.pairing()
+        val pairing = checkNotNull(shown())
+        notifier.extendTo(now + LEFT_MS * 2)
+        assertSame(pairing, shown())
+        notifier.withdraw()
+        notifier.extendTo(now + LEFT_MS * 3)
+        assertNull(shown())
+    }
+
+    @Test
+    fun `the end of a search takes back its reply, and so does pairing, and the next ask has a new one`() {
+        val withdrawn = checkNotNull(asked().actions).single().actionIntent
+        notifier.withdraw()
+        assertThrows(PendingIntent.CanceledException::class.java) { withdrawn.send() }
+        val next = checkNotNull(asked().actions).single().actionIntent
+        assertFalse(shadowOf(next).isCanceled)
+        notifier.pairing()
+        assertFalse("pairing is not the end", shadowOf(next).isCanceled)
+        notifier.paired()
+        assertThrows(PendingIntent.CanceledException::class.java) { next.send() }
+    }
+
+    @Test
+    fun `a process made again while it asks leaves its reply working`() {
+        val reply = checkNotNull(asked().actions).single().actionIntent
+        val again = PairingNotifier(context, config) { now }
+        again.pairing()
+        again.ask(PairingProblem.WRONG_CODE, invalid = false)
+        assertFalse(shadowOf(reply).isCanceled)
+        assertEquals(reply, checkNotNull(shown()?.actions).single().actionIntent)
     }
 
     @Test
@@ -237,3 +299,6 @@ class PairingNotifierTest {
         assertNotNull(shown())
     }
 }
+
+/** Less than the search's window, so a timeout of it is the round's and not the window's. */
+private const val LEFT_MS = 400_000L

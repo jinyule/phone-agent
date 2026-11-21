@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -20,16 +21,27 @@ import dev.phoneagent.app.R
  * immutable one. It never carries a reply history ([NotificationCompat.Builder.setRemoteInputHistory]
  * is not called), so no code is left in its extras. Only a change is posted (the system sheds
  * more than a few posts a second), or any notice after a reply; nothing while notifications are
- * off. [askAgain] asks only while no pairing notification is up, as the system has it. Thread-safe.
+ * off. [askAgain] asks only while no pairing notification is up, as the system has it.
+ *
+ * Each notice goes by itself, also once the process is gone: an ask when the search ends, as
+ * [extendTo] last told it ([now]'s clock; [SetupConfig.pairingSearchMs] before it told), the
+ * notice that it pairs after [SetupConfig.pairingNoticeMs], the one that it paired after
+ * [SetupConfig.pairedNoticeMs]. Once the search ended ([withdraw]) or it paired ([paired]), the
+ * reply's PendingIntent is cancelled: no one can send it any more, and the next ask makes a new
+ * one. A process made again while one asks leaves its reply as it is. Thread-safe.
  */
 internal class PairingNotifier(
     private val app: Context,
     private val config: SetupConfig,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : PairingNotices {
     private val manager = NotificationManagerCompat.from(app)
 
     /** Guarded by this: what was posted last, or `null` when nothing is up. */
     private var shown: Shown? = null
+
+    /** Guarded by this: where the search ends, on [now]'s clock; 0 before [extendTo] told. */
+    private var until = 0L
 
     /** One notification as posted; equal ones are not posted again. */
     private sealed interface Shown {
@@ -50,12 +62,17 @@ internal class PairingNotifier(
 
     override fun pairing() = post(Shown.Pairing)
 
-    override fun paired() = post(Shown.Paired)
+    @Synchronized
+    override fun paired() {
+        post(Shown.Paired)
+        takeBackReply(app)
+    }
 
     @Synchronized
     override fun withdraw() {
         manager.cancel(NOTIFICATION_ID)
         shown = null
+        takeBackReply(app)
     }
 
     @Synchronized
@@ -64,6 +81,17 @@ internal class PairingNotifier(
     }
 
     override fun available(): Boolean = pairingNotificationShows(manager)
+
+    /**
+     * The search goes on until [until], on [now]'s clock: an ask that is up is posted again to go
+     * when it does, without alerting again. An end before one told already changes nothing.
+     */
+    @Synchronized
+    fun extendTo(until: Long) {
+        if (until <= this.until) return
+        this.until = until
+        (shown as? Shown.Ask)?.let(::show)
+    }
 
     @Synchronized
     override fun askAgain(problem: PairingProblem?) {
@@ -74,7 +102,12 @@ internal class PairingNotifier(
 
     @Synchronized
     private fun post(next: Shown) {
-        if (next == shown) return
+        if (next != shown) show(next)
+    }
+
+    /** Posts [next], also when it is up already. */
+    @Synchronized
+    private fun show(next: Shown) {
         manager.createNotificationChannel(
             NotificationChannelCompat
                 .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
@@ -98,19 +131,24 @@ internal class PairingNotifier(
                 .setOnlyAlertOnce(true)
         return when (shown) {
             is Shown.Ask -> {
-                val text = listOfNotNull(reason(shown)?.let(app::getString), app.getString(R.string.pairing_ask_text))
+                val reason = reasonText(shown.invalid, shown.problem)?.let(app::getString)
+                val text = listOfNotNull(reason, app.getString(R.string.pairing_ask_text))
                 builder
                     .setContentTitle(app.getString(R.string.pairing_ask_title))
                     .setContentText(text.first())
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text.joinToString("\n")))
                     .setOngoing(true)
-                    .setTimeoutAfter(config.pairingSearchMs)
-                    .addAction(reply())
+                    .setTimeoutAfter((until - now()).takeIf { it > 0 } ?: config.pairingSearchMs)
+                    .addAction(reply(app))
                     .build()
             }
 
             Shown.Pairing -> {
-                builder.setContentTitle(app.getString(R.string.pairing_in_progress)).setOngoing(true).build()
+                builder
+                    .setContentTitle(app.getString(R.string.pairing_in_progress))
+                    .setOngoing(true)
+                    .setTimeoutAfter(config.pairingNoticeMs)
+                    .build()
             }
 
             Shown.Paired -> {
@@ -123,26 +161,6 @@ internal class PairingNotifier(
         }
     }
 
-    @StringRes
-    private fun reason(ask: Shown.Ask): Int? =
-        if (ask.invalid) R.string.setup_issue_pairing_code_invalid else ask.problem?.let(::pairingProblemText)
-
-    /** The inline reply: explicit, to the receiver of this app only, mutable for the reply's text. */
-    private fun reply(): NotificationCompat.Action {
-        val intent = Intent(app, PairingReplyReceiver::class.java)
-        val flags = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val pending = PendingIntent.getBroadcast(app, REQUEST_REPLY, intent, flags)
-        val input = RemoteInput.Builder(KEY).setLabel(app.getString(R.string.pairing_reply_hint)).build()
-        return NotificationCompat.Action
-            .Builder(0, app.getString(R.string.pairing_reply), pending)
-            .addRemoteInput(input)
-            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-            .setAllowGeneratedReplies(false)
-            .setShowsUserInterface(false)
-            .setAuthenticationRequired(true)
-            .build()
-    }
-
     internal companion object {
         /** The pairing channel's id. */
         const val CHANNEL: String = "pairing"
@@ -152,12 +170,41 @@ internal class PairingNotifier(
 
         /** The task notification is 1 (TaskService). */
         const val NOTIFICATION_ID: Int = 2
-
-        private const val REQUEST_REPLY = 0
     }
 }
 
+private const val REQUEST_REPLY = 0
 private const val REQUEST_OPEN = 1
+
+/** That what was typed is no code ([invalid]), else why the last try did not pair; `null` for neither. */
+@StringRes
+private fun reasonText(
+    invalid: Boolean,
+    problem: PairingProblem?,
+): Int? = if (invalid) R.string.setup_issue_pairing_code_invalid else problem?.let(::pairingProblemText)
+
+/** The inline reply: explicit, to the receiver of this app only, mutable for the reply's text. */
+private fun reply(app: Context): NotificationCompat.Action {
+    val flags = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    val pending = PendingIntent.getBroadcast(app, REQUEST_REPLY, replyIntent(app), flags)
+    val input = RemoteInput.Builder(PairingNotifier.KEY).setLabel(app.getString(R.string.pairing_reply_hint)).build()
+    return NotificationCompat.Action
+        .Builder(0, app.getString(R.string.pairing_reply), pending)
+        .addRemoteInput(input)
+        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+        .setAllowGeneratedReplies(false)
+        .setShowsUserInterface(false)
+        .setAuthenticationRequired(true)
+        .build()
+}
+
+/** Cancels the reply's PendingIntent, the one a notice of this or an earlier process holds, when there is one. */
+private fun takeBackReply(app: Context) {
+    val flags = PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_NO_CREATE
+    PendingIntent.getBroadcast(app, REQUEST_REPLY, replyIntent(app), flags)?.cancel()
+}
+
+private fun replyIntent(app: Context): Intent = Intent(app, PairingReplyReceiver::class.java)
 
 /** The setup page of the app; immutable, as nothing is filled in. */
 private fun openSetup(app: Context): PendingIntent {
