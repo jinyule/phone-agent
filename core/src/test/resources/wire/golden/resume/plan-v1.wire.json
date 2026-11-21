@@ -1,0 +1,7 @@
+{
+  "mappingVersion": 1,
+  "credential": "CHATGPT_PLAN",
+  "images": "PLACEHOLDER",
+  "disableParallelToolCalls": true,
+  "includeEncryptedReasoning": true
+}

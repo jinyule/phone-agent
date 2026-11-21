@@ -152,7 +152,8 @@ public object ProviderPresets {
                     ),
                     unverified(
                         "The docs ask for function and custom tools grouped in namespaces or sent as " +
-                            "additional_tools input items; the adapter sends them as top-level tools.",
+                            "additional_tools input items; the adapter puts its function tools in one namespace, " +
+                            "not yet tried on the live service.",
                     ),
                 ),
         )

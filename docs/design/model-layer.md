@@ -4,7 +4,7 @@
 >
 > 需求（已确认）：
 > - 协议：**OpenAI Chat Completions 兼容**、**OpenAI Responses**、**Anthropic Messages**
-> - 凭据：**自带 API Key**，以及 **ChatGPT 订阅账号登录**（即"Codex OAuth"，用套餐额度调用模型）
+> - 凭据：**自带 API Key**，以及 **ChatGPT 订阅账号登录**（官方的 "Sign in with ChatGPT" token sharing，用套餐额度调用模型）
 
 ---
 
@@ -193,7 +193,7 @@ data class WireProfile(
 ```
 
 - **适配器只从 `request.wire` 读这些项**，不读实时的 `ProviderProfile` 或 `ModelCapabilities`：它们在任务中途可能被改。profile 只提供 endpoint 和凭据引用。
-- 适配器在发送前拒绝两种请求（`InvalidRequest`）：`credential` 的种类和 profile 不一致；`mappingVersion` 不是它实现的版本。
+- 适配器在发送前拒绝两种请求（`InvalidRequest`）：`credential` 的种类和 profile 不一致；`mappingVersion` 不是它给这种凭据实现的版本。
 - **线路快照的唯一生成入口是 `ChatModel.prepare(reasoning): RequestSettings(reasoning, wire)`**（`core.model`）：
   ```kotlin
   interface ChatModel {
@@ -208,7 +208,7 @@ data class WireProfile(
   - `ModelRouter` 把任务绑定到模型时，把 profile、能力和映射版本冻结进 ChatModel 实例，所以任务中途改设置不会改变 `prepare` 的结果。
   - 适配器测试继承 core 测试源里的 `ChatModelContract`（稳定性、钳制、`prepare` 的结果能被 `complete` 接受、外来 `mappingVersion` 或凭据种类在发送前被拒；`complete` 不改动已经给出的 settings（包括发出去的那份，原地修改也算）和之后 `prepare` 给出的 settings）。被测模型必须声明档位的真子集（不能是全部档位，也不能是 null），让某个档位真的被钳制，否则"先钳制再映射"查不出来，契约直接失败；真实模型档位未知时，测试里用声明了真子集的能力构造适配器。`ChatModelContractStrengthTest` 用带缺陷的 fake 证明这些检查会失败。
 - 回放时，同一个 `mappingVersion` 的规则加上日志里的请求，必须逐字节重建当时发出的请求。
-- OpenAI 适配器（WP03）的 `mappingVersion` 是 1（`OPENAI_MAPPING_VERSION`）。`options` 只有 Chat 的 `leaked_call_formats`：开启还原的格式，按枚举顺序、逗号分隔，必须和 `recoverLeakedToolCalls` 一致，也必须是这条线路允许的格式。本协议不用的项必须是默认值：Chat 的 `includeEncryptedReasoning`，Responses 的 `reasoningField`、`streamOptions`、`recoverLeakedToolCalls`。档位映射：Responses 和 OpenRouter 风格发 `reasoning.effort`，其余 Chat 发顶层 `reasoning_effort`，不发档位的线路为 `null`。不满足这些规则的快照在发送前报 `InvalidRequest(param = "wire.…")`，不发请求。
+- OpenAI 适配器的 `mappingVersion` 按凭据定：API Key 和无凭据是 1（`OPENAI_MAPPING_VERSION`），ChatGPT 套餐是 2（`PLAN_MAPPING_VERSION`，工具放进 namespace，见 §3.2）。版本在 `prepare` 时冻结进快照，日志里的快照按它记下的版本原样重发；套餐的版本 1 快照仍能读出，但不再发送，报固定说明的 `InvalidRequest(param = "wire.mappingVersion")`，让用户开新任务（版本 1 发的是套餐不执行的顶层工具）。`options` 只有 Chat 的 `leaked_call_formats`：开启还原的格式，按枚举顺序、逗号分隔，必须和 `recoverLeakedToolCalls` 一致，也必须是这条线路允许的格式。本协议不用的项必须是默认值：Chat 的 `includeEncryptedReasoning`，Responses 的 `reasoningField`、`streamOptions`、`recoverLeakedToolCalls`。档位映射：Responses 和 OpenRouter 风格发 `reasoning.effort`，其余 Chat 发顶层 `reasoning_effort`，不发档位的线路为 `null`。不满足这些规则的快照在发送前报 `InvalidRequest(param = "wire.…")`，不发请求。
 
 ---
 
@@ -245,16 +245,16 @@ data class WireProfile(
 - **无状态**：`store:false`，**不用 `previous_response_id`**，每次都发完整的 input。
 - **推理**：`include:["reasoning.encrypted_content"]`，把返回的加密推理条目原样保存，下一次请求原样回传（Mika 的做法）。用户选了档位才发 `reasoning.effort`。
   - 只回传同一 provider、同一 model 产生的加密推理（`RESPONSES_ENCRYPTED`，带 `encrypted_content`）：别的 model 能不能读旧 model 的加密推理没有保证，所以同一 provider 换了 model 以后，旧 model 的推理条目不发，别的 provider 的也不发（`Part.Reasoning` 的契约把这条规则交给适配器）。Chat Completions 的推理字段按同样的规则回传（§3.1"推理内容"，还要 `echoReasoning`）。
-- **ChatGPT 套餐模式的硬性约束**（官方文档 *Preview limitations*，以官方为准）：
+- **ChatGPT 套餐模式的硬性约束**（官方文档 *Preview limitations*，2026-11-21 核对，以官方为准）：
 
 | 类别 | 要求 |
 |---|---|
 | 必须发 | `store:false`、`stream:true` |
-| 不能发 | `max_output_tokens`、`temperature`、`top_p`、`truncation`、`metadata`、`user`、`prompt_cache_retention`、`background`、`conversation` 等 |
+| 不能发 | `max_output_tokens`、`max_tool_calls`、`temperature`、`top_p`、`top_logprobs`、`truncation`、`metadata`、`user`、`safety_identifier`、`moderation`、`multi_agent`、`prompt`、`prompt_cache_retention`、`background`、`conversation`、`previous_response_id`（适配器只留白名单里的字段） |
 | 消息 | input 里不能有 system 角色的条目 |
-| 工具 | 只支持 function / custom；不支持文件检索、Code Interpreter、托管 MCP、`tool_search`、原生 computer use |
-| 输入 | 图片可以；不能用 Files 上传接口 |
-| 流 | 必须把流读到 `response.completed` |
+| 工具 | function / custom 工具要放进 namespace（或用 `additional_tools` 输入条目）；不支持图片生成、文件检索、Code Interpreter、托管 MCP、`tool_search`、原生 computer use；顶层 `tools` 里不能有 `programmatic_tool_calling` |
+| 输入 | 模型支持时文字、图片、文件都可以；不能用音频/视频输入、Files 上传接口和转录（transcription）接口 |
+| 流 | 必须把流读到 `response.completed`；用量错误可能在流开始以后以 `response.failed` 出现 |
 
   适配器在套餐模式下**校验并剔除**不允许的字段；单测里要有"会被拒绝的反例"。
 
@@ -269,6 +269,7 @@ data class WireProfile(
     - 只比较有语义的字段，不一致报 `BadResponse`：类型；message 的每个 content 的 `type`、`text`、`refusal`；function_call 的 `call_id`、名字、参数（条目 `id` 不比较，流式阶段仍用它关联参数增量）；reasoning 的 `id` 和加密内容。
     - 所以流里是空 content、最终是拒答时报 `BadResponse`，拒答不会被空 content 静默抹掉；一边缺 content 时，以有的那边为准。
   - 带图片的 `function_call_output`，`output` 用 `input_text` / `input_image` 数组。
+  - 套餐模式（映射版本 2）把所有工具放进一个 namespace：`tools` 只有一项 `{"type":"namespace","name":"phoneagent","description":…,"tools":[function…]}`，回传的 `function_call` 带 `"namespace":"phoneagent"`。发送前校验：顶层只能是带非空 description 和工具列表的 namespace，里面只能是 function，否则 `InvalidRequest("tools")`。回复一侧，流里的 `output_item.added`、`output_item.done`、最终 `output` 和整段 JSON 回复中的 `function_call`，`namespace` 只能缺省、`null` 或 `"phoneagent"`，别的值报 `BadResponse`；`added` 在显示调用之前就检查。API Key 模式不发也不查 namespace。
 
 ### 3.3 Anthropic Messages
 

@@ -40,7 +40,10 @@ import kotlinx.serialization.json.putJsonArray
  * the object, and a final response that fails [ResponsesOutput.terminal] (the same check for a
  * whole JSON reply), is [ModelError.BadResponse]. An incomplete
  * reply stops with [StopReason.MAX_TOKENS] or [StopReason.OTHER] (a content filter is a
- * [ModelError.Refusal]); on the ChatGPT plan only `response.completed` succeeds.
+ * [ModelError.Refusal]); on the ChatGPT plan only `response.completed` succeeds, and every
+ * function call must name the request's namespace or none ([PlanMode.checkCall]) wherever it shows
+ * up (`response.output_item.added`, `response.output_item.done`, the final output, a whole JSON
+ * reply), checked before it is used or merged.
  * `response.failed` and `error` events become [ModelError]s. A reply whose content holds a
  * request secret fails as [CredentialEcho] ([EchoGuard]), the deltas checked as they are shown and
  * the argument text shown for each call checked whole at the end (the final output may replace
@@ -80,7 +83,7 @@ internal class ResponsesStream(
     fun acceptJson(body: String) {
         val root = parse(body)
         root.obj("error")?.let { throw failure(it, root) }
-        final = ResponsesOutput.terminal(root, event = null)
+        final = ResponsesOutput.terminal(root, event = null).also { if (plan) PlanMode.checkCalls(it.output) }
     }
 
     /**
@@ -146,13 +149,19 @@ internal class ResponsesStream(
     ) {
         when (type) {
             "response.output_item.done" -> {
-                root.obj("item")?.let { items.done(root.int("output_index"), it) }
+                root.obj("item")?.let {
+                    if (plan) PlanMode.checkCall(it)
+                    items.done(root.int("output_index"), it)
+                }
             }
 
             "response.completed", "response.incomplete" -> {
                 val response =
                     root.obj("response") ?: throw ModelError.BadResponse("$type event without a response object")
-                final = ResponsesOutput.terminal(response, type.removePrefix("response."))
+                final =
+                    ResponsesOutput.terminal(response, type.removePrefix("response.")).also {
+                        if (plan) PlanMode.checkCalls(it.output)
+                    }
             }
 
             "response.failed", "error" -> {
@@ -201,6 +210,7 @@ internal class ResponsesStream(
     }
 
     private fun started(item: JsonObject) {
+        if (plan) PlanMode.checkCall(item)
         val callId = item.str("call_id")
         val name = item.str("name")
         if (item.str("type") == "function_call" && callId != null && name != null) {
