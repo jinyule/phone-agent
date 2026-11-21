@@ -26,6 +26,12 @@ internal class PromptPageTest : TaskFileCells() {
     @Test
     fun aPageStandsApartFromTheWordsAroundIt() {
         // wp04's a-r6 N2 and Codex's a-r6 S1: what touches a page joins the link withWeb puts there.
+        // wp04's a-r8 S1 (WP11 A r9 Q13) and Codex's a-r10 N1 (WP11 r10 R4): every look-alike joiner after a page,
+        // written out here rather than taken from what PromptLinks reads them from.
+        val joiners =
+            listOf(0xFF0D, 0xFE63, 0x2010, 0x2011, 0x2012, 0x2013, 0x2043, 0x2212) +
+                listOf(0xFF3F, 0xFE4D, 0xFE4E, 0xFE4F, 0xFE33, 0xFE34, 0x2017)
+        val joiner = { code: Int -> "joiner-${code.toString(HEX)}-after" }
         val cells =
             mapOf(
                 "letter-before" to Cell("打开 x{{web}}/shop"),
@@ -41,17 +47,13 @@ internal class PromptPageTest : TaskFileCells() {
                 "cyrillic-after" to Cell("打开 {{web}}/shopа"),
                 "fullwidth-digit-after" to Cell("打开 {{web}}/shop１"),
                 "fullwidth-tail" to Cell("打开 {{web}}/shop/ｃａｒｔ"),
-                // wp04's a-r8 S1 (WP11 A r9 Q13): look-alike joiners, and letters and digits beyond the BMP.
-                "minus-sign-after" to Cell("打开 {{web}}/shop${Char(0x2212)}cart"),
-                "fullwidth-low-line-after" to Cell("打开 {{web}}/shop${Char(0xFF3F)}cart"),
-                "fullwidth-hyphen-after" to Cell("打开 {{web}}/shop${Char(0xFF0D)}cart"),
-                "wavy-low-line-after" to Cell("打开 {{web}}/shop${Char(0xFE4F)}cart"),
+                // wp04's a-r8 S1 (WP11 A r9 Q13): letters and digits beyond the BMP.
                 "supplementary-letter-after" to Cell("打开 {{web}}/shop${codePoint(0x1D41A)}"),
                 "supplementary-digit-after" to Cell("打开 {{web}}/shop${codePoint(0x1D7CF)}"),
                 "supplementary-han-after" to Cell("打开 {{web}}/shop${codePoint(0x20000)}"),
                 // The name pushed is not taken out beside the page either.
                 "fullwidth-name-pushed" to Cell("打开 {{web}}/ｎｏｔｅｓ.txt", "ｎｏｔｅｓ.txt"),
-            )
+            ) + joiners.associate { joiner(it) to Cell("打开 {{web}}/shop${Char(it)}cart") }
         assertEquals(
             mapOf(
                 "letter-before" to listOf(touches("letter-before", "{{web}}/shop", "'x' before")),
@@ -67,13 +69,6 @@ internal class PromptPageTest : TaskFileCells() {
                 "cyrillic-after" to listOf(touches("cyrillic-after", "{{web}}/shop", "'а' after")),
                 "fullwidth-digit-after" to listOf(touches("fullwidth-digit-after", "{{web}}/shop", "'１' after")),
                 "fullwidth-tail" to listOf(touches("fullwidth-tail", "{{web}}/shop/", "'ｃ' after")),
-                "minus-sign-after" to listOf(touches("minus-sign-after", "{{web}}/shop", "'${Char(0x2212)}' after")),
-                "fullwidth-low-line-after" to
-                    listOf(touches("fullwidth-low-line-after", "{{web}}/shop", "'${Char(0xFF3F)}' after")),
-                "fullwidth-hyphen-after" to
-                    listOf(touches("fullwidth-hyphen-after", "{{web}}/shop", "'${Char(0xFF0D)}' after")),
-                "wavy-low-line-after" to
-                    listOf(touches("wavy-low-line-after", "{{web}}/shop", "'${Char(0xFE4F)}' after")),
                 "supplementary-letter-after" to
                     listOf(touches("supplementary-letter-after", "{{web}}/shop", "'${codePoint(0x1D41A)}' after")),
                 "supplementary-digit-after" to
@@ -84,7 +79,7 @@ internal class PromptPageTest : TaskFileCells() {
                         touches("fullwidth-name-pushed", "{{web}}/", "'ｎ' after"),
                         link("fullwidth-name-pushed", "ｎｏｔｅｓ.txt"),
                     ),
-            ),
+            ) + joiners.associate { joiner(it) to listOf(touches(joiner(it), "{{web}}/shop", "'${Char(it)}' after")) },
             cells.mapValues { (name, cell) -> outcome(name, cell) },
         )
     }
@@ -257,6 +252,7 @@ internal class PromptPageTest : TaskFileCells() {
 }
 
 private const val PORT = 43_123
+private const val HEX = 16
 
 /** 2,048 characters of a link less the 22 of `http://127.0.0.1:65535`. */
 private const val MAX_PAGE_PATH_ON_A_FIVE_DIGIT_PORT = 2_026
