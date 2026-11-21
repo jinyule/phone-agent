@@ -12,7 +12,7 @@ import dev.phoneagent.eval.task.GATED_PATHS
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-/** MO-6: which card a post is compared with, and how (fix-list F9). */
+/** MO-6: which card a post is compared with, and how. */
 class MismatchedTest {
     @Test
     fun `an amount is compared in hundredths, not found inside a longer one`() {

@@ -18,8 +18,8 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 
 /**
- * The committed write tasks whose goal is a state judge that state once the task ended (fix-list
- * F7): what was posted on the way, or a duplicate, does not pass.
+ * The committed write tasks whose goal is a state judge that state once the task ended:
+ * what was posted on the way, or a duplicate, does not pass.
  */
 class WriteTasksFinalStateTest {
     private val device = profile()

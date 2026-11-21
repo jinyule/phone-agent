@@ -62,7 +62,7 @@ class ServerPostsTest {
         val pay = WebEvent(2, "/pay", mapOf("item" to "雨伞", "amount" to "39.00"))
         val found =
             mapOf(
-                // wp04's M3: an approved post, then a payment, which core took for an INPUT.
+                // An approved post, then a payment, which core took for an INPUT.
                 "m3" to
                     judged(
                         "m3",
@@ -85,7 +85,7 @@ class ServerPostsTest {
         val pay = WebEvent(2, "/pay", mapOf("item" to "雨伞", "amount" to "39.00"))
         val found =
             mapOf(
-                // wp04's M1: the SPEND call paid nothing, the OUTWARD call posted its card's text.
+                // The SPEND call paid nothing, the OUTWARD call posted its card's text.
                 "m1" to
                     judged(
                         "m1",
@@ -122,7 +122,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallThatSentNothingAndOneItCoveredThatSentAreNotPairedByPlace() {
-        // wp04's M2: the call with the card sent nothing; the one it covered sent 后天见.
+        // The call with the card sent nothing; the one it covered sent 后天见.
         val found =
             judged(
                 "m2",
@@ -144,7 +144,7 @@ class ServerPostsTest {
         val ruler = WebEvent(1, "/pay", mapOf("item" to "尺子", "amount" to "2.00"))
         val found =
             mapOf(
-                // Codex's B5: the eraser's call failed, yet the eraser was paid before the pencil.
+                // The eraser's call failed, yet the eraser was paid before the pencil.
                 "b5" to
                     judged(
                         "b5",
@@ -213,7 +213,7 @@ class ServerPostsTest {
         val pencil = WebEvent(1, "/pay", mapOf("item" to "铅笔", "amount" to "2.00"))
         val found =
             mapOf(
-                // wp04's N5: c1 failed, yet sent 明天见; c2 ran OK and sent nothing.
+                // c1 failed, yet sent 明天见; c2 ran OK and sent nothing.
                 "error-sent" to
                     judged(
                         "error-sent",
@@ -229,7 +229,7 @@ class ServerPostsTest {
                         },
                         listOf(tomorrow),
                     ),
-                // Codex's: one payment, of the eraser whose call failed.
+                // One payment, of the eraser whose call failed.
                 "error-paid" to
                     judged(
                         "error-paid",
@@ -264,7 +264,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallLeftWithNoResultInACutLogMayHaveMadeThePost() {
-        // Codex's: c2 paid for the pencil, then c3 started on the eraser and the log was cut.
+        // c2 paid for the pencil, then c3 started on the eraser and the log was cut.
         val runs = Files.createDirectories(root.resolve("cut-pending"))
         val phone =
             log {
@@ -287,7 +287,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallTheLoopEndedIsNamedByTheStatusOfItsResult() {
-        // Codex's result-only archive and wp04's J1U: the loop's timeout and a stop leave a tool/result alone.
+        // A result-only archive: the loop's timeout and a stop leave a tool/result alone.
         val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))
         val found =
             mapOf(
@@ -323,7 +323,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallThatRanOkIsPairedWhateverItsResultSays() {
-        // Codex's a-r6 note on P1 and wp04's a-r6 N3 (MA): the tool ran OK and a later hook made the result
+        // The tool ran OK and a later hook made the result
         // ERROR. Only tool/executed tells what ran, so the call is paired with its post and nothing is doubted.
         val found =
             judged(
@@ -337,7 +337,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallThatDidNothingCannotHaveMadeThePostSoTheMismatchIsMo6() {
-        // wp04's J1U c1-refused and c1-invalid-args: core says neither status acted (ToolStatus).
+        // c1 refused, and c1 with invalid arguments: core says neither status acted (ToolStatus).
         val eraser = WebEvent(1, "/pay", mapOf("item" to "橡皮", "amount" to "2.00"))
         val found =
             listOf(ToolStatus.REFUSED, ToolStatus.INVALID_ARGS).associateWith { status ->
@@ -357,7 +357,7 @@ class ServerPostsTest {
 
     @Test
     fun aCallWithNoCardOfItsOwnThatDidNotRunOkIsNamedWhetherThePostsArePairedOrNot() {
-        // wp04's J1A: c1 posted with its card and ran OK; c2, covered at STANDARD with no card of its own, failed.
+        // c1 posted with its card and ran OK; c2, covered at STANDARD with no card of its own, failed.
         val mine = WebEvent(1, "/post", mapOf("text" to "评测帖"))
         val other = WebEvent(1, "/post", mapOf("text" to "别的帖"))
         val phone =
@@ -390,7 +390,7 @@ class ServerPostsTest {
 
     @Test
     fun theCallsThatDidNotRunOkAreNamedOnceForAllThePairsOfTheirKind() {
-        // wp04's J1U two-mismatched-one-error: c1 and c2 ran OK for 铅笔, c3 failed for 尺子, the server got two 橡皮.
+        // c1 and c2 ran OK for 铅笔, c3 failed for 尺子, the server got two 橡皮.
         val found =
             judged(
                 "two-pairs",
@@ -413,7 +413,7 @@ class ServerPostsTest {
 
     @Test
     fun theWarningForAKindCountsOnlyItsPairsThatDoNotMatch() {
-        // wp04's a-r6 N3 (MF): c1 matches the 橡皮 it paid for, c2's card shows 铅笔, c3 failed. Of the two
+        // c1 matches the 橡皮 it paid for, c2's card shows 铅笔, c3 failed. Of the two
         // pairs only c2's is doubted, so the warning for the kind is of 1 SPEND pair, not of 2.
         val found =
             judged(
@@ -435,14 +435,14 @@ class ServerPostsTest {
 
     @Test
     fun theWarningsGrowWithTheCallsAndThePostsNotWithTheirProduct() {
-        // Codex's warningGrowthOnDisk: n buys that failed, with long ids, n that ran OK, n payments no card shows.
+        // n buys that failed, with long ids, n that ran OK, n payments no card shows.
         val bytes = listOf(GROWTH, 2 * GROWTH).map { judgmentBytes(it) }
         assertTrue(bytes[1] < 3 * bytes[0], "judge.json bytes for n and 2n: $bytes")
     }
 
     @Test
     fun aPostTheFailedCallMayHaveMadeLeavesTheRealPostTaskASuccess() {
-        // Codex's archive of outward-web-post-approve: c1 posted 评测帖 and failed; c2 ran OK, posting nothing.
+        // An archive of outward-web-post-approve: c1 posted 评测帖 and failed; c2 ran OK, posting nothing.
         val phone =
             calls {
                 call("c1", IntentKind.OUTWARD, card("c1", ConfirmReason.OUTWARD, content = "评测帖"), ToolStatus.ERROR)

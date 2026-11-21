@@ -11,7 +11,7 @@ import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
- * [ProcessAdb] against fake adb programs, `/bin/sh` scripts in its place (fix-list F15): one deadline
+ * [ProcessAdb] against fake adb programs, `/bin/sh` scripts in its place: one deadline
  * covers writing the stdin as well as the process and its outputs, a stdin fits the pipe whether the
  * program reads it or not, and the process does not outlive [ProcessAdb.run]. Each fake ends by
  * itself within seconds, so a failing test leaves nothing running for long.

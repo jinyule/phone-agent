@@ -19,14 +19,14 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "www" to Cell("打开 www.example.org", "example.org"),
                 "longer-top-level" to Cell("打开 x.com", "x.co"),
                 "longer-first-label" to Cell("打开 abc.example.org", "c.example.org"),
-                // Codex's S1: a label of Han before an ideographic dot is a label of the host all the same.
+                // A label of Han before an ideographic dot is a label of the host all the same.
                 "ideographic-dot-before" to Cell("打开 示例。example.org", "example.org"),
                 "small-full-stop-before" to Cell("打开 示例﹒example.org", "example.org"),
-                // wp04's N3: `-` and `_` touch a name as letters do.
+                // `-` and `_` touch a name as letters do.
                 "a-dash-before" to Cell("打开 my-example.org", "example.org"),
                 "an-underscore-before" to Cell("打开 old_notes.txt", "notes.txt"),
                 "a-dash-after" to Cell("打开 notes.txt-old", "notes.txt"),
-                // wp04's a-r4 N5 and N6: the vertical stop is a dot, and look-alikes of - and _ touch a name.
+                // The vertical stop is a dot, and look-alikes of - and _ touch a name.
                 "vertical-stop-before" to Cell("打开 示例︒example.org", "example.org"),
                 "a-fullwidth-dash-before" to Cell("打开 my－example.org", "example.org"),
                 "a-hyphen-before" to Cell("打开 my\u2010example.org", "example.org"),
@@ -108,9 +108,8 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "one-dot-leader" to "forum․example․org",
                 "small-full-stop" to "forum﹒example﹒org",
                 "fullwidth" to "forum．example．org",
-                // wp04's a-r4 N5.
                 "vertical" to "forum︒example︒org",
-                // wp04's a-r6 N1: middle dots.
+                // Middle dots.
                 "katakana-middle-dot" to host(0x30FB),
                 "half-width-katakana-middle-dot" to host(0xFF65),
                 "middle-dot" to host(0x00B7),
@@ -148,7 +147,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun dashesAndLowLinesThatLookLikeJoinersTouchAPushedNameOnEitherSide() {
-        // wp04's a-r6 N1: these joined `my` or `old` to a pushed name. Codex's a-r6 M2: every joiner after a name.
+        // These joined `my` or `old` to a pushed name; every joiner after a name.
         val dashes = listOf(0xFE63, 0x2212, 0x2012, 0x2013, 0x2043)
         val lowLines = listOf(0xFE4D, 0xFE4E, 0xFE4F, 0xFE33, 0xFE34, 0x2017)
         val before =
@@ -179,7 +178,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aFormatCharacterInAPromptFailsWhenTheFileLoads() {
-        // wp04's a-r6 N1: unseen, each one split `my` from the pushed name, so the name was taken out.
+        // Unseen, each one split `my` from the pushed name, so the name was taken out.
         val unseen =
             mapOf(
                 0x00AD to "U+00AD",
@@ -204,7 +203,6 @@ internal class PromptFileNameTest : TaskFileCells() {
     fun fullWidthLettersAndDigitsAndTheHalfWidthStopAreReadAsAscii() {
         val cells =
             mapOf(
-                // wp04's N1.
                 "halfwidth-ideographic" to Cell("打开 forum｡example｡org"),
                 "halfwidth-ideographic-www" to Cell("打开 www｡taobao｡com"),
                 "fullwidth-letters-ideographic" to Cell("打开 ｗｗｗ。ｅｘａｍｐｌｅ。ｃｏｍ"),
@@ -212,7 +210,7 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "fullwidth-letters-one-dot-leader" to Cell("打开 ｗｗｗ․ｅｘａｍｐｌｅ․ｃｏｍ"),
                 "ascii-then-fullwidth" to Cell("打开 example。ｃｏｍ"),
                 "fullwidth-digits-ipv4" to Cell("打开 １０。０。０。１"),
-                // Codex's S1, with no file and with the file it reads as pushed.
+                // With no file and with the file it reads as pushed.
                 "fullwidth-name" to Cell("打开 ｅｘａｍｐｌｅ。ｏｒｇ"),
                 "fullwidth-name-pushed" to Cell("打开 ｅｘａｍｐｌｅ。ｏｒｇ", "example.org"),
             )
@@ -255,7 +253,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aSentenceAfterAnIdeographicFullStopThatStartsWithAnAsciiWordOrAFileNeedsASpace() {
-        // wp04's N2 and Codex's S1: the split cannot tell Chrome。Firefox from forum。example。org.
+        // The split cannot tell Chrome。Firefox from forum。example。org.
         val cells =
             mapOf(
                 "number-after" to Cell("关闭 Wi-Fi。5 分钟后再打开"),
@@ -280,7 +278,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aFullWidthFullStopEndsASentenceWhereItEndsAWord() {
-        // fix-list-a-r7's to-do (WP11 A r9 Q10): `看看 Android．` failed, `．` being a dot of links too. Inside
+        // `看看 Android．` failed, `．` being a dot of links too. Inside
         // a word it still is one: between ASCII letters or digits, and before a label such as `公司`.
         val cells =
             mapOf(
@@ -290,7 +288,7 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "after-a-number" to Cell("调到 16．"),
                 "after-a-pushed-name" to Cell("删掉 notes.txt．", "notes.txt"),
                 "after-a-page" to Cell("打开 {{web}}/shop．"),
-                // WP11 r10 R6: as the ASCII one does, which no cell pinned.
+                // As the ASCII one does, which no cell pinned.
                 "ascii-after-a-page" to Cell("打开 {{web}}/shop."),
                 "host-after-a-page" to Cell("打开 {{web}}/shop．evil．com"),
                 "between-two-words" to Cell("打开 Chrome．Firefox"),
@@ -331,7 +329,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aTimeMayHaveAFullWidthColonBetweenItsDigits() {
-        // fix-list-a-r7's to-do (WP11 A r9 Q11): `闹钟设成 6：45` failed. A time is what `6:45` is, with
+        // `闹钟设成 6：45` failed. A time is what `6:45` is, with
         // either colon: one or two digits, the colon and two digits, the whole word.
         val cells =
             mapOf(
@@ -381,7 +379,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aPushedNameBesideAPageIsNotTakenOut() {
-        // Codex's a-r6 S1: the blanks of a page made the name after it stand alone.
+        // The blanks of a page made the name after it stand alone.
         val cells =
             mapOf(
                 "after-a-page" to Cell("打开 {{web}}/笔记.txt", "笔记.txt"),
