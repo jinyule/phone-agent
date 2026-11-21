@@ -96,13 +96,17 @@ private fun render(
  * leading zeros or have more digits than a [Long] (19; they fail before they are converted),
  * floating-point numbers, and control characters, format characters (such as U+200B, which is not
  * seen; a byte order mark, U+FEFF, may only start the file) and unpaired surrogates in the text or in
- * a decoded scalar. Quoted scalars are always strings; plain ones become JSON numbers, booleans and
- * nulls by the core schema, so a plain `30000` fails where a string is expected.
+ * a decoded scalar, and U+FFFE and U+FFFF in the text. Quoted scalars are always strings; plain ones
+ * become JSON numbers, booleans and nulls by the core schema, so a plain `30000` fails where a string
+ * is expected.
  *
  * Failures carry the line and column of the node or character at fault. Two fail for the whole file
- * (`<file>: <problem>`): the size limit, and a file with no document. The structure rules run on the
- * parser's event stream before the document is composed: the stream is read iteratively, so a deeply
- * nested file fails at [MAX_DEPTH] instead of overflowing the composer's recursion.
+ * (`<file>: <problem>`): the size limit, and a file with no document. The text's characters are checked
+ * before the parser reads it, so a character the text may not hold fails first, even after a syntax
+ * error; the text holds none that snakeyaml's reader refuses, which it would fail with no position. The
+ * structure rules run on the parser's event stream before the document is composed: the stream is read
+ * iteratively, so a deeply nested file fails at [MAX_DEPTH] instead of overflowing the composer's
+ * recursion.
  */
 internal object YamlTree {
     /** The size limit of one eval file, counted over the whole text, comments included. */
@@ -142,13 +146,16 @@ internal object YamlTree {
     fun tooLarge(source: String): EvalFileException =
         EvalFileException(source, null, null, "the file has more than $MAX_CODE_POINTS code points")
 
-    /** The rules on the raw text: its size, and the characters it may hold. */
+    /**
+     * The rules on the raw text, before snakeyaml reads it: its size, and the characters it may hold, none
+     * of which snakeyaml's reader refuses ([forbiddenAt]).
+     */
     private fun checkText(
         source: String,
         text: String,
     ) {
         if (text.codePointCount(0, text.length) > MAX_CODE_POINTS) throw tooLarge(source)
-        forbiddenAt(text, allowed = RAW_CONTROLS, bomAtStart = true)?.let { index ->
+        forbiddenAt(text, allowed = RAW_CONTROLS, bomAtStart = true, refused = READER_NONCHARACTERS)?.let { index ->
             throw EvalFileException(source, markAt(text, index), null, forbidden(text, index))
         }
     }
@@ -177,7 +184,8 @@ internal object YamlTree {
             val mark = malformed.problemMark.getOrNull()?.toYamlMark()
             throw EvalFileException(source, mark, null, problem.joinToString(", "), malformed)
         } catch (rejected: YamlEngineException) {
-            // The library's own limits, should EventRules ever let one through: no position.
+            // The library's own limits and its reader's refusals, should EventRules or checkText ever let one
+            // through: no position.
             throw EvalFileException(source, null, null, rejected.message.orEmpty(), rejected)
         }
 
@@ -302,6 +310,7 @@ private class EventRules(
             value,
             allowed = SCALAR_CONTROLS,
             bomAtStart = false,
+            refused = emptySet(),
         )?.let { fail(mark, path, forbidden(value, it)) }
     }
 
@@ -429,6 +438,13 @@ private val RAW_CONTROLS = setOf('\t'.code, '\n'.code, '\r'.code)
 /** Control characters a decoded scalar may hold: tab and newline (a scalar's line breaks). */
 private val SCALAR_CONTROLS = setOf('\t'.code, '\n'.code)
 private const val BOM = 0xFEFF
+
+/**
+ * The noncharacters snakeyaml's reader refuses, U+FFFE and U+FFFF: it reads the whole text at once and
+ * fails one with no position, ahead of any other failure. An escape may decode to one; the reader does
+ * not see it.
+ */
+private val READER_NONCHARACTERS = setOf(0xFFFE, 0xFFFF)
 private const val LAST_C0 = 0x1F
 private const val DEL = 0x7F
 private const val LAST_C1 = 0x9F
@@ -436,13 +452,19 @@ private const val HEX = 16
 
 /**
  * The index of the first character of [text] that eval files never hold: a control character not in
- * [allowed] (C0, DEL, C1), an unpaired surrogate, or a format character (Cf, such as U+00AD, U+200B and
- * U+2060, which a reader does not see), U+FEFF among them unless [bomAtStart] lets it open the text.
+ * [allowed] (C0, DEL, C1), an unpaired surrogate, a format character (Cf, such as U+00AD, U+200B and
+ * U+2060, which a reader does not see), U+FEFF among them unless [bomAtStart] lets it open the text, or
+ * one of [refused].
+ *
+ * On the raw text it fails all that snakeyaml's reader refuses (`StreamReader.isPrintable`), and more:
+ * C0 but tab, LF and CR, and C1 but U+0085, are control characters here (as are U+0085 and DEL, which the
+ * reader takes); the surrogates it refuses are unpaired ones; U+FFFE and U+FFFF are [refused].
  */
 private fun forbiddenAt(
     text: String,
     allowed: Set<Int>,
     bomAtStart: Boolean,
+    refused: Set<Int>,
 ): Int? {
     var index = 0
     while (index < text.length) {
@@ -453,7 +475,8 @@ private fun forbiddenAt(
         val unpaired = char.isSurrogate() && !paired
         val byteOrderMark = code == BOM && bomAtStart && index == 0
         val format = Character.getType(text.codePointAt(index)) == Character.FORMAT.toInt() && !byteOrderMark
-        if (control || unpaired || format) return index
+        val fails = control || unpaired || format || code in refused
+        if (fails) return index
         index += if (paired) 2 else 1
     }
     return null

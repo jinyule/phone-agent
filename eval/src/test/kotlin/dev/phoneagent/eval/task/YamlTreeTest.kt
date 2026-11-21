@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import org.snakeyaml.engine.v2.scanner.StreamReader
 import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
 import com.sun.management.ThreadMXBean as AllocationBean
@@ -494,6 +495,66 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aCharacterTheReaderRefusesFailsAtItsPositionBeforeTheParserReadsTheText() {
+        // Codex's a-r10 S1 (WP11 r10 R1): since the reader takes the whole text at once (r9 Q9), a character it
+        // refuses anywhere failed with no position, ahead of a syntax error before it; U+FFFE and U+FFFF got past
+        // the check of the text. That check runs before the parser, so its failure comes first, at the character.
+        val classes =
+            mapOf(
+                "c0" to 0x0001,
+                "c0-last" to 0x001F,
+                // The reader takes DEL; it fails here as a control character all the same.
+                "del" to 0x007F,
+                "c1" to 0x0080,
+                "c1-last" to 0x009F,
+                "high-surrogate" to 0xD800,
+                "low-surrogate" to 0xDFFF,
+                "u-fffe" to 0xFFFE,
+                "u-ffff" to 0xFFFF,
+            )
+        // Codex's shapes: past a long comment, alone, after a syntax error and after a directive.
+        val longComment = "#" + "x".repeat(2_048) + Char(0xFFFE) + "\n"
+        val fffe = "character U+FFFE is not allowed"
+        // Each cell: the text, then the failure it gives.
+        val cells =
+            classes.entries.flatMap { (name, code) ->
+                listOf(
+                    "$name-alone" to ("a: x${Char(code)}y\n" to "t.yaml:1:5: ${refusal(code)}"),
+                    "$name-after-a-syntax-error" to ("a: b: c\n# ${Char(code)}\n" to "t.yaml:2:3: ${refusal(code)}"),
+                )
+            } +
+                listOf(
+                    "u-fffe-past-a-long-comment" to ("a: 1\n$longComment" to "t.yaml:2:2050: $fffe"),
+                    "u-fffe-past-a-syntax-error" to ("a: b: c\n$longComment" to "t.yaml:2:2050: $fffe"),
+                    "u-fffe-past-a-directive" to ("%FOO bar\n---\na: 1\n$longComment" to "t.yaml:4:2050: $fffe"),
+                )
+        assertEquals(
+            cells.associate { (name, cell) -> name to cell.second },
+            cells.associate { (name, cell) -> name to runCatching { parse(cell.first) }.exceptionOrNull()?.message },
+        )
+    }
+
+    @Test
+    fun everyCharacterTheReaderRefusesFailsAtItsPositionAfterASyntaxError() {
+        // WP11 r10 R1, against snakeyaml's own rule: whatever its reader refuses, the check of the text fails
+        // first, at the character, so no failure of the reader's, which has no position, is left. The reader
+        // refuses C0 but tab, LF and CR (29), C1 but U+0085 (31), the surrogates (2,048), U+FFFE and U+FFFF.
+        val refused = (0..Character.MAX_CODE_POINT).filterNot { StreamReader.isPrintable(it) }
+        val text = { code: Int -> "a: b: c\n# ${String(Character.toChars(code))}\n" }
+        val wrong =
+            refused
+                .associateWith { runCatching { parse(text(it)) }.exceptionOrNull()?.message }
+                .filter { (code, message) -> message != "t.yaml:2:3: ${refusal(code)}" }
+        assertEquals(listOf(REFUSED_BY_THE_READER, emptyMap<Int, String?>()), listOf(refused.size, wrong))
+    }
+
+    /** The problem of the character [code], alone in the text: a surrogate is an unpaired one. */
+    private fun refusal(code: Int): String {
+        val what = if (Char(code).isSurrogate()) "unpaired surrogate" else "character"
+        return "$what U+${code.toString(HEX).uppercase().padStart(4, '0')} is not allowed"
+    }
+
+    @Test
     fun aForbiddenCharacterAnEscapeDecodesToFailsAtItsScalar() {
         assertMessages(
             mapOf(
@@ -564,6 +625,10 @@ class YamlTreeTest {
         assertEquals(JsonObject(expected), parse(text).json)
     }
 }
+
+/** How many code points snakeyaml's reader refuses: 29 + 31 + 2,048 + 2. */
+private const val REFUSED_BY_THE_READER = 2_110
+private const val HEX = 16
 
 /** One backslash, for YAML escapes in Kotlin strings. */
 private const val BS = "\\"
