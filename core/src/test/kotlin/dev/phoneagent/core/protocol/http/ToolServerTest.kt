@@ -69,6 +69,9 @@ class ToolServerTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val servers = mutableListOf<ToolServer>()
+
+    /** The sockets [serve] bound, closed after each test whether or not a server took them. */
+    private val sockets = mutableListOf<ServerSocket>()
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
     private val tools =
         PhaseOneTools
@@ -88,6 +91,7 @@ class ToolServerTest {
     @AfterEach
     fun stop() {
         servers.forEach(ToolServer::close)
+        sockets.forEach(ServerSocket::close)
         scope.cancel()
     }
 
@@ -97,16 +101,24 @@ class ToolServerTest {
         val address: InetSocketAddress,
     )
 
+    /** A port that was free a moment ago. Only the test of the server's own binding uses one. */
     private fun freePort(): Int = ServerSocket(0, 1, loopback).use { it.localPort }
 
+    /**
+     * A server on a port the system picks. Its socket is bound here and stays open until [build]'s
+     * server takes it through the bind it is given, so nothing else can take the port in between, as
+     * it could a port found free and let go. The port goes into the config: the server checks `Host`
+     * and `Origin` against it.
+     */
     private fun serve(
         screen: ScriptedScreen = ScriptedScreen(Screens.CHAT),
         unattended: Boolean = false,
         queueLimit: Int = ClientConfig.DEFAULT_QUEUE_LIMIT,
         config: (Int) -> ToolServerConfig = { ToolServerConfig(port = it) },
-        build: (HttpRig) -> ToolServer = HttpRig::server,
+        build: (HttpRig, bind: (port: Int) -> ServerSocket) -> ToolServer = HttpRig::server,
     ): Running {
-        val port = freePort()
+        val socket = ServerSocket(0, BACKLOG, loopback).also { sockets += it }
+        val port = socket.localPort
         val client =
             ClientRig(
                 scope,
@@ -118,7 +130,7 @@ class ToolServerTest {
                 settings = TaskStarted(SecurityLevel.STANDARD, unattended = unattended),
             )
         val rig = HttpRig(scope, client, config(port))
-        val server = build(rig)
+        val server = build(rig) { asked -> socket.also { check(asked == port) { "bind $asked, held $port" } } }
         servers += server
         return Running(rig, port, server.start(scope))
     }
@@ -454,7 +466,7 @@ class ToolServerTest {
     @Test
     fun `a server whose connections cannot hold its queue, the running call and a notification fails to build`() {
         val rig = serve(queueLimit = 1, config = { ToolServerConfig(port = it, maxConnections = 3) }).rig
-        val tight = ToolServerConfig(port = freePort(), maxConnections = 2)
+        val tight = ToolServerConfig(port = rig.config.port, maxConnections = 2)
         val failed =
             assertThrows<IllegalArgumentException> {
                 ToolServer(tight, rig.tokens, rig.dispatcher, rig.client.tasks)
@@ -537,13 +549,11 @@ class ToolServerTest {
     @Test
     fun `accepts that fail while the socket is open are waited out, and the connection waiting is served`() {
         val failed = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val sockets = mutableListOf<FailingAccepts>()
+        val failing = mutableListOf<FailingAccepts>()
         val started = System.nanoTime()
         val running =
-            serve(build = { rig ->
-                val bind = { port: Int ->
-                    FailingAccepts(ServerSocket(port, 1, loopback), failures = 3).also { sockets += it }
-                }
+            serve(build = { rig, held ->
+                val bind = { port: Int -> FailingAccepts(held(port), failures = 3).also { failing += it } }
                 val host = ToolServer.Host(rig.time, Dispatchers.IO, { failed += it }, bind)
                 ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
             })
@@ -552,7 +562,7 @@ class ToolServerTest {
         assertEquals(List(3) { "java.io.IOException" }, failed.toList(), "the class name only, never the message")
         assertTrue(waited >= ACCEPT_PAUSE_MS * (1 + 2 + 4), "each failure in a row waits twice as long: $waited ms")
 
-        sockets.single().close() // As close() does, though the server's scope goes on.
+        failing.single().close() // As close() does, though the server's scope goes on.
         Thread.sleep(ACCEPT_PAUSE_MAX_MS / 2)
         assertEquals(3, failed.size, "a closed socket ends accepting, it is no failure to wait out")
     }
@@ -747,6 +757,9 @@ private class FailingAccepts(
         super.close()
     }
 }
+
+/** The backlog of a socket [ToolServerTest] binds for a server: the one the server binds its own with. */
+private const val BACKLOG = 16
 
 /** How long one test connection may stay open: far past every answer here, well short of a hung run. */
 private val CONNECTION_LIMIT = 30.seconds

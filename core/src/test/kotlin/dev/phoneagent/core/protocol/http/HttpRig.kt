@@ -8,9 +8,11 @@ import dev.phoneagent.core.protocol.McpOutcome
 import dev.phoneagent.core.protocol.McpTool
 import dev.phoneagent.core.tool.Tool
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import java.net.ServerSocket
 import kotlin.time.TimeSource
 
 /**
@@ -41,4 +43,18 @@ internal class HttpRig(
 
     /** A server over the same parts, for real sockets. */
     fun server(): ToolServer = ToolServer(config, tokens, dispatcher, client.tasks, time)
+
+    /**
+     * A server over the same parts, built as [server] is, that takes its listening socket from [bind]
+     * (called with the configured port) instead of binding that port itself.
+     */
+    @Suppress("InjectDispatcher") // The IO threads ToolServer's own constructor gives it.
+    fun server(bind: (port: Int) -> ServerSocket): ToolServer =
+        ToolServer(
+            config,
+            tokens,
+            dispatcher,
+            client.tasks,
+            ToolServer.Host(time, Dispatchers.IO.limitedParallelism(config.threads), {}, bind),
+        )
 }
