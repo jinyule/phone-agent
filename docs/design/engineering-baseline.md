@@ -308,7 +308,7 @@ core/src/test/resources/sessions/<scenario>/
 |---|---|---|
 | Gradle 约定插件 | ✅ `phoneagent.root / kotlin.jvm / android.application / android.library / quality / coverage` | `build-logic/convention` |
 | 版本号公式与单测 | ✅ | `AppVersion.kt`、`AppVersionTest` |
-| 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors | `config/detekt/` |
+| 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors。ktlint 和 detekt 都在 Gradle JVM 里启动 IntelliJ，ktlint 启动时会改 JVM 级的 `idea.config.path` 再清掉，和 detekt 的启动交错时 detekt 报 "Could not find installation home path"；所以 Spotless 的格式化任务和 detekt 的任务共用一个 `maxParallelUsages = 1` 的 BuildService，不同时跑 | `config/detekt/`、`InJvmIntellijLock.kt` |
 | "至少一个会被拒绝的反例" | ✅ `verifyDetektCanary`；手动验证过 explicitApi、Kover 两条规则、detekt 在真实模块里都会拦截。Android 模块的 detekt 类型解析要带上本模块 javac 的输出（AIDL 生成的 Java 只作为 Kotlin 的源码出现，不在编译任务的 libraries 里）；`:privileged:verifyDetektCanary` 在这一点失效时报错 | `config/detekt/canary/`、`config/detekt/canary-aidl/`、`AndroidConventions.kt` |
 | Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent/protocol 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
 | 依赖可复现 | ✅ 校验文件 + 禁止动态版本 | `gradle/verification-metadata.xml` |
