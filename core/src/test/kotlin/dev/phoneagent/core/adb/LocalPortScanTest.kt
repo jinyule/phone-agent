@@ -50,8 +50,10 @@ class LocalPortScanTest {
             Answering(
                 cnxn,
             ).use { assertEquals(PortState.OPEN, probe.probe("127.0.0.1", it.port), "legacy adbd without TLS") }
-            val refused = SocketPortProbe(PortScanConfig(), testIo, REFUSING_DIAL)
+            val dial = RefusingDial()
+            val refused = SocketPortProbe(PortScanConfig(), testIo, dial)
             assertEquals(PortState.CLOSED, refused.probe(REFUSED_ENDPOINT.host, REFUSED_ENDPOINT.port))
+            assertEquals(listOf(REFUSED_ENDPOINT), dial.dialled)
         }
 
     @Test

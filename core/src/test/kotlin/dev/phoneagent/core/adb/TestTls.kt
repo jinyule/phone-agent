@@ -19,6 +19,7 @@ import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.math.BigInteger
 import java.net.ConnectException
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -31,6 +32,7 @@ import java.security.interfaces.RSAPublicKey
 import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.ExtendedSSLSession
@@ -204,10 +206,26 @@ internal val testIo: CoroutineDispatcher =
 /**
  * A connect that is refused at once, as one to a port nothing listens on: the same
  * [ConnectException], and no socket reaches the address, so nothing else listening there changes it.
+ * [dialled] holds the endpoint of each connect asked for, in order, so a test sees that the code under
+ * test dialled through it.
  */
-internal val REFUSING_DIAL: Dial = Dial { _, _, _ -> throw ConnectException("Connection refused") }
+internal class RefusingDial : Dial {
+    private val addresses = CopyOnWriteArrayList<InetSocketAddress>()
 
-/** An endpoint for [REFUSING_DIAL], which no socket reaches. */
+    /** The endpoints asked for so far. */
+    val dialled: List<AdbEndpoint> get() = addresses.map { AdbEndpoint(it.hostString, it.port) }
+
+    override fun connect(
+        socket: Socket,
+        address: InetSocketAddress,
+        timeoutMs: Int,
+    ) {
+        addresses += address
+        throw ConnectException("Connection refused")
+    }
+}
+
+/** An endpoint for [RefusingDial], which no socket reaches. */
 internal val REFUSED_ENDPOINT: AdbEndpoint = AdbEndpoint("127.0.0.1", 1)
 
 /** Waits for a barrier of a fake on an IO thread (real-time tests). */

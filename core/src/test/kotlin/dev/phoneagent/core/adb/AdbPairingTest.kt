@@ -90,8 +90,10 @@ class AdbPairingTest {
     @Test
     fun `a refused connection is UNREACHABLE`() =
         realTime {
-            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, REFUSING_DIAL)
+            val dial = RefusingDial()
+            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, dial)
             assertFailure(PairingFailure.UNREACHABLE, client.pair(REFUSED_ENDPOINT, code))
+            assertEquals(listOf(REFUSED_ENDPOINT), dial.dialled)
         }
 
     @Test

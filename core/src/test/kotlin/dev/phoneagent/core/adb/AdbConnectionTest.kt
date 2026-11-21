@@ -262,8 +262,10 @@ class AdbConnectionTest {
     @Test
     fun `a refused connection is UNREACHABLE`() =
         realTime {
-            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, REFUSING_DIAL)
+            val dial = RefusingDial()
+            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, dial)
             assertConnectFailure(ConnectFailure.UNREACHABLE, client.connect(REFUSED_ENDPOINT))
+            assertEquals(listOf(REFUSED_ENDPOINT), dial.dialled)
         }
 
     @Test
