@@ -27,10 +27,11 @@ import org.junit.jupiter.params.provider.EnumSource
 import kotlin.random.Random
 
 /**
- * How [HttpReply] cuts a streamed body into lines (fix-list r11): each byte is looked at once
- * however the body arrives (an LF right after a CR not at all); the lines, and how they are
- * handed out, are the ones the reader gave before on every cut of random bodies; and a 64 KiB
- * line sent a byte per chunk over HTTP is read through.
+ * How [HttpReply] cuts a streamed body into lines: each byte is looked at once however the body
+ * arrives (an LF right after a CR not at all), counted from where each search for a line end
+ * starts to where it stops; the lines, and how they are handed out, are the ones the reader gave
+ * before on every cut of random bodies; and a 64 KiB line sent a byte per chunk over HTTP is read
+ * through.
  */
 class LineReadingTest {
     @StartStop
@@ -59,8 +60,30 @@ class LineReadingTest {
         override fun close() = Unit
     }
 
+    /**
+     * The line ends [HttpReply] searches for, found as it finds them; [bytes] counts what each
+     * search looked at, from the offset it got to the line end it found, or to the end of the
+     * buffer.
+     */
+    private class Searches {
+        var bytes = 0L
+            private set
+
+        fun lineEnd(
+            buffer: Buffer,
+            from: Long,
+        ): Long {
+            val end = buffer.indexOfElement(TERMINATORS, from)
+            bytes += (if (end < 0) buffer.size else end + 1) - from
+            return end
+        }
+    }
+
     @Suppress("InjectDispatcher") // Pieces never block; the reply needs some I/O dispatcher.
-    private fun reply(pieces: List<ByteString>): HttpReply {
+    private fun reply(
+        pieces: List<ByteString>,
+        searches: Searches = Searches(),
+    ): HttpReply {
         val response =
             Response
                 .Builder()
@@ -70,7 +93,7 @@ class LineReadingTest {
                 .message("OK")
                 .body(Pieces(pieces).buffer().asResponseBody())
                 .build()
-        return HttpReply(response, Dispatchers.IO, Redactor.SHAPES_ONLY)
+        return HttpReply(response, Dispatchers.IO, Redactor.SHAPES_ONLY, ReplyLimits(), searches::lineEnd)
     }
 
     /** What each call of [HttpReply.lines] gave, up to the end of the body. */
@@ -93,10 +116,20 @@ class LineReadingTest {
     fun `each byte is looked at once, a byte per read`(body: Bodies) =
         runTest {
             val bytes = body.text.encodeUtf8()
-            val reply = reply(List(bytes.size) { bytes.substring(it, it + 1) })
-            reply.calls()
-            assertEquals(bytes.size.toLong() - crlfs(body.text), reply.bytesScanned, "$body: bytes looked at")
+            val searches = Searches()
+            reply(List(bytes.size) { bytes.substring(it, it + 1) }, searches).calls()
+            assertEquals(bytes.size.toLong() - crlfs(body.text), searches.bytes, "$body: bytes looked at")
         }
+
+    @Test
+    fun `the line ends a reply searches by default are searched from the offset given`() {
+        val buffer = Buffer().writeUtf8("a\rb\nc")
+        assertAll(
+            { assertEquals(1L, firstLineEnd(buffer, 0)) },
+            { assertEquals(3L, firstLineEnd(buffer, 2)) },
+            { assertEquals(-1L, firstLineEnd(buffer, 4)) },
+        )
+    }
 
     @Test
     fun `line ends cut between reads give the lines they gave before`() =
@@ -139,9 +172,9 @@ class LineReadingTest {
                     cuts += bytes.substring(at, end)
                     at = end
                 }
-                val reply = reply(cuts)
-                assertEquals(OldReader(cuts).calls(), reply.calls(), "[$text] in $cuts")
-                assertEquals(bytes.size.toLong() - crlfs(text), reply.bytesScanned, "[$text] in $cuts: bytes looked at")
+                val searches = Searches()
+                assertEquals(OldReader(cuts).calls(), reply(cuts, searches).calls(), "[$text] in $cuts")
+                assertEquals(bytes.size.toLong() - crlfs(text), searches.bytes, "[$text] in $cuts: bytes looked at")
             }
         }
 
@@ -157,7 +190,7 @@ class LineReadingTest {
             assertEquals(listOf(Part.Text("Hi")), model().send(Kit.request()).parts)
         }
 
-    /** The line reader before fix-list r11, which looked through the whole buffer on every read. */
+    /** The line reader that looked through the whole buffer on every read. */
     private class OldReader(
         pieces: List<ByteString>,
     ) {
@@ -183,7 +216,7 @@ class LineReadingTest {
                     if (buffer[0] == '\n'.code.toByte()) buffer.skip(1)
                     lfPending = false
                 }
-                val end = buffer.indexOfElement("\r\n".encodeUtf8())
+                val end = buffer.indexOfElement(TERMINATORS)
                 if (end < 0) return
                 lines += buffer.readUtf8(end)
                 lfPending = buffer.readByte() == '\r'.code.toByte()
@@ -194,8 +227,11 @@ class LineReadingTest {
     }
 
     private companion object {
-        /** About what HttpTransport reads of an error body; a successful line has no limit. */
+        /** About what HttpTransport reads of an error body, and the shortest line limit. */
         const val LIMIT = 64 * 1024
+
+        /** Bytes that end a line. */
+        val TERMINATORS: ByteString = "\r\n".encodeUtf8()
 
         /** Line ends, the text between them, characters of more than one byte. */
         val PIECES =

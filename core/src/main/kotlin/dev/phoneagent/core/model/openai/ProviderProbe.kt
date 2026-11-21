@@ -184,6 +184,11 @@ public class ProviderProbe internal constructor(
             }
         }
 
+        /**
+         * The trial call failed with [error]. Only the echo of a secret ([CredentialEcho]) is
+         * [ProbeFailureReason.CREDENTIAL_ECHOED]: a reply past the [ReplyLimits] discards what it
+         * streamed as well, and is a bad response of the provider, not of the key.
+         */
         private fun failed(error: ModelError): ProbeResult =
             if (error.discardsStreamed) {
                 // Fixed text without provider words: masking it would only garble it (a one-letter key).
@@ -191,7 +196,7 @@ public class ProviderProbe internal constructor(
                     ProbeStep.TOOL_CALL,
                     error.kind,
                     error.message.orEmpty(),
-                    ProbeFailureReason.CREDENTIAL_ECHOED,
+                    ProbeFailureReason.CREDENTIAL_ECHOED.takeIf { error.message == ECHOED },
                 )
             } else {
                 ProbeResult.Failed(ProbeStep.TOOL_CALL, error.kind, Redactor(env.known()).text(error.message.orEmpty()))
@@ -337,6 +342,9 @@ public class ProviderProbe internal constructor(
 }
 
 private val NO_LISTING = setOf(404, 405, 501)
+
+/** The message of the trial's failure when the reply echoed a secret ([CredentialEcho.error]). */
+private val ECHOED: String? = CredentialEcho.error().message
 
 /** Where "test and save" stopped before the trial call, or the listing it goes on with. */
 private sealed interface FirstStep {

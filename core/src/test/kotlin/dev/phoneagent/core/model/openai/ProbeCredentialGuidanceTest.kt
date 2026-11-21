@@ -18,7 +18,8 @@ import org.junit.jupiter.params.provider.ValueSource
  * Every key is matched exactly, however short (model-layer §2), so "test and save" tells the user
  * when the key is what fails: a key the trial request itself contains (any correct reply would
  * echo it) fails before any request, and a reply that echoed the key fails with a typed reason
- * and readable text. Both point to another key, or to no key for a service that needs none.
+ * and readable text. Both point to another key, or to no key for a service that needs none. A
+ * reply past the reply limits also discards what it streamed, but is no echo: it carries no reason.
  */
 class ProbeCredentialGuidanceTest {
     @StartStop
@@ -68,6 +69,27 @@ class ProbeCredentialGuidanceTest {
             assertEquals(ProbeFailureReason.CREDENTIAL_ECHOED, failed?.reason)
             assertEquals(ModelErrorKind.BAD_RESPONSE, failed?.kind)
             assertEquals("bad response: ${CredentialEcho.DETAIL}", failed?.message, "the fixed text is not masked")
+        }
+
+    @Test
+    fun `a reply past the reply limits is a bad response, not an echoed key`() =
+        runTest {
+            // A key the trial request does not contain, but the fixed text of the failure does.
+            val key = "longer"
+            val limit = 64 * 1024
+            server.enqueueError(404, "{}")
+            server.enqueueSse("data: " + "x".repeat(limit) + "\n\n")
+            val result =
+                Kit
+                    .adapters(Keys(key), limits = ReplyLimits(limit.toLong(), 2L * limit))
+                    .probe()
+                    .testAndSave(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities())
+            val failed = result as? ProbeResult.Failed
+            assertNull(failed?.reason, "no reason")
+            assertEquals(ProbeStep.TOOL_CALL, failed?.step)
+            assertEquals(ModelErrorKind.BAD_RESPONSE, failed?.kind)
+            val text = "bad response: a line of the reply is longer than $limit bytes"
+            assertEquals(text, failed?.message, "the fixed text is not masked")
         }
 
     @Test

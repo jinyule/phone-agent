@@ -72,11 +72,13 @@ class EscapedArgumentEchoTest {
     private fun model(
         protocol: ModelProtocol,
         key: String,
+        limits: ReplyLimits = ReplyLimits(),
     ): ChatModel {
         val profile = Kit.profile(server.base(), protocol = protocol)
         return Kit
             .adapters(
                 Keys(key),
+                limits = limits,
             ).model(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs(), WireOptions.defaultsFor(profile))
     }
 
@@ -243,12 +245,14 @@ class EscapedArgumentEchoTest {
         "OPENAI_CHAT_COMPLETIONS, broken, UNICODE",
         "OPENAI_CHAT_COMPLETIONS, error, SLASH",
         "OPENAI_CHAT_COMPLETIONS, invariant, UNICODE",
+        "OPENAI_CHAT_COMPLETIONS, too long, SLASH",
         "OPENAI_RESPONSES, cut, UNICODE",
         "OPENAI_RESPONSES, cut, SLASH",
         "OPENAI_RESPONSES, broken, SLASH",
         "OPENAI_RESPONSES, error, UNICODE",
         "OPENAI_RESPONSES, failed, SLASH",
         "OPENAI_RESPONSES, invariant, SLASH",
+        "OPENAI_RESPONSES, too long, UNICODE",
     )
     fun `a stream that fails after showing such arguments fails as the echo, not as its own error`(
         protocol: ModelProtocol,
@@ -260,7 +264,7 @@ class EscapedArgumentEchoTest {
         val body = if (chat) chatStream(listOf(args), reason = null) else responsesStream(listOf(args), ending = null)
         server.enqueueSse(body + failureEvent(failure, chat))
         val deltas = Deltas()
-        assertRejected(model(protocol, style.key), style.key, deltas)
+        assertRejected(model(protocol, style.key, SMALL), style.key, deltas)
         val id = ToolCallId(if (chat) "call_1" else "c1")
         assertEquals(
             listOf(Delta.ToolCallStarted(id, "get_weather"), Delta.ToolCallArgs(id, args)),
@@ -272,8 +276,9 @@ class EscapedArgumentEchoTest {
     /**
      * What ends a stream after its argument deltas: nothing (`cut`), a line that is not JSON, the
      * provider's error event (a `Server` or `RateLimited` error, not a `BadResponse`), Responses'
-     * `response.failed`, or a second call whose id no `ToolCallId` can hold, which fails a model
-     * invariant (an `IllegalArgumentException`) while the stream is read.
+     * `response.failed`, a second call whose id no `ToolCallId` can hold, which fails a model
+     * invariant (an `IllegalArgumentException`) while the stream is read, or a line past the line
+     * limit of [SMALL].
      */
     private fun failureEvent(
         failure: String,
@@ -286,6 +291,7 @@ class EscapedArgumentEchoTest {
                 "error" -> if (chat) CHAT_ERROR else RESPONSES_ERROR
                 "failed" -> RESPONSES_FAILED
                 "invariant" -> if (chat) chatCall(1, unusable) else responsesCall(1, unusable)
+                "too long" -> "x".repeat(SMALL.maxLineBytes.toInt())
                 else -> null
             }
         return event?.let { "data: $it\n\n" }.orEmpty()
@@ -380,6 +386,9 @@ class EscapedArgumentEchoTest {
             """{"type":"response.failed","response":{"error":{"code":"server_error","message":"boom"}}}"""
         const val MIN_PIECE = 6
         const val TRIAL_TOOL = "confirm_connection"
+
+        /** The shortest limits: a line of 64 KiB, a reply of 128 KiB. */
+        val SMALL = ReplyLimits(64L * 1024, 128L * 1024)
 
         /** Fails when [text] holds [MIN_PIECE] or more consecutive characters of [key]; never prints it. */
         fun assertNoPiece(

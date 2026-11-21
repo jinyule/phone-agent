@@ -48,6 +48,8 @@ class HttpTransportTest {
 
     private fun request() = Request.Builder().url(server.literalUrl("/v1/x")).build()
 
+    private fun transport(http: OkHttpClient = client) = HttpTransport(http, io, ReplyLimits())
+
     /** Connections the pool holds that a call still owns. */
     private fun connectionsInUse() =
         client.connectionPool.connectionCount() - client.connectionPool.idleConnectionCount()
@@ -58,7 +60,7 @@ class HttpTransportTest {
         val caller = QueueDispatcher()
         val job =
             CoroutineScope(caller + Job()).launch {
-                HttpTransport(client, io).send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
+                transport().send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
             }
         caller.runNext() // starts the call; the caller is now suspended while execute() runs on io
         val resume = caller.next() // queued once execute() has returned the response
@@ -74,7 +76,7 @@ class HttpTransportTest {
     fun `a normal exchange neither cancels the call nor keeps its connection`() =
         runBlocking {
             server.enqueue(MockResponse.Builder().body("ok").build())
-            val text = HttpTransport(client, io).send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
+            val text = transport().send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
             assertEquals("ok", text)
             assertFalse(events.canceled, "nothing cancels a call that finished")
             assertEquals(0, connectionsInUse())
@@ -86,7 +88,7 @@ class HttpTransportTest {
             server.enqueue(MockResponse.Builder().body("ok").build())
             val failure =
                 assertThrows<IllegalStateException> {
-                    HttpTransport(client, io).send(request(), Redactor.SHAPES_ONLY) { error("reader failed") }
+                    transport().send(request(), Redactor.SHAPES_ONLY) { error("reader failed") }
                 }
             assertEquals("reader failed", failure.message)
             assertEquals(0, connectionsInUse())
@@ -113,7 +115,7 @@ class HttpTransportTest {
             // Any type: a failure message must not print the error before it is checked.
             val error =
                 assertThrows<Throwable> {
-                    HttpTransport(validating, io).send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
+                    transport(validating).send(request(), Redactor.SHAPES_ONLY) { it.maskedText() }
                 }
             assertFalse(error.stackTraceToString().contains(ECHOED), "the error quotes the server")
             assertTrue(error is ModelError.BadResponse, "fails as a bad response")

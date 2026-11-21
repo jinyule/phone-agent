@@ -30,8 +30,9 @@ public sealed class ModelError(
      * Whether what this attempt streamed must not be kept. When `true` the runtime records no
      * interrupted `assistant/message` for the attempt, only its `assistant/attempt` with the
      * error's fixed message, and the UI withdraws or marks void the fragments it has shown (they
-     * were passed on as they arrived, [Delta]). Only a [BadResponse]
-     * for a reply that carries the request's secret sets it (`CredentialResolver`, redaction).
+     * were passed on as they arrived, [Delta]). Only a [BadResponse] with fixed text sets it: for a
+     * reply that carries the request's secret (`CredentialResolver`, redaction), and for a reply
+     * longer than the adapter's reply limits allow.
      */
     public open val discardsStreamed: Boolean get() = false
 
@@ -142,9 +143,9 @@ public sealed class ModelError(
     }
 
     /**
-     * The reply violated the protocol (unparseable JSON, missing fields), or carries the request's
-     * secret in content the model produced: then the detail is a fixed text that quotes nothing
-     * of the reply, and [discardsStreamed] is `true`.
+     * The reply violated the protocol (unparseable JSON, missing fields), carries the request's
+     * secret in content the model produced, or is longer than the adapter reads: in the last two
+     * the detail is a fixed text that quotes nothing of the reply, and [discardsStreamed] is `true`.
      */
     public class BadResponse(
         detail: String,

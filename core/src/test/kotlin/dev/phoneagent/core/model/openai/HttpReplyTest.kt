@@ -54,7 +54,7 @@ class HttpReplyTest {
                 .message("OK")
                 .body(Pieces(pieces).buffer().asResponseBody())
                 .build()
-        return HttpReply(response, Dispatchers.IO, redactor)
+        return HttpReply(response, Dispatchers.IO, redactor, ReplyLimits())
     }
 
     private suspend fun events(pieces: List<String>): List<String> {

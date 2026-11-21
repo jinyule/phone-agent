@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class HttpTransport(
     private val client: OkHttpClient,
     private val io: CoroutineDispatcher,
+    private val limits: ReplyLimits,
 ) {
     /**
      * Sends [request] and passes the open response to [read]; the response is closed afterwards.
@@ -59,7 +60,7 @@ internal class HttpTransport(
                 }
             try {
                 val response = blocking(io) { call.execute().also(executed::set) }
-                response.use { read(HttpReply(it, io, redactor)) }.also { finished.set(true) }
+                response.use { read(HttpReply(it, io, redactor, limits)) }.also { finished.set(true) }
             } finally {
                 if (!finished.get()) {
                     call.cancel()
@@ -71,11 +72,17 @@ internal class HttpTransport(
     }
 }
 
-/** An open HTTP response. Reads suspend the caller and block a thread of the I/O dispatcher. */
+/**
+ * An open HTTP response. Reads suspend the caller and block a thread of the I/O dispatcher.
+ * [lineEnds] finds the first line end in a buffer at or after an offset, or -1: production code
+ * always passes [firstLineEnd]; only tests pass another, to count the bytes it looks at.
+ */
 internal class HttpReply(
     private val response: Response,
     private val io: CoroutineDispatcher,
     private val redactor: Redactor,
+    private val limits: ReplyLimits,
+    private val lineEnds: (Buffer, Long) -> Long = ::firstLineEnd,
 ) {
     val status: Int get() = response.code
     val headers: Headers get() = RetryAfterStash.restore(response.headers)
@@ -118,18 +125,22 @@ internal class HttpReply(
     /** Bytes at the start of the buffer already looked at for a line end; none of them is one. */
     private var scanned = 0L
 
-    /**
-     * Bytes looked at for line ends so far: each byte of the body once, however the body is cut
-     * into reads, except an LF right after a CR, which is skipped unread (fix-list r11).
-     */
-    internal var bytesScanned = 0L
-        private set
+    /** Body bytes received so far: what each read for lines added to the buffer. */
+    private var received = 0L
 
     /**
      * The next lines of the body without terminators: blocks for one, then takes every complete
      * line already buffered. LF, CRLF and a lone CR each end a line (WHATWG SSE), also when a
      * CRLF is split between two reads. A last line without terminator still counts. `null` at the
-     * end of the body.
+     * end of the body. Each byte is looked at once for a line end however the body is cut into
+     * reads, an LF right after a CR not at all.
+     *
+     * Fails with [ModelError.BadResponse] (fixed text, [ModelError.discardsStreamed]) once a line
+     * is longer than [ReplyLimits.maxLineBytes], its terminator not counted: a line that never ends
+     * fails within a read past the limit, not at the end of the body. Fails the same way once the
+     * body bytes received pass [ReplyLimits.maxReplyBytes]; a read takes what has arrived, so a
+     * body longer than the limit whose terminal event ends within it may pass or fail, as the
+     * bytes after that event arrive with it or later.
      */
     suspend fun lines(): List<String>? = blocking(io) { readLines(response.body.source()) }
 
@@ -139,13 +150,28 @@ internal class HttpReply(
         while (true) {
             takeBuffered(buffer, lines)
             if (lines.isNotEmpty()) return lines
+            // What is buffered now is the start of a line: its end has not arrived.
+            requireLine(buffer.size)
+            val before = buffer.size
             // Blocks for at least one more byte; false = the body ended, and what is left is its last line.
-            if (!source.request(buffer.size + 1)) {
+            val more = source.request(before + 1)
+            received += buffer.size - before
+            if (received > limits.maxReplyBytes) throw ModelError.BadResponse(replyTooLong(), discardsStreamed = true)
+            if (!more) {
                 scanned = 0
                 return if (buffer.size > 0) listOf(buffer.readUtf8()) else null
             }
         }
     }
+
+    /** Fails the reply when a line of [length] bytes is longer than [ReplyLimits.maxLineBytes]. */
+    private fun requireLine(length: Long) {
+        if (length > limits.maxLineBytes) throw ModelError.BadResponse(lineTooLong(), discardsStreamed = true)
+    }
+
+    private fun lineTooLong(): String = "a line of the reply is longer than ${limits.maxLineBytes} bytes"
+
+    private fun replyTooLong(): String = "the reply is longer than ${limits.maxReplyBytes} bytes"
 
     /** Moves every complete line in [buffer] to [lines]. */
     private fun takeBuffered(
@@ -159,6 +185,7 @@ internal class HttpReply(
             }
             val end = lineEnd(buffer)
             if (end < 0) return
+            requireLine(end)
             lines += buffer.readUtf8(end)
             lfPending = buffer.readByte() == CR
         }
@@ -169,9 +196,7 @@ internal class HttpReply(
      * looked; the caller takes the line and its end out of [buffer] before it looks again.
      */
     private fun lineEnd(buffer: Buffer): Long {
-        val from = scanned
-        val end = buffer.indexOfElement(TERMINATORS, from)
-        bytesScanned += (if (end < 0) buffer.size else end + 1) - from
+        val end = lineEnds(buffer, scanned)
         scanned = if (end < 0) buffer.size else 0
         return end
     }
@@ -219,6 +244,12 @@ internal class HttpReply(
 
 /** Bytes that end a line. */
 private val TERMINATORS = "\r\n".encodeUtf8()
+
+/** Where the first line end in [buffer] at or after [from] is, or -1. */
+internal fun firstLineEnd(
+    buffer: Buffer,
+    from: Long,
+): Long = buffer.indexOfElement(TERMINATORS, from)
 
 /**
  * Where a read of [buffer] that stops at byte [end] must stop so it splits no code point: [end],
