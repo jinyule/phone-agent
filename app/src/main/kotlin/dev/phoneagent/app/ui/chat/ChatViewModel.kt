@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.service.TaskService
 import dev.phoneagent.app.task.PendingPrompt
+import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
@@ -27,7 +28,13 @@ internal interface ChatActions {
         reply: UserReply,
     )
 
-    /** Stops the task's run. */
+    /** Answers question [id] before the task starts with [option]. */
+    fun answerStart(
+        id: Long,
+        option: StartOption,
+    )
+
+    /** Stops the task's run, or ends its start while a question before it waits. */
     fun stop()
 
     /** Starts over with an empty chat (only when the task has no work). */
@@ -63,6 +70,13 @@ internal class ChatViewModel(
         reply: UserReply,
     ) {
         tasks.answer(id, reply)
+    }
+
+    override fun answerStart(
+        id: Long,
+        option: StartOption,
+    ) {
+        tasks.answerStart(id, option)
     }
 
     override fun stop() {

@@ -27,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -70,7 +72,14 @@ class AppTaskPlanTest {
     }
 
     private fun TestScope.onAgentDisplays(surfaces: HelperSurfaces): AppTaskLauncher =
-        AppTaskLauncher(context, services, planner = DisplayPlanner(surfaces, StandardTestDispatcher(testScheduler)))
+        AppTaskLauncher(
+            context,
+            services,
+            steps =
+                StartSteps(
+                    planner = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler)),
+                ),
+        )
 
     @Test
     fun aTaskOnItsAgentDisplayReadsItBehindTheSpillWatchAndHandsOffThroughItsManager() =
@@ -91,7 +100,8 @@ class AppTaskPlanTest {
     fun aTaskOnTheMainDisplayReadsItAndHasNoManager() =
         runTest {
             val main = SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
-            val launcher = AppTaskLauncher(context, services, planner = { main })
+            val launcher =
+                AppTaskLauncher(context, services, steps = StartSteps(planner = { main }, checks = emptyList()))
 
             val session = launcher.start(CoroutineScope(job)).session as AppTaskSession
 
@@ -132,11 +142,14 @@ class AppTaskPlanTest {
                 AppTaskLauncher(
                     context,
                     services,
-                    planner = {
-                        planned++
-                        SurfacePlan.Main(reason = null)
-                    },
-                    prepare = { throw TaskUnavailableException(TaskProblem.UNEXPECTED) },
+                    steps =
+                        StartSteps(
+                            planner = {
+                                planned++
+                                SurfacePlan.Main(reason = null)
+                            },
+                            prepare = { throw TaskUnavailableException(TaskProblem.UNEXPECTED) },
+                        ),
                 )
 
             val failure = runCatchingUnavailable { launcher.start(CoroutineScope(job)) }
@@ -157,6 +170,152 @@ class AppTaskPlanTest {
             assertEquals(emptySet<TaskId>(), surfaces.holders)
             assertEquals(listOf(11, 12), helper.released)
             job.cancelAndJoin()
+        }
+
+    @Test
+    fun aTaskForWantOfAnAgentDisplayAsksFirstAndMakesItsSessionOnlyOnceTheUserGoesOn() =
+        runTest {
+            val questions = StartQuestions()
+            val main = SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED)
+            val launcher =
+                AppTaskLauncher(context, services, steps = StartSteps(planner = { main }, questions = questions))
+
+            var session: TaskSession? = null
+            val asked =
+                answering(questions, StartOption.CONTINUE) {
+                    session =
+                        launcher.start(CoroutineScope(job)).session
+                }
+
+            assertEquals(
+                listOf(
+                    StartAsk(
+                        StartTopic.MAIN_DISPLAY,
+                        listOf(StartOption.CONTINUE, StartOption.CANCEL),
+                        SurfaceUnavailableReason.PROBE_FAILED,
+                    ),
+                ),
+                asked.map { it.first.ask },
+            )
+            assertEquals("no session while it was asked", listOf(emptyList<String>()), asked.map { it.second })
+            assertSame(main, session?.plan)
+            assertEquals(1, sessions().size)
+            job.cancelAndJoin()
+        }
+
+    @Test
+    fun aStartTheUserCancelsMakesNoSessionAndGivesBackTheDisplay() =
+        runTest {
+            val surfaces = surfaces()
+            val questions = StartQuestions()
+            val launcher =
+                AppTaskLauncher(
+                    context,
+                    services,
+                    steps =
+                        StartSteps(
+                            planner = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler)),
+                            questions = questions,
+                            checks = listOf(AlwaysAsks()),
+                        ),
+                )
+
+            var cancelled: StartCancelledException? = null
+            val asked =
+                answering(questions, StartOption.CANCEL) {
+                    cancelled =
+                        runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+                }
+
+            assertEquals(1, asked.size)
+            assertTrue("$cancelled", cancelled is StartCancelledException)
+            assertEquals(emptyList<String>(), sessions())
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
+            assertEquals(listOf(11, 12), helper.released)
+            job.cancelAndJoin()
+        }
+
+    @Test
+    fun theChecksAreAskedInTurnAndACheckMayAskAgain() =
+        runTest {
+            val questions = StartQuestions()
+            val first = AlwaysAsks(outcomes = mutableListOf(StartOutcome.ASK_AGAIN, StartOutcome.GO))
+            val second = AlwaysAsks()
+            val launcher =
+                AppTaskLauncher(
+                    context,
+                    services,
+                    steps =
+                        StartSteps(
+                            planner = { SurfacePlan.Main(reason = null) },
+                            questions = questions,
+                            checks = listOf(first, second, MainDisplayCheck),
+                        ),
+                )
+
+            val asked = answering(questions, StartOption.CONTINUE) { launcher.start(CoroutineScope(job)) }
+
+            assertEquals(listOf(1L, 2L, 3L), asked.map { it.first.id })
+            assertEquals(listOf(StartOption.CONTINUE, StartOption.CONTINUE), first.answers)
+            assertEquals(listOf(StartOption.CONTINUE), second.answers)
+            assertEquals("no fourth question: the main display was chosen", null, questions.current.value)
+            job.cancelAndJoin()
+        }
+
+    /** A check that asks every time, and answers its [outcomes] in turn (GO once they run out). */
+    private class AlwaysAsks(
+        private val outcomes: MutableList<StartOutcome> = mutableListOf(),
+    ) : StartCheck {
+        val answers = mutableListOf<StartOption>()
+
+        override suspend fun question(plan: SurfacePlan): StartAsk =
+            StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE, StartOption.CANCEL))
+
+        override suspend fun answered(option: StartOption): StartOutcome {
+            answers += option
+            return outcomes.removeFirstOrNull() ?: super.answered(option)
+        }
+    }
+
+    /**
+     * Runs [block] while answering every question [questions] asks with [option], as the user
+     * would; the questions asked, each with the session directories there were as it was asked.
+     */
+    private suspend fun TestScope.answering(
+        questions: StartQuestions,
+        option: StartOption,
+        block: suspend () -> Unit,
+    ): List<Pair<StartQuestion, List<String>>> {
+        val asked = mutableListOf<Pair<StartQuestion, List<String>>>()
+        val user =
+            backgroundScope.launch {
+                questions.current.filterNotNull().collect { question ->
+                    asked += question to sessions()
+                    questions.answer(question.id, option)
+                }
+            }
+        try {
+            block()
+        } finally {
+            user.cancel()
+        }
+        return asked
+    }
+
+    /** The session directories made so far. */
+    private fun sessions(): List<String> =
+        File(context.filesDir, "sessions")
+            .list()
+            .orEmpty()
+            .toList()
+
+    /** The [StartCancelledException] [block] throws, `null` when it returns. */
+    private suspend fun runCatchingCancelled(block: suspend () -> Unit): StartCancelledException? =
+        try {
+            block()
+            null
+        } catch (expected: StartCancelledException) {
+            expected
         }
 
     /** The [IOException] [block] throws, `null` when it returns. */

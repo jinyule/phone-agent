@@ -26,10 +26,7 @@ internal object Tasks {
         return instance?.takeIf { it.first === app }?.second
             ?: synchronized(this) {
                 instance?.takeIf { it.first === app }?.second
-                    ?: TaskController(
-                        scope(),
-                        AppTaskLauncher(app, ModelServices.of(app)),
-                    ).also { instance = app to it }
+                    ?: controller(app).also { instance = app to it }
             }
     }
 
@@ -40,6 +37,16 @@ internal object Tasks {
         controller: TaskController,
     ) {
         synchronized(this) { instance = context.applicationContext to controller }
+    }
+
+    /** A controller whose launcher asks its questions where the controller shows them. */
+    private fun controller(app: Context): TaskController {
+        val questions = StartQuestions()
+        return TaskController(
+            scope(),
+            questions,
+            AppTaskLauncher(app, ModelServices.of(app), steps = StartSteps(questions = questions)),
+        )
     }
 
     private fun scope(): CoroutineScope {

@@ -66,7 +66,11 @@ class SurfacePlanTest {
         displayOf: ((TaskId) -> HeldDisplay?)? = null,
     ): DisplayPlanner {
         val io = StandardTestDispatcher(testScheduler)
-        return if (displayOf == null) DisplayPlanner(surfaces, io) else DisplayPlanner(surfaces, io, displayOf)
+        return if (displayOf == null) {
+            DisplayPlanner(surfaces, io = io)
+        } else {
+            DisplayPlanner(surfaces, io = io, displayOf = displayOf)
+        }
     }
 
     @Test

@@ -62,9 +62,8 @@ internal fun productConfig(context: Context): ProductConfig {
  * Starts the app's tasks (phase1 §2.1), each in its own session directory
  * `filesDir/sessions/<session id>`, in this order:
  * - the main model from the saved settings, checked first;
- * - [prepare], which may end the start by throwing [TaskUnavailableException];
- * - where the task runs, by [planner] ([SurfacePlan]); what the plan holds is given back when the
- *   start fails or is cancelled from here on;
+ * - the [steps] before the session: what the plan they make holds is given back when the start
+ *   fails or is cancelled from then on; no session is made before they all let the start go on;
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig];
@@ -81,8 +80,7 @@ internal class AppTaskLauncher(
     private val services: ModelServices,
     private val level: SecurityLevel = SecurityLevel.STANDARD,
     private val work: CoroutineDispatcher = Dispatchers.Default,
-    private val planner: SurfacePlanner = SurfacePlanner { SurfacePlan.Main(reason = null) },
-    private val prepare: suspend () -> Unit = {},
+    private val steps: StartSteps = StartSteps(),
 ) : TaskLauncher {
     private val adapters = OpenAiAdapters(services.credentials)
     private val storage = FileStoragePort(File(context.filesDir, SESSIONS_DIR).toPath())
@@ -90,9 +88,28 @@ internal class AppTaskLauncher(
     override suspend fun start(scope: CoroutineScope): StartedTask {
         val roles = roles()
         val task = TaskId(UUID.randomUUID().toString())
-        prepare()
-        val plan = planner.plan(task)
-        return plan.releasedUnlessDone { startOn(plan, task, roles, scope) }
+        steps.prepare()
+        val plan = steps.planner.plan(task)
+        return plan.releasedUnlessDone {
+            steps.checks.forEach { asked(it, plan) }
+            startOn(plan, task, roles, scope)
+        }
+    }
+
+    /**
+     * Asks [check] about [plan] until its answer is not to ask again; [StartCancelledException]
+     * when that answer ends the start.
+     */
+    private suspend fun asked(
+        check: StartCheck,
+        plan: SurfacePlan,
+    ) {
+        var outcome = StartOutcome.ASK_AGAIN
+        while (outcome == StartOutcome.ASK_AGAIN) {
+            val ask = check.question(plan) ?: return
+            outcome = check.answered(steps.questions.ask(ask))
+        }
+        if (outcome == StartOutcome.CANCEL) throw StartCancelledException()
     }
 
     /** Starts [task] where [plan] puts it, with the main model of [roles], its runtime in [scope]. */
@@ -134,6 +151,19 @@ internal class AppTaskLauncher(
     }
 }
 
+/**
+ * The steps of a task's start before its session is made, in this order: [prepare], which may end
+ * the start by throwing [TaskUnavailableException]; where the task runs, by [planner]
+ * ([SurfacePlan]); the [checks] in turn, each of which may ask the user one question through
+ * [questions] and end the start with [StartCancelledException].
+ */
+internal class StartSteps(
+    val prepare: suspend () -> Unit = {},
+    val planner: SurfacePlanner = SurfacePlanner { SurfacePlan.Main(reason = null) },
+    val questions: StartQuestions = StartQuestions(),
+    val checks: List<StartCheck> = listOf(MainDisplayCheck),
+)
+
 /** [block]'s result; when it fails or is cancelled, what this plan holds is given back first. */
 private suspend inline fun <T> SurfacePlan.releasedUnlessDone(block: () -> T): T {
     var done = false
@@ -156,7 +186,7 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
 internal class AppTaskSession(
     val setup: AgentSetup,
     private val work: CoroutineDispatcher,
-    val plan: SurfacePlan,
+    override val plan: SurfacePlan,
 ) : TaskSession {
     /** The task's first run, with a new session [sessionId] at [settings]. */
     suspend fun start(

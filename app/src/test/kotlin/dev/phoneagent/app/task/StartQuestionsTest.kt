@@ -1,0 +1,99 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.task
+
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The questions before a task starts: one asked at a time, answered once, by the options it offers. */
+class StartQuestionsTest {
+    private val onMain =
+        StartAsk(
+            StartTopic.MAIN_DISPLAY,
+            listOf(StartOption.CONTINUE, StartOption.CANCEL),
+            SurfaceUnavailableReason.API_TOO_OLD,
+        )
+
+    @Test
+    fun aQuestionIsShownUntilItIsAnsweredOnceByAnOptionItOffers() =
+        runTest {
+            val questions = StartQuestions()
+            val onlyContinue = StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE))
+            val asked = async(start = CoroutineStart.UNDISPATCHED) { questions.ask(onlyContinue) }
+            val shown = questions.current.value
+
+            val notOffered = questions.answer(1, StartOption.CANCEL)
+            val otherQuestion = questions.answer(2, StartOption.CONTINUE)
+            val taken = questions.answer(1, StartOption.CONTINUE)
+            val again = questions.answer(1, StartOption.CONTINUE)
+            runCurrent()
+
+            assertEquals(StartQuestion(1, onlyContinue), shown)
+            assertEquals(listOf(false, false, true, false), listOf(notOffered, otherQuestion, taken, again))
+            assertEquals(StartOption.CONTINUE, asked.await())
+            assertNull("gone once answered", questions.current.value)
+        }
+
+    @Test
+    fun eachQuestionHasItsOwnIdSoAnAnswerToAnEarlierOneIsNotTakenForIt() =
+        runTest {
+            val questions = StartQuestions()
+            val first = async(start = CoroutineStart.UNDISPATCHED) { questions.ask(onMain) }
+            questions.answer(1, StartOption.CONTINUE)
+            first.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) { questions.ask(onMain) }
+
+            val late = questions.answer(1, StartOption.CANCEL)
+
+            assertFalse(late)
+            assertEquals(2L, questions.current.value?.id)
+            assertTrue(questions.answer(2, StartOption.CANCEL))
+            assertEquals(StartOption.CANCEL, second.await())
+        }
+
+    @Test
+    fun aCancelledQuestionIsAnsweredCancelAndACancelWithNoQuestionDoesNothing() =
+        runTest {
+            val questions = StartQuestions()
+            questions.cancel()
+            val asked = async(start = CoroutineStart.UNDISPATCHED) { questions.ask(onMain) }
+
+            questions.cancel()
+
+            assertEquals(StartOption.CANCEL, asked.await())
+            assertNull(questions.current.value)
+        }
+
+    @Test
+    fun theMainDisplayIsAskedAboutOnlyForWantOfAnAgentDisplay() =
+        runTest {
+            val asks =
+                listOf(
+                    SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY),
+                    SurfacePlan.Main(reason = null),
+                ).map { MainDisplayCheck.question(it) }
+
+            assertEquals(
+                listOf(
+                    StartAsk(
+                        StartTopic.MAIN_DISPLAY,
+                        listOf(StartOption.CONTINUE, StartOption.CANCEL),
+                        SurfaceUnavailableReason.PRIVILEGE_NOT_READY,
+                    ),
+                    null,
+                ),
+                asks,
+            )
+            assertEquals(StartOutcome.GO, MainDisplayCheck.answered(StartOption.CONTINUE))
+            assertEquals(StartOutcome.CANCEL, MainDisplayCheck.answered(StartOption.CANCEL))
+        }
+}

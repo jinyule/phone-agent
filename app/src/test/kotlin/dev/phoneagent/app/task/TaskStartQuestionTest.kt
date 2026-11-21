@@ -1,0 +1,165 @@
+package dev.phoneagent.app.task
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.surface.FakeDevice
+import dev.phoneagent.app.adapters.surface.FakeSource
+import dev.phoneagent.app.adapters.surface.SurfaceConfig
+import dev.phoneagent.app.adapters.surface.helperSurfaces
+import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The chat's side of a question before a task starts: shown while it waits, answered from the chat
+ * or cancelled by Stop; a cancelled start makes no task, drops the commands sent meanwhile and
+ * gives the first one back. Where a task runs is shown while it runs on the main display.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent
+@RunWith(AndroidJUnit4::class)
+class TaskStartQuestionTest {
+    private val questions = StartQuestions()
+    private val made = mutableListOf<FakeTask>()
+    private val reason = SurfaceUnavailableReason.PRIVILEGE_NOT_READY
+    private val ask = StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE, StartOption.CANCEL), reason)
+    private var plan: SurfacePlan = SurfacePlan.Main(reason)
+
+    /** Tasks whose launcher asks [ask] before each start, as the app's does for want of an agent display. */
+    private fun TestScope.controller(): TaskController =
+        TaskController(backgroundScope, questions) {
+            if (questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
+            FakeTask(plan = plan).also(made::add).started
+        }
+
+    @Test
+    fun aQuestionIsShownWhileItWaitsAndContinuingStartsTheTaskWithTheCommand() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            val asked = tasks.view.value
+
+            val taken = tasks.answerStart(1, StartOption.CONTINUE)
+            runCurrent()
+
+            assertEquals(StartQuestion(1, ask), asked.question)
+            assertTrue("Stop is offered while it waits", asked.stoppable)
+            assertTrue(taken)
+            assertEquals(listOf("a"), made.single().run.followups)
+            assertNull(tasks.view.value.question)
+            assertEquals(SurfacePlan.Main(reason), tasks.view.value.mainDisplay)
+        }
+
+    @Test
+    fun aCancelledStartMakesNoTaskDropsTheCommandsSentMeanwhileAndGivesTheFirstBack() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            tasks.send("b")
+            runCurrent()
+
+            tasks.answerStart(1, StartOption.CANCEL)
+            runCurrent()
+            val cancelled = tasks.view.value
+            tasks.send("c")
+            runCurrent()
+
+            assertEquals(emptyList<FakeTask>(), made)
+            assertEquals(TaskView(returned = "a"), cancelled)
+            assertNull("until the next command", tasks.view.value.returned)
+            assertEquals(
+                "the next command asks again",
+                2L,
+                tasks.view.value.question
+                    ?.id,
+            )
+        }
+
+    @Test
+    fun stopWhileAQuestionWaitsCancelsTheStart() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+
+            tasks.stop()
+            runCurrent()
+
+            assertEquals(emptyList<FakeTask>(), made)
+            assertEquals(TaskView(returned = "a"), tasks.view.value)
+        }
+
+    @Test
+    fun anAnswerToAQuestionNoLongerAskedIsRefused() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            tasks.answerStart(1, StartOption.CONTINUE)
+            runCurrent()
+
+            assertFalse(tasks.answerStart(1, StartOption.CANCEL))
+            assertFalse(tasks.answerStart(2, StartOption.CONTINUE))
+            assertEquals(1, made.size)
+        }
+
+    @Test
+    fun theMainDisplayIsShownWhileTheTaskRunsThereAndNotOnAnAgentDisplay() =
+        runTest {
+            val source = FakeSource()
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            tasks.answerStart(1, StartOption.CONTINUE)
+            runCurrent()
+            val onMain = tasks.view.value.mainDisplay
+            finish(made.single(), tasks)
+            val afterNewTask = tasks.view.value.mainDisplay
+
+            plan = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler)).plan(TaskId("t2"))
+            tasks.send("b")
+            runCurrent()
+            tasks.answerStart(2, StartOption.CONTINUE)
+            runCurrent()
+
+            assertEquals(SurfacePlan.Main(reason), onMain)
+            assertNull(afterNewTask)
+            assertTrue(made[1].plan is SurfacePlan.Agent)
+            assertNull(tasks.view.value.mainDisplay)
+        }
+
+    /** Ends [task]'s turn and forgets it, as "new task" does. */
+    private fun TestScope.finish(
+        task: FakeTask,
+        tasks: TaskController,
+    ) {
+        task.append(TurnStarted(1))
+        task.append(command("a"))
+        task.append(TurnEnded(1, TurnEndReason.COMPLETED))
+        task.run.phase.value = Phase.Done
+        runCurrent()
+        tasks.newTask()
+        runCurrent()
+        task.run.phase.value = Phase.Stopped(StopCause.USER)
+        runCurrent()
+    }
+}

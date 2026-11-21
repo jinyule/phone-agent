@@ -1,6 +1,7 @@
 package dev.phoneagent.app.ui.chat
 
 import dev.phoneagent.app.task.ChatState
+import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
@@ -39,6 +40,7 @@ internal fun chatOf(
 internal class RecordingChatActions : ChatActions {
     val sent = mutableListOf<String>()
     val answers = mutableListOf<Pair<PromptId, UserReply>>()
+    val startAnswers = mutableListOf<Pair<Long, StartOption>>()
     var stops = 0
     var newTasks = 0
     var models = 0
@@ -52,6 +54,13 @@ internal class RecordingChatActions : ChatActions {
         reply: UserReply,
     ) {
         answers += id to reply
+    }
+
+    override fun answerStart(
+        id: Long,
+        option: StartOption,
+    ) {
+        startAnswers += id to option
     }
 
     override fun stop() {

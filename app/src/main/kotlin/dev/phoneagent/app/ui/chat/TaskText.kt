@@ -2,11 +2,13 @@ package dev.phoneagent.app.ui.chat
 
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.core.session.StopCause
 
 /** Why a confirmation is asked. */
@@ -42,6 +44,24 @@ internal fun stopText(cause: StopCause): Int =
         StopCause.SHUTDOWN -> R.string.stopped_shutdown
         StopCause.LIMIT -> R.string.stopped_limit
         StopCause.ERROR -> R.string.stopped_error
+    }
+
+/** Why a task has no agent display and would run on the main display. */
+@StringRes
+internal fun mainReasonText(reason: SurfaceUnavailableReason): Int =
+    when (reason) {
+        SurfaceUnavailableReason.API_TOO_OLD -> R.string.main_reason_api_too_old
+        SurfaceUnavailableReason.PRIVILEGE_NOT_READY -> R.string.main_reason_not_ready
+        SurfaceUnavailableReason.PROBE_FAILED -> R.string.main_reason_probe_failed
+        SurfaceUnavailableReason.CREATE_FAILED -> R.string.main_reason_create_failed
+    }
+
+/** An answer to a question before a task starts, on its button. */
+@StringRes
+internal fun startOptionText(option: StartOption): Int =
+    when (option) {
+        StartOption.CONTINUE -> R.string.start_continue
+        StartOption.CANCEL -> R.string.start_cancel
     }
 
 /** What kept a command from reaching a task, or ended its run. */

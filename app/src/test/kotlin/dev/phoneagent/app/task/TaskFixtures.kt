@@ -145,6 +145,7 @@ internal class FakeRuntime : TaskRuntime {
  */
 internal class FakeTask(
     override val cards: StepCards = StepCards.NONE,
+    override val plan: SurfacePlan = SurfacePlan.Main(reason = null),
 ) : TaskSession {
     val log = mutableListOf(SessionRecord(1, 0, TaskStarted(SecurityLevel.STANDARD, unattended = false)))
     val runs = mutableListOf(FakeRuntime())

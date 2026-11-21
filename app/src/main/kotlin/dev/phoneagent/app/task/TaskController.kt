@@ -42,6 +42,9 @@ internal interface TaskSession {
     /** The cards of the task's tools. */
     val cards: StepCards
 
+    /** Where the task runs. */
+    val plan: SurfacePlan
+
     /**
      * Gives back what the task holds (its agent display); called once, after its last run stopped,
      * when the task is forgotten. Returns once done, also when the caller is cancelled.
@@ -106,6 +109,11 @@ internal enum class TaskProblem {
  * @property queued commands sent and not yet handed to a runtime.
  * @property handed commands handed to the current runtime that it has not yet taken into a turn
  *   (`user/message`); a stop drops them (`TaskRuntime.stop` clears the inbox).
+ * @property question the question asked before the task starts, waiting for its answer.
+ * @property mainDisplay where the current task runs when that is the main display, in front of
+ *   the user; `null` on an agent display or without a task.
+ * @property returned the command whose start the user cancelled, for the composer to take back,
+ *   until the next command.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -113,6 +121,9 @@ internal data class TaskView(
     val problem: TaskProblem? = null,
     val queued: Int = 0,
     val handed: Int = 0,
+    val question: StartQuestion? = null,
+    val mainDisplay: SurfacePlan.Main? = null,
+    val returned: String? = null,
 ) {
     /** Whether the task has work: a command on its way, a turn open, or a run that runs or waits. */
     val busy: Boolean
@@ -195,6 +206,7 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
 @Suppress("TooManyFunctions") // One lock over the task, its runs and its view; the steps share that state.
 internal class TaskController(
     private val scope: CoroutineScope,
+    private val questions: StartQuestions = StartQuestions(),
     private val launcher: TaskLauncher,
 ) {
     private val lock = Mutex()
@@ -214,6 +226,9 @@ internal class TaskController(
 
     /** Whether the task's agent display was lost: the next command starts a new task. */
     private var displayLost = false
+
+    /** Whether the user cancelled the start just opened; its command is given back. */
+    private var startCancelled = false
 
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
@@ -235,7 +250,7 @@ internal class TaskController(
         val command = text.trim()
         if (command.isEmpty()) return
         val sentAfter = stops
-        current.update { it.copy(queued = it.queued + 1, problem = null) }
+        current.update { it.copy(queued = it.queued + 1, problem = null, returned = null) }
         scope.launch {
             lock.withLock {
                 try {
@@ -243,6 +258,9 @@ internal class TaskController(
                     if (target != null) {
                         current.update { it.copy(handed = it.handed + 1) }
                         target.followup(UserInput(listOf(Part.Text(command))))
+                    } else if (startCancelled) {
+                        startCancelled = false
+                        current.update { it.copy(returned = command) }
                     }
                 } finally {
                     current.update { it.copy(queued = it.queued - 1) }
@@ -250,6 +268,12 @@ internal class TaskController(
             }
         }
     }
+
+    /** Answers question [id] before the task starts with [option]; `false` when it no longer takes it. */
+    fun answerStart(
+        id: Long,
+        option: StartOption,
+    ): Boolean = questions.answer(id, option)
 
     /** Answers prompt [id] with [reply]; `false` when the prompt no longer takes it. */
     fun answer(
@@ -261,12 +285,14 @@ internal class TaskController(
      * Stops the task's current run for [cause]: [StopCause.USER] by default, [StopCause.SHUTDOWN]
      * when the app's service goes away. Commands sent before it are dropped; a run being opened is
      * stopped once it is open, for the cause of the first stop that came meanwhile (as a run keeps
-     * the first cause it is stopped for). The next command continues the task.
+     * the first cause it is stopped for). A question asked before a new task starts is answered
+     * [StartOption.CANCEL]. The next command continues the task.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
         if (opening) {
             pendingStop = pendingStop ?: cause
+            questions.cancel()
             return
         }
         val running = runtime ?: return
@@ -337,7 +363,8 @@ internal class TaskController(
 
     /**
      * Opens the task's next run (its first one when there is no task) and shows it; a stop that
-     * came meanwhile stops it, and this returns once it is [Phase.Stopped].
+     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start the user
+     * cancels opens nothing and shows no problem; the commands sent meanwhile are dropped.
      */
     private suspend fun opened(): TaskRuntime? {
         val known = session
@@ -346,7 +373,7 @@ internal class TaskController(
         try {
             val next =
                 guarded(shownProblem) {
-                    if (known != null) StartedTask(known, known.resume(scope)) else launcher.start(scope)
+                    if (known != null) StartedTask(known, known.resume(scope)) else newTaskUnlessCancelled()
                 }
             next?.let { watch(it.session, it.runtime) }
             val cause = pendingStop
@@ -364,6 +391,30 @@ internal class TaskController(
     }
 
     /**
+     * A new task from the launcher, its questions before the start shown meanwhile; `null` when the
+     * user cancelled its start.
+     */
+    private suspend fun newTaskUnlessCancelled(): StartedTask? {
+        val shown =
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                questions.current.collect { asked -> current.update { it.copy(question = asked) } }
+            }
+        try {
+            return launcher.start(scope)
+        } catch (
+            @Suppress("SwallowedException") cancelled: StartCancelledException,
+        ) {
+            // The user's answer, not a failure: no problem is shown.
+            stops++
+            startCancelled = true
+            return null
+        } finally {
+            shown.cancel()
+            current.update { it.copy(question = null) }
+        }
+    }
+
+    /**
      * Shows [next], the current run of [task]: subscribes to its events first, then reads the log,
      * so every record reaches the view one way or the other (seq keeps one of each). Follows the
      * loss of the task's agent display until the next run is shown or the task is forgotten.
@@ -375,7 +426,7 @@ internal class TaskController(
         watching?.cancel()
         session = task
         runtime = next
-        current.update { it.copy(handed = 0) }
+        current.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main) }
         val job = Job(scope.coroutineContext[Job])
         watching = job
         val shown = CoroutineScope(scope.coroutineContext + job)
@@ -456,7 +507,7 @@ private const val TAG = "PhoneAgentTask"
 @Suppress("TooGenericExceptionCaught") // Any failure becomes a problem shown; only its class is logged.
 private suspend fun <T : Any> guarded(
     problem: (TaskProblem) -> Unit,
-    action: suspend () -> T,
+    action: suspend () -> T?,
 ): T? =
     try {
         action()

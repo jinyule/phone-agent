@@ -41,7 +41,9 @@ import dev.phoneagent.core.ports.ConfirmCard
  * The chat with the app's task: the conversation and its steps, the prompt the task waits for
  * (confirmation, question, handoff), what kept the last command from running, and the composer.
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
- * runs or waits; "new task" once the task has no work.
+ * runs or waits; "new task" once the task has no work. A question before a task starts shows
+ * above the status; a task on the main display says so at the top; a command whose start the user
+ * cancelled comes back to an empty composer.
  */
 @Composable
 internal fun ChatScreen(
@@ -52,6 +54,7 @@ internal fun ChatScreen(
 ) {
     val chat = view.chat
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        view.mainDisplay?.let { MainBanner(it) }
         val entries = chat?.entries.orEmpty()
         val list = rememberLazyListState()
         LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
@@ -65,6 +68,7 @@ internal fun ChatScreen(
             }
             itemsIndexed(entries) { _, entry -> Entry(entry) }
         }
+        view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
         view.problem?.let { Problem(it, onModels) }
         Status(view, actions)
@@ -262,6 +266,10 @@ private fun Composer(
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     val answering = view.chat?.waitingFor is PendingPrompt.Ask
+    LaunchedEffect(view.returned) {
+        val back = view.returned
+        if (back != null && text.isBlank()) text = back
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

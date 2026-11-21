@@ -124,6 +124,15 @@
     <string name="task_problem_key_missing">请在模型设置里重新填写模型的 key。</string>
     <string name="task_problem_storage">任务记录无法保存或读取。请检查存储空间后再试。</string>
     <string name="task_problem_unexpected">出了点问题，任务没有开始。</string>
+    <string name="start_main_title">在主屏上执行这个任务？</string>
+    <string name="start_main_body">现在用不了后台屏。在主屏上执行时，任务会在你眼前操作手机，执行期间请不要同时使用手机。</string>
+    <string name="start_continue">在主屏上执行</string>
+    <string name="start_cancel">取消</string>
+    <string name="main_reason_api_too_old">后台屏需要 Android 14 或更高版本。</string>
+    <string name="main_reason_not_ready">增强服务或无障碍服务没有在运行，可以在“手机设置”里查看。</string>
+    <string name="main_reason_probe_failed">这台手机没有通过后台屏检查。</string>
+    <string name="main_reason_create_failed">后台屏没能打开。</string>
+    <string name="main_banner">这个任务在主屏上执行，执行期间请不要同时使用手机。</string>
     <string name="task_problem_display_lost">后台屏幕丢失，任务已停止。下一条消息会开始新任务。</string>
     <string name="stopped_user">已停止。发消息可以接着做。</string>
     <string name="stopped_shutdown">应用被关闭，任务已停止。发消息可以接着做。</string>
