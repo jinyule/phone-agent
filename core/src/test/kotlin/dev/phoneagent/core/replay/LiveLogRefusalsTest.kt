@@ -148,10 +148,18 @@ class LiveLogRefusalsTest {
                     Cell("session.jsonl cannot be read") {
                         thrown { load(pulled().also { unreadable(it.resolve(ReplayFiles.SESSION)) }) }
                     },
+                // The blob is named by the marker: its path, the IOException's message, holds it.
                 "a blob" to
-                    Cell(
-                        "blobs/ entry 1 cannot be read",
-                    ) { thrown { load(pulled(pruned).also { unreadable(blob(it)) }) } },
+                    Cell("blobs/ entry 1 cannot be read") {
+                        val dir = pulled(pruned)
+                        val session = dir.resolve(ReplayFiles.SESSION)
+                        session.writeText(session.readText().replace(blob(dir).name, MARK_NAMED))
+                        val named = dir.resolve(ReplayFiles.BLOBS).resolve(MARK_NAMED)
+                        Files.move(blob(dir), named)
+                        named.writeBytes(MARK_BYTES)
+                        unreadable(named)
+                        thrown { load(dir) }
+                    },
             )
         assertEquals(emptyMap<String, String>(), missed(cells, NOT_IMPORTED))
     }
