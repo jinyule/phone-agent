@@ -375,11 +375,12 @@ private const val LATE_SPILL =
 /**
  * [block]'s result. Cut short (a cancellation, an exception), the arrivals [untried] gives then are
  * not judged from now on ([SpillLedger.untried]): the next look in their window judges them again;
- * the cancellation or the exception goes on.
+ * the cancellation or the exception goes on. Neither lambda can return from the caller
+ * (`crossinline`): a block that did would give back the arrivals it judged.
  */
-private inline fun <T> SpillLedger.untriedIfCut(
-    untried: () -> List<MainArrival>,
-    block: () -> T,
+private suspend inline fun <T> SpillLedger.untriedIfCut(
+    crossinline untried: () -> List<MainArrival>,
+    crossinline block: suspend () -> T,
 ): T {
     var done = false
     try {
