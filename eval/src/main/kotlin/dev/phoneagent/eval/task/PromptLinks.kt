@@ -35,7 +35,9 @@ package dev.phoneagent.eval.task
  * (`关闭 Wi-Fi。 5 分钟后再打开`); without it the prompt fails when it loads. Words end at spaces,
  * quotes, brackets and the punctuation that ends a clause. A `.`, `．`, `:` or `：` that ends a word
  * ends its clause and is not read with it (`看看 Android．`, `反馈：`); one inside a word is read with it,
- * so `Android．然后返回` fails as `example．公司` does. A word is shown as the prompt has it.
+ * so `Android．然后返回` fails as `example．公司` does. A known gap: `example。公司` and `example｡公司` pass,
+ * since `。` and `｡` before Chinese, Japanese or Korean text end a sentence (`打开 Android。然后返回`), though
+ * a browser would read a host there. A word is shown as the prompt has it.
  *
  * This keeps a task file from sending the model off the fake server by mistake. It is not a sandbox
  * for any file: task files are reviewed, and a free prompt can still ask for anything on the device.
