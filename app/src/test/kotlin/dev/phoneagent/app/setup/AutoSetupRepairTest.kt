@@ -438,6 +438,17 @@ class AutoSetupRepairTest {
         }
 
     @Test
+    fun `a bind while a refused write asks the helper again clears a stuck repair for good`() =
+        onThreads { scope ->
+            val auto = stuck(scope)
+            // The write is refused: turning on ends asking the helper again, as it has read its own state.
+            switching = SwitchResult.REFUSED
+            stateRead.arm()
+            boundWhileHeld(auto, stateRead, auto.reopen())
+            assertEquals(null to PID, auto.state.value.repair to auto.state.value.regranted)
+        }
+
+    @Test
     fun `a bind as a spent budget is read clears its keeps stopping, and the next crash is repaired`() =
         onThreads { scope ->
             held = true
