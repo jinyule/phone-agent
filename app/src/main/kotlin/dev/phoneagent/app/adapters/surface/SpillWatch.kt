@@ -65,9 +65,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *   are unmuted and forgotten, and those muted when its task was moved back ([HeldDisplay.taken]);
  *   it is never moved, and the effect stays.
  * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
- * judgment of the screen withholds them. An app this app started for the user ([UserTaps.ownLaunch])
- * is no spill: its first arrival within [SurfaceConfig.ownLaunchValidMs] of the start, and the next
- * pages of that task while it stays on top, whether or not a watch was open as it started.
+ * judgment of the screen withholds them. An app this app started for the user
+ * ([UserTaps.ownLaunch], whose caller is not wired yet) is no spill: its first arrival within
+ * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
+ * top, whether or not a watch was open as it started.
  *
  * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
  * window is open, that action's arrivals are judged again, with the taps recorded since. So they

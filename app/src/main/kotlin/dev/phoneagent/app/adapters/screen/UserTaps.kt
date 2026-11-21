@@ -19,8 +19,8 @@ import dev.phoneagent.app.helper.MainArrival
  * ([recordUntil]). Only its time and package are kept, at most [KEPT] (the oldest go first), in
  * memory; nothing of them is logged. A click in [ownPackage] is not kept: this app's own controls
  * are not the user opening another app; the system's touch events carry no such package. This app
- * starting another app for the user is kept apart ([ownLaunch]): it vouches only for that app's
- * first arrival. Thread-safe.
+ * starting another app for the user is kept apart ([ownLaunch], whose caller is not wired yet): it
+ * vouches only for that app's first arrival. Thread-safe.
  */
 internal class UserTaps(
     private val ownPackage: String,
@@ -59,13 +59,17 @@ internal class UserTaps(
     private val matched = HashMap<OwnLaunch, ArrivalId>()
 
     /**
-     * This app starts [packageName] on the main display for the user at [at] (`uptimeMillis`, read
-     * before the start; a link on its own page). Never for the agent's own starts, nor for this
-     * app's own package: this app's own pages are matched with starts too, and would use it up
-     * ([SpillJudge.Hand.launched]). Kept whether or not a watch is open, and not as a tap: it
-     * vouches only for the first arrival of [packageName] within the time [launchedForUser] is
-     * given, and not for other apps. At most [LAUNCHES_KEPT] are kept, the oldest go first.
-     * [revoke] the result when the start fails.
+     * This app starts [packageName] on the main display for the user at [at] (`uptimeMillis`).
+     * The caller is not wired yet (a todo): no code of this app calls this, so what follows is
+     * reached in tests only. The caller to come:
+     * - records neither the agent's own starts nor this app's own package: this app's own pages
+     *   are matched with starts too, and would use it up ([SpillJudge.Hand.launched]);
+     * - reads [at] before the start;
+     * - revokes the result ([revoke]) when the start fails.
+     *
+     * Kept whether or not a watch is open, and not as a tap: it vouches only for the first arrival
+     * of [packageName] within the time [launchedForUser] is given, and not for other apps. At most
+     * [LAUNCHES_KEPT] are kept, the oldest go first.
      * An accepted gap (phase1 §3.8): when this app never reads the app's first arrival, the start
      * vouches for the first one of [packageName] it reads later that fits. The helper does not
      * record an arrival that comes up between two watches, with no query in its grace after the
