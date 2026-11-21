@@ -21,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 class AdbPairingRecordTest {
@@ -97,6 +98,20 @@ class AdbPairingRecordTest {
         record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), OTHER_KEY)
         record.identityLoaded(IdentityLoad.Origin.STORED, OTHER_KEY)
         assertTrue(record.isPaired)
+    }
+
+    @Test
+    fun `a replaced identity is logged as what happened, with no next step`() {
+        // Pairing loads a new identity too, so the line comes as the user pairs.
+        record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY)
+        record.identityLoaded(IdentityLoad.Origin.CREATED, KEY)
+        record.pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), KEY)
+        record.identityLoaded(IdentityLoad.Origin.STORED, OTHER_KEY)
+        val replaced = "the paired adb identity was replaced"
+        assertEquals(
+            listOf("$replaced (CREATED)", "$replaced (another key)"),
+            ShadowLog.getLogsForTag("PhoneAgentBuiltinAdb").map { it.msg },
+        )
     }
 
     @Test

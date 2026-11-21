@@ -108,7 +108,8 @@ internal class AdbPairingRecord(
             val paired = prefs.getString(KEY_FINGERPRINT, null)
             val other = paired != null && paired != fingerprint
             if (origin == IdentityLoad.Origin.STORED && !other) return
-            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
+            // What happened only: pairing loads a new identity too, as the user pairs already.
+            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"})")
             prefs.edit {
                 putBoolean(KEY_PAIRED, false)
                 putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
