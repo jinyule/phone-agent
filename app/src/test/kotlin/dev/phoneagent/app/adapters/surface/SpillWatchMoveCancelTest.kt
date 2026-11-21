@@ -3,6 +3,7 @@
 package dev.phoneagent.app.adapters.surface
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.OwnLaunch
 import dev.phoneagent.app.adapters.screen.ScreenSystem
 import dev.phoneagent.app.adapters.screen.UserTaps
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
@@ -33,7 +34,8 @@ import kotlin.time.Duration.Companion.seconds
  * seen only during the first move is matched by the read again before the second, an accepted gap
  * (C r5 L6). A cancellation that comes after a check is seen by the next one: one before the
  * verdicts are given, one before a spill counts as tried; a start matched before it is seen stays
- * matched (C r7 C7-1, Codex's C r6 S1).
+ * matched (C r7 C7-1, Codex's C r6 S1). The spill it is matched with did not count as tried: once
+ * the start is revoked, the next look judges that spill again.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -527,6 +529,51 @@ class SpillWatchMoveCancelTest {
             watch.snapshot(SnapshotOptions())
 
             assertEquals("task 8 left with the user", listOf(moveFirst), rig.moves)
+            assertEquals(mapOf(CHAT to true), rig.helper.muted)
+        }
+
+    @Test
+    fun aSpillMatchedBeforeTheCancelIsSeenIsJudgedAgainOnceItsStartIsRevoked() =
+        runTest(timeout = 30.seconds) {
+            // As above: tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that fits both is made
+            // as the helper's pid is read for task 8's match, after the check before it, and the
+            // caller is cancelled then. Task 8 did not count as tried, matched or not: once the
+            // start failed and is revoked, the next look in the window judges task 8 again, with no
+            // start to vouch for it, and moves it back.
+            rig.inner.during = {
+                rig.up(rig.spill)
+                rig.up(rig.spill.copy(taskId = 8, at = SINCE + 400))
+            }
+            var caller: Job? = null
+            var start: OwnLaunch? = null
+            var pidReads = 0
+            val helper =
+                object : HelperCore by rig.helper {
+                    override val pid: Int
+                        get() {
+                            pidReads++
+                            if (pidReads == 4) {
+                                start = rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+                                caller?.cancel()
+                            }
+                            return rig.helper.pid
+                        }
+                }
+            val watch = watch(rig.system, helper)
+            val acting = launch { watch.act(rig.tap, null) }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals("the pid read for two verdicts, then before two moves", 4, pidReads)
+            assertEquals(listOf(moveFirst), rig.moves)
+
+            rig.host.userTaps.revoke(checkNotNull(start))
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals("task 8 judged again without the start", listOf(moveFirst, moveSecond), rig.moves)
             assertEquals(mapOf(CHAT to true), rig.helper.muted)
         }
 
