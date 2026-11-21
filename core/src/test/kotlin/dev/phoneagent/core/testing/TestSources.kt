@@ -12,11 +12,17 @@ import java.nio.file.Path
 fun testKotlinFiles(): List<Path> =
     kotlinFilesUnder(listOf(Path.of("src/test/kotlin"), Path.of("src/testFixtures/kotlin")))
 
-/** The `.kt` files under each of [roots]; each root must be a directory with at least one, or this fails naming it. */
+/**
+ * The `.kt` files under each of [roots], regular files only (a directory named `X.kt` is not one);
+ * each root must be a directory with at least one, or this fails naming it.
+ */
 internal fun kotlinFilesUnder(roots: List<Path>): List<Path> =
     roots.flatMap { root ->
         check(Files.isDirectory(root)) { "no $root under ${Path.of("").toAbsolutePath()}" }
-        val files = Files.walk(root).use { files -> files.filter { it.toString().endsWith(".kt") }.toList() }
+        val files =
+            Files.walk(root).use { files ->
+                files.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.toList()
+            }
         check(files.isNotEmpty()) { "no Kotlin file under ${root.toAbsolutePath()}" }
         files
     }

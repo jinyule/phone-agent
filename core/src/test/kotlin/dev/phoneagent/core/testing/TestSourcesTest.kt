@@ -27,6 +27,19 @@ class TestSourcesTest {
     }
 
     @Test
+    fun `a directory named like a Kotlin file is not one`(
+        @TempDir temp: Path,
+    ) {
+        Files.createDirectories(temp.resolve("only/Placeholder.kt"))
+        val mixed = Files.createDirectories(temp.resolve("mixed/Dir.kt"))
+        Files.writeString(mixed.resolve("B.kt"), "")
+
+        val none = assertThrows<IllegalStateException> { kotlinFilesUnder(listOf(temp.resolve("only"))) }
+        assertEquals("no Kotlin file under ${temp.resolve("only").toAbsolutePath()}", none.message)
+        assertEquals(listOf(mixed.resolve("B.kt")), kotlinFilesUnder(listOf(temp.resolve("mixed"))))
+    }
+
+    @Test
     fun `core's test code has Kotlin files in both roots`() {
         val files = testKotlinFiles().map { it.toString() }
         assertTrue(files.any { it.startsWith("src/test/kotlin/") }, "no test file")
