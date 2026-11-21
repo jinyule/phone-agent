@@ -362,7 +362,7 @@ class PairingTest {
      * A pairing on real threads, its search under way; [submit] has it submit, on the calling
      * thread or on those threads' scope, and returns once that is over. As the submit has read the
      * search for its stage and not written it, the search is stopped on another thread, and waited
-     * for until it ended or waits for a lock.
+     * for until it ended or waits for a lock; going to pair, before, writes its stage as usual.
      */
     private fun endingBetweenReadAndWrite(submit: (Pairing, CoroutineScope) -> Unit): Ending {
         val threads = Executors.newFixedThreadPool(2)
@@ -378,9 +378,11 @@ class PairingTest {
                     ended = { made.searchEnded() },
                 )
             var seams = 0
+            var submitting = false
             val stops = mutableListOf<Thread>()
             made =
                 Pairing(client, search, note, paired = {}) {
+                    if (!submitting) return@Pairing
                     seams++
                     val stop = thread { search.stop() }
                     stops += stop
@@ -391,6 +393,7 @@ class PairingTest {
                     }
                 }
             made.start()
+            submitting = true
             submit(made, scope)
             stops.forEach { it.join(TIMEOUT_MS) }
             return Ending(made, search, seams)

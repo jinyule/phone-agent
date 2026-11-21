@@ -98,7 +98,7 @@ internal class Pairing(
     private val search: PairingSearch,
     private val note: PairingNote,
     private val paired: () -> Unit,
-    /** Runs as a stage a submit ends with is read from the search and not written; only tests replace it. */
+    /** Runs as a stage is read from the search and not yet written; only tests replace it. */
     private val beforeStageWrite: () -> Unit = {},
 ) {
     private val oneAtATime = Mutex()
@@ -111,12 +111,23 @@ internal class Pairing(
     /** Where it stands; the first read reads [note]. */
     val state: StateFlow<PairingState> get() = current.asStateFlow()
 
-    /** The user goes to pair: the search starts, or goes on longer; the last problem is forgotten. */
-    fun start() {
+    /**
+     * The user goes to pair: the search starts, or goes on longer; the last problem is forgotten.
+     * The stage is read from the search and written under its lock ([PairingSearch.whileSearching]),
+     * and [asking] runs there too, only while the search does. A search that ended since it started
+     * (its discovery ended at once, or a code sent meanwhile paired and stopped it) leaves the stage
+     * idle and asks for nothing; one that ends after finds SEARCHING, which [searchEnded] makes
+     * IDLE, and its end takes back what was asked. Lock order as [endStage]'s; [asking] must
+     * neither suspend nor wait for another thread.
+     */
+    fun start(asking: () -> Unit = {}) {
         search.extend()
         note.write(null)
-        current.update {
-            if (it.stage == PairingStage.PAIRING) it else it.copy(stage = PairingStage.SEARCHING, problem = null)
+        search.whileSearching { searching ->
+            val stage = if (searching) PairingStage.SEARCHING else PairingStage.IDLE
+            beforeStageWrite()
+            current.update { if (it.stage == PairingStage.PAIRING) it else it.copy(stage = stage, problem = null) }
+            if (searching) asking()
         }
     }
 

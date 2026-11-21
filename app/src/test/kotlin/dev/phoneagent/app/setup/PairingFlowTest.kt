@@ -3,17 +3,36 @@ package dev.phoneagent.app.setup
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
-/** [PairingFlow]: what the notification shows around a pairing, over fakes, in virtual time. */
+/**
+ * [PairingFlow]: what the notification shows around a pairing, over fakes, in virtual time; where
+ * Pair meets a search that ends, on real threads.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PairingFlowTest {
     private val config = SetupConfig(pairingSearchMs = WINDOW_MS, pairingPortWaitMs = WAIT_MS)
@@ -25,7 +44,7 @@ class PairingFlowTest {
      * The notices in order, as `ask(problem, invalid)`, `pairing`, `paired`, `withdraw`, `replied`,
      * `askAgain(problem)`.
      */
-    private val shown = mutableListOf<String>()
+    private val shown: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     /** What [PairingNotices.available] answers. */
     private var notificationsShow = true
@@ -349,7 +368,113 @@ class PairingFlowTest {
             assertEquals(PairingState.IDLE, core.state.value)
         }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun `a search whose discovery ends as pair starts it is not shown as under way, and no code is asked for`() {
+        val discoveryEnds = CompletableDeferred<Unit>()
+        val tapped =
+            pairTapped({ flow { discoveryEnds.await() } }) { _, search ->
+                discoveryEnds.complete(Unit)
+                waitFor("the search's end") { !search.searching }
+            }
+        assertEquals(listOf(PairingState.IDLE, listOf("withdraw"), 0), tapped)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a reply that pairs as pair starts the search leaves no search shown, and no code is asked for`() {
+        val ports: () -> Flow<PortChange> = {
+            flow {
+                emit(PortChange.Announced(40_001))
+                awaitCancellation()
+            }
+        }
+        val tapped =
+            pairTapped(ports) { tappedFlow, _ ->
+                val over = CountDownLatch(1)
+                tappedFlow.reply("482913") { over.countDown() }
+                check(over.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "the reply was not over" }
+            }
+        assertEquals(listOf(PairingState.IDLE, listOf("replied", "pairing", "withdraw", "paired"), 1), tapped)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a search that ends as pair writes its stage ends after it, and takes back the code asked for`() {
+        val tapped = pairTapped({ flow { awaitCancellation() } }, stopAsWritten = true)
+        assertEquals(listOf(PairingState.IDLE, listOf("ask(null, false)", "withdraw"), 0), tapped)
+    }
+
+    /**
+     * A flow on real threads, its search's discovery [ports]: Pair is tapped, and as the search
+     * started and the stage is not written (as the last problem is forgotten), [meanwhile] runs and
+     * returns once it is over; then Pair goes on. With [stopAsWritten], as Pair has read the search
+     * for its stage and not written it, the search is stopped on another thread, waited for until
+     * it ended or waits for a lock. Once all that is over: the state, the notices and how often it
+     * paired.
+     */
+    private fun pairTapped(
+        ports: () -> Flow<PortChange>,
+        stopAsWritten: Boolean = false,
+        meanwhile: (PairingFlow, PairingSearch) -> Unit = { _, _ -> },
+    ): List<Any> {
+        val threads = Executors.newFixedThreadPool(THREADS)
+        val dispatcher = threads.asCoroutineDispatcher()
+        val searches = CoroutineScope(SupervisorJob() + dispatcher)
+        val flows = SupervisorJob()
+        try {
+            lateinit var flow: PairingFlow
+            lateinit var pairing: Pairing
+            val clock = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
+            val search =
+                PairingSearch(ports, searches, config, clock) {
+                    pairing.searchEnded()
+                    notices.withdraw()
+                }
+            val writes = AtomicInteger()
+            val note =
+                object : PairingNote {
+                    override fun read(): PairingProblem? = null
+
+                    override fun write(problem: PairingProblem?) {
+                        if (writes.getAndIncrement() == 0) meanwhile(flow, search)
+                    }
+                }
+            val stops = mutableListOf<Thread>()
+            pairing =
+                Pairing({ _, _ -> answer() }, search, note, paired = { pairedCalls++ }) {
+                    if (stopAsWritten) stops += stopping(search)
+                }
+            flow = PairingFlow(pairing, notices, CoroutineScope(flows + dispatcher), BUDGET_MS)
+            flow.start()
+            val starting = flows.children.toList()
+            runBlocking { withTimeout(TIMEOUT_MS) { starting.joinAll() } }
+            stops.forEach { it.join(TIMEOUT_MS) }
+            return listOf(pairing.state.value, shown.toList(), pairedCalls)
+        } finally {
+            searches.cancel()
+            flows.cancel()
+            threads.shutdown()
+        }
+    }
+
+    /** A stop of [search] on another thread, once it ended or waits for a lock. */
+    private fun stopping(search: PairingSearch): Thread {
+        val stop = thread { search.stop() }
+        waitFor("the stop's end or wait") { stop.state in setOf(Thread.State.BLOCKED, Thread.State.TERMINATED) }
+        return stop
+    }
+
+    private fun waitFor(
+        what: String,
+        done: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)
+        while (!done()) {
+            check(System.nanoTime() < deadline) { "$what did not come" }
+            Thread.sleep(1)
+        }
+    }
+
     private companion object {
+        const val THREADS = 4
         const val TIMEOUT_MS = 30_000L
         const val WINDOW_MS = 600_000L
         const val WAIT_MS = 5_000L

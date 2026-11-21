@@ -69,12 +69,13 @@ internal class PairingFlow(
     private val scope: CoroutineScope,
     private val replyBudgetMs: Long,
 ) : PairingActions {
-    /** The user goes to pair: the search for the dialog starts and the notification asks for the code. */
+    /**
+     * The user goes to pair: the search for the dialog starts and, while it runs, the notification
+     * asks for the code ([Pairing.start]; under the search's lock, as its end takes the notification
+     * back under it).
+     */
     override fun start() {
-        scope.launch {
-            pairing.start()
-            notices.ask(problem = null, invalid = false)
-        }
+        scope.launch { pairing.start { notices.ask(problem = null, invalid = false) } }
     }
 
     /**
