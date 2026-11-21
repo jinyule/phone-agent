@@ -126,6 +126,7 @@
     <string name="task_problem_key_missing">Enter the model\'s key again in the model settings.</string>
     <string name="task_problem_storage">The task\'s records could not be saved or read. Check the free storage and try again.</string>
     <string name="task_problem_unexpected">Something went wrong, and the task did not start.</string>
+    <string name="task_problem_display_lost">The background screen was lost, so the task stopped. Your next message starts a new task.</string>
     <string name="stopped_user">Stopped. Send a message to continue.</string>
     <string name="stopped_shutdown">Stopped because the app was closed. Send a message to continue.</string>
     <string name="stopped_limit">Stopped at a limit. Send a message to continue.</string>

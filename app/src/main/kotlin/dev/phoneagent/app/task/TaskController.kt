@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,12 @@ internal interface TaskSession {
      * when the task is forgotten. Returns once done, also when the caller is cancelled.
      */
     suspend fun close()
+
+    /**
+     * Sends once the task's agent display is lost; to a collector that comes later, at once while
+     * it is gone. Never for a task on the main display.
+     */
+    val lost: Flow<Unit>
 }
 
 /** A started task: its session and the runtime of its first run. */
@@ -68,7 +75,7 @@ internal class TaskUnavailableException(
     val reason: TaskProblem,
 ) : Exception("task unavailable: $reason")
 
-/** What kept a command from reaching a task. */
+/** What kept a command from reaching a task, or ended its run. */
 internal enum class TaskProblem {
     /** No main model is set up, or its settings cannot be used. */
     NO_MODEL,
@@ -81,6 +88,12 @@ internal enum class TaskProblem {
 
     /** Anything else; only its class was logged. */
     UNEXPECTED,
+
+    /**
+     * The task's agent display was lost, gone with the helper: its run was stopped, and the next
+     * command starts a new task.
+     */
+    DISPLAY_LOST,
 }
 
 /**
@@ -88,7 +101,8 @@ internal enum class TaskProblem {
  *
  * @property chat the current task, `null` before its first command.
  * @property starting whether a task or its next run is being opened.
- * @property problem what kept the last command from reaching a task, until the next command.
+ * @property problem what kept the last command from reaching a task, or ended its run, until the
+ *   next command.
  * @property queued commands sent and not yet handed to a runtime.
  * @property handed commands handed to the current runtime that it has not yet taken into a turn
  *   (`user/message`); a stop drops them (`TaskRuntime.stop` clears the inbox).
@@ -178,6 +192,7 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * there; the controller's state is touched nowhere else. Runtimes run where [launcher] and the
  * [TaskSession] put them.
  */
+@Suppress("TooManyFunctions") // One lock over the task, its runs and its view; the steps share that state.
 internal class TaskController(
     private val scope: CoroutineScope,
     private val launcher: TaskLauncher,
@@ -196,6 +211,9 @@ internal class TaskController(
 
     /** Counts the stops; a command sent before the latest one is dropped. */
     private var stops = 0
+
+    /** Whether the task's agent display was lost: the next command starts a new task. */
+    private var displayLost = false
 
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
@@ -266,39 +284,54 @@ internal class TaskController(
     fun newTask() {
         scope.launch {
             lock.withLock {
-                if (current.value.busy) return@withLock
-                runtime?.let { old ->
-                    if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
-                    old.phase.first { it is Phase.Stopped }
-                }
-                session?.close()
-                watching?.cancel()
-                watching = null
-                session = null
-                runtime = null
-                stopping = null
-                heard.clear()
-                shownLog = 0L
-                // Commands sent meanwhile are counted outside the lock and go to the new task.
-                current.update { TaskView(queued = it.queued) }
+                if (!current.value.busy) forget()
             }
         }
+    }
+
+    /** Stops the task's run, waits until it is [Phase.Stopped], closes the task and forgets it. */
+    private suspend fun forget() {
+        runtime?.let { old ->
+            if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
+            old.phase.first { it is Phase.Stopped }
+        }
+        watching?.cancel()
+        watching = null
+        session?.close()
+        session = null
+        runtime = null
+        stopping = null
+        displayLost = false
+        heard.clear()
+        shownLog = 0L
+        // Commands sent meanwhile are counted outside the lock and go to the new task.
+        current.update { TaskView(queued = it.queued) }
+    }
+
+    /**
+     * [task]'s agent display is lost: the user is told, a run that runs, or is being opened, is
+     * stopped for [StopCause.ERROR], and the next command starts a new task. A run already stopped
+     * is left as it is.
+     */
+    private fun lost() {
+        if (displayLost) return
+        displayLost = true
+        current.update { it.copy(problem = TaskProblem.DISPLAY_LOST) }
+        val running = runtime?.phase?.value?.let { it !is Phase.Stopped } == true
+        if (opening || running) stop(StopCause.ERROR)
     }
 
     /**
      * The run that takes a command sent after stop number [sentAfter]: the current one, or the next
      * one opened; `null` when none opens or a stop came after the command. Waits for a stop to take
-     * effect first.
+     * effect first. A task whose agent display was lost is forgotten first, and a new one started.
      */
     private suspend fun runtimeForCommand(sentAfter: Int): TaskRuntime? {
+        stopping?.takeIf { it === runtime }?.phase?.first { it is Phase.Stopped }
+        if (sentAfter != stops) return null
+        if (displayLost) forget()
         val running = runtime
-        if (running != null && running === stopping) running.phase.first { it is Phase.Stopped }
-        val target =
-            when {
-                sentAfter != stops -> null
-                running != null && running.phase.value !is Phase.Stopped -> running
-                else -> opened()
-            }
+        val target = if (running != null && running.phase.value !is Phase.Stopped) running else opened()
         return target?.takeIf { sentAfter == stops }
     }
 
@@ -332,7 +365,8 @@ internal class TaskController(
 
     /**
      * Shows [next], the current run of [task]: subscribes to its events first, then reads the log,
-     * so every record reaches the view one way or the other (seq keeps one of each).
+     * so every record reaches the view one way or the other (seq keeps one of each). Follows the
+     * loss of the task's agent display until the next run is shown or the task is forgotten.
      */
     private suspend fun watch(
         task: TaskSession,
@@ -348,6 +382,7 @@ internal class TaskController(
         shown.launch(start = CoroutineStart.UNDISPATCHED) { next.events.collect { show(task, it) } }
         rebuild(task)
         shown.launch { next.phase.collect { phased(task, it) } }
+        shown.launch { task.lost.collect { lost() } }
     }
 
     private suspend fun phased(

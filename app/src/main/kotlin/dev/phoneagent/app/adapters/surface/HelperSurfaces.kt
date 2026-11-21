@@ -23,9 +23,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -98,7 +98,7 @@ internal class HelperSurfaces(
         MutableSharedFlow<TaskId>(extraBufferCapacity = LOST_KEPT, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Tasks whose display went with its helper (app-internal, design §7: the run is ended). */
-    val lost: Flow<TaskId> = lostTasks.asSharedFlow()
+    val lost: SharedFlow<TaskId> = lostTasks.asSharedFlow()
 
     private val leftMuted = MutableStateFlow<Set<String>>(emptySet())
 

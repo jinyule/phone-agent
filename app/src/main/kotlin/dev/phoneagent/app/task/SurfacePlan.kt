@@ -22,12 +22,23 @@ import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
 /** Where a task runs (phase1 §2.2), chosen once as it starts, before its session exists. */
 internal sealed interface SurfacePlan {
     /** Gives back what the task holds; returns once done, also when the caller is cancelled. */
     suspend fun release()
+
+    /**
+     * Sends once the task's agent display is lost, gone with its helper; to a collector that comes
+     * later, at once while the display is gone. Never for a task on the main display.
+     */
+    val lost: Flow<Unit>
 
     /**
      * On [task]'s own agent display [held], which [surfaces] made for it and keeps until [release];
@@ -42,6 +53,12 @@ internal sealed interface SurfacePlan {
         override suspend fun release() {
             withContext(NonCancellable + io) { surfaces.release(task) }
         }
+
+        override val lost: Flow<Unit> =
+            surfaces.lost
+                .onSubscription { if (surfaces.displayOf(task) == null) emit(task) }
+                .filter { it == task }
+                .map { }
     }
 
     /**
@@ -52,6 +69,8 @@ internal sealed interface SurfacePlan {
         val reason: SurfaceUnavailableReason?,
     ) : SurfacePlan {
         override suspend fun release() = Unit
+
+        override val lost: Flow<Unit> get() = emptyFlow()
     }
 }
 

@@ -24,9 +24,11 @@ import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -144,6 +146,40 @@ class SurfacePlanTest {
             assertEquals(emptySet<TaskId>(), surfaces.holders)
             assertEquals(listOf(11, 12), helper.released)
             assertEquals(mapOf("com.mail" to false), helper.muted)
+        }
+
+    @Test
+    fun anAgentPlanTellsWhenItsDisplayIsLostAlsoToACollectorThatComesLater() =
+        runTest {
+            val source = FakeSource()
+            val surfaces =
+                helperSurfaces(
+                    source,
+                    FakeDevice(),
+                    SurfaceConfig(maxDisplays = 2),
+                    StandardTestDispatcher(testScheduler),
+                )
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            val mine = planner(surfaces).plan(task)
+            val other = TaskId("task-b")
+            val theirs = planner(surfaces).plan(other)
+            val early = mutableListOf<String>()
+            val collect = UnconfinedTestDispatcher(testScheduler)
+            backgroundScope.launch(collect) { mine.lost.collect { early += "mine" } }
+            backgroundScope.launch(collect) { theirs.lost.collect { early += "theirs" } }
+            surfaces.release(task)
+            val beforeTheHelperWent = early.toList()
+
+            source.connect(null)
+            runCurrent()
+            val late = mutableListOf<Unit>()
+            backgroundScope.launch(collect) { theirs.lost.collect { late += it } }
+
+            assertEquals(emptyList<String>(), beforeTheHelperWent)
+            assertEquals("only the display held when the helper went", listOf("theirs"), early)
+            assertEquals("at once to a collector that comes after", listOf(Unit), late)
+            assertEquals(emptyList<Unit>(), SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED).lost.toList())
         }
 
     @Test

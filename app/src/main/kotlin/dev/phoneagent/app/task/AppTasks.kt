@@ -30,6 +30,7 @@ import dev.phoneagent.core.storage.FileStoragePort
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
@@ -173,6 +174,8 @@ internal class AppTaskSession(
     override suspend fun close() {
         plan.release()
     }
+
+    override val lost: Flow<Unit> get() = plan.lost
 
     private fun working(scope: CoroutineScope): CoroutineScope = CoroutineScope(scope.coroutineContext + work)
 }

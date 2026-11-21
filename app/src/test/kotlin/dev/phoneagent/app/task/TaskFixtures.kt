@@ -38,8 +38,11 @@ import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -164,6 +167,11 @@ internal class FakeTask(
         resumeGate?.await()
         return FakeRuntime().also { runs += it }
     }
+
+    /** Whether the task's agent display is gone; [lost] sends while it is. */
+    val displayGone = MutableStateFlow(false)
+
+    override val lost: Flow<Unit> = displayGone.filter { it }.map { }
 
     /** The phase of the last run as of each [close]. */
     val closes = mutableListOf<Phase>()

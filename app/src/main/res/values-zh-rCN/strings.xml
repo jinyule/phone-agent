@@ -124,6 +124,7 @@
     <string name="task_problem_key_missing">请在模型设置里重新填写模型的 key。</string>
     <string name="task_problem_storage">任务记录无法保存或读取。请检查存储空间后再试。</string>
     <string name="task_problem_unexpected">出了点问题，任务没有开始。</string>
+    <string name="task_problem_display_lost">后台屏幕丢失，任务已停止。下一条消息会开始新任务。</string>
     <string name="stopped_user">已停止。发消息可以接着做。</string>
     <string name="stopped_shutdown">应用被关闭，任务已停止。发消息可以接着做。</string>
     <string name="stopped_limit">达到上限，任务已停止。发消息可以接着做。</string>
