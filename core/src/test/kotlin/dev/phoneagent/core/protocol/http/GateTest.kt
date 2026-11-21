@@ -22,6 +22,7 @@ class GateTest {
             digest.verify(token)
         }, limiter)
 
+    private val port = Http.PORT
     private val good: List<Pair<String, String>> = Http.BASE + ("Content-Length" to "2")
 
     private fun admit(
@@ -49,11 +50,13 @@ class GateTest {
     @Test
     fun `the host must be this server, exactly once`() {
         assertEquals(BAD_REQUEST, status(admit(replaced("Host", null))))
-        assertEquals(BAD_REQUEST, status(admit(good + ("Host" to "127.0.0.1:47311"))))
-        for (host in listOf("127.0.0.1:47312", "127.0.0.1", "evil.example:47311", "127.0.0.2:47311", "[::1]:47311")) {
+        assertEquals(BAD_REQUEST, status(admit(good + ("Host" to "127.0.0.1:$port"))))
+        val others =
+            listOf("127.0.0.1:${port + 1}", "127.0.0.1", "evil.example:$port", "127.0.0.2:$port", "[::1]:$port")
+        for (host in others) {
             assertEquals(FORBIDDEN, status(admit(replaced("Host", host))), host)
         }
-        for (host in listOf("localhost:47311", "LocalHost:47311", "127.0.0.1:47311")) {
+        for (host in listOf("localhost:$port", "LocalHost:$port", "127.0.0.1:$port")) {
             assertTrue(admit(replaced("Host", host)) is Admitted, host)
         }
         assertTrue(verified.size == 3, "a wrong host never reaches the token")
@@ -61,19 +64,19 @@ class GateTest {
 
     @Test
     fun `an origin, when there is one, must be this server over http`() {
-        for (origin in listOf("http://localhost:47311", "HTTP://127.0.0.1:47311")) {
+        for (origin in listOf("http://localhost:$port", "HTTP://127.0.0.1:$port")) {
             assertTrue(admit(good + ("Origin" to origin)) is Admitted, origin)
         }
         val refused =
             listOf(
-                "https://localhost:47311",
+                "https://localhost:$port",
                 "http://localhost:3000",
                 "http://evil.example",
                 "null",
                 "http://127.0.0.1",
             )
         for (origin in refused) assertEquals(FORBIDDEN, status(admit(good + ("Origin" to origin))), origin)
-        val twice = good + ("Origin" to "http://localhost:47311") + ("Origin" to "http://localhost:47311")
+        val twice = good + ("Origin" to "http://localhost:$port") + ("Origin" to "http://localhost:$port")
         assertEquals(FORBIDDEN, status(admit(twice)))
         assertEquals(2, verified.size, "a wrong origin never reaches the token")
     }

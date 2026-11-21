@@ -123,7 +123,11 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。
   - **头值里有非法字符**（可见 ASCII、空格、制表符以外的字符）：回 400，正文是不带 id 的 JSON-RPC 错误 `-32020`，文字固定。规格 2026-07-28 Server Validation 的原文是 "When rejecting a request due to header validation failure, servers MUST return HTTP status 400 Bad Request and MUST include a JSON-RPC error response using the following error code"，列出的失败条件里有 "A header value contains invalid characters"，对应的码是 `-32020`。空正文会让两代都支持的客户端以为这是旧版服务器，退回去发 `initialize`。请求行不合格、头名不是 token、折行这些是 HTTP 本身的格式错误，照旧回不带正文的 400。
   - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
-  - 只绑 127.0.0.1，默认端口 47311，默认关闭。
+  - 只绑 127.0.0.1，默认端口 29470，默认关闭。端口选在别的程序取端口的范围之外：
+    - Linux 和 Android 的临时端口是 32768–60999，adbd 的无线调试端口和各个 App 的出站连接都从这里取。原来的 47311 就在里面，偶尔会撞上。
+    - macOS 和 Windows 的临时端口是 49152–65535。电脑上 `adb forward tcp:<端口>` 绑的是电脑这头的同一个端口。
+    - App 找无线调试端口时，回退扫描的是 30000–65535，29470 不在里面，扫描不会碰到自己的服务器。
+    - IANA 的 29170–29998 整段没有分配。开发机上常见的 adb 服务（5037）、模拟器（5554–5585）、frida（27042）也都避开了。
   - 每个请求都要校验 Host、Origin 和 Bearer 令牌。
   - **检查顺序**（`Gate`）：Host → Origin → 限速 → 令牌 → 路径 → 方法 → `Content-Type` → 请求体长度。令牌验过以后才读请求体；没令牌的请求看不出后面哪一项有问题。
     - 所以不带令牌的 `OPTIONS` 回 401，带令牌的才回 405；不发任何 CORS 头。依据是 2026-07-28 Streamable HTTP 的 "Security & Endpoint"，原文是 "Servers MUST validate the `Origin` header on all incoming connections to prevent DNS rebinding attacks."、"If the `Origin` header is present and invalid, servers MUST respond with HTTP 403 Forbidden." 和 "Servers SHOULD implement proper authentication for all connections."；2025-11-25 Transports 的 "Security Warning" 是同样的三句。Origin 那句和认证那句说的都是所有连接，没有给 `OPTIONS` 开例外，所以它和别的请求一样先查 Origin，再查令牌。前提有两条：不支持浏览器里的 MCP 客户端（浏览器要带 `Authorization` 就得先发预检，预检不带令牌，过不了 401）；Origin 检查排在令牌前面，浏览器发来的跨源请求在 403 就停下。
