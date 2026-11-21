@@ -17,10 +17,11 @@ import javax.inject.Inject
  * (`LiveBuild` in `:core`'s tests): `<commit> <changes>`, where `<commit>` is the full commit
  * `live.json` names and `<changes>` how many files under `src/main` of [Parameters.project] differ
  * between it and the working tree (changed since, committed or not, or new and not ignored), or
- * [UNKNOWN] when this clone does not have the commit. `null`, and git is not run, when `live.json`
- * is not a regular file in a directory, either of them a link (nothing is read through one), or
- * has no line [COMMIT_LINE] matches exactly once: the import then refuses the link, or for want of
- * a check, or for the commit itself.
+ * [UNKNOWN] when it is not a commit of this clone: git resolves it to no commit, or to a commit
+ * that is not itself (a tag of that name, or a tag object). `null`, and git is not run, when
+ * `live.json` is not a regular file in a directory, either of them a link (nothing is read through
+ * one), or has no line [COMMIT_LINE] matches exactly once: the import then refuses the link, or for
+ * want of a check, or for the commit itself.
  *
  * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
  * the whole file and refuses unless the commit it names is the one checked here. A value that is
@@ -52,8 +53,11 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
                 .singleOrNull()
                 ?: return null
         val project = parameters.project.get().asFile
-        if (git(project, "rev-parse", "--verify", "--quiet", "$commit^{commit}").code != 0) return "$commit $UNKNOWN"
-        val changed = git(project, "diff", "--name-only", "--no-renames", "-z", commit, "--", MAIN)
+        val resolved = git(project, "rev-parse", "--verify", "--quiet", "$commit^{commit}")
+        val id = resolved.text.trim()
+        // Only the commit's own full ID passes; what is compared is the commit git resolved.
+        if (resolved.code != 0 || id != commit) return "$commit $UNKNOWN"
+        val changed = git(project, "diff", "--name-only", "--no-renames", "-z", id, "--", MAIN)
         val untracked = git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", MAIN)
         for (run in listOf(changed, untracked)) {
             // The commit is not quoted: it is whatever live.json gives, a key too.
@@ -96,10 +100,10 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
 
         /**
          * The top-level `commit` field as `LiveManifest.encode` writes it: four spaces in, a full
-         * commit (SHA-1 or SHA-256, lowercase hex), an optional comma. A field further in is
-         * indented more; a line break in a string is escaped, so no string starts a line.
+         * commit (a SHA-1, 40 lowercase hex digits, as `LiveManifest` takes it), an optional comma.
+         * A field further in is indented more; a line break in a string is escaped, so no string
+         * starts a line.
          */
-        val COMMIT_LINE: Regex =
-            Regex("^ {4}\"commit\": \"([0-9a-f]{40}|[0-9a-f]{64})\",?$", RegexOption.MULTILINE)
+        val COMMIT_LINE: Regex = Regex("^ {4}\"commit\": \"([0-9a-f]{40})\",?$", RegexOption.MULTILINE)
     }
 }

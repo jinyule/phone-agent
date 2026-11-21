@@ -55,7 +55,7 @@ class LiveLogBuildTest {
                     ),
                 "a commit not in the clone" to
                     (
-                        "live.json's commit is not in this clone: fetch it" to
+                        "live.json's commit is not a commit of this clone: fetch it" to
                             { refusal(pulledFixture(temp, observeTap), LiveBuild(PULLED_COMMIT, null)) }
                     ),
                 "nothing checked" to
@@ -70,7 +70,7 @@ class LiveLogBuildTest {
     @Test
     fun `live json without its commit, or with one that is not a full commit, is refused`() {
         val line = "    \"commit\": \"$PULLED_COMMIT\",\n"
-        val notFull = "live.json: commit: not a full commit (40 or 64 lowercase hex digits)"
+        val notFull = "live.json: commit: not a full commit (40 lowercase hex digits, a SHA-1)"
         val sha256 = "ab".repeat(32)
         val cells =
             mapOf(
@@ -95,9 +95,9 @@ class LiveLogBuildTest {
                     ),
                 "a SHA-256 commit" to
                     (
-                        "loaded" to {
-                            val dir = pulledFixture(temp, observeTap, manifest = { it.copy(commit = sha256) })
-                            refusal(dir, LiveBuild(sha256, 0))
+                        notFull to {
+                            val long = { text: String -> text.replace(PULLED_COMMIT, sha256) }
+                            refusal(pulledFixture(temp, observeTap, manifestText = long), LiveBuild(sha256, 0))
                         }
                     ),
             )
@@ -107,8 +107,8 @@ class LiveLogBuildTest {
     @Test
     fun `live json gives its commit on the one line the convention reads`() {
         // The convention's pattern (LiveBuildSource in build-logic), copied: the two must agree.
-        val line = Regex("^ {4}\"commit\": \"([0-9a-f]{40}|[0-9a-f]{64})\",?$", RegexOption.MULTILINE)
-        val commits = listOf(PULLED_COMMIT, "ab".repeat(32))
+        val line = Regex("^ {4}\"commit\": \"([0-9a-f]{40})\",?$", RegexOption.MULTILINE)
+        val commits = listOf(PULLED_COMMIT, "ab".repeat(20))
         // A field of that name further in is not the one.
         val packages = mapOf("commit" to OTHER)
         val read =

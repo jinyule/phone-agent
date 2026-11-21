@@ -173,6 +173,26 @@ class LiveBuildSourceTest {
     }
 
     @Test
+    fun aValueGitResolvesToACommitButIsNotThatCommitIsUnknown() {
+        // Only the commit itself is checked: a name or a tag object is not what the phone built from.
+        val base = commit()
+        val named = "cd".repeat(20)
+        git("tag", named)
+        git("tag", "-a", "annotated", "-m", "synthetic")
+        val tag = git("rev-parse", "annotated")
+        val cells = listOf("the commit" to base, "a tag named as a commit" to named, "a tag object" to tag)
+        val got =
+            cells.map { (cell, commit) ->
+                pull(commit)
+                cell to build()
+            }
+        val want =
+            listOf("the commit" to found(base, "0")) +
+                cells.drop(1).map { (cell, value) -> cell to found(value, "unknown") }
+        assertEquals(want, got)
+    }
+
+    @Test
     fun gitFailingOnACommitThisCloneHasFailsTheBuildWithoutQuotingIt() {
         // The commit is any 40 hex digits live.json gives, which a key could be.
         val base = commit()
@@ -223,6 +243,7 @@ class LiveBuildSourceTest {
                 "a short commit" to { pull("abc1234") },
                 "an option for git" to { pull("--output=${written.path}") },
                 "an upper-case commit" to { pull("AB".repeat(20)) },
+                "a SHA-256 commit" to { pull("ab".repeat(32)) },
             )
         val got =
             cells.map { (cell, make) ->

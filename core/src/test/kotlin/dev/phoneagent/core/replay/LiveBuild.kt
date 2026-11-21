@@ -7,8 +7,8 @@ package dev.phoneagent.core.replay
  *
  * @property commit the commit the convention read from `live.json`.
  * @property coreChanges how many files under `core/src/main` differ between [commit] and the
- *   checkout: changed since, committed or not, or new and not ignored by git; `null` when this
- *   clone does not have [commit].
+ *   checkout: changed since, committed or not, or new and not ignored by git; `null` when [commit]
+ *   is not a commit of this clone (git resolves it to nothing, or to another object's commit).
  */
 data class LiveBuild(
     val commit: String,
@@ -42,8 +42,8 @@ data class LiveBuild(
                 }
 
                 build.coreChanges == null -> {
-                    "live.json's commit is not in this clone: fetch it, so the phone's build can be compared " +
-                        "with this checkout"
+                    "live.json's commit is not a commit of this clone: fetch it, so the phone's build can be " +
+                        "compared with this checkout"
                 }
 
                 build.coreChanges > 0 -> {

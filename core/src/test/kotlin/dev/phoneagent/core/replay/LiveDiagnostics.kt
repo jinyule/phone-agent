@@ -235,7 +235,7 @@ object LiveDiagnostics {
             failed != null -> "$failed: a value out of range"
             format != LiveManifest.FORMAT.toLong() -> "format: not the format this build reads (${LiveManifest.FORMAT})"
             (manifest["description"] as JsonPrimitive).content.isBlank() -> "description: blank"
-            !LiveManifest.FULL_COMMIT.matches(commit) -> "commit: not a full commit (40 or 64 lowercase hex digits)"
+            !LiveManifest.FULL_COMMIT.matches(commit) -> "commit: not a full commit (40 lowercase hex digits, a SHA-1)"
             else -> "the top level: a value out of range"
         }
     }

@@ -85,7 +85,7 @@ enum class LiveMode {
  *   show the owner's data.
  * @property description what the fixture shows, for reviewers: what it brings that the authored
  *   fixtures do not (WP11 design §7.4).
- * @property commit the full git commit the phone's APK was built from, 40 or 64 lowercase hex
+ * @property commit the full git commit the phone's APK was built from, a SHA-1 in 40 lowercase hex
  *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`
  *   is the same in it as in this checkout, which the `phoneagent.session-replay` convention finds
  *   with git ([LiveBuild]): the phone's log holds no request, and requests derived by another
@@ -117,8 +117,11 @@ data class LiveManifest(
         /** The layout version this build reads. */
         const val FORMAT: Int = 1
 
-        /** A full commit, as `git rev-parse` prints it: SHA-1 or SHA-256, lowercase hex. */
-        val FULL_COMMIT: Regex = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
+        /**
+         * A full commit, as `git rev-parse` prints it in a SHA-1 repository, this one's format: 40
+         * lowercase hex digits.
+         */
+        val FULL_COMMIT: Regex = Regex("[0-9a-f]{40}")
 
         /** The one layout of `live.json`; unknown fields fail decoding (the default). */
         private val json =
