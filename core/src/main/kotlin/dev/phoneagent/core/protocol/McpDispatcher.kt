@@ -259,11 +259,11 @@ private fun JsonElement.isStringOrInteger(): Boolean {
     return primitive.isString || primitive.content.removePrefix("-").all { it in '0'..'9' }
 }
 
-private const val META = "_meta"
-private const val PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
-private const val CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
-private const val CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
-private const val PROGRESS_TOKEN = "progressToken"
+private const val META = McpPost.META
+private const val PROTOCOL_VERSION = McpPost.META_VERSION
+private const val CLIENT_CAPABILITIES = McpPost.META_CAPABILITIES
+private const val CLIENT_INFO = McpPost.META_CLIENT
+private const val PROGRESS_TOKEN = McpPost.PROGRESS_TOKEN
 private const val METHOD_UNKNOWN = "Method not found"
 private const val MISSING_META =
     "Invalid params: _meta needs io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities"
