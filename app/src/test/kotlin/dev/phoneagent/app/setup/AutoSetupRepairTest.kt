@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -333,6 +334,43 @@ class AutoSetupRepairTest {
                 ),
             )
         }
+
+    @Test
+    fun `a bind as a repair ends, before it is stuck, clears it, and the next crash is repaired`() =
+        runTest {
+            assertEquals(null to 2, boundAsTheRepairEnds(beforeTheWrite = true))
+        }
+
+    @Test
+    fun `a bind just after a repair is stuck clears it, and the next crash is repaired`() =
+        runTest {
+            assertEquals(null to 2, boundAsTheRepairEnds(beforeTheWrite = false))
+        }
+
+    /**
+     * A repair that binds the service as it ends and still comes to STUCK, as one putting our
+     * entry back may; the bind is seen [beforeTheWrite] of the repair's stage or after it. Then the
+     * service crashes again: the repair after the first, and how many repairs ran.
+     */
+    private fun TestScope.boundAsTheRepairEnds(beforeTheWrite: Boolean): Pair<RepairStage?, Int> {
+        held = true
+        repairing = {
+            service.value = Any()
+            // The collector sees the bind while the repair is still under way.
+            if (beforeTheWrite) yield()
+            RepairResult.STUCK
+        }
+        val auto = autoSetup()
+        auto.start()
+        runCurrent()
+        auto.repairStuck()
+        runCurrent()
+        val after = auto.state.value.repair
+        service.value = null
+        auto.repairStuck()
+        runCurrent()
+        return after to repairs
+    }
 
     @Test
     fun `a bind while turning on ends clears a stuck repair for good, and the next crash is repaired`() =
