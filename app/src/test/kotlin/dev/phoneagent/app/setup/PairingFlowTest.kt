@@ -63,9 +63,18 @@ class PairingFlowTest {
     /** The pairing under the last [flow]. */
     private lateinit var core: Pairing
 
+    /** The search under the last [flow]. */
+    private lateinit var search: PairingSearch
+
+    /** How often a pairing succeeded, as the app's start of the helper launches counts it. */
+    private var pairedCalls = 0
+
+    /** The problems kept for the next process, in order. */
+    private val kept = mutableListOf<PairingProblem?>()
+
     private fun TestScope.flow(): PairingFlow {
         lateinit var pairing: Pairing
-        val search =
+        search =
             PairingSearch({ announced }, backgroundScope, config, { testScheduler.currentTime }) {
                 pairing.searchEnded()
                 notices.withdraw()
@@ -74,7 +83,9 @@ class PairingFlowTest {
             object : PairingNote {
                 override fun read(): PairingProblem? = null
 
-                override fun write(problem: PairingProblem?) = Unit
+                override fun write(problem: PairingProblem?) {
+                    kept += problem
+                }
             }
         pairing =
             Pairing(
@@ -84,7 +95,7 @@ class PairingFlowTest {
                 },
                 search,
                 note,
-                paired = {},
+                paired = { pairedCalls++ },
             )
         core = pairing
         return PairingFlow(pairing, notices, backgroundScope, BUDGET_MS)
@@ -188,6 +199,90 @@ class PairingFlowTest {
             runCurrent()
             assertEquals(listOf("37000 482913"), paired)
             assertEquals("only the search's end withdraws it", listOf("withdraw"), shown)
+        }
+
+    /** Where it stands once a pairing paired: nothing under way, nothing searched, no problem kept. */
+    private fun assertPairedOnce() {
+        assertEquals(PairingState.IDLE, core.state.value)
+        assertEquals("searching", false, search.searching)
+        assertEquals(1, pairedCalls)
+        assertEquals("problems kept", emptyList<PairingProblem>(), kept.filterNotNull())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a reply sent while a code typed in the app pairs is not paired once that paired`() =
+        runTest {
+            // fix05's b-r1 probe D1, Codex's b-r1 queuedReplyDoesNotUndoAnInAppSuccess (B r1 K3):
+            // before, the reply searched again, kept NO_SERVICE and asked for a code once more.
+            val flow = started()
+            val answered = CompletableDeferred<PairingOutcome>()
+            answer = { answered.await() }
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            flow.reply("482913") {}
+            runCurrent()
+            answered.complete(PairingOutcome.PAIRED)
+            advanceTimeBy(WAIT_MS + 1)
+            runCurrent()
+            assertEquals(listOf("40001 482913"), paired)
+            assertPairedOnce()
+            // The reply's notification says it paired.
+            assertEquals(listOf("replied", "pairing", "withdraw", "paired"), shown)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code typed in the app while a reply pairs is not paired once that paired`() =
+        runTest {
+            // fix05's b-r1 probe D2 (B r1 K3).
+            val flow = started()
+            val answered = CompletableDeferred<PairingOutcome>()
+            answer = { answered.await() }
+            flow.reply("482913") {}
+            runCurrent()
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            answered.complete(PairingOutcome.PAIRED)
+            advanceTimeBy(WAIT_MS + 1)
+            runCurrent()
+            assertEquals(listOf("40001 482913"), paired)
+            assertPairedOnce()
+            assertEquals(listOf("replied", "pairing", "withdraw", "paired"), shown)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code sent while one that does not pair is under way is paired as usual`() =
+        runTest {
+            // B r1 K3: the user tries again after a failure; only a pairing that paired ends the round.
+            val flow = started()
+            val answered = CompletableDeferred<PairingOutcome>()
+            answer = { answered.await() }
+            flow.reply("111111") {}
+            runCurrent()
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            answer = { PairingOutcome.PAIRED }
+            answered.complete(PairingOutcome.WRONG_CODE)
+            runCurrent()
+            assertEquals(listOf("40001 111111", "40001 482913"), paired)
+            assertEquals(PairingState.IDLE, core.state.value)
+            assertEquals(1, pairedCalls)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code sent after a pairing paired is paired as usual`() =
+        runTest {
+            // B r1 K3: pairing again later is the user's own new round.
+            val flow = started()
+            flow.reply("111111") {}
+            runCurrent()
+            flow.start()
+            runCurrent()
+            announced.emit(40_002)
+            runCurrent()
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            assertEquals(listOf("40001 111111", "40002 482913"), paired)
+            assertEquals(2, pairedCalls)
         }
 
     @Test(timeout = TIMEOUT_MS)

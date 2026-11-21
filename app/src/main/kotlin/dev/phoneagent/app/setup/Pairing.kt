@@ -88,8 +88,10 @@ internal interface PairingNote {
  * [submit] pairs a code with a port the user typed or the one found, through [client]. Success
  * ends the search, forgets the last problem and calls [paired] (the app starts its automatic
  * helper launches, design §3.6); a failure keeps its problem in [note], and the search goes on.
- * One [submit] at a time; the next one waits. [state] begins with the problem [note] kept.
- * The code is never logged, kept or put anywhere but [client].
+ * One [submit] at a time; the next one waits. A code sent while another one is under way (one
+ * replied to the notification and one typed in the app) is not paired once that one paired: the
+ * pairing is done, and it ends as paired. [state] begins with the problem [note] kept. The code is
+ * never logged, kept or put anywhere but [client].
  */
 internal class Pairing(
     private val client: PairingClient,
@@ -98,6 +100,10 @@ internal class Pairing(
     private val paired: () -> Unit,
 ) {
     private val oneAtATime = Mutex()
+
+    /** Guarded by [oneAtATime] for writes: how many [submit]s paired. */
+    @Volatile
+    private var successes = 0
     private val current by lazy { MutableStateFlow(PairingState(PairingStage.IDLE, note.read())) }
 
     /** Where it stands; the first read reads [note]. */
@@ -137,13 +143,17 @@ internal class Pairing(
 
     /**
      * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
-     * finds within its wait. `null` when it paired; else the problem, which [state] shows too.
+     * finds within its wait. `null` when it paired, or when another submit paired after this one
+     * was sent: then nothing is tried, searched for or changed. Else the problem, which [state]
+     * shows too.
      */
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
-    ): PairingProblem? =
-        oneAtATime.withLock {
+    ): PairingProblem? {
+        val sent = successes
+        return oneAtATime.withLock {
+            if (successes != sent) return@withLock null
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
             val problem =
                 try {
@@ -153,6 +163,7 @@ internal class Pairing(
                     if (!currentCoroutineContext().isActive) current.update { it.copy(stage = searchStage()) }
                 }
             if (problem == null) {
+                successes++
                 search.stop()
                 note.write(null)
                 current.value = PairingState.IDLE
@@ -163,6 +174,7 @@ internal class Pairing(
             }
             problem
         }
+    }
 
     @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
     private suspend fun tried(
