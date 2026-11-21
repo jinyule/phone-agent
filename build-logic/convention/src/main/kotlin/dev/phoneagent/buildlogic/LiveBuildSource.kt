@@ -8,6 +8,8 @@ import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import javax.inject.Inject
 
 /**
@@ -16,8 +18,9 @@ import javax.inject.Inject
  * `live.json` names and `<changes>` how many files under `src/main` of [Parameters.project] differ
  * between it and the working tree (changed since, committed or not, or new and not ignored), or
  * [UNKNOWN] when this clone does not have the commit. `null`, and git is not run, when `live.json`
- * is not there or has no line [COMMIT_LINE] matches exactly once: the import then refuses for
- * want of a check, or for the commit itself.
+ * is not a regular file in a directory, either of them a link (nothing is read through one), or
+ * has no line [COMMIT_LINE] matches exactly once: the import then refuses the link, or for want of
+ * a check, or for the commit itself.
  *
  * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
  * the whole file and refuses unless the commit it names is the one checked here. A value that is
@@ -40,7 +43,8 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
 
     override fun obtain(): String? {
         val manifest = parameters.manifest.get().asFile
-        if (!manifest.isFile) return null
+        val path = manifest.toPath()
+        if (!Files.isDirectory(path.parent, NOFOLLOW_LINKS) || !Files.isRegularFile(path, NOFOLLOW_LINKS)) return null
         val commit =
             COMMIT_LINE
                 .findAll(manifest.readText())
@@ -52,12 +56,9 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
         val changed = git(project, "diff", "--name-only", "--no-renames", "-z", commit, "--", MAIN)
         val untracked = git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", MAIN)
         for (run in listOf(changed, untracked)) {
-            // Not quoted: it is whatever live.json gives, a key too.
-            if (run.code !=
-                0
-            ) {
-                throw GradleException("git failed with exit code ${run.code} on the live import's commit")
-            }
+            // The commit is not quoted: it is whatever live.json gives, a key too.
+            val failure = "git failed with exit code ${run.code} on the live import's commit"
+            if (run.code != 0) throw GradleException(failure)
         }
         val files = (changed.text.split(NUL) + untracked.text.split(NUL)).count { it.isNotEmpty() }
         return "$commit $files"

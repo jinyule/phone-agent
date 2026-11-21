@@ -219,8 +219,9 @@ class LiveLogSource private constructor(
          * where and a fixed reason ([LiveDiagnostics]), never the input's text, field names or a
          * parser's or script's message, and with no cause; the keys are redacted from the whole
          * message, [name] and [dir] included:
-         * - the directory: a stray file, a missing file, a link or a file of another type
-         *   ([requireTypes]); a file that cannot be read, by its place ([readable]);
+         * - the directory: itself a link or not a directory; a stray file, a missing file, a link or
+         *   a file of another type ([requireTypes]); a file that cannot be read, by its place
+         *   ([readable]);
          * - a key anywhere in `live.json`, the log or the bytes of a blob, in the three spellings
          *   of [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in
          *   another case, or split across values, is not seen. A blob is named by its number;
@@ -392,7 +393,9 @@ class LiveLogSource private constructor(
             build: LiveBuild?,
             unclassified: List<String>,
         ): LiveLogSource {
-            require(dir.isDirectory()) { "not a directory" }
+            require(
+                dir.isDirectory(NOFOLLOW_LINKS),
+            ) { "the import directory is not a directory (a link or another type)" }
             val stray =
                 readable("the import directory") {
                     Files.list(dir).use { files ->

@@ -12,9 +12,9 @@ import kotlin.io.path.writeText
 /**
  * The edges of what a live import reads (WP11 design §7.2): `live.json` in the one layout
  * [LiveManifest.encode] writes, so a duplicate field, a missing one (`device.apps` included) and
- * an empty object for one with defaults are refused at their first difference; the files of the
- * import directory as they are, never through a link: `live.json` and `session.jsonl` regular
- * files, `blobs/` a directory of regular files named by their SHA-256.
+ * an empty object for one with defaults are refused at their first difference; the import
+ * directory and its files as they are, never through a link: the directory a directory, `live.json`
+ * and `session.jsonl` regular files, `blobs/` a directory of regular files named by their SHA-256.
  */
 class LiveLogBoundaryTest {
     @TempDir
@@ -154,6 +154,13 @@ class LiveLogBoundaryTest {
         assertEquals(emptyMap<String, String>(), missed)
         val echoed = got.filterValues { "synthetic-name" in it }.keys
         assertEquals(emptySet<String>(), echoed, "a name is never echoed")
+    }
+
+    @Test
+    fun `an import directory that is a link is refused, not followed`() {
+        val link = Files.createSymbolicLink(temp.resolve("linked-import"), pulledFixture(temp, observeTap))
+        val want = "$NAME: not imported from $link: the import directory is not a directory (a link or another type)"
+        assertEquals(want, refusal(link))
     }
 
     private companion object {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 /**
  * `phoneagent.session-replay` with a live import, in a real clone laid out as this repository
@@ -46,18 +47,21 @@ class LiveBuildSourceTest {
         return git("rev-parse", "HEAD")
     }
 
-    /** A `live.json` naming [commit] on its line, as `LiveManifest.encode` writes the field. */
-    private fun pull(commit: String) {
-        pulled.mkdirs()
-        File(pulled, "live.json").writeText(
+    /** A `live.json` in [into] naming [commit] on its line, as `LiveManifest.encode` writes the field. */
+    private fun pull(
+        commit: String,
+        into: File = pulled,
+    ) {
+        into.mkdirs()
+        File(into, "live.json").writeText(
             "{\n    \"format\": 1,\n    \"description\": \"d\",\n    \"commit\": \"$commit\",\n" +
                 "    \"device\": {\n        \"packages\": {\n            \"commit\": \"${"f".repeat(40)}\"\n" +
                 "        }\n    }\n}\n",
         )
     }
 
-    /** `:core:showTestArguments` with the live import of [pulled]. */
-    private fun runner(): GradleRunner =
+    /** `:core:showTestArguments` with the live import of [session]. */
+    private fun runner(session: File = pulled): GradleRunner =
         GradleRunner
             .create()
             .withProjectDir(repo)
@@ -67,13 +71,13 @@ class LiveBuildSourceTest {
                 ":core:showTestArguments",
                 "--stacktrace",
                 "-PsessionSnapshot=record",
-                "-PliveSession=${pulled.path}",
+                "-PliveSession=${session.path}",
                 "-PliveName=web-cart",
             )
 
     /** The `-Dphoneagent.liveCommit` and `-Dphoneagent.liveCoreChanges` arguments of `:core:test`. */
-    private fun build(): List<String> {
-        val output = runner().build().output
+    private fun build(session: File = pulled): List<String> {
+        val output = runner(session).build().output
         return output
             .lines()
             .single { it.startsWith("ARGS [") }
@@ -179,6 +183,34 @@ class LiveBuildSourceTest {
         val output = runner().buildAndFail().output
         assertTrue("git failed with exit code" in output && "live import's commit" in output, output)
         assertFalse(base in output, output)
+    }
+
+    @Test
+    fun aLinkForTheImportDirectoryOrForLiveJsonChecksNothing() {
+        // What is checked is what the test JVM imports, which refuses a link; nothing is read through one.
+        val base = commit()
+        val cells =
+            listOf<Pair<String, (File, File) -> Unit>>(
+                "neither a link" to { session, _ -> pull(base, session) },
+                "the import directory a link" to { session, elsewhere ->
+                    pull(base, elsewhere)
+                    Files.createSymbolicLink(session.toPath(), elsewhere.toPath())
+                },
+                "live.json a link" to { session, elsewhere ->
+                    pull(base, elsewhere)
+                    session.mkdirs()
+                    Files.createSymbolicLink(File(session, "live.json").toPath(), File(elsewhere, "live.json").toPath())
+                },
+            )
+        val got =
+            cells.mapIndexed { i, (cell, make) ->
+                val session = File(dir, "cell-$i/pulled")
+                session.parentFile.mkdirs()
+                make(session, File(dir, "cell-$i/elsewhere"))
+                cell to build(session)
+            }
+        val want = cells.map { (cell, _) -> cell to if (cell == "neither a link") found(base, "0") else emptyList() }
+        assertEquals(want, got)
     }
 
     @Test
