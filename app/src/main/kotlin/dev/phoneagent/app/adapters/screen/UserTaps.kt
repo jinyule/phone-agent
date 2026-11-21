@@ -64,8 +64,15 @@ internal class UserTaps(
      * reached in tests only. The caller to come:
      * - records neither the agent's own starts nor this app's own package: this app's own pages
      *   are matched with starts too, and would use it up ([SpillJudge.Hand.launched]);
-     * - reads [at] before the start;
-     * - revokes the result ([revoke]) when the start fails.
+     * - for each start it makes for the user, reads [at], then records the start here, on the
+     *   instance the spill watch reads, and only then calls the start API; never once the start
+     *   returns: a verdict in between can move the app back and mute it, and no later read undoes
+     *   that;
+     * - records as [packageName] the package of the Activity that shows the page, not the one the
+     *   Intent names: an app's details page names the app viewed (`package:`) and is shown by
+     *   Settings, so it records the Settings package;
+     * - revokes the result ([revoke]) when that start fails; with fallbacks, records each try on
+     *   its own and revokes each one as it fails, not once all of them are over.
      *
      * Kept whether or not a watch is open, and not as a tap: it vouches only for the first arrival
      * of [packageName] within the time [launchedForUser] is given, and not for other apps. At most
@@ -93,7 +100,8 @@ internal class UserTaps(
 
     /**
      * The start [launch] stands for failed: from now on it vouches for no arrival, also not for
-     * one it was matched with. Revoking it again, or one no longer kept, does nothing.
+     * one it was matched with. Revoking it again, or one no longer kept, does nothing. Called as
+     * soon as the start fails, for each try of one with fallbacks ([ownLaunch]).
      */
     fun revoke(launch: OwnLaunch) {
         synchronized(taps) {
@@ -106,8 +114,9 @@ internal class UserTaps(
      * Whether [arrival], numbered by the helper with pid [helper], came from one of this app's
      * starts for the user ([ownLaunch]): one that fits it, matched with it already, or else the
      * oldest one not matched yet that fits it. A start fits an arrival whose package is its own
-     * (the arrival's top page's or its task's) and that came up ([MainArrival.at]: however late it
-     * is read) at most [validMs] after it started. That one is matched with it from now on, by the
+     * (the arrival's top page's or its task's: the caller records the package of the Activity that
+     * shows the page, [ownLaunch]) and that came up ([MainArrival.at]: however late it is read) at
+     * most [validMs] after it started. That one is matched with it from now on, by the
      * helper and the arrival's number, so the same arrival read again is still answered yes, and
      * any other arrival of that package no. Called for the arrivals oldest first, the first one is
      * the one matched; the read again before a move asks for one spill at a time, an accepted gap
