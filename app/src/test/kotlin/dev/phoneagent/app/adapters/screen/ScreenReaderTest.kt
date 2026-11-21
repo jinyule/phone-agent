@@ -174,6 +174,85 @@ class ScreenReaderTest {
         assertEquals("android.widget.FrameLayout", elements.single().node.className)
     }
 
+    /**
+     * Views of [outer] nested around one of [inner], both "Delete" buttons in the same box, as the
+     * read keeps them: their view ids.
+     */
+    private fun twinsKept(
+        outer: AccessibilityNodeInfo.() -> Unit,
+        inner: AccessibilityNodeInfo.() -> Unit,
+    ): List<String?> {
+        val box = Rect(0, 200, 1000, 300)
+        val twin = { id: String, setup: AccessibilityNodeInfo.() -> Unit ->
+            node("android.widget.Button", box) {
+                text = "Delete"
+                viewIdResourceName = "$APP:id/$id"
+                setup()
+            }
+        }
+        return read(window(twin("outer", outer).with(twin("inner", inner)))).elements.map { it.element.resourceId }
+    }
+
+    @Test
+    fun keepsBothOfNestedViewsAlikeButForWhetherTheyTakeClicks() {
+        // Both take long clicks, so both react to the user; only the outer one takes clicks.
+        val kept =
+            twinsKept(
+                outer = {
+                    isClickable = true
+                    isLongClickable = true
+                },
+                inner = { isLongClickable = true },
+            )
+
+        assertEquals(listOf("outer", "inner"), kept)
+    }
+
+    @Test
+    fun keepsBothOfNestedViewsAlikeButForWhetherTheyTakeLongClicks() {
+        val kept =
+            twinsKept(
+                outer = { isClickable = true },
+                inner = {
+                    isClickable = true
+                    isLongClickable = true
+                },
+            )
+
+        assertEquals(listOf("outer", "inner"), kept)
+    }
+
+    @Test
+    fun keepsBothOfNestedViewsAlikeButForWhetherTheyAreEnabled() {
+        val kept =
+            twinsKept(
+                outer = {
+                    isClickable = true
+                    isEnabled = false
+                },
+                inner = { isClickable = true },
+            )
+
+        assertEquals(listOf("outer", "inner"), kept)
+    }
+
+    @Test
+    fun keepsTheOutermostOfNestedViewsThatDifferOnlyInFocusOrSelection() {
+        // States that come and go as the user acts do not tell twins apart: refs would come and go with them.
+        val kept =
+            twinsKept(
+                outer = { isClickable = true },
+                inner = {
+                    isClickable = true
+                    isFocusable = true
+                    isFocused = true
+                    isSelected = true
+                },
+            )
+
+        assertEquals(listOf("outer"), kept)
+    }
+
     @Test
     fun readsWindowsTopMostFirstAndSkipsKeyboardAndOverlays() {
         val dialogText = node("android.widget.TextView", Rect(100, 800, 900, 900)) { text = "Allow?" }

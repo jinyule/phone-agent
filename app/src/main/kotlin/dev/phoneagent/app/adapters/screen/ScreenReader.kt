@@ -191,6 +191,10 @@ internal class TreeRead(
  * [OPAQUE_LEAF_SHARE] of the display (canvas, video, WebView without accessibility) so tree
  * quality can see them. [SnapshotDetail.FULL] shows every visible node.
  *
+ * A node alike to a kept one above it is left out, as nested views often repeat one text in one
+ * box: alike is the same window, role, name, value and bounds, and the same as to reacting to the
+ * user at all, taking clicks, taking long clicks and being enabled.
+ *
  * The status and navigation bars are left out ([isSystemBar]): their clock and icons change on
  * their own and would make every screen look changed. Other system windows (dialogs, heads-up
  * notifications, the notification shade, pickers) are kept, and so is every window of this app,
@@ -491,8 +495,22 @@ internal object ScreenReader {
             val unique =
                 pixels != null &&
                     bounds != null &&
-                    // Nested views often repeat the same text in the same box; keep the outermost.
-                    seen.add(listOf(place.windowId, role, name, value, interactive, bounds))
+                    // Nested views often repeat the same text in the same box; keep the outermost. Views
+                    // that differ in taking clicks or long clicks or in being enabled are all kept: a
+                    // press may reach any of them, so the snapshot and the policy must have each.
+                    seen.add(
+                        listOf(
+                            place.windowId,
+                            role,
+                            name,
+                            value,
+                            interactive,
+                            node.isClickable,
+                            node.isLongClickable,
+                            node.isEnabled,
+                            bounds,
+                        ),
+                    )
             if (!unique) return null
             val index = kept.size
             val element =

@@ -14,7 +14,6 @@ import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -282,26 +281,46 @@ class PressTargetTest {
             }
         }
 
-    @Test
-    fun aLongPressByRefMakesNoNodeActionOnANodeTheSnapshotLeavesOut() =
-        runTest {
-            // A clickable row holding, in the same box, one that also takes long clicks: the two are
-            // alike to the read, which keeps the outer one, so the snapshot has no element for a long
-            // press and the press is held at the label's center. On a device, the touch there still
-            // goes to the innermost view under it, which may be the inner one (phase1 3.3).
-            for (detail in SnapshotDetail.entries) {
-                made.clear()
-                host.gestures.clear()
-                val outer = layout("outer") { isClickable = true }
-                val inner =
-                    layout("inner") {
-                        isClickable = true
-                        isLongClickable = true
-                    }
-                host.show(outer.with(inner.with(label())))
+    /**
+     * A clickable row holding, in the same box, one that also takes long clicks: alike to the read
+     * but for that state, so the read keeps both, and the snapshot, and with it the
+     * policy, has the inner one a touch at the label would reach on a device.
+     */
+    private fun rowAroundOneThatAlsoTakesLongClicks(): AccessibilityNodeInfo =
+        layout("outer") { isClickable = true }.with(
+            layout("inner") {
+                isClickable = true
+                isLongClickable = true
+            }.with(label()),
+        )
 
-                assertNull(detail.name, pressGoesWhereTheSnapshotSays(detail, long = true))
-            }
+    @Test
+    fun aLongPressByRefGoesToTheInnerOfTwinsWhenOnlyItTakesLongClicks() =
+        runTest {
+            val long = PressCase("long", long = true, expected = "inner") { rowAroundOneThatAlsoTakesLongClicks() }
+            pressEach(listOf(long))
+        }
+
+    @Test
+    fun aPressByRefGoesToTheInnerOfTwinsThatDifferInWhetherTheyTakeLongClicks() =
+        runTest {
+            val short = PressCase("short", long = false, expected = "inner") { rowAroundOneThatAlsoTakesLongClicks() }
+            pressEach(listOf(short))
+        }
+
+    @Test
+    fun aPressByRefGoesToTheEnabledInnerOfTwinsWhoseOuterIsDisabled() =
+        runTest {
+            pressEach(
+                listOf(
+                    PressCase("short", long = false, expected = "inner") {
+                        layout("outer") {
+                            isClickable = true
+                            isEnabled = false
+                        }.with(layout("inner") { isClickable = true }.with(label()))
+                    },
+                ),
+            )
         }
 
     @Test
