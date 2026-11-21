@@ -810,7 +810,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - 连续被拒的次数跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对。读不出配对密钥第一次就显示，先给"重试"，再给"重新配对"（设计 §8.1 写的是连续两次才显示、只给重新配对）。
   - 没有 `SetupCoordinator` 的进程（只在用到设置时才创建）不授权、不修复、也不盯无障碍设置；App 启动时的触发点留给 WP15 C 段。
   - 重新配对的搜索进行中，对话页的横幅会照第 3 步出现，搜索结束就消失。
-  - 按 AOSP 源码（`AdbDebuggingManager`），无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期（默认 7 天）。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉密钥，拉起持续报 `Unauthorized`，"每天连一次"也续不上。打开"停用 adb 授权超时功能"可以避免。这一条待实测（WP15 B 段）。
+  - 无线配对的授权会过期，重连续不上（D19，ADR 2026-11-14-onboarding 决定 6）。无线配对的密钥和主机的 USB 授权存在同一个 AdbKeyStore 里，无线 TLS 重连不刷新最后连接时间，这两点在 API 36 模拟器上实测确认（2026-11-21，WP15 B）。按 `adb_allowed_connection_time` 到期以后系统删掉密钥、拉起持续报 `Unauthorized`，这一半依据 AOSP 源码（`AdbDebuggingManager`），没有实测。期限默认 7 天，可以配置；打开"停用 adb 授权超时功能"可以避免。"每天连一次"续不上，不拿它当缓解。
   - Android 12、13 上"默认手动开无障碍"的路径只有单测，没有设备验证。
 
 ### 7.2 一步执行
