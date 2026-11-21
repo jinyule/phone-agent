@@ -20,7 +20,9 @@ import kotlin.io.path.writeText
  * [LiveManifest.encode] writes it, so a key spelled with an escape JSON does not need is refused
  * there: the key check reads the raw texts, in the three spellings of [Credentials.redact], and
  * those are all the spellings a canonical file can give a value. After recording, every text file
- * of the staged fixture is scanned too, so a key that got past the import is not installed.
+ * of the staged fixture is scanned too, so a key that got past the import is not installed. The
+ * recorder's checks are not a second copy of the import's: a value the run on the JVM makes (its
+ * session id) can be the key, and only the recording holds it.
  */
 class LiveLogKeysTest {
     @TempDir
@@ -144,6 +146,26 @@ class LiveLogKeysTest {
             assertEquals(want, message, cell)
             assertFalse(dir.exists(), "$cell: nothing is installed")
         }
+    }
+
+    @Test
+    fun `a key equal to a value the recording makes is refused by the recorder`() {
+        // Codex a2-r1 S3: the phone's session has its own id, and the key is the id the run on the
+        // JVM gives its session. The import finds no key; the recording has it, and is not
+        // installed. The recorder's key check is no second copy of the import's.
+        val key = ReplayHarness.SESSION.value
+        val dir = pulledFixture(temp, observeTap, session = { it.replace(key, "synthetic-source-session") })
+        val source = LiveLogSource.load(dir, NAME, listOf(key), SAME_BUILD, unclassified = emptyList())
+        val target = temp.resolve("sessions").resolve(NAME)
+        val failure =
+            assertThrows<IllegalStateException> {
+                runTest { SessionRecorder.record(this, source, target, temp.resolve("work"), gitleaks()) }
+            }
+        val want =
+            "$NAME: keys of the run are in the recording, $target untouched: {{credential:1}} 3 time(s); " +
+                "find out how they got into the phone's log"
+        assertEquals(want, failure.message)
+        assertFalse(target.exists(), "nothing is installed")
     }
 
     private companion object {
