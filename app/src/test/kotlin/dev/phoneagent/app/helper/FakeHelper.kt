@@ -12,7 +12,8 @@ import dev.phoneagent.privileged.handoff.HandoffContract
 
 /**
  * In-process stand-in for the helper's Binder. Records the calls the app makes and lets a test
- * kill it ([die]) the way a dead remote process would.
+ * kill it ([die]) the way a dead remote process would, or let it go without a death notice yet
+ * ([vanish]), as a frozen app process sees it.
  */
 class FakeHelper(
     var reportedIdentity: IntArray = intArrayOf(HandoffContract.SHELL_UID, PID),
@@ -39,9 +40,43 @@ class FakeHelper(
     /** Runs inside [unlinkToDeath], before the recipient is removed. */
     var onUnlink: () -> Unit = {}
 
+    /** Whether the process still answers a ping; [vanish] and [die] clear it. */
+    @Volatile
+    var answers: Boolean = true
+        private set
+
+    /** Set once [die] delivered the death notices. */
+    @Volatile
+    private var deathDelivered = false
+
+    /** How often [pingBinder] was called. */
+    @Volatile
+    var pings: Int = 0
+        private set
+
+    /** Runs inside [pingBinder], before it answers. */
+    var onPing: () -> Unit = {}
+
     fun die() {
+        answers = false
+        deathDelivered = true
         recipients.toList().forEach { it.binderDied() }
     }
+
+    /** The process is gone, but its death notice has not been delivered (yet). */
+    fun vanish() {
+        answers = false
+    }
+
+    /** Asks the process, like a ping transaction: false once it is gone, notice or not. */
+    override fun pingBinder(): Boolean {
+        pings++
+        onPing()
+        return answers
+    }
+
+    /** Like a BinderProxy's: only what the death notices said so far. */
+    override fun isBinderAlive(): Boolean = !deathDelivered
 
     override fun linkToDeath(
         recipient: IBinder.DeathRecipient,

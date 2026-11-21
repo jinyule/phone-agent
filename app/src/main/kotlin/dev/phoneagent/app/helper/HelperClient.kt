@@ -4,7 +4,7 @@
  * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
  *
  * Modified by PhoneAgent contributors: admission moved to HandoffAdmission, shutdown of a replaced
- * helper, armed nonces, a status call, listener-based state instead of StateFlow.
+ * helper, armed nonces, a status call, listener-based state instead of StateFlow, a liveness check.
  */
 package dev.phoneagent.app.helper
 
@@ -66,6 +66,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * others still receive it, later changes are still delivered, and a handoff that caused the change
  * still replies.
  */
+@Suppress("TooManyFunctions") // Every change of the one connection happens under the same two private locks.
 class HelperClient internal constructor(
     private val nonces: HandoffNonces,
     appBuild: () -> AppBuild,
@@ -188,6 +189,26 @@ class HelperClient internal constructor(
         return Bundle().apply {
             putString(HandoffContract.KEY_STATE, current.name)
             putInt(HandoffContract.KEY_HELPER_PID, pid)
+        }
+    }
+
+    /**
+     * Asks the connected helper whether it still answers, with one ping on its Binder. A helper that
+     * does not is handled as dead, as its death notice would: [HelperState.NeedsLaunch] with
+     * [HelperState.LaunchReason.HelperDied], once (the notice arriving later changes nothing).
+     * Nothing changes when no helper is connected, when it answers, or when another helper was
+     * admitted meanwhile.
+     *
+     * For an app process that may have missed the death notice (it was frozen): a ping asks the
+     * helper process, while `isBinderAlive` only reflects the death notices delivered so far. The
+     * ping is a Binder call, made without the client's lock, so a handoff does not wait for it; do
+     * not call this on the main thread.
+     */
+    fun checkAlive() {
+        val binder = synchronized(lock) { connection?.core?.asBinder() } ?: return
+        if (!binder.pingBinder()) {
+            Log.w(TAG, "the connected helper does not answer a ping")
+            onHelperDied(binder)
         }
     }
 
