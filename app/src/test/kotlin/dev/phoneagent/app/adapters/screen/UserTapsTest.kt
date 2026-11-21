@@ -137,6 +137,19 @@ class UserTapsTest {
     }
 
     @Test
+    fun twoStartsOfOneAppInTheSameMillisecondEachVouchOnce() {
+        // Codex's C r5 mutation, OwnLaunch as a data class (C r6 C6-6): two starts alike in every
+        // field are two, each matched with its own arrival; the first arrival read again is still
+        // vouched for, and a third arrival gets neither.
+        taps.ownLaunch(1_000, CHAT)
+        taps.ownLaunch(1_000, CHAT)
+        val first = arrival(0, at = 1_200, pkg = CHAT, task = 7)
+        val arrivals = listOf(first, first, first.copy(taskId = 8, seq = 1), first.copy(taskId = 9, seq = 2))
+
+        assertEquals(listOf(true, true, true, false), arrivals.map { launched(it) })
+    }
+
+    @Test
     fun theOldestStartNotMatchedYetIsTheOneMatched() {
         // wp04's C r3 N3 O1: two starts of Settings; the first arrival takes the older one, so the
         // later start still covers the second arrival, which the older one no longer would.
