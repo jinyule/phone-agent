@@ -13,8 +13,8 @@ import java.util.concurrent.TimeUnit
  * [ProcessAdb] when what the adb process started outlives it and holds its stdin, stdout and stderr,
  * as an adb server it forks would: a fake adb, a `/bin/sh` script, waits on a `sleep` of its own. Run
  * still returns by its deadline, the threads reading the outputs end once the sleep does, and a request
- * of more than [MAX_STDIN_BYTES], the harness's own limit on a stdin (one of 4097 bytes and one larger
- * than a pipe's 64 KiB), fails when its command is made, before adb starts. The sleep ends by itself
+ * of more than [MAX_STDIN_BYTES] (4,096 bytes, the harness's own limit on a stdin; one of 4,097 bytes and
+ * one of 65,537 are tried) fails when its command is made, before adb starts. The sleep ends by itself
  * within seconds; no process gets a signal but the one [ProcessAdb.run] destroys.
  */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -44,7 +44,7 @@ class ProcessAdbGrandchildTest {
     @Test
     fun `a request past the harness's stdin limit fails before adb starts`() {
         val adb = warmed(grandchildFake())
-        val sizes = listOf(MAX_STDIN_BYTES + 1, PIPE_BUFFER + 1)
+        val sizes = listOf(MAX_STDIN_BYTES + 1, FAR_PAST_THE_LIMIT)
         val outcomes =
             sizes.map { size ->
                 marker.delete()
@@ -96,8 +96,8 @@ private const val GRANDCHILD_S = 2L
 private const val WARM_S = 10L
 private const val POLL_MS = 20L
 
-/** What a pipe's buffer holds on Linux and macOS; a bigger write waits for its reader. */
-private const val PIPE_BUFFER = 64 * 1024
+/** A request far past [MAX_STDIN_BYTES]: 65,537 bytes. */
+private const val FAR_PAST_THE_LIMIT = 64 * 1024 + 1
 
 private val DEADLINE = Duration.ofMillis(200)
 
