@@ -16,6 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.SyncFailedException
@@ -80,6 +81,38 @@ class SealedFileKeyStoreTest {
     @Test
     fun `nothing stored reads as absent`() {
         assertNull(store.read())
+    }
+
+    @Test
+    fun `a stored key file that cannot be opened fails the read as IOException, and a launch leaves it`() {
+        // Codex's b-r1 existingUnreadableIdentityIsNotReplacedDuringLaunch (B r1 K2): AtomicFile
+        // reports a file there that it cannot open as FileNotFoundException, as it does no file.
+        store.write(pkcs8)
+        val before = file.readBytes()
+        assertTrue(file.setReadable(false))
+        val read: Throwable?
+        val launch: Throwable?
+        try {
+            read = runCatching { store.read() }.exceptionOrNull()
+            launch = runCatching { runBlocking { AdbIdentity.loadStoredOrCreate(store, "launch") } }.exceptionOrNull()
+        } finally {
+            file.setReadable(true)
+        }
+        assertTrue("$read", read is IOException && read.cause is FileNotFoundException)
+        assertTrue("$launch", launch is IOException)
+        assertArrayEquals(before, file.readBytes())
+        assertArrayEquals(pkcs8, store.read())
+    }
+
+    @Test
+    fun `a key only in the backup AtomicFile restores reads as the stored key`() {
+        // B r1 K2: only no file and no backup is nothing stored.
+        assertEquals(IdentityLoad.Origin.CREATED, load("first"))
+        val stored = file.readBytes()
+        assertTrue(file.renameTo(File(file.path + ".bak")))
+        val launch = runBlocking { AdbIdentity.loadStoredOrCreate(store, "launch") }
+        assertEquals(IdentityLoad.Origin.STORED, launch?.origin)
+        assertArrayEquals(stored, file.readBytes())
     }
 
     @Test

@@ -209,6 +209,36 @@ class BuiltinAdbIdentityTest {
         }
 
     @Test(timeout = TIMEOUT_MS)
+    fun `a launch while the identity file cannot be opened fails and keeps it, each time`() =
+        runBlocking {
+            // B r1 K2: before, the file read as absent, and the launch wrote a new identity over it.
+            val paired = AdbIdentity.loadOrCreate(store, NAME).identity
+            AdbPairingRecord(prefs).pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), paired.fingerprint)
+            val before = file.readBytes()
+            assertTrue(file.setReadable(false))
+            val adb = adb()
+            val failures =
+                try {
+                    List(2) {
+                        try {
+                            adb.connect()
+                            null
+                        } catch (expected: IOException) {
+                            // A launch of an identity that cannot be read now, as the launch report counts it.
+                            expected
+                        }
+                    }
+                } finally {
+                    file.setReadable(true)
+                }
+            assertTrue("$failures", failures.all { it != null })
+            assertArrayEquals(before, file.readBytes())
+            assertTrue(asides().isEmpty())
+            assertTrue(adb.isPaired)
+            assertEquals(paired.fingerprint, adb.identity()?.identity?.fingerprint)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
     fun `only the latest key set aside is kept`() {
         store.write(byteArrayOf(1, 2, 3))
         store.setAside()
