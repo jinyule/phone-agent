@@ -23,6 +23,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -111,6 +112,29 @@ class SurfacePlanTest {
                 plans,
             )
             assertEquals(setOf(TaskId("another")), full.holders)
+        }
+
+    @Test
+    fun aTaskTheUserWantsInFrontRunsOnTheMainDisplayAsksForNoAgentDisplayAndReadsTheChoiceOnIo() =
+        runTest {
+            val helper = FakeHelperCore(pid = 100)
+            val surfaces = surfaces(helper)
+            val callsBefore = helper.calls.toList()
+            var reads = 0
+            val planner =
+                DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler)) {
+                    reads++
+                    true
+                }
+
+            val planned = async(start = CoroutineStart.UNDISPATCHED) { planner.plan(task) }
+            val readsBeforeIo = reads
+            val plan = planned.await()
+
+            assertEquals(SurfacePlan.Main(reason = null), plan)
+            assertEquals(listOf(0, 1), listOf(readsBeforeIo, reads))
+            assertEquals(callsBefore, helper.calls)
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
         }
 
     @Test

@@ -83,15 +83,19 @@ internal fun interface SurfacePlanner {
 /**
  * Runs a task on an agent display from [surfaces] when it gives one, else on the main display for
  * the reason it gives. A display given whose helper went before [displayOf] found it is given back,
- * and the task runs on the main display as the helper is not ready. The helper's calls run on [io].
+ * and the task runs on the main display as the helper is not ready. A task the user wants in front
+ * of them ([onMain], read first) runs on the main display, with no reason, and asks for no agent
+ * display. The helper's calls and [onMain] run on [io].
  */
 internal class DisplayPlanner(
     private val surfaces: HelperSurfaces,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val displayOf: (TaskId) -> HeldDisplay? = surfaces::displayOf,
+    private val onMain: () -> Boolean = { false },
 ) : SurfacePlanner {
     override suspend fun plan(task: TaskId): SurfacePlan =
         withContext(io) {
+            if (onMain()) return@withContext SurfacePlan.Main(reason = null)
             when (val allocation = surfaces.agentDisplay(task)) {
                 is SurfaceAllocation.Unavailable -> {
                     SurfacePlan.Main(allocation.reason)

@@ -352,6 +352,8 @@
     <string name="setup_mode_main_screen">任务在主屏上执行：你会看到它操作手机，执行时请不要同时使用手机。</string>
     <string name="setup_mode_reason_api_too_old">后台屏需要 Android 14 或更高版本。</string>
     <string name="setup_copy_diagnostics">复制诊断信息</string>
+    <string name="run_in_front">在我眼前执行任务</string>
+    <string name="run_in_front_hint">即使后台屏可用，任务也在主屏上执行，你可以看着它操作。任务执行期间请不要同时使用手机。从下一个任务开始生效。</string>
     <string name="setup_diagnostics_copied">已复制。诊断信息里只有设置状态，没有配对码和密钥，可以粘贴到反馈里。</string>
     <string name="setup_diagnostics_label">PhoneAgent 设置诊断</string>
 </resources>

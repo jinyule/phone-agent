@@ -354,6 +354,8 @@
     <string name="setup_mode_main_screen">Tasks run on the main screen: you see them operate the phone, and should not use it meanwhile.</string>
     <string name="setup_mode_reason_api_too_old">The background screen needs Android 14 or later.</string>
     <string name="setup_copy_diagnostics">Copy diagnostics</string>
+    <string name="run_in_front">Run tasks in front of me</string>
+    <string name="run_in_front_hint">Tasks run on the main screen, where you can watch them, even when the background screen can be used. Do not use the phone while a task works. Applies from the next task.</string>
     <string name="setup_diagnostics_copied">Copied. The diagnostics hold only the setup\'s state, no codes or keys; paste them into your report.</string>
     <string name="setup_diagnostics_label">PhoneAgent setup diagnostics</string>
 </resources>

@@ -8,6 +8,7 @@ internal object SetupTags {
     const val BANNER = "setup.banner"
     const val LIST = "setup.list"
     const val COPY = "setup.copy"
+    const val RUN_IN_FRONT = "setup.run_in_front"
 
     /** The row at the page's foot: its own actions and [COPY]. */
     const val PAGE_ACTIONS = "setup.page"
