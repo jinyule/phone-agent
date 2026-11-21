@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionLogException
 import dev.phoneagent.core.session.SessionRecord
@@ -25,6 +26,7 @@ import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.UserMessage
+import dev.phoneagent.core.session.UserMessageKind
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -336,7 +338,12 @@ class LiveLogSource private constructor(
          * - a step that ends (`step/end`, as a stop or a crash's repair writes it) while its last
          *   attempt has no outcome, and a log that ends so;
          * - an outcome whose attempt is above the step's previous one plus 1: a steer cut the
-         *   attempt between off before anything came back, and the log holds nothing of it.
+         *   attempt between off before anything came back, and the log holds nothing of it;
+         * - an outcome of an attempt that has one already, or of an earlier attempt: the runtime
+         *   writes one per attempt, but for a failure after its own interrupted prefix;
+         * - runtime context (`user/message` RUNTIME_CONTEXT) after an attempt of the open step, as a
+         *   `requestError` hook may append it: replay's request assembly pairs what follows an
+         *   attempt with the next one, and does not take this shape.
          *
          * A stop after the first delta is not refused: the stop writes the prefix, as an
          * interrupted `assistant/message`. The phone would have to log the send itself to tell the
@@ -347,6 +354,7 @@ class LiveLogSource private constructor(
             var open = false
             var pending = false
             var attempts = 0
+            var previous: SessionEvent? = null
             for (record in records) {
                 val event = record.event
                 val attempt = (event as? AssistantMessage)?.attempt ?: (event as? AssistantAttempt)?.attempt
@@ -357,15 +365,18 @@ class LiveLogSource private constructor(
                         attempts = 0
                     }
 
+                    open && attempts > 0 && isRuntimeContext(event) -> {
+                        refused += "seq ${record.seq}: runtime context after an attempt of the step: a log shape " +
+                            "beyond what replay's request assembly supports"
+                    }
+
                     event is UserMessage || event is RequestRetry -> {
                         pending = true
                     }
 
                     attempt != null -> {
-                        if (attempt > attempts + 1) {
-                            refused += "seq ${record.seq}: attempt $attempt of the step, but attempt ${attempt - 1} " +
-                                "got nothing back: a steer cut it off before anything came back; $UNPLACED"
-                        }
+                        val afterPrefix = failedAfterPrefix(previous, event, attempt)
+                        refused += outcomeRefusals(record.seq, attempt, attempts, afterPrefix)
                         attempts = maxOf(attempts, attempt)
                         pending = false
                     }
@@ -379,6 +390,7 @@ class LiveLogSource private constructor(
                         pending = false
                     }
                 }
+                previous = event
             }
             if (open && pending) {
                 refused += "seq ${records.last().seq}: the log ends before the step's last request got anything " +
@@ -386,6 +398,43 @@ class LiveLogSource private constructor(
             }
             return refused
         }
+
+        private fun isRuntimeContext(event: SessionEvent): Boolean =
+            event is UserMessage && event.kind == UserMessageKind.RUNTIME_CONTEXT
+
+        /**
+         * Why an outcome of [attempt], at [seq], is refused after the step's outcomes up to attempt
+         * [attempts]: it skips an attempt, or it is a second outcome of one ([afterPrefix]: but for
+         * the failure right after its own interrupted prefix).
+         */
+        private fun outcomeRefusals(
+            seq: Long,
+            attempt: Int,
+            attempts: Int,
+            afterPrefix: Boolean,
+        ): List<String> {
+            val skipped =
+                "seq $seq: attempt $attempt of the step, but attempt ${attempt - 1} got nothing back: a steer cut it " +
+                    "off before anything came back; $UNPLACED"
+            val twice =
+                "seq $seq: a second outcome of attempt $attempt of the step: the runtime writes one per attempt, a " +
+                    "failure after its own prefix aside"
+            return listOfNotNull(
+                skipped.takeIf { attempt > attempts + 1 },
+                twice.takeIf { attempt <= attempts && !afterPrefix },
+            )
+        }
+
+        /** Whether [event] is the failure of [attempt] right after its interrupted prefix ([previous]). */
+        private fun failedAfterPrefix(
+            previous: SessionEvent?,
+            event: SessionEvent,
+            attempt: Int,
+        ): Boolean =
+            event is AssistantAttempt &&
+                previous is AssistantMessage &&
+                previous.interrupted &&
+                previous.attempt == attempt
 
         private fun condition(event: ToolCallRecorded): String? =
             (event.call.args["condition"] as? JsonPrimitive)?.content

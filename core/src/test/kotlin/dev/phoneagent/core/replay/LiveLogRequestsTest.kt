@@ -1,8 +1,12 @@
 package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.agent.AgentLoop
+import dev.phoneagent.core.agent.Interceptor
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.Recovery
+import dev.phoneagent.core.agent.RequestFailure
 import dev.phoneagent.core.agent.UserInput
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningLevel
@@ -369,6 +373,73 @@ class LiveLogRequestsTest {
     }
 
     @Test
+    fun `runtime context after an attempt is refused, as a log shape replay does not assemble`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val hook =
+                Interceptor<RequestFailure, Recovery> { failure, _ ->
+                    failure.log.appendRuntimeContext(listOf(Part.Text("synthetic context")))
+                    Recovery.Fail
+                }
+            val harness = harness(FakeChatModel(scenario.model).fails(ModelError.Network("synthetic offline")))
+            val setup = harness.setup.copy(interceptors = harness.setup.interceptors.copy(requestError = listOf(hook)))
+            val runtime = AgentLoop.start(setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
+            runtime.followup(input("看看微信里有谁"))
+            testScheduler.runCurrent()
+            assertEquals(Phase.Idle, runtime.phase.value)
+            assertTrue(harness.uncaught.isEmpty(), harness.uncaught.toString())
+            assertEquals(1, harness.tape.requests.size)
+            log = harness.log()
+        }
+        val context = seqOf(log) { it is UserMessage && it.kind == UserMessageKind.RUNTIME_CONTEXT }
+        assertTrue(log.records.single { it.event is AssistantAttempt }.seq < context, "the hook ran after the attempt")
+        val dir = pulled(log)
+        assertEquals("$NAME: not imported from $dir: seq $context: $BEYOND", refusal(dir))
+    }
+
+    @Test
+    fun `a second outcome of an attempt, or runtime context after one, is refused at its seq`() {
+        val context = UserMessage(UserMessageKind.RUNTIME_CONTEXT, listOf(Part.Text("synthetic context")))
+        val failed = arrayOf(StepEnded(1, 1, StepOutcome.FAILED), TurnEnded(1, TurnEndReason.FAILED))
+        val cells =
+            mapOf(
+                "a reply twice" to (stepWith(header, reply(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                "a failure twice" to
+                    (stepWith(header, failure(1), failure(1), *failed) to listOf("seq 10: ${twice(1)}")),
+                "a reply after its attempt's failure" to
+                    (stepWith(header, failure(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                "a prefix, then a reply of its attempt" to
+                    (stepWith(header, prefix(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                "a failure, then a prefix of its attempt" to
+                    (stepWith(header, failure(1), prefix(1), *failed) to listOf("seq 10: ${twice(1)}")),
+                "an earlier attempt after a later one" to (
+                    stepWith(header, failure(1), retry(2), failure(2), retry(3), reply(1), *done()) to
+                        listOf("seq 13: ${twice(1)}")
+                ),
+                "a prefix and its failure" to (stepWith(header, prefix(1), failure(1), *failed) to emptyList()),
+                "runtime context after a failed attempt" to
+                    (stepWith(header, failure(1), context, *failed) to listOf("seq 10: $BEYOND")),
+                "runtime context after a reply, in its step" to
+                    (stepWith(header, reply(1), context, *done()) to listOf("seq 10: $BEYOND")),
+                "runtime context before the step's first attempt" to
+                    (stepWith(context, header, reply(1), *done()) to emptyList()),
+            )
+        assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })
+    }
+
+    @Test
+    fun `observe-tap with its last reply twice is refused when loaded`() {
+        val close = observeTap.indexOfLast { it.event is StepEnded }
+        val reply = observeTap[close - 1]
+        val attempt = (reply.event as AssistantMessage).attempt
+        val records =
+            observeTap.take(close) + reply.copy(seq = reply.seq + 1) +
+                observeTap.drop(close).map { it.copy(seq = it.seq + 1) }
+        val dir = pulled(observeTapLog.copy(records = records))
+        assertEquals("$NAME: not imported from $dir: seq ${reply.seq + 1}: ${twice(attempt)}", refusal(dir))
+    }
+
+    @Test
     fun `each request is derived with the latest request header`() {
         // fix05 a2-r1 N1: taking the first header went unseen, every fixture has one. Two steps,
         // the second with a header of another level: the product asks for each level in turn.
@@ -404,5 +475,13 @@ class LiveLogRequestsTest {
 
         /** The refusal of an attempt a steer cut off in a step's first attempt. */
         const val SKIPPED = "attempt 2 of the step, but attempt 1 got nothing back: $CUT"
+
+        const val BEYOND =
+            "runtime context after an attempt of the step: a log shape beyond what replay's request assembly supports"
+
+        /** The refusal of a second outcome of [attempt]. */
+        fun twice(attempt: Int): String =
+            "a second outcome of attempt $attempt of the step: the runtime writes one per attempt, " +
+                "a failure after its own prefix aside"
     }
 }
