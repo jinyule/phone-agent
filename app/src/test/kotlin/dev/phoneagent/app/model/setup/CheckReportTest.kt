@@ -5,6 +5,11 @@ import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.anthropic.AnthropicListedModel
+import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
+import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
+import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
+import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.model.openai.ListedModel
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
@@ -84,6 +89,66 @@ class CheckReportTest {
             CheckReport.Failed(CheckStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "too long", pastLimit = past),
             CheckReport.of(
                 ProbeResult.Failed(ProbeStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "too long", pastLimit = past),
+            ),
+        )
+    }
+
+    @Test
+    fun anAnthropicPassKeepsTheListingTheCapabilitiesAndWhetherTheModelIsListed() {
+        val listed =
+            listOf(AnthropicListedModel(ModelId("a"), 200_000, vision = true), AnthropicListedModel(ModelId("b")))
+        val settings = AnthropicSettings.defaultsFor(SettingsFixtures.gateway, ModelId("a"))
+        assertEquals(
+            CheckReport.Passed(
+                listOf(ListedEntry(ModelId("a"), 200_000, vision = true), ListedEntry(ModelId("b"))),
+                capabilities,
+                candidateListed = true,
+            ),
+            CheckReport.of(AnthropicProbeResult.Passed(listed, capabilities, candidateListed = true, settings)),
+        )
+        assertEquals(
+            CheckReport.Passed(null, capabilities, null),
+            CheckReport.of(AnthropicProbeResult.Passed(null, capabilities, null, settings)),
+        )
+    }
+
+    @Test
+    fun anAnthropicFailureKeepsItsStepKindMessageAndReason() {
+        assertEquals(
+            CheckReport.Failed(CheckStep.LIST_MODELS, ModelErrorKind.AUTH, "authentication failed"),
+            CheckReport.of(
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.LIST_MODELS,
+                    ModelErrorKind.AUTH,
+                    "authentication failed",
+                ),
+            ),
+        )
+        assertEquals(
+            CheckReport.Failed(CheckStep.TOOL_CALL, null, "fixed", KeyFailure.CREDENTIAL_IN_TRIAL),
+            CheckReport.of(
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.TOOL_CALL,
+                    null,
+                    "fixed",
+                    AnthropicProbeFailure.CREDENTIAL_IN_TRIAL,
+                ),
+            ),
+        )
+        assertEquals(
+            CheckReport.Failed(
+                CheckStep.TOOL_CALL,
+                ModelErrorKind.BAD_RESPONSE,
+                "echoed",
+                KeyFailure.CREDENTIAL_ECHOED,
+            ),
+            CheckReport.of(
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.TOOL_CALL,
+                    ModelErrorKind.BAD_RESPONSE,
+                    "echoed",
+                    AnthropicProbeFailure.CREDENTIAL_ECHOED,
+                ),
             ),
         )
     }

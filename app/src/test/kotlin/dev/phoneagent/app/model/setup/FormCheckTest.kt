@@ -143,10 +143,8 @@ class FormCheckTest {
     @Test
     fun otherProblems() {
         assertEquals(listOf(FormProblem.UNKNOWN_PRESET), problems(deepseek.copy(presetId = "nope")))
-        assertEquals(
-            listOf(FormProblem.PROTOCOL_UNSUPPORTED),
-            problems(custom.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES)),
-        )
+        assertEquals(listOf(FormProblem.PROTOCOL_UNSUPPORTED), problems(custom.copy(protocol = ModelProtocol.EXTERNAL)))
+        assertEquals(emptyList<FormProblem>(), problems(custom.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES)))
         assertEquals(listOf(FormProblem.CONTEXT_INVALID), problems(custom.copy(contextTokens = 0)))
         assertEquals(listOf(FormProblem.VISION_NEEDS_IMAGES), problems(custom.copy(visionModel = "llava")))
         assertEquals(emptyList<FormProblem>(), problems(custom.copy(visionModel = "llava", visionImages = true)))

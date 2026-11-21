@@ -1,0 +1,269 @@
+package dev.phoneagent.app.model.setup
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.credential.CredentialStatus
+import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.settings.ModelSettingsFile
+import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.CredentialResolver
+import dev.phoneagent.core.model.ModelCapabilities
+import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.anthropic.AnthropicPresets
+import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
+import dev.phoneagent.core.model.anthropic.AnthropicSettings
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * "Test and save" of Anthropic Messages providers: core's probe against a loopback gateway, and a
+ * stand-in for the Claude API, which tests cannot reach.
+ */
+@RunWith(AndroidJUnit4::class)
+class AnthropicSetupTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val provider = FakeAnthropicProvider()
+    private val cipher = SoftwareCipher()
+    private val files by lazy { temp.newFolder("files") }
+    private val noBackup by lazy { temp.newFolder("no_backup") }
+    private val services by lazy { ModelServices(files, noBackup, cipher) }
+    private val settingsFile get() = File(files, ModelSettingsFile.NAME)
+    private val keyFiles get() = File(noBackup, "credentials").listFiles().orEmpty().toList()
+
+    /** A custom form for the gateway, with a main and a light model. */
+    private val gateway get() =
+        ProviderForm
+            .start(null)
+            .copy(
+                baseUrl = provider.baseUrl,
+                protocol = ModelProtocol.ANTHROPIC_MESSAGES,
+                apiKey = KEY,
+                mainModel = "gateway-main",
+                lightModel = "gateway-light",
+            )
+
+    @After
+    fun stop() {
+        provider.close()
+    }
+
+    private fun save(
+        form: ProviderForm,
+        on: ModelServices = services,
+    ): SetupOutcome =
+        runBlocking {
+            on.reload()
+            on.testAndSave(form)
+        }
+
+    private fun SetupOutcome.Saved.credential(): Credential =
+        settings.providers
+            .single()
+            .profile.credential
+
+    @Test
+    fun aGatewayIsCheckedWithCoresProbeAndSavedWithItsListedWindowsAndNoRequestOptions() {
+        val outcome = save(gateway) as SetupOutcome.Saved
+        assertEquals(
+            listOf("GET /v1/models", "POST /v1/messages", "GET /v1/models", "POST /v1/messages"),
+            provider.requests.map { "${it.method} ${it.path}" },
+        )
+        assertEquals(listOf("gateway-main", "gateway-light"), provider.requests.mapNotNull { it.model })
+        assertTrue(provider.requests.all { it.apiKey == KEY })
+
+        val stored = outcome.settings.providers.single()
+        assertEquals(ModelProtocol.ANTHROPIC_MESSAGES, stored.profile.protocol)
+        assertNull(stored.wire)
+        val ref = (stored.profile.credential as Credential.ApiKey).secretRef
+        assertTrue(ref.value, ref.value.startsWith("api-key/custom/"))
+        val models = stored.models.associate { it.id.value to it.capabilities }
+        assertEquals(
+            mapOf("gateway-main" to 200_000, "gateway-light" to 32_000),
+            models.mapValues { it.value.contextTokens },
+        )
+        assertEquals(mapOf("gateway-main" to true, "gateway-light" to false), models.mapValues { it.value.vision })
+        assertTrue(models.values.all { it.verified == setOf(VerifiedCapability.TOOL_CALL) })
+        assertEquals(
+            mapOf(
+                ModelRole.MAIN to RoleBinding(ProviderId("custom"), ModelId("gateway-main")),
+                ModelRole.LIGHT to RoleBinding(ProviderId("custom"), ModelId("gateway-light")),
+            ),
+            outcome.settings.roles,
+        )
+
+        assertFalse(settingsFile.readText().contains(KEY))
+        assertEquals(1, keyFiles.size)
+        assertEquals(KEY, runBlocking { services.credentials.secret(Credential.ApiKey(ref), rejected = false) })
+        val state = services.state.value as SettingsState.Ready
+        assertEquals(outcome.settings, state.settings)
+        assertEquals(mapOf(ProviderId("custom") to CredentialStatus.PRESENT), state.keys)
+        assertEquals(state, runBlocking { services.reload() })
+    }
+
+    @Test
+    fun aFailedListingWritesNothingAndItsMessageHasTheKeyMasked() {
+        provider.listingStatus = 401
+        val outcome = save(gateway) as SetupOutcome.Failed
+        val failed = outcome.checks.single().result as CheckReport.Failed
+        assertEquals(CheckStep.LIST_MODELS, failed.step)
+        assertEquals(ModelErrorKind.AUTH, failed.kind)
+        assertTrue(failed.message, failed.message.contains("invalid x-api-key ***"))
+        assertFalse(failed.message.contains(KEY))
+        assertEquals(1, provider.requests.size)
+        assertNothingWritten()
+    }
+
+    @Test
+    fun aFailedTrialWritesNothingAndSaysWhichStep() {
+        provider.trialStatus = 404
+        val outcome = save(gateway) as SetupOutcome.Failed
+        val failed = outcome.checks.single().result as CheckReport.Failed
+        assertEquals(CheckStep.TOOL_CALL, failed.step)
+        assertEquals(ModelErrorKind.INVALID_REQUEST, failed.kind)
+        assertNothingWritten()
+    }
+
+    @Test
+    fun aBlankKeyKeepsTheStoredAnthropicKeyAndANewOneReplacesIt() {
+        val first = save(gateway) as SetupOutcome.Saved
+        val kept = save(gateway.copy(apiKey = "")) as SetupOutcome.Saved
+        assertEquals(first.credential(), kept.credential())
+        assertTrue(provider.requests.all { it.apiKey == KEY })
+
+        val replaced = save(gateway.copy(apiKey = OTHER_KEY)) as SetupOutcome.Saved
+        val oldRef = (first.credential() as Credential.ApiKey).secretRef
+        val newRef = (replaced.credential() as Credential.ApiKey).secretRef
+        assertTrue(newRef != oldRef)
+        assertEquals(CredentialStatus.MISSING, services.credentials.status(oldRef))
+        assertEquals(CredentialStatus.PRESENT, services.credentials.status(newRef))
+        assertEquals(1, keyFiles.size)
+        assertTrue(provider.requests.takeLast(4).all { it.apiKey == OTHER_KEY })
+    }
+
+    @Test
+    fun theClaudeApisModelsStartFromThePresetAndAreSavedWithItsCapabilities() {
+        val seen = mutableListOf<Seen>()
+        val claude =
+            ModelServices(
+                files,
+                noBackup,
+                cipher,
+                checks = ProviderChecks(anthropic = { credentials -> passing(credentials, seen) }),
+            )
+        val form =
+            ProviderForm
+                .start(null)
+                .copy(
+                    baseUrl = AnthropicPresets.OFFICIAL_BASE_URL,
+                    protocol = ModelProtocol.ANTHROPIC_MESSAGES,
+                    apiKey = KEY,
+                    mainModel = AnthropicPresets.MAIN_MODEL.value,
+                    lightModel = AnthropicPresets.LIGHT_MODEL.value,
+                )
+        val outcome = save(form, on = claude) as SetupOutcome.Saved
+
+        val models = listOf(AnthropicPresets.MAIN_MODEL, AnthropicPresets.LIGHT_MODEL)
+        assertEquals(models, seen.map { it.model })
+        assertEquals(models.map { AnthropicPresets.capabilities(it) }, seen.map { it.capabilities })
+        assertEquals(listOf(KEY, KEY), seen.map { it.key })
+        val stored = outcome.settings.providers.single()
+        assertTrue(seen.all { it.profile == stored.profile })
+        assertNull(stored.wire)
+        val verified = setOf(VerifiedCapability.TOOL_CALL)
+        assertEquals(
+            models.map { checkNotNull(AnthropicPresets.capabilities(it)).copy(verified = verified) },
+            stored.models.map { it.capabilities },
+        )
+        assertEquals(listOf(1_000_000, 1_000_000), stored.models.map { it.capabilities.contextTokens })
+        assertEquals(outcome.settings, (runBlocking { claude.reload() } as SettingsState.Ready).settings)
+    }
+
+    @Test
+    fun theListedWindowComesBeforeThePresetsForAModelThePresetKnows() {
+        provider.listing = listing(HAIKU_LISTED)
+        val outcome = save(gateway.copy(lightModel = AnthropicPresets.LIGHT_MODEL.value)) as SetupOutcome.Saved
+        assertEquals(HAIKU_LISTED, windowOf(outcome, AnthropicPresets.LIGHT_MODEL))
+        assertTrue(provider.requests.any { it.model == AnthropicPresets.LIGHT_MODEL.value })
+    }
+
+    @Test
+    fun withoutAListingThePresetsWindowComesBeforeTheOneSavedBefore() {
+        val form = gateway.copy(lightModel = AnthropicPresets.LIGHT_MODEL.value)
+        provider.listing = listing(HAIKU_LISTED)
+        val first = save(form) as SetupOutcome.Saved
+        assertEquals(HAIKU_LISTED, windowOf(first, AnthropicPresets.LIGHT_MODEL))
+
+        provider.listingStatus = 404
+        val second = save(form) as SetupOutcome.Saved
+        val preset = checkNotNull(AnthropicPresets.capabilities(AnthropicPresets.LIGHT_MODEL)).contextTokens
+        assertEquals(preset, windowOf(second, AnthropicPresets.LIGHT_MODEL))
+        assertTrue(preset != HAIKU_LISTED)
+    }
+
+    /** A listing of the gateway's main model and the preset's light model, with [lightWindow]. */
+    private fun listing(lightWindow: Int): String =
+        """{"data":[{"id":"gateway-main","max_input_tokens":200000},""" +
+            """{"id":"${AnthropicPresets.LIGHT_MODEL.value}","max_input_tokens":$lightWindow}],"has_more":false}"""
+
+    private fun windowOf(
+        outcome: SetupOutcome.Saved,
+        model: ModelId,
+    ): Int =
+        outcome.settings.providers
+            .single()
+            .models
+            .single { it.id == model }
+            .capabilities.contextTokens
+
+    /** A check that passes like core's probe without a listing, and notes what it was given. */
+    private fun passing(
+        credentials: CredentialResolver,
+        seen: MutableList<Seen>,
+    ) = AnthropicCheck { profile, model, capabilities ->
+        seen += Seen(profile, model, capabilities, credentials.secret(profile.credential, rejected = false))
+        AnthropicProbeResult.Passed(
+            models = null,
+            capabilities = capabilities.copy(verified = capabilities.verified + VerifiedCapability.TOOL_CALL),
+            candidateListed = null,
+            settings = AnthropicSettings.defaultsFor(profile, model),
+        )
+    }
+
+    private data class Seen(
+        val profile: ProviderProfile,
+        val model: ModelId,
+        val capabilities: ModelCapabilities,
+        val key: String?,
+    )
+
+    private fun assertNothingWritten() {
+        assertFalse(settingsFile.exists())
+        assertEquals(emptyList<File>(), keyFiles)
+        assertEquals(SettingsState.Ready(null, emptyMap()), services.state.value)
+    }
+
+    private companion object {
+        const val KEY = "sk-test-not-a-real-key"
+        const val OTHER_KEY = "sk-test-second-not-a-real-key"
+        const val HAIKU_LISTED = 300_000
+    }
+}

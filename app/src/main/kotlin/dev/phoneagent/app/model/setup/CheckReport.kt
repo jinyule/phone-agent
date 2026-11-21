@@ -3,6 +3,9 @@ package dev.phoneagent.app.model.setup
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
+import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
+import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
@@ -11,8 +14,8 @@ import dev.phoneagent.core.model.openai.ProbeStep
 /**
  * What core's "test and save" found for one model, whatever the protocol: what the settings page
  * and the debug status show. Core gives each protocol its own result type ([ProbeResult] for the
- * OpenAI protocols); this is the part they share. What a protocol saves besides (the OpenAI request
- * options) stays with the run.
+ * OpenAI protocols, [AnthropicProbeResult] for Anthropic Messages); this is the part they share.
+ * What a protocol saves besides (the OpenAI request options) stays with the run.
  */
 internal sealed interface CheckReport {
     /**
@@ -64,6 +67,33 @@ internal sealed interface CheckReport {
                 result.reason?.let(::keyFailureOf),
                 result.pastLimit,
             )
+
+        /** The report of an Anthropic Messages result. */
+        fun of(result: AnthropicProbeResult): CheckReport =
+            when (result) {
+                is AnthropicProbeResult.Passed -> {
+                    Passed(
+                        result.models?.map { ListedEntry(it.id, it.contextTokens, it.vision) },
+                        result.capabilities,
+                        result.candidateListed,
+                    )
+                }
+
+                is AnthropicProbeResult.Failed -> {
+                    val step =
+                        when (result.step) {
+                            AnthropicProbeStep.LIST_MODELS -> CheckStep.LIST_MODELS
+                            AnthropicProbeStep.TOOL_CALL -> CheckStep.TOOL_CALL
+                        }
+                    val reason =
+                        when (result.reason) {
+                            AnthropicProbeFailure.CREDENTIAL_ECHOED -> KeyFailure.CREDENTIAL_ECHOED
+                            AnthropicProbeFailure.CREDENTIAL_IN_TRIAL -> KeyFailure.CREDENTIAL_IN_TRIAL
+                            null -> null
+                        }
+                    Failed(step, result.kind, result.message, reason)
+                }
+            }
 
         private fun stepOf(step: ProbeStep): CheckStep =
             when (step) {

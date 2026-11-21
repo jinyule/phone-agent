@@ -10,14 +10,12 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
 import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.setup.ModelSetup
+import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
-import dev.phoneagent.core.model.CredentialResolver
-import dev.phoneagent.core.model.openai.OpenAiAdapters
-import dev.phoneagent.core.model.openai.ProviderProbe
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +48,7 @@ internal class ModelServices(
     filesDir: Lazy<File>,
     noBackupDir: Lazy<File>,
     cipher: SecretCipher,
-    probeWith: (CredentialResolver) -> ProviderProbe = { OpenAiAdapters(it).probe() },
+    checks: ProviderChecks = ProviderChecks(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val lock: Mutex = Mutex(),
 ) {
@@ -59,16 +57,16 @@ internal class ModelServices(
         filesDir: File,
         noBackupDir: File,
         cipher: SecretCipher,
-        probeWith: (CredentialResolver) -> ProviderProbe = { OpenAiAdapters(it).probe() },
+        checks: ProviderChecks = ProviderChecks(),
         io: CoroutineDispatcher = Dispatchers.IO,
         lock: Mutex = Mutex(),
-    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, probeWith, io, lock)
+    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, io, lock)
 
     /** The keys. */
     val credentials: CredentialStore =
         CredentialStore(lazy { File(noBackupDir.value, CREDENTIALS_DIR) }, cipher, io)
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
-    private val setup = ModelSetup(credentials, file, probeWith, io)
+    private val setup = ModelSetup(credentials, file, checks, io)
     private val current = MutableStateFlow<SettingsState>(SettingsState.Loading)
 
     /** The settings as last loaded or saved. */

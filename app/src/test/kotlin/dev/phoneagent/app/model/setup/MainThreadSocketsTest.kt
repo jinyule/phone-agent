@@ -43,9 +43,12 @@ class MainThreadSocketsTest {
     private val provider = FakeProvider()
     private val sockets = WatchedSockets()
     private val services by lazy {
-        ModelServices(temp.newFolder("files"), temp.newFolder("no_backup"), SoftwareCipher(), probeWith = {
-            openAiAdaptersOn(sockets, it).probe()
-        })
+        ModelServices(
+            temp.newFolder("files"),
+            temp.newFolder("no_backup"),
+            SoftwareCipher(),
+            ProviderChecks(openAi = { openAiAdaptersOn(sockets, it).probe() }),
+        )
     }
 
     @After

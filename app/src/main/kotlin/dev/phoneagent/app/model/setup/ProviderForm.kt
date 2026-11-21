@@ -35,9 +35,10 @@ import java.net.URISyntaxException
  *   when the provider's model list does not say.
  * @property contextTokens the main model's context window, `null` when not given. It wins over the
  *   provider's model list and applies to the main model only: the light and vision models (when
- *   they are other models) take the list's value, else the one stored for them, else
- *   [DEFAULT_CONTEXT_TOKENS]. Editing saved settings starts with the main model's stored value,
- *   and naming another main model starts over from that model's ([editedFrom]).
+ *   they are other models) take the list's value, else what the protocol knows of them, else the
+ *   one stored for them, else [DEFAULT_CONTEXT_TOKENS]. Editing saved settings starts with the main
+ *   model's stored value, and naming another main model starts over from that model's
+ *   ([editedFrom]).
  */
 internal data class ProviderForm(
     val presetId: String?,
@@ -301,7 +302,7 @@ internal object FormCheck {
     ): List<FormProblem> =
         listOfNotNull(
             FormProblem.UNKNOWN_PRESET.takeIf { form.presetId != null && form.preset == null },
-            FormProblem.PROTOCOL_UNSUPPORTED.takeIf { form.effectiveProtocol !in TESTED_PROTOCOLS },
+            FormProblem.PROTOCOL_UNSUPPORTED.takeIf { form.effectiveProtocol !in SUPPORTED_PROTOCOLS },
             FormProblem.MAIN_MODEL_MISSING.takeIf { form.mainModel.isBlank() },
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
@@ -333,11 +334,15 @@ internal object FormCheck {
             else -> null
         }
 
-    /** The address and the headers, checked by building the profile (it never echoes either). */
+    /**
+     * The address and the headers, checked by building the profile (it never echoes either); not
+     * for an unknown preset or protocol, which are reported as such and make no profile.
+     */
     private fun profileProblems(form: ProviderForm): List<FormProblem> {
         val bare = form.copy(headers = emptyMap())
         return when {
             form.presetId != null && form.preset == null -> emptyList()
+            form.effectiveProtocol !in SUPPORTED_PROTOCOLS -> emptyList()
             !builds(bare) -> listOf(FormProblem.BASE_URL_INVALID)
             !builds(form) -> listOf(FormProblem.HEADER_INVALID)
             else -> emptyList()
@@ -362,9 +367,6 @@ internal object FormCheck {
             false
         }
 }
-
-/** The protocols "test and save" checks: the ones the app has adapters for, but Anthropic Messages. */
-private val TESTED_PROTOCOLS = SUPPORTED_PROTOCOLS - ModelProtocol.ANTHROPIC_MESSAGES
 
 /**
  * The origin of [url]: scheme and host in lower case, and the port, the scheme's default when none

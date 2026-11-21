@@ -278,7 +278,8 @@ class ModelSetupTest {
         // Core now refuses what OkHttp refuses before any request, so no form reaches this; a resolver
         // stands in for a disagreement between the two, at the point the probe builds its request.
         val unsendable = CredentialResolver { _, _ -> throw IllegalArgumentException("refused like OkHttp refuses") }
-        val refusing = ModelServices(files, noBackup, cipher, probeWith = { OpenAiAdapters(unsendable).probe() })
+        val checks = ProviderChecks(openAi = { OpenAiAdapters(unsendable).probe() })
+        val refusing = ModelServices(files, noBackup, cipher, checks = checks)
         val outcome =
             runBlocking {
                 refusing.reload()
