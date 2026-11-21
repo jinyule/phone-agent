@@ -116,6 +116,7 @@ internal class PromptPageTest : TaskFileCells() {
     fun aSignALinkGoesOnWithAfterAPageTouchesItWhenAWordFollows() {
         // Codex's a-r8 S1 and wp04's a-r8 N1 (WP11 A r9 Q12): `?mode` and `+x` loaded, and withWeb made a longer link.
         // Each cell: the prompt, then the signs and the character after them the problem names.
+        val letter = codePoint(0x1D41A)
         val touching =
             mapOf(
                 "query" to ("打开 {{web}}/shop?mode" to "'?' and 'm'"),
@@ -128,9 +129,12 @@ internal class PromptPageTest : TaskFileCells() {
                 "fullwidth-letter" to ("打开 {{web}}/shop?ｍｏｄｅ" to "'?' and 'ｍ'"),
                 "low-line" to ("打开 {{web}}/shop?_x" to "'?' and '_'"),
                 "hyphen" to ("打开 {{web}}/shop?-x" to "'?' and '-'"),
+                // fix05's a-r10 N2 (WP11 r10 R3): what follows the signs is read by code point.
+                "supplementary-letter" to ("打开 {{web}}/shop?$letter" to "'?' and '$letter'"),
             )
         val loading =
             mapOf(
+                "supplementary-han" to "打开 {{web}}/shop?${codePoint(0x20000)}",
                 "space-then-query" to "打开 {{web}}/shop ?mode",
                 "question-then-space" to "能打开 {{web}}/shop? 看看",
                 "question-at-the-end" to "能打开 {{web}}/shop?",
