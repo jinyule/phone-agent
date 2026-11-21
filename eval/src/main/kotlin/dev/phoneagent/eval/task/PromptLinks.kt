@@ -20,7 +20,7 @@ package dev.phoneagent.eval.task
  * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
  * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. A page stands
  * apart from what is around it, since the link it becomes would take that in: `x{{web}}/shop`,
- * `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé` and `{{web}}/shop?mode` fail,
+ * `git+{{web}}/shop`, `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé` and `{{web}}/shop?mode` fail,
  * `打开 {{web}}/shop，`, `{{web}}/shop? 看看` and `{{web}}/shop之后` pass ([pageProblem]); a file's name
  * beside a page is not taken out, and a path too long for a link to the fake server fails when the
  * task loads, not when it runs. Before words
@@ -64,9 +64,9 @@ internal object PromptLinks {
 
     /**
      * The problem of the page of [prompt] at [page], or `null`: [Task.withWeb] puts a link where the page
-     * is, so what touches the page joins that link. Before it, a character of [TOUCHING] or one
-     * [joinsALink]; after it, one that [joinsALink] (a character of links after it is read with the word
-     * it starts), or [PAGE_SIGNS] and then one that [joinsALink] or `-` (`{{web}}/shop?mode`,
+     * is, so what touches the page joins that link. Before it, one that [joinsALinkBefore]; after it, one
+     * that [joinsALink] (a character of links after it is read with the word it starts), or [PAGE_SIGNS]
+     * and then one that [joinsALink] or `-` (`{{web}}/shop?mode`,
      * `{{web}}/shop+x`). The signs may end a sentence, or stand before a space, punctuation or Chinese,
      * Japanese or Korean text (`{{web}}/shop?`, `{{web}}/shop? 看看`). A path longer than
      * [MAX_PAGE_PATH] fails too: its link would be too long on some port.
@@ -81,7 +81,7 @@ internal object PromptLinks {
         val signs = signsProblem(prompt, page.last + 1, shown)
         val path = page.last + 1 - page.first - WEB_PLACEHOLDER.length
         return when {
-            before != null && (TOUCHING_ONE.matches(String(Character.toChars(before))) || joinsALink(before)) -> {
+            before != null && joinsALinkBefore(before) -> {
                 "'$shown' touches ${named(before)} before it; a page stands apart from the words around it"
             }
 
@@ -220,6 +220,14 @@ private fun joinsALink(codePoint: Int): Boolean =
         (Character.isLetter(codePoint) && Character.UnicodeScript.of(codePoint) !in CJK_SCRIPTS) ||
         Character.getType(codePoint) in JOINING_TYPES ||
         LOW_LINES.matches(String(Character.toChars(codePoint)))
+
+/**
+ * Whether [codePoint], right before a page, would join the link the page becomes: a character of
+ * [TOUCHING], one that [joinsALink], or `+`, which a scheme may hold (`git+{{web}}/shop` would be a link
+ * of the scheme `git+http`), whatever is before it.
+ */
+private fun joinsALinkBefore(codePoint: Int): Boolean =
+    TOUCHING_ONE.matches(String(Character.toChars(codePoint))) || joinsALink(codePoint) || codePoint == '+'.code
 
 /**
  * The problem of the [PAGE_SIGNS] of [prompt] from [from] on, right after the page [shown], or `null`:

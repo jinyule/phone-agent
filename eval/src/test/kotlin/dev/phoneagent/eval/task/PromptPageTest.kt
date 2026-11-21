@@ -85,6 +85,27 @@ internal class PromptPageTest : TaskFileCells() {
     }
 
     @Test
+    fun aPlusRightBeforeAPageTouchesIt() {
+        // fix05's a-r10 N3 (WP11 r10 R5): `git+{{web}}/shop` loaded, and withWeb made a link of the scheme
+        // `git+http`. A `+` right before a page touches it, whatever is before the `+`.
+        val touching =
+            mapOf(
+                "scheme" to "打开 git+{{web}}/shop 看看",
+                "letter" to "打开 a+{{web}}/shop",
+                "letter-and-digit" to "打开 a1+{{web}}/shop",
+                "alone" to "打开 +{{web}}/shop",
+                "after-han" to "打开+{{web}}/shop",
+            )
+        val loading = mapOf("plus-then-a-space" to "打开 + {{web}}/shop", "plus-after" to "打开 {{web}}/shop+ 看看")
+        assertEquals(
+            touching.mapValues { (name, _) -> listOf(touches(name, "{{web}}/shop", "'+' before")) } +
+                loading.mapValues { listOf(LOADED) },
+            touching.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) } +
+                loading.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) },
+        )
+    }
+
+    @Test
     fun aPageMayStandBesideSpacesPunctuationAndChineseJapaneseOrKoreanText() {
         val cells =
             mapOf(
