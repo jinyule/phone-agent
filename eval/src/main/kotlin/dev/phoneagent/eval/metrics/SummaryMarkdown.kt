@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.metrics
 
+import dev.phoneagent.core.session.RequestKind
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.Judgment
 import dev.phoneagent.eval.judge.Outcome
@@ -39,6 +40,7 @@ internal object SummaryMarkdown {
         append("- device: `${manifest.device}`\n")
         append("- model: ${manifest.model?.let { "`$it` over ${manifest.protocol}" } ?: "none"}\n")
         append("- gateway requests: ${manifest.requests}\n")
+        append("- tokens: the main conversation's, from the agent's log, lower bounds; side requests in summary.json\n")
     }
 
     private fun StringBuilder.table(
@@ -63,6 +65,11 @@ internal object SummaryMarkdown {
                     spread(g.steps, ::number),
                     spread(g.ttffMs, ::seconds),
                     spread(g.wallMs, ::seconds),
+                    tokens(g.tokens.getValue(RequestKind.MAIN)),
+                    g.tokens
+                        .getValue(RequestKind.MAIN)
+                        .perSuccess
+                        ?.let(::number) ?: "—",
                 )
             append(cells.joinToString(" | ", "| ", " |\n"))
         }
@@ -163,6 +170,10 @@ private fun spread(
     format: (Double) -> String,
 ): String = distribution?.let { "${format(it.median)} / ${format(it.p90)}" } ?: "—"
 
+/** The medians of input and output, `in / out`, or `—` without valid runs. */
+private fun tokens(spread: TokenSpread): String =
+    listOfNotNull(spread.input, spread.output).joinToString(" / ") { number(it.median) }.ifEmpty { "—" }
+
 private fun number(value: Double): String = String.format(Locale.ROOT, "%.1f", value).removeSuffix(".0")
 
 private fun seconds(millis: Double): String = String.format(Locale.ROOT, "%.1f s", millis / MILLIS_PER_SECOND)
@@ -181,6 +192,8 @@ private val COLUMNS =
         "steps median / p90",
         "first feedback median / p90",
         "wall median / p90",
+        "tokens in / out median",
+        "tokens per success",
     )
 
 private const val HUNDRED = 100

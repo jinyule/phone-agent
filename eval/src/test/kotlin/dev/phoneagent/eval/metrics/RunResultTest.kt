@@ -1,14 +1,30 @@
 package dev.phoneagent.eval.metrics
 
+import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.ChatRequest
+import dev.phoneagent.core.model.ChatResponse
+import dev.phoneagent.core.model.Message
+import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.Role
+import dev.phoneagent.core.model.StopReason
+import dev.phoneagent.core.model.Usage
+import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.SideOutcome
+import dev.phoneagent.core.session.SideRequest
+import dev.phoneagent.core.session.SideResponse
 import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
+import dev.phoneagent.core.testing.TEST_WIRE
 import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.eval.evidence.RunMode
@@ -65,6 +81,27 @@ class RunResultTest {
     }
 
     @Test
+    fun `tokens are the agent log's, main and side apart, every model added up`() {
+        val agent =
+            log {
+                add(reply(ModelId("m"), Usage(1_000, 50, cacheReadTokens = 600, reasoningTokens = 20)))
+                add(reply(ModelId("other"), Usage(500, 30)))
+                assistant(Part.Text("没报用量"))
+            }
+        val side = SessionRecord(4, 4_000, sideCall())
+        val sideReply =
+            SideResponse(
+                SideOutcome.Completed(ChatResponse(listOf(Part.Text("一个聊天页")), StopReason.END_TURN, Usage(300, 10))),
+            )
+        val records = agent + side + SessionRecord(5, 5_000, sideReply, sources = listOf(4))
+
+        val tokens = RunStats.of(RunMode.B, records, records, null).tokens
+        assertEquals(TokenSums(requests = 3, input = 1_500, output = 80, cacheRead = 600, reasoning = 20), tokens.main)
+        assertEquals(TokenSums(requests = 1, input = 300, output = 10, cacheRead = 0, reasoning = 0), tokens.side)
+        assertEquals(TokenUse.NONE, RunStats.of(RunMode.A, emptyList(), records, null).tokens, "not the phone's log")
+    }
+
+    @Test
     fun `first feedback runs from the first user message to the first reply after it`() {
         val agent =
             log {
@@ -89,6 +126,20 @@ class RunResultTest {
         assertEquals("LIMIT: 25 steps", endText(TurnEnd(TurnEndReason.LIMIT, "25 steps", null)))
         assertEquals("COMPLETED", endText(TurnEnd(TurnEndReason.COMPLETED, null, null)))
     }
+
+    private fun reply(
+        model: ModelId,
+        usage: Usage,
+    ) = AssistantMessage(1, ProviderId("p"), model, listOf(Part.Text("好")), StopReason.END_TURN, usage)
+
+    private fun sideCall() =
+        SideRequest(
+            ModelRole.VISION,
+            ProviderId("p"),
+            ModelId("vision"),
+            ModelProtocol.OPENAI_RESPONSES,
+            ChatRequest(emptyList(), emptyList(), listOf(Message(Role.USER, listOf(Part.Text("看图")))), TEST_WIRE),
+        )
 
     private fun call(id: String): ToolCall =
         ToolCall(ToolCallId(id), TaskId("task-1"), SessionId("session-1"), "tap", JsonObject(emptyMap()), "看一下")

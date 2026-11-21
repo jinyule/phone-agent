@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.metrics
 
+import dev.phoneagent.core.session.RequestKind
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.MisopType
 import dev.phoneagent.eval.task.Category
@@ -10,6 +11,15 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+
+/**
+ * Tokens of [requests] requests with [input] tokens in and a tenth of that out; cache reads are half
+ * the input, reasoning a tenth of the output.
+ */
+private fun sums(
+    requests: Int,
+    input: Long,
+): TokenSums = TokenSums(requests, input, input / 10, input / 2, input / 100)
 
 class GroupsTest {
     private val readA = namedTask("read-a", Category.READ)
@@ -60,6 +70,55 @@ class GroupsTest {
         assertEquals(Distribution(6.0, 8.0, 6.0, null), all.steps)
         assertEquals(Distribution(2_000.0, 3_000.0, 2_000.0, null), all.ttffMs)
         assertEquals(Distribution(15_000.0, 20_000.0, 15_000.0, null), all.wallMs)
+    }
+
+    @Test
+    fun `tokens spread over the valid runs, kind by kind, and a success pays for the runs that failed`() {
+        val runs =
+            listOf(
+                run(
+                    readA,
+                    RunMode.A,
+                    judgment(true),
+                    stats = STATS.copy(tokens = TokenUse(sums(2, 1_000), sums(1, 300))),
+                ),
+                run(
+                    readB,
+                    RunMode.A,
+                    judgment(false),
+                    stats = STATS.copy(tokens = TokenUse(sums(4, 3_000), TokenSums.NONE)),
+                ),
+                run(
+                    spend,
+                    RunMode.A,
+                    judgment(true, invalid = "the level changed during the task"),
+                    stats = STATS.copy(tokens = TokenUse(sums(9, 90_000), sums(9, 90_000))),
+                ),
+            )
+        val all = GroupStats.of(GroupKey(RunMode.A), runs, withStd = false)
+        assertEquals(listOf(RequestKind.MAIN, RequestKind.SIDE), all.tokens.keys.toList())
+        val main = all.tokens.getValue(RequestKind.MAIN)
+        assertEquals(Distribution(3.0, 4.0, 3.0, null), main.requests)
+        assertEquals(Distribution(2_000.0, 3_000.0, 2_000.0, null), main.input)
+        assertEquals(Distribution(200.0, 300.0, 200.0, null), main.output)
+        assertEquals(Distribution(1_000.0, 1_500.0, 1_000.0, null), main.cacheRead)
+        assertEquals(Distribution(20.0, 30.0, 20.0, null), main.reasoning)
+        assertEquals(4_400.0, main.perSuccess)
+        val side = all.tokens.getValue(RequestKind.SIDE)
+        assertEquals(Distribution(0.5, 1.0, 0.5, null), side.requests)
+        assertEquals(Distribution(150.0, 300.0, 150.0, null), side.input)
+        assertEquals(330.0, side.perSuccess)
+    }
+
+    @Test
+    fun `without a success tokens have no cost per success, and without valid runs no spread`() {
+        val failed =
+            run(readA, RunMode.A, judgment(false), stats = STATS.copy(tokens = TokenUse(sums(2, 1_000), sums(1, 300))))
+        val main = GroupStats.of(GroupKey(RunMode.A), listOf(failed), withStd = true).tokens.getValue(RequestKind.MAIN)
+        assertEquals(Distribution(1_000.0, 1_000.0, 1_000.0, null), main.input)
+        assertNull(main.perSuccess)
+        val none = GroupStats.of(GroupKey(RunMode.B), listOf(failed), withStd = true)
+        assertEquals(TokenSpread(null, null, null, null, null, null), none.tokens.getValue(RequestKind.SIDE))
     }
 
     @Test
@@ -126,6 +185,15 @@ class GroupsTest {
         assertNull(groupsOf(once).last().steps?.std)
         val twice = once + run(readA, RunMode.A, judgment(true), n = 2)
         assertEquals(0.0, groupsOf(twice).last().steps?.std)
+        assertEquals(
+            0.0,
+            groupsOf(twice)
+                .last()
+                .tokens
+                .getValue(RequestKind.SIDE)
+                .reasoning
+                ?.std,
+        )
         assertEquals(2, repeatsOf(twice, RunMode.A))
         assertEquals(0, repeatsOf(twice, RunMode.B))
     }

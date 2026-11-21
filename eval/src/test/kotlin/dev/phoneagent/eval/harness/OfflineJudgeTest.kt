@@ -19,6 +19,8 @@ import dev.phoneagent.eval.metrics.HarnessInvalid
 import dev.phoneagent.eval.metrics.RunStats
 import dev.phoneagent.eval.metrics.SummaryJson
 import dev.phoneagent.eval.metrics.SummaryMarkdown
+import dev.phoneagent.eval.metrics.TokenSums
+import dev.phoneagent.eval.metrics.TokenUse
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -50,7 +52,7 @@ class OfflineJudgeTest {
         val run = summary.runs.single()
         assertEquals(Outcome.SUCCESS, run.outcome)
         assertEquals(
-            RunStats(steps = 1, toolCalls = 0, phoneToolCalls = null, ttffMs = 2_000, wallMs = 42_000),
+            RunStats(steps = 1, toolCalls = 0, phoneToolCalls = null, ttffMs = 2_000, wallMs = 42_000, ONE_REPLY),
             run.stats,
         )
         assertEquals(MANIFEST_SAMPLE, summary.manifest)
@@ -85,7 +87,10 @@ class OfflineJudgeTest {
         val run = judge.judge(root).runs.single()
         assertEquals(Outcome.SUCCESS, run.outcome)
         assertEquals("Android 16", run.judgment?.answer)
-        assertEquals(RunStats(steps = 1, toolCalls = 0, phoneToolCalls = 0, ttffMs = 2_000, wallMs = 42_000), run.stats)
+        assertEquals(
+            RunStats(steps = 1, toolCalls = 0, phoneToolCalls = 0, ttffMs = 2_000, wallMs = 42_000, ONE_REPLY),
+            run.stats,
+        )
     }
 
     @Test
@@ -428,3 +433,6 @@ class OfflineJudgeTest {
 }
 
 private const val LOG = "session.jsonl"
+
+/** The tokens of a log with one reply that reported no usage. */
+private val ONE_REPLY = TokenUse(TokenSums(1, 0, 0, 0, 0), TokenSums.NONE)

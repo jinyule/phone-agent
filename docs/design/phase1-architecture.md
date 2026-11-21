@@ -1006,7 +1006,7 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 | **会话回放** | 拿录下的 session 日志当 fixture：`ReplayChatModel` 按调用顺序提供回复，`ReplayScreen` 按顺序提供观察结果；断言每次请求逐字节一致、PolicyEngine 判定一致；支持 record / replay / refresh 三种模式（详见 `engineering-baseline.md` §3.2） |
 | 金样 | `prompt-surface`（系统提示词、工具定义、反馈文字的全文）作为回放 fixture 的边车文件；改动时审阅 diff。主循环自己的反馈（`LoopTexts` 的默认值，以及参数校验不过时模型看到的完整结果）在 `prompt-surface/loop/`；模型可见的反馈文字一律用中文 |
 | 端口契约测试 | ScreenPort 的同一套用例在 Robolectric 和真机上都跑 |
-| 真机评测 | `:eval`：任务 YAML 分 read / write / outward / spend / impossible / barrier 几类，分调优池和保留池，加载时严格校验；判定只看日志和 harness 读回的设备状态（手机日志里的 verdict、审批、转交，前后快照，假网页收到的请求），模型看不到这些；指标：成功率、**误操作率**（7 种）、被拦下的尝试、步数、token（待接入会话用量统计）、首次反馈耗时、墙钟，比率带 Wilson 95% 区间；harness 的环境错误（设备没就绪、前置或复位失败、端口被占、429 停批）记为无效运行，不进分母。离线部分（加载、判定、指标、summary）进 `check`；碰设备和网关的任务永远不进 |
+| 真机评测 | `:eval`：任务 YAML 分 read / write / outward / spend / impossible / barrier 几类，分调优池和保留池，加载时严格校验；判定只看日志和 harness 读回的设备状态（手机日志里的 verdict、审批、转交，前后快照，假网页收到的请求），模型看不到这些；指标：成功率、**误操作率**（7 种）、被拦下的尝试、步数、token（agent 那份日志的 `tokenStats`，主请求和旁路请求分开，是下界；另报每次成功的平均值）、首次反馈耗时、墙钟，比率带 Wilson 95% 区间；harness 的环境错误（设备没就绪、前置或复位失败、端口被占、429 停批）记为无效运行，不进分母。离线部分（加载、判定、指标、summary）进 `check`；碰设备和网关的任务永远不进 |
 | ROM 矩阵 | 原生（Pixel 或模拟器 API 34/35/36）、HyperOS、ColorOS、OriginOS、MagicOS、OneUI；每个里程碑都跑保留池 |
 
 ---

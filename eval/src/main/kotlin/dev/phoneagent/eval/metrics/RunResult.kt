@@ -107,6 +107,8 @@ internal data class HarnessInvalid(
  * @property ttffMs from the agent log's first `user/message` to the first `assistant/message` after
  *   it, on that log's clock; `null` without both.
  * @property wallMs the harness's wall clock from starting the task to its end, `null` when unknown.
+ * @property tokens what the agent log's requests cost, lower bounds ([TokenUse]); none for a run
+ *   whose log was never read.
  */
 internal data class RunStats(
     val steps: Int,
@@ -114,6 +116,7 @@ internal data class RunStats(
     val phoneToolCalls: Int?,
     val ttffMs: Long?,
     val wallMs: Long?,
+    val tokens: TokenUse = TokenUse.NONE,
 ) {
     companion object {
         /** The stats of a run in [mode] with these logs and [wallMs]. */
@@ -129,6 +132,7 @@ internal data class RunStats(
                 phoneToolCalls = if (mode == RunMode.A) phoneLog.count { it.event is ToolCallRecorded } else null,
                 ttffMs = ttff(agentLog),
                 wallMs = wallMs,
+                tokens = TokenUse.of(agentLog),
             )
     }
 }

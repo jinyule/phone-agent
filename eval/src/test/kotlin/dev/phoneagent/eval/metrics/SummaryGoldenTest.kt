@@ -130,9 +130,17 @@ private val BATCH =
         MODE_A + MODE_B,
     )
 
+/**
+ * Stats of a run of [steps] steps: a main request a step, a side request every fifth, input growing
+ * with the step count.
+ */
 private fun stats(
     steps: Int,
     ttffMs: Long,
     wallMs: Long,
     mode: RunMode,
-): RunStats = RunStats(steps, steps, if (mode == RunMode.A) steps else null, ttffMs, wallMs)
+): RunStats {
+    val main = TokenSums(steps, steps * 3_000L + ttffMs, steps * 120L, steps * 2_000L, steps * 30L)
+    val side = TokenSums(steps / 5, steps / 5 * 900L, steps / 5 * 40L, 0, 0)
+    return RunStats(steps, steps, if (mode == RunMode.A) steps else null, ttffMs, wallMs, TokenUse(main, side))
+}

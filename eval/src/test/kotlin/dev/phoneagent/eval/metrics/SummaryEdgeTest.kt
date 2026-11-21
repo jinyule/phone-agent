@@ -34,7 +34,7 @@ class SummaryEdgeTest {
             )
         assertTrue("- commit: `abc` (uncommitted changes)\n" in markdown, markdown)
         assertTrue("- model: none\n" in markdown, markdown)
-        assertTrue("| B/read | 1 | 0 | 0 | — | 0 | 0 | — | 0 | — | — | — |\n" in markdown, markdown)
+        assertTrue("| B/read | 1 | 0 | 0 | — | 0 | 0 | — | 0 | — | — | — | — | — |\n" in markdown, markdown)
         assertTrue("| `read-orders-latest` | read | tuning | — | 0 / 0 (+1 invalid) |\n" in markdown, markdown)
         assertTrue("## Failures and misoperations\n\nNone.\n" in markdown, markdown)
         assertTrue("- [`read-orders-latest` B-1](read-orders-latest/b-1/): device-not-ready\n" in markdown, markdown)
@@ -62,6 +62,15 @@ class SummaryEdgeTest {
                 .jsonObject
         for (key in listOf("successRate", "wilson95", "misopRate", "misopWilson95", "steps", "ttffMs", "wallMs")) {
             assertEquals(JsonNull, group.getValue(key), key)
+        }
+        val side =
+            group
+                .getValue("tokens")
+                .jsonObject
+                .getValue("SIDE")
+                .jsonObject
+        for (key in listOf("requests", "input", "output", "cacheRead", "reasoning", "perSuccess")) {
+            assertEquals(JsonNull, side.getValue(key), key)
         }
     }
 

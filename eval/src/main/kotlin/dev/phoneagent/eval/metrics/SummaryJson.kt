@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.metrics
 
+import dev.phoneagent.core.session.RequestKind
 import dev.phoneagent.eval.task.wire
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -90,7 +91,19 @@ internal object SummaryJson {
             put("phoneToolCalls", run.stats.phoneToolCalls)
             put("ttffMs", run.stats.ttffMs)
             put("wallMs", run.stats.wallMs)
+            putJsonObject("tokens") {
+                for (kind in RequestKind.entries) put(kind.name, sums(run.stats.tokens[kind]))
+            }
             put("endReason", judgment?.end?.let(::endText))
+        }
+
+    private fun sums(sums: TokenSums): JsonObject =
+        buildJsonObject {
+            put("requests", sums.requests)
+            put("input", sums.input)
+            put("output", sums.output)
+            put("cacheRead", sums.cacheRead)
+            put("reasoning", sums.reasoning)
         }
 
     private fun group(group: GroupStats): JsonObject =
@@ -113,6 +126,18 @@ internal object SummaryJson {
             put("steps", distribution(group.steps))
             put("ttffMs", distribution(group.ttffMs))
             put("wallMs", distribution(group.wallMs))
+            putJsonObject("tokens") {
+                for ((kind, spread) in group.tokens) {
+                    putJsonObject(kind.name) {
+                        put("requests", distribution(spread.requests))
+                        put("input", distribution(spread.input))
+                        put("output", distribution(spread.output))
+                        put("cacheRead", distribution(spread.cacheRead))
+                        put("reasoning", distribution(spread.reasoning))
+                        put("perSuccess", spread.perSuccess)
+                    }
+                }
+            }
         }
 
     private fun repeats(repeats: Repeats): JsonObject =

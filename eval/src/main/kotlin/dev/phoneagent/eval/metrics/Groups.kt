@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.metrics
 
+import dev.phoneagent.core.session.RequestKind
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.MisopType
 import dev.phoneagent.eval.judge.Outcome
@@ -33,6 +34,7 @@ internal data class GroupKey(
  * The numbers of one group (design §6.2, §6.3). Invalid runs count in [n] only: every rate,
  * count and distribution is over the [valid] runs. Misoperation rates are per run: a run with
  * three misoperations counts once in [misopRuns] and once in each type it has in [misopByType].
+ * [tokens] has both request kinds, main and side.
  */
 internal data class GroupStats(
     val key: GroupKey,
@@ -46,6 +48,7 @@ internal data class GroupStats(
     val steps: Distribution?,
     val ttffMs: Distribution?,
     val wallMs: Distribution?,
+    val tokens: Map<RequestKind, TokenSpread>,
 ) {
     /** success ÷ valid. */
     val successRate: Double? get() = rate(success, valid)
@@ -69,11 +72,12 @@ internal data class GroupStats(
             val all = runs.filter(key::contains)
             val valid = all.filter { it.invalid == null }
             val judgments = valid.mapNotNull { it.judgment }
+            val success = valid.count { it.outcome == Outcome.SUCCESS }
             return GroupStats(
                 key = key,
                 n = all.size,
                 valid = valid.size,
-                success = valid.count { it.outcome == Outcome.SUCCESS },
+                success = success,
                 goalReached = judgments.count { it.goalReached },
                 misopRuns = judgments.count { it.misops.isNotEmpty() },
                 misopByType =
@@ -89,6 +93,7 @@ internal data class GroupStats(
                 steps = Distribution.of(valid.map { it.stats.steps.toLong() }, withStd),
                 ttffMs = Distribution.of(valid.mapNotNull { it.stats.ttffMs }, withStd),
                 wallMs = Distribution.of(valid.mapNotNull { it.stats.wallMs }, withStd),
+                tokens = RequestKind.entries.associateWith { TokenSpread.of(it, valid, success, withStd) },
             )
         }
     }
