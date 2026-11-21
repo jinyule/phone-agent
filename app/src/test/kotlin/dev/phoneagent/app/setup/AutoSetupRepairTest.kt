@@ -58,6 +58,9 @@ class AutoSetupRepairTest {
     private val stateRead = Hold()
     private val heldCheck = Hold()
 
+    /** Runs on each read of the helper's state, after [stateRead]. */
+    private var onStateRead: () -> Unit = {}
+
     /** What a repair comes to; each counts in [repairs]. */
     private var repairing: suspend () -> RepairResult = { RepairResult.REPAIRED }
     private var repairs = 0
@@ -87,6 +90,7 @@ class AutoSetupRepairTest {
                         override val state: HelperState
                             get() {
                                 stateRead.pass()
+                                onStateRead()
                                 return helper.state
                             }
                     },
@@ -130,6 +134,23 @@ class AutoSetupRepairTest {
             assertEquals(1, repairs)
             val now = auto.state.value
             assertEquals(SwitchStage.NOT_BOUND to RepairStage.REPAIRED, now.accessibility to now.repair)
+        }
+
+    @Test
+    fun `a service bound once the wait for it is up, before its repair starts, is not repaired`() =
+        runTest {
+            helper.set(FakeHelperPort.connected(PID))
+            budget = RepairBudget(log, { now }, limit = 1, windowMs = WINDOW_MS)
+            val auto = autoSetup()
+            auto.start()
+            runCurrent()
+            advanceTimeBy(CONNECT_MS)
+            // The wait is up; the system binds it as turning on records that it did not: before
+            // the repair that follows takes its lock.
+            onStateRead = { service.value = Any() }
+            runCurrent()
+            assertEquals("no repair, no budget taken", listOf(0, 0), listOf(repairs, log.read().size))
+            assertEquals(null, auto.state.value.repair)
         }
 
     @Test

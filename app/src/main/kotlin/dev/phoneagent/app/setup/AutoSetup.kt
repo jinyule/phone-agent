@@ -243,18 +243,20 @@ internal class AutoSetup(
 
     /**
      * Our service is listed, and the system has not bound it: repairs it (design §4.3), unless the
-     * user did not agree, the app does not hold the permission, the user has not unlocked the
-     * phone, it is being turned on or repaired already, or a repair of this process got stuck, was
-     * refused or found the [budget] spent since it was last bound. With the budget spent, it is
-     * [RepairStage.KEEPS_STOPPING] instead. A bind clears a repair that gave up: one seen after its
-     * stage is written, the watch of the service ([start]) clears; one seen before, while the
-     * repair was still under way, the repair clears itself once it wrote its stage.
+     * service is bound by the time the repair would start, the user did not agree, the app does not
+     * hold the permission, the user has not unlocked the phone, it is being turned on or repaired
+     * already, or a repair of this process got stuck, was refused or found the [budget] spent since
+     * it was last bound. With the budget spent, it is [RepairStage.KEEPS_STOPPING] instead. A bind
+     * clears a repair that gave up: one seen after its stage is written, the watch of the service
+     * ([start]) clears; one seen before, while the repair was still under way, the repair clears
+     * itself once it wrote its stage.
      */
     fun repairStuck(): Job =
         scope.launch {
             synchronized(lock) {
                 val now = current.value
-                val due = now.agreed && !now.busy && now.repair !in GAVE_UP
+                // Bound by now, as after turning on gave up waiting for it: nothing to repair.
+                val due = now.agreed && !now.busy && now.repair !in GAVE_UP && service.value == null
                 if (!due || !held() || !unlocked()) return@launch
                 if (!budget.take()) {
                     current.update { it.copy(repair = RepairStage.KEEPS_STOPPING) }
