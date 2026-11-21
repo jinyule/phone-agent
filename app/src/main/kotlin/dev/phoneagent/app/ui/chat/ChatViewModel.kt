@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.service.TaskService
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.StartOption
@@ -12,7 +13,9 @@ import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 /** What the chat screen can ask for. */
 internal interface ChatActions {
@@ -48,6 +51,8 @@ internal interface ChatActions {
  */
 internal class ChatViewModel(
     private val tasks: TaskController,
+    /** The apps a lost agent display may have left muted, by name; empty for none. */
+    val muted: Flow<List<String>> = flowOf(emptyList()),
     private val startService: () -> Unit,
 ) : ViewModel(),
     ChatActions {
@@ -88,12 +93,15 @@ internal class ChatViewModel(
     }
 
     companion object {
-        /** Builds the view model on the process's task. */
+        /** Builds the view model on the process's task and the app's agent displays. */
         val Factory: ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
-                    ChatViewModel(Tasks.of(app)) { TaskService.start(app) }
+                    ChatViewModel(
+                        Tasks.of(app),
+                        mutedApps(AppSurfaces.of(app), AppNames(app)),
+                    ) { TaskService.start(app) }
                 }
             }
     }

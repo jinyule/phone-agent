@@ -25,6 +25,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.surface.AppSurfaces
+import dev.phoneagent.app.adapters.surface.FakeDevice
+import dev.phoneagent.app.adapters.surface.FakeSource
+import dev.phoneagent.app.adapters.surface.SurfaceConfig
+import dev.phoneagent.app.adapters.surface.helperSurfaces
+import dev.phoneagent.app.adapters.surface.ready
+import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
@@ -33,6 +40,11 @@ import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.ui.chat.ChatTags
 import dev.phoneagent.app.ui.setup.SetupTags
+import dev.phoneagent.core.ids.TaskId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
@@ -51,6 +63,7 @@ private const val STATUS_PX = 24f
 private const val NAVIGATION_PX = 48f
 private const val IME_PX = 200
 
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @RunWith(AndroidJUnit4::class)
 class MainActivityTest {
     @get:Rule
@@ -220,6 +233,25 @@ class MainActivityTest {
             compose.onNodeWithText(context.getString(R.string.settings_broken_title)).assertDoesNotExist()
         }
     }
+
+    @Test
+    fun theChatNamesTheAppsALostDisplayMayHaveLeftMuted() =
+        runTest {
+            val source = FakeSource()
+            val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            surfaces.ready(TaskId("t1"))
+            surfaces.started(TaskId("t1"), "com.mail")
+            source.connect(null)
+            runCurrent()
+            AppSurfaces.install(context, surfaces)
+
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val hint = hasText(context.getString(R.string.muted_apps, "com.mail"))
+                compose.waitUntil(WAIT_MS) { exists(hint) }
+            }
+        }
 
     @Test
     fun aBrokenSettingsFileShowsTheResetPage() {
