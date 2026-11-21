@@ -55,6 +55,9 @@ class WaitNoWindowTest {
     private fun ToolResult.shown(): String = "$status met=${detail("met")} ${text()}"
 
     private companion object {
+        const val HAND_OFF_FAILED =
+            "先用 phone_observe 重读一次。若已等过且这次仍没有可读窗口，调用 end_not_done，cause 用 blocked，summary 说明卡在哪里。"
+        const val PAGE_WAY_OUT = "交接不了，就调用 end_not_done，cause 用 blocked，summary 说明卡在哪里"
         const val UNCHECKED = "等了 1 秒，截止时这块屏没有可读的窗口，条件无法核实：按页面上的提示打开 App、请用户处理或者结束。"
     }
 
@@ -133,9 +136,46 @@ class WaitNoWindowTest {
 
             assertEquals("OK met=true", "${waited.status} met=${waited.detail("met")}")
             assertEquals(
-                "ERROR 切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先 phone_observe 看看现在的画面，再决定。" +
-                    "如果刚等过，重读还是没有可读的窗口，就用 end_not_done(cause=blocked) 结束，说明卡在哪里。",
+                "ERROR 切换屏幕失败：没能把 App 交到用户手上，用户没有接手。$HAND_OFF_FAILED",
                 "${handed.status} ${handed.text()}",
+            )
+        }
+
+    @Test
+    fun `after a failed hand-off a read again with no window ends the turn with the fields the result names`() =
+        runTest {
+            // Wait, hand off (FAILED), observe, then end_not_done as the result and the page say:
+            // cause blocked and a summary; cause alone is not enough.
+            val context =
+                FakeContext(FakeScreen(noWindow), interaction = FakeInteraction(handoffResult = HandoffResult.FAILED))
+            val tools = PhaseOneTools.create(formatter).associateBy { it.def.name }
+
+            suspend fun run(
+                name: String,
+                args: String,
+            ): ToolResult = tools.getValue(name).execute(call(name, args), context)
+
+            val waited = run("phone_wait", """{"condition":"stable","timeoutMs":1000}""")
+            val handed = run("hand_to_user", """{"kind":"other"}""")
+            val observed = run("phone_observe", """{"image":false}""")
+            val bare = run("end_not_done", """{"cause":"blocked"}""")
+            val ended = run("end_not_done", """{"cause":"blocked","summary":"画面一直没有可读的窗口，交接也没成功"}""")
+
+            assertEquals(
+                listOf(
+                    "wait OK",
+                    "hand-off ERROR, names the fields true",
+                    "page names the fields true",
+                    "cause alone INVALID_ARGS",
+                    "ended EndTurn(reason=BLOCKED, summary=画面一直没有可读的窗口，交接也没成功)",
+                ),
+                listOf(
+                    "wait ${waited.status}",
+                    "hand-off ${handed.status}, names the fields ${handed.text().endsWith(HAND_OFF_FAILED)}",
+                    "page names the fields ${observed.text().contains(PAGE_WAY_OUT)}",
+                    "cause alone ${bare.status}",
+                    "ended ${ended.control}",
+                ),
             )
         }
 
