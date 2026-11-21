@@ -333,14 +333,15 @@ internal class AutoSetup(
      * Records where switching ended, [stage]. After a refused write, also the grant asked again of
      * the helper connected now, which it returns, unless that helper was asked again already: once
      * per helper (design §8.1), so a ROM that refuses the write whatever is granted is not asked
-     * round and round.
+     * round and round. Nor while that helper is being asked ([ask]): its answer, granted, turns
+     * accessibility on again, and a write refused then asks it once more.
      */
     private fun settle(stage: SwitchStage): Pair<HelperState.Connected, GrantMark>? =
         synchronized(lock) {
             val now = current.value
             val connected =
                 (helper.value.state as? HelperState.Connected)?.takeIf {
-                    stage == SwitchStage.REFUSED && it.pid != now.regranted
+                    stage == SwitchStage.REFUSED && it.pid != now.regranted && !now.asking(it.pid)
                 }
             if (connected == null) {
                 current.update { it.copy(accessibility = stage) }
@@ -396,6 +397,9 @@ private fun repairStage(result: RepairResult): RepairStage =
         RepairResult.LEFT_OUT -> RepairStage.LEFT_OUT
         RepairResult.REFUSED -> RepairStage.REFUSED
     }
+
+/** Whether the helper of [pid] is being asked for the permission now. */
+private fun AutoSetupState.asking(pid: Int): Boolean = grant == GrantMark(pid, GrantStage.GRANTING)
 
 /** Whether accessibility is being turned on or repaired: both write the list, so only one at a time. */
 private val AutoSetupState.busy: Boolean

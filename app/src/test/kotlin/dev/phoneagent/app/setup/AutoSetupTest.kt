@@ -32,6 +32,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -603,6 +604,69 @@ class AutoSetupTest {
                 }
             }
             assertEquals(1, calls.get())
+        } finally {
+            release.countDown()
+            scope.cancel()
+            threads.shutdown()
+        }
+    }
+
+    @Test
+    fun `a write refused while the helper is still answering does not ask it again until it answered`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val threads = Executors.newFixedThreadPool(2)
+        val scope = CoroutineScope(SupervisorJob() + threads.asCoroutineDispatcher())
+        try {
+            val calls = AtomicInteger()
+            val holds = AtomicBoolean()
+            val switches = AtomicInteger()
+            helper.set(FakeHelperPort.connected(PID))
+            val auto =
+                AutoSetup(
+                    note = note,
+                    helper = lazyOf(helper),
+                    held = { holds.get() },
+                    grantOf = {
+                        SelfGrant {
+                            // Only the first call is held; a later one answers at once, failed.
+                            if (calls.incrementAndGet() > 1) return@SelfGrant GrantResult.FAILED
+                            entered.countDown()
+                            check(release.await(TIMEOUT_S, TimeUnit.SECONDS)) { "the grant was not released" }
+                            GrantResult.GRANTED
+                        }
+                    },
+                    switch = {
+                        switches.incrementAndGet()
+                        SwitchResult.REFUSED
+                    },
+                    repair = { RepairResult.REPAIRED },
+                    unlocked = { true },
+                    budget = noRepairLimit(),
+                    probeScreens = {},
+                    service = MutableStateFlow(null),
+                    connectTimeoutMs = CONNECT_MS,
+                    scope = scope,
+                )
+            auto.start()
+            assertTrue("the helper is answering", entered.await(TIMEOUT_S, TimeUnit.SECONDS))
+            // The permission is there before the answer; turned on again meanwhile, the write is refused.
+            holds.set(true)
+            runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_S)) { auto.reopen().join() } }
+            val meanwhile = auto.state.value
+            assertEquals(
+                "asked once, not once more",
+                listOf(1, 1, SwitchStage.REFUSED, null),
+                listOf(calls.get(), switches.get(), meanwhile.accessibility, meanwhile.regranted),
+            )
+            release.countDown()
+            // Granted: turned on again, refused again, and then that helper is asked once more.
+            runBlocking {
+                withTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_S)) {
+                    auto.state.first { it.grant?.stage == GrantStage.FAILED }
+                }
+            }
+            assertEquals(listOf(2, 2, PID), listOf(calls.get(), switches.get(), auto.state.value.regranted))
         } finally {
             release.countDown()
             scope.cancel()
