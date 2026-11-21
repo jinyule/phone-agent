@@ -38,6 +38,10 @@ import java.io.IOException
  * code therefore decides from [records] or [lastSeq] whether a record was written, never from
  * the exception, and writes after cancellation (stop handling) inside
  * `withContext(NonCancellable)`.
+ *
+ * Giving up ([abandon]): a runtime that stops waiting for its own writes fences the store. The
+ * write that holds the store at that moment runs to its end; every later [append] and [flush],
+ * those already waiting for the store included, throws [SessionWriteException] and writes nothing.
  */
 public class SessionStore private constructor(
     private val codec: SessionCodec,
@@ -52,6 +56,9 @@ public class SessionStore private constructor(
     private val recordList = initial.toMutableList()
     private val invariants = SessionInvariants.after(initial)
     private var failure: String? = null
+
+    @Volatile
+    private var abandoned = false
 
     /** Seq of the last record in the log, including skipped ignorable records; 1 (`task/start`) after [create]. */
     public val lastSeq: Long get() = lastSeqValue
@@ -92,6 +99,15 @@ public class SessionStore private constructor(
             }
         }
 
+    /**
+     * Gives the store up (see the class comment): nothing written after this call reaches the
+     * file, except the write that holds the store now. Never waits; [records] and [close] work as
+     * before.
+     */
+    internal fun abandon() {
+        abandoned = true
+    }
+
     /** Closes the file without flushing. Later appends throw [SessionWriteException]. */
     public suspend fun close(): Unit =
         withContext(NonCancellable) {
@@ -103,12 +119,15 @@ public class SessionStore private constructor(
 
     /**
      * Runs [block] holding the lock, if the store is usable. Waiting for the lock is cancellable,
-     * and a caller cancelled by the time it holds the lock does not run [block].
+     * and a caller cancelled by the time it holds the lock does not run [block]. Whether the store
+     * was given up is read holding the lock: a write that waited for it while the store was given
+     * up does not run either.
      */
     private suspend fun <T> locked(block: suspend () -> T): T {
         mutex.lock()
         try {
             currentCoroutineContext().ensureActive()
+            if (abandoned) throw SessionWriteException("session ${header.sessionId} is not writable: given up")
             failure?.let { throw SessionWriteException("session ${header.sessionId} is not writable: $it") }
             return block()
         } finally {
