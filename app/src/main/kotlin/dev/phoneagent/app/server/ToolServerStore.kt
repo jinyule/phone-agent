@@ -25,14 +25,25 @@ import kotlin.io.encoding.Base64
  * Files are replaced atomically ([writeAtomically]); a write that fails throws [IOException] and
  * leaves the file and [state] as they were. The methods do their file IO on the calling thread, one
  * at a time, and publish what they read or wrote before they return.
+ *
+ * Making it does no disk I/O, so it may be made on the main thread: [filesDir] and [noBackupDir]
+ * are resolved by the first method that reads or writes a file, on its thread (getting either
+ * directory from a Context creates it when missing).
  */
 internal class ToolServerStore(
-    filesDir: File,
-    noBackupDir: File,
+    filesDir: Lazy<File>,
+    noBackupDir: Lazy<File>,
     private val random: SecureRandom = SecureRandom(),
 ) {
-    private val settingsFile = File(filesDir, SETTINGS_PATH)
-    private val digestFile = File(noBackupDir, DIGEST_PATH)
+    /** A store in directories that are already known. */
+    constructor(
+        filesDir: File,
+        noBackupDir: File,
+        random: SecureRandom = SecureRandom(),
+    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), random)
+
+    private val settingsFile by lazy { File(filesDir.value, SETTINGS_PATH) }
+    private val digestFile by lazy { File(noBackupDir.value, DIGEST_PATH) }
     private val current = MutableStateFlow<ToolServerState>(ToolServerState.Loading)
     private var pairings = 0L
 

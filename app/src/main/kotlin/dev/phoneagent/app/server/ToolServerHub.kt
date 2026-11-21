@@ -269,8 +269,11 @@ internal class ToolServerHub(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: ToolServerHub(app, ToolServerStore(app.filesDir, app.noBackupFilesDir), Tasks.of(app))
-                            .also { instance = app to it }
+                        ?: ToolServerHub(
+                            app,
+                            ToolServerStore(lazy { app.filesDir }, lazy { app.noBackupFilesDir }),
+                            Tasks.of(app),
+                        ).also { instance = app to it }
                 }
         }
 

@@ -41,18 +41,33 @@ import java.io.File
  * included: a load can never delete a key that a save running beside it has just written, and
  * the UI and the debug injection cannot interleave saves. A save publishes its settings as part
  * of its writes ([ModelSetup]), so cancelling it never leaves [state] behind what is on disk.
+ *
+ * Making it does no disk I/O, so view model factories may make it on the main thread: [filesDir]
+ * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
+ * directory from a Context creates it when missing).
  */
 internal class ModelServices(
-    filesDir: File,
-    noBackupDir: File,
+    filesDir: Lazy<File>,
+    noBackupDir: Lazy<File>,
     cipher: SecretCipher,
     probeWith: (CredentialResolver) -> ProviderProbe = { OpenAiAdapters(it).probe() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val lock: Mutex = Mutex(),
 ) {
+    /** Services on directories that are already known. */
+    constructor(
+        filesDir: File,
+        noBackupDir: File,
+        cipher: SecretCipher,
+        probeWith: (CredentialResolver) -> ProviderProbe = { OpenAiAdapters(it).probe() },
+        io: CoroutineDispatcher = Dispatchers.IO,
+        lock: Mutex = Mutex(),
+    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, probeWith, io, lock)
+
     /** The keys. */
-    val credentials: CredentialStore = CredentialStore(File(noBackupDir, CREDENTIALS_DIR), cipher, io)
-    private val file = ModelSettingsFile(File(filesDir, ModelSettingsFile.NAME))
+    val credentials: CredentialStore =
+        CredentialStore(lazy { File(noBackupDir.value, CREDENTIALS_DIR) }, cipher, io)
+    private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
     private val setup = ModelSetup(credentials, file, probeWith, io)
     private val current = MutableStateFlow<SettingsState>(SettingsState.Loading)
 
@@ -130,7 +145,7 @@ internal class ModelServices(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: ModelServices(app.filesDir, app.noBackupFilesDir, KeystoreCipher()).also {
+                        ?: ModelServices(lazy { app.filesDir }, lazy { app.noBackupFilesDir }, KeystoreCipher()).also {
                             instance = app to it
                         }
                 }

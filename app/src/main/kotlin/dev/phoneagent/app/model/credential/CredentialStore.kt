@@ -16,7 +16,7 @@ import java.security.MessageDigest
 
 /**
  * The API keys of the configured providers (model-layer §2, §4.1), one file per [SecretRef] in
- * [dir], sealed by [cipher]. The app keeps [dir] in `noBackupFilesDir`, while the non-secret
+ * [directory], sealed by [cipher]. The app keeps it in `noBackupFilesDir`, while the non-secret
  * settings live in `filesDir`: the manifest turns backup and device transfer off, but if settings
  * ever arrive without their keys (a restore, a cleared Keystore), every key reads as
  * [CredentialStatus.UNREADABLE] or [CredentialStatus.MISSING] and the UI asks for it again. A key
@@ -27,12 +27,25 @@ import java.security.MessageDigest
  * open. Files are named by the SHA-256 of the ref and replaced atomically ([writeAtomically]).
  *
  * Keys never reach logs, exception messages or `toString`: failures name the ref only.
+ *
+ * [directory] is resolved when a key is first read, written or listed, not when the store is made:
+ * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status] and
+ * [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
  */
 internal class CredentialStore(
-    private val dir: File,
+    private val directory: Lazy<File>,
     private val cipher: SecretCipher,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : CredentialResolver {
+    /** A store in [dir], which is already known. */
+    constructor(
+        dir: File,
+        cipher: SecretCipher,
+        io: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(lazyOf(dir), cipher, io)
+
+    private val dir: File get() = directory.value
+
     /**
      * Stores [key] under [ref], replacing what was there. Throws when it cannot be sealed (Keystore)
      * or written ([IOException]); the previous file then stays.

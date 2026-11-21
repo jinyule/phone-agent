@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +38,21 @@ class ModelServicesTest {
         File(files, ModelSettingsFile.NAME).writeText(Json.encodeToString(serializer<ModelSettings>(), settings))
 
     private fun reload() = runBlocking { services.reload() }
+
+    @Test
+    fun makingTheServicesGetsNeitherDirectoryUntilTheFirstLoad() {
+        // Getting either directory from a Context creates it: the main thread may not (MainActivity makes these).
+        val filesDir = lazy { files }
+        val noBackupDir = lazy { noBackup }
+        val made = ModelServices(filesDir, noBackupDir, cipher)
+        made.credentials
+        made.state.value
+        assertFalse(filesDir.isInitialized())
+        assertFalse(noBackupDir.isInitialized())
+        runBlocking { made.reload() }
+        assertTrue(filesDir.isInitialized())
+        assertTrue(noBackupDir.isInitialized())
+    }
 
     @Test
     fun noFileIsNoSettingsYet() {

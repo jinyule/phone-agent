@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.util.Locale
 import java.util.UUID
@@ -80,7 +81,10 @@ internal fun productConfig(context: Context): ProductConfig {
  * not told that as a fallback. Runtimes run on [work], under the scope they are given. Blocking
  * calls (storage, screen, catalog, helper, model) must not stay on [work]; each port moves them to
  * the IO dispatcher. One left on [work] could hold up the watch that ends a stop at its deadline.
+ * Making the launcher does no disk I/O (the chat's view model factory makes it on the main thread):
+ * the sessions directory is found on [io] when the first task starts.
  */
+@Suppress("LongParameterList") // Every part after the services has a default; tests name the few they change.
 internal class AppTaskLauncher(
     private val context: Context,
     private val services: ModelServices,
@@ -88,9 +92,10 @@ internal class AppTaskLauncher(
     private val work: CoroutineDispatcher = Dispatchers.Default,
     private val steps: StartSteps = StartSteps(),
     private val leases: SurfaceLeases = SurfaceLeases.PROCESS,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : TaskLauncher {
     private val adapters = OpenAiAdapters(services.credentials)
-    private val storage = sessionStorage(context)
+    private val storage = lazy { sessionStorage(context) }
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
         val (roles, retries) = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
@@ -131,7 +136,7 @@ internal class AppTaskLauncher(
         retries: Int?,
         scope: CoroutineScope,
     ): StartedTask {
-        val session = NewSession.of(storage)
+        val session = NewSession.of(withContext(io) { storage.value })
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val assembly = assemble(model, taskConfig(retries))
         val device = TaskDevice.of(context, plan, task, assembly.analyzer, leases)
