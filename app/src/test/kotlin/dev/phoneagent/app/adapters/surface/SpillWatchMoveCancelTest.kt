@@ -21,8 +21,9 @@ import kotlin.time.Duration.Companion.seconds
  * read throws, no other spill is read again nor moved; the one moved before is muted still; the
  * spills not tried are left to the next look in their window. So are they when the cut comes after
  * the ledger took the arrivals and before the first move (C r5 L1: Codex's C r4 S2, wp04's S1).
- * A start of this app seen only during the first move is matched by the read again before the
- * second, an accepted gap (C r5 L6).
+ * A cancellation that comes as a local read returns is seen before a start of this app is matched
+ * (C r6 C6-1). A start of this app seen only during the first move is matched by the read again
+ * before the second, an accepted gap (C r5 L6).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -303,6 +304,83 @@ class SpillWatchMoveCancelTest {
 
             assertEquals(true, acting.isCancelled)
             assertEquals(listOf(moveFirst), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledAsTheVerdictsReadTheConnectionMatchesNoStartAndLeavesTheSpillToTheNextLook() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r5 S1 aVerdictReadCutBeforeItsResultLeavesTheArrivalToTheNextLook (C r6 C6-1):
+            // the read returns as the caller is cancelled. The action does not return, and the start
+            // of CHAT is not matched with task 7: it still vouches for another arrival of its app.
+            val start = rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+            rig.inner.during = { rig.up(rig.spill) }
+            var caller: Job? = null
+            var reads = 0
+            val watch =
+                rig.watch(this) {
+                    reads++
+                    if (reads == 2) caller?.cancel()
+                    rig.host
+                }
+            var effect: ActionOutcome.Effect? = null
+            val acting = launch { effect = watch.act(rig.tap, null).effect }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals("the effect returned", null, effect)
+            assertEquals(emptyList<String>(), rig.moves)
+            val another = rig.spill.copy(taskId = 9, at = SINCE + 450, seq = 9)
+            assertEquals(
+                "the start matched by the cut look",
+                true,
+                rig.host.userTaps.launchedForUser(another, rig.helper.pid, SurfaceConfig().ownLaunchValidMs),
+            )
+
+            // The start failed: the next look in the window judges task 7 again and moves it back.
+            rig.host.userTaps.revoke(start)
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst), rig.moves)
+        }
+
+    @Test
+    fun aCallerCancelledAsTheNextSpillIsReadAgainMatchesNoStartWithIt() =
+        runTest(timeout = 30.seconds) {
+            // Codex's C r5 S1 aMoveRereadCutBeforeMatchingDoesNotConsumeAStartForTheLaterTask (C r6
+            // C6-1): tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that fits both is made as
+            // task 8 is read again, and the caller is cancelled then. The start is not matched with
+            // task 8: the next look matches it with task 7, oldest first, and moves task 8 back.
+            rig.inner.during = {
+                rig.up(rig.spill)
+                rig.up(rig.spill.copy(taskId = 8, at = SINCE + 400))
+            }
+            var caller: Job? = null
+            var reads = 0
+            val watch =
+                rig.watch(this) {
+                    reads++
+                    if (reads == 5) {
+                        rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
+                        caller?.cancel()
+                    }
+                    rig.host
+                }
+            val acting = launch { watch.act(rig.tap, null) }
+            caller = acting
+
+            acting.join()
+
+            assertEquals(true, acting.isCancelled)
+            assertEquals(listOf(moveFirst), rig.moves)
+            assertEquals(mapOf(CHAT to true), rig.helper.muted)
+
+            rig.system.now = SINCE + 500
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals(listOf(moveFirst, moveSecond), rig.moves)
         }
 
     @Test

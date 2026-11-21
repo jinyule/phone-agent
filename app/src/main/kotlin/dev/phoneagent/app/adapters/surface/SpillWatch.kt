@@ -210,7 +210,9 @@ private class MainDisplayWatch(
      * taking the agent's app among them is unmuted here. One after [watch]'s window is left to the
      * watch it is in. Cut short once the ledger took them (a cancellation, a read that throws),
      * those not judged before are not judged: the next look in their window judges them again
-     * ([SpillLedger.untried]), and the cancellation or the exception goes on.
+     * ([SpillLedger.untried]), and the cancellation or the exception goes on. The caller's coroutine
+     * is checked once the local reads return, before any arrival is matched with a start of this
+     * app, and again before the verdicts are given.
      */
     suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
         val arrivals =
@@ -222,10 +224,12 @@ private class MainDisplayWatch(
             withContext(options.io) { unmuteTaken(fresh) }
             val userTaps = connection()?.userTaps
             val taps = userTaps?.recent().orEmpty()
+            currentCoroutineContext().ensureActive()
             val launched = { arrival: MainArrival -> launchedForUser(userTaps, arrival) }
             SpillJudge
                 .decide(arrivals, watch, system.ownPackage, homes, SpillJudge.Hand(taps, launched))
                 .filter { it.arrival in fresh }
+                .also { currentCoroutineContext().ensureActive() }
         }
     }
 
@@ -281,10 +285,11 @@ private class MainDisplayWatch(
      * those, not the helper's arrivals): one the user tapped at or after it came up, and one this
      * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
      *
-     * The caller's coroutine is checked before each read and before each move: once it is
-     * cancelled, or a read throws, no other spill is read nor moved, one moved before is muted, and
-     * the cancellation or the exception goes on. [tried] counts the spills tried, in order: once
-     * cut short, those after them are not judged ([movedBack]).
+     * The caller's coroutine is checked before each read, after it before the spill is matched
+     * with a start of this app, and before the spill counts as tried, so before its move: once it
+     * is cancelled, or a read throws, no other spill is read nor moved, one moved before is muted,
+     * and the cancellation or the exception goes on. [tried] counts the spills tried, in order:
+     * once cut short, those after them are not judged ([movedBack]).
      *
      * An accepted gap (phase1 §3.8): the read again asks for the spill at hand only. When this app's
      * start of an app with two spills here is seen only as the first one moves, the second one is
@@ -303,8 +308,9 @@ private class MainDisplayWatch(
             currentCoroutineContext().ensureActive()
             val userTaps = connection()?.userTaps
             val tapped = SpillJudge.tappedSince(arrival, userTaps?.recent().orEmpty())
+            currentCoroutineContext().ensureActive()
             val launched = !tapped && launchedForUser(userTaps, arrival)
-            if (!tapped && !launched) currentCoroutineContext().ensureActive()
+            currentCoroutineContext().ensureActive()
             tried.incrementAndGet()
             when {
                 tapped -> {
