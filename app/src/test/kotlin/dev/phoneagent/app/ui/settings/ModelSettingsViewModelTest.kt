@@ -10,8 +10,10 @@ import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.model.openai.ProviderPresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -56,7 +58,7 @@ class ModelSettingsViewModelTest {
         val model = ModelSettingsViewModel(services)
         model.edit(form)
         model.testAndSave()
-        val end = runBlocking { withTimeout(WAIT_MILLIS) { model.run.first { it !is RunState.Testing } } }
+        val end = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
         return end to model
     }
 
@@ -92,8 +94,30 @@ class ModelSettingsViewModelTest {
         assertEquals(RunState.Error, end)
         cipher.sealFailure = null
         model.testAndSave()
-        val again = runBlocking { withTimeout(WAIT_MILLIS) { model.run.first { it is RunState.Done } } }
+        val again = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it is RunState.Done } } }
         assertTrue(again.toString(), (again as RunState.Done).outcome is SetupOutcome.Saved)
+    }
+
+    /** Waits until [model]'s trial waits in [hold]; fails with what its run ended in if that comes first. */
+    private fun awaitHeld(
+        hold: FakeProvider.Hold,
+        model: ModelSettingsViewModel,
+    ) {
+        val ended =
+            runBlocking {
+                withTimeout(HANG_MILLIS) {
+                    val end = async { model.run.first { it !is RunState.Testing } }
+                    try {
+                        select<RunState?> {
+                            hold.arrival.onAwait { null }
+                            end.onAwait { it }
+                        }
+                    } finally {
+                        end.cancel()
+                    }
+                }
+            }
+        check(ended == null) { "the run ended before its trial waited: $ended" }
     }
 
     @Test
@@ -102,25 +126,28 @@ class ModelSettingsViewModelTest {
         val model = ModelSettingsViewModel(services)
         model.edit(form)
         model.testAndSave()
-        check(hold.arrived()) { "the trial never came" }
-        model.edit(model.form.value.copy(mainModel = "newer-model"))
-        val afterEdit = model.form.value.mainModel
-        model.choosePreset(ProviderPresets.DEEPSEEK)
-        val afterPreset = model.form.value.presetId
-        hold.release()
-        val end = runBlocking { withTimeout(WAIT_MILLIS) { model.run.first { it !is RunState.Testing } } }
+        // Collected first, so a run that takes edits meanwhile shows where they went.
+        val whileHeld =
+            try {
+                awaitHeld(hold, model)
+                model.edit(model.form.value.copy(mainModel = "newer-model"))
+                val afterEdit = model.form.value.mainModel
+                model.choosePreset(ProviderPresets.DEEPSEEK)
+                listOf(afterEdit, model.form.value.presetId)
+            } finally {
+                hold.release()
+            }
+        val end = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
         val shownAfterSave = model.form.value.mainModel
         model.edit(model.form.value.copy(mainModel = "newer-model"))
-        // Collected first, so a run that takes edits meanwhile shows where they went.
         assertEquals(
             listOf("main-model", null, "Saved", "main-model", "newer-model"),
-            listOf(
-                afterEdit,
-                afterPreset,
-                (end as? RunState.Done)?.outcome?.javaClass?.simpleName,
-                shownAfterSave,
-                model.form.value.mainModel,
-            ),
+            whileHeld +
+                listOf(
+                    (end as? RunState.Done)?.outcome?.javaClass?.simpleName,
+                    shownAfterSave,
+                    model.form.value.mainModel,
+                ),
         )
     }
 
@@ -180,7 +207,7 @@ class ModelSettingsViewModelTest {
             val model = ModelSettingsViewModel(services)
             model.edit(model.form.value.copy(mainModel = main))
             model.testAndSave()
-            val done = runBlocking { withTimeout(WAIT_MILLIS) { model.run.first { it is RunState.Done } } }
+            val done = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it is RunState.Done } } }
             val settings = ((done as RunState.Done).outcome as? SetupOutcome.Saved)?.settings
             val stored =
                 settings
@@ -209,6 +236,8 @@ class ModelSettingsViewModelTest {
 
     private companion object {
         const val KEY = "sk-test-not-a-real-key"
-        const val WAIT_MILLIS = 10_000L
+
+        /** Ends only a run that hangs: every wait in this class ends at an event, never at this. */
+        const val HANG_MILLIS = 120_000L
     }
 }
