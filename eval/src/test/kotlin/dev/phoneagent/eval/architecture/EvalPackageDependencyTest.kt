@@ -319,7 +319,7 @@ private val ALLOWED_CORE: Map<String, Set<String>?> =
         "metrics" to setOf("session"),
         "web" to emptySet(),
         "device" to setOf("ids"),
-        "mcp" to setOf("protocol"),
+        "mcp" to setOf("ids", "protocol"),
         "remote" to
             setOf(
                 "agent",

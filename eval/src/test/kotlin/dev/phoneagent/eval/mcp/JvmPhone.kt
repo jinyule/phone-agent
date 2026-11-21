@@ -28,6 +28,8 @@ import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.protocol.McpDispatcher
 import dev.phoneagent.core.protocol.McpInstructions
 import dev.phoneagent.core.protocol.McpTool
+import dev.phoneagent.core.protocol.PhoneTasks
+import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.protocol.http.TokenDigest
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerConfig
@@ -58,13 +60,15 @@ import java.util.concurrent.TimeUnit
  * The phone in a JVM: core's real [ToolServer] on a free loopback port, its computer tasks
  * assembled the way the product assembles its agent (the policy and the phase-1 tools the computer
  * is given), driving [screen], in real time. Task n lives in `sessions/pc<n>` of [storage], as
- * task `pc-<n>`; [unattended] is its attendance. Close it after each test.
+ * task `pc-<n>`; [unattended] is its attendance. With [phoneTasks] it also serves the task-level
+ * tools over them, listed last. Close it after each test.
  */
 @Suppress("InjectDispatcher") // Real sockets: the server, the loop and the client need real threads.
 internal class JvmPhone(
     val screen: ScriptedScreen = ScriptedScreen(CHAT),
     unattended: Boolean = false,
     config: ClientConfig = ClientConfig(vision = false),
+    phoneTasks: PhoneTasks? = null,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val parts = assemble(FakeChatModel(info = NO_VISION), PRODUCT)
@@ -119,9 +123,16 @@ internal class JvmPhone(
         ToolServer(
             ToolServerConfig(port = port),
             TokenDigest(TokenDigest.digestOf(TOKEN.reveal())),
-            McpDispatcher(tools.map(McpTool::of), INSTRUCTIONS, Implementation("phoneagent", "test")),
+            McpDispatcher(listed(phoneTasks, config), INSTRUCTIONS, Implementation("phoneagent", "test")),
             tasks,
+            phoneTasks = phoneTasks,
         )
+
+    /** What `tools/list` lists: the computer's tools, then the task-level tools when [phoneTasks] is given. */
+    private fun listed(
+        phoneTasks: PhoneTasks?,
+        config: ClientConfig,
+    ): List<McpTool> = tools.map(McpTool::of) + if (phoneTasks == null) emptyList() else TaskTools.listed(config)
 
     init {
         server.start(scope)
