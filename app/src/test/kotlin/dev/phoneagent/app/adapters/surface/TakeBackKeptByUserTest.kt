@@ -10,6 +10,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -21,6 +22,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * A take-back that moves nothing and leaves the app with the user (WP14 D PR1 r2 M7b): cancelled
@@ -168,6 +171,93 @@ class TakeBackKeptByUserTest {
                 }
 
             assertEquals("HelperCallException, on main 77, $KEPT_ALL", got)
+        }
+
+    /**
+     * The take-back of [ticket] by a caller on [context], cancelled as the helper refuses the move
+     * of 77, as the caller sees it end: returned, its cancellation, or the [IOException] it got.
+     */
+    private suspend fun TestScope.refusedWhileCancelled(
+        surfaces: HelperSurfaces,
+        ticket: HandoffTicket,
+        context: CoroutineContext,
+    ): String {
+        val moves = helper.move
+        lateinit var caller: Job
+        var ended = "not ended"
+        helper.move = { taskId, displayId ->
+            if (taskId == 77) {
+                caller.cancel()
+                false
+            } else {
+                moves(taskId, displayId)
+            }
+        }
+        caller =
+            launch(context) {
+                ended =
+                    try {
+                        surfaces.takeBack(ticket)
+                        "returned"
+                    } catch (failed: IOException) {
+                        failed.javaClass.simpleName
+                    }
+            }
+        // Nothing else ended it: the cancellation reached the caller.
+        caller.invokeOnCompletion { cause ->
+            if (ended == "not ended" && cause is CancellationException) ended = "CancellationException"
+        }
+        caller.join()
+        helper.move = moves
+        return "$ended, cancelled ${caller.isCancelled}"
+    }
+
+    @Test
+    fun aRefusedTakeBackWhoseCallerOnIoWasCancelledEndsInItsCancellation() =
+        runTest {
+            // On io, the block's end does not check the caller.
+            val got = keptAfter { surfaces, ticket, io -> refusedWhileCancelled(surfaces, ticket, io) }
+
+            assertEquals("CancellationException, cancelled true, $KEPT", got)
+        }
+
+    @Test
+    fun aRefusedTakeBackWhoseLookAtTheMainDisplayIsNotAnsweredEndsInTheCallersCancellation() =
+        runTest {
+            // Off io; the look that judges the refusal is not answered, so where the app is is
+            // unknown.
+            val got =
+                keptAfter { surfaces, ticket, _ ->
+                    helper.onCall = unansweredOnce("topTask 0")
+                    refusedWhileCancelled(surfaces, ticket, EmptyCoroutineContext)
+                }
+
+            assertEquals("CancellationException, cancelled true, on main 77, $KEPT_ALL", got)
+        }
+
+    @Test
+    fun aRefusedTakeBackWhoseLookAtTheMainDisplayIsNotAnsweredKeepsItsPackages() =
+        runTest {
+            val got =
+                keptAfter { surfaces, ticket, _ ->
+                    val moves = helper.move
+                    helper.move = { taskId, displayId -> taskId != 77 && moves(taskId, displayId) }
+                    helper.onCall = unansweredOnce("topTask 0")
+                    val ended = endOf { surfaces.takeBack(ticket) }
+                    helper.move = moves
+                    ended
+                }
+
+            assertEquals("HelperCallException, on main 77, $KEPT_ALL", got)
+        }
+
+    /** A hook that makes the helper's next [call] go unanswered, once. */
+    private fun unansweredOnce(call: String): (String) -> Unit =
+        { made ->
+            if (made == call) {
+                helper.onCall = {}
+                throw HelperCallException("$made: the helper is gone", IllegalStateException("gone"))
+            }
         }
 
     /** How [takeBack] ended: the class of the [IOException] it threw. */

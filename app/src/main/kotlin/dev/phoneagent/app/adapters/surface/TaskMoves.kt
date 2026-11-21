@@ -40,7 +40,9 @@ import java.io.IOException
  * [io] included, moves nothing: the app stays with the user. Only a move the helper refused while
  * the app is still on top of the main display is a [ScreenUnavailableException] (it stays with the
  * user); any other failure leaves it unknown where the app is (a plain [IOException]). A refusal is
- * judged in the move's block, so it counts for a caller cancelled meanwhile too. An app that
+ * judged in the move's block, so it counts for a caller cancelled meanwhile too; that caller still
+ * gets its cancellation, not the refusal, nor a look at the main display that went unanswered.
+ * An app that
  * stays with the user has its packages forgotten as for a dropped hand-out (WP14 D PR1 r2 M7b); one
  * whose place is unknown keeps them. Once the helper moved it back, the app's packages are muted
  * again however the take-back ends, a cancellation included, even one that comes while the helper
@@ -153,11 +155,15 @@ internal class TaskMoves(
                 withUser = false
                 moved = held.helper.moveTask(task, held.displayId)
                 // Judged in the block, so that a caller cancelled meanwhile still has it known where
-                // the app is (WP14 D PR1 r3 T2).
+                // the app is; a look that goes unanswered is kept as the failure too, so it cannot
+                // end the block in place of the caller's cancellation.
                 if (!moved) {
                     refused = notBack(held, task).also { withUser = it is ScreenUnavailableException }
                 }
             }
+            // A caller cancelled meanwhile gets its cancellation, not the refusal: on [io] the
+            // block's end does not check it.
+            caller.ensureActive()
             refused?.let { throw it }
             val onTop =
                 withTimeoutOrNull(config.takeBackWaitMs) {
@@ -177,16 +183,28 @@ internal class TaskMoves(
         }
     }
 
-    /** Why a move back the helper refused failed: the app stays with the user only if [task] is still on top there. */
+    /**
+     * Why a move back the helper refused failed: the app stays with the user only if [task] is still
+     * on top there. A look at the main display the helper does not answer is the failure itself
+     * ([HelperCallException]): where the app is is unknown.
+     */
     private fun notBack(
         held: HeldDisplay,
         task: Int,
-    ): IOException =
-        if (held.helper.topTask(Display.DEFAULT_DISPLAY) == task) {
+    ): IOException {
+        val onMain =
+            try {
+                held.helper.topTask(Display.DEFAULT_DISPLAY)
+            } catch (unanswered: HelperCallException) {
+                // Kept as the refusal's failure, not thrown out of the move's block.
+                return unanswered
+            }
+        return if (onMain == task) {
             ScreenUnavailableException("the helper did not move the app back to the agent display")
         } else {
             IOException("the helper refused the move back, but the app is no longer on top of the main display")
         }
+    }
 }
 
 /** [block], a helper call that settles nothing yet: one the helper does not answer makes the display unavailable. */
