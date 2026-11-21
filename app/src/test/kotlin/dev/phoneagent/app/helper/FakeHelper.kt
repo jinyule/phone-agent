@@ -57,6 +57,10 @@ class FakeHelper(
     /** Runs inside [pingBinder], before it answers. */
     var onPing: () -> Unit = {}
 
+    /** Runs inside [asBinder]. */
+    @Volatile
+    var onAsBinder: () -> Unit = {}
+
     fun die() {
         answers = false
         deathDelivered = true
@@ -77,6 +81,11 @@ class FakeHelper(
 
     /** Like a BinderProxy's: only what the death notices said so far. */
     override fun isBinderAlive(): Boolean = !deathDelivered
+
+    override fun asBinder(): IBinder {
+        onAsBinder()
+        return super.asBinder()
+    }
 
     override fun linkToDeath(
         recipient: IBinder.DeathRecipient,

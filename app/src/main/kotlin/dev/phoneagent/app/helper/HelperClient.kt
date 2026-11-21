@@ -4,7 +4,8 @@
  * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
  *
  * Modified by PhoneAgent contributors: admission moved to HandoffAdmission, shutdown of a replaced
- * helper, armed nonces, a status call, listener-based state instead of StateFlow, a liveness check.
+ * helper, armed nonces, a status call, listener-based state instead of StateFlow, a liveness check,
+ * forgetting every helper.
  */
 package dev.phoneagent.app.helper
 
@@ -55,7 +56,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Listeners and `onLaunchNeeded` may run inside that lock. They must not wait for another handoff
  * (in-app launches, WP13, start the helper asynchronously): one they wait for on another thread
- * would deadlock, and one they start on their own thread fails with [IllegalStateException].
+ * would deadlock, and one they start on their own thread fails with [IllegalStateException], as
+ * does [forgetHelpers] called from them.
  *
  * Thread-safe. State changes are queued under the internal lock, in the order they happen, and
  * delivered outside it, one at a time: by the thread that caused the change, or by the thread that
@@ -212,6 +214,31 @@ class HelperClient internal constructor(
         }
     }
 
+    /**
+     * Forgets every helper, for when the user unpairs: every nonce goes, so no running helper can
+     * hand off again until a new launch nonce is issued or armed; the connected helper is told to
+     * shut down, neither its death nor [checkAlive] asks for a launch, and the state becomes
+     * [HelperState.NotConnected] (no change is delivered when it already was). Waits for a handoff
+     * in progress and returns once the helper that handoff replaced was told to shut down too.
+     * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded` of a handoff
+     * (see the class comment).
+     */
+    fun forgetHelpers() {
+        check(!Thread.holdsLock(admitting)) { "helpers cannot be forgotten inside the delivery of a handoff" }
+        synchronized(admitting) {
+            val dropped =
+                synchronized(lock) {
+                    nonces.clear()
+                    connection.also {
+                        connection = null
+                        if (state != HelperState.NotConnected) change(HelperState.NotConnected)
+                    }
+                }
+            deliverChanges()
+            dropped?.let(::retire)
+        }
+    }
+
     /** A stale helper was told to release; a new one is needed unless another is connected. */
     private fun stale(
         reason: HandoffReject,
@@ -261,9 +288,10 @@ class HelperClient internal constructor(
     }
 
     /**
-     * A newer helper was admitted: stop following the old one and tell it to release and exit.
-     * Runs outside [lock], inside [admitting]; a death of [previous] meanwhile is ignored, it is no
-     * longer [connection]. From here on [offer] refuses it, until its Binder dies.
+     * A newer helper was admitted, or [forgetHelpers] forgets [previous]: stop following it and tell
+     * it to release and exit. Runs outside [lock], inside [admitting]; a death of [previous]
+     * meanwhile is ignored, it is no longer [connection]. From here on [offer] refuses it, until its
+     * Binder dies.
      */
     private fun retire(previous: Connection) {
         val binder = previous.core.asBinder()
