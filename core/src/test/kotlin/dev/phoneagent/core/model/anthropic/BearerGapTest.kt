@@ -1,0 +1,176 @@
+package dev.phoneagent.core.model.anthropic
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The gap between `Bearer` and its token, and a quoted token (model-layer §2 rule 4): format
+ * (Cf), control (Cc) and unassigned (Cn) code points count as gap, by code point, besides
+ * White_Space; a token that opens with a quote (after any backslashes) runs to the next same quote,
+ * or to the end of the text. Each rule on text built for it, as [Redactor.text] and
+ * [Redactor.quote] mask it, and on inputs as long as no error body is, in linear time and constant
+ * stack. Characters are built from their code points: tool inputs decode escapes written out.
+ */
+class BearerGapTest {
+    /** A code point between `Bearer` and the token; [type] is its general category on this JVM. */
+    enum class Gap(
+        val point: Int,
+        val type: Byte,
+    ) {
+        /** Mongolian vowel separator: Cf since Unicode 6.3, White_Space before. */
+        MONGOLIAN_VOWEL_SEPARATOR(0x180E, Character.FORMAT),
+        ZERO_WIDTH_SPACE(0x200B, Character.FORMAT),
+        SOFT_HYPHEN(0x00AD, Character.FORMAT),
+
+        /** Cf since Unicode 14; unassigned (Cn) in the Unicode 13 of API 30. */
+        ARABIC_POUND_MARK_ABOVE(0x0890, Character.FORMAT),
+
+        /** Outside the BMP: a surrogate pair. */
+        TAG_SPACE(0xE0020, Character.FORMAT),
+        FILE_SEPARATOR(0x001C, Character.CONTROL),
+        NULL(0x0000, Character.CONTROL),
+        DELETE(0x007F, Character.CONTROL),
+        PADDING_CHARACTER(0x0080, Character.CONTROL),
+        APPLICATION_PROGRAM_COMMAND(0x009F, Character.CONTROL),
+        UNASSIGNED_GREEK(0x0378, Character.UNASSIGNED),
+        NONCHARACTER(0xFDD0, Character.UNASSIGNED),
+        UNASSIGNED_PLANE_3(0x3FFFD, Character.UNASSIGNED),
+    }
+
+    @ParameterizedTest
+    @EnumSource(Gap::class)
+    fun `a token after a format, control or unassigned code point is masked`(gap: Gap) {
+        assertEquals(gap.type.toInt(), Character.getType(gap.point), "$gap is of the category it stands for")
+        val g = text(gap.point)
+        assertAll(
+            { assertEquals("rejected Bearer$g*** here", SHAPES.text("rejected Bearer${g}tok here")) },
+            { assertEquals("rejected Bearer$g*** here", SHAPES.quote("rejected Bearer${g}tok here")) },
+            { assertEquals("Bearer$g$g ***", SHAPES.text("Bearer$g$g tok"), "several, and a space") },
+            { assertEquals("Bearer $g***", SHAPES.text("Bearer ${g}tok"), "after a space") },
+            { assertEquals("Bearer ***", SHAPES.text("Bearer to${g}k"), "inside the token: part of it") },
+        )
+    }
+
+    /** One case of the quote rule: [text] masks to [masked]. */
+    enum class Quoted(
+        val text: String,
+        val masked: String,
+    ) {
+        DOUBLE("Bearer \"tok\" rejected", "Bearer ***\" rejected"),
+        SINGLE("Bearer 'tok' rejected", "Bearer ***' rejected"),
+        ESCAPED("Bearer $BS\"tok$BS\" rejected", "Bearer ***\" rejected"),
+        BACKSLASHES("Bearer $BS$BS$BS'tok' rejected", "Bearer ***' rejected"),
+        SPACES_INSIDE("Bearer \"tok en\" rejected", "Bearer ***\" rejected"),
+        OTHER_QUOTE_INSIDE("Bearer \"it's\" rejected", "Bearer ***\" rejected"),
+        DOUBLE_INSIDE_SINGLE("Bearer 'say \"tok\"' rejected", "Bearer ***' rejected"),
+        NOT_CLOSED("rejected Bearer \"tok and the rest", "rejected Bearer ***"),
+        AFTER_A_RUN("rejected Bearer Bearer \"tok\" here", "rejected Bearer ***\" here"),
+        AFTER_A_FORMAT_GAP("Bearer${text(0x200B)}\"tok\" here", "Bearer${text(0x200B)}***\" here"),
+        AFTER_A_MIXED_GAP("Bearer ${text(0x200B)} \"tok\" here", "Bearer ${text(0x200B)} ***\" here"),
+
+        /** Nothing between the quotes: no quoted token, and no word after the gap either. */
+        EMPTY("Bearer \"\" rejected", "Bearer \"\" rejected"),
+
+        /** The same after a run: its last word is the token, as with nothing after it. */
+        EMPTY_AFTER_A_RUN("rejected Bearer Bearer \"\" here", "rejected Bearer *** \"\" here"),
+
+        /** An empty pair after backslashes: the backslashes are a word, the token. */
+        EMPTY_AFTER_BACKSLASH("Bearer $BS\"\" here", "Bearer ***\"\" here"),
+    }
+
+    @ParameterizedTest
+    @EnumSource(Quoted::class)
+    fun `a quoted token is masked to its closing quote`(case: Quoted) {
+        assertAll(
+            { assertEquals(case.masked, SHAPES.text(case.text), "text") },
+            { assertEquals(case.masked, SHAPES.quote(case.text), "quote") },
+        )
+    }
+
+    /** Model-layer §2, known gaps: without a gap after the word, nothing is masked. */
+    @Test
+    fun `a token right after the word is not masked`() {
+        assertAll(
+            listOf("Bearer\"tok\"", "Bearer:tok", "Bearer=tok", "Bearer'tok'").map { text ->
+                { assertEquals(text, SHAPES.text(text), text) }
+            },
+        )
+    }
+
+    /** Each kind of gap and a quoted token, each alone in a short text. */
+    @Test
+    fun `a token after a format or control character or in quotes is masked`() {
+        val shapes =
+            listOf(
+                "Bearer${text(0x180E)}tok" to "Bearer${text(0x180E)}***",
+                "Bearer${text(0x200B)}tok" to "Bearer${text(0x200B)}***",
+                "Bearer${text(0x001C)}tok" to "Bearer${text(0x001C)}***",
+                "Bearer \"tok\"" to "Bearer ***\"",
+            )
+        assertAll(shapes.map { (text, masked) -> { assertEquals(masked, SHAPES.text(text), text) } })
+    }
+
+    /** A long input of one rule: [text] masks to [masked]. */
+    enum class LongInput(
+        val text: () -> String,
+        val masked: () -> String,
+    ) {
+        FORMAT_GAP(
+            { "Bearer" + text(0x200B).repeat(N) + "tok rest" },
+            { "Bearer" + text(0x200B).repeat(N) + "*** rest" },
+        ),
+        SUPPLEMENTARY_GAP(
+            { "Bearer" + text(0xE0020).repeat(N) + "tok" },
+            { "Bearer" + text(0xE0020).repeat(N) + "***" },
+        ),
+        CONTROL_GAP({ "Bearer" + text(0x001C).repeat(N) + "tok" }, { "Bearer" + text(0x001C).repeat(N) + "***" }),
+        NOT_CLOSED({ "Bearer \"" + "tok ".repeat(N) }, { "Bearer ***" }),
+        PAIRED({ "Bearer \"".repeat(N) }, { "Bearer ***\"".repeat(N / 2) }),
+        ALL_EMPTY({ "Bearer \"\" ".repeat(N) + "tok" }, { "Bearer \"\" ".repeat(N) + "tok" }),
+        BACKSLASHES({ "Bearer " + BS.repeat(N) + "\"tok\" rest" }, { "Bearer ***\" rest" }),
+        BACKSLASHES_NO_QUOTE({ "Bearer " + BS.repeat(N) + " rest" }, { "Bearer *** rest" }),
+        LONG_QUOTED({ "Bearer '" + "x y ".repeat(N) + "' rest" }, { "Bearer ***' rest" }),
+        QUOTED_TOKENS({ "Bearer 'tok' ".repeat(N) }, { "Bearer ***' ".repeat(N) }),
+        RUN_WITH_FORMAT_GAPS({ ("Bearer " + text(0x200B)).repeat(N) + "tok" }, { "Bearer " + text(0x200B) + "***" }),
+        RUN_THEN_QUOTE({ "Bearer ".repeat(N) + "\"tok\"" }, { "Bearer ***\"" }),
+    }
+
+    /**
+     * On a thread of [SMALL_STACK] bytes, within [WITHIN_MS]: a scan that recursed per character,
+     * or went back over the text for each `Bearer`, would fail one or the other.
+     */
+    @ParameterizedTest
+    @EnumSource(LongInput::class)
+    fun `a long input is masked in linear time and constant stack`(case: LongInput) {
+        val input = case.text()
+        val expected = case.masked()
+        val result = AtomicReference<Result<String>>()
+        val thread = Thread(null, { result.set(runCatching { SHAPES.text(input) }) }, "small-stack", SMALL_STACK)
+        thread.isDaemon = true
+        thread.start()
+        thread.join(WITHIN_MS)
+        assertFalse(thread.isAlive, "$case: still masking after $WITHIN_MS ms")
+        assertEquals(expected, result.get().getOrThrow(), "$case")
+    }
+
+    private companion object {
+        val SHAPES = Redactor.SHAPES_ONLY
+
+        /** Backslash, built here: tool inputs decode escapes written out. */
+        val BS = Char(BACKSLASH).toString()
+        const val BACKSLASH = 92
+
+        /** Repeats in a long input: each is far longer than an error body (64 KiB). */
+        const val N = 1 shl 18
+
+        const val SMALL_STACK = 256L * 1024
+        const val WITHIN_MS = 10_000L
+
+        fun text(point: Int): String = String(Character.toChars(point))
+    }
+}

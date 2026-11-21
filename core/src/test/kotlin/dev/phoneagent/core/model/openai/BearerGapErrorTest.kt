@@ -1,0 +1,119 @@
+package dev.phoneagent.core.model.openai
+
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.openai.Kit.base
+import dev.phoneagent.core.model.openai.Kit.enqueueError
+import dev.phoneagent.core.model.openai.Kit.send
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.junit5.StartStop
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+
+/**
+ * A token after a format or control character, or in quotes, as a provider's error shows it:
+ * `Bearer`, then a format or control character or a quote, then a token this request did not send
+ * (model-layer §2 rule 4). In a message field, an error object without one (written back, its escapes escaped
+ * again), an error page that is not JSON, and (the quote only: HTTP refuses control characters in
+ * a header) a redirect target. The token is masked; the words around it stay.
+ */
+class BearerGapErrorTest {
+    @StartStop
+    private val server = Kit.server()
+
+    private fun model(): ChatModel =
+        Kit.adapters(Keys()).unprobed(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities(), Kit.blobs())
+
+    /** Where the provider's text goes. */
+    enum class Place {
+        MESSAGE,
+        NO_MESSAGE,
+        ERROR_PAGE,
+        REDIRECT,
+    }
+
+    /** How `Bearer` and the token are joined, and what is shown for them. */
+    enum class Shape(
+        val text: String,
+        val masked: String,
+    ) {
+        MONGOLIAN_VOWEL_SEPARATOR("Bearer${point(0x180E)}$TOKEN", "Bearer${point(0x180E)}***"),
+        ZERO_WIDTH_SPACE("Bearer${point(0x200B)}$TOKEN", "Bearer${point(0x200B)}***"),
+        FILE_SEPARATOR("Bearer${point(0x001C)}$TOKEN", "Bearer${point(0x001C)}***"),
+        QUOTED("Bearer \"$TOKEN\"", "Bearer ***\""),
+    }
+
+    /** One case: [shape] in [place]. */
+    enum class Cell(
+        val place: Place,
+        val shape: Shape,
+    ) {
+        MESSAGE_MVS(Place.MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
+        MESSAGE_ZWSP(Place.MESSAGE, Shape.ZERO_WIDTH_SPACE),
+        MESSAGE_FS(Place.MESSAGE, Shape.FILE_SEPARATOR),
+        MESSAGE_QUOTED(Place.MESSAGE, Shape.QUOTED),
+        NO_MESSAGE_MVS(Place.NO_MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
+        NO_MESSAGE_ZWSP(Place.NO_MESSAGE, Shape.ZERO_WIDTH_SPACE),
+        NO_MESSAGE_FS(Place.NO_MESSAGE, Shape.FILE_SEPARATOR),
+        NO_MESSAGE_QUOTED(Place.NO_MESSAGE, Shape.QUOTED),
+        ERROR_PAGE_MVS(Place.ERROR_PAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
+        ERROR_PAGE_ZWSP(Place.ERROR_PAGE, Shape.ZERO_WIDTH_SPACE),
+        ERROR_PAGE_FS(Place.ERROR_PAGE, Shape.FILE_SEPARATOR),
+        ERROR_PAGE_QUOTED(Place.ERROR_PAGE, Shape.QUOTED),
+        REDIRECT_QUOTED(Place.REDIRECT, Shape.QUOTED),
+    }
+
+    /** The error of a call answered with [text] in [place]. */
+    private suspend fun failure(
+        place: Place,
+        text: String,
+    ): ModelError {
+        val quoted = JsonPrimitive(text)
+        when (place) {
+            Place.MESSAGE -> server.enqueueError(500, """{"error":{"type":"x","message":$quoted}}""")
+            Place.NO_MESSAGE -> server.enqueueError(500, """{"error":{"type":"x","note":$quoted}}""")
+            Place.ERROR_PAGE -> server.enqueueError(502, "<html>$text</html>")
+            Place.REDIRECT -> server.enqueueError(307, "", "Location" to "https://proxy.example.com/v1?note=$text")
+        }
+        return assertThrows<ModelError> { model().send(Kit.request()) }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Cell::class)
+    fun `a token after a format or control character or in quotes is masked`(cell: Cell) =
+        runTest {
+            val error = failure(cell.place, "upstream: " + cell.shape.text + " rejected")
+            val printed = "${error.message}\n${error.stackTraceToString()}"
+            assertFalse(
+                TOKEN in printed || TOKEN in JsonEscapes.lenientDecode(printed),
+                "$cell: the error shows the token",
+            )
+            val masked = "upstream: " + cell.shape.masked + " rejected"
+            // An error object without a message is shown written back: its escapes escaped again. The
+            // written-back text is masked once more, and that pass takes `***` and the backslash of
+            // the escaped quote after it for a token: the backslash goes too, which only shows less.
+            val writtenBack = cell.place == Place.NO_MESSAGE
+            val shown =
+                if (writtenBack) {
+                    JsonPrimitive(masked).toString().removeSurrounding("\"").replace("***$BS\"", "***\"")
+                } else {
+                    masked
+                }
+            assertTrue(error.message.orEmpty().contains(shown), "$cell: ${error.message}")
+        }
+
+    private companion object {
+        /** The token after `Bearer`, of no credential shape. Assembled so scanners do not take it for one. */
+        const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"
+
+        /** Backslash, built here: tool inputs decode escapes written out. */
+        val BS = Char(BACKSLASH).toString()
+        const val BACKSLASH = 92
+
+        fun point(code: Int): String = String(Character.toChars(code))
+    }
+}

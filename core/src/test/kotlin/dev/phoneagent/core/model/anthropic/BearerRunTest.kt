@@ -8,10 +8,10 @@ import kotlin.random.Random
 
 /**
  * The Bearer rule of [Redactor.text] (model-layer §2 rule 4) on runs longer than any error body,
- * on a run with nothing after it, and on random text against the regular expression fix-list r10
- * S1 gave for the rule, with the whitespace of WP-ICU N3: the same result for every text, without
- * the stack that expression takes for a long run of bearer words. The pieces hold no `sk-` or JWT
- * shape, so only the Bearer rule changes the text.
+ * on a run with nothing after it, and on random text against the rule written as a regular
+ * expression ([RULE]): the same result for every text, without the stack that expression takes for
+ * a long run of bearer words. The pieces hold no `sk-` or JWT shape, so only the Bearer rule changes
+ * the text.
  */
 class BearerRunTest {
     @Test
@@ -45,24 +45,33 @@ class BearerRunTest {
 
     private companion object {
         /**
-         * The rule as fix-list r10 S1 wrote it, with the whitespace of WP-ICU N3: after a bearer word
-         * any of [UNICODE_SPACES], skipped whole; a word ends at ASCII whitespace or `"',;` and is
-         * taken whole. The stack it takes grows with the run.
+         * The rule as a regular expression: after a bearer word a [GAP], skipped whole; a word ends
+         * at ASCII whitespace or `"',;` and is taken whole; a token that opens with a quote, after any
+         * backslashes, runs to the next same quote (kept) or the end, and is a token only when
+         * something stands between. The stack it takes grows with the run.
          */
         val RULE =
             Regex(
-                "(?i)(bearer[$UNICODE_SPACES]++)" +
-                    "(?:$WORD*+(?<=bearer)(?=[$ASCII_SPACES])[$UNICODE_SPACES]++)*$WORD++",
+                "(?i)(bearer$GAP++)" +
+                    "(?:$WORD*+(?<=bearer)(?=[$ASCII_SPACES])$GAP++)*" +
+                    "(?:$BACKSLASHES*+(?:\"[^\"]++|'[^']++)|$WORD++)",
             )
 
         /** Every way to spell the word, parts of it, each character that ends a word, and text. */
         val PIECES =
             listOf("bearer", "Bearer", "BEARER", "bEaReR", "bear", "er", "for", "forbearer", "x", "tok", ":", "é") +
                 listOf(" ", "  ", "\t", "\n", "\r", Char(VT).toString(), Char(FF).toString(), "\\n") +
-                listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), Char(NEL).toString(), "\"", "'", ",", ";")
+                listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), Char(NEL).toString(), "\"", "'", ",", ";") +
+                listOf(ZWSP, MVS, FS, NUL, TAG_SPACE, UNASSIGNED, BACKSLASH).map { String(Character.toChars(it)) }
 
         /** A character of a word: none of ASCII whitespace and `"',;`. */
         const val WORD = "[^$ASCII_SPACES\"',;]"
+
+        /** What stands between a bearer word and its token: White_Space, format, control, unassigned. */
+        const val GAP = "[$UNICODE_SPACES\\p{Cf}\\p{Cc}\\p{Cn}]"
+
+        /** A backslash, as a regex: what may stand before a token's opening quote. */
+        const val BACKSLASHES = "\\\\"
 
         const val SEED = 10
         const val CASES = 300_000
@@ -72,6 +81,15 @@ class BearerRunTest {
         const val RUN = 100_000
         const val VT = 0x0B
         const val FF = 0x0C
+
+        /** Format, control and unassigned code points: gap after a bearer word, part of a word. */
+        const val ZWSP = 0x200B
+        const val MVS = 0x180E
+        const val FS = 0x1C
+        const val NUL = 0x00
+        const val TAG_SPACE = 0xE0020
+        const val UNASSIGNED = 0x0378
+        const val BACKSLASH = 0x5C
 
         /** Whitespace after a bearer word, but part of a word (WP-ICU N3). */
         const val NBSP = 0xA0
