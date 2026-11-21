@@ -204,7 +204,7 @@ class LiveLogSourceTest {
         val cells =
             mapOf<String, () -> String>(
                 "not a directory" to { refusal(temp.resolve("nowhere")) },
-                "stray files [notes.txt]" to {
+                "stray entries: 1" to {
                     refusal(pulled(observeTap).also { it.resolve("notes.txt").writeText("x") })
                 },
                 "live.json is missing" to {
@@ -253,8 +253,8 @@ class LiveLogSourceTest {
                 "keys of the run are in live.json: {{credential:1}} 1 time(s)" to {
                     refusal(pulled(observeTap, manifest = { it.copy(description = "run with $KEY") }))
                 },
-                // Escaped where the check reads the raw text; live.json's decoder spells it out.
-                "{{credential:1}}" to {
+                // Escaped where the check reads the raw text; the refusal does not quote the value.
+                "live.json: pool: not one of its values" to {
                     val escaped = "${BS}u006e" + KEY.drop(1)
                     refusal(manifestEdited(observeTap) { it.replace("\"pool\": \"tuning\"", "\"pool\": \"$escaped\"") })
                 },
@@ -268,19 +268,19 @@ class LiveLogSourceTest {
         val unknown = """{"seq":32,"time":0,"type":"x/unknown","data":{}}"""
         val cells =
             mapOf<String, () -> String>(
-                "Encountered an unknown key 'extra'" to {
+                "live.json: the top level: fields this build does not read: 1" to {
                     refusal(manifestEdited(observeTap) { it.replaceFirst("{", "{\"extra\": 1,") })
                 },
-                "live.json format 2" to
+                "live.json: format: not the format this build reads (1)" to
                     { refusal(manifestEdited(observeTap) { it.replace("\"format\": 1", "\"format\": 2") }) },
-                "live.json: description must not be blank" to {
+                "live.json: description: blank" to {
                     refusal(
                         manifestEdited(
                             observeTap,
                         ) { it.replace(Regex("\"description\": \"[^\"]*\""), "\"description\": \" \"") },
                     )
                 },
-                "session.jsonl: session log line 33" to {
+                "session.jsonl line 33 does not decode" to {
                     refusal(
                         pulled(observeTap, session = { it + "not json\n" }),
                     )
@@ -297,7 +297,7 @@ class LiveLogSourceTest {
                         }),
                     )
                 },
-                "unknown event type 'x/unknown' at seq 32" to
+                "session.jsonl seq 32: a record of a type this build does not know" to
                     { refusal(pulled(observeTap, session = { it + unknown + "\n" })) },
                 "session.jsonl is not as this build writes it, at record seq 3 (inbox/spliced), its layout" to {
                     refusal(pulled(observeTap, session = { it.replace("{\"seq\":3,", "{\"seq\": 3,") }))
@@ -352,7 +352,7 @@ class LiveLogSourceTest {
                         }
                     refusal(pulled(observeTap, session = { edited(it, waits) }))
                 },
-                "seq 3: one input per inbox/spliced" to {
+                "the user side (UserScript) cannot be given again, at seq 3" to {
                     val twice = at(3) { event -> (event as InboxSpliced).let { it.copy(added = it.added + it.added) } }
                     refusal(pulled(observeTap, session = { edited(it, twice) }))
                 },

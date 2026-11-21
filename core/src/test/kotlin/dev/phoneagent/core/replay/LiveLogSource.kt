@@ -165,6 +165,10 @@ class LiveLogSource private constructor(
 
         private const val WAIT = "phone_wait"
 
+        private const val USER_SIDE = "the user side (UserScript) cannot be given again"
+        private const val MODEL_SIDE = "the model side (ModelScript) cannot be given again"
+        private const val DEVICE_SIDE = "the device side (DeviceScript) cannot be given again"
+
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -183,17 +187,20 @@ class LiveLogSource private constructor(
         /**
          * The live session in [dir] (`live.json`, `session.jsonl`, `blobs/`), to record as the fixture
          * [name] with [secrets], the run's keys ([keys]). Fails with [IllegalArgumentException] naming
-         * why it is not imported, never a key (each is redacted from the message):
+         * where and a fixed reason ([LiveDiagnostics]), never the input's text, field names or a
+         * parser's or script's message; the keys are redacted from the whole message, [name] and
+         * [dir] included:
          * - the directory: a stray file, a missing file, a link or a file of another type
          *   ([requireTypes]);
          * - a key anywhere in `live.json` or the log (as written, or JSON-escaped once or twice);
          * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
-         *   as this build writes it (named by line and path, never by its text);
+         *   as this build writes it (named by line or record, and whether a value or the layout);
          * - all at once: a held-out task, mode A, a real device, what replay cannot give again
          *   ([refusals], a request the log cannot tell was sent among them), a field of
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
-         * - what [UserScript], [ModelScript] and [DeviceScript] refuse;
+         * - what [UserScript], [ModelScript] and [DeviceScript] refuse (named by its first seq or
+         *   request);
          * - a blob that is not referenced, missing or does not match its name ([ReplayFiles.blobs]).
          */
         @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
@@ -209,10 +216,9 @@ class LiveLogSource private constructor(
             return try {
                 read(dir, name, secrets, unclassified)
             } catch (refused: IllegalArgumentException) {
-                // A message may quote live.json or the log (a decoded value, an input), where a key
-                // can be spelled with escapes the raw check does not see.
-                val redacted = Credentials.redact(refused.message.orEmpty(), secrets).text
-                throw IllegalArgumentException("$name: not imported from $dir: $redacted")
+                // A reason holds no input text, but the name and the directory are the caller's.
+                val message = "$name: not imported from $dir: ${refused.message.orEmpty()}"
+                throw IllegalArgumentException(Credentials.redact(message, secrets).text)
             }
         }
 
@@ -351,7 +357,9 @@ class LiveLogSource private constructor(
                         .sorted()
                         .toList()
                 }
-            require(stray.isEmpty()) { "stray files $stray (an import directory holds $KNOWN)" }
+            require(stray.isEmpty()) {
+                "stray entries: ${stray.size} (an import directory holds ${KNOWN.joinToString()} only)"
+            }
             requireTypes(dir)
             val manifestText = dir.resolve(MANIFEST).readText()
             val bytes = dir.resolve(ReplayFiles.SESSION).readBytes()
@@ -381,11 +389,14 @@ class LiveLogSource private constructor(
                 assembly = manifest.assembly,
                 device = manifest.device,
                 secrets = secrets,
-                stimuli = UserScript.of(records),
-                expected = FixtureTexts.normalized(log, emptyList(), secrets = secrets).session,
+                stimuli = LiveDiagnostics.script(USER_SIDE) { UserScript.of(records) },
+                expected =
+                    LiveDiagnostics.script("the log does not normalize") {
+                        FixtureTexts.normalized(log, emptyList(), secrets = secrets).session
+                    },
                 requests = requests,
-                script = ModelScript.of(records, requests),
-                steps = DeviceScript.of(records, ReplayOverride()),
+                script = LiveDiagnostics.script(MODEL_SIDE) { ModelScript.of(records, requests) },
+                steps = LiveDiagnostics.script(DEVICE_SIDE) { DeviceScript.of(records, ReplayOverride()) },
                 blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)),
             )
         }
@@ -447,8 +458,9 @@ class LiveLogSource private constructor(
             try {
                 LiveManifest.decode(text)
             } catch (invalid: IllegalArgumentException) {
-                // SerializationException (unknown or missing key, bad value) and failed `require`s alike.
-                throw IllegalArgumentException("$MANIFEST: ${invalid.message}", invalid)
+                // SerializationException (unknown or missing key, bad value) and failed `require`s
+                // alike; their messages quote the input, so the reason is worked out again.
+                throw IllegalArgumentException(LiveDiagnostics.manifest(text), invalid)
             }
 
         /**
@@ -485,8 +497,9 @@ class LiveLogSource private constructor(
                 try {
                     SessionCodec().read(bytes)
                 } catch (unreadable: SessionLogException) {
-                    // Corrupt, an unknown type that is not ignorable, or another format version.
-                    throw IllegalArgumentException("${ReplayFiles.SESSION}: ${unreadable.message}", unreadable)
+                    // Corrupt, an unknown type that is not ignorable, or another format version; the
+                    // message quotes the line, so only its position is kept.
+                    throw IllegalArgumentException(LiveDiagnostics.log(unreadable), unreadable)
                 }
             require(log.skipped.isEmpty()) {
                 "${ReplayFiles.SESSION}: records of unknown types ${log.skipped.map { it.seq }}"
@@ -497,7 +510,8 @@ class LiveLogSource private constructor(
 
         /**
          * Refuses a [raw] log that is not [log] as this build writes it ([FixtureTexts.canonical]):
-         * another format version, or a line written otherwise. Only where it differs is named.
+         * another format version, or a line written otherwise. Only the first line that differs is
+         * named, and whether a value or only the layout differs.
          */
         private fun requireCanonical(
             raw: String,
@@ -509,7 +523,12 @@ class LiveLogSource private constructor(
             val at = (0..maxOf(want.size, got.size)).first { want.getOrNull(it) != got.getOrNull(it) }
             val (a, b) = want.getOrNull(at)?.let(::parsed) to got.getOrNull(at)?.let(::parsed)
             val line = a?.let { FixtureTexts.recordLine(at, it) } ?: "line ${at + 1}"
-            val where = if (a != null && b != null) FixtureTexts.path(a, b) ?: "its layout" else "its text"
+            val where =
+                when {
+                    a == null || b == null -> "its text"
+                    a == b -> "its layout"
+                    else -> "a value"
+                }
             throw IllegalArgumentException(
                 "${ReplayFiles.SESSION} is not as this build writes it, at $line, $where (another build or version)",
             )

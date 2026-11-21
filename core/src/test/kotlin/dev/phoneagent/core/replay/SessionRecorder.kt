@@ -306,7 +306,8 @@ object SessionRecorder {
      * redacted); no key is in a text file of the [staged] fixture, as [Credentials.redact] spells
      * it (what the normalizer does not read, `scenario.json` among them; `blobs/` is not read, its
      * frames are reviewed by hand with the privacy checklist); and [texts]' session is the one
-     * [source] expects. The messages give the files, placeholders and counts, never a key.
+     * [source] expects. The messages give the files, placeholders and counts, never a key, and
+     * for a difference the record, not its text ([FixtureTexts.firstDifferenceAt]).
      */
     private fun checkLive(
         source: RecordingSource,
@@ -333,7 +334,7 @@ object SessionRecorder {
         check(expected == null || expected == texts.session) {
             "${source.name}: run again on the JVM, the session is not the one the phone logged, $dir untouched " +
                 "(another build on the phone, or a device fact the log does not hold): " +
-                FixtureTexts.firstDifference(expected, texts.session, FixtureTexts::recordLine)
+                FixtureTexts.firstDifferenceAt(expected.orEmpty(), texts.session)
         }
     }
 
