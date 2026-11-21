@@ -1,0 +1,205 @@
+package dev.phoneagent.core.replay
+
+import dev.phoneagent.core.agent.AgentLoop
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.TaskRuntime
+import dev.phoneagent.core.agent.UserInput
+import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.StorageAppender
+import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
+import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionLog
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.TaskStopped
+import dev.phoneagent.core.testing.FakeChatModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.exists
+import kotlin.io.path.readLines
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A stop after a steer, in logs the product's loop writes with a fake model, through import and
+ * recording. A stop once the steer was taken, in the next attempt, records as the phone's log. A
+ * stop while a steer was cutting the request off, before the runtime took it, is refused when
+ * loaded: the runtime goes from the cut to taking the steer without waiting for anything, and
+ * replay gives a stop only where the runtime waits. Such a stop was given after the steer's
+ * interrupted reply, which is not one of the stop's own records.
+ */
+@Timeout(60)
+class LiveLogStopsTest {
+    @TempDir
+    lateinit var temp: Path
+
+    private val authored = AuthoredScenarios.STEER_MID_REPLY
+
+    private val scenario =
+        ReplayFiles.scenario(
+            SnapshotMode.fixtures
+                .resolve(authored.name)
+                .resolve(ReplayFiles.SCENARIO)
+                .readText(),
+        )
+
+    private val settings = TaskStarted(scenario.task.level, scenario.task.unattended)
+
+    private fun input(text: String) = UserInput(listOf(Part.Text(text)))
+
+    /** [log] as a session pulled from a phone, with a `live.json` of the scenario's settings. */
+    private fun pulled(log: SessionLog): Path {
+        val dir = Files.createTempDirectory(temp, "pulled-")
+        val manifest =
+            LiveManifest(
+                LiveManifest.FORMAT,
+                LivePool.TUNING,
+                LiveMode.B,
+                emulator = true,
+                "a synthetic session of the stops test",
+                PULLED_COMMIT,
+                scenario.model.capabilities,
+                scenario.assembly,
+                scenario.device,
+            )
+        dir.resolve(LiveLogSource.MANIFEST).writeText(LiveManifest.encode(manifest))
+        dir.resolve(ReplayFiles.SESSION).writeText(FixtureTexts.canonical(log))
+        return dir
+    }
+
+    /** Why [LiveLogSource.load] refused [dir], or `"loaded"` when it did not. */
+    private fun refusal(dir: Path): String =
+        try {
+            LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD, unclassified = emptyList()).let { "loaded" }
+        } catch (refused: IllegalArgumentException) {
+            // What the test checks.
+            refused.message.orEmpty()
+        }
+
+    private fun gitleaks(): Path {
+        val script = temp.resolve("gitleaks")
+        if (!script.exists()) {
+            script.writeText("#!/bin/sh\nexit 0\n")
+            Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"))
+        }
+        return script
+    }
+
+    /**
+     * The user's task; the model streams a prefix and hangs, the user steers, and [stop] stops the
+     * task at its point. [steered] is called as each record is appended, once the steer was given,
+     * with the stop and the record's event.
+     */
+    private suspend fun TestScope.run(
+        model: FakeChatModel,
+        steered: (stop: () -> Unit, last: Any?) -> Unit = { _, _ -> },
+        stop: suspend (TaskRuntime) -> Unit,
+    ): SessionLog {
+        val harness = ReplayHarness(this, scenario, model, authored::screen)
+        lateinit var runtime: TaskRuntime
+        var steer = false
+        val storage =
+            object : StoragePort by harness.storage {
+                override suspend fun openAppender(path: StoragePath): StorageAppender {
+                    val appender = harness.storage.openAppender(path)
+                    return object : StorageAppender by appender {
+                        override suspend fun append(bytes: ByteArray) {
+                            appender.append(bytes)
+                            val last = harness.log().records.last()
+                            if (steer) steered({ runtime.stop(StopCause.USER) }, last.event)
+                        }
+                    }
+                }
+            }
+        val setup = harness.setup.copy(files = SessionFiles(storage, harness.files.dir))
+        runtime = AgentLoop.start(setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
+        runtime.followup(input("看看微信里有谁"))
+        model.awaitStarted(1)
+        steer = true
+        runtime.steer(input("只要告诉我有没有张三"))
+        stop(runtime)
+        runtime.phase.first { it is Phase.Stopped }
+        assertTrue(harness.uncaught.isEmpty(), harness.uncaught.toString())
+        return harness.log()
+    }
+
+    private fun seqOf(
+        log: SessionLog,
+        what: (Any) -> Boolean,
+    ): Long = log.records.last { what(it.event) }.seq
+
+    @Test
+    fun `a stop after the steer was taken, in the next attempt, records as the phone's log`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).hangs("我先").hangs("再看")
+            log =
+                run(model) { runtime ->
+                    model.awaitStarted(2)
+                    runtime.stop(StopCause.USER)
+                }
+        }
+        val interrupted = log.records.mapNotNull { (it.event as? AssistantMessage)?.takeIf { m -> m.interrupted } }
+        assertEquals(listOf(1, 2), interrupted.map { it.attempt }, "the steer's prefix, then the stop's")
+        val source = LiveLogSource.load(pulled(log), NAME, KEYS, SAME_BUILD, unclassified = emptyList())
+        val dir = temp.resolve("sessions").resolve(NAME)
+        runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
+        assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
+        assertEquals(2, dir.resolve(ReplayFiles.REQUESTS).readLines().size, "the two requests the phone sent")
+    }
+
+    @Test
+    fun `a stop right after a steer cut the reply off is refused, and was given after that reply`() {
+        lateinit var log: SessionLog
+        var stopped = false
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).hangs("我先").hangs("再看")
+            val atTheCut = { stop: () -> Unit, last: Any? ->
+                if (!stopped && last is AssistantMessage && last.interrupted) {
+                    stopped = true
+                    stop()
+                }
+            }
+            log = run(model, atTheCut) {}
+        }
+        assertTrue(stopped, "the stop came as the steer's interrupted reply was written")
+        val reply = seqOf(log) { it is AssistantMessage }
+        val stop = UserScript.of(log.records).filterIsInstance<Stimulus.Stop>().single()
+        assertEquals(reply, stop.after, "where the stop was given")
+        val dir = pulled(log)
+        assertEquals("$NAME: not imported from $dir: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+    }
+
+    @Test
+    fun `a stop given with a steer, before the steer cut anything, is refused`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).hangs("我先")
+            log = run(model) { runtime -> runtime.stop(StopCause.USER) }
+        }
+        val dir = pulled(log)
+        assertEquals("$NAME: not imported from $dir: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+    }
+
+    private companion object {
+        const val NAME = "stops"
+        val KEYS = listOf("not-a-real-key")
+
+        /** The fixed reason a stop in a steer's cut is refused with. */
+        const val CUT =
+            "a stop while a steer was cutting the request off, before the runtime took it: replay gives a stop " +
+                "only where the runtime waits"
+    }
+}

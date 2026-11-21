@@ -212,26 +212,37 @@ object UserScript {
      * Where the stop at [index] was given: the record before the ones the stop itself writes
      * (`AgentLoop` shutdown: the inbox cleared, an interrupted reply, the prompt withdrawn, an
      * action cut off, the open calls CANCELLED, the step and the turn closed, `task/stopped`).
+     * The stop clears the inbox before it writes the rest: a record before its clear is the
+     * stop's only when it is an action cut off, so the interrupted reply of a steer that the stop
+     * then cleared is where the stop was given, not one of its records.
      */
     private fun stopAnchor(
         records: List<SessionRecord>,
         index: Int,
     ): Long {
         var at = index - 1
-        while (at >= 0 && writtenByStop(records[at].event)) at--
+        var cleared = false
+        while (at >= 0 && writtenByStop(records[at].event, cleared)) {
+            cleared = cleared || records[at].event is InboxSpliced
+            at--
+        }
         return records.getOrNull(at)?.seq ?: 0
     }
 
-    private fun writtenByStop(event: SessionEvent): Boolean =
+    private fun writtenByStop(
+        event: SessionEvent,
+        cleared: Boolean,
+    ): Boolean =
         when {
+            event is ScreenActed -> cutOff(event.outcome)
+            event is ScreenLaunched -> cutOff(event.outcome)
+            cleared -> false
             event is TurnEnded -> event.reason == TurnEndReason.STOPPED
             event is StepEnded -> event.outcome == StepOutcome.CANCELLED
             event is ToolResultRecorded -> event.result.status == ToolStatus.CANCELLED
             event is PromptWithdrawn -> true
             event is AssistantMessage -> event.interrupted
             event is InboxSpliced -> event.added.isEmpty() && event.removed > 0
-            event is ScreenActed -> cutOff(event.outcome)
-            event is ScreenLaunched -> cutOff(event.outcome)
             else -> false
         }
 

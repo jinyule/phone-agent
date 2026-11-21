@@ -10,6 +10,8 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.InboxEntryKind
+import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionCodec
@@ -23,6 +25,7 @@ import dev.phoneagent.core.session.SideResponse
 import dev.phoneagent.core.session.StepEnded
 import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.TurnEndReason
@@ -319,6 +322,7 @@ class LiveLogSource private constructor(
             }
             refused += unplaced(records)
             refused += unfinished(records)
+            refused += stopsInSteer(records)
             val models = records.mapNotNull { (it.event as? RequestHeader)?.let(::refOf) }.distinct()
             if (models.isEmpty()) refused += "no request/header: the log sent no request"
             if (models.size > 1) {
@@ -459,6 +463,54 @@ class LiveLogSource private constructor(
                     .takeIf { (last.event as? TurnEnded)?.reason == TurnEndReason.STOPPED },
             )
         }
+
+        /**
+         * The stops of [records] that came while a steer was cutting a request off, before the
+         * runtime took it, at the `task/stopped`: the steer's `inbox/spliced` came while an attempt
+         * waited for its outcome, and no `user/message` took it before the stop cleared it. The
+         * runtime goes from a steer's cut to taking it without waiting for anything, and replay
+         * gives a stop only where the runtime waits: it cannot put the stop back there.
+         */
+        private fun stopsInSteer(records: List<SessionRecord>): List<String> {
+            val refused = mutableListOf<String>()
+            var waiting = false
+            var cutting = false
+            for (record in records) {
+                val event = record.event
+                if (event is TaskStopped && cutting) {
+                    refused += "seq ${record.seq}: a stop while a steer was cutting the request off, before the " +
+                        "runtime took it: replay gives a stop only where the runtime waits"
+                }
+                val steer = event is InboxSpliced && event.added.any { it.kind == InboxEntryKind.STEER }
+                cutting = if (steer) cutting || waiting else cutting && cutGoesOn(event)
+                waiting = waits(event, waiting)
+            }
+            return refused
+        }
+
+        /**
+         * Whether a steer's cut goes on past [event]: not once a `user/message` took the steer, a
+         * reply came in full (its steer waits for the step's end), the attempt failed or the task
+         * stopped.
+         */
+        private fun cutGoesOn(event: SessionEvent): Boolean =
+            when {
+                event is UserMessage -> event.kind != UserMessageKind.USER
+                event is AssistantMessage -> event.interrupted
+                else -> event !is AssistantAttempt && event !is TaskStopped
+            }
+
+        /** Whether an attempt waits for its outcome after [event], given whether one did before. */
+        private fun waits(
+            event: SessionEvent,
+            waiting: Boolean,
+        ): Boolean =
+            when {
+                event is StepStarted || event is RequestRetry -> true
+                event is UserMessage -> waiting || event.kind == UserMessageKind.USER
+                event is AssistantMessage || event is AssistantAttempt || event is StepEnded -> false
+                else -> waiting
+            }
 
         private fun condition(event: ToolCallRecorded): String? =
             (event.call.args["condition"] as? JsonPrimitive)?.content
