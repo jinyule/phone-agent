@@ -362,22 +362,38 @@ data class WireProfile(
 
 ### 4.2 ChatGPT 订阅账号：采用官方的 "Sign in with ChatGPT" token sharing
 
-OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"的 App，让 Plus/Pro 用户用套餐额度调用 Responses 接口。用户可以给每个 App 设每周用量上限。Mika 和 pi 的 `openai-chatgpt.ts` 用的就是它。
+OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"的 App，让 Plus/Pro 用户用套餐额度调用 Responses 接口。用户可以给每个 App 设每周用量上限（10%–100%，可选到上限后用不用 credits）；Plus 的 5 小时限额由所有 App 共用，Pro 没有 5 小时限额。Mika 和 pi 的 `openai-chatgpt.ts` 用的就是它。
 
-**登录流程**（按官方文档加 Mika 的实现）：
+下面按官方文档（Sign in with ChatGPT 的 token sharing 各页，2026-11-21 核对）写，以官方为准；端点另外实取了 `https://auth.openai.com/.well-known/openid-configuration`。
 
-1. **本机标识 `ext_agent_host_id`**：每台设备生成一次，之后一直用。格式可以是 `urn:uuid:…`，官方更推荐 `urn:ietf:params:oauth:jwk-thumbprint:…`。它**不是凭据**。
-2. **第一次登录**：`client_id=dynamic_agent_client` + `agent_name_hint=<App 名>`。回调里会给出**这个用户专属的 client_id**，必须**在换令牌之前存下**；之后的登录、换令牌、刷新都用它。
-3. 每次登录都重新生成 state、nonce 和 PKCE（S256）。scope 是 `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`，`resource=https://api.openai.com/v1`。
-4. **回调**：在 App 里起一个只绑定 `127.0.0.1` 随机端口的本机服务，地址是 `http://127.0.0.1:<port>/auth/callback`。授权页**用 Custom Tabs 打开，不用 WebView**（RFC 8252；而且 Google 账号登录会拦截 WebView）。只接收 state 对得上的回调，超时或取消就关闭服务。
-5. **换令牌后验证 ID 令牌**：用 JWKS 做 RS256 验签，核对 iss、aud（= client_id）、exp 和 nonce；授予的 scope 里**必须有 `chatgpt.tokens.use.direct`**，否则提示"这个账号或套餐不支持"。
-6. **刷新**：带锁的 TokenSource 在令牌过期前 2–3 分钟刷新，换来的刷新令牌一起保存。遇到 `invalid_grant` 这类终止性错误，清掉令牌，用原来的 client_id 重新登录。
-7. **退出登录**：先在服务端撤销令牌，再清本地数据；保留 client_id 和本机标识。
-8. **调用**：Bearer access token → `https://api.openai.com/v1/responses`，套餐模式的约束见 §3.2。模型从 `/v1/models` 列出。
-9. **UI**：在添加服务商的地方放"使用 ChatGPT 继续"卡片；第一次登录后说明一次"用量计入你的 ChatGPT 套餐"；在显眼的位置放"管理用量"入口（指向 `chatgpt.com/settings/usage`，这也是 DevKit 的要求）。
+**端点**：issuer `https://auth.openai.com`；授权 `https://auth.openai.com/api/accounts/authorize`；换令牌和刷新 `https://auth.openai.com/api/accounts/oauth/token`；撤销用 discovery 的 `revocation_endpoint`（实取为 `https://auth.openai.com/api/accounts/oauth/revoke`）；JWKS `https://auth.openai.com/.well-known/jwks.json`。discovery 里签名算法只有 RS256，PKCE 只有 S256。
+
+**登录流程**：
+
+1. **本机标识 `ext_agent_host_id`**：第一次登录之前生成并保存，之后一直用，每台主机不同。格式是 `urn:uuid:…`、`urn:ietf:params:oauth:jwk-thumbprint:…`（官方更推荐）或 `did:key:…`（只能是 did:key）。不能用邮箱、用户 ID 这类能识别用户的值。它**不是凭据**，OpenAI 目前也不验私钥。
+2. **授权请求**：`response_type=code`；每次都发 `ext_agent_host_id`；每次登录都重新生成 state、nonce 和 PKCE（S256，`code_challenge` 是不带填充的 base64url）；scope 是 `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`，`resource=https://api.openai.com/v1`；每个参数值都 URL 编码。
+   - 第一次注册：`client_id=dynamic_agent_client`，加 `agent_name_hint=<App 的真实名字>`（各安装一致，只在第一次注册时发）。`dynamic_agent_client` 只是注册入口，不能当成签发的 client_id 保存。
+   - 以后登录：用保存的 client_id，不发 `agent_name_hint`；带 `id_token_hint`（上次成功登录的 ID 令牌，过期了也行；退出登录后不发），可以带 `login_hint`（验证过的邮箱）。带 `id_token_hint` 时跳过账号选择页。两个提示都不作身份依据。
+3. **回调**：在 App 里起一个只绑定 `127.0.0.1` 随机端口的本机服务，地址是 `http://127.0.0.1:<port>/auth/callback`（路径必须是 `/auth/callback`，不能换成 `localhost`，只有端口可以变）。先开监听再开浏览器；授权页**用 Custom Tabs 打开，不用 WebView**（RFC 8252；而且 Google 账号登录会拦截 WebView）。只接收 state 对得上的回调，超时或取消就关闭服务。
+   - 第一次注册的回调必须带签发的 `client_id`，没有就算注册没完成。它先只属于这次尝试，验完 ID 令牌、绑定到账号以后才成为注册。
+   - 再次登录的回调可能不带 client_id，就用这次请求的那个；带了但和请求的不一致，就拒绝，不能替换现有注册。
+   - 回调带 `error=access_denied` 时先核对 state，然后结束这次尝试，不换令牌，已有的注册照旧。
+4. **换令牌**：带同一个 `resource` 和**完全相同**的 `redirect_uri`。
+5. **验证 ID 令牌**：用 JWKS 做 RS256 验签，核对 iss、aud（可以是数组，要含 client_id）、exp、iat 和 nonce，用验证过的 `sub` 作身份；`sid` 出现时必须是非空字符串。已有账号重新登录时，新身份必须和选中的账号一致，才替换凭据。
+   - 套餐权限看**令牌响应**里的 scope，不看回调里的。没有 `chatgpt.tokens.use.direct` 时**保留登录**、标记"套餐用量未开启"、不发推理请求，给"开启套餐用量"和"改用 API Key"两个选择。重新请求时用保存的 client_id 和完整 scope；在 `force_reconsent=true` 确认上线之前用 `prompt=consent`，而且只在用户要开启套餐时用，不是每次登录都强制同意。
+6. **刷新**：表单 POST，`grant_type=refresh_token`、签发的 client_id、`refresh_token`、`resource`，**不带 scope**。访问令牌 1 小时，刷新令牌 30 天，每次刷新换一个新的 30 天刷新令牌。同一个注册的刷新串行进行，访问令牌、到期时间、scope 和新的刷新令牌一起替换。刷新响应可以不带 ID 令牌；带了就同样验签，身份（iss、sub、aud）必须和原来的注册一致。`earliest_refresh_at` 文档只列了名字，没写语义，不用它决定何时刷新。
+   - 终止性错误有 6 个：`invalid_grant`、`invalid_refresh_token`、`token_expired`、`refresh_token_expired`、`refresh_token_invalidated`、`refresh_token_reused`。遇到它们清掉令牌、保留注册，用原来的 client_id 重新登录。`invalid_client` 是客户端配置错误，单独处理。
+   - 刷新结果不明（可能已经送达、响应被截断、5xx、成功响应不合法、重启后发现刷新没做完）时，不再发 Bearer，保留注册，要求用原 client_id 重新授权。只有能证明请求一个字节都没发出时，才当作没刷新过。理由：OpenAI 不承诺刷新可以重放，刷新令牌轮换的重用检测可能让整条续期链失效。
+7. **退出登录**：先停发令牌，再在服务端撤销，再清本地。撤销是表单 POST：`token=<刷新令牌>`、`token_type_hint=refresh_token`、client_id；空的 200 就是成功，令牌本来就失效了也是 200；网络失败或 5xx 退避重试。没确认也完成本地退出，并告诉用户服务端没确认、可以去 ChatGPT 设置里断开。清掉访问、刷新**和 ID 令牌**（之后不发 `id_token_hint`），保留注册（client_id）和本机标识；撤销不会删掉注册。用户在 ChatGPT 里断开 App 时不会通知我们，只能从请求或刷新失败发现。
+8. **调用**：Bearer access token → `https://api.openai.com/v1/responses`，令牌只发往这个地址（§3.2"实现约定"），套餐模式的约束见 §3.2。模型从 `https://api.openai.com/v1/models` 列出：`models` 数组，只列 `visibility` 为 `"list"` 的条目，保持服务端顺序，界面显示 `display_name`，请求里的 `model` 用 `slug`；切换账号后重新拉列表。错误按官方 *Errors and recovery* 分类（§3.2）：准入错误可能只有 `{"detail":"…"}`，没有 `error` 对象；结构化错误码各有处理方式；临时故障不清凭据；保留状态码、响应体形状、错误码和 request id 作诊断。
+9. **UI**（官方 UI/UX 规范）：按钮文字 **Continue with ChatGPT**，用批准的 OpenAI 品牌素材；第一次登录后说明 **You're using your ChatGPT plan** 加 **Got it**，只出现一次；用套餐时在输入框或模型选择旁显示 **Using ChatGPT plan** 和 **Manage usage**（指向 `chatgpt.com/settings/usage`）；用量到上限时 **Manage usage** 是主操作。
+
+**多个账号**：每个注册的 client_id 和凭据分开存；邮箱可能相同，用稳定的标签区分，显示当前用的是哪个；切换账号不需要退出别的账号；一个注册的 client_id 不能和另一个注册的令牌混用。
+
+**凭据安全**：令牌不进 URL、日志、分析数据和客服记录；带 `id_token_hint` 的授权地址也不进日志和诊断。
 
 **适用范围的风险（需要你拍板）**：
-- 官方文档的适用对象是"**open-source and locally hosted apps**"。付费或远程托管的 App 要先填 interest form。
+- 官方文档的适用对象仍是"**open-source and locally hosted apps**"。付费或远程托管的 App 要先填 interest form。"Request a client ID" 页的候补名单是给网站登录（固定 client_id）的商业伙伴用的；开源 App 的动态注册不需要 client secret，也不需要合作方 API key。
 - 文档**没有提到移动端 App**。
 - DevKit 的代码用的是**非商业许可**，所以**不要复制 DevKit 的代码**，按文档自己实现即可（可以参考 Apache-2.0 的 Mika）。
 
