@@ -5,8 +5,10 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -69,29 +71,109 @@ class CallToolResultTest {
         }
 
     @Test
-    fun `details never leave the phone`() =
+    fun `details never leave the phone, but for where the screen is`() =
         runTest {
             val result =
                 ToolResult(
                     ToolStatus.OK,
-                    listOf(Part.Text("ok")),
+                    listOf(Part.Text("screen s9 · …")),
                     details =
                         buildJsonObject {
                             put(ToolResult.SCREEN, "s9")
+                            putScreenPart(0, ScreenForm.PAGE)
                             put("card", "secret detail")
                         },
                 )
-            val json =
-                CallToolResult
-                    .of(
-                        ToolResultRecorded(call, "phone_tap", result),
-                        task,
-                    ) { null }!!
-                    .toJson()
-                    .toString()
-            assertEquals(false, "secret detail" in json, json)
-            assertEquals(false, "s9" in json, json)
+            val projected =
+                CallToolResult.of(ToolResultRecorded(call, "phone_tap", result), task) { null }!!
+            val json = projected.toJson().toString()
+            assertEquals(false, "secret detail" in json || "card" in json, json)
+            assertEquals(
+                setOf(CallToolResult.STATUS, CallToolResult.TASK, CallToolResult.CALL, CallToolResult.SCREEN),
+                projected.meta.keys,
+            )
         }
+
+    @Test
+    fun `a page names its snapshot, the index of the text that shows it, and its form`() =
+        runTest {
+            val result =
+                ToolResult(
+                    ToolStatus.OK,
+                    listOf(
+                        Part.Text("已打开设置。"),
+                        Part.Text("screen s4 · …"),
+                        Part.Image(blob, "image/png", 10, 20),
+                        Part.Text("提示"),
+                    ),
+                    details =
+                        buildJsonObject {
+                            put(ToolResult.SCREEN, "s4")
+                            putScreenPart(1, ScreenForm.PAGE)
+                        },
+                )
+            val projected = CallToolResult.of(ToolResultRecorded(call, "phone_launch", result), task) { png }!!
+            assertEquals(
+                Json.parseToJsonElement("""{"snapshot":"s4","part":1,"form":"page"}"""),
+                projected.meta[CallToolResult.SCREEN],
+            )
+            assertEquals(ContentBlock.Text("screen s4 · …"), projected.content[1], "the same index in the content")
+        }
+
+    @Test
+    fun `a diff names its snapshot, its text and its form`() =
+        runTest {
+            val result =
+                ToolResult(
+                    ToolStatus.OK,
+                    listOf(Part.Text("screen s5 · 与 s4 相比"), Part.Text("已点击 @e2。")),
+                    details =
+                        buildJsonObject {
+                            put(ToolResult.SCREEN, "s5")
+                            putScreenPart(0, ScreenForm.DIFF)
+                        },
+                )
+            val projected = CallToolResult.of(ToolResultRecorded(call, "phone_tap", result), task) { null }!!
+            assertEquals(
+                Json.parseToJsonElement("""{"snapshot":"s5","part":0,"form":"diff"}"""),
+                projected.meta[CallToolResult.SCREEN],
+            )
+        }
+
+    @Test
+    fun `a note names its text and its form, and no snapshot`() =
+        runTest {
+            val result =
+                ToolResult(
+                    ToolStatus.OK,
+                    listOf(Part.Text("已点击 @e2。"), Part.Text("（动作后没能读到屏幕）")),
+                    details = buildJsonObject { putScreenPart(1, ScreenForm.NOTE) },
+                )
+            val projected = CallToolResult.of(ToolResultRecorded(call, "phone_tap", result), task) { null }!!
+            assertEquals(
+                Json.parseToJsonElement("""{"part":1,"form":"note"}"""),
+                projected.meta[CallToolResult.SCREEN],
+            )
+        }
+
+    @Test
+    fun `a result no text of which shows a screen names none`() =
+        runTest {
+            val named = buildJsonObject { put(ToolResult.SCREEN, "s4") }
+            for (details in listOf(null, buildJsonObject { put("outcome", "ok") }, named)) {
+                val result = ToolResult(ToolStatus.OK, listOf(Part.Text("已点击。")), details = details)
+                val projected = CallToolResult.of(ToolResultRecorded(call, "phone_tap", result), task) { null }!!
+                assertNull(projected.meta[CallToolResult.SCREEN], "$details")
+            }
+        }
+
+    @Test
+    fun `the screen's names are the ones the client is told`() {
+        assertEquals("dev.phoneagent/screen", CallToolResult.SCREEN)
+        assertEquals("snapshot", CallToolResult.SCREEN_SNAPSHOT)
+        assertEquals("part", CallToolResult.SCREEN_PART)
+        assertEquals("form", CallToolResult.SCREEN_FORM)
+    }
 
     @Test
     fun `a missing blob leaves no result at all`() =

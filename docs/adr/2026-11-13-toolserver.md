@@ -61,12 +61,10 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 
 - 逐个 Part 对应，Text 变 text 块，Image 变 base64 的 image 块，顺序不变；
 - `isError` 等于 `status != OK`；
-- `_meta` 只带 `dev.phoneagent/status`、`task`、`call` 三个键；
-- `details` 和 `control` 不出手机；
+- `_meta` 带 `dev.phoneagent/status`、`task`、`call` 三个键；结果里有一段文字显示屏幕时，再加 `dev.phoneagent/screen`：`{snapshot, part, form}`，分别是快照 id（note 没有）、这段文字在 `content` 里的下标、`page`/`diff`/`note`。电脑端按它只裁掉旧屏幕那一段；
+- `details` 的其他内容和 `control` 不出手机；
 - 图片的 blob 读不到时不回结果（`-32603`），也不另编文字。
 - 禁止截屏（SECURE）的页面：结果里有页面的文字（打码照旧），没有图，vision 关着也一样。这和 App 里的模型看到的是同一份投影：D12 只要求截图不发给电脑，不扣下文字。
-
-**屏幕元数据**：等 WP17 B1 的 `screenPart` 合入后，`_meta` 再加 `dev.phoneagent/screen`（D11）。
 
 **agent 包一行不改**。电脑的调用归到一个按令牌建的"电脑任务"：它是普通任务，有自己的 TaskId 和 session 日志，占唯一的任务槽。
 

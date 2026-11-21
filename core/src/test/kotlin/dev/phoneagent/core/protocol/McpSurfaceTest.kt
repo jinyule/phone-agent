@@ -1,13 +1,22 @@
 package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.McpExchanges.meta
 import dev.phoneagent.core.screen.ScreenFormatter
+import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.Golden
 import dev.phoneagent.core.testing.Screens
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolGroup
+import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import dev.phoneagent.core.tools.PhaseOneTools
 import dev.phoneagent.core.tools.SystemPrompt
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -93,10 +102,12 @@ class McpSurfaceTest {
     }
 
     @Test
-    fun `exchanges`() {
-        val text = EXCHANGES.joinToString("\n\n") { (title, post) -> render(title, post) }
-        Golden.assertMatches("mcp/exchanges.expected.txt", text)
-    }
+    fun `exchanges`() =
+        runTest {
+            val sample = CallToolResult.of(SAMPLE_RECORD, TaskId("task-1")) { null }!!
+            val text = EXCHANGES.joinToString("\n\n") { (title, post) -> render(title, post, sample) }
+            Golden.assertMatches("mcp/exchanges.expected.txt", text)
+        }
 
     @Test
     fun `client texts`() {
@@ -119,9 +130,11 @@ class McpSurfaceTest {
 
     private fun result(outcome: McpOutcome): JsonElement = Json.parseToJsonElement((outcome as McpOutcome.Reply).body)
 
+    /** [post] and the server's answer to it, a call answered with [sample]. */
     private fun render(
         title: String,
         post: McpPost,
+        sample: CallToolResult,
     ): String {
         val headers =
             listOfNotNull(
@@ -146,23 +159,27 @@ class McpSurfaceTest {
                 is McpOutcome.Call -> {
                     "= call ${outcome.tool} ${outcome.arguments} in ${outcome.version.wire}, " +
                         "progress token ${outcome.progressToken?.toJson()}, client ${outcome.client}\n" +
-                        "< ${McpExchanges.dispatcher.callResult(outcome, SAMPLE_RESULT)}"
+                        "< ${McpExchanges.dispatcher.callResult(outcome, sample)}"
                 }
             }
         return "## $title\n> $headers\n> ${post.body}\n$answer"
     }
 
     private companion object {
-        val SAMPLE_RESULT =
-            CallToolResult(
-                listOf(ContentBlock.Text("已点击。"), ContentBlock.Text("screen s5 · …")),
-                isError = false,
-                meta =
-                    buildJsonObject {
-                        put(CallToolResult.STATUS, "OK")
-                        put(CallToolResult.TASK, "task-1")
-                        put(CallToolResult.CALL, "mcp-1")
-                    },
+        /** What the sample call recorded: a tap, and the diff after it. */
+        val SAMPLE_RECORD =
+            ToolResultRecorded(
+                ToolCallId("mcp-1"),
+                "phone_tap",
+                ToolResult(
+                    ToolStatus.OK,
+                    listOf(Part.Text("已点击。"), Part.Text("screen s5 · …")),
+                    details =
+                        buildJsonObject {
+                            put(ToolResult.SCREEN, "s5")
+                            putScreenPart(1, ScreenForm.DIFF)
+                        },
+                ),
             )
 
         private const val M = "2026-07-28"
