@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -103,6 +104,29 @@ class ToolServerTest {
 
     /** A port that was free a moment ago. Only the test of the server's own binding uses one. */
     private fun freePort(): Int = ServerSocket(0, 1, loopback).use { it.localPort }
+
+    /**
+     * Starts a server that binds its configured port itself, as the app's does, on a port [freePort]
+     * found; returns that port and the address the server bound. The port is free only until it is let
+     * go, so another process may take it in between: that failure alone, a [BindException] from binding
+     * the port, starts another server on another port, [tries] times in all. The last try's failure is
+     * thrown as it is, and so is any other failure at once.
+     */
+    private fun startOwnBinding(
+        rig: HttpRig,
+        tries: Int = OWN_BINDING_TRIES,
+    ): Pair<Int, InetSocketAddress> {
+        val port = freePort()
+        val server = ToolServer(ToolServerConfig(port = port), rig.tokens, rig.dispatcher, rig.client.tasks)
+        servers += server
+        return try {
+            port to server.start(scope)
+        } catch (taken: BindException) {
+            // The port was taken after freePort let it go: another port, unless this was the last try.
+            if (tries == 1) throw taken
+            startOwnBinding(rig, tries - 1)
+        }
+    }
 
     /**
      * A server on a port the system picks. Its socket is bound here and stays open until [build]'s
@@ -272,13 +296,13 @@ class ToolServerTest {
         assertThrows<IOException> { again.start(scope) }
         again.close()
         running.rig.server().close()
+    }
 
-        val rig = running.rig
-        val defaults = ToolServer(ToolServerConfig(port = freePort()), rig.tokens, rig.dispatcher, rig.client.tasks)
-        servers += defaults
-        val bound = defaults.start(scope)
-        assertEquals(loopback, bound.address)
-        assertEquals(200, exchange(bound.port, Http.list(extra = listOf("Connection" to "close"))).single().status)
+    @Test
+    fun `by default it binds 127·0·0·1 at its configured port itself`() {
+        val (port, bound) = startOwnBinding(serve().rig)
+        assertEquals(InetSocketAddress(loopback, port), bound)
+        assertEquals(200, exchange(port, Http.list(extra = listOf("Connection" to "close"))).single().status)
     }
 
     @Test
@@ -760,6 +784,9 @@ private class FailingAccepts(
 
 /** The backlog of a socket [ToolServerTest] binds for a server: the one the server binds its own with. */
 private const val BACKLOG = 16
+
+/** How many ports the test of the server's own binding tries, each found free, before it fails. */
+private const val OWN_BINDING_TRIES = 3
 
 /** How long one test connection may stay open: far past every answer here, well short of a hung run. */
 private val CONNECTION_LIMIT = 30.seconds
