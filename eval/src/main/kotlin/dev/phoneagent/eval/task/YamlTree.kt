@@ -212,9 +212,9 @@ internal object YamlTree {
     // A fresh builder each time: LoadSettings is immutable, but the schema it holds is not documented
     // as shareable between threads. Duplicate keys are checked in Converter: Compose never checks
     // them (only the constructing API does). The library limits back up EventRules.
-    // The reader takes [text] in one read (it reads one char less than its buffer), so it copies its
-    // window once, not once for every 1024 characters a token spans: a long line costs what its
-    // characters on short lines cost.
+    // The reader reads as many chars at a time as its buffer size: at [text]'s length (the 1 more does no
+    // harm) it takes the text in one read, so it copies its window once, not once for every 1024 characters
+    // a token spans: a long line costs what its characters on short lines cost.
     private fun settings(text: String): LoadSettings =
         LoadSettings
             .builder()
