@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
@@ -101,6 +102,13 @@ class NoWindowReadTest {
     }
 
     private fun ScreenSnapshot.shown(): String = "${elements.map { it.name }} ${flags.sorted()}"
+
+    /** Launches that are opened once another app than the one before is on top. */
+    private val byAnotherApp =
+        listOf(
+            "a link" to LaunchTarget.Link("https://example.test/"),
+            "a dial intent" to LaunchTarget.SystemIntent(SystemIntentKind.DIAL, mapOf("number" to "5550100")),
+        )
 
     @Test
     fun aWindowThatShowsWhileTheAgentDisplayIsReadAgainIsTheScreen() =
@@ -324,62 +332,84 @@ class NoWindowReadTest {
         }
 
     @Test
-    fun aLinkIsWaitedForUntilAnotherAppIsKnownToBeOnTop() =
+    fun aLinkOrASystemIntentIsWaitedForUntilAnotherAppIsKnownToBeOnTop() =
         runTest {
-            // WP14 D PR1 r3 T4 (Codex S1): once the link is opened, the window on top is an app's
-            // without a tree, over the app that was on top before; or another app is on top. The
-            // reads: before the launch, the wait's first look, then the read after.
+            // Once the link or the system intent is opened, the window on top is an app's without
+            // a tree, over the app that was on top before; or another app is on top. The reads:
+            // before the launch, the wait's first look, then the read after.
             val timings = TIMINGS.copy(launchWaitMs = 1_000)
             val settled = timings.settleCapMs
             val ended =
-                listOf("an unreadable window on top", "another app on top").map { name ->
-                    val screen = port(SurfaceKind.AGENT, timings)
-                    val app = host.windows.getValue(AGENT).single()
-                    val over =
-                        if (name == "another app on top") {
-                            val root = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
-                            window(root, id = 2, layer = 10, displayId = AGENT)
-                        } else {
-                            window(null, id = 2, layer = 10, displayId = AGENT)
+                byAnotherApp.flatMap { (opened, target) ->
+                    listOf("an unreadable window on top", "another app on top").map { name ->
+                        val screen = port(SurfaceKind.AGENT, timings)
+                        val app = host.windows.getValue(AGENT).single()
+                        val over =
+                            if (name == "another app on top") {
+                                val root = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER)
+                                window(root, id = 2, layer = 10, displayId = AGENT)
+                            } else {
+                                window(null, id = 2, layer = 10, displayId = AGENT)
+                            }
+                        val start = testScheduler.currentTime
+                        val first = reads[AGENT]?.size ?: 0
+                        onRead = {
+                            if (reads.getValue(AGENT).size >= first + 2) host.windows += AGENT to listOf(app, over)
                         }
-                    val start = testScheduler.currentTime
-                    val second = (reads[AGENT]?.size ?: 0) + 2
-                    onRead = { if (reads.getValue(AGENT).size >= second) host.windows += AGENT to listOf(app, over) }
-                    screen.launch(LaunchTarget.Link("https://example.test/"))
-                    onRead = {}
-                    "$name: ${reads.getValue(AGENT).takeLast(3).map { it - start }}"
+                        screen.launch(target)
+                        onRead = {}
+                        "$opened, $name: ${reads.getValue(AGENT).drop(first).map { it - start }}"
+                    }
                 }
 
             assertEquals(
                 listOf(
-                    "an unreadable window on top: [0, 0, ${timings.launchWaitMs + settled}]",
-                    "another app on top: [0, 0, $settled]",
+                    "a link, an unreadable window on top: [0, 0, ${timings.launchWaitMs + settled}]",
+                    "a link, another app on top: [0, 0, $settled]",
+                    "a dial intent, an unreadable window on top: [0, 0, ${timings.launchWaitMs + settled}]",
+                    "a dial intent, another app on top: [0, 0, $settled]",
                 ),
                 ended,
             )
         }
 
     @Test
-    fun aLinksWaitStartsFromTheTopMostAppWindowNotFromAPackageUnderIt() =
+    fun theWaitOfALinkOrASystemIntentStartsFromTheTopMostAppWindowNotFromAPackageUnderIt() =
         runTest {
-            // WP14 D PR1 r3 T4 (Codex S1): before the link, an app window without a tree is on top
-            // of the app, whose package the read before still has; the link then opens a window of
-            // that app on top. Another app is now known to be on top: the wait ends at once.
+            // Before the launch, an app window without a tree is on top of the app, whose package
+            // the read before still has; the link or the system intent then opens a window of that
+            // app on top. Another app is now known to be on top: the wait ends at once.
             val timings = TIMINGS.copy(launchWaitMs = 1_000)
-            val screen = port(SurfaceKind.AGENT, timings)
-            val app = host.windows.getValue(AGENT).single()
-            val over = window(null, id = 2, layer = 10, displayId = AGENT).also { shadowOf(it).setFocused(true) }
-            host.windows += AGENT to listOf(app, over)
-            val opened =
-                node("android.widget.FrameLayout", GEOMETRY.pixels, APP).with(button("Page", Rect(0, 0, 500, 100)))
-            val front = window(opened, id = 3, layer = 20, displayId = AGENT)
-            // The read before the launch, then the wait's first look, which sees the link opened.
-            onRead = { if (reads.getValue(AGENT).size >= 2) host.windows += AGENT to listOf(app, over, front) }
+            val ended =
+                byAnotherApp.map { (opened, target) ->
+                    val screen = port(SurfaceKind.AGENT, timings)
+                    val app = host.windows.getValue(AGENT).single()
+                    val over = window(null, id = 2, layer = 10, displayId = AGENT)
+                    shadowOf(over).setFocused(true)
+                    host.windows += AGENT to listOf(app, over)
+                    val page =
+                        node("android.widget.FrameLayout", GEOMETRY.pixels, APP)
+                            .with(button("Page", Rect(0, 0, 500, 100)))
+                    val front = window(page, id = 3, layer = 20, displayId = AGENT)
+                    val start = testScheduler.currentTime
+                    val first = reads[AGENT]?.size ?: 0
+                    // The read before the launch, then the wait's first look, which sees it opened.
+                    onRead = {
+                        if (reads.getValue(AGENT).size >= first + 2) host.windows += AGENT to listOf(app, over, front)
+                    }
+                    val outcome = screen.launch(target)
+                    onRead = {}
+                    val after = outcome.after?.elements?.map { it.name }
+                    "$opened: $after ${reads.getValue(AGENT).drop(first).map { it - start }}"
+                }
 
-            val outcome = screen.launch(LaunchTarget.Link("https://example.test/"))
-
-            assertEquals(listOf("Page", "Inbox"), outcome.after?.elements?.map { it.name })
-            assertEquals(listOf(0L, 0L, timings.settleCapMs), reads.getValue(AGENT))
+            assertEquals(
+                listOf(
+                    "a link: [Page, Inbox] [0, 0, ${timings.settleCapMs}]",
+                    "a dial intent: [Page, Inbox] [0, 0, ${timings.settleCapMs}]",
+                ),
+                ended,
+            )
         }
 
     @Test
