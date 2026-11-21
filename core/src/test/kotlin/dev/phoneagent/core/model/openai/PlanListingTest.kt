@@ -139,6 +139,22 @@ class PlanListingTest {
         }
 
     @Test
+    fun `after a refresh the listing masks the rejected token and the new one`() =
+        runTest {
+            server.enqueueError(401, "{}")
+            enqueueListing(
+                catalog(
+                    entry("gpt-a", "Holds plan-token-new"),
+                    entry("plan-token-new"),
+                    entry("plan-token-old"),
+                    entry("gpt-b", "Holds plan-token-old"),
+                ),
+            )
+            val models = Kit.adapters(Keys("plan-token-old", "plan-token-new")).probe().listModels(profile())!!
+            assertEquals(listOf(ListedModel(ModelId("gpt-a")), ListedModel(ModelId("gpt-b"))), models)
+        }
+
+    @Test
     fun `an API key's 401 is not refreshed`() =
         runTest {
             server.enqueueError(401, """{"error":{"message":"Incorrect API key"}}""")
