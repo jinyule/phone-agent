@@ -40,13 +40,16 @@ internal class HttpRig(
         return connection to scope.launch { McpConnection(connection, serving).serve() }
     }
 
-    /** A server over the same parts, for real sockets. */
-    fun server(): ToolServer = ToolServer(config, tokens, dispatcher, client.tasks, time)
+    /** A server over the same parts, for real sockets, telling [events]. */
+    fun server(events: ToolServerEvents = ToolServerEvents()): ToolServer =
+        ToolServer(config, tokens, dispatcher, client.tasks, time, events)
 
     /**
      * A server over the same parts, built as [server] is, that takes its listening socket from [bind]
-     * (called with the configured port) instead of binding that port itself.
+     * (called with the configured port) instead of binding that port itself, telling [events].
      */
-    fun server(bind: (port: Int) -> ServerSocket): ToolServer =
-        ToolServer(config, tokens, dispatcher, client.tasks, serverHost(config, time, {}, bind))
+    fun server(
+        bind: (port: Int) -> ServerSocket,
+        events: ToolServerEvents = ToolServerEvents(),
+    ): ToolServer = ToolServer(config, tokens, dispatcher, client.tasks, serverHost(config, time, events, bind))
 }

@@ -592,7 +592,13 @@ class ToolServerTest {
         val running =
             serve(build = { rig, held ->
                 val bind = { port: Int -> FailingAccepts(held(port), failures = 3).also { failing += it } }
-                val host = ToolServer.Host(rig.time, Dispatchers.IO, { failed += it }, bind)
+                val host =
+                    ToolServer.Host(
+                        rig.time,
+                        Dispatchers.IO,
+                        ToolServerEvents(acceptFailed = { failed += it }),
+                        bind,
+                    )
                 ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
             })
         assertEquals(200, exchange(running.port, Http.list(extra = listOf("Connection" to "close"))).single().status)
@@ -645,6 +651,33 @@ class ToolServerTest {
 
     @Test
     @Timeout(PROBE_TIMEOUT_S)
+    fun `the owner is told of each connection turned away and each closed unanswered, before the client sees it`() {
+        val turnedAway = AtomicInteger()
+        val dropped = AtomicInteger()
+        val events =
+            ToolServerEvents(turnedAway = { turnedAway.incrementAndGet() }, dropped = { dropped.incrementAndGet() })
+        val config = { port: Int -> ToolServerConfig(port = port, maxConnections = 3, maxTurnedAway = 1) }
+        val running = serve(queueLimit = 1, config = config, build = { rig, bind -> rig.server(bind, events) })
+        val held = List(3) { held(running.port) }
+        try {
+            assertEquals(0 to 0, turnedAway.get() to dropped.get(), "the ones served are not counted")
+            Raw(running.port).use { turned ->
+                assertTrue(turned.streamHead().startsWith("HTTP/1.1 503 "), "turned away")
+                assertEquals(1 to 0, turnedAway.get() to dropped.get())
+                // While it lingers the next ones are closed unanswered; once it is done, turned away again.
+                val seen = List(5) { Raw(running.port).use(Raw::rest) }
+                assertTrue("" in seen, "some were closed unanswered: $seen")
+                val answered = seen.filter { it.isNotEmpty() }
+                assertTrue(answered.all { it.startsWith("HTTP/1.1 503 ") }, "$answered")
+                assertEquals(1 + answered.size to seen.count { it.isEmpty() }, turnedAway.get() to dropped.get())
+            }
+        } finally {
+            held.forEach(Raw::close)
+        }
+    }
+
+    @Test
+    @Timeout(PROBE_TIMEOUT_S)
     fun `a flood of connections leaves the app's IO threads free and takes no more threads than the server's bound`() {
         val config = { port: Int -> ToolServerConfig(port = port, maxConnections = 3, maxTurnedAway = 2) }
         val running = serve(queueLimit = 1, config = config)
@@ -677,7 +710,7 @@ class ToolServerTest {
     fun `the server runs on its own view of the IO it is given, limited to its configured threads`() {
         val config = ToolServerConfig(maxConnections = 3, maxTurnedAway = 1)
         val io = LimitRecorder()
-        val host = serverHost(config, TimeSource.Monotonic, {}, io = io)
+        val host = serverHost(config, TimeSource.Monotonic, ToolServerEvents(), io = io)
         assertEquals(listOf(config.threads), io.asked)
         assertSame(io.view, host.io)
     }
