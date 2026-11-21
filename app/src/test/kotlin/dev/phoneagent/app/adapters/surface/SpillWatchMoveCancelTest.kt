@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.surface
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.UserTaps
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.AGENT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.CHAT
 import dev.phoneagent.app.adapters.surface.SpillRig.Companion.MAIL
@@ -22,8 +23,9 @@ import kotlin.time.Duration.Companion.seconds
  * spills not tried are left to the next look in their window. So are they when the cut comes after
  * the ledger took the arrivals and before the first move (C r5 L1: Codex's C r4 S2, wp04's S1).
  * A cancellation that comes as a local read returns is seen before a start of this app is matched
- * (C r6 C6-1). A start of this app seen only during the first move is matched by the read again
- * before the second, an accepted gap (C r5 L6).
+ * (C r6 C6-1). A look cut short gives back its own arrivals only (C r6 C6-2). A start of this app
+ * seen only during the first move is matched by the read again before the second, an accepted gap
+ * (C r5 L6).
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -163,6 +165,49 @@ class SpillWatchMoveCancelTest {
             watch.snapshot(SnapshotOptions())
 
             assertEquals(listOf(moveFirst, moveSecond), rig.moves)
+        }
+
+    @Test
+    fun aVerdictsCutShortGivesBackItsOwnArrivalsNotOneAnEarlierLookLeftWithTheUser() =
+        runTest(timeout = 30.seconds) {
+            // wp04's C r5 N1, its probe MZ1 (C r6 C6-2): the act leaves task 7 of CHAT with the user,
+            // who tapped it. Task 8 of MAIL comes up, and the user taps another app until the tap on
+            // CHAT is no longer kept. The next look's verdicts read throws; the look after it judges
+            // task 8 again, not task 7.
+            rig.inner.during = {
+                rig.up(rig.spill)
+                rig.userTap(SINCE + 350, CHAT)
+            }
+            val fault = LocalReadFault()
+            var reads = 0
+            var failAt = -1
+            val watch =
+                rig.watch(this) {
+                    reads++
+                    if (reads == failAt) throw fault
+                    rig.host
+                }
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, watch.act(rig.tap, null).effect)
+            rig.up(second)
+            repeat(UserTaps.KEPT) { rig.userTap(SINCE + 450 + it, OTHER) }
+            rig.system.now = SINCE + 500
+            failAt = reads + 1
+
+            val thrown =
+                try {
+                    watch.snapshot(SnapshotOptions())
+                    null
+                } catch (expected: LocalReadFault) {
+                    // The injected fault, as the caller gets it (a copy, its stack recovered).
+                    expected
+                }
+
+            assertEquals(fault.message, thrown?.message)
+            assertEquals(emptyList<String>(), rig.moves)
+
+            watch.snapshot(SnapshotOptions())
+
+            assertEquals("task 7, left with the user, moved", listOf(moveSecond), rig.moves)
         }
 
     @Test
@@ -464,3 +509,6 @@ private class LocalReadFault : RuntimeException("the local read")
 
 /** An app moved back before, taken from the agent display by the user. */
 private const val TAKEN = "com.taken"
+
+/** An app the user taps in, neither spill's. */
+private const val OTHER = "com.other"
