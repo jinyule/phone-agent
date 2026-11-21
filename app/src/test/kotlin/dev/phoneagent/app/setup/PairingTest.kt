@@ -4,10 +4,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -19,6 +28,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * [Pairing] over a fake client, a search over ports a test announces, and a note in memory; on
@@ -312,6 +324,81 @@ class PairingTest {
             assertEquals(1, ended)
             assertEquals(PairingState(PairingStage.IDLE, null, withoutNotifications = true), pairing.state.value)
         }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a search that ends as a failed code's stage is written is not shown as under way`() {
+        client.answer = { PairingOutcome.WRONG_CODE }
+        val ending = endingBetweenReadAndWrite { pairing, _ -> runBlocking { pairing.submit(code, port = 37_000) } }
+        assertEquals("one write, the search over", listOf(1, false), listOf(ending.seams, ending.search.searching))
+        assertEquals(PairingState(PairingStage.IDLE, PairingProblem.WRONG_CODE), ending.pairing.state.value)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a search that ends as a cancelled submit's stage is written is not shown as under way`() {
+        val entered = CompletableDeferred<Unit>()
+        client.answer = {
+            entered.complete(Unit)
+            awaitCancellation()
+        }
+        val ending =
+            endingBetweenReadAndWrite { pairing, threads ->
+                runBlocking {
+                    val submitting = threads.launch { pairing.submit(code, port = 37_000) }
+                    entered.await()
+                    submitting.cancelAndJoin()
+                }
+            }
+        assertEquals("one write, the search over", listOf(1, false), listOf(ending.seams, ending.search.searching))
+        assertEquals(PairingState(PairingStage.IDLE, null), ending.pairing.state.value)
+    }
+
+    private class Ending(
+        val pairing: Pairing,
+        val search: PairingSearch,
+        val seams: Int,
+    )
+
+    /**
+     * A pairing on real threads, its search under way; [submit] has it submit, on the calling
+     * thread or on those threads' scope, and returns once that is over. As the submit has read the
+     * search for its stage and not written it, the search is stopped on another thread, and waited
+     * for until it ended or waits for a lock.
+     */
+    private fun endingBetweenReadAndWrite(submit: (Pairing, CoroutineScope) -> Unit): Ending {
+        val threads = Executors.newFixedThreadPool(2)
+        val scope = CoroutineScope(SupervisorJob() + threads.asCoroutineDispatcher())
+        try {
+            lateinit var made: Pairing
+            val search =
+                PairingSearch(
+                    { flow { awaitCancellation() } },
+                    scope,
+                    config,
+                    { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+                    ended = { made.searchEnded() },
+                )
+            var seams = 0
+            val stops = mutableListOf<Thread>()
+            made =
+                Pairing(client, search, note, paired = {}) {
+                    seams++
+                    val stop = thread { search.stop() }
+                    stops += stop
+                    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)
+                    while (stop.state != Thread.State.BLOCKED && stop.state != Thread.State.TERMINATED) {
+                        check(System.nanoTime() < deadline) { "the stop neither ended nor waited for a lock" }
+                        Thread.sleep(1)
+                    }
+                }
+            made.start()
+            submit(made, scope)
+            stops.forEach { it.join(TIMEOUT_MS) }
+            return Ending(made, search, seams)
+        } finally {
+            scope.cancel()
+            threads.shutdown()
+        }
+    }
 
     private companion object {
         const val TIMEOUT_MS = 30_000L

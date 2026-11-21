@@ -98,6 +98,8 @@ internal class Pairing(
     private val search: PairingSearch,
     private val note: PairingNote,
     private val paired: () -> Unit,
+    /** Runs as a stage a submit ends with is read from the search and not written; only tests replace it. */
+    private val beforeStageWrite: () -> Unit = {},
 ) {
     private val oneAtATime = Mutex()
 
@@ -136,7 +138,10 @@ internal class Pairing(
         if (search.searching) search.extend()
     }
 
-    /** The search ended ([PairingSearch]'s end): nothing is searched for any more. */
+    /**
+     * The search ended ([PairingSearch]'s end, under its lock): nothing is searched for any more. A
+     * submit under way then leaves the stage to [endStage].
+     */
     fun searchEnded() {
         current.update { if (it.stage == PairingStage.SEARCHING) it.copy(stage = PairingStage.IDLE) else it }
     }
@@ -160,7 +165,7 @@ internal class Pairing(
                     tried(code, port)
                 } finally {
                     // Cancelled: this try did not end, and none is under way any more.
-                    if (!currentCoroutineContext().isActive) current.update { it.copy(stage = searchStage()) }
+                    if (!currentCoroutineContext().isActive) endStage { copy(stage = it) }
                 }
             if (problem == null) {
                 successes++
@@ -170,7 +175,7 @@ internal class Pairing(
                 paired()
             } else {
                 note.write(problem)
-                current.update { it.copy(stage = searchStage(), problem = problem) }
+                endStage { copy(stage = it, problem = problem) }
             }
             problem
         }
@@ -191,7 +196,20 @@ internal class Pairing(
             PairingProblem.ERROR
         }
 
-    private fun searchStage(): PairingStage = if (search.searching) PairingStage.SEARCHING else PairingStage.IDLE
+    /**
+     * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write].
+     * The search's state is read and the stage written under the search's lock
+     * ([PairingSearch.whileSearching]), which its end takes to call [searchEnded]: an end before
+     * the write reads as no search; one after it finds SEARCHING, and [searchEnded] makes it IDLE.
+     * Lock order: the search's, then [current]'s, whose update calls no collector.
+     */
+    private fun endStage(write: PairingState.(PairingStage) -> PairingState) {
+        search.whileSearching { searching ->
+            val stage = if (searching) PairingStage.SEARCHING else PairingStage.IDLE
+            beforeStageWrite()
+            current.update { it.write(stage) }
+        }
+    }
 
     private suspend fun attempt(
         code: PairingDigits,

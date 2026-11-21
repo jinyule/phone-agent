@@ -46,6 +46,13 @@ internal class PairingSearch(
     /** Whether a search is under way. */
     val searching: Boolean get() = synchronized(lock) { running != null }
 
+    /**
+     * [block] with whether a search is under way, under the lock its end takes: an end, [ended]
+     * included, comes wholly before [block] or wholly after it. [block] must neither suspend nor
+     * wait for another thread.
+     */
+    fun <T> whileSearching(block: (searching: Boolean) -> T): T = synchronized(lock) { block(running != null) }
+
     /** Starts the search, or moves its end to [SetupConfig.pairingSearchMs] from now. */
     fun extend() {
         val until =
