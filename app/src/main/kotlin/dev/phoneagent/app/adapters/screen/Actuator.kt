@@ -323,10 +323,10 @@ internal object NodeActions {
      *
      * Ancestors are those of the snapshot [detail] shows of [read] ([TreeRead.project]: each
      * [UiElement.parent] up), not the accessibility tree's: the rule the policy applies to the
-     * planned snapshot (on the re-check after an approval, it judges the screen S′ read for that
-     * instead; phase1 §3.3), and the action's read is at that snapshot's detail. When the screen
-     * changed since, so that the two give the press to different elements, [press] does not make
-     * it. A node the read leaves out (invisible, too small, or alike to the nearest kept one
+     * planned snapshot (on the re-check after an approval, to the screen S′ read for that, at the
+     * same detail; phase1 §3.3), and the action's read is at that snapshot's detail. When the
+     * screen changed since, so that the read gives the press to another element than either does,
+     * [press] does not make it. A node the read leaves out (invisible, too small, or alike to the nearest kept one
      * above) or [detail] does not show gets no node action and is not counted: the limit counts
      * elements of the snapshot, however many accessibility parents lie between, and is the 8 the
      * policy takes.
@@ -363,10 +363,11 @@ internal object NodeActions {
 
     /**
      * Where a press by ref on [aim] goes in [read], the action's read at [detail]: [Press.To] the
-     * element [pressTarget] gives it to in [read] when that is the element of the planned snapshot
-     * the same rule gives it to there (both none: a press at the center), else [Press.Elsewhere].
-     * The fresh element is told for a planned one by [Planned.carried], the pairing the ref was
-     * found by.
+     * element [pressTarget] gives it to in [read] when that is the element the same rule gives it
+     * to on the planned snapshot, and on the one the policy judged when that is another
+     * ([Aim.AtElement.plans]; both none: a press at the center), else [Press.Elsewhere]. The fresh
+     * element is told for an element of each by that screen's [Planned.carried], the pairing the
+     * ref was found by there.
      */
     fun press(
         aim: Aim.AtElement,
@@ -374,14 +375,12 @@ internal object NodeActions {
         detail: SnapshotDetail,
         long: Boolean,
     ): Press {
-        val planned = aim.planned
-        val expected = pressTarget(planned.element, planned.elements, long)
         val actual = pressTarget(aim.element, read, detail, long)
+        val at = read.elements.indexOfFirst { it === actual }
         val agrees =
-            if (actual == null) {
-                expected == null
-            } else {
-                expected != null && planned.carried[read.elements.indexOfFirst { it === actual }] == expected.ref
+            aim.plans.all { planned ->
+                val expected = pressTarget(planned.element, planned.elements, long)
+                if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
         return if (agrees) Press.To(actual) else Press.Elsewhere
     }

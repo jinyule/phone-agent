@@ -42,12 +42,12 @@ internal class PortParts(
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
- * does ([NodeActions.press]) is stale (MOVED) and not made. So is a touch at a point the planned
- * snapshot gives (a tap at coordinates, a swipe, a tap by ref made as a touch at the element's
- * center) when the display is no longer the size that snapshot was read at ([resized]). A swipe
- * on the main display is not made either when the display now samples gestures more slowly than
- * that snapshot says ([GestureSamples.slowerThan]); the screen read after any action says the
- * slowest sample seen ([GestureSamples.stamped]).
+ * does, or than the one the policy judged it on does ([NodeActions.press]), is stale (MOVED) and
+ * not made. So is a touch at a point the planned snapshot gives (a tap at coordinates, a swipe, a
+ * tap by ref made as a touch at the element's center) when the display is no longer the size that
+ * snapshot was read at ([resized]). A swipe on the main display is not made either when the display
+ * now samples gestures more slowly than that snapshot says ([GestureSamples.slowerThan]); the
+ * screen read after any action says the slowest sample seen ([GestureSamples.stamped]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -158,13 +158,13 @@ internal class ActionRun(
     }
 
     /**
-     * Presses [aim] where the planned snapshot gives the press ([NodeActions.press]); a press the
-     * fresh read gives elsewhere touches nothing and is stale (MOVED). Without a node to press, it
-     * is a touch at the planned element's center cell, aimed as a tap at that cell is
-     * ([DisplayGeometry.toPixel]): the touch the policy judged the press by, not made when the
-     * display was [resized]. On an element only one or two cells wide, that aim may lie a pixel
-     * beside it, in the cell next to it, which the policy judged too; the element's pixel center
-     * is on it but may lie in a cell the policy did not judge.
+     * Presses [aim] where the planned snapshot, and the judged one, give the press
+     * ([NodeActions.press]); a press the fresh read gives elsewhere touches nothing and is stale
+     * (MOVED). Without a node to press, it is a touch at the planned element's center cell, aimed as
+     * a tap at that cell is ([DisplayGeometry.toPixel]): the touch the policy judged the press by,
+     * not made when the display was [resized]. On an element only one or two cells wide, that aim
+     * may lie a pixel beside it, in the cell next to it, which the policy judged too; the element's
+     * pixel center is on it but may lie in a cell the policy did not judge.
      */
     private suspend fun press(
         action: UiAction.Tap,
@@ -172,7 +172,8 @@ internal class ActionRun(
     ): ActionOutcome =
         when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
             Press.Elsewhere -> {
-                moved("@${aim.planned.ref} planned on ${aim.planned.on}", "the press")
+                val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
+                moved("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", "the press")
             }
 
             is Press.To -> {

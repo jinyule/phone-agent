@@ -31,9 +31,12 @@ import java.util.concurrent.atomic.AtomicLong
  * - snapshots read the display's windows ([ScreenReader]); ids come from [Options.snapshotIds],
  *   refs are carried from screen to screen ([RefCarrier]), quality and fingerprint come from the
  *   [SnapshotAnalyzer];
- * - actions re-read the tree first and find ref targets again with the same identity ([RefMatcher]);
- *   a target that no longer matches yields `StaleRef` with its [ActionOutcome.StaleReason]
- *   without touching the device (the log gets the reason, the ref and the screen id only);
+ * - actions re-read the tree first and find ref targets again with the same identity ([RefMatcher]):
+ *   on the screen the action was planned on and, when the policy allowed it on another (`judged`,
+ *   the re-check's S′ after an approval), on that one too, which must give the same element and,
+ *   for a press, the same element to press ([JudgedScreen]); a target that no longer matches yields
+ *   `StaleRef` with its [ActionOutcome.StaleReason] without touching the device (the log gets the
+ *   reason, the ref and the screen ids only);
  * - after an action the display settles on accessibility events ([ChangeWatch]) and is read back
  *   at the detail of the screen the action was based on;
  * - on the agent display a snapshot or read-back that finds no window is read again for a while,
@@ -110,6 +113,7 @@ internal class AndroidScreen(
             val host = host()
             val geometry = geometry(host)
             val planned = on?.let(parts.observer.history::get)
+            val allowed = JudgedScreen.of(on, judged, parts.observer.history)
             // The screen the action was planned on; only without one named, the latest. A named
             // screen that was forgotten gives no diff rather than a diff against another screen.
             val base = if (on == null) parts.observer.history.newest() else planned
@@ -117,14 +121,16 @@ internal class AndroidScreen(
             if (action is UiAction.SetWheel) {
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
-                when (val resolved = Aims.resolve(targetOf(action), on, planned, baseline.read, geometry)) {
+                val screens = NamedScreens(on, planned, allowed)
+                when (val resolved = Aims.resolve(targetOf(action), screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         ActionRun(parts, host, geometry, baseline, base?.snapshot).perform(action, resolved.aim)
                     }
 
                     is Resolution.Stale -> {
                         // Only the ref, the screen id and the reason: nothing of what the screen shows.
-                        Log.i(TAG, "${targetOf(action)?.let(::refOf)} planned on $on is stale: ${resolved.reason}")
+                        val ref = targetOf(action)?.let(::refOf)
+                        Log.i(TAG, "$ref planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
                         Outcomes.stale(resolved.reason)
                     }
 
@@ -223,6 +229,12 @@ internal class AndroidScreen(
         }
 
         private fun refOf(target: Target): String? = (target as? Target.Ref)?.let { "@${it.ref}" }
+
+        /** " (allowed on [judged])" for a log line, when the policy judged another screen than [on]. */
+        fun allowedOn(
+            on: SnapshotId?,
+            judged: SnapshotId?,
+        ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
 
         private fun targetOf(action: UiAction): Target? =
             when (action) {

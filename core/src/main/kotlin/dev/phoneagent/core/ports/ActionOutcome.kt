@@ -81,7 +81,7 @@ public data class ActionOutcome(
         /** The model-facing explanation (tools show it with the stale result). */
         public val hint: String,
     ) {
-        /** The snapshot the action was planned on is no longer remembered. */
+        /** The snapshot the action was planned on, or the one the policy judged it on, is no longer remembered. */
         FORGOTTEN("the screen it was planned on is too old to check against"),
 
         /** What tells it apart outside lists changed (a label of its window), or its window is gone. */
@@ -99,18 +99,20 @@ public data class ActionOutcome(
         ),
 
         /**
-         * It is there, but not where it was when planned; or a press on it would now go elsewhere
-         * than the planned snapshot gives it: to another element, to one where that gave none, or
-         * to none where that gave one. Also a touch at a point the planned snapshot gives (a tap
-         * at coordinates, a swipe, a tap by ref made as a touch) when the display is no longer
-         * the size that snapshot was read at.
+         * It is there, but not where it was when planned, or where the screen the policy judged the
+         * action on gives it, when that is another; or that screen gives its ref to another element
+         * of the screen now; or a press on it would now go elsewhere than the planned snapshot, or
+         * that screen, gives it: to another element, to one where that gave none, or to none where
+         * that gave one. Also a touch at a point the planned snapshot gives (a tap at coordinates,
+         * a swipe, a tap by ref made as a touch) when the display is no longer the size that
+         * snapshot was read at.
          */
         MOVED("it moved or changed since it was planned"),
 
         /** Several elements are alike and none can be told for it. */
         AMBIGUOUS("several elements now match it"),
 
-        /** Nothing on the screen now is it. */
+        /** Nothing on the screen now is it, or the screen the policy judged the action on did not show it. */
         NOT_FOUND("it is no longer on the screen"),
     }
 

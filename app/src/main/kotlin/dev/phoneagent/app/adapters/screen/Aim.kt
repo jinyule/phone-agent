@@ -12,11 +12,19 @@ import dev.phoneagent.core.ports.UiElement
 
 /** What an action is aimed at once its target was resolved against a fresh read. */
 internal sealed interface Aim {
-    /** An element of the fresh read, found again for the element it was [planned] on. */
+    /**
+     * An element of the fresh read, found again for the element it was [planned] on and, when the
+     * policy allowed the action on another screen, for that screen's element of the same ref
+     * ([judged]; `null`: the policy judged the planned screen, or none).
+     */
     class AtElement(
         val element: ReadElement,
         val planned: Planned,
-    ) : Aim
+        val judged: Planned? = null,
+    ) : Aim {
+        /** The screens a press on [element] must agree with: [planned], and [judged] when there is one. */
+        val plans: List<Planned> get() = listOfNotNull(planned, judged)
+    }
 
     /** A pixel; [windowPackage] is the package of the top-most window under it, or `null`. */
     class AtPixel(
@@ -43,6 +51,47 @@ internal class Planned(
     val element: UiElement get() = elements.first { it.ref == ref }
 }
 
+/**
+ * The screen the policy allowed an action on (`ScreenPort.act`'s `judged`) as this port remembers
+ * it, next to the one the action was planned on.
+ */
+internal sealed interface JudgedScreen {
+    /** The policy judged the planned screen, or none: only the planned one is checked. */
+    data object AsPlanned : JudgedScreen
+
+    /** The port has forgotten it: an action by ref is stale (FORGOTTEN). */
+    data object Forgotten : JudgedScreen
+
+    /** It judged [observed], another screen than the planned one. */
+    class Other(
+        val observed: Observed,
+    ) : JudgedScreen
+
+    /** How to tell them. */
+    companion object {
+        /** [judged] for an action planned on [on], looked up in [history]. */
+        fun of(
+            on: SnapshotId?,
+            judged: SnapshotId?,
+            history: SnapshotHistory,
+        ): JudgedScreen =
+            when {
+                judged == null || judged == on -> AsPlanned
+                else -> history.get(judged)?.let(::Other) ?: Forgotten
+            }
+    }
+}
+
+/**
+ * The screens an action names: the snapshot it was planned [on] ([planned] while this port
+ * remembers it, else `null`) and the one the policy [judged] it on.
+ */
+internal class NamedScreens(
+    val on: SnapshotId?,
+    val planned: Observed?,
+    val judged: JudgedScreen,
+)
+
 /** Result of [Aims.resolve]. */
 internal sealed interface Resolution {
     /** The target is usable. */
@@ -66,11 +115,14 @@ internal object Aims {
     private const val MAX_ANCESTORS = 8
     private const val MAX_DESCENDANTS = 300
 
-    /** Resolves [target] planned on snapshot [on] ([planned] when it is still remembered) against [read]. */
+    /**
+     * Resolves [target] against [read]. A ref is found on the snapshot the action was planned on
+     * ([NamedScreens.on]), and, when the policy judged another screen ([NamedScreens.judged]), on
+     * that one too, which must give it to the same element of [read] ([alsoJudged]).
+     */
     fun resolve(
         target: Target?,
-        on: SnapshotId?,
-        planned: Observed?,
+        screens: NamedScreens,
         read: TreeRead,
         geometry: DisplayGeometry,
     ): Resolution =
@@ -85,22 +137,24 @@ internal object Aims {
             }
 
             is Target.Ref -> {
-                resolveRef(target, on, planned, read)
+                resolveRef(target, screens, read)
             }
         }
 
     private fun resolveRef(
         target: Target.Ref,
-        on: SnapshotId?,
-        planned: Observed?,
+        screens: NamedScreens,
         read: TreeRead,
-    ): Resolution =
-        when {
+    ): Resolution {
+        val on = screens.on
+        val planned = screens.planned
+        val judged = screens.judged
+        return when {
             on == null -> {
                 Resolution.Invalid("element @${target.ref} needs the screen id it came from")
             }
 
-            planned == null -> {
+            planned == null || judged == JudgedScreen.Forgotten -> {
                 Resolution.Stale(StaleReason.FORGOTTEN)
             }
 
@@ -108,7 +162,7 @@ internal object Aims {
                 when (val match = RefMatcher.match(planned, target.ref, read)) {
                     is RefMatcher.Match.Found -> {
                         val shown = Planned(on, target.ref, planned.snapshot.elements, match.carried)
-                        Resolution.Aimed(Aim.AtElement(match.element, shown))
+                        alsoJudged(match.element, shown, judged, read)
                     }
 
                     is RefMatcher.Match.Stale -> {
@@ -121,6 +175,41 @@ internal object Aims {
                 }
             }
         }
+    }
+
+    /**
+     * [element] of [read], found for the ref of [planned], when the screen the policy [judged]
+     * gives that ref to the same element of [read]; else stale: as [RefMatcher] finds it there
+     * (the element is gone, moved, replaced or ambiguous there), NOT_FOUND when that screen did not
+     * show the ref, MOVED when it gives the ref to another element.
+     */
+    private fun alsoJudged(
+        element: ReadElement,
+        planned: Planned,
+        judged: JudgedScreen,
+        read: TreeRead,
+    ): Resolution {
+        if (judged !is JudgedScreen.Other) return Resolution.Aimed(Aim.AtElement(element, planned))
+        val screen = judged.observed.snapshot
+        return when (val match = RefMatcher.match(judged.observed, planned.ref, read)) {
+            is RefMatcher.Match.Found -> {
+                if (match.element === element) {
+                    val shown = Planned(screen.id, planned.ref, screen.elements, match.carried)
+                    Resolution.Aimed(Aim.AtElement(element, planned, shown))
+                } else {
+                    Resolution.Stale(StaleReason.MOVED)
+                }
+            }
+
+            is RefMatcher.Match.Stale -> {
+                Resolution.Stale(match.reason)
+            }
+
+            RefMatcher.Match.UnknownRef -> {
+                Resolution.Stale(StaleReason.NOT_FOUND)
+            }
+        }
+    }
 
     /**
      * Whether [aim] is on [ownPackage]'s UI. Actions without a target are checked by what they act
