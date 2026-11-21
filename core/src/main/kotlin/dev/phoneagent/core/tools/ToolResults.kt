@@ -6,6 +6,7 @@ import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ScreenPresenter
 import dev.phoneagent.core.tool.ScreenText
@@ -64,15 +65,18 @@ internal object ToolResults {
      * the model has seen.
      *
      * A stale ref's text gives its [ActionOutcome.StaleReason.hint] (fixed text, not masked) and
-     * says that nothing was done; `details.staleReason` names the reason. The latest screen, when
-     * there is one, follows as a whole page in the screen part; without one the result is that
-     * text alone and has no screen part.
+     * says that nothing was done; `details.staleReason` names the reason. A tap at a point ([point])
+     * is stale when something else at that point would take it now, or the screen it was planned
+     * on is forgotten: its text says so of the point, without the hint, which speaks of an
+     * element. The latest screen, when there is one, follows as a whole page in the screen part;
+     * without one the result is that text alone and has no screen part.
      */
     fun outcome(
         done: String,
         outcome: ActionOutcome,
         plannedOn: SnapshotId?,
         presenter: ScreenPresenter,
+        point: Target.Point? = null,
     ): ToolResult {
         val (status, line) =
             when (val result = outcome.status) {
@@ -90,28 +94,47 @@ internal object ToolResults {
                 }
 
                 is ActionOutcome.Status.StaleRef -> {
-                    return stale(result.reason, outcome, presenter)
+                    return stale(result.reason, outcome, presenter, point)
                 }
             }
         return withScreen(status, line, presenter.afterAction(outcome, plannedOn), outcome)
     }
 
-    /** A stale ref: nothing was done; the latest screen, when there is one, as a whole page. */
+    /**
+     * A stale ref, or a tap at [point] that is stale: nothing was done; the latest screen, when
+     * there is one, as a whole page.
+     */
     private fun stale(
         reason: ActionOutcome.StaleReason,
         outcome: ActionOutcome,
         presenter: ScreenPresenter,
+        point: Target.Point?,
     ): ToolResult {
-        val stale = "编号过期了（${reason.hint}），这一步没有执行。"
+        val stale =
+            when {
+                point == null -> {
+                    "编号过期了（${reason.hint}），这一步没有执行。"
+                }
+
+                reason == ActionOutcome.StaleReason.FORGOTTEN -> {
+                    "计划时那一屏太旧了，核对不了坐标 ${point.shown()} 那一点上的东西，这一步没有执行。"
+                }
+
+                else -> {
+                    "坐标 ${point.shown()} 那一点上能接这次按压的东西和计划时那一屏不一样了" +
+                        "（新出现了窗口或控件，或者那里的控件变了），这一步没有执行。"
+                }
+            }
+        val aims = if (point == null) "编号" else "坐标或编号"
         val after =
             outcome.after
                 ?: return ToolResult(
                     ToolStatus.ERROR,
-                    listOf(Part.Text(stale + "先 phone_observe 读最新一屏，再用新的 screen 和编号。")),
+                    listOf(Part.Text(stale + "先 phone_observe 读最新一屏，再用新的 screen 和$aims。")),
                     details(outcome),
                 )
         val page = ScreenText(presenter.page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
-        return withScreen(ToolStatus.ERROR, stale + "下面是最新一屏，请用它的 screen 和编号：", page, outcome)
+        return withScreen(ToolStatus.ERROR, stale + "下面是最新一屏，请用它的 screen 和$aims：", page, outcome)
     }
 
     /** [line], then [screen] in a text of its own that `details` names as the screen part. */

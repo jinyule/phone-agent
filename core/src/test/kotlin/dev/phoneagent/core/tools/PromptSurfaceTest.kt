@@ -292,6 +292,26 @@ class PromptSurfaceTest {
         }
 
     @Test
+    fun `results - a tap at a point that something else would take now`() =
+        runTest {
+            val at = """{"screen":"s12","x":500,"y":300}"""
+            val longAt = """{"screen":"s12","x":500,"y":300,"long":true}"""
+
+            fun stale(
+                reason: ActionOutcome.StaleReason,
+                after: ScreenSnapshot? = null,
+            ) = ActionOutcome(ActionOutcome.Status.StaleRef(reason), ActionOutcome.Effect.UNKNOWN, after)
+            val text =
+                listOf(
+                    "MOVED" to run("phone_tap", at, stale(ActionOutcome.StaleReason.MOVED)),
+                    "MOVED, a long press, with the latest screen" to
+                        run("phone_tap", longAt, stale(ActionOutcome.StaleReason.MOVED, Screens.CHAT)),
+                    "FORGOTTEN" to run("phone_tap", at, stale(ActionOutcome.StaleReason.FORGOTTEN)),
+                ).joinToString("\n\n=====\n\n") { (name, result) -> "$name\n$result" }
+            Golden.assertMatches("results/tap-stale-point.expected.txt", text)
+        }
+
+    @Test
     fun `results - every effect of a done tap`() =
         runTest {
             val tap = """{"screen":"s12","ref":"e7"}"""

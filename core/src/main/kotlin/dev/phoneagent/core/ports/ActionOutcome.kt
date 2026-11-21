@@ -61,8 +61,9 @@ public data class ActionOutcome(
         ) : Status
 
         /**
-         * The target ref no longer matches an element, or not reliably: nothing was done on the
-         * device, and the model must use a fresh screen. [reason] says why.
+         * The target ref no longer matches an element, or not reliably; or, for a tap at a point,
+         * something else at the point would take it now: nothing was done on the device, and the
+         * model must use a fresh screen. [reason] says why.
          */
         @Serializable
         @SerialName("stale_ref")

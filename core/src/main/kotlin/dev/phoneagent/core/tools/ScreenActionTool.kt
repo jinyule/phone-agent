@@ -55,8 +55,14 @@ internal abstract class ScreenActionTool(
     ): ToolResult {
         val screen = ctx.screen ?: return ToolResults.NO_SCREEN
         return when (val acted = screenCall { screen.act(plan.action, plan.on) }) {
-            is ScreenCall.Done -> ToolResults.outcome(plan.done, acted.value, plan.on, presenter)
-            is ScreenCall.Unavailable -> ToolResults.unavailable(acted.error, presenter)
+            is ScreenCall.Done -> {
+                val point = (plan.action as? UiAction.Tap)?.target as? Target.Point
+                ToolResults.outcome(plan.done, acted.value, plan.on, presenter, point)
+            }
+
+            is ScreenCall.Unavailable -> {
+                ToolResults.unavailable(acted.error, presenter)
+            }
         }
     }
 }
