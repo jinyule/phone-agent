@@ -1,9 +1,9 @@
 package dev.phoneagent.app.setup
 
+import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -17,10 +17,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [SetupConfig.pairingSearchMs] after the last one: each user action on the way to pairing extends
  * it (going to pair, coming back to the pairing step, sending a code). Then it stops, forgets the
  * port and calls [ended] (which withdraws the pairing notification); an [extend] after that starts
- * a new one. [ports] gives the ports as mDNS announces them while collected. Thread-safe.
+ * a new one. Discovery that ends by itself, failed or not, ends the search so at once. [ports]
+ * gives the ports as mDNS announces and withdraws them while collected: a port withdrawn is not
+ * the one to pair with any more. Thread-safe.
  */
 internal class PairingSearch(
-    private val ports: () -> Flow<Int>,
+    private val ports: () -> Flow<PortChange>,
     private val scope: CoroutineScope,
     private val config: SetupConfig,
     private val now: () -> Long,
@@ -74,23 +76,38 @@ internal class PairingSearch(
 
     private suspend fun search(search: Long) {
         coroutineScope {
-            val collecting =
+            val discovering =
                 launch {
-                    // A port a search that ended still delivers is not the next one's.
-                    ports().collect { port ->
-                        synchronized(lock) { if (search == searches && running != null) latest.value = port }
+                    try {
+                        // A port a search that ended still delivers is not the next one's.
+                        ports().collect { change -> synchronized(lock) { if (current(search)) take(change) } }
+                    } finally {
+                        // Discovery that ended by itself ends its search; one this search ended is over already.
+                        synchronized(lock) { if (current(search)) end() }
                     }
                 }
-            while (true) {
+            var going = true
+            while (going) {
                 // The end, and that it ended, under one lock: an extend after it starts a new search.
                 val left =
                     synchronized(lock) {
-                        if (search != searches) 0L else (deadline - now()).also { if (it <= 0) end() }
+                        if (!current(search)) 0L else (deadline - now()).also { if (it <= 0) end() }
                     }
-                if (left <= 0) break
-                delay(left)
+                // Until the end, or until discovery ends by itself.
+                going = left > 0 && withTimeoutOrNull(left) { discovering.join() } == null
             }
-            collecting.cancel()
+            discovering.cancel()
+        }
+    }
+
+    /** Under [lock]: whether [search] is the one under way. */
+    private fun current(search: Long): Boolean = search == searches && running != null
+
+    /** Under [lock]: the port to pair with after [change]. */
+    private fun take(change: PortChange) {
+        when (change) {
+            is PortChange.Announced -> latest.value = change.port
+            is PortChange.Withdrawn -> if (latest.value == change.port) latest.value = null
         }
     }
 

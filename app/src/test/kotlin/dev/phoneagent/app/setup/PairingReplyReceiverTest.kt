@@ -16,11 +16,13 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.PairingOutcome
+import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,8 +53,15 @@ class PairingReplyReceiverTest {
     private val flow: PairingFlow by lazy {
         val notifier = PairingNotifier(context, config)
         lateinit var pairing: Pairing
+        // The dialog announces its port for as long as discovery runs.
+        val ports = {
+            flow {
+                emit(PortChange.Announced(PORT))
+                awaitCancellation()
+            }
+        }
         val search =
-            PairingSearch({ flowOf(PORT) }, scope, config, SystemClock::elapsedRealtime) {
+            PairingSearch(ports, scope, config, SystemClock::elapsedRealtime) {
                 pairing.searchEnded()
                 notifier.withdraw()
             }

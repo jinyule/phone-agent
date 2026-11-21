@@ -2,10 +2,12 @@ package dev.phoneagent.app.setup
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adb.PairingOutcome
+import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -70,7 +72,7 @@ class PairingTest {
         lateinit var made: Pairing
         val search =
             PairingSearch(
-                { announced },
+                { announced.map { PortChange.Announced(it) } },
                 backgroundScope,
                 config,
                 { testScheduler.currentTime },

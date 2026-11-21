@@ -1,10 +1,18 @@
 package dev.phoneagent.app.setup
 
+import dev.phoneagent.app.adb.PortChange
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -19,25 +27,32 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PairingSearchTest {
     private val config = SetupConfig(pairingSearchMs = WINDOW_MS, pairingPortWaitMs = WAIT_MS)
-    private val announced = MutableSharedFlow<Int>()
+    private val announced = MutableSharedFlow<PortChange>()
     private var collecting = 0
     private var collections = 0
     private var ended = 0
 
-    private fun TestScope.search(): PairingSearch =
+    private fun TestScope.search(
+        ports: () -> Flow<PortChange> = {
+            announced
+                .onStart {
+                    collecting++
+                    collections++
+                }.onCompletion { collecting-- }
+        },
+        scope: CoroutineScope = backgroundScope,
+    ): PairingSearch =
         PairingSearch(
-            ports = {
-                announced
-                    .onStart {
-                        collecting++
-                        collections++
-                    }.onCompletion { collecting-- }
-            },
-            scope = backgroundScope,
+            ports = ports,
+            scope = scope,
             config = config,
             now = { testScheduler.currentTime },
             ended = { ended++ },
         )
+
+    private suspend fun announce(port: Int) = announced.emit(PortChange.Announced(port))
+
+    private suspend fun withdraw(port: Int) = announced.emit(PortChange.Withdrawn(port))
 
     @Test(timeout = TIMEOUT_MS)
     fun `the search runs until the window after the last extension, then ends once`() =
@@ -66,8 +81,8 @@ class PairingSearchTest {
             val search = search()
             search.extend()
             runCurrent()
-            announced.emit(40_001)
-            announced.emit(40_002)
+            announce(40_001)
+            announce(40_002)
             assertEquals(40_002, search.port())
         }
 
@@ -81,7 +96,7 @@ class PairingSearchTest {
             advanceTimeBy(WAIT_MS - 1)
             runCurrent()
             assertFalse(port.isCompleted)
-            announced.emit(40_003)
+            announce(40_003)
             runCurrent()
             assertTrue(port.isCompleted)
             assertEquals(40_003, port.await())
@@ -105,7 +120,7 @@ class PairingSearchTest {
             val search = search()
             search.extend()
             runCurrent()
-            announced.emit(40_004)
+            announce(40_004)
             advanceTimeBy(WINDOW_MS - 1)
             assertEquals(40_004, search.port())
             advanceTimeBy(WINDOW_MS - 1)
@@ -120,7 +135,7 @@ class PairingSearchTest {
             val search = search()
             search.extend()
             runCurrent()
-            announced.emit(40_005)
+            announce(40_005)
             advanceTimeBy(WINDOW_MS + 1)
             runCurrent()
             assertFalse(search.searching)
@@ -137,7 +152,7 @@ class PairingSearchTest {
             val search = search()
             search.extend()
             runCurrent()
-            announced.emit(40_006)
+            announce(40_006)
             search.stop()
             runCurrent()
             assertFalse(search.searching)
@@ -145,6 +160,73 @@ class PairingSearchTest {
             assertEquals(0, collecting)
             search.stop()
             assertEquals("stopping twice ends once", 1, ended)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a port withdrawn is not the one to pair with, another withdrawn leaves it`() =
+        runTest {
+            val search = search()
+            search.extend()
+            runCurrent()
+            announce(40_010)
+            announce(40_011)
+            withdraw(40_010)
+            assertEquals(40_011, search.port())
+            withdraw(40_011)
+            val port = async { search.port() }
+            runCurrent()
+            assertFalse("no port is left", port.isCompleted)
+            announce(40_012)
+            assertEquals(40_012, port.await())
+            assertTrue(search.searching)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `discovery that fails ends the search, and the next action searches anew`() =
+        runTest {
+            val failures = mutableListOf<String?>()
+            var tries = 0
+            val search =
+                search(
+                    ports = {
+                        flow {
+                            check(++tries > 1) { "discovery failed" }
+                            emit(PortChange.Announced(40_007))
+                            awaitCancellation()
+                        }
+                    },
+                    // As the setup's scope: a search that fails is logged there, nothing else.
+                    scope =
+                        CoroutineScope(
+                            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job) +
+                                CoroutineExceptionHandler { _, failed -> failures += failed.message },
+                        ),
+                )
+            search.extend()
+            runCurrent()
+            assertEquals(Triple(false, 1, listOf("discovery failed")), Triple(search.searching, ended, failures))
+            assertEquals(40_007, search.port())
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `discovery that ends by itself ends the search at once, and the next action searches anew`() =
+        runTest {
+            var tries = 0
+            val search =
+                search(
+                    ports = {
+                        flow {
+                            // The first ends at once, as when the system cannot start discovery.
+                            if (++tries == 1) return@flow
+                            emit(PortChange.Announced(40_008))
+                            awaitCancellation()
+                        }
+                    },
+                )
+            search.extend()
+            runCurrent()
+            assertEquals(false to 1, search.searching to ended)
+            assertEquals(40_008, search.port())
         }
 
     private companion object {

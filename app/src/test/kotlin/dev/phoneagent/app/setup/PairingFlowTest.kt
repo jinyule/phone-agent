@@ -1,9 +1,11 @@
 package dev.phoneagent.app.setup
 
 import dev.phoneagent.app.adb.PairingOutcome
+import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -74,8 +76,9 @@ class PairingFlowTest {
 
     private fun TestScope.flow(): PairingFlow {
         lateinit var pairing: Pairing
+        val ports = { announced.map { PortChange.Announced(it) } }
         search =
-            PairingSearch({ announced }, backgroundScope, config, { testScheduler.currentTime }) {
+            PairingSearch(ports, backgroundScope, config, { testScheduler.currentTime }) {
                 pairing.searchEnded()
                 notices.withdraw()
             }
