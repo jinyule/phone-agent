@@ -33,7 +33,7 @@ class LiveLogKeysTest {
         secrets: List<String> = KEYS,
     ): String =
         try {
-            LiveLogSource.load(dir, NAME, secrets, unclassified = emptyList()).let { "loaded" }
+            LiveLogSource.load(dir, NAME, secrets, SAME_BUILD, unclassified = emptyList()).let { "loaded" }
         } catch (refused: IllegalArgumentException) {
             // What the test checks.
             refused.message.orEmpty()
@@ -117,6 +117,7 @@ class LiveLogKeysTest {
                     pulledFixture(temp, observeTap),
                     NAME,
                     listOf(key),
+                    SAME_BUILD,
                     unclassified = emptyList(),
                 )
             val source =

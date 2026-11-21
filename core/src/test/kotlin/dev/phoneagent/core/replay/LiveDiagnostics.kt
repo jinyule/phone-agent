@@ -206,7 +206,7 @@ object LiveDiagnostics {
     /**
      * Where [manifest], of the right shape, fails a check of its values: the part that does not
      * decode alone (an app of `device.apps`, `device`, `capabilities`, `assembly`), else the
-     * manifest's own checks.
+     * manifest's own checks (`format`, `description`, `commit`).
      */
     private fun outOfRange(manifest: JsonObject): String {
         val device = manifest["device"] as JsonObject
@@ -220,10 +220,12 @@ object LiveDiagnostics {
                 )
         val failed = parts.firstOrNull { !it.second }?.first
         val format = (manifest["format"] as JsonPrimitive).longOrNull
+        val commit = (manifest["commit"] as JsonPrimitive).content
         return when {
             failed != null -> "$failed: a value out of range"
             format != LiveManifest.FORMAT.toLong() -> "format: not the format this build reads (${LiveManifest.FORMAT})"
             (manifest["description"] as JsonPrimitive).content.isBlank() -> "description: blank"
+            !LiveManifest.FULL_COMMIT.matches(commit) -> "commit: not a full commit (40 or 64 lowercase hex digits)"
             else -> "the top level: a value out of range"
         }
     }

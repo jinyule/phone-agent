@@ -1,0 +1,188 @@
+package dev.phoneagent.buildlogic
+
+import org.gradle.testkit.runner.GradleRunner
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * `phoneagent.session-replay` with a live import, in a real clone laid out as this repository
+ * (`core/src/main`, `eval/`, `docs/`): what git finds about the commit `live.json` names reaches
+ * the test task as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges` (WP11 design §7.2).
+ */
+class LiveBuildSourceTest {
+    @TempDir
+    lateinit var dir: File
+
+    private val repo: File get() = File(dir, "repo")
+    private val pulled: File get() = File(dir, "pulled")
+
+    private fun write(
+        path: String,
+        text: String,
+    ) {
+        val file = File(repo, path)
+        file.parentFile.mkdirs()
+        file.writeText(text)
+    }
+
+    private fun git(vararg args: String): String {
+        val command =
+            listOf("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+        val process = ProcessBuilder(command + args).directory(repo).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${args.joinToString(" ")} failed: $output" }
+        return output.trim()
+    }
+
+    /** Commits the working tree and returns the commit. */
+    private fun commit(): String {
+        git("add", "-A")
+        git("commit", "-q", "-m", "state")
+        return git("rev-parse", "HEAD")
+    }
+
+    /** A `live.json` naming [commit] on its line, as `LiveManifest.encode` writes the field. */
+    private fun pull(commit: String) {
+        pulled.mkdirs()
+        File(pulled, "live.json").writeText(
+            "{\n    \"format\": 1,\n    \"description\": \"d\",\n    \"commit\": \"$commit\",\n" +
+                "    \"device\": {\n        \"packages\": {\n            \"commit\": \"${"f".repeat(40)}\"\n" +
+                "        }\n    }\n}\n",
+        )
+    }
+
+    /** The `-Dphoneagent.liveCommit` and `-Dphoneagent.liveCoreChanges` arguments of `:core:test`. */
+    private fun build(): List<String> {
+        val output =
+            GradleRunner
+                .create()
+                .withProjectDir(repo)
+                .withPluginClasspath()
+                .withEnvironment(System.getenv() - "CI")
+                .withArguments(
+                    ":core:showTestArguments",
+                    "--stacktrace",
+                    "-PsessionSnapshot=record",
+                    "-PliveSession=${pulled.path}",
+                    "-PliveName=web-cart",
+                ).build()
+                .output
+        return output
+            .lines()
+            .single { it.startsWith("ARGS [") }
+            .removePrefix("ARGS [")
+            .removeSuffix("]")
+            .split(", ")
+            .filter { it.startsWith("-Dphoneagent.liveCommit=") || it.startsWith("-Dphoneagent.liveCoreChanges=") }
+    }
+
+    private fun found(
+        commit: String,
+        changes: String,
+    ) = listOf("-Dphoneagent.liveCommit=$commit", "-Dphoneagent.liveCoreChanges=$changes")
+
+    @BeforeEach
+    fun createClone() {
+        repo.mkdirs()
+        git("init", "-q")
+        write("settings.gradle", "rootProject.name = 'live-build'\ninclude 'core'\n")
+        write(".gitignore", ".gradle/\nbuild/\ncore/build/\n*.ignored\n")
+        write(
+            "core/build.gradle",
+            """
+            plugins {
+                id 'java'
+                id 'phoneagent.session-replay'
+            }
+            tasks.register('showTestArguments') {
+                def test = tasks.named('test')
+                doLast {
+                    println("ARGS " + test.get().allJvmArgs.findAll { it.startsWith('-Dphoneagent.') })
+                }
+            }
+            """.trimIndent(),
+        )
+        write("core/src/main/java/A.java", "class A {}\n")
+        write("core/src/main/java/D.java", "class D {}\n")
+        write("eval/src/main/kotlin/E.kt", "class E\n")
+        write("docs/design/d.md", "d\n")
+    }
+
+    @Test
+    fun onlyEvalAndDocsChangedSinceTheCommitIsNoCoreChange() {
+        val base = commit()
+        pull(base)
+        write("eval/src/main/kotlin/E.kt", "class E2\n")
+        write("docs/design/d.md", "d2\n")
+        commit()
+        write("docs/design/new.md", "new\n")
+        write("eval/src/main/kotlin/E.kt", "class E3\n")
+        write("core/src/main/java/scratch.ignored", "ignored\n")
+        assertEquals(found(base, "0"), build())
+    }
+
+    @Test
+    fun eachChangeUnderCoreSrcMainCounts() {
+        val base = commit()
+        pull(base)
+        val steps =
+            listOf(
+                "untracked" to { write("core/src/main/java/B.java", "class B {}\n") },
+                "committed" to { commit() },
+                "not committed" to { write("core/src/main/java/A.java", "class A { int x; }\n") },
+                "staged" to {
+                    write("core/src/main/java/C.java", "class C {}\n")
+                    git("add", "core/src/main/java/C.java")
+                },
+                "deleted" to { File(repo, "core/src/main/java/D.java").delete() },
+            )
+        val counts =
+            steps.map { (step, change) ->
+                change()
+                step to build()
+            }
+        // B untracked, then committed; A changed; C staged; D deleted.
+        val want =
+            listOf(
+                "untracked" to "1",
+                "committed" to "1",
+                "not committed" to "2",
+                "staged" to "3",
+                "deleted" to "4",
+            )
+        assertEquals(want.map { (step, n) -> step to found(base, n) }, counts)
+    }
+
+    @Test
+    fun aCommitThisCloneDoesNotHaveIsUnknown() {
+        commit()
+        val absent = "ab".repeat(20)
+        pull(absent)
+        assertEquals(found(absent, "unknown"), build())
+    }
+
+    @Test
+    fun noLiveJsonOrNoFullCommitInItChecksNothing() {
+        commit()
+        val written = File(dir, "written")
+        val cells =
+            listOf(
+                "no live.json" to { pulled.mkdirs() },
+                "a short commit" to { pull("abc1234") },
+                "an option for git" to { pull("--output=${written.path}") },
+                "an upper-case commit" to { pull("AB".repeat(20)) },
+            )
+        val got =
+            cells.map { (cell, make) ->
+                pulled.deleteRecursively()
+                make()
+                cell to build()
+            }
+        assertEquals(cells.map { it.first to emptyList<String>() }, got)
+        assertFalse(written.exists(), "a value that is not a commit never reaches git")
+    }
+}

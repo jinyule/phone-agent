@@ -41,7 +41,7 @@ class LiveLogMessagesTest {
         secrets: List<String> = KEYS,
     ): String =
         try {
-            LiveLogSource.load(dir, name, secrets, unclassified = emptyList()).let { "loaded" }
+            LiveLogSource.load(dir, name, secrets, SAME_BUILD, unclassified = emptyList()).let { "loaded" }
         } catch (refused: IllegalArgumentException) {
             // What the test checks.
             refused.message.orEmpty()
@@ -244,7 +244,7 @@ class LiveLogMessagesTest {
     @Test
     fun `a recording that differs from the phone's log is named by its record, not its text`() {
         val dir = pulled(session = { it.replace("已点击 @e3。", "已点击 @e3。$MARK") })
-        val source = LiveLogSource.load(dir, NAME, KEYS, unclassified = emptyList())
+        val source = LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD, unclassified = emptyList())
         val target = temp.resolve("sessions").resolve(NAME)
         val failure =
             assertThrows<IllegalStateException> {

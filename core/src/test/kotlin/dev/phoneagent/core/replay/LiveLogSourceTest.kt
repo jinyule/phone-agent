@@ -146,7 +146,7 @@ class LiveLogSourceTest {
         unclassified: List<String> = emptyList(),
     ): String =
         try {
-            LiveLogSource.load(dir, name, secrets, unclassified).let { "loaded" }
+            LiveLogSource.load(dir, name, secrets, SAME_BUILD, unclassified).let { "loaded" }
         } catch (refused: IllegalArgumentException) {
             // What the cell checks.
             refused.message.orEmpty()
@@ -156,16 +156,20 @@ class LiveLogSourceTest {
     private fun missed(cells: Map<String, () -> String>): Map<String, String> =
         cells.mapValues { (_, cell) -> cell() }.filter { (want, got) -> want !in got || KEY in got }
 
+    /** An authored fixture's `scenario.json` [text] as its import writes it: `live`, and live.json's commit last. */
+    private fun liveScenario(text: String): String =
+        text.replace("\"authored\"", "\"live\"").removeSuffix("\n}\n") + ",\n    \"commit\": \"$PULLED_COMMIT\"\n}\n"
+
     @TestFactory
     fun `each authored fixture pulled as a phone log records as itself`(): List<DynamicTest> =
         authored().map { fixture ->
             dynamicTest(fixture.name) {
                 val name = "live-${fixture.name}"
-                val source = LiveLogSource.load(pulled(fixture), name, KEYS)
+                val source = LiveLogSource.load(pulled(fixture), name, KEYS, SAME_BUILD)
                 record(source, sessions.resolve(name))
                 val want =
                     tree(fixture)?.mapValues { (file, text) ->
-                        if (file == ReplayFiles.SCENARIO) text.replace("\"authored\"", "\"live\"") else text
+                        if (file == ReplayFiles.SCENARIO) liveScenario(text) else text
                     }
                 assertEquals(want, tree(sessions.resolve(name)))
             }
@@ -173,7 +177,7 @@ class LiveLogSourceTest {
 
     @Test
     fun `a live source is live and keeps the run's keys`() {
-        val source = LiveLogSource.load(pulled(fixture("observe-tap")), NAME, KEYS)
+        val source = LiveLogSource.load(pulled(fixture("observe-tap")), NAME, KEYS, SAME_BUILD)
         assertEquals(Recording.LIVE, source.recording)
         assertEquals(KEYS, source.secrets, "the recorder redacts and counts them")
     }
@@ -181,7 +185,7 @@ class LiveLogSourceTest {
     @Test
     fun `a recording that is not the phone's session is not installed`() {
         val dir = pulled(fixture("observe-tap"), session = { it.replace("已点击 @e3。", "已点击 @e4。") })
-        val source = LiveLogSource.load(dir, NAME, KEYS)
+        val source = LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD)
         val failure = assertThrows<IllegalStateException> { record(source, sessions.resolve(NAME)) }
         val message = failure.message.orEmpty()
         assertTrue("the session is not the one the phone logged" in message, message)
@@ -191,7 +195,7 @@ class LiveLogSourceTest {
 
     @Test
     fun `without gitleaks a live import is not installed`() {
-        val source = LiveLogSource.load(pulled(fixture("observe-tap")), NAME, KEYS)
+        val source = LiveLogSource.load(pulled(fixture("observe-tap")), NAME, KEYS, SAME_BUILD)
         val failure = assertThrows<IllegalStateException> { record(source, sessions.resolve(NAME), gitleaks = null) }
         assertTrue("gitleaks is not installed" in failure.message.orEmpty(), failure.message)
         assertNull(tree(sessions), "nothing is installed")

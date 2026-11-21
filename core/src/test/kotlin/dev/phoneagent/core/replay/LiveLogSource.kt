@@ -77,6 +77,12 @@ enum class LiveMode {
  *   show the owner's data.
  * @property description what the fixture shows, for reviewers: what it brings that the authored
  *   fixtures do not (WP11 design §7.4).
+ * @property commit the full git commit the phone's APK was built from, 40 or 64 lowercase hex
+ *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`
+ *   is the same in it as in this checkout, which the `phoneagent.session-replay` convention finds
+ *   with git ([LiveBuild]): the phone's log holds no request, and requests derived by another
+ *   build may not be the ones the phone sent. The convention reads it off its own line, as
+ *   [encode] writes it: four spaces, `"commit": "<commit>",`.
  * @property capabilities the main model's capabilities; the log's `request/header` names the model.
  * @property assembly product settings of the run that differ from the defaults.
  * @property device the device side, `AppCatalog.apps()` included.
@@ -88,6 +94,7 @@ data class LiveManifest(
     val mode: LiveMode,
     val emulator: Boolean,
     val description: String,
+    val commit: String,
     val capabilities: ModelCapabilities,
     val assembly: Assembly,
     val device: Device,
@@ -95,11 +102,15 @@ data class LiveManifest(
     init {
         require(format == FORMAT) { "${LiveLogSource.MANIFEST} format $format; this build reads format $FORMAT" }
         require(description.isNotBlank()) { "${LiveLogSource.MANIFEST}: description must not be blank" }
+        require(FULL_COMMIT.matches(commit)) { "${LiveLogSource.MANIFEST}: commit is not a full commit" }
     }
 
     companion object {
         /** The layout version this build reads. */
         const val FORMAT: Int = 1
+
+        /** A full commit, as `git rev-parse` prints it: SHA-1 or SHA-256, lowercase hex. */
+        val FULL_COMMIT: Regex = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 
         /** The one layout of `live.json`; unknown fields fail decoding (the default). */
         private val json =
@@ -130,6 +141,7 @@ data class LiveManifest(
 class LiveLogSource private constructor(
     override val name: String,
     override val description: String,
+    override val commit: String,
     override val info: ModelInfo,
     override val task: ScenarioTask,
     override val assembly: Assembly,
@@ -186,7 +198,8 @@ class LiveLogSource private constructor(
 
         /**
          * The live session in [dir] (`live.json`, `session.jsonl`, `blobs/`), to record as the fixture
-         * [name] with [secrets], the run's keys ([keys]). Fails with [IllegalArgumentException] naming
+         * [name] with [secrets], the run's keys ([keys]); [build] is what the Gradle convention found
+         * about the phone's build ([LiveImport.build]). Fails with [IllegalArgumentException] naming
          * where and a fixed reason ([LiveDiagnostics]), never the input's text, field names or a
          * parser's or script's message; the keys are redacted from the whole message, [name] and
          * [dir] included:
@@ -196,7 +209,8 @@ class LiveLogSource private constructor(
          * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
-         * - all at once: a held-out task, mode A, a real device, what replay cannot give again
+         * - all at once: a held-out task, mode A, a real device, a build whose `core/src/main` is not
+         *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
          *   ([refusals], a request the log cannot tell was sent among them), a field of
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse (named by its first seq or
@@ -208,13 +222,14 @@ class LiveLogSource private constructor(
             dir: Path,
             name: String,
             secrets: List<String>,
+            build: LiveBuild?,
             unclassified: List<String> = NormalizedFields.unclassified(),
         ): LiveLogSource {
             require(secrets.isNotEmpty() && secrets.none(String::isBlank)) {
                 "$name: a live import needs the run's keys ($KEY_VARIABLE), none blank"
             }
             return try {
-                read(dir, name, secrets, unclassified)
+                read(dir, name, secrets, build, unclassified)
             } catch (refused: IllegalArgumentException) {
                 // A reason holds no input text, but the name and the directory are the caller's.
                 val message = "$name: not imported from $dir: ${refused.message.orEmpty()}"
@@ -346,6 +361,7 @@ class LiveLogSource private constructor(
             dir: Path,
             name: String,
             secrets: List<String>,
+            build: LiveBuild?,
             unclassified: List<String>,
         ): LiveLogSource {
             require(dir.isDirectory()) { "not a directory" }
@@ -373,6 +389,7 @@ class LiveLogSource private constructor(
             val authored = AuthoredScenarios.ALL.map { it.name }
             val refused =
                 manifestRefusals(manifest) +
+                    listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
                     refusals(records) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
                     listOfNotNull("$name is an authored fixture's name".takeIf { name in authored })
@@ -384,6 +401,7 @@ class LiveLogSource private constructor(
             return LiveLogSource(
                 name = name,
                 description = manifest.description,
+                commit = manifest.commit,
                 info = ModelInfo(ref.provider, ref.model, ref.protocol, manifest.capabilities),
                 task = ScenarioTask(started.level, started.unattended),
                 assembly = manifest.assembly,

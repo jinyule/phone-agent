@@ -140,6 +140,11 @@ data class LiveImport(
  * are parsed while the build is configured, so a bad value, or a writing mode on CI, fails before
  * anything runs. In the writing modes the test task runs only the replay tests and is never cached
  * or up to date: it writes `src/test/resources/sessions`, and a cache hit would skip the writes.
+ *
+ * With a live import, git compares the commit its `live.json` names with this checkout's
+ * `src/main` ([LiveBuildSource]) when the test task starts, not at configuration, and the result
+ * goes to the test JVM as `phoneagent.liveCommit` and `phoneagent.liveCoreChanges`, nothing when
+ * there is none. The test JVM judges it with the import's other checks; it runs no git itself.
  */
 class SessionReplayConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -163,9 +168,15 @@ class SessionReplayConventionPlugin : Plugin<Project> {
                         this.mode.set(mode.wire)
                         directory.set(root.absolutePath)
                         fixtures.from(root)
-                        live?.let {
-                            liveSession.set(it.session.path)
-                            liveName.set(it.name)
+                        live?.let { import ->
+                            liveSession.set(import.session.path)
+                            liveName.set(import.name)
+                            liveBuild.set(
+                                providers.of(LiveBuildSource::class.java) {
+                                    parameters.manifest.set(File(import.session, MANIFEST))
+                                    parameters.project.set(layout.projectDirectory)
+                                },
+                            )
                         }
                     }
                 tasks.named<Test>("test") {
@@ -181,6 +192,7 @@ class SessionReplayConventionPlugin : Plugin<Project> {
     private companion object {
         const val FIXTURES = "src/test/resources/sessions"
         const val REPLAY_TESTS = "dev.phoneagent.core.replay.*"
+        const val MANIFEST = "live.json"
     }
 }
 
@@ -208,10 +220,18 @@ abstract class SessionReplayArguments : CommandLineArgumentProvider {
     @get:Optional
     abstract val liveName: Property<String>
 
-    override fun asArguments(): Iterable<String> =
-        listOf("-Dphoneagent.sessionSnapshot=${mode.get()}", "-Dphoneagent.sessionFixtures=${directory.get()}") +
+    /** What git says about the live import's build ([LiveBuildSource]), asked when the arguments are. */
+    @get:Internal
+    abstract val liveBuild: Property<String>
+
+    override fun asArguments(): Iterable<String> {
+        val build = liveBuild.orNull?.split(' ')
+        return listOf("-Dphoneagent.sessionSnapshot=${mode.get()}", "-Dphoneagent.sessionFixtures=${directory.get()}") +
             listOfNotNull(
                 liveSession.orNull?.let { "-Dphoneagent.liveSession=$it" },
                 liveName.orNull?.let { "-Dphoneagent.liveName=$it" },
+                build?.let { "-Dphoneagent.liveCommit=${it[0]}" },
+                build?.let { "-Dphoneagent.liveCoreChanges=${it[1]}" },
             )
+    }
 }

@@ -7,11 +7,17 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
+/** The commit [pulledFixture] puts in `live.json`: a full commit, of no clone. */
+const val PULLED_COMMIT: String = "0123456789abcdef0123456789abcdef01234567"
+
+/** What the convention finds for [pulledFixture] when `core/src/main` is the same: the build imported. */
+val SAME_BUILD: LiveBuild = LiveBuild(PULLED_COMMIT, 0)
+
 /**
  * [fixture] as a session pulled from a phone, in a new directory under [parent], for the live
  * import's tests: its log with concrete ids, changed by [session]; its blobs; and a `live.json`
- * with its scenario's settings, changed by [manifest], as [LiveManifest.encode] writes it, then
- * changed by [manifestText].
+ * with its scenario's settings and [PULLED_COMMIT], changed by [manifest], as
+ * [LiveManifest.encode] writes it, then changed by [manifestText].
  */
 fun pulledFixture(
     parent: Path,
@@ -29,6 +35,7 @@ fun pulledFixture(
             LiveMode.B,
             emulator = true,
             scenario.description,
+            PULLED_COMMIT,
             scenario.model.capabilities,
             scenario.assembly,
             scenario.device,

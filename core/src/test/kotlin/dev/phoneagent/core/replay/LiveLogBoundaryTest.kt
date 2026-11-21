@@ -27,7 +27,7 @@ class LiveLogBoundaryTest {
 
     private fun refusal(dir: Path): String =
         try {
-            LiveLogSource.load(dir, NAME, KEYS, unclassified = emptyList()).let { "loaded" }
+            LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD, unclassified = emptyList()).let { "loaded" }
         } catch (refused: IllegalArgumentException) {
             // What the test checks.
             refused.message.orEmpty()

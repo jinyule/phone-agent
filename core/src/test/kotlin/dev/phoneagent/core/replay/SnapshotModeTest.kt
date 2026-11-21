@@ -92,7 +92,55 @@ class SnapshotModeTest {
         val (session, name) =
             System.getProperty(SnapshotMode.LIVE_SESSION_PROPERTY) to
                 System.getProperty(SnapshotMode.LIVE_NAME_PROPERTY)
-        assertEquals(SnapshotMode.live(SnapshotMode.current(), session, name), SnapshotMode.currentLive())
+        val (commit, changes) =
+            System.getProperty(SnapshotMode.LIVE_COMMIT_PROPERTY) to
+                System.getProperty(SnapshotMode.LIVE_CORE_CHANGES_PROPERTY)
+        assertEquals(
+            SnapshotMode.live(SnapshotMode.current(), session, name, commit, changes),
+            SnapshotMode.currentLive(),
+        )
+    }
+
+    @Test
+    fun `a live import carries what the convention found about its build`() {
+        val record = SnapshotMode.RECORD
+        val cells =
+            mapOf(
+                "nothing found" to (null to SnapshotMode.live(record, "/pulled", "web-cart")),
+                "the same core" to
+                    (LiveBuild(COMMIT, 0) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "0")),
+                "three files differ" to
+                    (LiveBuild(COMMIT, 3) to SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, "3")),
+                "an unknown commit" to
+                    (
+                        LiveBuild(COMMIT, null) to
+                            SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, SnapshotMode.UNKNOWN_COMMIT)
+                    ),
+            )
+        assertEquals(cells.mapValues { it.value.first }, cells.mapValues { it.value.second?.build })
+    }
+
+    @Test
+    fun `a build half given, without an import or with a count that is not one fails loudly`() {
+        val record = SnapshotMode.RECORD
+        val together = "phoneagent.liveCommit and phoneagent.liveCoreChanges go together, got only one"
+        val count = { changes: String -> "phoneagent.liveCoreChanges='$changes': expected a whole number or unknown" }
+        val cells =
+            listOf(
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, null) },
+                together to { SnapshotMode.live(record, "/pulled", "web-cart", null, "0") },
+                together to { SnapshotMode.live(record, null, null, COMMIT, null) },
+                "phoneagent.liveCommit is set without a live import" to
+                    { SnapshotMode.live(record, null, null, COMMIT, "0") },
+            ) +
+                listOf("-1", "", "x", "1.5", "Unknown").map { changes ->
+                    count(changes) to { SnapshotMode.live(record, "/pulled", "web-cart", COMMIT, changes) }
+                }
+        val missed =
+            cells
+                .map { (want, cell) -> want to failure(cell) }
+                .filter { (want, got) -> want !in got }
+        assertEquals(emptyList<Pair<String, String>>(), missed)
     }
 
     /** The message [block] failed with, or `"no failure"`. */
@@ -107,5 +155,7 @@ class SnapshotModeTest {
     private companion object {
         /** Set by Gradle in every test worker JVM. */
         const val GRADLE_WORKER = "org.gradle.test.worker"
+
+        const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
     }
 }

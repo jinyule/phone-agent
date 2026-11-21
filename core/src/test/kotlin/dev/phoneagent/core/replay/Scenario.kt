@@ -5,6 +5,8 @@ import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.SurfaceRef
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -23,7 +25,11 @@ import kotlinx.serialization.Serializable
  * @property policy the rules the verdicts came from; replay requires the current ones to be the same.
  * @property assembly product settings that differ from the defaults.
  * @property device the device side.
+ * @property commit the full git commit the phone's build was made from, for a live recording
+ *   (WP11 design §7.2): the import found `core/src/main` the same in it as in the checkout that
+ *   recorded it. `null`, and not written, for an authored one.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Scenario(
     val format: Int,
@@ -34,10 +40,15 @@ data class Scenario(
     val policy: PolicyPin,
     val assembly: Assembly = Assembly(),
     val device: Device,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val commit: String? = null,
 ) {
     init {
         require(format == FORMAT) { "scenario.json format $format; this build reads format $FORMAT" }
         require(description.isNotBlank()) { "scenario.json: description must not be blank" }
+        require(commit == null || LiveManifest.FULL_COMMIT.matches(commit)) {
+            "scenario.json: commit is not a full commit"
+        }
     }
 
     companion object {

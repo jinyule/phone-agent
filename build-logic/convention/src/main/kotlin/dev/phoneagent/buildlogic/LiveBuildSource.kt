@@ -1,0 +1,99 @@
+package dev.phoneagent.buildlogic
+
+import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.process.ExecOperations
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.inject.Inject
+
+/**
+ * What git says about the build a live import ran (WP11 design §7.2), for the test JVM to judge
+ * (`LiveBuild` in `:core`'s tests): `<commit> <changes>`, where `<commit>` is the full commit
+ * `live.json` names and `<changes>` how many files under `src/main` of [Parameters.project] differ
+ * between it and the working tree (changed since, committed or not, or new and not ignored), or
+ * [UNKNOWN] when this clone does not have the commit. `null`, and git is not run, when `live.json`
+ * is not there or has no line [COMMIT_LINE] matches exactly once: the import then refuses for
+ * want of a check, or for the commit itself.
+ *
+ * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
+ * the whole file and refuses unless the commit it names is the one checked here. A value that is
+ * not a full commit never reaches git's command line. Fails with [GradleException] when git
+ * fails on a commit it has.
+ */
+abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters> {
+    /** Where `live.json` is, and the project whose `src/main` is compared. */
+    interface Parameters : ValueSourceParameters {
+        /** `live.json` of the import. */
+        val manifest: RegularFileProperty
+
+        /** The project whose `src/main` is compared (`:core`). */
+        val project: DirectoryProperty
+    }
+
+    /** Runs git. */
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    override fun obtain(): String? {
+        val manifest = parameters.manifest.get().asFile
+        if (!manifest.isFile) return null
+        val commit =
+            COMMIT_LINE
+                .findAll(manifest.readText())
+                .map { it.groupValues[1] }
+                .singleOrNull()
+                ?: return null
+        val project = parameters.project.get().asFile
+        if (git(project, "rev-parse", "--verify", "--quiet", "$commit^{commit}").code != 0) return "$commit $UNKNOWN"
+        val changed = git(project, "diff", "--name-only", "--no-renames", "-z", commit, "--", MAIN)
+        val untracked = git(project, "ls-files", "--others", "--exclude-standard", "-z", "--", MAIN)
+        for (run in listOf(changed, untracked)) {
+            if (run.code != 0) throw GradleException("git failed with ${run.code} on the live import's commit $commit")
+        }
+        val files = (changed.text.split(NUL) + untracked.text.split(NUL)).count { it.isNotEmpty() }
+        return "$commit $files"
+    }
+
+    private class Run(
+        val code: Int,
+        val text: String,
+    )
+
+    private fun git(
+        directory: File,
+        vararg args: String,
+    ): Run {
+        val out = ByteArrayOutputStream()
+        val result =
+            exec.exec {
+                commandLine(listOf("git", "-C", directory.path) + args)
+                standardOutput = out
+                errorOutput = ByteArrayOutputStream()
+                isIgnoreExitValue = true
+            }
+        return Run(result.exitValue, out.toString(Charsets.UTF_8))
+    }
+
+    companion object {
+        /** The changes when this clone does not have the commit. */
+        const val UNKNOWN: String = "unknown"
+
+        /** The sources compared, relative to the project. */
+        private const val MAIN = "src/main"
+
+        /** What `-z` ends each path with. */
+        private val NUL = Char(0).toString()
+
+        /**
+         * The top-level `commit` field as `LiveManifest.encode` writes it: four spaces in, a full
+         * commit (SHA-1 or SHA-256, lowercase hex), an optional comma. A field further in is
+         * indented more; a line break in a string is escaped, so no string starts a line.
+         */
+        val COMMIT_LINE: Regex =
+            Regex("^ {4}\"commit\": \"([0-9a-f]{40}|[0-9a-f]{64})\",?$", RegexOption.MULTILINE)
+    }
+}

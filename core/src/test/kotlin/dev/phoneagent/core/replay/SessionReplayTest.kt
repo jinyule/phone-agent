@@ -86,7 +86,8 @@ class SessionReplayTest {
         replay(dir)
     }
 
-    private fun import(live: LiveImport) = record(LiveLogSource.load(live.session, live.name, LiveLogSource.keys()))
+    private fun import(live: LiveImport) =
+        record(LiveLogSource.load(live.session, live.name, LiveLogSource.keys(), live.build))
 
     private fun goldens(dir: Path) = GoldenFiles(dir, Path.of("build/session-actual", dir.name), SessionReplay.ACCEPT)
 }

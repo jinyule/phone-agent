@@ -47,6 +47,12 @@ interface RecordingSource {
     /** What the scenario shows, for reviewers. */
     val description: String
 
+    /**
+     * The commit of the build that ran the session, for reviewers ([Scenario.commit]), `null`
+     * when it is this one (an authored script).
+     */
+    val commit: String? get() = null
+
     /** The main model, as `scenario.json` keeps it. */
     val info: ModelInfo
 
@@ -251,6 +257,7 @@ object SessionRecorder {
                 PolicyPins.current(PolicyPins.tuning(source.assembly.tuning)),
                 source.assembly,
                 source.device,
+                commit = source.commit,
             )
         val now = { scope.testScheduler.currentTime }
         val harness =
@@ -261,10 +268,7 @@ object SessionRecorder {
             SessionDriver(scope, harness, source.stimuli, TaskStarted(source.task.level, source.task.unattended))
         driver.run()
         if (harness.uncaught.isNotEmpty()) {
-            throw AssertionError(
-                "${source.name}: escaped the loop",
-                harness.uncaught.first(),
-            )
+            throw AssertionError("${source.name}: escaped the loop", harness.uncaught.first())
         }
         if (driver.left.isNotEmpty()) throw AssertionError("${source.name}: stimuli never given: ${driver.left}")
         val log = harness.log()

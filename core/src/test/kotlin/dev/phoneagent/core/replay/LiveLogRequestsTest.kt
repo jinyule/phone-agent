@@ -88,6 +88,7 @@ class LiveLogRequestsTest {
                 LiveMode.B,
                 emulator = true,
                 "a synthetic session of the requests test",
+                PULLED_COMMIT,
                 scenario.model.capabilities,
                 scenario.assembly,
                 scenario.device,
@@ -100,7 +101,7 @@ class LiveLogRequestsTest {
     /** Why [LiveLogSource.load] refused [dir], or `"loaded"` when it did not. */
     private fun refusal(dir: Path): String =
         try {
-            LiveLogSource.load(dir, NAME, KEYS, unclassified = emptyList()).let { "loaded" }
+            LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD, unclassified = emptyList()).let { "loaded" }
         } catch (refused: IllegalArgumentException) {
             // What the test checks.
             refused.message.orEmpty()
@@ -244,7 +245,7 @@ class LiveLogRequestsTest {
             run.log.records.mapNotNull { (it.event as? AssistantMessage)?.interrupted },
             "the stop kept the prefix",
         )
-        val source = LiveLogSource.load(pulled(run.log), NAME, KEYS, unclassified = emptyList())
+        val source = LiveLogSource.load(pulled(run.log), NAME, KEYS, SAME_BUILD, unclassified = emptyList())
         val dir = temp.resolve("sessions").resolve(NAME)
         runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
         assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
