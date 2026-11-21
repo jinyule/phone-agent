@@ -30,11 +30,10 @@ import org.junit.runner.RunWith
  * A hand-out dropped by a caller off io cancelled while the helper moves the app (WP14 D PR1 r2
  * M7, wp04 N3): the app stays with the user, so the packages it took along are forgotten, as if
  * the user had opened it on the main display, and a later take-back does not mute them there. The
- * top window the packages are read from is read before the surfaces' lock is taken: a caller
- * cancelled meanwhile moves nothing, and a release asked for meanwhile does not wait for it. A
- * package read on another task than the one moved does not go with it (r3 T3), and a helper that
- * does not say which task that is makes the display unavailable. The drop itself is in
- * [HelperSurfacesTest].
+ * task moved and its packages are one answer of the helper, from one read of the task list: the
+ * windows shown are not read, a package another task on the display had in that answer
+ * stays muted, and a helper that cannot tell what is on top makes the display unavailable. The
+ * drop itself is in [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutDroppedTest {
@@ -43,14 +42,16 @@ class HandOutDroppedTest {
     private val windows = FakeHost()
     private val reads = ReadHook(windows)
 
-    /** [inner], with [during] run as each read of a display's windows ends. */
+    /** [inner], counting the reads of a display's windows. */
     private class ReadHook(
         private val inner: FakeHost,
     ) : ScreenHost by inner {
-        var during: () -> Unit = {}
+        var count = 0
 
-        override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> =
-            inner.windowsOn(displayId).also { during() }
+        override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> {
+            count++
+            return inner.windowsOn(displayId)
+        }
     }
 
     private fun TestScope.surfaces(config: SurfaceConfig = SurfaceConfig()): HelperSurfaces {
@@ -73,8 +74,44 @@ class HandOutDroppedTest {
         caller = launch { got = surfaces.handToUser(task, HandoffKind.LOGIN) }
         caller.join()
         helper.onCall = {}
-        reads.during = {}
         return caller to got
+    }
+
+    /**
+     * Hands over from a caller cancelled at the move of [moved], so the hand-out is dropped; then
+     * com.news's task 79 is handed over and taken back. What was moved, what the display counts as
+     * muted after the drop and what the helper has muted at the end.
+     */
+    private suspend fun TestScope.droppedThenNews(
+        surfaces: HelperSurfaces,
+        display: Int,
+        moved: Int,
+        hook: (String) -> Unit = {},
+    ): String {
+        val held = checkNotNull(surfaces.displayOf(task))
+        val (_, got) =
+            handedOver(surfaces) { cancel ->
+                helper.onCall = { call ->
+                    hook(call)
+                    if (call == "moveTask $moved 0") cancel()
+                }
+            }
+        val dropped =
+            "got ${got?.token}, moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
+                "muted for the task ${held.mutes()}"
+        surfaces.started(task, "com.news")
+        helper.top[display] = 79
+        helper.packagesOf[79] = listOf("com.news")
+        helper.othersOn.remove(display)
+        surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+        return "$dropped; after com.news's handoff: helper ${helper.muted}"
+    }
+
+    private fun show(
+        display: Int,
+        pkg: String,
+    ) {
+        windows.windows = mapOf(display to listOf(appWindow(pkg, display)))
     }
 
     @Test
@@ -83,20 +120,21 @@ class HandOutDroppedTest {
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
             val held = checkNotNull(surfaces.displayOf(task))
-            // com.video stays on the agent display under com.mail's task 77, which a spill of
-            // com.inbox was moved back into.
+            // com.video's task stays on the agent display under com.mail's task 77, which a spill
+            // of com.inbox was moved back into.
             surfaces.started(task, "com.video")
             surfaces.started(task, "com.mail")
             held.muteMoved(77, listOf("com.inbox"))
             helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            helper.packagesOf[77] = listOf("com.mail")
+            helper.othersOn[display] = setOf("com.video")
             val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 77 0") cancel() } }
             val dropped =
                 "got ${got?.token}, 77 on ${helper.on[77]}, handed ${held.handed}, muted for the task ${held.mutes()}"
 
             surfaces.started(task, "com.news")
             helper.top[display] = 78
-            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
+            helper.packagesOf[78] = listOf("com.news")
             surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
 
             assertEquals(
@@ -107,15 +145,16 @@ class HandOutDroppedTest {
         }
 
     @Test
-    fun aCallerCancelledWhileTheTopWindowIsReadMovesNothing() =
+    fun aCallerCancelledWhileTheHelperSaysWhatIsOnTopMovesNothing() =
         runTest {
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
             surfaces.started(task, "com.mail")
             helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+            helper.packagesOf[77] = listOf("com.mail")
 
-            val (caller, got) = handedOver(surfaces) { cancel -> reads.during = cancel }
+            val (caller, got) =
+                handedOver(surfaces) { cancel -> helper.onCall = { if (it == "taskOnTop $display") cancel() } }
 
             assertEquals(
                 "cancelled true, got null, moves [], on main null, muted {com.mail=true}, handed null",
@@ -126,111 +165,157 @@ class HandOutDroppedTest {
         }
 
     @Test
-    fun theTopWindowIsReadWithoutHoldingTheSurfacesLock() =
+    fun theWindowsShownAtTheHandOutDoNotDecideWhatIsForgotten() =
         runTest {
-            val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
-            val display = surfaces.ready(task).displayId
-            val second = surfaces.ready(TaskId("t2")).displayId
-            surfaces.started(task, "com.mail")
-            helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
-            // Another task's display is released while the window is read: it does not wait for the hand-out.
-            reads.during = {
-                reads.during = {}
-                launch { surfaces.release(TaskId("t2")) }
-            }
-            val before = helper.calls.size
-
-            surfaces.handToUser(task, HandoffKind.LOGIN)
-
-            val order =
-                helper.calls
-                    .drop(
-                        before,
-                    ).filter { it.startsWith("releaseDisplay") || it.startsWith("moveTask") }
-            assertEquals(listOf("releaseDisplay $second", "moveTask 77 0"), order)
-        }
-
-    @Test
-    fun aPackageReadOnATaskThatLeftTheTopIsNotForgottenWithTheTaskMoved() =
-        runTest {
-            // WP14 D PR1 r3 T3 (Codex B3): read on com.mail's task 77, then com.video's task 78 is
-            // on top and is the one moved; the hand-out is dropped, com.mail stays on the agent display.
+            // com.video's task 78 showed on top between two looks that both said 77. The
+            // helper's one answer says 77 with com.mail, com.video's task under it.
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
-            val held = checkNotNull(surfaces.displayOf(task))
             surfaces.started(task, "com.mail")
             surfaces.started(task, "com.video")
             helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
-            reads.during = {
-                reads.during = {}
-                helper.top[display] = 78
-                windows.windows = mapOf(display to listOf(appWindow("com.video", display)))
-            }
-            val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 78 0") cancel() } }
-            val dropped = "got ${got?.token}, on main ${helper.top[0]}, muted for the task ${held.mutes()}"
+            helper.packagesOf[77] = listOf("com.mail")
+            helper.othersOn[display] = setOf("com.video")
+            show(display, "com.video")
+            val before = reads.count
 
-            surfaces.started(task, "com.news")
-            helper.top[display] = 79
-            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
-            surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+            val line = droppedThenNews(surfaces, display, moved = 77)
 
             assertEquals(
-                "got null, on main 78, muted for the task [com.mail, com.video]; after com.news's handoff: " +
-                    "helper {com.mail=true, com.video=true, com.news=true}",
-                "$dropped; after com.news's handoff: helper ${helper.muted}",
+                "windows read 0; got null, moves [moveTask 77 0], muted for the task [com.video]; " +
+                    "after com.news's handoff: helper {com.mail=false, com.video=true, com.news=true}",
+                "windows read ${reads.count - before}; $line",
             )
         }
 
     @Test
-    fun aPackageReadBeforeTheAppOpenedANewTaskIsNotForgottenWithThatTask() =
+    fun theHelperHasTheNewTaskOnTopWhileTheWindowsStillShowTheOldOne() =
         runTest {
-            // WP14 D PR1 r3 T3 (wp04 R1): read on com.mail's task 77, which then opens com.browser
-            // in a new task 88; 88 is moved and the hand-out dropped, 77 stays on the agent display.
+            // com.mail's task 77 opened com.browser in a new task 88; the helper has 88 on top
+            // while the windows are still 77's.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.browser")
+            helper.top[display] = 88
+            helper.packagesOf[88] = listOf("com.browser")
+            helper.othersOn[display] = setOf("com.mail")
+            show(display, "com.mail")
+
+            assertEquals(
+                "got null, moves [moveTask 88 0], muted for the task [com.mail]; " +
+                    "after com.news's handoff: helper {com.mail=true, com.browser=false, com.news=true}",
+                droppedThenNews(surfaces, display, moved = 88),
+            )
+        }
+
+    @Test
+    fun theTaskOnTopWhenTheHelperReadsIsTheOneMovedWithItsPackages() =
+        runTest {
+            // 77 on top before and after, com.video's 78 only as the helper reads the list; the
+            // task in its answer is the one moved, with its own packages.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.video")
+            helper.top[display] = 77
+            helper.packagesOf[77] = listOf("com.mail")
+            helper.packagesOf[78] = listOf("com.video")
+            show(display, "com.mail")
+
+            val line =
+                droppedThenNews(surfaces, display, moved = 78) { call ->
+                    if (call == "taskOnTop $display") {
+                        helper.top[display] = 78
+                        helper.othersOn[display] = setOf("com.mail")
+                    }
+                    if (call == "moveTask 78 0") helper.top[display] = 77
+                }
+
+            assertEquals(
+                "got null, moves [moveTask 78 0], muted for the task [com.mail]; " +
+                    "after com.news's handoff: helper {com.mail=true, com.video=false, com.news=true}",
+                line,
+            )
+        }
+
+    @Test
+    fun aPageOfAnotherPackageOnTopOfTheTaskGoesWithIt() =
+        runTest {
+            // A com.picker page on top of com.mail's task 77; both packages are the task's in
+            // the helper's answer.
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.picker")
+            helper.top[display] = 77
+            helper.packagesOf[77] = listOf("com.picker", "com.mail")
+            show(display, "com.mail")
+
+            assertEquals(
+                "got null, moves [moveTask 77 0], muted for the task []; " +
+                    "after com.news's handoff: helper {com.mail=false, com.picker=false, com.news=true}",
+                droppedThenNews(surfaces, display, moved = 77),
+            )
+        }
+
+    @Test
+    fun aPackageAnotherTaskOnTheDisplayHadStaysMuted() =
+        runTest {
+            // Task 77 is com.picker's page on com.mail's task, com.inbox and com.video were muted
+            // when it was moved back here; another task on the display has com.mail and com.video.
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
             val held = checkNotNull(surfaces.displayOf(task))
             surfaces.started(task, "com.mail")
+            surfaces.started(task, "com.picker")
+            held.muteMoved(77, listOf("com.inbox", "com.video"))
             helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
-            reads.during = {
-                reads.during = {}
-                surfaces.started(task, "com.browser")
-                helper.top[display] = 88
-            }
-            val (_, got) = handedOver(surfaces) { cancel -> helper.onCall = { if (it == "moveTask 88 0") cancel() } }
-            val dropped =
-                "got ${got?.token}, moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
-                    "muted for the task ${held.mutes()}"
-
-            surfaces.shownOnMain("com.browser")
-            surfaces.started(task, "com.news")
-            helper.top[display] = 78
-            windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
-            surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
+            helper.packagesOf[77] = listOf("com.picker", "com.mail")
+            helper.othersOn[display] = setOf("com.mail", "com.video")
 
             assertEquals(
-                "got null, moves [moveTask 88 0], muted for the task [com.mail, com.browser]; after com.news's " +
-                    "handoff: helper {com.mail=true, com.browser=false, com.news=true}, " +
-                    "muted for the task [com.mail, com.news]",
-                "$dropped; after com.news's handoff: helper ${helper.muted}, muted for the task ${held.mutes()}",
+                "got null, moves [moveTask 77 0], muted for the task [com.mail, com.video]; " +
+                    "after com.news's handoff: helper " +
+                    "{com.mail=true, com.picker=false, com.inbox=false, com.video=true, com.news=true}",
+                droppedThenNews(surfaces, display, moved = 77),
             )
         }
 
     @Test
-    fun aHandOutWhoseLookAtTheTaskOnTopBeforeTheLockIsNotAnsweredMovesNothing() =
+    fun aHandOutWhoseTopTheHelperCannotTellMovesNothing() =
         runTest {
-            // WP14 D PR1 r3 T3: the helper call the read before the lock adds fails as the one in
-            // the hand-out does: the display is unavailable, and nothing moved.
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
             surfaces.started(task, "com.mail")
             helper.top[display] = 77
-            windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
-            var looks = 0
+            helper.unknownTop += display
+
+            val got =
+                try {
+                    "handed out ${surfaces.handToUser(task, HandoffKind.LOGIN).token}"
+                } catch (unavailable: ScreenUnavailableException) {
+                    "unavailable: ${unavailable.message}"
+                }
+
+            assertEquals(
+                "unavailable: the helper cannot tell which app is on the agent display; " +
+                    "moves [], muted {com.mail=true}, handed null",
+                "$got; moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
+                    "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}",
+            )
+        }
+
+    @Test
+    fun aHandOutWhoseLookAtTheTaskOnTopIsNotAnsweredMovesNothing() =
+        runTest {
+            val surfaces = surfaces()
+            val display = surfaces.ready(task).displayId
+            surfaces.started(task, "com.mail")
+            helper.top[display] = 77
+            helper.packagesOf[77] = listOf("com.mail")
             helper.onCall = { call ->
-                if (call == "topTask $display" && ++looks == 1) {
+                if (call == "taskOnTop $display") {
                     throw HelperCallException("$call: the helper is gone", IllegalStateException("gone"))
                 }
             }
@@ -243,9 +328,8 @@ class HandOutDroppedTest {
                 }
 
             assertEquals(
-                "unavailable: topTask $display: the helper is gone; " +
-                    "looks 1, moves [], muted {com.mail=true}, handed null",
-                "$got; looks $looks, moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
+                "unavailable: taskOnTop $display: the helper is gone; moves [], muted {com.mail=true}, handed null",
+                "$got; moves ${helper.calls.filter { it.startsWith("moveTask") }}, " +
                     "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}",
             )
         }

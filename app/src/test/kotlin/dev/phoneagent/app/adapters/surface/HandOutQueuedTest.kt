@@ -42,7 +42,7 @@ class HandOutQueuedTest {
             var got: HandoffTicket? = null
             lateinit var caller: Job
             // The caller is not on io: the move's block is queued there once the top is known.
-            helper.onCall = { if (it == "topTask ${display.displayId}") io.beforeTheNextBlock = { caller.cancel() } }
+            helper.onCall = { if (it == "taskOnTop ${display.displayId}") io.beforeTheNextBlock = { caller.cancel() } }
             caller = launch { got = surfaces.handToUser(task, HandoffKind.LOGIN) }
             caller.join()
 

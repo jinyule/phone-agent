@@ -532,7 +532,7 @@ class HelperSurfacesTest {
         helper.top[display.displayId] = 77
         var got: HandoffTicket? = null
         lateinit var caller: Job
-        helper.onCall = { if (it == "topTask ${display.displayId}") caller.cancel() }
+        helper.onCall = { if (it == "taskOnTop ${display.displayId}") caller.cancel() }
         caller =
             launch(if (callerOnIo) io else EmptyCoroutineContext) {
                 got = surfaces.handToUser(task, HandoffKind.LOGIN)

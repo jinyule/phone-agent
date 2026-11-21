@@ -77,6 +77,29 @@ public object GrantResult {
 }
 
 /**
+ * `TaskOnTop.state`, the answer of `IPrivilegedCore.taskOnTop` (protocol 11). The hand-out reads
+ * the task it moves and the packages that go with it from one answer, so that both come from the
+ * same read of the task list.
+ */
+public object TopTaskState {
+    /**
+     * Not known: the display is not one of the app's agent displays (the main display neither),
+     * or the task list could not be read. The default of a `TaskOnTop`.
+     */
+    public const val UNKNOWN: Int = 0
+
+    /**
+     * `taskId` is on top: `packages` are its base activity's and its top activity's packages (a
+     * page of a third package between them is not among them), `others` those of the display's
+     * other tasks, all from the same read.
+     */
+    public const val ON_TOP: Int = 1
+
+    /** The display has no task. */
+    public const val EMPTY: Int = 2
+}
+
+/**
  * Keys of the `Bundle` returned by `IPrivilegedCore.probe`: [STEPS] and [RESULTS] are parallel
  * arrays, one entry per capability that was exercised, in the order they ran. A result is
  * [RESULT_OK] or a one-line reason why that capability is unavailable on this device.

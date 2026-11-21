@@ -8,6 +8,7 @@ import android.view.Surface
 import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.PrivilegedProtocol
+import dev.phoneagent.privileged.TaskOnTop
 import dev.phoneagent.privileged.handoff.HandoffContract
 
 /**
@@ -189,6 +190,8 @@ class FakeHelper(
     ): Boolean = throw PrivilegedError.notImplemented("setAudioMuted")
 
     override fun grantSelf(permission: String?): Int = throw PrivilegedError.notImplemented("grantSelf")
+
+    override fun taskOnTop(displayId: Int): TaskOnTop = throw PrivilegedError.notImplemented("taskOnTop")
 
     companion object {
         const val PID = 4242

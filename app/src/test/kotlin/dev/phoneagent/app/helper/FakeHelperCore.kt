@@ -28,6 +28,15 @@ internal class FakeHelperCore(
     /** Task id on top of each display. */
     val top = HashMap<Int, Int>()
 
+    /** Per task id, its packages as [taskOnTop] answers them; none by default. */
+    val packagesOf = HashMap<Int, List<String>>()
+
+    /** Per display, the packages of its other tasks as [taskOnTop] answers them; none by default. */
+    val othersOn = HashMap<Int, Set<String>>()
+
+    /** Displays [taskOnTop] answers [TopTask.Unknown] for, as when the task list cannot be read. */
+    val unknownTop = HashSet<Int>()
+
     /** The display each task moved by the default [move] is on now. */
     val on = HashMap<Int, Int>()
 
@@ -106,6 +115,17 @@ internal class FakeHelperCore(
     override fun topTask(displayId: Int): Int {
         record("topTask $displayId")
         return top[displayId] ?: -1
+    }
+
+    /** The task on top as [top] says, with [packagesOf] it and [othersOn] the display. */
+    override fun taskOnTop(displayId: Int): TopTask {
+        record("taskOnTop $displayId")
+        val taskId = top[displayId]
+        return when {
+            displayId in unknownTop -> TopTask.Unknown
+            taskId == null -> TopTask.Empty
+            else -> TopTask.On(taskId, packagesOf[taskId].orEmpty(), othersOn[displayId].orEmpty())
+        }
     }
 
     override fun moveTask(

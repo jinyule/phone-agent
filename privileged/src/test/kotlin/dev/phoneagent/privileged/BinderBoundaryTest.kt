@@ -35,6 +35,7 @@ class BinderBoundaryTest {
             "createDisplay" to { core.createDisplay(null, 1_080, 2_340, 440) },
             "startActivity" to { core.startActivity(2, Intent(Intent.ACTION_MAIN), 0, false) },
             "topTask" to { core.topTask(2) },
+            "taskOnTop" to { core.taskOnTop(2) },
             "grantSelf" to { core.grantSelf("android.permission.WRITE_SECURE_SETTINGS") },
             "setAudioMuted" to { core.setAudioMuted("com.example", true) },
             "probe" to { core.probe() },

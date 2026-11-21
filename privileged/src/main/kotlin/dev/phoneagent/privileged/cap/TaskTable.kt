@@ -44,6 +44,9 @@ internal class TaskTable(
     /** The task on top of [displayId], or -1. */
     fun topTask(displayId: Int): Int = rows().firstOrNull { it.displayId == displayId }?.taskId ?: -1
 
+    /** The tasks on [displayId], top first, from one read of the list ([rows]). */
+    fun on(displayId: Int): List<TaskRow> = rows().filter { it.displayId == displayId }
+
     /**
      * `IActivityTaskManager.moveRootTaskToDisplay`, the call behind `am display move-stack`.
      * Falls back to that command when the hidden method is gone.

@@ -151,6 +151,7 @@ class PrivilegedCoreTest {
         assertEquals(caps.muteResult, core.setAudioMuted("com.example", true))
         assertEquals(caps.grantResult, core.grantSelf(writeSecureSettings))
         assertSame(caps.probeResult, core.probe())
+        assertSame(caps.topResult, core.taskOnTop(2))
         assertEquals(
             listOf(
                 "createDisplay(true, 1080, 2340, 440)",
@@ -165,6 +166,7 @@ class PrivilegedCoreTest {
                 "setAudioMuted(com.example, true)",
                 "grantSelf($writeSecureSettings)",
                 "probe()",
+                "taskOnTop(2)",
             ),
             caps.calls,
         )
@@ -182,6 +184,7 @@ class PrivilegedCoreTest {
         assertEquals(false, none.injectStroke(2, intArrayOf(1, 1), intArrayOf(1, 1), longArrayOf(0, 1)))
         assertEquals(false, none.setAudioMuted("com.example", true))
         assertEquals(GrantResult.FAILED, none.grantSelf(writeSecureSettings))
+        assertEquals(TopTaskState.UNKNOWN, none.taskOnTop(2).state)
         listOf<() -> Any?>({ none.probe() }, { none.mainArrivals(0) }).forEach { call ->
             val error = assertThrows(UnsupportedOperationException::class.java) { call() }
             assertTrue(error.message, PrivilegedError.isNotImplemented(error))

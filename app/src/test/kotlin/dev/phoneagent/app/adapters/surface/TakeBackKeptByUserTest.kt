@@ -2,11 +2,8 @@
 
 package dev.phoneagent.app.adapters.surface
 
-import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.FakeHost
-import dev.phoneagent.app.adapters.screen.node
-import dev.phoneagent.app.adapters.screen.window
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.core.ids.TaskId
@@ -59,13 +56,14 @@ class TakeBackKeptByUserTest {
         surfaces.started(task, "com.mail")
         held.muteMoved(77, listOf("com.inbox"))
         helper.top[display] = 77
-        windows.windows = mapOf(display to listOf(appWindow("com.mail", display)))
+        helper.packagesOf[77] = listOf("com.mail")
+        helper.othersOn[display] = setOf("com.video")
         val ended = takeBack(surfaces, surfaces.handToUser(task, HandoffKind.LOGIN), io)
         val kept = "$ended, on main ${helper.top[0]}, handed ${held.handed}, muted for the task ${held.mutes()}"
 
         surfaces.started(task, "com.news")
         helper.top[display] = 78
-        windows.windows = mapOf(display to listOf(appWindow("com.news", display)))
+        helper.packagesOf[78] = listOf("com.news")
         surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
         return "$kept; after com.news's handoff: helper ${helper.muted}"
     }
@@ -181,14 +179,7 @@ class TakeBackKeptByUserTest {
             unknown.javaClass.simpleName
         }
 
-    private fun appWindow(
-        pkg: String,
-        display: Int,
-    ) = window(node("android.widget.FrameLayout", Rect(0, 0, WIDTH, HEIGHT), pkg), displayId = display)
-
     private companion object {
-        const val WIDTH = 1000
-        const val HEIGHT = 2000
         const val KEPT =
             "on main 77, handed null, muted for the task [com.video]; after com.news's handoff: " +
                 "helper {com.video=true, com.mail=false, com.inbox=false, com.news=true}"

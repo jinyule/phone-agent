@@ -12,6 +12,8 @@ import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.PrivilegedProtocol
 import dev.phoneagent.privileged.ProbeKeys
+import dev.phoneagent.privileged.TaskOnTop
+import dev.phoneagent.privileged.TopTaskState
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
 import dev.phoneagent.privileged.handoff.HandoffContract
@@ -100,6 +102,7 @@ class HelperCoreTest {
         val strokes = ArrayList<List<Any?>>()
         var probeReply: Bundle? = null
         var arrivalsReply: Bundle? = Bundle()
+        var topReply: TaskOnTop? = TaskOnTop()
         val arrivalsAsked = ArrayList<Long>()
         val granted = ArrayList<String?>()
         var fail: Exception? = null
@@ -184,6 +187,8 @@ class HelperCoreTest {
                 },
             )
         }
+
+        override fun taskOnTop(displayId: Int): TaskOnTop? = answer(topReply)
     }
 
     @Test
@@ -378,6 +383,75 @@ class HelperCoreTest {
         assertEquals("negative numbers fail as unanswered", emptyList<String>(), read)
     }
 
+    private fun topReply(
+        state: Int,
+        taskId: Int = -1,
+        packages: Array<String?>? = null,
+        others: Array<String?>? = null,
+    ): TaskOnTop =
+        TaskOnTop().also {
+            it.state = state
+            it.taskId = taskId
+            it.packages = packages
+            it.others = others
+        }
+
+    @Test
+    fun aTaskOnTopIsReadAsTheHelperGivesIt() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val replies =
+            listOf(
+                topReply(TopTaskState.ON_TOP, 77, arrayOf("com.picker", "com.mail"), arrayOf("com.video", "com.mail")),
+                topReply(TopTaskState.ON_TOP, 0, arrayOf(), arrayOf()),
+                topReply(TopTaskState.EMPTY),
+                topReply(TopTaskState.UNKNOWN),
+                TaskOnTop(),
+            )
+
+        val read =
+            replies.map {
+                helper.topReply = it
+                core.taskOnTop(11)
+            }
+
+        assertEquals(
+            listOf(
+                TopTask.On(77, listOf("com.picker", "com.mail"), setOf("com.video", "com.mail")),
+                TopTask.On(0, emptyList(), emptySet()),
+                TopTask.Empty,
+                TopTask.Unknown,
+                TopTask.Unknown,
+            ),
+            read,
+        )
+    }
+
+    @Test
+    fun aTaskOnTopReplyNotAsTheHelperGivesItIsNoAnswer() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val on = TopTaskState.ON_TOP
+        val replies =
+            listOf(
+                "no reply" to null,
+                "an unknown state" to topReply(OTHER_STATE, 77, arrayOf("com.mail"), arrayOf()),
+                "no task id" to topReply(on, -1, arrayOf("com.mail"), arrayOf()),
+                "no packages" to topReply(on, 77, null, arrayOf()),
+                "a null package" to topReply(on, 77, arrayOf("com.mail", null), arrayOf()),
+                "no others" to topReply(on, 77, arrayOf("com.mail"), null),
+                "a null other" to topReply(on, 77, arrayOf("com.mail"), arrayOf(null)),
+            )
+        val read = ArrayList<String>()
+        for ((name, reply) in replies) {
+            helper.topReply = reply
+            val thrown = runCatching { core.taskOnTop(11) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("taskOnTop: ")) read += name
+        }
+
+        assertEquals("every reply not as the helper gives it fails as unanswered", emptyList<String>(), read)
+    }
+
     @Test
     fun aProbeWithoutAReplyIsNotOk() {
         assertFalse(AidlHelperCore(AnsweringHelper(), pid = 31).probe().ok)
@@ -402,6 +476,7 @@ class HelperCoreTest {
                 "watchMainScreen" to { core.watchMainScreen(6_000) },
                 "mainArrivals" to { core.mainArrivals(0) },
                 "grantSelf" to { grant.grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS) },
+                "taskOnTop" to { core.taskOnTop(11) },
             )
         val failures =
             listOf(
@@ -455,5 +530,10 @@ class HelperCoreTest {
         assertNull(source.current())
         assertEquals(2, changes)
         subscription.close()
+    }
+
+    private companion object {
+        /** A `TaskOnTop.state` that is not a [TopTaskState]. */
+        const val OTHER_STATE = 9
     }
 }

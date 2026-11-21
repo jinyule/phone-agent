@@ -11,6 +11,7 @@ import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.GrantResult
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.StartResult
+import dev.phoneagent.privileged.TaskOnTop
 import java.io.File
 
 /** Virtual displays the agent works on. */
@@ -44,6 +45,9 @@ internal interface TaskCaps {
     fun watchMainScreen(windowMs: Int): Int
 
     fun mainArrivals(sinceUptimeMs: Long): Bundle
+
+    /** The task on top of one of the agent's own displays, from one read; see `TopTaskState`. */
+    fun taskOnTop(displayId: Int): TaskOnTop
 }
 
 /** Injected input, always on one of the agent's own displays. */
@@ -171,6 +175,8 @@ internal class AndroidCapabilities(
             override fun watchMainScreen(windowMs: Int): Int = watch.watch(windowMs)
 
             override fun mainArrivals(sinceUptimeMs: Long): Bundle = watch.arrivals(sinceUptimeMs)
+
+            override fun taskOnTop(displayId: Int): TaskOnTop = onTop(displayId)
         }
 
     override val input: InputCaps =
@@ -211,6 +217,23 @@ internal class AndroidCapabilities(
             } catch (e: CapabilityUnavailable) {
                 Log.e(TAG, "topTask failed", e)
                 -1
+            }
+        }
+
+    /**
+     * Only the agent's own displays, stricter than [top]: the hand-out it serves moves the app on
+     * top of one, so the main screen and other displays are refused, as UNKNOWN.
+     */
+    private fun onTop(displayId: Int): TaskOnTop =
+        if (!virtualDisplays.owns(displayId)) {
+            Log.w(TAG, "taskOnTop refused: display $displayId is not ours")
+            TopTasks.unknown()
+        } else {
+            try {
+                TopTasks.of(taskTable.on(displayId))
+            } catch (e: CapabilityUnavailable) {
+                Log.e(TAG, "taskOnTop failed", e)
+                TopTasks.unknown()
             }
         }
 
@@ -306,6 +329,8 @@ internal class NoCapabilities(
 
             override fun mainArrivals(sinceUptimeMs: Long): Bundle =
                 throw PrivilegedError.notImplemented("mainArrivals ($reason)")
+
+            override fun taskOnTop(displayId: Int): TaskOnTop = TopTasks.unknown()
         }
 
     override val input: InputCaps =

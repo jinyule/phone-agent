@@ -2,7 +2,6 @@ package dev.phoneagent.app.adapters.surface
 
 import android.util.Log
 import dev.phoneagent.app.adapters.screen.ScreenHost
-import dev.phoneagent.app.adapters.screen.ScreenReader
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
 import dev.phoneagent.core.ids.TaskId
@@ -242,11 +241,6 @@ internal class HelperSurfaces(
         kind: HandoffKind,
     ): HandoffTicket {
         currentCoroutineContext().ensureActive()
-        // Read before the lock: following a change, releasing and making a display do not wait
-        // for it (WP14 D PR1 r2 M7). This app moves no task of the agent display meanwhile, but the
-        // task on top may still change (the app opens a new task, or its top activity ends): what
-        // was read goes with the task it was read on (r3 T3).
-        val shown = device.topAppOn(displayOf(task), io)
         return mutex.withLock {
             val display = held.live(task, source)
             if (held.values.any { it.handed != null }) {
@@ -254,7 +248,9 @@ internal class HelperSurfaces(
             }
             // What the user does on the main display from now on is not the last action's.
             display.spills.clear()
-            moves.handOut(display, task, kind, shown)
+            // The task moved and the packages that go with it are one answer of the helper, from
+            // one read of the task list; the windows are not read.
+            moves.handOut(display, task, kind)
         }
     }
 
@@ -446,23 +442,6 @@ private fun Map<TaskId, HeldDisplay>.goneUnless(
         lost.tryEmit(task)
     }
     return marked
-}
-
-/**
- * The task on top of [display] as the helper says, then the package of the top application window
- * there ([ScreenReader.topPackage]), read on [io]; `null` without a display or a connected service.
- * A helper that does not answer makes the display unavailable, as in the hand-out.
- */
-private suspend fun SurfaceDevice.topAppOn(
-    display: HeldDisplay?,
-    io: CoroutineDispatcher,
-): Shown? {
-    val host = accessibility.value
-    if (display == null || host == null) return null
-    return withContext(io) {
-        val task = asked { display.helper.topTask(display.displayId) }
-        Shown(task, ScreenReader.topPackage(host.windowsOn(display.displayId)))
-    }
 }
 
 /** [task]'s display, while the helper that made it is the one connected. */

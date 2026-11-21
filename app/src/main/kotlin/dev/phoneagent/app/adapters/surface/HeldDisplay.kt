@@ -39,11 +39,12 @@ internal class HeldDisplay(
     var handed: Int? = null
 
     /**
-     * The packages read for the app of the last hand-out ([TaskMoves.handOut]): its top window's.
-     * Forgotten with those muted when its task was moved back once the user keeps it ([kept]).
+     * What the app of the last hand-out took along ([TaskMoves.handOut]), read by the helper with
+     * its task in one answer. Forgotten with those muted when its task was moved back once the user
+     * keeps it ([kept]), but for those another task on the display had then.
      */
     @Volatile
-    var carried: List<String> = emptyList()
+    var carried: Carried = Carried.NONE
 
     /** The last action's watch of the main display and the arrivals judged ([SpillWatch]). */
     val spills: SpillLedger = SpillLedger()
@@ -82,27 +83,31 @@ internal class HeldDisplay(
     /**
      * The user took the Android task [taskId] from this display, [packages] on it then: unmutes and
      * forgets them and those muted when it was moved back here ([muteMoved]), which it no longer
-     * shows when another app's page on it closed. Another task opened on the main display does not
-     * by itself clear this task's record; but mutes are per package: once a package is unmuted
-     * here, every task of it has its sound back, also another one moved back and still here.
+     * shows when another app's page on it closed, but for [keep], packages a task still here uses.
+     * Another task opened on the main display does not by itself clear this task's record; but
+     * mutes are per package: once a package is unmuted here, every task of it has its sound back,
+     * also another one moved back and still here.
      */
     fun taken(
         taskId: Int,
         packages: List<String>,
+        keep: Set<String> = emptySet(),
     ) {
         synchronized(muted) {
             val moved = mutedFor.remove(taskId).orEmpty()
-            (moved + packages).distinct().forEach(::forget)
+            (moved + packages).distinct().filterNot { it in keep }.forEach(::forget)
         }
     }
 
     /**
      * The app of the handoff, Android task [taskId], stays with the user: forgets what it took along,
-     * [carried] and those muted when it was moved back here, as [taken] does.
+     * [carried] and those muted when it was moved back here, as [taken] does, keeping those another
+     * task on the display had when it was handed out ([Carried.shared]).
      */
     fun kept(taskId: Int) {
-        taken(taskId, carried)
-        carried = emptyList()
+        val took = carried
+        taken(taskId, took.packages, keep = took.shared)
+        carried = Carried.NONE
     }
 
     /** The packages muted for the task, in the order they were. */
@@ -178,6 +183,22 @@ internal class HeldDisplay(
 
 /** What the helper last confirmed of a package's sound: off, on, or neither (a call not answered). */
 internal enum class MuteState { MUTED, UNMUTED, UNKNOWN }
+
+/**
+ * What the app of a hand-out took along ([HeldDisplay.carried]), from the helper's one answer of the
+ * task on top ([dev.phoneagent.app.helper.TopTask.On]): [packages], its Android task's (its base
+ * and top activities', not those of pages between them, which stay muted), and [shared], those of
+ * the display's other tasks then, which stay muted too.
+ */
+internal data class Carried(
+    val packages: List<String>,
+    val shared: Set<String>,
+) {
+    companion object {
+        /** Nothing handed out. */
+        val NONE: Carried = Carried(emptyList(), emptySet())
+    }
+}
 
 /**
  * Creates agent displays: the frames, the helper's `createDisplay`, then a wait (bounded) for the

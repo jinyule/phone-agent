@@ -10,6 +10,7 @@ import dev.phoneagent.privileged.GrantResult
 import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.ProbeKeys
 import dev.phoneagent.privileged.StartResult
+import dev.phoneagent.privileged.TopTaskState
 import java.io.File
 
 /**
@@ -96,6 +97,15 @@ internal class DisplaySelfCheck(
             core.topTask(MAIN_DISPLAY) != task,
             "main screen top task ${core.topTask(MAIN_DISPLAY)}",
         )
+        val onTop = core.taskOnTop(displayId)
+        steps.check(
+            "taskOnTop",
+            onTop.state == TopTaskState.ON_TOP && onTop.taskId == task && SETTINGS_PACKAGE in onTop.packages.orEmpty(),
+            "state ${onTop.state}, task ${onTop.taskId}, packages ${onTop.packages?.toList()}, " +
+                "others ${onTop.others?.toList()}",
+        )
+        val onMain = core.taskOnTop(MAIN_DISPLAY)
+        steps.check("taskOnTop(main) refused", onMain.state == TopTaskState.UNKNOWN, "state ${onMain.state}")
         return task
     }
 
