@@ -446,7 +446,7 @@ interface TaskRuntime {
 **输入与 Phase**：
 - 输入方法都不挂起、立即返回；先记成 `inbox/spliced`，再生效。
 - `Idle`：还没开始，或上一个 turn 没有最终回答就结束了（失败、上限、`preStep` 拒绝、max-tokens）。`Done`：上一个 turn 以最终回答或 `end_not_done` 结束。两者都接受 followup，都不会自己继续。
-- `Stopped(cause)` 有两层意思：这个 `TaskRuntime` 实例终止了，之后它不再写日志，对它的输入一律忽略；会话本身没有结束，任何原因的停止之后都能继续（D14）：`AgentLoop.resume` 在同一份日志上开一个新实例，先写 `session/resumed`，下一个 turn 要由新的用户输入开始。会话日志写不了或刷不了盘时，任务以 `StopCause.ERROR` 停止。
+- `Stopped(cause)` 有两层意思：这个 `TaskRuntime` 实例终止了，之后它不再写日志，对它的输入一律忽略；会话本身没有结束，任何原因的停止之后都能继续（D14）：`AgentLoop.resume` 在同一份日志上开一个新实例，先写 `session/resumed`，下一个 turn 要由新的用户输入开始。会话日志写不了或刷不了盘时，任务以 `StopCause.ERROR` 停止。从第一次停止声明（或外部 scope 被取消）算起，`Stopped` 最晚在 `LoopConfig.stopDeadlineMs`（默认 15 s）后出现，见下面"停止的期限"。
 - `events` 缓冲 256 条，收集者跟不上时丢最旧的；UI 不能错过的状态要从 `phase` 或日志恢复。待答提示也一样：`Phase.Waiting.promptId` 就是日志里 `approval/asked`、`question/asked` 或 `handoff/start` 的 id，完整的卡片、问题或接管说明都在那条记录里。
 - `answer` 返回 `true` 当且仅当这条回复成了提示的答案。每个提示是一个原子状态：待答 → 已答 / 已关闭，先到的一方生效。停止、关闭 scope 或到期时，提示在被取消的那一刻就关闭，之后的回复一律返回 `false`；到期前已被接受的回复照样算数，即使计时器先触发。
 
@@ -493,6 +493,13 @@ interface TaskRuntime {
   4. 最后写 `task/stopped(cause)`、刷盘、关闭日志：这次运行的所有 append 都在它之前完成，之后这个 runtime 实例不再写任何记录。`turn/end(STOPPED)` 后面紧跟 `task/stopped`；写它的时候没有打开的 turn，每个调用都已经有结果。日志关闭以后，之后的写入都会失败，所以 `task/stopped` 之后、`session/resumed` 之前不会再有记录。
 
   日志失败导致的停止（`ERROR`）：turn 先按失败修复（`turn/end(FAILED)`，日志重新打开成功时），`task/stopped(ERROR)` 照样放最后；日志一直写不进去时，两条都没有，下次打开按崩溃修复。
+
+  **停止的期限**：上面的收尾可能卡住：工具不响应取消，或者存储慢得一次写入、刷盘、关闭都不返回。期限从第一次成功的停止声明算起（`stop`；日志失败声明的 `ERROR`；录入协程写日志失败也走 `stop(ERROR)`），外部 scope 先被取消时从取消算起，长度是 `LoopConfig.stopDeadlineMs`（默认 15 s，校验 > 0 且 ≤ 300 s）。到期时收尾还没结束，runtime 就放弃它：
+  1. 日志加围栏：正在执行的那一次写入（持有 store 的锁）照常写完，之后的 append 和 flush 一律被拒绝（`SessionWriteException`），已经在排队等锁的也一样；日志失败后的重新打开也不再进行，打开过程中被放弃的，新打开的 store 一并放弃；
+  2. 显示 `Stopped(cause)`。这之后驱动器即使被放行，也不再改 phase；
+  3. 不写任何标记。日志停在卡住的地方，形状和进程崩溃时相同（打开的 turn，或 `turn/end(STOPPED)` 后面没有 `task/stopped`），下一个实例的 `AgentLoop.resume` 按崩溃修复。
+
+  卡住的那一方之后放行时，后面的写入都被围栏拒绝，最后照常关闭日志，不会有未捕获的异常。已知缺口：围栏挡不住到期时已经在系统调用里的那一次写入（`append` 的 write，或重新打开时截断坏尾行）；它如果在下一个实例读完日志以后才落盘，日志里会出现重复的 seq，再下一次打开就读不了（STORAGE）。进行中的 fsync 和 close 不写字节，不受影响。彻底的修法是存储层按会话加独占锁，另做。
 - **不自动续跑**，等用户说"继续"，用不变量机械保证：任何 `task/stopped` 或 `session/resumed` 之后，任务进入"等待用户输入"状态，直到某个 turn 里记下一条 kind = USER 的 `user/message`。等待期间可以开 turn、记 inbox、改安全级别、再次停止或恢复，也可以先记下排着队的后台消息（INJECTED、RUNTIME_CONTEXT，它们不结束等待）；但不能有 step、模型请求、回复、工具调用、提示、旁路请求或上下文改动。所以第一个 step 之前一定有用户自己的输入。`AgentLoop` 这边：恢复以后驱动器先等一条 followup 或 steer（inject 不唤醒），turn 开头先记下取出的输入，再开 step。
 - **turn 和 step 配对**：同一时间最多一个打开的 turn，编号比之前所有 turn 都大；step 只在打开的 turn 里开始，同一时间最多一个，编号在这个 turn 里递增；`step/end` 只结束打开的那个 step，`turn/end` 只结束打开的那个 turn，而且要等它的 step 结束。所以 step 不跨 turn，"没有打开的 turn"不会因为 turn 嵌套或重复开始而失真。读写两端用同一份不变量检查。
 - **先恢复再继续**：每个 `task/stopped` 之后，下一条记录都必须是 `session/resumed`，四种 cause 一样。停下的 runtime 实例不再接受输入，继续任务的总是一个新实例（进程重建以后，或同一进程里由新实例接管，都是 `AgentLoop.resume`），它先写 `session/resumed`，再记新收到的用户命令（`inbox/spliced`）、开新 turn。所以 `task/stopped` 和 `session/resumed` 之间没有 inbox 或别的已知记录。
@@ -527,7 +534,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - 反方向：用户把后台屏上的 App 拿到主屏（从最近任务或桌面打开），只解除静音，不挪，不加新的 effect。解除的是这个任务挪回时静音的包（按 Android 任务号记），加上拿走那一刻任务里看到的包：挪回时顶上的权限框、Custom Tab 关掉以后，它们的包也解除；用户在主屏另开同一个 App 的新任务，任务号不同，不解除。现状：拿走要从助手的到达里读到。助手主动扫（任务栈信号、轮询）只在观察窗口里；查询（`mainArrivals`）在关窗以后照样扫描，窗口结束后 2 s 以内还会新入账（§3.5）。App 读到的拿走（动作后的判定和迟到检查读到的，也包括窗口结束后入账的）照常解除静音，不受窗口限制（WP14 C r4）。这以后的拿走，助手不记到达，要由 D 段的 `shownOnMain` 接线解除（§3.7）。agent 自己启动的 App 没有任务号，不在这份记录里，拿走时 base 包一般就是它。
 - 挪回来的屏照常经过运行时的屏幕判定（下面"屏幕判定"）：名单里的 App 也挪回，屏被扣下（D17）。
 
-主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
+主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）；停止的期限和到期时的日志围栏（§3.7"停止的期限"）。
 
 **客户端裁剪（`PressurePrune`、`OverflowPrune`，WP17）**：`PressurePrune` 是 `preStep` 拦截器，`OverflowPrune` 是 `requestError` 拦截器，都不在默认链里，两个类是 internal，装配只能用 `Interceptors.withClientPruning(contextTokens, config)` 一起挂上；产品装配（§2.1）就这样挂，`contextTokens` 是主模型的 `capabilities.contextTokens`，`config` 是 `ProductConfig.prune`：`PressurePrune` 按主模型的窗口定阈值（窗口的 60%），追加到现有 `preStep` 链的末尾；`OverflowPrune` 追加到现有 `requestError` 链的末尾，默认就排在 `RetryInterceptor`、`ReasoningDropRecovery` 之后。两者拿到同一个 `PruneConfig`。窗口至少是 `MIN_CONTEXT_TOKENS`（`core.agent` 的公开常量：让 60% 至少是 1 个 token 的最小窗口），更小时 `withClientPruning` 抛 `IllegalArgumentException`，装配也就失败。App 的模型设置只引用这个常量，不另写数字：表单里填的更小时报 `CONTEXT_INVALID`；已经存下的主模型窗口更小时，设置加载失败（`MAIN_CONTEXT_TOO_SMALL`），设置页说是上下文长度的问题；模型列表报的更小的窗口不采用。
 - **什么时候裁**：只从日志推导。最近一条带 usage 的回复的输入 token 数到了阈值（`>=`），并且从最近一条低于阈值的回复之后还没有走完的 compaction（`compaction/start` 后面跟着 `compaction/end`；只有 start 没有 end 的是中途被截断，下一步补裁，已经写下的 prune 不会重写），就裁一次；然后照常进入本 step。越过一次阈值只裁一次：裁完以后回复仍在阈值以上，不会每步再裁，要等回复降到阈值以下、再次越过时才裁，因为每次裁剪都会让改动之后的前缀缓存失效。

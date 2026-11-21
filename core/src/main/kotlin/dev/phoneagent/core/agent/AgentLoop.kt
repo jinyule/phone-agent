@@ -25,6 +25,7 @@ import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.tool.ToolRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 
 /**
@@ -100,6 +102,14 @@ public data class AgentSetup(
  * then it closes the turn, writes `task/stopped` last and closes the log, and shows
  * [Phase.Stopped]. This runtime then ignores all input; the task goes on, after any stop, in a
  * new runtime from [resume] on the same log.
+ *
+ * Deadline: a stop ends within [LoopConfig.stopDeadlineMs], counted from the first stop claimed
+ * (by [stop], or by a log failure: [StopCause.ERROR]) or from the scope's cancellation, whichever
+ * comes first. When the shutdown has not ended by then (a driver that ignores its cancellation, a
+ * write or flush that hangs), the runtime gives up: the log takes no more writes (the one under
+ * way ends; see `SessionStore.abandon`) and [phase] shows [Phase.Stopped] for good. The log then
+ * ends as a crash leaves it, without `task/stopped`, and [resume] repairs it as it repairs a crash.
+ * Whatever was stuck goes on to its end and writes nothing more.
  */
 public class AgentLoop private constructor(
     setup: AgentSetup,
@@ -134,11 +144,15 @@ public class AgentLoop private constructor(
         )
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val shutDownDone = CompletableDeferred<Unit>()
     private val intakeJob: Job
     private val driverJob: Job
 
     init {
         val loopScope = CoroutineScope(scope.coroutineContext + job)
+        val deadlineMs = setup.config.stopDeadlineMs
+        // Undispatched: inside its `try` at once, so a cancelled scope always starts the deadline.
+        loopScope.launch(start = CoroutineStart.UNDISPATCHED) { watchStop(deadlineMs) }
         intakeJob = loopScope.launch { intake.run() }
         // Undispatched: the driver is inside its `try` before anything can cancel it, so a stop
         // always reaches the shutdown.
@@ -191,7 +205,7 @@ public class AgentLoop private constructor(
      * order: the accepted input not recorded yet, the inbox cleared, the interrupted turn closed
      * (prefix, `prompt/withdrawn`, CANCELLED results, `step/end`, `turn/end(STOPPED)`), then
      * `task/stopped(cause)` and the log closed, so nothing can follow it. Shows [Phase.Stopped] even
-     * when that fails.
+     * when that fails. After the deadline ([watchStop]) every write here is refused.
      */
     private suspend fun shutDown() {
         val cause = driver.finalCause()
@@ -205,7 +219,27 @@ public class AgentLoop private constructor(
             log.close()
         } finally {
             phaseFlow.value = Phase.Stopped(cause)
+            shutDownDone.complete(Unit)
             job.complete()
+        }
+    }
+
+    /**
+     * Waits for the first stop claimed, or for the scope's cancellation; then gives the shutdown
+     * [deadlineMs] to end, and gives up when it has not: the log is fenced (the write under way
+     * ends, nothing later is written) and [Phase.Stopped] shown. A shutdown that ends later finds
+     * every write refused and shows the same phase again.
+     */
+    private suspend fun watchStop(deadlineMs: Long) {
+        try {
+            driver.awaitStop()
+        } finally {
+            withContext(NonCancellable) {
+                withTimeoutOrNull(deadlineMs) { shutDownDone.await() } ?: run {
+                    log.abandon()
+                    phaseFlow.value = Phase.Stopped(driver.finalCause())
+                }
+            }
         }
     }
 

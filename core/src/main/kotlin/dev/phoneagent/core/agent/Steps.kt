@@ -43,7 +43,7 @@ internal class Steps(
     }
 
     private suspend fun step(state: TurnState): TurnEnd? {
-        loop.phase.value = Phase.Running(state.turn, state.step)
+        loop.show(Phase.Running(state.turn, state.step))
         val limit = loop.config.maxStepsPerTurn
         if (state.step > limit) return TurnEnd(TurnEndReason.LIMIT, "step limit $limit reached")
         takeInputs(turnStart = state.step == 1)

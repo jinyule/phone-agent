@@ -395,12 +395,12 @@ internal class Prompts(
         val prompt = Pending(id, fit)
         val before = loop.phase.value
         pending.set(prompt)
-        loop.phase.value = Phase.Waiting(reason, id)
+        loop.show(Phase.Waiting(reason, id))
         try {
             withTimeoutOrNull(timeoutMs) { prompt.await() }
         } finally {
             pending.compareAndSet(prompt, null)
-            loop.phase.value = before
+            loop.show(before)
         }
         // A reply taken before the expiry closed the prompt counts, even when the timer fired first.
         return prompt.close()

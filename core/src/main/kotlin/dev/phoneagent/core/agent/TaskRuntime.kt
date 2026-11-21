@@ -61,6 +61,11 @@ public interface TaskRuntime {
      * `turn/end`, once everything that may still append was cancelled and joined (inbox recording
      * included).
      *
+     * [phase] reaches [Phase.Stopped] within `LoopConfig.stopDeadlineMs`. When all that has not
+     * ended by then (a tool that ignores its cancellation, a write that hangs), the runtime gives
+     * it up: the write under way ends, nothing later is recorded (`task/stopped` neither), and the
+     * log ends as a crash leaves it, which the next instance repairs as it repairs a crash.
+     *
      * Two levels: this runtime instance ends for good, appends nothing more, and ignores later
      * calls to any of its methods. No cause ends the session (D14): the task continues on a new
      * instance ([AgentLoop.resume] on the same log), which writes `session/resumed` first, when the
@@ -118,7 +123,9 @@ public sealed interface Phase {
 
     /**
      * This runtime stopped (by [TaskRuntime.stop], a shutdown or a session log failure). Terminal
-     * for this runtime only; the task continues in a new one (see [TaskRuntime.stop]).
+     * for this runtime only; the task continues in a new one (see [TaskRuntime.stop]). Shown once
+     * the stop ended, or once its deadline passed (`LoopConfig.stopDeadlineMs`); either way this
+     * runtime records nothing more after it is shown, except a write already under way.
      */
     public data class Stopped(
         /** Why. */

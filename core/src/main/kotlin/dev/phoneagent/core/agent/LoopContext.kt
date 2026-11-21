@@ -12,6 +12,7 @@ import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.TurnEndReason
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.IOException
 
 /** What the parts of one task's loop share. Only the driver coroutine mutates turn state. */
@@ -31,6 +32,14 @@ internal class LoopContext(
     /** Publishes [event] to observers without ever suspending (slow collectors lose the oldest). */
     fun emit(event: LoopEvent) {
         events.tryEmit(event)
+    }
+
+    /**
+     * Shows [shown], unless this runtime shows [Phase.Stopped] already: a stop that ran out of
+     * time shows it while the driver may still go on (see [AgentLoop]), and the phase stays.
+     */
+    fun show(shown: Phase) {
+        phase.update { if (it is Phase.Stopped) it else shown }
     }
 }
 
@@ -90,6 +99,7 @@ internal fun phaseAfter(reason: TurnEndReason?): Phase =
  * The task's session store, as the loop writes it: every append is published as
  * [LoopEvent.Recorded]. After a write or flush failure the store refuses writes; [reopen] replaces
  * it with a freshly opened one (which repairs a torn last line) so the failure can be recorded.
+ * Once given up ([abandon]) it writes nothing more, through this store or any it opens later.
  */
 internal class LoopLog(
     private val setup: AgentSetup,
@@ -98,6 +108,9 @@ internal class LoopLog(
 ) {
     @Volatile
     private var store: SessionStore = store
+
+    @Volatile
+    private var abandoned = false
 
     /** Seq of the last record. */
     val lastSeq: Long get() = store.lastSeq
@@ -124,17 +137,37 @@ internal class LoopLog(
         }
     }
 
-    /** Closes the current store and opens the log again; `false` when it cannot be opened. */
+    /**
+     * Gives the log up (`SessionStore.abandon`): the write under way ends, nothing written after
+     * this call reaches the log, and [reopen] opens it no more. Never waits.
+     */
+    fun abandon() {
+        abandoned = true
+        store.abandon()
+    }
+
+    /**
+     * Closes the current store and opens the log again; `false` when it cannot be opened or the
+     * log was given up. A store opened while the log was given up is given up too.
+     */
     suspend fun reopen(): Boolean {
+        val opened = if (abandoned) null else openAgain()
+        if (opened == null) return false
+        store = opened
+        // Read after the store is in place: a later [abandon] gives up the store it finds then.
+        val givenUp = abandoned
+        if (givenUp) opened.abandon()
+        return !givenUp
+    }
+
+    /** Closes the current store and opens the log again; `null` when it cannot be opened. */
+    private suspend fun openAgain(): SessionStore? {
         close()
-        val opened =
-            try {
-                SessionStore.open(setup.files, setup.clock)
-            } catch (ignored: IOException) {
-                // Storage itself is failing: nothing more can be recorded; the next open repairs the log.
-                null
-            }
-        opened?.let { store = it.store }
-        return opened != null
+        return try {
+            SessionStore.open(setup.files, setup.clock).store
+        } catch (ignored: IOException) {
+            // Storage itself is failing: nothing more can be recorded; the next open repairs the log.
+            null
+        }
     }
 }

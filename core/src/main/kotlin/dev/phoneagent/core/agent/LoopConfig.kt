@@ -16,6 +16,9 @@ package dev.phoneagent.core.agent
  *   re-check after approval, the look after a handoff); a slower read counts as no screen, > 0.
  * @property takeBackTimeoutMs how long the runtime waits to take the task back from the user after
  *   a call cut its own handoff off; slower counts as failed (the call then ends with an error), > 0.
+ * @property stopDeadlineMs how long a stopping runtime may take to end, counted from the first stop
+ *   it claims (or from its scope's cancellation, when that comes first); then it shows
+ *   [Phase.Stopped] and writes nothing more to the log (`AgentLoop`), > 0 and <= 300 000.
  * @property texts model-visible feedback the loop writes into tool results.
  */
 public data class LoopConfig(
@@ -27,6 +30,7 @@ public data class LoopConfig(
     val handoffTimeoutMs: Long = DEFAULT_HANDOFF_TIMEOUT_MS,
     val recheckScreenTimeoutMs: Long = DEFAULT_RECHECK_SCREEN_TIMEOUT_MS,
     val takeBackTimeoutMs: Long = DEFAULT_TAKE_BACK_TIMEOUT_MS,
+    val stopDeadlineMs: Long = DEFAULT_STOP_DEADLINE_MS,
     val texts: LoopTexts = LoopTexts(),
 ) {
     init {
@@ -38,6 +42,9 @@ public data class LoopConfig(
         require(handoffTimeoutMs > 0) { "handoffTimeoutMs must be > 0, got $handoffTimeoutMs" }
         require(recheckScreenTimeoutMs > 0) { "recheckScreenTimeoutMs must be > 0, got $recheckScreenTimeoutMs" }
         require(takeBackTimeoutMs > 0) { "takeBackTimeoutMs must be > 0, got $takeBackTimeoutMs" }
+        require(stopDeadlineMs > 0 && stopDeadlineMs <= MAX_STOP_DEADLINE_MS) {
+            "stopDeadlineMs must be > 0 and <= $MAX_STOP_DEADLINE_MS, got $stopDeadlineMs"
+        }
     }
 
     /** Defaults (phase1 §3.7, §7.2). */
@@ -65,6 +72,15 @@ public data class LoopConfig(
 
         /** Taking a cut-off handoff's task back takes at most 5 seconds. */
         public const val DEFAULT_TAKE_BACK_TIMEOUT_MS: Long = 5_000L
+
+        /**
+         * A stop ends within 15 seconds: enough for an action under way to return, a screen read
+         * (at most [DEFAULT_RECHECK_SCREEN_TIMEOUT_MS]) and a slow flush or two.
+         */
+        public const val DEFAULT_STOP_DEADLINE_MS: Long = 15_000L
+
+        /** The longest [stopDeadlineMs] allowed: 5 minutes. */
+        public const val MAX_STOP_DEADLINE_MS: Long = 5 * 60_000L
     }
 }
 

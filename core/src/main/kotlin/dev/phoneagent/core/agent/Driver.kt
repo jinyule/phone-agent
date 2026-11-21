@@ -10,6 +10,7 @@ import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,6 +40,7 @@ internal class Driver(
 
     @Volatile
     private var stopCause: StopCause? = null
+    private val claimed = CompletableDeferred<Unit>()
     private var current: TurnState? = null
 
     /** Whether the task was stopped (input is then ignored). */
@@ -48,9 +50,14 @@ internal class Driver(
     fun claimStop(cause: StopCause): Boolean =
         synchronized(stopLock) {
             val first = stopCause == null
-            if (first) stopCause = cause
+            if (first) claim(cause)
             first
         }
+
+    /** Suspends until a cause to stop was claimed: by [claimStop], or by [finalCause]. */
+    suspend fun awaitStop() {
+        claimed.await()
+    }
 
     /** Runs until stopped (by cancellation or a log failure); then call [finish]. */
     suspend fun drive() {
@@ -60,8 +67,16 @@ internal class Driver(
         }
     }
 
-    /** Why the task stopped: the claimed cause, else [StopCause.SHUTDOWN] (the scope was cancelled). */
-    fun finalCause(): StopCause = synchronized(stopLock) { stopCause ?: StopCause.SHUTDOWN.also { stopCause = it } }
+    /**
+     * Why the task stopped: the claimed cause, else [StopCause.SHUTDOWN] (the scope was cancelled),
+     * which it claims then.
+     */
+    fun finalCause(): StopCause = synchronized(stopLock) { stopCause ?: StopCause.SHUTDOWN.also(::claim) }
+
+    private fun claim(cause: StopCause) {
+        stopCause = cause
+        claimed.complete(Unit)
+    }
 
     /** Closes the turn a stop interrupted, if any. */
     suspend fun finish() {
@@ -114,7 +129,7 @@ internal class Driver(
 
     /** Shows [phase] unless the next turn is already queued (it shows its own). */
     private suspend fun settle(phase: Phase) {
-        if (!loop.inbox.hasTurnWork()) loop.phase.value = phase
+        if (!loop.inbox.hasTurnWork()) loop.show(phase)
     }
 }
 
