@@ -292,9 +292,12 @@ private class MainDisplayWatch(
      * once cut short, those after them are not judged ([movedBack]).
      *
      * An accepted gap (phase1 §3.8): the read again asks for the spill at hand only. When this app's
-     * start of an app with two spills here is seen only as the first one moves, the second one is
-     * matched with it and left, though the start's first arrival is the first one, moved already;
-     * cut short during that move, the next look judges both again and moves the second one.
+     * start of an app with two spills here is seen only as the first one is tried, the read again
+     * of the second one, which no longer looks at the first, matches the second one with it and
+     * leaves it, though the start's first arrival is the first one: moved, or left on the main
+     * display when the helper refuses the move. Moved, the first one's packages are muted, so the
+     * second one, of the same app, may be silent too. Cut short during that move, the next look
+     * matches the start with the first one again, oldest first, and moves the second one.
      */
     private suspend fun moved(
         spills: List<SpillJudge.Verdict.PullBack>,

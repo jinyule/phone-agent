@@ -69,9 +69,11 @@ internal class UserTaps(
      * An accepted gap (phase1 §3.8): when this app never reads the app's first arrival, the start
      * vouches for the first one of [packageName] it reads later that fits. The helper does not
      * record an arrival that comes up between two watches, with no query in its grace after the
-     * first; and this app does not read one recorded within a watch after the action's own read,
+     * first, nor one whose page comes up and goes again within a watch between two of the helper's
+     * samples; and this app does not read one recorded within a watch after the action's own read,
      * with no other act or snapshot while the watch is open: the next watch reads only from its
-     * own start on. Whether a watch is open as the app starts does not matter.
+     * own start on. A read again from the last watch's start (a todo) would get back only what the
+     * helper recorded. Whether a watch is open as the app starts does not matter.
      */
     fun ownLaunch(
         at: Long,
