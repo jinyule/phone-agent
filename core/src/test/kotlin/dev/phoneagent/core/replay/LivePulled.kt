@@ -3,10 +3,16 @@ package dev.phoneagent.core.replay
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.SessionLog
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import javax.imageio.ImageIO
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
+import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 
 /** The commit [pulledFixture] puts in `live.json`: a full commit, of no clone. */
@@ -19,8 +25,10 @@ val SAME_BUILD: LiveBuild = LiveBuild(PULLED_COMMIT, 0)
  * [fixture] as a session pulled from a phone, in a new directory under [parent], for the live
  * import's tests: its log as the phone writes it, with concrete ids and each `{{fromRequest:…}}`
  * template of a reply resolved against the request before it ([RequestTemplates]), changed by
- * [session]; its blobs; and a `live.json` with its scenario's settings and [PULLED_COMMIT],
- * changed by [manifest], as [LiveManifest.encode] writes it, then changed by [manifestText].
+ * [session]; its blobs as the images a phone captures ([pulledFrame]: an authored frame is two
+ * bytes of text, which the import refuses as an image), the log naming them; and a `live.json`
+ * with its scenario's settings and [PULLED_COMMIT], changed by [manifest], as
+ * [LiveManifest.encode] writes it, then changed by [manifestText].
  */
 fun pulledFixture(
     parent: Path,
@@ -45,13 +53,36 @@ fun pulledFixture(
             scenario.device,
         )
     dir.resolve(LiveLogSource.MANIFEST).writeText(manifestText(LiveManifest.encode(manifest(live))))
-    dir.resolve(ReplayFiles.SESSION).writeText(session(FixtureTexts.canonical(resolved(loaded))))
+    var log = FixtureTexts.canonical(resolved(loaded))
     val blobs = fixture.resolve(ReplayFiles.BLOBS)
     if (blobs.isDirectory()) {
         val into = Files.createDirectory(dir.resolve(ReplayFiles.BLOBS))
-        Files.list(blobs).use { it.toList() }.forEach { Files.copy(it, into.resolve(it.name)) }
+        for (blob in Files.list(blobs).use { it.toList() }) {
+            val frame = pulledFrame(blob.readBytes())
+            val name = ReplayFiles.sha256(frame)
+            into.resolve(name).writeBytes(frame)
+            log = log.replace(blob.name, name)
+        }
     }
+    dir.resolve(ReplayFiles.SESSION).writeText(session(log))
     return dir
+}
+
+/**
+ * The frame a phone would have captured for an authored fixture's frame [bytes] ([pulledFixture]):
+ * a 2×2 PNG (the size the authored frames declare), its pixels coloured by the SHA-256 of [bytes],
+ * so frames that differ stay apart. Every frame of the authored fixtures is `image/png`.
+ */
+fun pulledFrame(bytes: ByteArray): ByteArray {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB)
+    for (pixel in 0 until 4) {
+        val rgb = (0 until 3).fold(0) { colour, i -> (colour shl 8) or (digest[pixel * 3 + i].toInt() and 0xff) }
+        image.setRGB(pixel % 2, pixel / 2, rgb)
+    }
+    val out = ByteArrayOutputStream()
+    check(ImageIO.write(image, "png", out)) { "no PNG writer" }
+    return out.toByteArray()
 }
 
 /** [fixture]'s log with each reply's templates resolved against the last request sent before it. */

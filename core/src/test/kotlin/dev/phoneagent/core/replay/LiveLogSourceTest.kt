@@ -162,8 +162,24 @@ class LiveLogSourceTest {
         text.replace("\"authored\"", "\"live\"").removeSuffix("\n}\n") + ",\n    \"commit\": \"$PULLED_COMMIT\"\n}\n"
 
     /**
+     * [text] with each blob name of [fixture] replaced by the name of the frame a phone gives for
+     * it ([pulledFrame]).
+     */
+    private fun framesPulled(
+        fixture: Path,
+        text: String,
+    ): String {
+        val blobs = fixture.resolve(ReplayFiles.BLOBS)
+        val frames = if (blobs.isDirectory()) Files.list(blobs).use { it.toList() } else emptyList()
+        return frames.fold(text) { renamed, blob ->
+            renamed.replace(blob.name, ReplayFiles.sha256(pulledFrame(blob.readBytes())))
+        }
+    }
+
+    /**
      * The phone's log holds what a reply's `{{fromRequest:…}}` template resolved to, never the
-     * template (fix05 a2-r1 N-3): the recording keeps the value, the rest is the fixture.
+     * template, and its frames are images ([pulledFrame]): the recording keeps
+     * the values and the frames, the rest is the fixture.
      */
     @TestFactory
     fun `each authored fixture pulled as a phone log records as itself`(): List<DynamicTest> =
@@ -173,12 +189,14 @@ class LiveLogSourceTest {
                 val source = LiveLogSource.load(pulled(fixture), name, KEYS, SAME_BUILD)
                 record(source, sessions.resolve(name))
                 val want =
-                    tree(fixture)?.mapValues { (file, text) ->
-                        when (file) {
-                            ReplayFiles.SCENARIO -> liveScenario(text)
-                            ReplayFiles.SESSION -> TEMPLATE.replace(text) { RESOLVED.getValue(fixture.name) }
-                            else -> text
-                        }
+                    tree(fixture)?.entries?.associate { (file, text) ->
+                        val wanted =
+                            when (file) {
+                                ReplayFiles.SCENARIO -> liveScenario(text)
+                                ReplayFiles.SESSION -> TEMPLATE.replace(text) { RESOLVED.getValue(fixture.name) }
+                                else -> text
+                            }
+                        framesPulled(fixture, file) to framesPulled(fixture, wanted)
                     }
                 assertEquals(want, tree(sessions.resolve(name)))
             }

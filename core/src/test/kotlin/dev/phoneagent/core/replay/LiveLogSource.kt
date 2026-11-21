@@ -5,6 +5,7 @@ import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelInfo
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.session.AssistantAttempt
@@ -27,8 +28,11 @@ import dev.phoneagent.core.session.UserMessage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -181,6 +185,16 @@ class LiveLogSource private constructor(
         private const val MODEL_SIDE = "the model side (ModelScript) cannot be given again"
         private const val DEVICE_SIDE = "the device side (DeviceScript) cannot be given again"
 
+        private const val BLOB = "blob"
+        private const val MIME = "mime"
+
+        /** The first bytes of a PNG, a JPEG, and a WebP's RIFF container and its form type (at [RIFF_HEADER]). */
+        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        private val JPEG_SIGNATURE = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+        private val RIFF = "RIFF".toByteArray()
+        private val WEBP = "WEBP".toByteArray()
+        private const val RIFF_HEADER = 8
+
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -205,10 +219,9 @@ class LiveLogSource private constructor(
          * [dir] included:
          * - the directory: a stray file, a missing file, a link or a file of another type
          *   ([requireTypes]);
-         * - a key anywhere in `live.json` or the log, in the three spellings of
-         *   [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in another
-         *   case, or split across values, is not seen; `blobs/` is not scanned, its frames are
-         *   images, reviewed by hand with the privacy checklist;
+         * - a key anywhere in `live.json`, the log or the bytes of a blob, in the three spellings
+         *   of [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in
+         *   another case, or split across values, is not seen. A blob is named by its number;
          * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
          *   as this build writes it (named by line or record, and whether a value or the layout);
@@ -218,7 +231,10 @@ class LiveLogSource private constructor(
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
          * - what [UserScript], [ModelScript] and [DeviceScript] refuse (named by its first seq or
          *   request);
-         * - a blob that is not referenced, missing or does not match its name ([ReplayFiles.blobs]).
+         * - a blob that is not referenced, missing or does not match its name ([ReplayFiles.blobs]),
+         *   and one that is not the image the log says it is ([requireImages]): the pictures of the
+         *   frames are reviewed by hand with the privacy checklist, which takes each blob for the
+         *   image it was checked to be here.
          */
         @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
         fun load(
@@ -389,7 +405,8 @@ class LiveLogSource private constructor(
             val manifestText = dir.resolve(MANIFEST).readText()
             val bytes = dir.resolve(ReplayFiles.SESSION).readBytes()
             val raw = bytes.decodeToString()
-            requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), secrets)
+            val blobFiles = blobFiles(dir)
+            requireNoKeys(mapOf(MANIFEST to manifestText, ReplayFiles.SESSION to raw), blobFiles, secrets)
             val manifest = manifest(manifestText)
             requireEncoded(manifestText, manifest)
             val log = log(bytes)
@@ -424,9 +441,82 @@ class LiveLogSource private constructor(
                 requests = requests,
                 script = LiveDiagnostics.script(MODEL_SIDE) { ModelScript.of(records, requests) },
                 steps = LiveDiagnostics.script(DEVICE_SIDE) { DeviceScript.of(records, ReplayOverride()) },
-                blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)),
+                blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)).also { requireImages(raw, records, it) },
             )
         }
+
+        /** The files of `blobs/` in [dir] by name, in name order; none when there is no `blobs/`. */
+        private fun blobFiles(dir: Path): List<Pair<String, ByteArray>> {
+            val blobs = dir.resolve(ReplayFiles.BLOBS)
+            if (!blobs.exists(NOFOLLOW_LINKS)) return emptyList()
+            return Files
+                .list(blobs)
+                .use { it.toList() }
+                .sortedBy { it.name }
+                .map { it.name to it.readBytes() }
+        }
+
+        /**
+         * Refuses [blobs] unless each is the image the log ([records], [raw] their lines) says it
+         * is: every object of a record that names a blob gives an image mime type
+         * ([Part.IMAGE_MIMES]) whose signature the blob starts with ([isImage]). A file of another
+         * kind (text, say) is not reviewed as a frame. Counted, and named by the first seq that
+         * references one.
+         */
+        private fun requireImages(
+            raw: String,
+            records: List<SessionRecord>,
+            blobs: Map<BlobRef, ByteArray>,
+        ) {
+            val notImages = linkedMapOf<String, Long>()
+            for ((record, line) in records.zip(raw.split('\n').drop(1))) {
+                for (named in blobObjects(Json.parseToJsonElement(line))) {
+                    val blob = named.getValue(BLOB).jsonPrimitive.content
+                    val mime = (named[MIME] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    val bytes = blobs[BlobRef(blob)]
+                    if (mime == null || bytes == null || !isImage(mime, bytes)) notImages.putIfAbsent(blob, record.seq)
+                }
+            }
+            require(notImages.isEmpty()) {
+                "blobs that are not the image the log says they are: ${notImages.size}, " +
+                    "the first referenced at seq ${notImages.values.min()}"
+            }
+        }
+
+        /** The objects in [element] that name a blob (a string field `blob` spelled as a blob's name). */
+        private fun blobObjects(element: JsonElement): List<JsonObject> =
+            when (element) {
+                is JsonObject -> {
+                    val blob = (element[BLOB] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    listOfNotNull(element.takeIf { blob != null && ReplayFiles.BLOB_NAME.matches(blob) }) +
+                        element.values.flatMap(::blobObjects)
+                }
+
+                is JsonArray -> {
+                    element.flatMap(::blobObjects)
+                }
+
+                is JsonPrimitive -> {
+                    emptyList()
+                }
+            }
+
+        /** Whether [bytes] start with the signature of [mime], one of [Part.IMAGE_MIMES]. */
+        private fun isImage(
+            mime: String,
+            bytes: ByteArray,
+        ): Boolean =
+            when (mime) {
+                "image/png" -> bytes.startsWith(PNG_SIGNATURE)
+                "image/jpeg" -> bytes.startsWith(JPEG_SIGNATURE)
+                "image/webp" -> bytes.startsWith(RIFF) && bytes.drop(RIFF_HEADER).startsWith(WEBP)
+                else -> false
+            }
+
+        private fun ByteArray.startsWith(prefix: ByteArray): Boolean = toList().startsWith(prefix)
+
+        private fun List<Byte>.startsWith(prefix: ByteArray): Boolean =
+            size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
 
         /**
          * Refuses [dir] unless `live.json` and `session.jsonl` are regular files and `blobs/`, if
@@ -461,20 +551,29 @@ class LiveLogSource private constructor(
         }
 
         /**
-         * Refuses [texts] (by file name) when one of [secrets] is in one of them: a key in the
-         * phone's log is never imported, not even redacted. Counted as [Credentials.redact] finds
-         * them; the message gives the placeholders.
+         * Refuses [texts] (by file name) and [blobs] (by number, from 1 in name order) when one of
+         * [secrets] is in one of them: a key in the phone's log is never imported, not even
+         * redacted. Counted as [Credentials.redact] finds them in text and [Credentials.hits] in
+         * bytes; the message gives the placeholders.
          */
         private fun requireNoKeys(
             texts: Map<String, String>,
+            blobs: List<Pair<String, ByteArray>>,
             secrets: List<String>,
         ) {
+            val hits =
+                texts.map { (file, text) -> file to Credentials.redact(text, secrets).hits } +
+                    blobs.mapIndexed { i, (_, bytes) ->
+                        "${ReplayFiles.BLOBS}/ entry ${i + 1}" to
+                            Credentials.hits(bytes, secrets)
+                    }
             val found =
-                texts.mapNotNull { (file, text) ->
-                    val hits = Credentials.redact(text, secrets).hits.toSortedMap()
+                hits.mapNotNull { (place, inPlace) ->
                     val counts =
-                        hits.entries.joinToString { (n, times) -> "${Credentials.placeholder(n)} $times time(s)" }
-                    "$file: $counts".takeIf { hits.isNotEmpty() }
+                        inPlace.toSortedMap().entries.joinToString { (n, times) ->
+                            "${Credentials.placeholder(n)} $times time(s)"
+                        }
+                    "$place: $counts".takeIf { inPlace.isNotEmpty() }
                 }
             require(found.isEmpty()) {
                 "keys of the run are in ${found.joinToString("; ")}; find out how they got there"

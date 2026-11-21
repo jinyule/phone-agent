@@ -27,8 +27,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
 /**
@@ -236,11 +238,12 @@ object SessionRecorder {
      * [IllegalStateException], [dir] untouched, when gitleaks found something, failed itself, or
      * is not installed for a live source or one with keys; for a live source also when one of its
      * keys had to be replaced by `{{credential:n}}` anywhere in the session or the requests, when
-     * one is in a text file of the staged fixture, and when the normalized `session.jsonl` is not
-     * [RecordingSource.expected] line for line (the first difference is named). Keys are found in
+     * one is in a file of the staged fixture (`blobs/` too), and when the normalized
+     * `session.jsonl` is not [RecordingSource.expected] line for line (the first difference is
+     * named). Keys are found in
      * the three spellings of [Credentials.redact] only (as written, or JSON-escaped once or twice),
-     * not in another case or split across values; `blobs/` is not scanned, its frames are images,
-     * reviewed by hand with the privacy checklist.
+     * not in another case or split across values; the bytes of `blobs/` are scanned for them too,
+     * and the pictures of its frames are reviewed by hand with the privacy checklist.
      */
     suspend fun record(
         scope: TestScope,
@@ -310,11 +313,12 @@ object SessionRecorder {
     /**
      * The rules of a live source (WP11 design §7.2): no key of [source] had to be replaced in
      * [texts] (a hit means it reached the phone's log, which is never imported, not even
-     * redacted); no key is in a text file of the [staged] fixture, as [Credentials.redact] spells
-     * it (what the normalizer does not read, `scenario.json` among them; `blobs/` is not read, its
-     * frames are reviewed by hand with the privacy checklist); and [texts]' session is the one
-     * [source] expects. The messages give the files, placeholders and counts, never a key, and
-     * for a difference the record, not its text ([FixtureTexts.firstDifferenceAt]).
+     * redacted); no key is in a file of the [staged] fixture, as [Credentials.redact] spells it
+     * (what the normalizer does not read, `scenario.json` among them), the blobs of `blobs/`
+     * included ([Credentials.hits]; their frames' pictures are reviewed by hand with the privacy
+     * checklist); and [texts]' session is the one [source] expects. The messages give the files,
+     * blobs by number (from 1, in name order), placeholders and counts, never a key or a blob's
+     * name, and for a difference the record, not its text ([FixtureTexts.firstDifferenceAt]).
      */
     private fun checkLive(
         source: RecordingSource,
@@ -328,10 +332,16 @@ object SessionRecorder {
                 "find out how they got into the phone's log"
         }
         val files = Files.list(staged).use { list -> list.filter { it.isRegularFile() }.toList() }
+        val blobs = staged.resolve(ReplayFiles.BLOBS)
+        val frames = if (blobs.isDirectory()) Files.list(blobs).use { it.toList() } else emptyList()
+        val inFiles =
+            files.sortedBy { it.name }.map { it.name to Credentials.redact(it.readText(), source.secrets).hits } +
+                frames.sortedBy { it.name }.mapIndexed { i, blob ->
+                    "${ReplayFiles.BLOBS}/ entry ${i + 1}" to Credentials.hits(blob.readBytes(), source.secrets)
+                }
         val found =
-            files.sortedBy { it.name }.mapNotNull { file ->
-                val inFile = Credentials.redact(file.readText(), source.secrets).hits.toSortedMap()
-                "${file.name}: ${counts(inFile)}".takeIf { inFile.isNotEmpty() }
+            inFiles.mapNotNull { (place, inPlace) ->
+                "$place: ${counts(inPlace.toSortedMap())}".takeIf { inPlace.isNotEmpty() }
             }
         check(found.isEmpty()) {
             "${source.name}: keys of the run are in the staged fixture, $dir untouched: ${found.joinToString("; ")}; " +

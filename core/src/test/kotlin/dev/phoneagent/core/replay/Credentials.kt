@@ -22,16 +22,40 @@ object Credentials {
         secrets: List<String>,
     ): Redacted {
         require(secrets.none(String::isBlank)) { "a key to redact must not be blank" }
+        return replaced(text, secrets.map(::forms))
+    }
+
+    /**
+     * How many times each of [secrets] is in [bytes] (a blob), by placeholder number: the same
+     * three spellings as [redact], each as its UTF-8 bytes, counted as [redact] counts them in text.
+     * Blank keys are rejected.
+     */
+    fun hits(
+        bytes: ByteArray,
+        secrets: List<String>,
+    ): Map<Int, Int> {
+        require(secrets.none(String::isBlank)) { "a key to find must not be blank" }
+        // ISO-8859-1 maps each byte to one char and back, so a text search is a byte search.
+        val asBytes = { form: String -> String(form.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1) }
+        return replaced(String(bytes, Charsets.ISO_8859_1), secrets.map { forms(it).map(asBytes) }).hits
+    }
+
+    /** A key as written, JSON-escaped once and twice. */
+    private fun forms(secret: String): List<String> =
+        listOf(secret, escaped(secret), escaped(escaped(secret))).distinct()
+
+    /**
+     * [text] with each key's [spellings] (one list per key, by position) replaced by its
+     * placeholder, longest first.
+     */
+    private fun replaced(
+        text: String,
+        spellings: List<List<String>>,
+    ): Redacted {
         var result = text
         val hits = mutableMapOf<Int, Int>()
-        secrets.forEachIndexed { index, secret ->
-            val forms =
-                listOf(
-                    secret,
-                    escaped(secret),
-                    escaped(escaped(secret)),
-                ).distinct().sortedByDescending { it.length }
-            for (form in forms) {
+        spellings.forEachIndexed { index, forms ->
+            for (form in forms.sortedByDescending { it.length }) {
                 val count = occurrences(result, form)
                 if (count > 0) {
                     result = result.replace(form, placeholder(index + 1))
