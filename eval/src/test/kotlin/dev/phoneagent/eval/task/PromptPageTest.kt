@@ -228,6 +228,55 @@ internal class PromptPageTest : TaskFileCells() {
     }
 
     @Test
+    fun twoPagesWithNoWhitespaceBetweenThemFail() {
+        // Read whole, the link the first page becomes runs on to whitespace, and would take in what is between the
+        // pages and the next page. Each cell: the prompt, then what is between the two pages.
+        val touching =
+            mapOf(
+                "exclamation" to ("打开 {{web}}/shop!{{web}}/cart 看看" to "!"),
+                "fullwidth-comma-and-han" to ("打开 {{web}}/shop，再打开{{web}}/cart" to "，再打开"),
+                "question-exclamation" to ("打开 {{web}}/shop?!{{web}}/cart 看看" to "?!"),
+                "question-quote" to ("打开 {{web}}/shop?\"{{web}}/cart 看看" to "?\""),
+                "question-fullwidth-comma" to ("打开 {{web}}/shop?，{{web}}/cart 看看" to "?，"),
+                "question-and-a-word-apart" to ("打开 {{web}}/shop?!x!{{web}}/cart 看看" to "?!x!"),
+                "question-and-han" to ("能打开 {{web}}/shop?然后打开{{web}}/cart" to "?然后打开"),
+                "no-break-space" to ("打开 {{web}}/shop!${Char(0xA0)}{{web}}/cart 看看" to "!${Char(0xA0)}"),
+                "a-long-gap" to ("能打开 {{web}}/shop，${"然".repeat(25)}{{web}}/cart" to "，${"然".repeat(19)}…"),
+            )
+        val loading =
+            mapOf(
+                "exclamation-space" to "打开 {{web}}/shop! {{web}}/cart 看看",
+                "fullwidth-comma-space-and-han" to "打开 {{web}}/shop， 再打开{{web}}/cart",
+                "question-exclamation-space" to "打开 {{web}}/shop?! {{web}}/cart 看看",
+                "question-han-space" to "能打开 {{web}}/shop?然后 打开{{web}}/cart",
+                "ideographic-space" to "打开 {{web}}/shop?!${Char(0x3000)}{{web}}/cart",
+                // One page, with what follows it, is held to the rules for one page, as before.
+                "one-page-question-exclamation-han" to "能打开 {{web}}/shop?!然后付款",
+                "one-page-comma-han" to "打开 {{web}}/shop，再打开购物车",
+            )
+        // What `#` starts is a word of links, which fails as before.
+        val hash = "打开 {{web}}/shop#然后{{web}}/cart 看看"
+        // Each page is held to the page after it: the first two of four run on into the next one, each its own way.
+        val four = "打开 {{web}}/a!{{web}}/b?{{web}}/c! {{web}}/d"
+        assertEquals(
+            touching.mapValues { (name, cell) -> listOf(runsOn(name, "{{web}}/shop", cell.second)) } +
+                loading.mapValues { listOf(LOADED) } +
+                ("hash" to listOf(runsOn("hash", "{{web}}/shop", "#然后"), link("hash", "#然后"))) +
+                (
+                    "four-pages" to
+                        listOf(
+                            runsOn("four-pages", "{{web}}/a", "!"),
+                            touches("four-pages", "{{web}}/b", "'?{{' and 'w' after"),
+                        )
+                ),
+            touching.mapValues { (name, cell) -> outcome(name, Cell(cell.first)) } +
+                loading.mapValues { (name, prompt) -> outcome(name, Cell(prompt)) } +
+                ("hash" to outcome("hash", Cell(hash))) +
+                ("four-pages" to outcome("four-pages", Cell(four))),
+        )
+    }
+
+    @Test
     fun theSameProblemOfManyPagesIsReportedOnce() {
         // wp04's a-r8 N2 (WP11 A r9 Q14): 250 pages glued to an `x` gave 250 lines of one problem.
         val prompt = (List(250) { "x{{web}}/shop" } + List(2) { "{{web}}/Shop" }).joinToString(" ")

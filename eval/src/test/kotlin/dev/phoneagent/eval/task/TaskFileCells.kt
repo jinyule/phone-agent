@@ -59,6 +59,14 @@ internal open class TaskFileCells {
         "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' touches $what it; " +
             "a page stands apart from the words around it"
 
+    protected fun runsOn(
+        name: String,
+        page: String,
+        between: String,
+    ): String =
+        "${dir.resolve(name).resolve(FILE_NAME)}:5:9: prompt: '$page' runs on through '$between' into the next page; " +
+            "put whitespace between two pages"
+
     protected fun tooLong(
         name: String,
         page: String,

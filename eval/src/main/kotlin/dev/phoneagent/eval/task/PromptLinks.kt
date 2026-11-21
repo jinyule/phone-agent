@@ -20,8 +20,9 @@ package dev.phoneagent.eval.task
  * passes. A page is found on the prompt as written, by the rule [Task.withWeb] replaces it by, so
  * `{{web}}/ｓｈｏｐ/cart` is the page `{{web}}/` and the word `ｓｈｏｐ/cart`, which fails. A page stands
  * apart from what is around it, since the link it becomes would take that in: `x{{web}}/shop`,
- * `git+{{web}}/shop`, `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé` and `{{web}}/shop?mode` fail,
- * `打开 {{web}}/shop，`, `{{web}}/shop? 看看` and `{{web}}/shop之后` pass ([pageProblem]); so do
+ * `git+{{web}}/shop`, `{{web}}/shop_cart`, `{{web}}/Shop`, `{{web}}/shopé`, `{{web}}/shop?mode` and two
+ * pages with no whitespace between them (`{{web}}/shop!{{web}}/cart`) fail, `打开 {{web}}/shop，`,
+ * `{{web}}/shop? 看看`, `{{web}}/shop之后` and `{{web}}/shop! {{web}}/cart` pass ([pageProblem]); so do
  * `打开 {{web}}/shop.` and `打开 {{web}}/shop．`, whose stop ends the sentence: the model may take it into
  * the link's path, which keeps the fake server's host. A file's name
  * beside a page is not taken out, and a path too long for a link to the fake server fails when the
@@ -62,7 +63,9 @@ internal object PromptLinks {
                 .filter { word -> suspect(word.value.trimEnd { it in CLAUSE_ENDS }) }
                 .map { word -> prompt.substring(word.range).trimEnd { it in CLAUSE_ENDS } }
                 .distinct()
-        return placeholders + pages.mapNotNull { pageProblem(prompt, it) }.distinct() +
+        val pageProblems =
+            pages.mapIndexedNotNull { i, page -> pageProblem(prompt, page, pages.getOrNull(i + 1)?.first) }
+        return placeholders + pageProblems.distinct() +
             links.map { "'$it' could be a link or an address; prompts link only to $WEB_PLACEHOLDER/<page>" }
     }
 
@@ -75,11 +78,13 @@ internal object PromptLinks {
      * Japanese or Korean text (`{{web}}/shop?`, `{{web}}/shop? 看看`). A `.` or `．` after it is read with the
      * word it starts, so one that ends the sentence passes (`{{web}}/shop．`): the link may take it into its
      * path, not to another host (`{{web}}/shop．evil．com` fails as a word). A path longer than
-     * [MAX_PAGE_PATH] fails too: its link would be too long on some port.
+     * [MAX_PAGE_PATH] fails too: its link would be too long on some port. So does a page whose link
+     * [runsOn] into the [next] page.
      */
     private fun pageProblem(
         prompt: String,
         page: IntRange,
+        next: Int?,
     ): String? {
         val shown = shown(prompt, page.first, page.last + 1)
         val before = if (page.first > 0) prompt.codePointBefore(page.first) else null
@@ -97,6 +102,11 @@ internal object PromptLinks {
 
             signs != null -> {
                 signs
+            }
+
+            next != null && runsOn(prompt, page.last + 1, next) -> {
+                "'$shown' runs on through '${shown(prompt, page.last + 1, next)}' into the next page; " +
+                    "put whitespace between two pages"
             }
 
             path > MAX_PAGE_PATH -> {
@@ -253,6 +263,19 @@ private fun signsProblem(
         null
     }
 }
+
+/**
+ * Whether what is in [prompt] from [from], right after a page, to [next], where the next page starts, holds
+ * no whitespace: read whole, the link the page becomes runs on to whitespace, so it would take in the next page
+ * with what is between them, punctuation or words (`{{web}}/shop!{{web}}/cart`, `{{web}}/shop?!{{web}}/cart`,
+ * `{{web}}/shop，再打开{{web}}/cart`). Whitespace is what [Character.isWhitespace] takes: a space, a line break
+ * or an ideographic space, not a no-break space.
+ */
+private fun runsOn(
+    prompt: String,
+    from: Int,
+    next: Int,
+): Boolean = (from until next).none { Character.isWhitespace(prompt[it]) }
 
 /** [codePoint] as a prompt shows it, or its number when it is not seen: a mark or a format character. */
 private fun named(codePoint: Int): String =
