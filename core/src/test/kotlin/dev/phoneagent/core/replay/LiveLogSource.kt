@@ -31,7 +31,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
@@ -182,8 +184,8 @@ class LiveLogSource private constructor(
          * The live session in [dir] (`live.json`, `session.jsonl`, `blobs/`), to record as the fixture
          * [name] with [secrets], the run's keys ([keys]). Fails with [IllegalArgumentException] naming
          * why it is not imported, never a key (each is redacted from the message):
-         * - the directory: a stray file, a missing file, a blob that is not referenced, missing or
-         *   does not match its name ([ReplayFiles.blobs]);
+         * - the directory: a stray file, a missing file, a link or a file of another type
+         *   ([requireTypes]);
          * - a key anywhere in `live.json` or the log (as written, or JSON-escaped once or twice);
          * - `live.json` that does not decode, or is not as [LiveManifest.encode] writes it;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
@@ -191,7 +193,8 @@ class LiveLogSource private constructor(
          * - all at once: a held-out task, mode A, a real device, what replay cannot give again
          *   ([refusals], a request the log cannot tell was sent among them), a field of
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
-         * - what [UserScript], [ModelScript] and [DeviceScript] refuse.
+         * - what [UserScript], [ModelScript] and [DeviceScript] refuse;
+         * - a blob that is not referenced, missing or does not match its name ([ReplayFiles.blobs]).
          */
         @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
         fun load(
@@ -349,9 +352,7 @@ class LiveLogSource private constructor(
                         .toList()
                 }
             require(stray.isEmpty()) { "stray files $stray (an import directory holds $KNOWN)" }
-            for (file in listOf(MANIFEST, ReplayFiles.SESSION)) {
-                require(dir.resolve(file).isRegularFile()) { "$file is missing" }
-            }
+            requireTypes(dir)
             val manifestText = dir.resolve(MANIFEST).readText()
             val bytes = dir.resolve(ReplayFiles.SESSION).readBytes()
             val raw = bytes.decodeToString()
@@ -387,6 +388,38 @@ class LiveLogSource private constructor(
                 steps = DeviceScript.of(records, ReplayOverride()),
                 blobs = ReplayFiles.blobs(dir, ReplayFiles.referenced(raw)),
             )
+        }
+
+        /**
+         * Refuses [dir] unless `live.json` and `session.jsonl` are regular files and `blobs/`, if
+         * there, is a directory of regular files named as blobs ([ReplayFiles.BLOB_NAME]). Links
+         * are refused, not followed: what is imported is what the directory holds. The entries at
+         * fault are counted, not named.
+         */
+        private fun requireTypes(dir: Path) {
+            for (file in listOf(MANIFEST, ReplayFiles.SESSION)) {
+                val path = dir.resolve(file)
+                require(path.exists(NOFOLLOW_LINKS)) { "$file is missing" }
+                require(path.isRegularFile(NOFOLLOW_LINKS)) { "$file is not a regular file (a link or another type)" }
+            }
+            val blobs = dir.resolve(ReplayFiles.BLOBS)
+            if (!blobs.exists(NOFOLLOW_LINKS)) return
+            require(blobs.isDirectory(NOFOLLOW_LINKS)) {
+                "${ReplayFiles.BLOBS} is not a directory (a link or another type)"
+            }
+            val odd =
+                Files.list(blobs).use { entries ->
+                    entries
+                        .filter {
+                            !it.isRegularFile(
+                                NOFOLLOW_LINKS,
+                            ) || !ReplayFiles.BLOB_NAME.matches(it.name)
+                        }.count()
+                }
+            require(odd == 0L) {
+                "${ReplayFiles.BLOBS} holds entries that are not blob files " +
+                    "(regular files named by their SHA-256): $odd"
+            }
         }
 
         /**

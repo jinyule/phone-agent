@@ -28,7 +28,7 @@ description: Use when a phone-agent change touches anything model-visible or use
 git status core/src/test/resources/sessions/            # 新目录和改动都要审阅，然后做第 4 节
 ```
 
-导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、模型能力、assembly、device；必须是 `LiveManifest.encode` 写出来的样子，逐字节相同）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上：
+导入一个 live 会话（`LiveLogSource`）。目录里只能有 `live.json`（`LiveManifest`：pool、mode、emulator、说明、模型能力、assembly、device；必须是 `LiveManifest.encode` 写出来的样子，逐字节相同）、手机上拉回来的 `session.jsonl`，有帧时再加 `blobs/`（都不能是链接，`blobs/` 里只能是按 SHA-256 命名的普通文件）。环境变量 `PA_EVAL_API_KEY` 里要有那次运行的 key，不要写在命令行上：
 
 ```bash
 ./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>
