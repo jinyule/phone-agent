@@ -345,8 +345,9 @@ class LiveLogSource private constructor(
          *   `requestError` hook may append it: replay's request assembly pairs what follows an
          *   attempt with the next one, and does not take this shape.
          *
-         * A stop after the first delta is not refused: the stop writes the prefix, as an
-         * interrupted `assistant/message`. The phone would have to log the send itself to tell the
+         * A stop once the attempt has a non-empty text prefix the log can hold is not refused: the
+         * stop writes that prefix, as an interrupted `assistant/message` (a delta of another kind,
+         * or of empty text, leaves none). The phone would have to log the send itself to tell the
          * others apart, a change to the log's format.
          */
         private fun unplaced(records: List<SessionRecord>): List<String> {

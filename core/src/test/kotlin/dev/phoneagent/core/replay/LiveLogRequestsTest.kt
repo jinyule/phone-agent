@@ -57,7 +57,8 @@ import kotlin.time.Duration.Companion.seconds
  * `request/header` and flushes before it calls the model, so a request that got nothing back
  * leaves the same log whether it went out or not. A step or a log that ends on such a request,
  * and an attempt a steer cut off before anything came back (the next attempt's number skips it),
- * are refused when loaded, with one fixed reason; a stop after the first delta is imported.
+ * are refused when loaded, with one fixed reason; a stop once the attempt has a non-empty text
+ * prefix the log can hold is imported.
  * The logs of the first tests are written by the product's loop with a fake model.
  */
 @Timeout(60)
@@ -241,7 +242,7 @@ class LiveLogRequestsTest {
     }
 
     @Test
-    fun `a stop after the first delta is imported and records as the phone's log`() {
+    fun `a stop after a non-empty text prefix is imported and records as the phone's log`() {
         lateinit var run: Run
         runTest(timeout = 30.seconds) { run = stoppedWhileWaiting(delivered = "我先看看") }
         assertEquals(1, run.calls)
