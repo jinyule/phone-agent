@@ -44,7 +44,8 @@ import kotlinx.serialization.json.putJsonArray
  * request secret fails as [CredentialEcho] ([EchoGuard]), the deltas checked as they are shown and
  * the argument text shown for each call checked whole at the end (the final output may replace
  * it). A reply that fails otherwise after showing argument text that holds a secret fails as
- * [CredentialEcho] too ([failed]).
+ * [CredentialEcho] too ([failed]). [requestId] (ChatGPT plan only, [RequestId]) goes into the
+ * details of the errors those events become.
  */
 internal class ResponsesStream(
     private val provider: ProviderId,
@@ -52,6 +53,7 @@ internal class ResponsesStream(
     private val plan: Boolean,
     private val redactor: Redactor,
     onDelta: (Delta) -> Unit,
+    private val requestId: String? = null,
 ) {
     private val guard = redactor.guard()
     private val ledger = DeltaLedger(onDelta, guard)
@@ -167,7 +169,7 @@ internal class ResponsesStream(
         }
 
     private fun failure(error: JsonObject): ModelError =
-        ProviderErrors.fromStream(ProviderError.of(error, redactor), plan)
+        ProviderErrors.fromStream(ProviderError.of(error, redactor).copy(requestId = requestId), plan)
 
     /**
      * Shows a reasoning fragment of the first channel ([type]) seen; each summary or reasoning-text

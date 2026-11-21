@@ -19,15 +19,18 @@ import java.util.Locale
  * @property code `error.code` (string or number), or `null`.
  * @property type `error.type`, or `null`.
  * @property param `error.param` as [Redactor.quote] shows it, or `null`.
+ * @property requestId the request id of a ChatGPT plan reply ([RequestId]), or `null`. It is not
+ *   part of [message], so no mapping reads its letters as words.
  */
 internal data class ProviderError(
     val message: String,
     val code: String?,
     val type: String?,
     val param: String?,
+    val requestId: String? = null,
 ) {
-    /** [message] cut to a size that fits a log line and an error dialog. */
-    val detail: String get() = message.take(DETAIL_LIMIT)
+    /** [message] cut to a size that fits a log line and an error dialog, then the [requestId] when there is one. */
+    val detail: String get() = message.take(DETAIL_LIMIT) + requestId?.let { " (request id $it)" }.orEmpty()
 
     companion object {
         private const val DETAIL_LIMIT = 500
@@ -180,7 +183,8 @@ internal data class ProviderError(
 internal object ProviderErrors {
     /**
      * The error for an HTTP failure. [plan] = ChatGPT plan sign-in (403 means the plan cannot use
-     * this); [redactor] masks the credentials the body may echo.
+     * this, and the details carry the reply's [RequestId]); [redactor] masks the credentials the
+     * body may echo.
      */
     fun fromHttp(
         failure: HttpFailure,
@@ -197,7 +201,8 @@ internal object ProviderErrors {
                 detail = "HTTP ${failure.status} redirect to $target: check the base URL and use the final address",
             )
         }
-        val error = ProviderError.parse(failure.body, redactor)
+        val parsed = ProviderError.parse(failure.body, redactor)
+        val error = if (plan) parsed.copy(requestId = RequestId.of(failure.headers, redactor)) else parsed
         val retryAfter = retryAfterMs(failure.headers, error.message, nowMs)
         return byCode(error, retryAfter) ?: fromStatus(failure.status, error, plan, retryAfter)
     }
@@ -354,6 +359,27 @@ private class CodeRule(
     val matches: (String) -> Boolean,
     val error: (ProviderError, Long?, String) -> ModelError,
 )
+
+/**
+ * The `x-request-id` of a ChatGPT plan reply. OpenAI asks apps to keep it with plan errors
+ * (Sign in with ChatGPT, "Errors and recovery") so the user can report them. It is kept only as an
+ * identifier: 1 to 128 letters, digits and `._:-`, and only when masking leaves it as it is
+ * ([Redactor.verbatim]); any other value is left out.
+ */
+internal object RequestId {
+    private const val HEADER = "x-request-id"
+    private val SHAPE = Regex("[A-Za-z0-9._:-]{1,128}")
+
+    /** The request id in [headers], or `null` when there is none worth keeping. */
+    fun of(
+        headers: Headers,
+        redactor: Redactor,
+    ): String? =
+        headers[HEADER]
+            ?.trim()
+            ?.takeIf(SHAPE::matches)
+            ?.let(redactor::verbatim)
+}
 
 /** HTTP statuses the mapping distinguishes. */
 internal object Status {

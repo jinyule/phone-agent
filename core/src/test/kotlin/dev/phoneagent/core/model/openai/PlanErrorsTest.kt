@@ -1,18 +1,33 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.openai.Kit.base
+import dev.phoneagent.core.model.openai.Kit.enqueueError
+import dev.phoneagent.core.model.openai.Kit.send
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.MockResponse
+import mockwebserver3.junit5.StartStop
 import okhttp3.Headers
 import okhttp3.Headers.Companion.headersOf
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /**
  * ChatGPT plan errors as OpenAI documents them (Sign in with ChatGPT, "Errors and recovery",
- * checked 2026-11-21): every structured code and the `{"detail": …}` admission bodies. Tables
- * collect every mismatch before failing.
+ * checked 2026-11-21): every structured code, the `{"detail": …}` admission bodies, and the
+ * request id kept with them. Tables collect every mismatch before failing.
  */
 class PlanErrorsTest {
+    @StartStop
+    private val server = Kit.server()
+
     /** A documented code: its status, the kind it must become, whether a plain retry may help, and its param. */
     private class Row(
         val code: String,
@@ -117,4 +132,96 @@ class PlanErrorsTest {
         }
         assertEquals(emptyList<String>(), mismatches)
     }
+
+    @Test
+    fun `plan errors carry the reply's request id, other errors do not`() {
+        val limit = body("You have reached your usage limit.", "subscription_sharing_usage_limit_exceeded")
+        val id = headersOf("x-request-id", "req_abc123")
+        val plan = http(429, limit, id)
+        assertEquals(ModelErrorKind.QUOTA_EXCEEDED, plan.kind)
+        assertTrue(
+            plan.message!!.endsWith(": You have reached your usage limit. (request id req_abc123)"),
+            plan.message,
+        )
+        assertFalse("request id" in http(429, limit, id, plan = false).message!!)
+        assertFalse("request id" in http(429, limit).message!!, "no header, no id")
+    }
+
+    @Test
+    fun `the id follows the provider's words when those are cut`() {
+        val error = http(400, body("x".repeat(600)), headersOf("x-request-id", "r1")) as ModelError.InvalidRequest
+        assertEquals("x".repeat(500) + " (request id r1)", error.detail)
+    }
+
+    @Test
+    fun `only identifier-shaped request ids are kept`() {
+        fun kept(
+            value: String,
+            redactor: Redactor = Redactor.SHAPES_ONLY,
+        ): String? {
+            val headers = Headers.Builder().addUnsafeNonAscii("x-request-id", value).build()
+            return RequestId.of(headers, redactor)
+        }
+        val mismatches = mutableListOf<String>()
+
+        fun check(
+            value: String,
+            expected: String?,
+            redactor: Redactor = Redactor.SHAPES_ONLY,
+        ) {
+            val seen = kept(value, redactor)
+            if (seen != expected) mismatches += "'${value.take(20)}' (${value.length}): $seen, expected $expected"
+        }
+        check("req-1.a:b_C", "req-1.a:b_C")
+        check("  req_1 ", "req_1")
+        check("a".repeat(128), "a".repeat(128))
+        check("a".repeat(129), null)
+        check("", null)
+        check("req 1", null)
+        check("req/1", null)
+        check("req_é", null)
+        check("req_secret_123", null, Redactor(listOf("req_secret_123")))
+        check("req_secret_123", "req_secret_123")
+        assertEquals(emptyList<String>(), mismatches)
+        assertEquals(null, RequestId.of(headersOf(), Redactor.SHAPES_ONLY))
+    }
+
+    @Test
+    fun `the mapping reads the provider's words, not the request id`() {
+        val error = http(400, body("bad input"), headersOf("x-request-id", "req_context_length_9"))
+        assertEquals(ModelErrorKind.INVALID_REQUEST, error.kind, "an id that reads like a context overflow")
+    }
+
+    private fun model(credential: Credential): ChatModel {
+        val profile = Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = credential)
+        return Kit.adapters().unprobed(profile, Kit.MODEL, Kit.capabilities(), Kit.blobs())
+    }
+
+    private fun enqueueStream(body: String) {
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .addHeader("Content-Type", "text/event-stream")
+                .addHeader("x-request-id", "req_stream_1")
+                .body(body)
+                .build(),
+        )
+    }
+
+    @Test
+    fun `a plan request's errors carry its id, on the reply and inside the stream`() =
+        runTest {
+            server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_http_1")
+            val refused = assertThrows<ModelError.PlanNotEligible> { model(Kit.PLAN).send(Kit.request()) }
+            assertTrue(refused.message!!.endsWith("Not in this region. (request id req_http_1)"), refused.message)
+
+            val failed = Kit.wire("openai-responses/failed-plan-limit.sse")
+            enqueueStream(failed)
+            val limit = assertThrows<ModelError.QuotaExceeded> { model(Kit.PLAN).send(Kit.request()) }
+            assertTrue(limit.message!!.endsWith("(request id req_stream_1)"), limit.message)
+
+            enqueueStream(failed)
+            val keyed = assertThrows<ModelError.QuotaExceeded> { model(Kit.KEY).send(Kit.request()) }
+            assertFalse("request id" in keyed.message!!, "API-key requests keep their errors as they were")
+        }
 }

@@ -21,8 +21,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  *
  * One `complete()` is one HTTP request, shaped by the request and its wire snapshot and nothing
  * else ([WireRules]; no mutable state). The one exception keeps the request as it is: with
- * [Credential.ChatGptPlan] the request is cut to the plan channel's constraints ([PlanMode]) and a
- * 401 gets one fresh token from the resolver, then fails as [ModelError.SignInExpired]. Every
+ * [Credential.ChatGptPlan] the request is cut to the plan channel's constraints ([PlanMode]), a
+ * 401 gets one fresh token from the resolver, then fails as [ModelError.SignInExpired], and the
+ * errors carry the reply's request id ([RequestId]). Every
  * other failure goes to the caller (`requestError`); a 400 about `include` is
  * [ModelError.InvalidRequest] with the provider's `param`. Create instances with
  * [OpenAiAdapters.model].
@@ -72,7 +73,8 @@ public class ResponsesModel internal constructor(
         redactor: Redactor,
         onDelta: (Delta) -> Unit,
     ): ChatResponse {
-        val stream = ResponsesStream(profile.id, info.model, plan, redactor, onDelta)
+        val requestId = if (plan) RequestId.of(reply.headers, redactor) else null
+        val stream = ResponsesStream(profile.id, info.model, plan, redactor, onDelta, requestId)
         return try {
             stream.readAll(reply)
         } catch (e: ModelError) {
