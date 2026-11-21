@@ -4,6 +4,7 @@ import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.InboxSpliced
@@ -454,8 +455,10 @@ class LiveLogSourceTest {
     }
 
     @Test
-    fun `a log without a request or with requests to two models is refused`() {
-        val two = "one model per session is replayable"
+    fun `a log without a request or with requests to two models is refused, naming what differs`() {
+        val two = { differ: String ->
+            "request/header of 2 models, differing in $differ: one model per session is replayable"
+        }
         val cells =
             mapOf(
                 "no request/header" to (
@@ -464,17 +467,18 @@ class LiveLogSourceTest {
                 ),
                 "the same model with other settings" to
                     (observeTapWith(header.copy(maxOutputTokens = 99)) to emptyList()),
-                "another model" to (
-                    observeTapWith(header.copy(model = ModelId("other-model"))) to
-                        listOf(
-                            "request/header of 2 models [test-anthropic/claude-test, test-anthropic/other-model]: $two",
-                        )
-                ),
-                "another provider of the same model" to (
-                    observeTapWith(header.copy(provider = ProviderId("other-provider"))) to
-                        listOf(
-                            "request/header of 2 models [test-anthropic/claude-test, other-provider/claude-test]: $two",
-                        )
+                "another model" to
+                    (observeTapWith(header.copy(model = ModelId("other-model"))) to listOf(two("model"))),
+                "another provider of the same model" to
+                    (observeTapWith(header.copy(provider = ProviderId("other-provider"))) to listOf(two("provider"))),
+                // Codex a2-r1: the same provider and model over another protocol is another model.
+                "the same provider and model over another protocol" to
+                    (observeTapWith(header.copy(protocol = ModelProtocol.OPENAI_RESPONSES)) to listOf(two("protocol"))),
+                "another provider and model" to (
+                    observeTapWith(
+                        header.copy(provider = ProviderId("other-provider"), model = ModelId("other-model")),
+                    ) to
+                        listOf(two("provider and model"))
                 ),
             )
         assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })

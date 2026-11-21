@@ -243,7 +243,9 @@ class LiveLogSource private constructor(
          * logged) or did not meet its condition (how many reads fit in the wait depends on the
          * device's delays); a `side/request` or `side/response` (replay answers the main requests
          * only); a `session/resumed` (a new runtime took the log over); a request the log cannot
-         * tell was sent ([unplaced]); no `request/header`, or headers of more than one model.
+         * tell was sent ([unplaced]); no `request/header`, or headers of more than one model (a
+         * provider, model and protocol: the same provider and model over another protocol is
+         * another model), named by what differs and never by its values.
          */
         fun refusals(records: List<SessionRecord>): List<String> {
             val refused = mutableListOf<String>()
@@ -281,10 +283,14 @@ class LiveLogSource private constructor(
             val models = records.mapNotNull { (it.event as? RequestHeader)?.let(::refOf) }.distinct()
             if (models.isEmpty()) refused += "no request/header: the log sent no request"
             if (models.size > 1) {
+                val differ =
+                    listOfNotNull(
+                        "provider".takeIf { models.distinctBy(ModelRef::provider).size > 1 },
+                        "model".takeIf { models.distinctBy(ModelRef::model).size > 1 },
+                        "protocol".takeIf { models.distinctBy(ModelRef::protocol).size > 1 },
+                    )
                 refused +=
-                    "request/header of ${models.size} models ${models.map {
-                        "${it.provider.value}/${it.model.value}"
-                    }}: " +
+                    "request/header of ${models.size} models, differing in ${differ.joinToString(" and ")}: " +
                     "one model per session is replayable"
             }
             return refused

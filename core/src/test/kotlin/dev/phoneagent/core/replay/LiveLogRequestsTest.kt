@@ -5,6 +5,7 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.ports.StorageAppender
 import dev.phoneagent.core.ports.StoragePath
@@ -261,7 +262,7 @@ class LiveLogRequestsTest {
         return script
     }
 
-    private val observeTap: List<SessionRecord> =
+    private val observeTapLog: SessionLog =
         SessionCodec()
             .read(
                 Tokens
@@ -271,7 +272,9 @@ class LiveLogRequestsTest {
                             .resolve(ReplayFiles.SESSION)
                             .readText(),
                     ).toByteArray(),
-            ).records
+            )
+
+    private val observeTap: List<SessionRecord> = observeTapLog.records
 
     private val header: RequestHeader = observeTap.firstNotNullOf { it.event as? RequestHeader }
 
@@ -363,6 +366,31 @@ class LiveLogRequestsTest {
                 ),
             )
         assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })
+    }
+
+    @Test
+    fun `each request is derived with the latest request header`() {
+        // fix05 a2-r1 N1: taking the first header went unseen, every fixture has one. Two steps,
+        // the second with a header of another level: the product asks for each level in turn.
+        val low = header.copy(reasoning = ReasoningLevel.LOW)
+        val high = header.copy(reasoning = ReasoningLevel.HIGH)
+        val records = stepWith(low, reply(1), *nextStep, high, reply(1), *done(2))
+        val source =
+            LiveLogSource.load(
+                pulled(observeTapLog.copy(records = records)),
+                NAME,
+                KEYS,
+                SAME_BUILD,
+                unclassified = emptyList(),
+            )
+        val model = source.model()
+        val prepared =
+            listOf(ReasoningLevel.LOW, ReasoningLevel.HIGH).map { level ->
+                val settings = model.prepare(level)
+                runTest { model.complete(low.toRequest(emptyList())) {} }
+                settings.reasoning
+            }
+        assertEquals(listOf(ReasoningLevel.LOW, ReasoningLevel.HIGH), prepared)
     }
 
     private companion object {
