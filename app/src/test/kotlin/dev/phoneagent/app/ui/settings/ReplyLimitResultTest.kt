@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.setup.CheckReport
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
@@ -103,7 +104,7 @@ class ReplyLimitResultTest {
                 "bad response: the reply is longer than $DEFAULT_REPLY_BYTES bytes",
                 pastLimit = PastLimit(ReplyLimit.REPLY, DEFAULT_REPLY_BYTES.toLong()),
             )
-        val check = ModelCheck(ModelId("main-model"), setOf(ModelRole.MAIN), failed, null)
+        val check = ModelCheck(ModelId("main-model"), setOf(ModelRole.MAIN), CheckReport.of(failed), null)
         compose.setContent { RunResult(RunState.Done(SetupOutcome.Failed(listOf(check)))) }
         compose.onNodeWithText("The reply is longer than the 32 MiB this app reads, so it was not used.").assertExists()
         compose.onAllNodes(hasText("$DEFAULT_REPLY_BYTES", substring = true)).assertCountEquals(0)

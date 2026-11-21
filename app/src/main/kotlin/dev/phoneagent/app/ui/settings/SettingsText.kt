@@ -3,13 +3,13 @@ package dev.phoneagent.app.ui.settings
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
 import dev.phoneagent.app.model.settings.SettingsProblemKind
+import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.FormProblem
+import dev.phoneagent.app.model.setup.KeyFailure
 import dev.phoneagent.app.model.setup.SaveFailure
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.openai.PastLimit
-import dev.phoneagent.core.model.openai.ProbeFailureReason
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProbeStep
 import dev.phoneagent.core.model.openai.ReplyLimit
 
 /** How one "test and save" step went. */
@@ -27,7 +27,7 @@ internal enum class StepState {
  * language, says what the fixed English text of the result would.
  */
 internal data class StepLine(
-    val step: ProbeStep,
+    val step: CheckStep,
     val state: StepState,
     @param:StringRes val note: Int? = null,
     @param:StringRes val kind: Int? = null,
@@ -37,9 +37,9 @@ internal data class StepLine(
 )
 
 /** The two steps of [result], each with its own outcome: a failure says which step it was. */
-internal fun stepsOf(result: ProbeResult): List<StepLine> =
+internal fun stepsOf(result: CheckReport): List<StepLine> =
     when (result) {
-        is ProbeResult.Passed -> {
+        is CheckReport.Passed -> {
             val note =
                 when {
                     result.models == null -> R.string.result_no_listing
@@ -47,12 +47,12 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     else -> null
                 }
             listOf(
-                StepLine(ProbeStep.LIST_MODELS, StepState.PASSED, note),
-                StepLine(ProbeStep.TOOL_CALL, StepState.PASSED),
+                StepLine(CheckStep.LIST_MODELS, StepState.PASSED, note),
+                StepLine(CheckStep.TOOL_CALL, StepState.PASSED),
             )
         }
 
-        is ProbeResult.Failed -> {
+        is CheckReport.Failed -> {
             val failed =
                 StepLine(
                     result.step,
@@ -64,30 +64,30 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     result.pastLimit,
                 )
             when {
-                result.step == ProbeStep.LIST_MODELS -> {
-                    listOf(failed, StepLine(ProbeStep.TOOL_CALL, StepState.NOT_RUN))
+                result.step == CheckStep.LIST_MODELS -> {
+                    listOf(failed, StepLine(CheckStep.TOOL_CALL, StepState.NOT_RUN))
                 }
 
                 // The key was found in the trial's own text before any request: the listing never ran.
-                result.reason == ProbeFailureReason.CREDENTIAL_IN_TRIAL -> {
+                result.reason == KeyFailure.CREDENTIAL_IN_TRIAL -> {
                     listOf(
-                        StepLine(ProbeStep.LIST_MODELS, StepState.NOT_RUN),
+                        StepLine(CheckStep.LIST_MODELS, StepState.NOT_RUN),
                         failed,
                     )
                 }
 
                 else -> {
-                    listOf(StepLine(ProbeStep.LIST_MODELS, StepState.PASSED), failed)
+                    listOf(StepLine(CheckStep.LIST_MODELS, StepState.PASSED), failed)
                 }
             }
         }
     }
 
 @StringRes
-internal fun stepText(step: ProbeStep): Int =
+internal fun stepText(step: CheckStep): Int =
     when (step) {
-        ProbeStep.LIST_MODELS -> R.string.result_step_list_models
-        ProbeStep.TOOL_CALL -> R.string.result_step_tool_call
+        CheckStep.LIST_MODELS -> R.string.result_step_list_models
+        CheckStep.TOOL_CALL -> R.string.result_step_tool_call
     }
 
 @StringRes
@@ -99,10 +99,10 @@ internal fun stateText(state: StepState): Int =
     }
 
 @StringRes
-internal fun reasonText(reason: ProbeFailureReason): Int =
+internal fun reasonText(reason: KeyFailure): Int =
     when (reason) {
-        ProbeFailureReason.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
-        ProbeFailureReason.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
+        KeyFailure.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
+        KeyFailure.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
     }
 
 /** What a trial reply past [limit] says; its argument is the limit's size ([sizeText]). */

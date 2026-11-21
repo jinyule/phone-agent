@@ -16,8 +16,6 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.openai.OpenAiAdapters
-import dev.phoneagent.core.model.openai.ProbeResult
-import dev.phoneagent.core.model.openai.ProbeStep
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,7 +63,7 @@ class ModelSetupTest {
         val check = outcome.checks.single()
         assertEquals(ModelId("main-model"), check.model)
         assertEquals(setOf(ModelRole.MAIN), check.roles)
-        assertTrue(check.result is ProbeResult.Passed)
+        assertTrue(check.result is CheckReport.Passed)
         assertEquals(
             listOf("GET /v1/models", "POST /v1/chat/completions"),
             provider.requests.map { "${it.method} ${it.path}" },
@@ -96,8 +94,8 @@ class ModelSetupTest {
     fun aFailedListingWritesNothingAndSaysWhichStep() {
         provider.listingStatus = 401
         val outcome = save(form) as SetupOutcome.Failed
-        val failed = outcome.checks.single().result as ProbeResult.Failed
-        assertEquals(ProbeStep.LIST_MODELS, failed.step)
+        val failed = outcome.checks.single().result as CheckReport.Failed
+        assertEquals(CheckStep.LIST_MODELS, failed.step)
         assertEquals(ModelErrorKind.AUTH, failed.kind)
         assertTrue(failed.message.contains("Invalid API key provided"))
         assertEquals(1, provider.requests.size)
@@ -108,7 +106,7 @@ class ModelSetupTest {
     fun aFailedTrialWritesNothingAndSaysWhichStep() {
         provider.trialStatus = 404
         val outcome = save(form) as SetupOutcome.Failed
-        assertEquals(ProbeStep.TOOL_CALL, (outcome.checks.single().result as ProbeResult.Failed).step)
+        assertEquals(CheckStep.TOOL_CALL, (outcome.checks.single().result as CheckReport.Failed).step)
         assertNothingWritten()
     }
 
@@ -159,7 +157,7 @@ class ModelSetupTest {
                         if (it.value == "small") provider.trialStatus = 400
                     }.also { assertEquals(listOf(ModelId("main-model"), ModelId("small")), checked) }
             } as SetupOutcome.Failed
-        assertEquals(listOf(true, false), outcome.checks.map { it.result is ProbeResult.Passed })
+        assertEquals(listOf(true, false), outcome.checks.map { it.result is CheckReport.Passed })
         assertNothingWritten()
     }
 

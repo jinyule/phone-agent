@@ -193,13 +193,14 @@ private class Trials(
             onModel(model)
             when (val result = probe.testAndSave(profile, model, initial(name), wire = wire)) {
                 is ProbeResult.Failed -> {
-                    checks += ModelCheck(model, rolesOf(name), result, null)
+                    checks += ModelCheck(model, rolesOf(name), CheckReport.of(result), null)
                     return TrialRun.Failed(checks)
                 }
 
                 is ProbeResult.Passed -> {
                     wire = result.wire
-                    checks += ModelCheck(model, rolesOf(name), result, listed(name, result))
+                    val report = CheckReport.of(result)
+                    checks += ModelCheck(model, rolesOf(name), report, listed(name, report))
                 }
             }
         }
@@ -217,7 +218,7 @@ private class Trials(
     /** The verified capabilities, with what the listing says about the model where the form did not. */
     private fun listed(
         name: String,
-        passed: ProbeResult.Passed,
+        passed: CheckReport.Passed,
     ): ModelCapabilities {
         val entry = passed.models?.firstOrNull { it.id.value == name }
         val vision =
@@ -307,7 +308,7 @@ private class TrialCredentials(
 internal data class ModelCheck(
     val model: ModelId,
     val roles: Set<ModelRole>,
-    val result: ProbeResult,
+    val result: CheckReport,
     val capabilities: ModelCapabilities?,
 )
 

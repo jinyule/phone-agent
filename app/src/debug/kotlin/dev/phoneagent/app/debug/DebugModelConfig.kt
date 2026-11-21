@@ -7,13 +7,13 @@ import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.setup.AuthChoice
+import dev.phoneagent.app.model.setup.CheckReport
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.model.ModelProtocol
-import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProviderPresets
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -290,11 +290,11 @@ private fun checkOf(check: ModelCheck): JsonObject =
             },
         )
         when (val result = check.result) {
-            is ProbeResult.Passed -> {
+            is CheckReport.Passed -> {
                 result.candidateListed?.let { put("listed", it) }
             }
 
-            is ProbeResult.Failed -> {
+            is CheckReport.Failed -> {
                 result.kind?.let { put("kind", it.name) }
                 result.reason?.let { put("reason", it.name) }
                 // Core's text: the provider's words with every key of the run masked.
