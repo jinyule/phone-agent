@@ -9,8 +9,10 @@ import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.Usage
+import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.policy.rules.Refusal
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.screen.ScreenComponents
@@ -31,13 +33,16 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 
 /**
  * An action's result is a diff only against the latest screen the model saw, else the whole page
- * (phase1 §3.8 屏幕判定), on every protocol: the real tools and policy, client pruning at the
- * default keep. The task reads s1 (@e6 张三), then s2…s5 (@e6 李四); the fifth reply reaches the
- * pressure line. Then call c6 acts on the screen the policy lets it plan on, and the port answers
- * with s6 (@e6 张三 again, @e7 changed) diffed against that screen.
+ * (phase1 §3.8 屏幕判定), on every protocol: the real tools, client pruning at the default keep.
+ * The task reads s1 (@e6 张三), then s2…s5 (@e6 李四); the fifth reply reaches the pressure line.
+ * Then call c6 acts, and the port answers with s6 (@e6 张三 again, @e7 changed) diffed against the
+ * screen c6 names. The real rules let c6 plan only on the newest screen, s5 (`call.stale_screen`),
+ * so an older base is checked with a policy that lets every call through: the rule still guards
+ * plans the policy lets through on a screen the model did not see last (the re-check after approval).
  */
 class LatestScreenDiffTest {
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
@@ -51,13 +56,26 @@ class LatestScreenDiffTest {
         name: String,
     ) = Screens.CHAT.elements.map { if (it.ref.value == ref) it.copy(name = name) else it }
 
-    /** Runs the task to its end with c6 = [tool] called with [args], the port's diff taken against [base]. */
+    /** Lets every call through, so that c6 can plan on any screen. */
+    private val allowAll = PolicyEngine { _, _, _ -> Verdict.Allow }
+
+    private data class Run(
+        val harness: LoopHarness,
+        val model: FakeChatModel,
+        val screen: ScriptedScreen,
+    )
+
+    /**
+     * Runs the task to its end with c6 = [tool] called with [args] and judged by [policy], the
+     * port's diff taken against [base].
+     */
     private suspend fun TestScope.acting(
         protocol: ModelProtocol,
         tool: String,
         args: String,
         base: ScreenSnapshot = s1,
-    ): Pair<LoopHarness, FakeChatModel> {
+        policy: PolicyEngine = allowAll,
+    ): Run {
         val model = FakeChatModel(info = FakeChatModel.INFO.copy(protocol = protocol))
         (1..5).forEach { n ->
             val look = call("c$n", "phone_observe", """{"reason":"看"}""")
@@ -66,14 +84,15 @@ class LatestScreenDiffTest {
         model.replies(ChatResponse(listOf(call("c6", tool, args)), StopReason.TOOL_USE, Usage(1_100, 1))).answers("好")
         val outcome =
             ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.CHANGED, s6, ScreenDiffer().diff(base, s6))
+        val screen = ScriptedScreen(s1, *later.toTypedArray()).answers(outcome)
         val harness =
             LoopHarness(
                 this,
                 model,
                 tools = tools,
-                policy = rules.engine,
+                policy = policy,
                 intents = rules.resolver,
-                screen = ScriptedScreen(s1, *later.toTypedArray()).answers(outcome),
+                screen = screen,
                 // 60 % of 1 667 tokens: the fifth reply crosses it, so the step before c6's request prunes.
                 interceptors = Interceptors().withClientPruning(1_667),
                 strictReplay = false,
@@ -82,7 +101,7 @@ class LatestScreenDiffTest {
         advanceUntilIdle()
         assertEquals(emptyList<String>(), harness.replay.mismatches)
         assertEquals(7, harness.replay.checked)
-        return harness to model
+        return Run(harness, model, screen)
     }
 
     private suspend fun LoopHarness.c6(): ToolResult {
@@ -110,7 +129,7 @@ class LatestScreenDiffTest {
             .last { it.trim().startsWith("@e6 ") || it.contains(" @e6 ") }
 
     @Test
-    fun `a coordinate tap planned on a pruned screen gets the whole page, Responses`() =
+    fun `a coordinate tap the policy lets through on a pruned screen gets the whole page, Responses`() =
         runTest {
             val (harness, model) =
                 acting(ModelProtocol.OPENAI_RESPONSES, "phone_tap", """{"screen":"s1","x":500,"y":300,"reason":"点"}""")
@@ -135,7 +154,7 @@ class LatestScreenDiffTest {
         }
 
     @Test
-    fun `a coordinate tap planned on an older screen gets the whole page, Anthropic`() =
+    fun `a coordinate tap the policy lets through on an older screen gets the whole page, Anthropic`() =
         runTest {
             val (harness, model) =
                 acting(
@@ -154,7 +173,7 @@ class LatestScreenDiffTest {
         }
 
     @Test
-    fun `typing without a ref planned on an older screen gets the whole page`() =
+    fun `typing without a ref the policy lets through on an older screen gets the whole page`() =
         runTest {
             val (harness, model) =
                 acting(ModelProtocol.OPENAI_RESPONSES, "phone_type", """{"screen":"s1","text":"好的","reason":"回复"}""")
@@ -169,7 +188,7 @@ class LatestScreenDiffTest {
         }
 
     @Test
-    fun `a coordinate tap planned on the latest screen still gets the diff against it`() =
+    fun `a coordinate tap planned on the latest screen still gets the diff against it, real rules`() =
         runTest {
             val (harness, model) =
                 acting(
@@ -177,6 +196,7 @@ class LatestScreenDiffTest {
                     "phone_tap",
                     """{"screen":"s5","x":500,"y":300,"reason":"点"}""",
                     base = later.last(),
+                    policy = rules.engine,
                 )
 
             val result = harness.c6()
@@ -189,6 +209,44 @@ class LatestScreenDiffTest {
                     .lastE6()
                     .contains("张三：明天几点到？"),
                 diff,
+            )
+        }
+
+    @Test
+    fun `the real rules refuse a tap by position, typing and scrolling planned on an older screen`() =
+        runTest {
+            val stale = Verdict.Refuse(Refusal.STALE_SCREEN.reason, Refusal.STALE_SCREEN.hint)
+            val calls =
+                listOf(
+                    "phone_tap" to """{"screen":"s1","x":500,"y":300,"reason":"点"}""",
+                    "phone_type" to """{"screen":"s1","text":"好的","reason":"回复"}""",
+                    "phone_scroll" to """{"screen":"s4","direction":"down","reason":"往下看"}""",
+                )
+            // Every run first, then every check, so that each call shows on its own when it is let through.
+            val runs =
+                calls.map { (tool, args) ->
+                    tool to
+                        acting(ModelProtocol.OPENAI_RESPONSES, tool, args, policy = rules.engine)
+                }
+            val seen =
+                runs.map { (tool, run) ->
+                    Triple(
+                        tool,
+                        run.harness
+                            .events()
+                            .only<PolicyVerdictRecorded>()
+                            .filter { it.callId.value == "c6" }
+                            .map { it.verdict },
+                        run.screen.actions.toList(),
+                    )
+                }
+            assertAll(
+                seen.flatMap { (tool, verdicts, actions) ->
+                    listOf(
+                        { assertEquals(listOf<Verdict>(stale), verdicts, tool) },
+                        { assertEquals(emptyList<Any>(), actions, "$tool: the device was not touched") },
+                    )
+                },
             )
         }
 }

@@ -2,11 +2,16 @@
 
 package dev.phoneagent.core.agent
 
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.policy.rules.Refusal
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.screen.ScreenDiffer
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
@@ -36,6 +41,7 @@ import org.junit.jupiter.api.Test
 class AgentLoopRealPolicyTest {
     private val c1 = ToolCallId("c1")
     private val c2 = ToolCallId("c2")
+    private val c3 = ToolCallId("c3")
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
     private val tools =
         PhaseOneTools.create(ScreenComponents(lexicon = rules.lexicon, vision = false).presenter)
@@ -117,6 +123,50 @@ class AgentLoopRealPolicyTest {
             assertEquals(ToolStatus.OK, harness.resultOf(c2).status)
             assertEquals(1, screen.actions.size)
         }
+
+    @Test
+    fun `a tap by position plans on the screen the last result names, and an older one is refused`() =
+        runTest {
+            val s12 = Screens.CHAT
+            val s13 =
+                s12.copy(
+                    id = SnapshotId("s13"),
+                    elements = s12.elements.map { if (it.ref.value == "e7") it.copy(name = "我：十一点") else it },
+                )
+            val s14 = s13.copy(id = SnapshotId("s14"))
+            val screen =
+                ScriptedScreen(s12)
+                    .answers(changed(s12, s13))
+                    .answers(changed(s13, s14))
+            val model =
+                FakeChatModel()
+                    .calls(call("c0", "phone_observe"))
+                    .calls(call("c1", "phone_tap", """{"screen":"s12","x":500,"y":300,"reason":"点"}"""))
+                    .calls(call("c2", "phone_tap", """{"screen":"s12","x":500,"y":300,"reason":"再点"}"""))
+                    .calls(call("c3", "phone_tap", """{"screen":"s13","x":500,"y":300,"reason":"再点"}"""))
+                    .answers("点好了")
+            val harness = assembled(model, screen)
+            harness.start().followup(text("点两下"))
+            advanceUntilIdle()
+
+            val first = harness.resultOf(c1)
+            val shown = (first.content[first.screenPart!!] as Part.Text).text
+            assertTrue(shown.startsWith("screen s13 "), shown)
+            val stale = Verdict.Refuse(Refusal.STALE_SCREEN.reason, Refusal.STALE_SCREEN.hint)
+            assertEquals(listOf<Verdict>(stale), harness.verdictsOf(c2), "the screen before the one c1 showed")
+            assertEquals(listOf<Verdict>(Verdict.Allow), harness.verdictsOf(c3), "the screen c1 showed")
+            assertEquals(
+                listOf(SnapshotId("s12"), SnapshotId("s13")),
+                screen.actions.map { it.second },
+                "c1 and c3 ran",
+            )
+        }
+
+    private fun changed(
+        before: ScreenSnapshot,
+        after: ScreenSnapshot,
+    ): ActionOutcome =
+        ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.CHANGED, after, ScreenDiffer().diff(before, after))
 
     /**
      * c0 observes s12, c1 hands off to log in (main-display mode: no move), the user finishes;

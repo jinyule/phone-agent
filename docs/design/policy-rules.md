@@ -97,7 +97,7 @@
 `resolve(call, risk, screen)`：先按工具名和参数（§7）把调用解码成一个"步骤"，再结合 `screen` 得出 `ActionIntent`，然后套上 `risk` 的下限，最后在 kind 定下来之后取金额（§4）。所以不论从哪条路得到 SPEND（点击、回车、滑动、`request_confirmation`、工具声明的下限），intent 都带着金额。
 
 `screen` 就是同一次判定的 `ctx.screen`（复核时是 S'），按 `PolicyContext.screen` 的 KDoc 从日志推导，不一定是调用参数里写的那一屏：
-- 它可能比模型看到的新（例如复核时记下的 S'，那次调用最后没有执行）。带 ref 的调用这时由快照核对拒绝（§6.1 第 1 步，`call.stale_screen`），不会在一屏上查另一屏的 ref；
+- 它可能比模型看到的新（例如复核时记下的 S'，那次调用最后没有执行）。点击、输入、滚动这时由快照核对拒绝（§6.1 第 1 步，`call.stale_screen`），不论按 ref、按坐标还是不给目标，不会在一屏上查另一屏的 ref 或坐标；
 - runtime 的屏幕判定（§6.4）也走这里：`call` 是合成的 `phone_observe`（`SCREEN_JUDGMENT_TOOL`，没有参数），`risk` 是 READ，`screen` 是待判的新屏，同一次判定的 `PolicyContext.screen` 也是它；
 - 没有读过屏、读屏失败，或者最后一屏之后有作废边界时为 null。边界是 `handoff/start`、`handoff/end`、`session/resumed`、非 READ 调用的 `tool/started`（按它开始时依据的那次判定的 intent 算）、`screen/action`、`screen/launch`（后两者自己的 after 屏算在边界之后）。屏幕动作这时由 §6.1 第 1 步拒绝（`call.no_screen`），提示先 `phone_observe`。
 
@@ -273,7 +273,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - `request_confirmation` → 一律 Confirm（`REQUESTED_BY_MODEL`），任何档位都一样；
    - `phone_key back / home` → Allow，任何屏都放行，保证 agent 能离开被拒绝的页面；
    - 屏幕动作（点击、输入、滚动、滑动、回车）而 `ctx.screen` 为 null → Refuse `call.no_screen`，提示先 `phone_observe`；
-   - **快照核对**：调用带 ref，而参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；
+   - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；
    - `phone_launch` 的 `app` 不是包名 → Refuse `call.launch_package`，提示先用 `phone_apps` 查包名；`link` 的 scheme 不是 https、http、geo、mailto、market → Refuse `call.link_scheme`（`intent:`、`weixin://`、`alipays://` 这类都打不开）。
 2. **硬拒绝**
    - `intent.pkg` 是本 App → `hard.own_app`；在名单里 → `hard.finance_app` / `hard.system_app`；
@@ -322,7 +322,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 | `screen.unreadable` | 屏幕超过读取上限或结构异常（§8） | 离开这一屏（back / home），换一种方式继续，或者告诉用户 |
 | `spend.unattended` | 无人值守时花钱 | 没人能批准，付款没有发生；不要换别的方式付；`end_not_done` 并照实说明 |
 | `call.no_screen` | 屏幕动作时还没有屏幕 | 先 `phone_observe` |
-| `call.stale_screen` | ref 不是最新一屏的 | 先 `phone_observe`，再用这一屏的 ref 和 screen 编号 |
+| `call.stale_screen` | 点击、输入、滚动的 `screen` 不是最新一屏，或者没给 | 先 `phone_observe`，再按这一屏重新确定 ref 或坐标，填它的 screen 编号 |
 | `call.launch_package` | `phone_launch` 的 `app` 不是包名 | 先用 `phone_apps` 查到包名再启动 |
 | `call.link_scheme` | 链接的 scheme 不允许 | 只能开网页、地图、邮件、应用商店链接；开 App 先查包名 |
 | `call.unresolved` | 参数解析不了 | 修正参数后重试 |
@@ -368,7 +368,7 @@ policy 只判定，下面这些由 runtime（WP02）做，WP09 的集成测试�
 
 resolver 按 phase1 §5 的工具名和下面的参数名解析，取值规则和屏幕工具（WP06 `ArgReader`）一致：能通过 `ToolArguments` 校验、工具会接受的写法，policy 都按同一个意思读。改名或改规则时要同时改 `Steps.kt`、`Args.kt` 和 `StepsTest`。没列出的参数不影响判定。
 
-**通用规则**：JSON `null` 等于没给；字符串参数接受任何基本类型的内容（`5` 读作 `"5"`）；布尔参数接受 `true` / `false` 和字符串 `"true"` / `"false"`，没给就是 false，别的值算解析不了；坐标接受整数的任何写法（`500`、`500.0`、`"500"`），必须在 0–999；`screen`、`ref`、`app`、`link`、`package` 去掉首尾空白；ref 写成 `@e5` 或 `e5`，裸数字不是 ref。
+**通用规则**：JSON `null` 等于没给；字符串参数接受任何基本类型的内容（`5` 读作 `"5"`）；布尔参数接受 `true` / `false` 和字符串 `"true"` / `"false"`，没给就是 false，别的值算解析不了；坐标接受整数的任何写法（`500`、`500.0`、`"500"`），必须在 0–999；`screen`、`ref`、`app`、`link`、`package` 去掉首尾空白；ref 写成 `@e5` 或 `e5`，裸数字不是 ref。`phone_tap`、`phone_type`、`phone_scroll` 的 `screen` 不影响解析：没给、给了别的屏都照样解析，由快照核对（§6.1 第 1 步）拒绝。
 
 | 工具 | 参数 | 解析规则（不符合就是"参数解析不了"） |
 |---|---|---|
@@ -388,7 +388,7 @@ WP09 装配时要加集成测试：`ToolRegistry` 里每个工具，要么 resol
 
 ## 8. 阈值（`PolicyTuning`）
 
-决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。现在是 8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。
+决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标。
 

@@ -43,7 +43,7 @@ internal enum class Refusal(
     ),
     STALE_SCREEN(
         "call.stale_screen",
-        "这次调用里的 ref 不是最新一屏的。请先调用 phone_observe，再用它给出的 ref 和 screen 编号。",
+        "这次调用的 screen 不是最新一屏，或者没有填。请先调用 phone_observe，再按它给出的那一屏重新确定 ref 或坐标，填上它的 screen 编号。",
     ),
     NO_SCREEN(
         "call.no_screen",

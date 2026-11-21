@@ -39,9 +39,10 @@ class PolicyTuningTest {
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
-        // 8: text reads the same on every platform (WP-ICU). A change that can alter a verdict bumps
-        // this and updates the expected value here; one that does not bump it is stopped in review.
-        assertEquals(8, PolicyTuning.RULES_VERSION)
+        // 9: taps at a point, and typing or scrolling without a ref, on another screen than the
+        // current one are stale. A change that can alter a verdict bumps this and updates the
+        // expected value here; one that does not bump it is stopped in review.
+        assertEquals(9, PolicyTuning.RULES_VERSION)
     }
 
     @Test

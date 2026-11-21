@@ -10,10 +10,9 @@ import java.util.Locale
 
 /** Where a screen action is aimed, as the model wrote it. */
 internal sealed interface Aim {
-    /** An element by ref; [snapshot] is the `screen` argument naming the snapshot the ref is from. */
+    /** An element by ref, of the snapshot the step names ([PlannedStep.screen]). */
     data class Ref(
         val ref: ElementRef,
-        val snapshot: String?,
     ) : Aim
 
     /** A point in 0–999 coordinates. */
@@ -38,7 +37,8 @@ internal sealed interface Step {
     data class Tap(
         val aim: Aim,
         val long: Boolean,
-    ) : ScreenStep {
+        override val screen: String?,
+    ) : PlannedStep {
         override val ref: Aim.Ref? get() = aim as? Aim.Ref
     }
 
@@ -48,13 +48,15 @@ internal sealed interface Step {
         val text: String,
         val submit: Boolean,
         val append: Boolean,
-    ) : ScreenStep {
+        override val screen: String?,
+    ) : PlannedStep {
         override val ref: Aim.Ref? get() = aim
     }
 
     data class Scroll(
         val aim: Aim.Ref?,
-    ) : ScreenStep {
+        override val screen: String?,
+    ) : PlannedStep {
         override val ref: Aim.Ref? get() = aim
     }
 
@@ -100,8 +102,18 @@ internal sealed interface Step {
 
 /** A gesture or input on the current screen. */
 internal sealed interface ScreenStep : Step {
-    /** The element ref the step names, whose snapshot must be the current one; `null` for points and none. */
+    /** The element ref the step names; `null` for points and none. */
     val ref: Aim.Ref?
+}
+
+/**
+ * A screen step planned on a snapshot the call names (`phone_tap`, `phone_type`, `phone_scroll`):
+ * its ref or point is of that snapshot, and so is the field or list it acts on without one.
+ * Swipes and keys name none.
+ */
+internal sealed interface PlannedStep : ScreenStep {
+    /** The `screen` argument, trimmed; `null` when not given. It must name the current snapshot. */
+    val screen: String?
 }
 
 /** Decodes [ToolCall]s into [Step]s by the rules the tools read their arguments with ([Args]). Total: never throws. */
@@ -116,7 +128,7 @@ internal object Steps {
             "end_not_done" to { _ -> Step.Talk },
             "phone_tap" to ::tap,
             "phone_type" to ::type,
-            "phone_scroll" to { args -> Args.optionalRef(args)?.let { Step.Scroll(it.aim) } },
+            "phone_scroll" to { args -> Args.optionalRef(args)?.let { Step.Scroll(it.aim, Args.screen(args)) } },
             "phone_swipe" to ::swipe,
             "phone_key" to { args -> Args.choice(args, "key", KEYS)?.let(Step::Key) },
             "phone_launch" to ::launch,
@@ -141,7 +153,7 @@ internal object Steps {
                 Args.has(args, "x") || Args.has(args, "y") -> null
                 else -> Args.ref(args)
             }
-        return if (aim == null || long == null) null else Step.Tap(aim, long)
+        return if (aim == null || long == null) null else Step.Tap(aim, long, Args.screen(args))
     }
 
     private fun type(args: JsonObject): Step? {
@@ -152,7 +164,7 @@ internal object Steps {
         return if (text != null && target != null &&
             submit != null
         ) {
-            append?.let { Step.Type(target.aim, text, submit, it) }
+            append?.let { Step.Type(target.aim, text, submit, it, Args.screen(args)) }
         } else {
             null
         }

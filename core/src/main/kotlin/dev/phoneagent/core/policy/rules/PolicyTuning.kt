@@ -114,8 +114,11 @@ public data class PolicyTuning(
          * amounts are in ASCII digits, an amount in other digits is unclear, so an approval does not
          * carry over, and digits of any script do not count towards [labelMax], so a short label with
          * "删除" and Arabic-Indic digits asks (policy-rules.md §8).
+         * 9: a tap at a point, and typing or scrolling without a ref, planned on another snapshot
+         * than the current one or naming none, are refused as stale like a ref from it
+         * (policy-rules.md §6.1).
          */
-        public const val RULES_VERSION: Int = 8
+        public const val RULES_VERSION: Int = 9
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

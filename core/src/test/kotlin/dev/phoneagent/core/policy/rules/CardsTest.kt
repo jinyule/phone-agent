@@ -29,7 +29,7 @@ class CardsTest {
     private val cards = Cards(Reading(PolicyTuning()))
     private val title = text("t1", "张三", box(0, 40, 500, 100))
     private val send = el("e1", "发送")
-    private val tapSend = Step.Tap(Aim.Ref(ElementRef("e1"), "s1"), long = false)
+    private val tapSend = Step.Tap(Aim.Ref(ElementRef("e1")), long = false, "s1")
 
     @Test
     fun `an outward tap shows the conversation and the draft it sends`() {
@@ -90,7 +90,7 @@ class CardsTest {
     fun `the recipient is named once, and a send seen only in drawn text or an icon counts too`() {
         val draft = field("f1", focused = true).copy(value = "明天见")
         val drawn = screen(title, draft, ocr = listOf(ocr("发送并删除", box(0, 600, 999, 650))))
-        val there = Step.Tap(Aim.Point(500, 625), long = false)
+        val there = Step.Tap(Aim.Point(500, 625), long = false, "s1")
         val delete = ActionIntent(IntentKind.DELETE, APP)
         val card = cards.forCall(tap("e1"), there, delete, ConfirmReason.DELETE, drawn)
         assertEquals("张三" to "明天见", card.target to card.content)
@@ -141,12 +141,12 @@ class CardsTest {
         val focused = screen(el("e1", "发送并删除", states = Fx.CLICK + ElementState.FOCUSED))
         assertTrue(intents.sends(Step.Key(SystemKey.ENTER), focused))
         assertFalse(intents.sends(Step.Key(SystemKey.BACK), focused))
-        assertFalse(intents.sends(Step.Scroll(null), focused))
+        assertFalse(intents.sends(Step.Scroll(null, "s1"), focused))
     }
 
     @Test
     fun `typed text is the content, masked`() {
-        val step = Step.Type(null, "卡号 4111111111111111", submit = true, append = false)
+        val step = Step.Type(null, "卡号 4111111111111111", submit = true, append = false, "s1")
         val intent = ActionIntent(IntentKind.OUTWARD, APP)
         val card = cards.forCall(call("phone_type", "text" to step.text), step, intent, ConfirmReason.OUTWARD, screen())
         assertEquals("卡号 ************1111", card.content)
@@ -157,7 +157,7 @@ class CardsTest {
             cards
                 .forCall(
                     call("phone_type"),
-                    Step.Type(null, "12345678", submit = false, append = false),
+                    Step.Type(null, "12345678", submit = false, append = false, "s1"),
                     toCard,
                     ConfirmReason.FIRST_IN_APP,
                     null,
@@ -169,7 +169,7 @@ class CardsTest {
     fun `typing that appends shows what the field will hold`() {
         val box = field("f1", focused = true).copy(value = "hello")
         val intent = ActionIntent(IntentKind.OUTWARD, APP, box)
-        val append = Step.Type(Aim.Ref(ElementRef("f1"), "s1"), " world", submit = true, append = true)
+        val append = Step.Type(Aim.Ref(ElementRef("f1")), " world", submit = true, append = true, "s1")
         assertEquals(
             "hello world",
             cards.forCall(call("phone_type"), append, intent, ConfirmReason.OUTWARD, screen(box)).content,

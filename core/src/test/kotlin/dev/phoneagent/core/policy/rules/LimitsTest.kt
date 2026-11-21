@@ -53,8 +53,8 @@ class LimitsTest {
                     .first()
                     .ref.value,
             ),
-            call("phone_tap", "x" to 50, "y" to 425),
-            call("phone_type", "text" to "你好", "submit" to true),
+            call("phone_tap", "screen" to "s1", "x" to 50, "y" to 425),
+            call("phone_type", "screen" to "s1", "text" to "你好", "submit" to true),
             call("phone_key", "key" to "enter"),
             call("phone_swipe", "x1" to 50, "y1" to 425, "x2" to 950, "y2" to 425, "durationMs" to 300),
             call(

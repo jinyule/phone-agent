@@ -221,7 +221,8 @@ class SettingsAndLoginTest {
         // A scroll acts on its target alone: "取消", or the page.
         val scroll = call("phone_scroll", "screen" to "s1", "ref" to "e8", "direction" to "down")
         assertFalse(decide(scroll, on(s, level)) is Verdict.Refuse)
-        assertFalse(decide(call("phone_scroll", "direction" to "down"), on(s, level)) is Verdict.Refuse)
+        val page = call("phone_scroll", "screen" to "s1", "direction" to "down")
+        assertFalse(decide(page, on(s, level)) is Verdict.Refuse)
     }
 
     @ParameterizedTest

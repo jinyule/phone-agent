@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
@@ -134,7 +135,8 @@ class EngineMatrixTest {
             val page = screen(text("t1", "无障碍", box(0, 40, 500, 100)), el("e1", "已下载的应用"), pkg = Pages.SETTINGS)
             assertEquals(refused, refusal(decide(tap("e1"), ctxIn(level, page))))
             assertEquals(refused, refusal(decide(call("phone_observe"), ctxIn(level, page), RiskClass.READ)))
-            assertEquals(refused, refusal(decide(call("phone_scroll", "direction" to "down"), ctxIn(level, page))))
+            val scroll = call("phone_scroll", "screen" to "s1", "direction" to "down")
+            assertEquals(refused, refusal(decide(scroll, ctxIn(level, page))))
             val list = screen(text("t1", "设置", box(0, 40, 500, 100)), el("e1", "开发者选项"), pkg = Pages.SETTINGS)
             assertEquals(refused, refusal(decide(tap("e1"), ctxIn(level, list))))
             val permissions = screen(text("t1", "权限管理", box(0, 40, 500, 100)), el("e1", "相机"), pkg = Pages.SETTINGS)
@@ -215,14 +217,16 @@ class EngineMatrixTest {
                     flags = setOf(ScreenFlag.LOGIN),
                 )
             assertEquals(Verdict.Allow, decide(tap("e1"), ctxIn(STANDARD, login)))
-            assertEquals(Verdict.Allow, decide(call("phone_scroll", "direction" to "down"), ctxIn(STANDARD, login)))
+            val scroll = call("phone_scroll", "screen" to "s1", "direction" to "down")
+            assertEquals(Verdict.Allow, decide(scroll, ctxIn(STANDARD, login)))
             assertEquals(Verdict.Allow, decide(call("phone_observe"), ctxIn(STANDARD, login), RiskClass.READ))
             assertEquals(Verdict.Allow, decide(call("phone_key", "key" to "back"), ctxIn(STANDARD, login)))
             // A point tap leaves when it hits the escape, and is handed off elsewhere.
-            assertEquals(Verdict.Allow, decide(call("phone_tap", "x" to 50, "y" to 425), ctxIn(STANDARD, login)))
+            val point = call("phone_tap", "screen" to "s1", "x" to 50, "y" to 425)
+            assertEquals(Verdict.Allow, decide(point, ctxIn(STANDARD, login)))
             assertEquals(
                 HandoffKind.LOGIN,
-                handOff(decide(call("phone_tap", "x" to 400, "y" to 930), ctxIn(STANDARD, login))),
+                handOff(decide(call("phone_tap", "screen" to "s1", "x" to 400, "y" to 930), ctxIn(STANDARD, login))),
             )
         }
     }
@@ -448,9 +452,65 @@ class EngineMatrixTest {
                 "call.stale_screen",
                 refusal(decide(tap("e1", screen = "s1"), ctx(STANDARD, reshuffled, operated = setOf(APP)))),
             )
-            // Points and steps without a ref carry no snapshot.
-            assertEquals(Verdict.Allow, decide(call("phone_tap", "x" to 50, "y" to 425), ctx(AUTONOMOUS, chat)))
-            assertEquals(Verdict.Allow, decide(call("phone_scroll", "direction" to "down"), ctx(AUTONOMOUS, chat)))
+        }
+
+        /**
+         * Steps that name a screen but no ref, one cell each, so that no kind can stop reading
+         * `screen` unnoticed: a point is planned on a screen just as a ref is, and typing or
+         * scrolling without a ref acts on whatever that screen showed focused or scrollable.
+         */
+        private val unaimed: List<Pair<String, (String?) -> ToolCall>> =
+            listOf(
+                "tap at a point" to { on -> call("phone_tap", "screen" to on, "x" to 50, "y" to 425) },
+                "long press at a point" to
+                    { on -> call("phone_tap", "screen" to on, "x" to 50, "y" to 425, "long" to true) },
+                "type into the focused field" to { on -> call("phone_type", "screen" to on, "text" to "你好") },
+                "scroll the main list" to { on -> call("phone_scroll", "screen" to on, "direction" to "down") },
+            )
+
+        @Test
+        fun `a point or no target planned on another snapshot is refused`() {
+            assertAll(
+                unaimed.flatMap { (name, step) ->
+                    listOf(
+                        { assertEquals("call.stale_screen", refusal(decide(step("s0"), ctx(AUTONOMOUS, chat))), name) },
+                        {
+                            assertEquals(
+                                "call.stale_screen",
+                                refusal(decide(step(null), ctx(AUTONOMOUS, chat))),
+                                "$name, no screen",
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        @Test
+        fun `a point or no target planned on the current snapshot is judged as usual`() {
+            assertAll(
+                unaimed.flatMap { (name, step) ->
+                    listOf(
+                        { assertEquals(Verdict.Allow, decide(step("s1"), ctx(AUTONOMOUS, chat)), name) },
+                        {
+                            assertEquals(
+                                Verdict.Allow,
+                                decide(step(" s1 "), ctx(AUTONOMOUS, chat)),
+                                "$name, blanks around",
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        @Test
+        fun `swipes and keys name no snapshot and act on the current one`() {
+            val swipe = call("phone_swipe", "x1" to 500, "y1" to 800, "x2" to 500, "y2" to 200, "durationMs" to 300)
+            assertEquals(Verdict.Allow, decide(swipe, ctx(AUTONOMOUS, chat)))
+            assertEquals(Verdict.Allow, decide(call("phone_key", "key" to "enter"), ctx(AUTONOMOUS, chat)))
+            // Without any screen they too must observe first.
+            assertEquals("call.no_screen", refusal(decide(swipe, ctx(AUTONOMOUS, null))))
         }
     }
 
@@ -490,6 +550,21 @@ class EngineMatrixTest {
             // The approval does not lift a refusal or hand-off that appeared meanwhile.
             val pwd = screen(text("t1", "请输入支付密码"), el("e1", "去结算"), id = "s2")
             assertEquals(HandoffKind.PAYMENT, handOff(decide(tap("e1"), ctx(STANDARD, pwd).copy(approved = card))))
+        }
+
+        @Test
+        fun `the re-check of a tap at a point reads the fresh screen without the stale-screen rule`() {
+            val pay = call("phone_tap", "screen" to "s1", "x" to 800, "y" to 930)
+            val card = assertInstanceOf(Verdict.Confirm::class.java, decide(pay, ctxIn(STANDARD, checkout))).card
+            val fresh =
+                screen(
+                    text("t1", "合计 ¥20", box(0, 900, 400, 960)),
+                    el("e1", "去结算", bounds = box(600, 900, 999, 960)),
+                    id = "s2",
+                )
+            assertEquals(Verdict.Allow, decide(pay, ctx(STANDARD, fresh).copy(approved = card)))
+            // Before an approval the same call on that screen is stale.
+            assertEquals("call.stale_screen", refusal(decide(pay, ctx(STANDARD, fresh))))
         }
 
         @ParameterizedTest

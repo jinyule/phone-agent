@@ -14,8 +14,9 @@ import dev.phoneagent.core.tool.ToolCall
 /**
  * The phase1 §6 matrix, in the order of policy-rules.md §6:
  * 1. calls the policy cannot check are refused; `request_confirmation` always asks; back and home
- *    always run; screen actions without a screen, refs from another snapshot (except on the
- *    re-check), apps named other than by package and links of other schemes are refused;
+ *    always run; screen actions without a screen, taps, typing and scrolling planned on another
+ *    snapshot than the current one (except on the re-check), apps named other than by package and
+ *    links of other schemes are refused;
  * 2. hard refusals, then hand-offs ([HardRules]);
  * 3. confirmations by kind and level (SPEND at every level, refused when unattended);
  * 4. everything else runs.
@@ -59,16 +60,19 @@ internal class RulesEngine(
             else -> null
         }
 
-    /** A screen action needs a screen, and a ref from it (on the re-check the screen is the fresh one). */
+    /**
+     * A screen action needs a screen; a step that names one ([PlannedStep]: by ref, by point or
+     * with no target) must name that one. On the re-check the screen is the fresh one, and the step
+     * still names the one it was planned on.
+     */
     private fun screenGate(
         step: ScreenStep,
         ctx: PolicyContext,
     ): Refusal? {
         val screen = ctx.screen
-        val snapshot = step.ref?.snapshot
         return when {
             screen == null -> Refusal.NO_SCREEN
-            step.ref != null && ctx.approved == null && snapshot != screen.id.value -> Refusal.STALE_SCREEN
+            step is PlannedStep && ctx.approved == null && step.screen != screen.id.value -> Refusal.STALE_SCREEN
             else -> null
         }
     }
