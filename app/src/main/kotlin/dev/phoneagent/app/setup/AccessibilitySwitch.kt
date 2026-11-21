@@ -42,8 +42,12 @@ internal class AccessibilitySwitch(
     /** One write from what the settings hold now; whether the read back has it. */
     private fun written(): Boolean {
         val before = settings.string(LIST)
-        val listed = AccessibilityList.withService(before, packageName, className)?.let { settings.putString(LIST, it) }
-        val enabled = if (settings.int(ENABLED, 0) == 1) null else settings.putInt(ENABLED, 1)
+        val listed =
+            AccessibilityList.withService(before, packageName, className)?.let {
+                settings.putString(WrittenSetting.ACCESSIBILITY_SERVICES, it)
+            }
+        val enabled =
+            if (settings.int(ENABLED, 0) == 1) null else settings.putInt(WrittenSetting.ACCESSIBILITY_ENABLED, 1)
         return listed != false &&
             enabled != false &&
             AccessibilityList.kept(before, settings.string(LIST), packageName, className) &&

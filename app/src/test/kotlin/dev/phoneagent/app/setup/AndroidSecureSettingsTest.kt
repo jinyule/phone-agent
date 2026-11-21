@@ -18,8 +18,8 @@ class AndroidSecureSettingsTest {
 
     @Test
     fun `what it writes is what the system reads back`() {
-        assertTrue(settings.putString(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, SERVICES))
-        assertTrue(settings.putInt(Settings.Secure.ACCESSIBILITY_ENABLED, 1))
+        assertTrue(settings.putString(WrittenSetting.ACCESSIBILITY_SERVICES, SERVICES))
+        assertTrue(settings.putInt(WrittenSetting.ACCESSIBILITY_ENABLED, 1))
         assertEquals(SERVICES, Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
         assertEquals(1, Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0))
     }
@@ -38,6 +38,12 @@ class AndroidSecureSettingsTest {
         assertEquals(7, settings.int(Settings.Secure.ACCESSIBILITY_ENABLED, 7))
         Settings.Secure.putString(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, "on")
         assertEquals(7, settings.int(Settings.Secure.ACCESSIBILITY_ENABLED, 7))
+    }
+
+    @Test
+    fun `only the accessibility services and switch can be written`() {
+        val keys = listOf(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, Settings.Secure.ACCESSIBILITY_ENABLED)
+        assertEquals(keys, WrittenSetting.entries.map { it.key })
     }
 
     private companion object {

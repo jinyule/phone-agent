@@ -29,14 +29,14 @@ internal class MapSecureSettings(
     }
 
     override fun putString(
-        name: String,
+        setting: WrittenSetting,
         value: String,
-    ): Boolean = put(name, value)
+    ): Boolean = put(setting.key, value)
 
     override fun putInt(
-        name: String,
+        setting: WrittenSetting,
         value: Int,
-    ): Boolean = put(name, "$value")
+    ): Boolean = put(setting.key, "$value")
 
     private fun put(
         name: String,

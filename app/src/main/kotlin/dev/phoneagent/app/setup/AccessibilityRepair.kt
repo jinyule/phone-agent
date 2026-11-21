@@ -64,7 +64,7 @@ internal class AccessibilityRepair(
     /** Ours added at the end of the list as it is now, unless it is listed. */
     private fun putBack() {
         val withOurs = AccessibilityList.withService(settings.string(LIST), packageName, className) ?: return
-        settings.putString(LIST, withOurs)
+        settings.putString(WrittenSetting.ACCESSIBILITY_SERVICES, withOurs)
     }
 
     private fun listed(): Boolean = AccessibilityList.contains(settings.string(LIST), packageName, className)
@@ -119,7 +119,7 @@ internal class AccessibilityRepair(
             val without = AccessibilityList.withoutService(settings.string(LIST), packageName, className)
             if (without == null && !oursOut) return Tried.LEFT_OUT
             oursOut = true
-            without?.let { settings.putString(LIST, it) }
+            without?.let { settings.putString(WrittenSetting.ACCESSIBILITY_SERVICES, it) }
             delay(config.a11yRepairGapMs)
             return when (switch()) {
                 SwitchResult.REFUSED -> {

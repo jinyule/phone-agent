@@ -1,5 +1,7 @@
 # Rules that must keep firing on Canary.kt (one per line). Add a rule here whenever
-# docs/design/engineering-baseline.md §2 starts relying on it.
+# docs/design/engineering-baseline.md §2 starts relying on it. A rule followed by text needs a
+# finding whose message holds it: each method a rule forbids is listed on its own, so dropping
+# one from detekt.yml fails verifyDetektCanary.
 UndocumentedPublicClass
 UndocumentedPublicFunction
 UndocumentedPublicProperty
@@ -11,4 +13,12 @@ EmptyCatchBlock
 TooGenericExceptionCaught
 SwallowedException
 ElseCaseInsteadOfExhaustiveWhen
-ForbiddenMethodCall/secureSettings
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putString`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putInt`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putLong`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putString`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putInt`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putLong`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putFloat`
+ForbiddenMethodCall/secureSettings `android.content.ContentResolver.call`

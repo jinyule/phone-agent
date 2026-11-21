@@ -4,10 +4,25 @@ import android.content.ContentResolver
 import android.provider.Settings
 
 /**
+ * The secure settings the setup writes, and no other (design §10.3): with WRITE_SECURE_SETTINGS
+ * held, what the app may write is named here.
+ */
+internal enum class WrittenSetting(
+    /** Its name in `Settings.Secure`. */
+    val key: String,
+) {
+    /** The accessibility services turned on: `package/class` names joined by ':'. */
+    ACCESSIBILITY_SERVICES(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+
+    /** Whether accessibility is on: 1 or 0. */
+    ACCESSIBILITY_ENABLED(Settings.Secure.ACCESSIBILITY_ENABLED),
+}
+
+/**
  * The secure settings the setup reads and writes (design §4.1, §10.1): [AndroidSecureSettings] on
  * the phone, a map in tests. Only this package writes settings (detekt's
- * `ForbiddenMethodCall/secureSettings`). A write needs WRITE_SECURE_SETTINGS: without it, it
- * throws SecurityException.
+ * `ForbiddenMethodCall/secureSettings`), and only those [WrittenSetting] names. A write needs
+ * WRITE_SECURE_SETTINGS: without it, it throws SecurityException.
  */
 internal interface SecureSettings {
     /** The setting [name], or `null` when it is not set. */
@@ -19,15 +34,15 @@ internal interface SecureSettings {
         default: Int,
     ): Int
 
-    /** Sets [name] to [value]; `false` when the system did not take it. */
+    /** Sets [setting] to [value]; `false` when the system did not take it. */
     fun putString(
-        name: String,
+        setting: WrittenSetting,
         value: String,
     ): Boolean
 
-    /** Sets [name] to [value]; `false` when the system did not take it. */
+    /** Sets [setting] to [value]; `false` when the system did not take it. */
     fun putInt(
-        name: String,
+        setting: WrittenSetting,
         value: Int,
     ): Boolean
 }
@@ -44,12 +59,12 @@ internal class AndroidSecureSettings(
     ): Int = Settings.Secure.getInt(resolver, name, default)
 
     override fun putString(
-        name: String,
+        setting: WrittenSetting,
         value: String,
-    ): Boolean = Settings.Secure.putString(resolver, name, value)
+    ): Boolean = Settings.Secure.putString(resolver, setting.key, value)
 
     override fun putInt(
-        name: String,
+        setting: WrittenSetting,
         value: Int,
-    ): Boolean = Settings.Secure.putInt(resolver, name, value)
+    ): Boolean = Settings.Secure.putInt(resolver, setting.key, value)
 }

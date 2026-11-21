@@ -6,10 +6,28 @@ public class Settings {
     public object Secure {
         public fun putString(resolver: Any?, name: String, value: String?): Boolean =
             resolver != null && value != name
+
+        public fun putInt(resolver: Any?, name: String, value: Int): Boolean =
+            resolver != null && value > name.length
+
+        public fun putLong(resolver: Any?, name: String, value: Long): Boolean =
+            resolver != null && value > name.length
+
+        public fun putFloat(resolver: Any?, name: String, value: Float): Boolean =
+            resolver != null && value > name.length
     }
 
     public object Global {
+        public fun putString(resolver: Any?, name: String, value: String?): Boolean =
+            resolver != null && value != name
+
         public fun putInt(resolver: Any?, name: String, value: Int): Boolean =
+            resolver != null && value > name.length
+
+        public fun putLong(resolver: Any?, name: String, value: Long): Boolean =
+            resolver != null && value > name.length
+
+        public fun putFloat(resolver: Any?, name: String, value: Float): Boolean =
             resolver != null && value > name.length
     }
 }
