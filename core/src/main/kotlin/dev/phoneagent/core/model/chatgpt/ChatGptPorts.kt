@@ -37,6 +37,15 @@ public class VaultLost(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+/** Where this install's host id ([HostId]) is kept: written once, when there is none. */
+public interface HostIdStore {
+    /** The saved host id as written, or `null` when none was saved. Throws [IOException] when it cannot be read. */
+    public suspend fun read(): String?
+
+    /** Saves [value]. Throws [IOException] when it could not be saved. */
+    public suspend fun write(value: String)
+}
+
 /** Wall-clock time in Unix milliseconds: token lifetimes and ID token times are on it. */
 public fun interface WallClock {
     /** Now, in Unix milliseconds. */
