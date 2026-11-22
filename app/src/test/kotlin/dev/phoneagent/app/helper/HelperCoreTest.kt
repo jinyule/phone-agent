@@ -388,12 +388,14 @@ class HelperCoreTest {
         taskId: Int = -1,
         packages: Array<String?>? = null,
         others: Array<String?>? = null,
+        complete: Boolean = false,
     ): TaskOnTop =
         TaskOnTop().also {
             it.state = state
             it.taskId = taskId
             it.packages = packages
             it.others = others
+            it.complete = complete
         }
 
     @Test
@@ -402,7 +404,13 @@ class HelperCoreTest {
         val core = AidlHelperCore(helper, pid = 31)
         val replies =
             listOf(
-                topReply(TopTaskState.ON_TOP, 77, arrayOf("com.picker", "com.mail"), arrayOf("com.video", "com.mail")),
+                topReply(
+                    TopTaskState.ON_TOP,
+                    77,
+                    arrayOf("com.picker", "com.mail"),
+                    arrayOf("com.video", "com.mail"),
+                    complete = true,
+                ),
                 topReply(TopTaskState.ON_TOP, 0, arrayOf(), arrayOf()),
                 topReply(TopTaskState.EMPTY),
                 topReply(TopTaskState.UNKNOWN),
@@ -417,8 +425,8 @@ class HelperCoreTest {
 
         assertEquals(
             listOf(
-                TopTask.On(77, listOf("com.picker", "com.mail"), setOf("com.video", "com.mail")),
-                TopTask.On(0, emptyList(), emptySet()),
+                TopTask.On(77, listOf("com.picker", "com.mail"), setOf("com.video", "com.mail"), complete = true),
+                TopTask.On(0, emptyList(), emptySet(), complete = false),
                 TopTask.Empty,
                 TopTask.Unknown,
                 TopTask.Unknown,

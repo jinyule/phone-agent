@@ -100,9 +100,12 @@ internal class DisplaySelfCheck(
         val onTop = core.taskOnTop(displayId)
         steps.check(
             "taskOnTop",
-            onTop.state == TopTaskState.ON_TOP && onTop.taskId == task && SETTINGS_PACKAGE in onTop.packages.orEmpty(),
+            onTop.state == TopTaskState.ON_TOP &&
+                onTop.taskId == task &&
+                SETTINGS_PACKAGE in onTop.packages.orEmpty() &&
+                onTop.complete,
             "state ${onTop.state}, task ${onTop.taskId}, packages ${onTop.packages?.toList()}, " +
-                "others ${onTop.others?.toList()}",
+                "others ${onTop.others?.toList()}, complete ${onTop.complete}",
         )
         val onMain = core.taskOnTop(MAIN_DISPLAY)
         steps.check("taskOnTop(main) refused", onMain.state == TopTaskState.UNKNOWN, "state ${onMain.state}")

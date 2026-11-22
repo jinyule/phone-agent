@@ -8,12 +8,14 @@ internal sealed interface TopTask {
     /**
      * Android task [taskId] is on top; [packages] are its base and top activities' packages (not
      * those of pages between them), [others] those of the display's other tasks, all from one read
-     * of the task list.
+     * of the task list. [complete] is false when the system did not report the base or the top
+     * activity of one of the display's tasks: a package of that task is then in neither.
      */
     data class On(
         val taskId: Int,
         val packages: List<String>,
         val others: Set<String>,
+        val complete: Boolean,
     ) : TopTask
 
     /** The display has no task. */
@@ -39,7 +41,7 @@ internal sealed interface TopTask {
             val packages = reply.packages?.takeIf { all -> all.none { it == null } }
             val others = reply.others?.takeIf { all -> all.none { it == null } }
             if (reply.taskId < 0 || packages == null || others == null) return null
-            return On(reply.taskId, packages.toList(), others.toSet())
+            return On(reply.taskId, packages.toList(), others.toSet(), reply.complete)
         }
     }
 }

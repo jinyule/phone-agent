@@ -15,7 +15,9 @@ import org.robolectric.RobolectricTestRunner
 /**
  * `taskOnTop` (protocol 11), reached through the generated Proxy as the app reaches it: only the
  * agent's own displays are answered, the main one is not; a list it cannot read is UNKNOWN; the
- * task, its packages and those of the display's other tasks come from one read of the list.
+ * task, its packages and those of the display's other tasks come from one read of the list, and a
+ * task whose base or top activity the system did not report makes that answer incomplete
+ * (protocol 12).
  */
 @RunWith(RobolectricTestRunner::class)
 class TaskOnTopTest {
@@ -30,7 +32,7 @@ class TaskOnTopTest {
     }
 
     private fun TaskOnTop.shown(): String =
-        "state $state, task $taskId, packages ${packages?.toList()}, others ${others?.toList()}"
+        "state $state, task $taskId, packages ${packages?.toList()}, others ${others?.toList()}, complete $complete"
 
     @Test
     fun onlyTheAgentsOwnDisplaysAreAnsweredNotTheMainOne() {
@@ -42,9 +44,9 @@ class TaskOnTopTest {
 
         assertEquals(
             listOf(
-                "main: state ${TopTaskState.UNKNOWN}, task -1, packages null, others null",
-                "foreign: state ${TopTaskState.UNKNOWN}, task -1, packages null, others null",
-                "ours: state ${TopTaskState.ON_TOP}, task 7, packages [com.news], others []",
+                "main: state ${TopTaskState.UNKNOWN}, task -1, packages null, others null, complete false",
+                "foreign: state ${TopTaskState.UNKNOWN}, task -1, packages null, others null, complete false",
+                "ours: state ${TopTaskState.ON_TOP}, task 7, packages [com.news], others [], complete true",
             ),
             listOf(
                 "main: ${helper.core.taskOnTop(TaskRow.MAIN_DISPLAY).shown()}",
@@ -69,8 +71,8 @@ class TaskOnTopTest {
 
         assertEquals(
             listOf(
-                "state ${TopTaskState.UNKNOWN}, task -1, packages null, others null",
-                "state ${TopTaskState.EMPTY}, task -1, packages null, others null",
+                "state ${TopTaskState.UNKNOWN}, task -1, packages null, others null, complete false",
+                "state ${TopTaskState.EMPTY}, task -1, packages null, others null, complete false",
             ),
             listOf(unreadable, helper.core.taskOnTop(display).shown()),
         )
@@ -95,8 +97,50 @@ class TaskOnTopTest {
         val answer = helper.core.taskOnTop(display).shown()
 
         assertEquals(
-            "state ${TopTaskState.ON_TOP}, task 77, packages [com.picker, com.mail], others [com.video]; reads 1",
+            "state ${TopTaskState.ON_TOP}, task 77, packages [com.picker, com.mail], others [com.video], " +
+                "complete true; reads 1",
             "$answer; reads ${helper.bridge.atm.reads - before}",
+        )
+    }
+
+    @Test
+    fun aTaskWhoseBaseOrTopActivityIsNotReportedMakesTheAnswerIncomplete() {
+        val display = helper.display()
+        val tasks = helper.bridge.atm.tasks
+
+        // Task 77, com.picker's page on com.mail's task, on top of 76, of com.video, each time
+        // with an activity the system did not report.
+        fun answer(
+            top: TaskInfo.() -> Unit = {},
+            under: TaskInfo.() -> Unit,
+        ): String {
+            tasks.clear()
+            tasks += CapabilityHarness.task(77, display, PICKER, base = MAIL).apply(top)
+            tasks += CapabilityHarness.task(76, display, VIDEO).apply(under)
+            return helper.core.taskOnTop(display).shown()
+        }
+        val answers =
+            listOf(
+                answer {},
+                answer {
+                    baseActivity = null
+                    topActivity = null
+                },
+                answer { baseActivity = null },
+                answer { topActivity = null },
+                answer(top = { baseActivity = null }) {},
+            )
+
+        val on = "state ${TopTaskState.ON_TOP}, task 77, packages"
+        assertEquals(
+            listOf(
+                "$on [com.picker, com.mail], others [com.video], complete true",
+                "$on [com.picker, com.mail], others [], complete false",
+                "$on [com.picker, com.mail], others [com.video], complete false",
+                "$on [com.picker, com.mail], others [com.video], complete false",
+                "$on [com.picker], others [com.video], complete false",
+            ),
+            answers,
         )
     }
 

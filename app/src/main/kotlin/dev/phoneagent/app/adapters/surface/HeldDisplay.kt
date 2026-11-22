@@ -105,8 +105,9 @@ internal class HeldDisplay(
      * [carried] and those muted when it was moved back here, as [taken] does, keeping those another
      * task on the display had when it was handed out ([Carried.shared]) and those a task on it has
      * now. Which those are the helper is asked again here, under the lock, as the tasks on the
-     * display may have changed since the hand-out; when it cannot tell, or does not answer, none is
-     * forgotten. What a task starts using after that answer is not seen.
+     * display may have changed since the hand-out; when it cannot tell them all (a task whose
+     * activities the system did not report included), or does not answer, none is forgotten. What
+     * a task starts using after that answer is not seen.
      */
     fun kept(taskId: Int) {
         val took = carried
@@ -120,7 +121,7 @@ internal class HeldDisplay(
 
     /**
      * The packages of the tasks on this display now, from one answer of the helper; null when it
-     * cannot tell them ([TopTask.Unknown]) or does not answer.
+     * cannot tell them all ([TopTask.Unknown], or [TopTask.On.complete] false) or does not answer.
      */
     private fun inUseHere(): Set<String>? {
         val now =
@@ -132,7 +133,7 @@ internal class HeldDisplay(
                 return null
             }
         return when (now) {
-            is TopTask.On -> now.packages.toSet() + now.others
+            is TopTask.On -> if (now.complete) now.packages.toSet() + now.others else null
             TopTask.Empty -> emptySet()
             TopTask.Unknown -> null
         }

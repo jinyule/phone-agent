@@ -91,7 +91,9 @@ public object TopTaskState {
     /**
      * `taskId` is on top: `packages` are its base activity's and its top activity's packages (a
      * page of a third package between them is not among them), `others` those of the display's
-     * other tasks, all from the same read.
+     * other tasks, all from the same read. `complete` is false when the base or the top activity
+     * of a task on the display was not reported (protocol 12): then a package of that task is in
+     * neither.
      */
     public const val ON_TOP: Int = 1
 

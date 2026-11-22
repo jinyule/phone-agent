@@ -37,6 +37,12 @@ internal class FakeHelperCore(
     /** Displays [taskOnTop] answers [TopTask.Unknown] for, as when the task list cannot be read. */
     val unknownTop = HashSet<Int>()
 
+    /**
+     * Displays with a task whose activities the system did not report: [taskOnTop] answers them
+     * with [TopTask.On.complete] false.
+     */
+    val incompleteOn = HashSet<Int>()
+
     /** The display each task moved by the default [move] is on now. */
     val on = HashMap<Int, Int>()
 
@@ -117,14 +123,18 @@ internal class FakeHelperCore(
         return top[displayId] ?: -1
     }
 
-    /** The task on top as [top] says, with [packagesOf] it and [othersOn] the display. */
+    /**
+     * The task on top as [top] says, with [packagesOf] it and [othersOn] the display, complete
+     * unless the display is in [incompleteOn].
+     */
     override fun taskOnTop(displayId: Int): TopTask {
         record("taskOnTop $displayId")
         val taskId = top[displayId]
+        val complete = displayId !in incompleteOn
         return when {
             displayId in unknownTop -> TopTask.Unknown
             taskId == null -> TopTask.Empty
-            else -> TopTask.On(taskId, packagesOf[taskId].orEmpty(), othersOn[displayId].orEmpty())
+            else -> TopTask.On(taskId, packagesOf[taskId].orEmpty(), othersOn[displayId].orEmpty(), complete)
         }
     }
 
