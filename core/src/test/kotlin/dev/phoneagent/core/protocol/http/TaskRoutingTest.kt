@@ -173,6 +173,38 @@ class TaskRoutingTest {
     }
 
     @Test
+    fun `the server checks the tools the dispatcher took, not the caller's list changed since`() {
+        val own = McpTool.of(read)
+        val tasks = TaskTools.listed(client.config)
+
+        fun dispatcher(listed: List<McpTool>) = McpDispatcher(listed, "", Implementation("phoneagent", "test"))
+
+        fun server(
+            dispatcher: McpDispatcher,
+            withPhone: Boolean,
+        ) = ToolServer(
+            ToolServerConfig(),
+            TokenDigest(TokenDigest.digestOf(Http.TOKEN)),
+            dispatcher,
+            client.tasks,
+            phoneTasks = phone.takeIf { withPhone },
+        )
+
+        val emptied = (listOf(own) + tasks).toMutableList()
+        val listing = dispatcher(emptied)
+        emptied.clear()
+        val listed = assertThrows<IllegalArgumentException> { server(listing, withPhone = false) }
+        assertTrue("task-level" in listed.message.orEmpty())
+        server(listing, withPhone = true).close()
+        val replaced = (listOf(own) + TaskTools.listed(ClientConfig(maxWaitMs = 120_000))).toMutableList()
+        val otherSettings = dispatcher(replaced)
+        replaced.subList(1, replaced.size).clear()
+        replaced += tasks
+        val other = assertThrows<IllegalArgumentException> { server(otherSettings, withPhone = true) }
+        assertTrue("task-level" in other.message.orEmpty())
+    }
+
+    @Test
     fun `the dispatcher lists the task-level tools last, for the tasks' settings, only with phone tasks`() {
         val own = McpTool.of(read)
         val tasks = TaskTools.listed(client.config)
