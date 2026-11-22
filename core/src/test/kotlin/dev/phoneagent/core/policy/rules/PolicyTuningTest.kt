@@ -1,5 +1,6 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.ports.PressRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -35,14 +36,20 @@ class PolicyTuningTest {
             "rowSwipeMin" to { v -> PolicyTuning(rowSwipeMin = v) },
             "rowMinWidth" to { v -> PolicyTuning(rowMinWidth = v) },
             "carouselMax" to { v -> PolicyTuning(carouselMax = v) },
+            "pressSlop" to { v -> PolicyTuning(pressSlop = v) },
+        )
+
+    private val durations: Map<String, (Int) -> PolicyTuning> =
+        mapOf(
+            "longPressMs" to { v -> PolicyTuning(longPressMs = v) },
         )
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
         // 9: taps at a point, and typing or scrolling without a ref, on another screen than the
-        // current one are stale; links are refused as phone_launch refuses them. A change that can
-        // alter a verdict bumps this and updates the expected value here; one that does not bump it
-        // is stopped in review.
+        // current one are stale; links are refused as phone_launch refuses them; a swipe that
+        // presses where it starts is judged as that press. A change that can alter a verdict bumps
+        // this and updates the expected value here; one that does not bump it is stopped in review.
         assertEquals(9, PolicyTuning.RULES_VERSION)
     }
 
@@ -56,6 +63,12 @@ class PolicyTuningTest {
                 listOf(it.labelRead, it.maxElements, it.maxScreenText, it.maxDepth, it.totalsRead)
             },
         )
+        assertEquals(PressRules(), PolicyTuning().press)
+    }
+
+    @Test
+    fun `the press rules are the slop and long-press time configured`() {
+        assertEquals(PressRules(slop = 30, longPressMs = 500), PolicyTuning(pressSlop = 30, longPressMs = 500).press)
     }
 
     @ParameterizedTest(name = "{0}")
@@ -85,6 +98,15 @@ class PolicyTuningTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(ints = [0, -1, 10_001])
+    fun `a duration outside 1 to 10000 ms fails, naming the field`(value: Int) {
+        for ((name, build) in durations) {
+            val error = assertThrows<IllegalArgumentException>(name) { build(value) }
+            assertEquals("PolicyTuning.$name must be in 1..10000, got $value", error.message)
+        }
+    }
+
     @Test
     fun `the ends of each range are valid`() {
         for (build in lengths.values) {
@@ -98,6 +120,10 @@ class PolicyTuningTest {
         for (build in distances.values) {
             build(0)
             build(999)
+        }
+        for (build in durations.values) {
+            build(1)
+            build(10_000)
         }
     }
 
@@ -114,10 +140,12 @@ class PolicyTuningTest {
             rowSwipeMin = 101,
             rowMinWidth = 601,
             carouselMax = 401,
+            pressSlop = 25,
             maxElements = 5_001,
             maxScreenText = 100_001,
             maxDepth = 101,
             totalsRead = 9,
+            longPressMs = 401,
         )
 
     @Test
@@ -134,10 +162,12 @@ class PolicyTuningTest {
                 "rowSwipeMin" to 101,
                 "rowMinWidth" to 601,
                 "carouselMax" to 401,
+                "pressSlop" to 25,
                 "maxElements" to 5_001,
                 "maxScreenText" to 100_001,
                 "maxDepth" to 101,
                 "totalsRead" to 9,
+                "longPressMs" to 401,
             ).toList(),
             changed.byName().toList(),
         )
@@ -145,6 +175,6 @@ class PolicyTuningTest {
         // data class's own text lists every field in declaration order.
         val declared = Regex("""(\w+)=""").findAll(changed.toString()).map { it.groupValues[1] }.toList()
         assertEquals(declared, changed.byName().keys.toList())
-        assertEquals(lengths.keys + distances.keys + limits.keys, PolicyTuning().byName().keys)
+        assertEquals(lengths.keys + distances.keys + limits.keys + durations.keys, PolicyTuning().byName().keys)
     }
 }

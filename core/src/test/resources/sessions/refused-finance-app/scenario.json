@@ -34,10 +34,12 @@
             "rowSwipeMin": 100,
             "rowMinWidth": 600,
             "carouselMax": 400,
+            "pressSlop": 24,
             "maxElements": 5000,
             "maxScreenText": 100000,
             "maxDepth": 100,
-            "totalsRead": 8
+            "totalsRead": 8,
+            "longPressMs": 400
         }
     },
     "assembly": {

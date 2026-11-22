@@ -9,5 +9,6 @@ call.stale_screen: 这次调用的 screen 不是最新一屏，或者没有填�
 call.no_screen: 还没有可用的屏幕，不能执行这个动作。请先调用 phone_observe 看清当前屏幕。
 call.launch_package: phone_launch 的 app 要写包名。请先用 phone_apps 查到包名再启动。
 call.link_scheme: 这个链接打不开：只能打开网页、地图、邮件和应用商店链接。要打开 App，请先用 phone_apps 查到包名，再用 phone_launch 的 app 参数启动。
+call.swipe_in_place: 起点和终点几乎在同一处，这是点按，不是滑动，所以没有执行。点按请用 phone_tap，长按请用 phone_tap 并设 long=true。
 call.unresolved: 这次调用的参数无法检查，没有执行。请修正参数后重试。
 call.unknown_tool: 安全策略不认识这个工具，没有执行。请换一个工具。

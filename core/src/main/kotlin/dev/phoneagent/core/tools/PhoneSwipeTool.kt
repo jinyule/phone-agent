@@ -1,13 +1,19 @@
 package dev.phoneagent.core.tools
 
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tool.ScreenPresenter
 
-/** `phone_swipe(x1, y1, x2, y2, durationMs)` (phase1 §5): a raw swipe between two points. */
+/**
+ * `phone_swipe(x1, y1, x2, y2, durationMs)` (phase1 §5): a raw swipe between two points. One that
+ * ends within [press]'s slop of where it starts is a tap or a long press ([PressRules.withinSlop]),
+ * refused for `phone_tap`.
+ */
 internal class PhoneSwipeTool(
     presenter: ScreenPresenter,
     timeoutMs: Long,
+    private val press: PressRules,
 ) : ScreenActionTool(
         name = "phone_swipe",
         description =
@@ -30,10 +36,16 @@ internal class PhoneSwipeTool(
         val duration = args.integer("durationMs", DURATIONS, required = true)
         if (coordinates.size < POINT_ARGS.size || duration == null) return null
         val (from, to) = coordinates.chunked(2) { (x, y) -> Target.Point(x, y) }
+        val inPlace = press.withinSlop(from, to)
+        if (inPlace) args.problem(IN_PLACE)
         return ScreenPlan(UiAction.Swipe(from, to, duration), on = null, done = "已从 ${from.shown()} 滑到 ${to.shown()}")
+            .takeUnless { inPlace }
     }
 }
 
 private val DURATIONS = 50L..5000L
+
+/** Problem text for a swipe that ends where it starts. */
+private const val IN_PLACE = "起点和终点几乎在同一处，这是点按，不是滑动：点按用 phone_tap，长按用 phone_tap 并设 long=true"
 
 private val POINT_ARGS = listOf("x1", "y1", "x2", "y2")

@@ -57,6 +57,10 @@ internal enum class Refusal(
         "call.link_scheme",
         "这个链接打不开：只能打开网页、地图、邮件和应用商店链接。要打开 App，请先用 phone_apps 查到包名，再用 phone_launch 的 app 参数启动。",
     ),
+    SWIPE_IN_PLACE(
+        "call.swipe_in_place",
+        "起点和终点几乎在同一处，这是点按，不是滑动，所以没有执行。点按请用 phone_tap，长按请用 phone_tap 并设 long=true。",
+    ),
     UNRESOLVED(
         "call.unresolved",
         "这次调用的参数无法检查，没有执行。请修正参数后重试。",

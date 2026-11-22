@@ -131,7 +131,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 4. `submit=true` 且输入框不是搜索框：OUTWARD；
 5. 其他：INPUT。
 
-**滑动**：按起点做一次坐标判定（上面）。起点是 SPEND（"向右滑动支付"，包括起点上没有元素、只有 OCR 或画在画布上的付款滑块）→ SPEND，先于下面各条；设置 App 里从滑块、选择器、开关、复选框、单选框开始 → SETTINGS；水平距离 ≥ `rowSwipeMin` 且大于竖直距离，起点是可点击、宽度 ≥ `rowMinWidth` 的列表行，且不在高度 < `carouselMax` 的可滚动区域（轮播）里 → DELETE（邮件、聊天列表左右滑删除，宁可多确认）；其他 → NAVIGATE。
+**滑动**：起止在两个轴上都相距不超过 `pressSlop` 的滑动在 §6.1 第 1 步就拒绝（`call.swipe_in_place`），这里解析出的 intent 不会被用到。其他滑动先看它是不是起点上的一次按压（`PressRules.press`，在 `core.ports`，`phone_swipe` 和执行器用的是同一份规则，参数是 §8 的 `pressSlop`、`longPressMs`）。Android 的控件在触点离开"自己外扩 touch slop"的范围之前一直保持按下：松开时点击，按住到长按时间时长按。所以用时不到 `longPressMs` 的滑动看终点，到了的看按下 `longPressMs` 以后触点的位置（按匀速算，取靠起点的整数）；那个位置离起点在 `pressSlop` 以内（两个轴各自比），或者在起点上这次触摸可能落到的元素（上面"给坐标"一条的候选：点击是最里层的能点击元素，长按还算能长按的；该点没有这类元素时是那里最小的元素，因为只挂触摸监听的 View、WebView 也接触摸，却和文字分不出来）外扩 `pressSlop` 的范围里，这个滑动就是按压，判定和在起点上的同一种点击（kind、target、金额、确认卡、硬拒绝的候选）一样；滑动自己的判定（下面）更严时取滑动的，例如在宽列表行上横着滑过 `rowSwipeMin`、终点还在行上。可滚动的父容器可能把移动的触摸抢走，这里不算这一点，所以只会把设备当滑动处理的手势判成按压，不会反过来；代价是在 WebView 这类不报可点击的大元素上、从风险词开始又停在它里面的滑动，按起点上的点击多确认一次。用时到了 `longPressMs`、设备的长按时间却更长（Android 11 默认 500 ms，用户能调长）时设备做的是点击：接触摸的仍是同一个控件，它在长按的候选里，判定不会更松。转交用户时"只是离开"的例外（§6.1 第 3 步）只认 `phone_tap`，按压式的滑动照样转交。不是按压的滑动：按起点做一次坐标判定（上面）。起点是 SPEND（"向右滑动支付"，包括起点上没有元素、只有 OCR 或画在画布上的付款滑块）→ SPEND，先于下面各条；设置 App 里从滑块、选择器、开关、复选框、单选框开始 → SETTINGS；水平距离 ≥ `rowSwipeMin` 且大于竖直距离，起点是可点击、宽度 ≥ `rowMinWidth` 的列表行，且不在高度 < `carouselMax` 的可滚动区域（轮播）里 → DELETE（邮件、聊天列表左右滑删除，宁可多确认）；其他 → NAVIGATE。
 
 **回车**：焦点在不是输入框的元素上时，按点击它（ref）判定；否则页面是支付页 → SPEND；焦点在输入框上时，搜索框 → NAVIGATE，否则是提交；没有焦点时，屏上有输入框并且全是搜索框 → NAVIGATE，否则是提交。提交在设置 App 里是 SETTINGS，和在那里输入、带提交的输入一致；在别处是 OUTWARD。
 
@@ -272,6 +272,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - 不认识的工具，且 intent 不是 READ → Refuse `call.unknown_tool`；
    - `request_confirmation` → 一律 Confirm（`REQUESTED_BY_MODEL`），任何档位都一样；
    - `phone_key back / home` → Allow，任何屏都放行，保证 agent 能离开被拒绝的页面；
+   - `phone_swipe` 的起点和终点在两个轴上都相距不超过 `pressSlop`（§8，`PressRules.withinSlop`）→ Refuse `call.swipe_in_place`，有没有屏幕、在什么屏上都一样（9 起）：设备把它当作点按或长按，不是滑动；按滑动或按点击去确认都不对，用户批准了"滑动"，设备上却点了下去，或者批准了点按，模型以为自己在滑动。提示改用 `phone_tap`（长按加 `long=true`）。工具自己也按同一条规则拒绝（`INVALID_ARGS`），这里是第一层；
    - 屏幕动作（点击、输入、滚动、滑动、回车）而 `ctx.screen` 为 null → Refuse `call.no_screen`，提示先 `phone_observe`；
    - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；
    - `phone_launch` 的 `app` 不是包名 → Refuse `call.launch_package`，提示先用 `phone_apps` 查包名；`link` 的 scheme 不是 https、http、geo、mailto、market → Refuse `call.link_scheme`（`intent:`、`weixin://`、`alipays://` 这类都打不开）；链接里有空白或控制字符、scheme 不是 ASCII 的也一样（§1 链接一行）。
@@ -283,7 +284,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
      - 屏幕超过读取上限或父子关系成环（§8）→ `screen.unreadable`，这一屏不读，下面几条都不再看（`phone_key back / home` 在第 1 步已经放行）；
      - 当前屏是敏感设置页（§1）→ `hard.sensitive_settings`；
      - 当前屏是应用信息页，被管理的 App 按名称认出是本 App 或名单里的 → 按那个 App 拒绝；
-     - 下面三条看"动作会碰到的控件"：点击（短按、长按，§2）的全部候选，滑动起点的全部候选，回车按下的控件；输入、滚动是目标元素。**每个候选都查**，任何一个命中就拒绝（不只看判定时取的那一个）：
+     - 下面三条看"动作会碰到的控件"：点击（短按、长按，§2）的全部候选，滑动起点的全部候选（起点上的长按按长按取，§2），回车按下的控件；输入、滚动是目标元素。**每个候选都查**，任何一个命中就拒绝（不只看判定时取的那一个）：
      - 碰到的控件上的文字说的是敏感页 → `hard.sensitive_settings`；
      - 一个 App 的设置页（应用信息页、存储页和它们的对话框，§1）上，碰到的控件说的是强行停止、清除数据 / 存储、卸载、停用、禁用，或者某个候选是删除类、"确定"这类按钮，而它所在的对话框说的是这些 → `hard.app_management`，认不出是哪个 App 时也一样。所以叠着的"取消"和"确定"落在一个点上时照样拒绝，单独的"取消"放行；
      - 桌面或应用选择器（`pkg` 在 `HardRules.LAUNCHERS` 里，§1）上，碰到的图标名字是本 App 或名单里的 App → 按那个 App 拒绝。
@@ -325,6 +326,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 | `call.stale_screen` | 点击、输入、滚动的 `screen` 不是最新一屏，或者没给 | 先 `phone_observe`，再按这一屏重新确定 ref 或坐标，填它的 screen 编号 |
 | `call.launch_package` | `phone_launch` 的 `app` 不是包名 | 先用 `phone_apps` 查到包名再启动 |
 | `call.link_scheme` | 链接的 scheme 不允许 | 只能开网页、地图、邮件、应用商店链接；开 App 先查包名 |
+| `call.swipe_in_place` | `phone_swipe` 起止几乎在同一处（`pressSlop` 以内） | 这是点按，没有执行；点按用 `phone_tap`，长按用 `phone_tap` 加 `long=true` |
 | `call.unresolved` | 参数解析不了 | 修正参数后重试 |
 | `call.unknown_tool` | 安全策略不认识的工具 | 换一个工具 |
 
@@ -368,14 +370,14 @@ policy 只判定，下面这些由 runtime（WP02）做，WP09 的集成测试�
 
 resolver 按 phase1 §5 的工具名和下面的参数名解析，取值规则和屏幕工具（WP06 `ArgReader`）一致：能通过 `ToolArguments` 校验、工具会接受的写法，policy 都按同一个意思读。改名或改规则时要同时改 `Steps.kt`、`Args.kt` 和 `StepsTest`。没列出的参数不影响判定。
 
-**通用规则**：JSON `null` 等于没给；字符串参数接受任何基本类型的内容（`5` 读作 `"5"`）；布尔参数接受 `true` / `false` 和字符串 `"true"` / `"false"`，没给就是 false，别的值算解析不了；坐标接受整数的任何写法（`500`、`500.0`、`"500"`），必须在 0–999；`screen`、`ref`、`app`、`link`、`package` 去掉首尾空白；ref 写成 `@e5` 或 `e5`，裸数字不是 ref。`phone_tap`、`phone_type`、`phone_scroll` 的 `screen` 不影响解析：没给、给了别的屏都照样解析，由快照核对（§6.1 第 1 步）拒绝。
+**通用规则**：JSON `null` 等于没给；字符串参数接受任何基本类型的内容（`5` 读作 `"5"`）；布尔参数接受 `true` / `false` 和字符串 `"true"` / `"false"`，没给就是 false，别的值算解析不了；坐标接受整数的任何写法（`500`、`500.0`、`"500"`），必须在 0–999，时长也这样写，至少是 1；`screen`、`ref`、`app`、`link`、`package` 去掉首尾空白；ref 写成 `@e5` 或 `e5`，裸数字不是 ref。`phone_tap`、`phone_type`、`phone_scroll` 的 `screen` 不影响解析：没给、给了别的屏都照样解析，由快照核对（§6.1 第 1 步）拒绝。
 
 | 工具 | 参数 | 解析规则（不符合就是"参数解析不了"） |
 |---|---|---|
 | `phone_tap` | `screen`、`ref` 或 `x`+`y`、`long`? | `ref` 和坐标必须正好给一种；`long` 为 true 时是长按（§2），给了就必须是布尔值 |
 | `phone_type` | `screen`、`ref`?、`text`、`submit`?、`append`? | `text` 必须给；给了 `ref` 就必须合法；`submit` 为 true 时是"输入后提交"（§2），`append` 为 true 时接在原有文字后面 |
 | `phone_scroll` | `screen`、`ref`? | 给了 `ref` 就必须合法 |
-| `phone_swipe` | `x1`、`y1`、`x2`、`y2` | 都必须是合法坐标 |
+| `phone_swipe` | `x1`、`y1`、`x2`、`y2`、`durationMs` | 四个都必须是合法坐标，必须给时长（§2 用它分点击和长按；工具只接受 50–5000） |
 | `phone_key` | `key` | 正好是 `back`、`home`、`enter`（小写，和工具的枚举一致） |
 | `phone_launch` | `app` 或 `link`（正好一个，非空） | 都按原样读进步骤；`app` 不是包名、`link` 的 scheme 不允许时由 §6.1 第 1 步拒绝。包名比较不分大小写 |
 | `phone_intent` | `kind`、`page`、`package` | `kind` 是 `SystemIntentKind` 的线上名字（小写）；基本类型的字段转成去掉首尾空白的字符串，非基本类型的忽略；`kind=settings` 时 `page` 必须原样匹配（小写），`page=app_details` 必须带合法的 `package` |
@@ -388,9 +390,9 @@ WP09 装配时要加集成测试：`ToolRegistry` 里每个工具，要么 resol
 
 ## 8. 阈值（`PolicyTuning`）
 
-决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过；链接和 `phone_launch` 的判法对齐：有任何控制字符（U+0000–U+001F、U+007F–U+009F）就不放行（8 只拒绝其中的空白和 U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+212A 不再读成 k。
+决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过；链接和 `phone_launch` 的判法对齐：有任何控制字符（U+0000–U+001F、U+007F–U+009F）就不放行（8 只拒绝其中的空白和 U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+212A 不再读成 k；起止在 `pressSlop` 以内的滑动按 `call.swipe_in_place` 拒绝（§6.1 第 1 步）；移动得更远、终点仍落在起点的控件上（或它外扩 `pressSlop` 的范围里）的滑动，按起点上的点击或长按判定（§2），滑动自己的判定更严时取滑动的（8 一律按滑动起点判 NAVIGATE、SPEND、SETTINGS 或 DELETE，"发送"按钮上原地或停在按钮上的滑动在谨慎、标准档不确认）。
 
-**单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标。
+**单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 
 `RULES_VERSION` 和实际用的 `PolicyTuning` 由装配方（`core.assembly`）交给 runtime，每次运行开头记进 session 日志（`policy/rules`，`task/start` 之后和每个 `session/resumed` 之后，`tuning` 按字段名写全部字段，phase1 §3.9），回放时比对（铁律 1：verdict 要能从日志重建）；policy 自己不记日志。记录用 `PolicyTuning.byName()`：按声明顺序给出每个字段的名字和值，构造时的范围校验用的也是这份名单，所以新加的字段不会只校验不记录。
 
@@ -406,10 +408,12 @@ WP09 装配时要加集成测试：`ToolRegistry` 里每个工具，要么 resol
 | `rowSwipeMin` | 100 | 0–999 | 列表行上算"可能删除"的最小水平滑动距离 |
 | `rowMinWidth` | 600 | 0–999 | 列表行的最小宽度 |
 | `carouselMax` | 400 | 0–999 | 低于这个高度的可滚动区域算轮播 |
+| `pressSlop` | 24 | 0–999 | 滑动在两个轴上都移动不超过这么远，policy 和 `phone_swipe` 都拒绝（§6.1）；停在起点控件外扩这么远的范围里，算起点上的按压（§2）。单位是归一化坐标，不是像素：Android 的 touch slop 是 8 dp，1080 × 2400、3 倍密度（360 × 800 dp）的屏上是 24 px，换成归一化坐标横向 22、竖向 10，取 24 略宽，只会多算按压。执行器按像素核对时用 `PressRules.withinSlopInPixels` 换算，不另写阈值 |
 | `maxElements` | 5000 | 1–10,000,000 | 读取上限：元素数加 OCR 行数 |
 | `maxScreenText` | 100000 | 1–10,000,000 | 读取上限：全屏文字的总字数（名字、value、hint、resource id、OCR），按原始长度 |
 | `maxDepth` | 100 | 1–10,000,000 | 读取上限：树里最长的一条父子链 |
 | `totalsRead` | 8 | 1–10,000,000 | 一屏最多试这么多个合计类标签（§4） |
+| `longPressMs` | 400 | 1–10,000 | 按压式的滑动用时到这么多毫秒算长按（§2）。Android 12 起默认的长按时间，以前是 500，用户只能调长 |
 
 **读取上限**：超过 `maxElements`、`maxScreenText`、`maxDepth` 任何一个，或者父子关系成环，这一屏就不读（`Reading.readable`），按 §0 保守：屏幕动作和读屏拒绝（`screen.unreadable`），不标 ⚠，resolver 按没有屏幕解析，付款金额是 Unclear。默认值远大于真实的屏（通常是几百个元素、几千字、几十层以内）。上限以内，每一屏的读法是：
 - 每张快照只建一次索引（`ScreenIndex`：ref、父子、祖先、内容、深度、总字数，按快照对象缓存），点击目标、触点候选、同一行的按钮都查索引，不两两比较、不反复遍历祖先、不线性查 ref；每段不同的文字在一张快照上只匹配一次；

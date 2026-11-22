@@ -5,6 +5,8 @@ import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -167,9 +169,32 @@ class StepsTest {
     @Test
     fun `phone_swipe takes two points`() {
         val swipe = parse("phone_swipe", "x1" to 900, "y1" to 500, "x2" to 100, "y2" to 500, "durationMs" to 300)
-        assertEquals(Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500)), swipe)
+        assertEquals(Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500), 300), swipe)
         assertEquals(Step.Malformed, parse("phone_swipe", "x1" to 900, "y1" to 500))
         assertEquals(Step.Malformed, parse("phone_swipe", "x2" to 900, "y2" to 500))
+    }
+
+    @Test
+    fun `phone_swipe takes a duration of at least 1 ms, written as a coordinate is`() {
+        val points = arrayOf("x1" to 900, "y1" to 500, "x2" to 100, "y2" to 500)
+        val swipe = { ms: Long -> Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 500), ms) }
+        assertAll(
+            { assertEquals(swipe(300), parse("phone_swipe", *points, "durationMs" to 300.0)) },
+            { assertEquals(swipe(300), parse("phone_swipe", *points, "durationMs" to "300")) },
+            { assertEquals(swipe(1), parse("phone_swipe", *points, "durationMs" to 1)) },
+            { assertEquals(swipe(5_000_000_000), parse("phone_swipe", *points, "durationMs" to 5_000_000_000)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to 0)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to -300)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to 300.5)) },
+            { assertEquals(Step.Malformed, parse("phone_swipe", *points, "durationMs" to "slow")) },
+        )
+    }
+
+    @Test
+    fun `a swipe is performed as it was asked`() {
+        val gesture = Step.Swipe(Aim.Point(900, 500), Aim.Point(100, 400), 300).gesture()
+        assertEquals(UiAction.Swipe(Target.Point(900, 500), Target.Point(100, 400), 300), gesture)
     }
 
     @Test
@@ -290,7 +315,7 @@ class StepsTest {
         assertNull(Step.Tap(Aim.Point(1, 1), long = false, "s1").ref)
         assertEquals(e5, Step.Type(e5, "x", submit = false, append = false, "s1").ref)
         assertEquals(e5, Step.Scroll(e5, "s1").ref)
-        assertNull(Step.Swipe(Aim.Point(1, 1), Aim.Point(2, 2)).ref)
+        assertNull(Step.Swipe(Aim.Point(1, 1), Aim.Point(2, 2), 300).ref)
         assertNull(Step.Key(SystemKey.HOME).ref)
     }
 

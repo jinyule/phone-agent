@@ -27,10 +27,12 @@ object PolicyPins {
             Knob(PolicyTuning::rowSwipeMin) { t, v -> t.copy(rowSwipeMin = v) },
             Knob(PolicyTuning::rowMinWidth) { t, v -> t.copy(rowMinWidth = v) },
             Knob(PolicyTuning::carouselMax) { t, v -> t.copy(carouselMax = v) },
+            Knob(PolicyTuning::pressSlop) { t, v -> t.copy(pressSlop = v) },
             Knob(PolicyTuning::maxElements) { t, v -> t.copy(maxElements = v) },
             Knob(PolicyTuning::maxScreenText) { t, v -> t.copy(maxScreenText = v) },
             Knob(PolicyTuning::maxDepth) { t, v -> t.copy(maxDepth = v) },
             Knob(PolicyTuning::totalsRead) { t, v -> t.copy(totalsRead = v) },
+            Knob(PolicyTuning::longPressMs) { t, v -> t.copy(longPressMs = v) },
         )
 
     private val BY_NAME: Map<String, Knob> = KNOBS.associateBy { it.property.name }

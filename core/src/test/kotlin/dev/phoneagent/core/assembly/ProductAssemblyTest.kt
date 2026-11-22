@@ -40,6 +40,7 @@ import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
+import dev.phoneagent.core.testing.FakeContext
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.Screens.box
@@ -48,6 +49,7 @@ import dev.phoneagent.core.testing.Screens.snapshot
 import dev.phoneagent.core.testing.Screens.under
 import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.ToolGroup
+import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tools.PhaseOneTools
 import dev.phoneagent.core.tools.SystemPrompt
 import dev.phoneagent.core.tools.ToolsConfig
@@ -61,6 +63,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import dev.phoneagent.core.testing.call as toolCall
 
 /**
  * The product assembly (phase1 §2.1 `assembly`): one way to build the agent, shared by the app and
@@ -242,6 +245,18 @@ class ProductAssemblyTest {
     }
 
     @Test
+    fun `phone_swipe refuses a tap by the slop the policy judges presses with`() =
+        runTest {
+            val args = """{"x1":500,"y1":500,"x2":540,"y2":500,"durationMs":300}"""
+            val wide = assemble(model(vision = false), PRODUCT.copy(tuning = PolicyTuning(pressSlop = 50))).registry
+            val usual = assemble(model(vision = false), PRODUCT).registry
+            val refused = checkNotNull(wide["phone_swipe"]).execute(toolCall("phone_swipe", args), FakeContext())
+            val swiped = checkNotNull(usual["phone_swipe"]).execute(toolCall("phone_swipe", args), FakeContext())
+            assertEquals(ToolStatus.INVALID_ARGS, refused.status)
+            assertEquals(ToolStatus.OK, swiped.status)
+        }
+
+    @Test
     fun `the policy judges with the tuning the run records`() =
         runTest {
             suspend fun observed(tuning: PolicyTuning): AssembledLoop {
@@ -307,10 +322,12 @@ class ProductAssemblyTest {
                 "rowSwipeMin",
                 "rowMinWidth",
                 "carouselMax",
+                "pressSlop",
                 "maxElements",
                 "maxScreenText",
                 "maxDepth",
                 "totalsRead",
+                "longPressMs",
             )
     }
 }

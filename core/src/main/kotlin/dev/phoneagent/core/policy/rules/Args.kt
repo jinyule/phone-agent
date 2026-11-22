@@ -63,10 +63,17 @@ internal object Args {
     private fun coordinate(
         args: JsonObject,
         key: String,
-    ): Int? {
+    ): Int? = whole(args, key, 0L..ScreenCoordinates.MAX.toLong())?.toInt()
+
+    /** An integral number written as a coordinate is (5, 5.0 or "5") in [range], or `null`. */
+    fun whole(
+        args: JsonObject,
+        key: String,
+        range: LongRange,
+    ): Long? {
         val primitive = given(args, key) as? JsonPrimitive
         val number = primitive?.longOrNull ?: primitive?.doubleOrNull?.takeIf { it == Math.rint(it) }?.toLong()
-        return number?.takeIf { it in 0L..ScreenCoordinates.MAX.toLong() }?.toInt()
+        return number?.takeIf { it in range }
     }
 
     /** A flag: `false` when absent, its value when `true` / `false` (also as strings), `null` when anything else. */

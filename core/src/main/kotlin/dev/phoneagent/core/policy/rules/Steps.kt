@@ -4,6 +4,8 @@ import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tool.ToolCall
 import kotlinx.serialization.json.JsonObject
 import java.util.Locale
@@ -60,11 +62,17 @@ internal sealed interface Step {
         override val ref: Aim.Ref? get() = aim
     }
 
+    /** `phone_swipe` from [from] to [to], taking [durationMs] (at least 1). */
     data class Swipe(
         val from: Aim.Point,
         val to: Aim.Point,
+        val durationMs: Long,
     ) : ScreenStep {
         override val ref: Aim.Ref? get() = null
+
+        /** The swipe as the screen port performs it. */
+        fun gesture(): UiAction.Swipe =
+            UiAction.Swipe(Target.Point(from.x, from.y), Target.Point(to.x, to.y), durationMs)
     }
 
     data class Key(
@@ -173,7 +181,8 @@ internal object Steps {
     private fun swipe(args: JsonObject): Step? {
         val from = Args.point(args, "x1", "y1")
         val to = Args.point(args, "x2", "y2")
-        return if (from != null && to != null) Step.Swipe(from, to) else null
+        val duration = Args.whole(args, "durationMs", DURATIONS)
+        return if (from != null && to != null && duration != null) Step.Swipe(from, to, duration) else null
     }
 
     /** Exactly one of `app` and `link`, not blank. */
@@ -220,6 +229,9 @@ internal object Steps {
 
 /** `phone_intent` page that opens one app's settings. */
 internal const val APP_DETAILS: String = "app_details"
+
+/** `durationMs` of `phone_swipe`: at least 1 ms (the tool takes 50–5000, phase1 §5). */
+private val DURATIONS: LongRange = 1L..Long.MAX_VALUE
 
 private val KEYS: Map<String, SystemKey> = SystemKey.entries.associateBy { it.name.lowercase(Locale.ROOT) }
 

@@ -5,6 +5,7 @@ import dev.phoneagent.core.policy.FieldClass
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.UiElement
@@ -12,7 +13,7 @@ import kotlin.math.abs
 
 /** Intents of gestures and input on a known screen (policy-rules.md §2). */
 internal class ScreenIntents(
-    reading: Reading,
+    private val reading: Reading,
 ) {
     private val tuning = reading.tuning
     private val risks = reading.risks
@@ -42,7 +43,10 @@ internal class ScreenIntents(
         screen: ScreenSnapshot,
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
-    /** What a tap, or Enter on a focused control, activates; `null` for other steps. */
+    /**
+     * What a tap, Enter on a focused control, or a swipe that presses where it starts
+     * ([Reading.press]) activates; `null` for other steps.
+     */
     private fun activated(
         step: ScreenStep,
         screen: ScreenSnapshot,
@@ -50,7 +54,8 @@ internal class ScreenIntents(
         when (step) {
             is Step.Tap -> risks.tap(step.aim, step.long, screen)
             is Step.Key -> if (step.key == SystemKey.ENTER) risks.pressed(screen) else null
-            is Step.Type, is Step.Scroll, is Step.Swipe -> null
+            is Step.Swipe -> reading.press(step, screen)?.let { risks.at(step.from, it == Press.LONG, screen) }
+            is Step.Type, is Step.Scroll -> null
         }
 
     private fun tap(
@@ -97,7 +102,8 @@ internal class ScreenIntents(
     /**
      * A swipe from a pay slider pays, also one only drawn (OCR, canvas); from a slider, picker or
      * toggle in the settings app it sets a value; sideways along a list row it may delete the row
-     * (mail and chat lists swipe to delete).
+     * (mail and chat lists swipe to delete). One that presses where it starts ([Reading.press]) is
+     * that tap or long press, unless what it does as a swipe is more severe.
      */
     private fun swipe(
         step: Step.Swipe,
@@ -115,7 +121,12 @@ internal class ScreenIntents(
                 sideways && rowLike(element, screen) -> IntentKind.DELETE
                 else -> IntentKind.NAVIGATE
             }
-        return ActionIntent(kind, screen.pkg, element)
+        val pressed = activated(step, screen)
+        return if (pressed == null || severity(kind) > severity(pressed.kind)) {
+            ActionIntent(kind, screen.pkg, element)
+        } else {
+            ActionIntent(pressed.kind, screen.pkg, pressed.target)
+        }
     }
 
     private fun rowLike(

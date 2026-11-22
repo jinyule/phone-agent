@@ -1,5 +1,6 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenCoordinates
 
 /**
@@ -29,6 +30,10 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  * @property rowSwipeMin a sideways swipe at least this long on a list row may delete the row.
  * @property rowMinWidth list rows are at least this wide.
  * @property carouselMax scrollable areas lower than this are carousels: swiping them pages.
+ * @property pressSlop a swipe that moves no farther than this, on each axis, is a tap and refused;
+ *   one that ends within this of what it went down on is a press there ([PressRules.slop]). In
+ *   screen coordinates like the other distances, not pixels: Android's 8 dp touch slop is 24 px at
+ *   3× density, 22 across and 10 down on a 1080 × 2400 display; 24 is a little more.
  * @property maxElements a screen with more elements and OCR lines than this is not read: actions on
  *   it and reading it are refused, since checking it would take too long.
  * @property maxScreenText a screen with more characters of text than this (names, values, hints,
@@ -38,6 +43,8 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  *   read.
  * @property totalsRead at most this many total labels ("合计", "实付" …) are read on a screen, best
  *   first; when more are shown and none of those has an amount after it, the amount is unclear.
+ * @property longPressMs a swipe that presses is a long press when it lasts this long, in
+ *   milliseconds ([PressRules.longPressMs]).
  */
 public data class PolicyTuning(
     val labelMax: Int = 12,
@@ -50,10 +57,12 @@ public data class PolicyTuning(
     val rowSwipeMin: Int = 100,
     val rowMinWidth: Int = 600,
     val carouselMax: Int = 400,
+    val pressSlop: Int = PressRules.DEFAULT_SLOP,
     val maxElements: Int = 5_000,
     val maxScreenText: Int = 100_000,
     val maxDepth: Int = 100,
     val totalsRead: Int = 8,
+    val longPressMs: Int = PressRules.DEFAULT_LONG_PRESS_MS,
 ) {
     init {
         for ((name, value) in lengths()) {
@@ -67,13 +76,20 @@ public data class PolicyTuning(
                 "PolicyTuning.$name must be in 0..${ScreenCoordinates.MAX}, got $value"
             }
         }
+        for ((name, value) in durations()) {
+            require(value in 1..MAX_DURATION_MS) { "PolicyTuning.$name must be in 1..$MAX_DURATION_MS, got $value" }
+        }
     }
+
+    /** When a swipe is a press, by [pressSlop] and [longPressMs]; `phone_swipe` uses the same rules. */
+    public val press: PressRules
+        get() = PressRules(pressSlop, longPressMs)
 
     /**
      * Every threshold by its field name, in declaration order: what a run records (`policy/rules`),
      * so a replay can tell the values its verdicts were judged with.
      */
-    public fun byName(): Map<String, Int> = (lengths() + distances() + limits()).toMap()
+    public fun byName(): Map<String, Int> = (lengths() + distances() + limits() + durations()).toMap()
 
     private fun lengths(): List<Pair<String, Int>> =
         listOf(
@@ -91,6 +107,7 @@ public data class PolicyTuning(
             "rowSwipeMin" to rowSwipeMin,
             "rowMinWidth" to rowMinWidth,
             "carouselMax" to carouselMax,
+            "pressSlop" to pressSlop,
         )
 
     private fun limits(): List<Pair<String, Int>> =
@@ -100,6 +117,8 @@ public data class PolicyTuning(
             "maxDepth" to maxDepth,
             "totalsRead" to totalsRead,
         )
+
+    private fun durations(): List<Pair<String, Int>> = listOf("longPressMs" to longPressMs)
 
     /** Constants. */
     public companion object {
@@ -117,11 +136,14 @@ public data class PolicyTuning(
          * 9: a tap at a point, and typing or scrolling without a ref, planned on another snapshot
          * than the current one or naming none, are refused as stale like a ref from it
          * (policy-rules.md §6.1); a link with any control character, or with a scheme outside
-         * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1).
+         * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a
+         * swipe that presses where it starts ([press]) is judged as that tap or long press, unless
+         * the swipe itself asks more (§2).
          */
         public const val RULES_VERSION: Int = 9
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000
+        private const val MAX_DURATION_MS = 10_000
     }
 }

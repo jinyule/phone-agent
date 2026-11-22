@@ -4,6 +4,7 @@ import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.FieldClass
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SystemIntentKind
@@ -122,9 +123,9 @@ internal class HardRules(
 
     /**
      * Everything [step] may activate (policy-rules.md §6): for a tap every control it may reach,
-     * for a swipe every one where it starts, for a key (Enter: the engine lets the others through
-     * before the hard rules) every one the focused control may be; `null` for a step that acts on
-     * its target alone.
+     * for a swipe every one where it starts (held, when it is a long press: [Reading.press]), for a
+     * key (Enter: the engine lets the others through before the hard rules) every one the focused
+     * control may be; `null` for a step that acts on its target alone.
      */
     private fun reached(
         step: Step,
@@ -132,7 +133,7 @@ internal class HardRules(
     ): Assessment? =
         when {
             step is Step.Tap -> reading.risks.tap(step.aim, step.long, screen)
-            step is Step.Swipe -> reading.risks.at(step.from, long = false, screen)
+            step is Step.Swipe -> reading.risks.at(step.from, reading.press(step, screen) == Press.LONG, screen)
             step is Step.Key -> reading.risks.pressed(screen)
             else -> null
         }

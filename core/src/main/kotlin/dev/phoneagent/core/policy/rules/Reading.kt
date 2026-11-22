@@ -2,7 +2,10 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ActionIntent
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.ports.Press
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.UiElement
 
 /**
  * How the policy reads screens, built once from [tuning] and shared by the lexicon, the resolver
@@ -52,6 +55,27 @@ internal class Reading(
         val index = ScreenIndex.of(screen)
         return index.textLength <= tuning.maxScreenText && index.depth <= tuning.maxDepth
     }
+
+    /**
+     * [swipe] ends within the slop of where it starts ([PressRules.withinSlop] by
+     * [PolicyTuning.press]): a tap or a long press, refused as a swipe on any screen.
+     */
+    fun inPlace(swipe: Step.Swipe): Boolean = swipe.gesture().let { tuning.press.withinSlop(it.from, it.to) }
+
+    /**
+     * How the device takes [swipe] on [screen] ([PressRules.press] by [PolicyTuning.press]), or
+     * `null` when it is a swipe. It went down on what a touch of that kind at its start may reach,
+     * as a tap there is judged ([Risks.at]): the controls there, or the smallest element there when
+     * none is one, since views that take touches without saying so (a touch listener, a WebView)
+     * are not told apart from text. Where nothing is, only staying within the slop makes a press.
+     */
+    fun press(
+        swipe: Step.Swipe,
+        screen: ScreenSnapshot,
+    ): Press? =
+        tuning.press.press(swipe.gesture()) { press ->
+            risks.at(swipe.from, press == Press.LONG, screen).candidates.map(UiElement::bounds)
+        }
 
     /** The label of the control [intent] acts on, or "" when there is none. */
     private fun label(
