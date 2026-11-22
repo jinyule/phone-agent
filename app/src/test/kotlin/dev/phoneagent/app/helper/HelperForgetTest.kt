@@ -51,9 +51,9 @@ class HelperForgetTest {
 
     private fun helper(helperPid: Int = pid) = FakeHelper(reportedIdentity = intArrayOf(shell, helperPid))
 
-    private fun armed(): String =
+    private fun armed(to: HelperClient = client): String =
         Nonces.random().also {
-            assertTrue(client.arm(Nonces.sha256Hex(it), shell).getBoolean(HandoffContract.KEY_ACCEPTED))
+            assertTrue(to.arm(Nonces.sha256Hex(it), shell).getBoolean(HandoffContract.KEY_ACCEPTED))
         }
 
     private fun offer(
@@ -236,12 +236,41 @@ class HelperForgetTest {
         assertTrue("shutdown" in new.calls)
     }
 
+    /** Refused before it changes anything: the helper keeps the nonce it resumes with. */
     @Test
     fun forgettingFromAListenerOfAHandoffFailsAndChangesNothing() {
         val helper = helper()
         val failures = CopyOnWriteArrayList<Throwable>()
+        val slots = CopyOnWriteArrayList<NonceSlots>()
         client.addListener { changed ->
             if (changed is HelperState.Connected) {
+                slots += store.slots
+                try {
+                    client.forgetHelpers()
+                } catch (e: IllegalStateException) {
+                    failures += e
+                }
+                slots += store.slots
+            }
+        }
+
+        val resume = offer(helper, armed()).accepted().nextNonce
+
+        assertEquals(1, failures.size)
+        assertEquals("the stored nonces before and after", 1, slots.distinct().size)
+        assertEquals(HelperState.Connected(helper, pid), client.state)
+        assertFalse("shutdown" in helper.calls)
+        assertEquals(resume, store.slots.resume)
+        offer(helper, resume, to = newClient()).accepted()
+    }
+
+    @Test
+    fun forgettingFromAListenerOfADeathFailsAndChangesNothing() {
+        val helper = helper()
+        offer(helper, armed()).accepted()
+        val failures = CopyOnWriteArrayList<Throwable>()
+        client.addListener { changed ->
+            if (changed is HelperState.NeedsLaunch) {
                 try {
                     client.forgetHelpers()
                 } catch (e: IllegalStateException) {
@@ -249,12 +278,38 @@ class HelperForgetTest {
                 }
             }
         }
+        val slots = store.slots
 
-        offer(helper, armed()).accepted()
+        helper.die()
+
+        val died = HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, pid)
+        assertEquals(1, failures.size)
+        assertEquals(slots, store.slots)
+        assertEquals(died, client.state)
+        assertEquals(listOf(died), launches.toList())
+    }
+
+    @Test
+    fun forgettingFromALaunchRequestFailsAndChangesNothing() {
+        val failures = CopyOnWriteArrayList<Throwable>()
+        lateinit var requesting: HelperClient
+        requesting =
+            HelperClient(HandoffNonces(store, { NOW }, { BOOT }), { build }) {
+                try {
+                    requesting.forgetHelpers()
+                } catch (e: IllegalStateException) {
+                    failures += e
+                }
+            }
+        val helper = helper()
+        offer(helper, armed(requesting), to = requesting).accepted()
+        val slots = store.slots
+
+        helper.die()
 
         assertEquals(1, failures.size)
-        assertEquals(HelperState.Connected(helper, pid), client.state)
-        assertFalse("shutdown" in helper.calls)
+        assertEquals(slots, store.slots)
+        assertEquals(HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, pid), requesting.state)
     }
 
     private companion object {

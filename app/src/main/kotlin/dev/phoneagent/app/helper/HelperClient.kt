@@ -56,8 +56,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Listeners and `onLaunchNeeded` may run inside that lock. They must not wait for another handoff
  * (in-app launches, WP13, start the helper asynchronously): one they wait for on another thread
- * would deadlock, and one they start on their own thread fails with [IllegalStateException], as
- * does [forgetHelpers] called from them.
+ * would deadlock, and one they start on their own thread fails with [IllegalStateException].
+ * [forgetHelpers] called from any of them, for any change, fails the same way.
  *
  * Thread-safe. State changes are queued under the internal lock, in the order they happen, and
  * delivered outside it, one at a time: by the thread that caused the change, or by the thread that
@@ -99,6 +99,9 @@ class HelperClient internal constructor(
 
     /** Some thread is delivering [undelivered]; guarded by [lock]. */
     private var delivering = false
+
+    /** Set while this thread runs a listener or `onLaunchNeeded` of this client. */
+    private val inCallback = ThreadLocal<Boolean>()
 
     /** Current state; changes are also delivered to [addListener] listeners. */
     @Volatile
@@ -220,11 +223,11 @@ class HelperClient internal constructor(
      * shut down, neither its death nor [checkAlive] asks for a launch, and the state becomes
      * [HelperState.NotConnected] (no change is delivered when it already was). Waits for a handoff
      * in progress and returns once the helper that handoff replaced was told to shut down too.
-     * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded` of a handoff
-     * (see the class comment).
+     * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded`, before it
+     * changes anything (see the class comment).
      */
     fun forgetHelpers() {
-        check(!Thread.holdsLock(admitting)) { "helpers cannot be forgotten inside the delivery of a handoff" }
+        check(inCallback.get() != true) { "helpers cannot be forgotten from a listener or onLaunchNeeded" }
         synchronized(admitting) {
             val dropped =
                 synchronized(lock) {
@@ -336,14 +339,27 @@ class HelperClient internal constructor(
                         }
                     }
                 if (next != null) {
-                    listeners.forEach { listener -> isolated("a state listener") { listener(next) } }
+                    listeners.forEach { listener -> callback("a state listener") { listener(next) } }
                     if (next is HelperState.NeedsLaunch && state === next) {
-                        isolated("onLaunchNeeded") { onLaunchNeeded(next) }
+                        callback("onLaunchNeeded") { onLaunchNeeded(next) }
                     }
                 }
             }
         } finally {
             if (!drained) synchronized(lock) { delivering = false }
+        }
+    }
+
+    /** Runs one receiver of a change, marked as [inCallback]; see [isolated]. */
+    private fun callback(
+        what: String,
+        receive: () -> Unit,
+    ) {
+        inCallback.set(true)
+        try {
+            isolated(what, receive)
+        } finally {
+            inCallback.remove()
         }
     }
 
