@@ -26,8 +26,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
-/** The task-level calls while the phone's task changes under them, or the client gives them up. */
+/** The task-level calls while the phone's task changes under them, the phone fails, or the client gives up. */
 class TaskCallsMeanwhileTest {
     private val texts = TaskTexts()
     private val storage = InMemoryStoragePort()
@@ -48,6 +49,24 @@ class TaskCallsMeanwhileTest {
         call: McpOutcome.Call,
     ): ClientAnswer {
         val answer = async { calls.submit(call).answer() }
+        runCurrent()
+        assertTrue(answer.isCompleted, "answered without waiting")
+        return answer.await()
+    }
+
+    /** [answeredNow], with an [IOException] the answer throws failing the test as an assertion. */
+    private suspend fun TestScope.answeredSafely(
+        calls: TaskCalls,
+        call: McpOutcome.Call,
+    ): ClientAnswer {
+        val answer =
+            async {
+                try {
+                    calls.submit(call).answer()
+                } catch (thrown: IOException) {
+                    throw AssertionError("the answer threw", thrown)
+                }
+            }
         runCurrent()
         assertTrue(answer.isCompleted, "answered without waiting")
         return answer.await()
@@ -181,6 +200,28 @@ class TaskCallsMeanwhileTest {
             runCurrent()
             assertEquals(1, task.cancels)
             assertEquals(Phase.Stopped(StopCause.USER), task.phaseFlow.value)
+        }
+
+    @Test
+    fun `a phone that cannot find or stop the task answers an internal error, with nothing of the failure`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            task.cancelGate = { throw IOException("/data/secret/stop") }
+            val calls = calls()
+            val internal = ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error"))
+            assertEquals(internal, answeredSafely(calls, call(TaskTools.CANCEL, """{"taskId":"t1"}""")), "stop")
+            task.phaseFlow.value = Phase.Done
+            var finds = 0
+            phone.onFind = { if (++finds == 2) throw IOException("/data/secret/find") }
+            assertEquals(
+                internal,
+                answeredSafely(calls, call(TaskTools.WAIT, """{"taskId":"t1"}""")),
+                "the second find",
+            )
+            phone.onFind = { throw IOException("/data/secret/find") }
+            for (tool in listOf(TaskTools.STATUS, TaskTools.WAIT, TaskTools.CANCEL)) {
+                assertEquals(internal, answeredSafely(calls, call(tool, """{"taskId":"t1"}""")), tool)
+            }
         }
 
     private fun assertRefused(

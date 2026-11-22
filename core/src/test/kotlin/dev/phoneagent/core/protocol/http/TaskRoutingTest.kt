@@ -15,6 +15,7 @@ import dev.phoneagent.core.protocol.TaskRunRequest
 import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.testing.FakeTool
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -38,9 +40,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * The task-level tools on a real loopback socket, on the same `/mcp` as the tools of the
@@ -49,7 +53,11 @@ import java.net.Socket
 @Suppress("InjectDispatcher") // Real sockets: the server and the clients need real threads.
 class TaskRoutingTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** What failed in the servers' scope, unanswered. */
+    private val failures = ConcurrentLinkedQueue<Throwable>()
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> failures += e })
     private val servers = mutableListOf<ToolServer>()
 
     /** The sockets [serve] bound, closed after each test whether or not a server took them. */
@@ -231,6 +239,26 @@ class TaskRoutingTest {
     }
 
     @Test
+    @Timeout(TEST_TIMEOUT_S)
+    fun `a phone that fails to stop the task answers an internal error, and nothing reaches the server's scope`() {
+        phone.task("t9", Phase.Running(1, 1)).cancelGate = { throw IOException("stop not recorded") }
+        val port = serve()
+        val answer = exchange(port, Http.call(TaskTools.CANCEL, """{"taskId":"t9"}"""))
+        val events = answer.events()
+        assertEquals(1, events.size, answer.body)
+        assertEquals(
+            INTERNAL_ERROR,
+            events
+                .single()
+                .getValue("error")
+                .jsonObject
+                .getValue("code")
+                .jsonPrimitive.int,
+        )
+        assertEquals(emptyList<String>(), failures.map { it.javaClass.name })
+    }
+
+    @Test
     fun `the server checks the tools the dispatcher took, not the caller's list changed since`() {
         val own = McpTool.of(read)
         val tasks = TaskTools.listed(client.config)
@@ -304,3 +332,4 @@ private const val CHUNK = 4096
 private const val BACKLOG = 16
 private const val TEST_TIMEOUT_S = 60L
 private const val CLOSE_LIMIT_MS = 20_000L
+private const val INTERNAL_ERROR = -32603

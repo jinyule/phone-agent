@@ -25,7 +25,8 @@ public interface PhoneTasks {
     /**
      * The task [id] when the computer started it (`task_run`, or the task its phone tool calls run
      * in) and it is still the phone's current task; else `null`, as for a task the user started on
-     * the phone, or one left behind when the user opened a new task.
+     * the phone, or one left behind when the user opened a new task. Throws only
+     * [java.io.IOException], when the phone cannot tell; the call then gets an internal error.
      */
     public fun find(id: TaskId): TaskHandle?
 }
@@ -113,7 +114,10 @@ public interface TaskHandle {
     /**
      * Stops the task's current run as the user's stop would (`StopCause.USER`), and returns once
      * it is stopped. The computer's tool task ends for good instead (its next call opens a new
-     * one), and the server does not pause for it.
+     * one), and the server does not pause for it. Throws [java.io.IOException] when the stop could
+     * not be completed (its record could not be written, say): whether the run stopped is then
+     * unknown, and the call gets an internal error. Throws nothing else but
+     * [kotlinx.coroutines.CancellationException].
      */
     public suspend fun cancel()
 }

@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 internal class FakePhone : PhoneTasks {
     var outcome: TaskRunOutcome = TaskRunOutcome.Busy
     var gate: suspend () -> Unit = {}
+
+    /** Told each id [find] is asked for, before it answers: may throw, as a phone that cannot tell would. */
+    var onFind: (TaskId) -> Unit = {}
     val runs = mutableListOf<TaskRunRequest>()
     val found = mutableListOf<TaskId>()
     private val tasks = mutableMapOf<TaskId, FakeTask>()
@@ -39,6 +42,7 @@ internal class FakePhone : PhoneTasks {
 
     override fun find(id: TaskId): TaskHandle? {
         found += id
+        onFind(id)
         return tasks[id]
     }
 }

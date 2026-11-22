@@ -54,9 +54,11 @@ internal enum class TaskRefusal(
  *   is asked again then, before the report is read: a task it no longer gives (the user opened a
  *   new task while the call waited) is answered as one it never gave ([TaskTexts.noTask]).
  * - A report is one JSON object, the call's structured content, and its text content serialized.
- *   Its phase is read before its log ([TaskReport.of]); a log that cannot be read is an internal
- *   error, since nothing else may stand in for it, and so is a log of another task than the handle's
- *   (a handle that breaks its contract): nothing of that log is sent.
+ *   Its phase is read before its log ([TaskReport.of]); a log of another task than the handle's (a
+ *   handle that breaks its contract) is an internal error: nothing of that log is sent.
+ * - A phone that fails the call, [PhoneTasks.find], [TaskHandle.cancel] or [TaskHandle.log]
+ *   throwing an [IOException], gets an internal error too, with nothing of the failure: there is no
+ *   report, since nothing else may stand in for it, and nothing reaches the server's scope.
  * - A refusal ([TaskTexts], [ClientTexts.paused]) is an error result with its fixed text, sent only
  *   once its line is in the client's audit file, else an internal error. Its line names the task only for
  *   [TaskRunOutcome.ClientBusy], whose id the refusal gives; never the call's arguments.
@@ -70,12 +72,21 @@ internal class TaskCalls(
     private val schemas = TaskTools.listed(client.config).associate { it.def.name to it.def.parameters }
 
     /** [call], one of the [TaskTools], under way. */
-    fun submit(call: McpOutcome.Call): ClientCall =
-        TaskCall(
-            scope.async { answer(call) },
-            readOnly =
-                call.tool in READ_ONLY,
-        )
+    fun submit(call: McpOutcome.Call): ClientCall {
+        val work = scope.async { answered(call) }
+        return TaskCall(work, readOnly = call.tool in READ_ONLY)
+    }
+
+    /** [answer], or an internal error when the phone failed it. */
+    private suspend fun answered(call: McpOutcome.Call): ClientAnswer =
+        try {
+            answer(call)
+        } catch (
+            @Suppress("SwallowedException") failed: IOException,
+        ) {
+            // The phone could not find, stop or read the task: no report, and its message may name files.
+            INTERNAL
+        }
 
     private suspend fun answer(call: McpOutcome.Call): ClientAnswer {
         val args = call.arguments
@@ -160,15 +171,7 @@ internal class TaskCalls(
         timedOut: Boolean?,
     ): ClientAnswer {
         val phase = handle.phase.value
-        val log =
-            try {
-                handle.log()
-            } catch (
-                @Suppress("SwallowedException") unreadable: IOException,
-            ) {
-                // A log that cannot be read has no report; its message may name files.
-                return INTERNAL
-            }
+        val log = handle.log()
         // Another task's log: the handle broke its contract, and nothing of that log is sent.
         val own = log.header.taskId == handle.id
         return if (own) reported(TaskReport.of(log, phase).copy(timedOut = timedOut)) else INTERNAL
