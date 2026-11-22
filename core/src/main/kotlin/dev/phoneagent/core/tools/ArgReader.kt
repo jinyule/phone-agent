@@ -17,7 +17,8 @@ import kotlinx.serialization.json.longOrNull
  * required ones; [finish] turns the problems into one message the model can act on.
  *
  * Lenient where it is unambiguous: JSON `null` counts as absent, numbers and booleans may come as
- * strings, `@e5` / `e5` / `5` all name element `e5`. Unknown argument names are problems.
+ * strings, `@e5` and `e5` both name element `e5` (a bare number names none). Unknown argument
+ * names are problems.
  */
 internal class ArgReader(
     private val args: JsonObject,
