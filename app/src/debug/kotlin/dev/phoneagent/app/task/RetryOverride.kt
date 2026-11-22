@@ -4,8 +4,13 @@ import android.content.Context
 import dev.phoneagent.app.debug.DebugRetries
 
 /**
- * How many times the app's tasks retry a failed request: in debug builds, the count the debug model
- * configuration last saved ([DebugRetries]), `null` when it saved none (the product's default).
- * Reads a file. Release builds have their own, which never overrides.
+ * [models] (what a task reads of the saved settings) and how many times the task retries a failed
+ * request, as one generation: in debug builds, the count the debug model configuration saved with
+ * those settings ([DebugRetries.withCount]), `null` when it saved none (the product's default).
+ * Waits while a debug request runs; reads a file. Release builds have their own, which never
+ * overrides.
  */
-internal fun retryOverride(context: Context): Int? = DebugRetries.of(context).read()
+internal suspend fun <T> withRetryOverride(
+    context: Context,
+    models: suspend () -> T,
+): Pair<T, Int?> = DebugRetries.of(context).withCount(models)

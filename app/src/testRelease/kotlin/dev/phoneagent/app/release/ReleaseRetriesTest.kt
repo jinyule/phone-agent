@@ -3,8 +3,9 @@ package dev.phoneagent.app.release
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.phoneagent.app.task.retryOverride
-import org.junit.Assert.assertNull
+import dev.phoneagent.app.task.withRetryOverride
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -16,10 +17,10 @@ class ReleaseRetriesTest {
 
     @Test
     fun aReleaseBuildNeverOverridesTheRetries() {
-        assertNull(retryOverride(context))
+        assertEquals("models" to null, runBlocking { withRetryOverride(context) { "models" } })
         val left = File(context.noBackupFilesDir, "debug/retries")
         checkNotNull(left.parentFile).mkdirs()
         left.writeText("0")
-        assertNull(retryOverride(context))
+        assertEquals("models" to null, runBlocking { withRetryOverride(context) { "models" } })
     }
 }

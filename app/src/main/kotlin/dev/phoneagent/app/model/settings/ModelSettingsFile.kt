@@ -44,9 +44,9 @@ internal class ModelSettingsFile(
         writeAtomically(file, JSON.encodeToString(serializer<ModelSettings>(), settings).toByteArray(Charsets.UTF_8))
     }
 
-    /** Deletes the file: the next load is [SettingsLoad.Empty]. */
+    /** Deletes the file: the next load is [SettingsLoad.Empty]. [IOException] when it cannot, and the file stays. */
     fun reset() {
-        file.delete()
+        Files.deleteIfExists(file.toPath())
     }
 
     companion object {

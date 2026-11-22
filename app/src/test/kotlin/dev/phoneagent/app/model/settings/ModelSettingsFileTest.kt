@@ -3,10 +3,12 @@ package dev.phoneagent.app.model.settings
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /** Reading `model-settings.json` from disk: only a file that is not there means "no settings yet". */
 class ModelSettingsFileTest {
@@ -55,5 +57,22 @@ class ModelSettingsFileTest {
             ),
             loads,
         )
+    }
+
+    @Test
+    fun aResetThatCannotDeleteTheFileFailsAndKeepsIt() {
+        val dir = temp.newFolder()
+        val file = ModelSettingsFile(File(dir, ModelSettingsFile.NAME))
+        file.save(SettingsFixtures.settings())
+        check(dir.setWritable(false, false) && !dir.canWrite()) { "no write permission to take" }
+        try {
+            assertThrows(IOException::class.java) { file.reset() }
+        } finally {
+            check(dir.setWritable(true, true))
+        }
+        assertEquals(SettingsLoad.Loaded(SettingsFixtures.settings()), file.load())
+        file.reset()
+        assertEquals(SettingsLoad.Empty, file.load())
+        file.reset()
     }
 }

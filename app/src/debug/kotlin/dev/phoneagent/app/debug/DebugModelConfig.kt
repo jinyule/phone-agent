@@ -39,8 +39,10 @@ import kotlinx.serialization.serializer
  * ([DebugModelConfigProvider]). A submitted request goes through the same "test and save" as the
  * form, so every model it names is really called once, and its key ends up in the Keystore-backed
  * store like a typed one. A request that is saved also saves its `retries` in [retries] (none: the
- * product's default) for the tasks started after it. [status] reports how the last request went
- * and never repeats its input, except the request's `nonce` and, once saved, its `retries`.
+ * product's default) for the tasks started after it, the settings and the count as one generation
+ * ([DebugRetries.replace]): a task started meanwhile waits for the request. [status] reports how
+ * the last request went and never repeats its input, except the request's `nonce` and, once saved,
+ * its `retries`.
  *
  * - One request runs at a time. One that arrives while another runs is not run: the status says
  *   `busy` (with the refused request's nonce) until the running one ends with its own outcome and
@@ -48,7 +50,11 @@ import kotlinx.serialization.serializer
  *   replaces a newer request's `receiving`, `busy` or `broken`; only its outcome does.
  * - While the saved settings are broken a request is not run (`settings_broken`); nothing is
  *   saved or deleted. `"reset": true` first deletes the settings and every key, as the UI's reset,
- *   and the saved `retries`.
+ *   and the saved `retries`; settings that cannot be deleted end the request as `error`, with
+ *   nothing deleted and no model called.
+ * - A request that fails halfway, or saves nothing over a saved count it could not read, leaves no
+ *   count ([DebugRetries.marked]): no task starts, and the status is `error` with `"reason":
+ *   "retries_unsaved"` (a new process's first status too) until a request saves or a reset ends.
  * - Anything unexpected ends the request as `error` with the exception's class only.
  *
  * [scope] is never cancelled while the process lives.
@@ -60,7 +66,7 @@ internal class DebugModelConfig(
 ) {
     /** What [status] says; written only under this object's lock, read without it. */
     @Volatile
-    private var last: JsonObject = state("idle")
+    private var last: JsonObject = if (retries.marked()) unsaved(null) else state("idle")
 
     /** Whether a request runs; changes together with [last] when it ends (both under this object's lock). */
     private var running = false
@@ -107,19 +113,15 @@ internal class DebugModelConfig(
             null
         } else {
             scope.launch(failures(nonce)) {
-                if (request.reset) {
-                    services.reset()
-                    retries.write(null)
-                } else {
-                    services.reload()
-                }
-                var shown = started
                 val outcome =
-                    services.testAndSave(request.form()) { model ->
-                        shown = progress(shown, state("running", nonce) { put("model", model.value) })
+                    retries.replace(request.reset, request.retries) {
+                        if (request.reset) services.reset() else services.reload()
+                        var shown = started
+                        services.testAndSave(request.form()) { model ->
+                            shown = progress(shown, state("running", nonce) { put("model", model.value) })
+                        }
                     }
-                if (outcome is SetupOutcome.Saved) retries.write(request.retries)
-                finish(report(outcome, request))
+                finish(if (retries.marked()) unsaved(nonce) else report(outcome, request))
             }
         }
     }
@@ -150,7 +152,12 @@ internal class DebugModelConfig(
         CoroutineExceptionHandler { _, failure ->
             // Only the class: a message can quote the request, key included.
             Log.w(TAG, "request failed (${failure.javaClass.name})")
-            finish(state("error", nonce) { put("class", failure.javaClass.name) })
+            finish(
+                state("error", nonce) {
+                    put("class", failure.javaClass.name)
+                    if (retries.marked()) put("reason", RETRIES_UNSAVED)
+                },
+            )
         }
 
     /** The request in [bytes], or `null` with the status set to where it broke (never what it held). */
@@ -273,6 +280,11 @@ private fun checkOf(check: ModelCheck): JsonObject =
             }
         }
     }
+
+/** The status while no count is saved ([DebugRetries.marked]), after the request with [nonce]. */
+private fun unsaved(nonce: String?): JsonObject = state("error", nonce) { put("reason", RETRIES_UNSAVED) }
+
+private const val RETRIES_UNSAVED = "retries_unsaved"
 
 /** A status: [name], the request's [nonce] when it has one, and [more]. */
 private fun state(

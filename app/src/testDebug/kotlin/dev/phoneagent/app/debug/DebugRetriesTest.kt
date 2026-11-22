@@ -1,7 +1,14 @@
 package dev.phoneagent.app.debug
 
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.agent.RetryInterceptor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -79,7 +86,80 @@ class DebugRetriesTest {
         assertTrue(file.isDirectory)
     }
 
+    @Test
+    fun aRequestLeavesTheCountThatGoesWithTheSettingsItLeft() {
+        retries.write(0)
+        val left =
+            listOf(
+                Triple(false, NOT_SAVED, COUNT),
+                Triple(false, SAVED, COUNT),
+                Triple(false, NOT_SAVED, null),
+                Triple(true, NOT_SAVED, OTHER),
+                Triple(true, SAVED, OTHER),
+                Triple(false, SAVED, null),
+            ).map { (reset, outcome, count) ->
+                runBlocking { retries.replace(reset, count) { outcome } }
+                retries.read()
+            }
+        assertEquals(listOf(0, COUNT, COUNT, null, OTHER, null), left)
+    }
+
+    @Test
+    fun aRequestThatFailsHalfwayLeavesAMarkUntilARequestSavesOrAResetEnds() {
+        retries.write(1)
+        runBlocking {
+            retries.replace(reset = false, retries = 2) {
+                assertTrue(retries.marked())
+                assertThrows(IllegalStateException::class.java) { retries.read() }
+                NOT_SAVED
+            }
+        }
+        assertEquals(1 to false, retries.read() to retries.marked())
+        assertThrows(IOException::class.java) {
+            runBlocking { retries.replace(reset = false, retries = 2) { throw IOException("refused") } }
+        }
+        assertTrue(retries.marked())
+        assertThrows(IllegalStateException::class.java) { retries.read() }
+        runBlocking { retries.replace(reset = false, retries = 2) { NOT_SAVED } }
+        assertTrue(retries.marked())
+        runBlocking { retries.replace(reset = false, retries = 2) { SAVED } }
+        assertEquals(2, retries.read())
+
+        file.writeText("zero")
+        runBlocking { retries.replace(reset = false, retries = 2) { NOT_SAVED } }
+        assertTrue(retries.marked())
+        runBlocking { retries.replace(reset = true, retries = COUNT) { NOT_SAVED } }
+        assertEquals(null to false, retries.read() to retries.marked())
+    }
+
+    @Test
+    fun aTaskOnTheSameFileWaitsWhileARequestRuns() {
+        retries.write(1)
+        runBlocking {
+            val inside = CompletableDeferred<Unit>()
+            val letGo = CompletableDeferred<Unit>()
+            launch {
+                retries.replace(reset = false, retries = COUNT) {
+                    inside.complete(Unit)
+                    letGo.await()
+                    SAVED
+                }
+            }
+            withTimeout(WAIT_MS) { inside.await() }
+            val task = async { DebugRetries(File(file.path)).withCount { "models" } }
+            assertNull(withTimeoutOrNull(EARLY_MS) { task.await() })
+            letGo.complete(Unit)
+            assertEquals("models" to COUNT, withTimeout(WAIT_MS) { task.await() })
+        }
+    }
+
     private companion object {
         const val PRODUCT = RetryInterceptor.DEFAULT_MAX_RETRIES
+        const val COUNT = 3
+        const val OTHER = 2
+        const val WAIT_MS = 10_000L
+        const val EARLY_MS = 300L
+        val NOT_SAVED: SetupOutcome = SetupOutcome.SettingsBroken
+        val SAVED: SetupOutcome = SetupOutcome.Saved(SettingsFixtures.settings(), emptyList())
     }
 }

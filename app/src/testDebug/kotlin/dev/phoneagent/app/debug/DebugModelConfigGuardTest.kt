@@ -92,7 +92,11 @@ class DebugModelConfigGuardTest {
     fun anUnexpectedFailureIsReportedWithItsClassOnly() {
         cipher.sealFailure = IllegalStateException("sk-test-in-a-message-not-a-real-key")
         val status = submit(request())
-        assertEquals(mapOf("state" to "error", "class" to "java.lang.IllegalStateException"), status.fields())
+        // It failed halfway, so its retries are not saved either: a fixed reason, no message.
+        assertEquals(
+            mapOf("state" to "error", "class" to "java.lang.IllegalStateException", "reason" to "retries_unsaved"),
+            status.fields(),
+        )
         cipher.sealFailure = null
         assertEquals("passed", submit(request()).str("state"))
     }

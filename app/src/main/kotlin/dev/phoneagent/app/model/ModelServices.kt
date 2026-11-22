@@ -93,7 +93,10 @@ internal class ModelServices(
             }
         }
 
-    /** Deletes the settings and every key, then loads (finding none): the only way out of broken settings. */
+    /**
+     * Deletes the settings and every key, then loads (finding none): the only way out of broken
+     * settings. Settings that cannot be deleted are an `IOException`, and nothing is deleted.
+     */
     suspend fun reset(): SettingsState =
         lock.withLock {
             withContext(io) { file.reset() }
