@@ -97,7 +97,9 @@ public interface ClientCall {
     /**
      * Suspends until the call is answered. Cancelling the caller only stops the wait. A call that
      * ran gives its result once: asked again, it is answered with an internal error, never with
-     * another call's result.
+     * another call's result. An answer cancelled while it reads the result's images has used the
+     * result up: asked again, the call is answered with an internal error too (one cancelled while
+     * it reads the log has not). The server asks each call once.
      */
     public suspend fun answer(): ClientAnswer
 
