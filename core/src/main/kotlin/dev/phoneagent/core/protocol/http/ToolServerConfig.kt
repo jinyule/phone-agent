@@ -11,7 +11,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * @property maxBodyBytes the largest request body, 4 KiB – 4 MiB; a larger `Content-Length` is 413.
  * @property maxConnections connections served at once, 1–16; past them, see [maxTurnedAway]. A server
  *   needs at least its tasks' `queueLimit` + 2: a stream for each queued call, one for the running
- *   call, one for a notification ([ToolServer] fails to construct otherwise).
+ *   call, one for a notification ([ToolServer] fails to construct otherwise). The task-level calls'
+ *   streams are not in that least number: a `task_wait` holds one up to its timeout, so a client
+ *   that keeps such streams open while its queue is full may be turned away.
  * @property maxTurnedAway connections past [maxConnections] answered 503 at once, 1–16; one more is
  *   closed without an answer. With them the server's threads are bounded: [threads].
  * @property headerDeadlineMs how long a request's head may take from its first byte, 1–60 s: one

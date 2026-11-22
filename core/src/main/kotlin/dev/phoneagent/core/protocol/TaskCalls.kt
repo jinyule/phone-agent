@@ -46,7 +46,9 @@ internal enum class TaskRefusal(
  *   [ClientConfig]) first.
  * - `task_run`: refused while the server is paused ([ClientTasks.paused]: the user stopped the
  *   computer), else
- *   [PhoneTasks.run]; started, it is answered with the task's report.
+ *   [PhoneTasks.run]; started, it is answered with the task's report. A task that started but whose
+ *   report cannot be read is an internal error too (below), so the computer learns no task id: it
+ *   can neither follow nor cancel that task.
  * - `task_status`, `task_wait`, `task_cancel` take only a task [PhoneTasks.find] gives, so only one
  *   the computer started and the phone still has; they are answered with its report once
  *   [TaskHandle.cancel] returned, or the wait ended: the task no longer [Phase.Running] (done,
