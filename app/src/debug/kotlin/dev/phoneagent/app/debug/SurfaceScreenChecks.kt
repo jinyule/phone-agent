@@ -122,7 +122,12 @@ internal object SurfaceScreenChecks {
         shot?.release()
     }
 
-    /** Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back. */
+    /**
+     * Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back.
+     * The search page belongs to another app and may come up after the tap has settled, so the
+     * screen is read again until it shows a text field, for at most [READ_WAIT_MS]; the tap's
+     * outcome and how long the field took are noted.
+     */
     suspend fun type(
         port: AndroidScreen?,
         steps: SelfCheckSteps,
@@ -134,9 +139,13 @@ internal object SurfaceScreenChecks {
             steps.fail("type", "no screen or no search: ${top?.let(::describeScreen)}")
             return
         }
-        port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
-        val page = port.snapshot()
+        val tapped = port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
+        val start = TimeSource.Monotonic.markNow()
+        val page = untilTextField(port)
+        val ms = start.elapsedNow().inWholeMilliseconds
         val field = page.find { it.role == ElementRole.INPUT }
+        val found = if (field == null) "no text field after $ms ms" else "text field after $ms ms"
+        steps.note("tap search: ${describeOutcome(tapped)}; $found")
         val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id, judged = null) }
         steps.check(
             "type",
@@ -146,6 +155,18 @@ internal object SurfaceScreenChecks {
         val read = port.snapshot().find { it.role == ElementRole.INPUT }
         steps.check("read back", read?.value == text, "field value ${read?.value}")
         backTo(port, top.pkg)
+    }
+
+    /** The first read that shows a text field, or the last read once [READ_WAIT_MS] passed without one. */
+    private suspend fun untilTextField(port: AndroidScreen): ScreenSnapshot {
+        var page = port.snapshot()
+        withTimeoutOrNull(READ_WAIT_MS) {
+            while (page.find { it.role == ElementRole.INPUT } == null) {
+                delay(READ_POLL_MS)
+                page = port.snapshot()
+            }
+        }
+        return page
     }
 
     /** BACK until [pkg] is on top again, at most [MAX_BACKS] times: one more would leave the app. */
