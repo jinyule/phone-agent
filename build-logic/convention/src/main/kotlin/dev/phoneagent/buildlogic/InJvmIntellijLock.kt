@@ -1,5 +1,8 @@
 package dev.phoneagent.buildlogic
 
+import com.android.build.gradle.internal.lint.AndroidLintAnalysisTask
+import com.android.build.gradle.internal.lint.AndroidLintTask
+import com.android.build.gradle.tasks.ExtractAnnotations
 import com.diffplug.gradle.spotless.SpotlessDiagnoseTask
 import com.diffplug.gradle.spotless.SpotlessTask
 import dev.detekt.gradle.Detekt
@@ -12,14 +15,16 @@ import org.gradle.api.services.BuildServiceParameters
 import org.gradle.kotlin.dsl.withType
 
 /**
- * Held by every task that starts IntelliJ inside the Gradle JVM: detekt's tasks and Spotless's
- * formatting and diagnose tasks (ktlint). At most one holder runs at a time.
+ * Held by the tasks that start IntelliJ inside the Gradle JVM, by type: Spotless's `SpotlessTask` and
+ * `SpotlessDiagnoseTask` (ktlint); detekt's `Detekt`, `DetektCreateBaselineTask` and
+ * `DetektGenerateConfigTask`; AGP's `AndroidLintAnalysisTask`, `AndroidLintTask` and
+ * `ExtractAnnotations` (lint). At most one holder runs at a time.
  *
  * ktlint 1.8.0 sets the JVM-wide system property `idea.config.path` while it starts and clears it
- * again afterwards when it was unset. detekt's start-up sets that property only when it is unset and
- * reads it again a moment later; when ktlint's clear falls in between, detekt fails with "Could not
- * find installation home path", and every later detekt task in that JVM with "Could not initialize
- * class ...PluginEnabler".
+ * again afterwards when it was unset. detekt and lint set that property only when it is unset and
+ * read it again a moment later; when ktlint's clear falls in between, the task fails with "Could not
+ * find (the) installation home path", and every later task that uses the same `PluginEnabler` class
+ * (same class loader) fails with "Could not initialize class ...PluginEnabler".
  */
 abstract class InJvmIntellijLock : BuildService<BuildServiceParameters.None>
 
@@ -50,4 +55,18 @@ internal fun Project.spotlessHoldsInJvmIntellijLock() {
     val lock = inJvmIntellijLock()
     tasks.withType<SpotlessTask>().configureEach { usesService(lock) }
     tasks.withType<SpotlessDiagnoseTask>().configureEach { usesService(lock) }
+}
+
+/**
+ * Every task of this Android project that runs lint holds [InJvmIntellijLock]: these are the types
+ * that hand work to lint (analysis; report, fix and baseline; a library's annotation extraction).
+ * AGP runs that work inside this JVM unless `android.experimental.runLintInProcess` is false, which
+ * this build does not set. The first two types are AGP-internal: an AGP release that moves or renames
+ * them fails this file's compilation instead of silently dropping the lock.
+ */
+internal fun Project.androidLintHoldsInJvmIntellijLock() {
+    val lock = inJvmIntellijLock()
+    tasks.withType<AndroidLintAnalysisTask>().configureEach { usesService(lock) }
+    tasks.withType<AndroidLintTask>().configureEach { usesService(lock) }
+    tasks.withType<ExtractAnnotations>().configureEach { usesService(lock) }
 }

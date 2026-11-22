@@ -30,6 +30,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             pluginManager.apply("com.android.application")
             pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
             pluginManager.apply(QualityConventionPlugin::class.java)
+            androidLintHoldsInJvmIntellijLock()
 
             val version = AppVersion.parse(providers.gradleProperty("phoneagent.versionName").get())
             extensions.configure<ApplicationExtension> {
@@ -87,6 +88,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
         with(target) {
             pluginManager.apply("com.android.library")
             pluginManager.apply(QualityConventionPlugin::class.java)
+            androidLintHoldsInJvmIntellijLock()
 
             extensions.configure<LibraryExtension> {
                 configureAndroidCommon(this)
