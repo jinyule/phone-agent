@@ -1,20 +1,18 @@
 package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.assembly.ProductConfig
+import dev.phoneagent.core.assembly.assembleClient
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.protocol.McpExchanges.meta
-import dev.phoneagent.core.screen.ScreenFormatter
 import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.testing.Golden
-import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.tool.ScreenForm
-import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tool.putScreenPart
-import dev.phoneagent.core.tools.PhaseOneTools
 import dev.phoneagent.core.tools.SystemPrompt
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -28,15 +26,12 @@ import org.junit.jupiter.api.Test
 /**
  * The MCP surface a model on the computer reads (prompt-surface/mcp/, see [Golden]): the
  * instructions, the tool list in both eras, and what the server answers to typical and malformed
- * requests. The tools are the phone group and `hand_to_user`, the set the computer's task exposes.
+ * requests. The tools and the instructions are the ones the product's assembly gives the server.
  */
 class McpSurfaceTest {
-    private val exposed =
-        PhaseOneTools
-            .create(ScreenFormatter(lexicon = Screens.LEXICON))
-            .filter { it.group == ToolGroup.PHONE || it.def.name == "hand_to_user" }
-            .map(McpTool::of)
-    private val instructions = McpInstructions.text(McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT))
+    private val client = assembleClient(ProductConfig(setOf("dev.phoneagent"), setOf("PhoneAgent")))
+    private val exposed = client.listed
+    private val instructions = client.instructions
     private val dispatcher = McpDispatcher(exposed, instructions, Implementation("phoneagent", "test"))
 
     @OptIn(ExperimentalSerializationApi::class)
