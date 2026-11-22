@@ -751,14 +751,21 @@ class ToolServerTest {
 
     private fun eventually(check: () -> Boolean) = settles("the slot is free again", check)
 
-    /** Waits up to 10 s for [check] to hold, then asserts it does. */
+    /**
+     * Waits up to 10 s for [check] to hold, then asserts the result of its last run. [check] is not run
+     * again once it holds: a check that opens a connection takes a permit the server gives back later.
+     */
     private fun settles(
         what: String,
         check: () -> Boolean,
     ) {
         val until = System.nanoTime() + 10_000_000_000
-        while (!check() && System.nanoTime() < until) Thread.sleep(20)
-        assertTrue(check(), what)
+        var held = check()
+        while (!held && System.nanoTime() < until) {
+            Thread.sleep(20)
+            held = check()
+        }
+        assertTrue(held, what)
     }
 }
 
