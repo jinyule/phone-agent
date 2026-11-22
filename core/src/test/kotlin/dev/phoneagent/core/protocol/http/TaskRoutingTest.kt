@@ -14,10 +14,16 @@ import dev.phoneagent.core.protocol.TaskRunOutcome
 import dev.phoneagent.core.protocol.TaskRunRequest
 import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.testing.FakeTool
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -25,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -97,6 +104,18 @@ class TaskRoutingTest {
                 if (n > 0) read.write(chunk, 0, n)
             }
             Http.answers(read.toString(Charsets.UTF_8)).single()
+        }
+
+    /** A new connection that has sent [request] and reads nothing yet. */
+    private fun open(
+        port: Int,
+        request: String,
+    ): Socket =
+        Socket(loopback, port).also {
+            it.soTimeout = SOCKET_TIMEOUT_MS
+            it.getOutputStream().write(
+                request.replace("Host: 127.0.0.1:${Http.PORT}", "Host: 127.0.0.1:$port").toByteArray(),
+            )
         }
 
     private fun Http.Answer.result(): JsonObject = events().single().getValue("result").jsonObject
@@ -173,6 +192,45 @@ class TaskRoutingTest {
     }
 
     @Test
+    @Timeout(TEST_TIMEOUT_S)
+    fun `closing the server cancels a task_run under way and ends a task_wait`() {
+        val task = phone.task("t1", Phase.Running(1, 1))
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        phone.gate = {
+            entered.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        val port = serve()
+        val waiting = open(port, Http.call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":60000}"""))
+        val running = open(port, Http.call(TaskTools.RUN, """{"prompt":"a"}""", id = 2))
+        try {
+            runBlocking {
+                withTimeout(CLOSE_LIMIT_MS) {
+                    entered.await()
+                    task.phaseFlow.subscriptionCount.first { it == 1 }
+                }
+            }
+            servers.single().close()
+            runBlocking {
+                assertNotNull(withTimeoutOrNull(CLOSE_LIMIT_MS) { cancelled.await() }, "the run was cancelled")
+                assertNotNull(
+                    withTimeoutOrNull(CLOSE_LIMIT_MS) { task.phaseFlow.subscriptionCount.first { it == 0 } },
+                    "the wait ended",
+                )
+            }
+            assertEquals(emptyList<TaskRunRequest>(), phone.runs)
+        } finally {
+            waiting.close()
+            running.close()
+        }
+    }
+
+    @Test
     fun `the server checks the tools the dispatcher took, not the caller's list changed since`() {
         val own = McpTool.of(read)
         val tasks = TaskTools.listed(client.config)
@@ -245,3 +303,4 @@ private const val EXCHANGE_LIMIT_NS = 30_000_000_000L
 private const val CHUNK = 4096
 private const val BACKLOG = 16
 private const val TEST_TIMEOUT_S = 60L
+private const val CLOSE_LIMIT_MS = 20_000L
