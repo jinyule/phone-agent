@@ -36,6 +36,7 @@ import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.QuestionAsked
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
+import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFormat
 import dev.phoneagent.core.session.SessionHeader
@@ -327,6 +328,32 @@ class TaskReportTest {
             assertEquals(2, model.requests.size)
             assertEquals(2, TaskReport.of(SessionStore.read(harness.files), runtime.phase.value).requests)
         }
+
+    @Test
+    fun `a completed turn without a reply of its own has no answer, not an earlier turn's`() {
+        val codec = SessionCodec()
+        val written =
+            log(
+                TaskStarted(SecurityLevel.STANDARD, unattended = false),
+                *completedTurn(1, "第一轮的回答"),
+                TurnStarted(2),
+                TurnEnded(2, TurnEndReason.COMPLETED),
+            )
+        val text =
+            buildString {
+                appendLine(codec.encodeHeader(written.header))
+                written.records.forEach { appendLine(codec.encode(it)) }
+            }
+        val report = TaskReport.of(codec.read(text.encodeToByteArray()), Phase.Done)
+        assertEquals(TurnEndReason.COMPLETED, report.turnEnd)
+        assertNull(report.answer)
+        val unopened =
+            log(
+                AssistantMessage(1, PROVIDER, MODEL, listOf(Part.Text("哪一轮的？")), StopReason.END_TURN),
+                TurnEnded(1, TurnEndReason.COMPLETED),
+            )
+        assertNull(TaskReport.of(unopened, Phase.Done).answer, "a turn the log does not open holds no reply")
+    }
 
     @Test
     fun `on the wire - one compact object, every field there but timedOut, which task_wait sets`() {

@@ -42,7 +42,8 @@ import kotlinx.serialization.serializer
  * @property stopCause why its run stopped, while [state] is [State.STOPPED]; else `null`.
  * @property turnEnd how its last turn ended; `null` while that turn is open, or before the first.
  * @property answer the last turn's final answer when it ended [TurnEndReason.COMPLETED] (the text of
- *   the reply that ended it), its summary when it ended [TurnEndReason.END_NOT_DONE]; else `null`.
+ *   the reply that ended it: the last reply between its `turn/start` and its `turn/end`, `null` with
+ *   none there), its summary when it ended [TurnEndReason.END_NOT_DONE]; else `null`.
  * @property steps the steps of the whole task (`step/start` records).
  * @property requests the main requests of the whole task, only those the log confirms, counted as
  *   the token statistics count them (`tokenStats`): each complete reply, each failed attempt, each
@@ -149,14 +150,15 @@ public data class TaskReport(
             phase: Phase,
         ): TaskReport {
             val records = log.records
-            val ended = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event as? TurnEnded
+            val end = records.indexOfLast { it.event is TurnStarted || it.event is TurnEnded }
+            val ended = records.getOrNull(end)?.event as? TurnEnded
             return TaskReport(
                 taskId = log.header.taskId,
                 state = stateOf(phase),
                 waitingFor = (phase as? Phase.Waiting)?.let { waitingOf(it, records) },
                 stopCause = (phase as? Phase.Stopped)?.let { stopOf(it.cause) },
                 turnEnd = ended?.reason,
-                answer = ended?.let { answerOf(it, records) },
+                answer = ended?.let { answerOf(it, turnBefore(records, end)) },
                 steps = records.count { it.event is StepStarted },
                 requests = mainRequests(records),
                 startedAt = log.header.createdAt,
@@ -213,14 +215,23 @@ public data class TaskReport(
                 StopCause.ERROR -> Stop.ERROR
             }
 
+        /** The records of the turn that ends at index [end]: those after its `turn/start`; none without one. */
+        private fun turnBefore(
+            records: List<SessionRecord>,
+            end: Int,
+        ): List<SessionRecord> {
+            val start = records.subList(0, end).indexOfLast { it.event is TurnStarted }
+            return if (start < 0) emptyList() else records.subList(start + 1, end)
+        }
+
         /**
-         * The answer of a turn that [ended]: its summary for END_NOT_DONE; for COMPLETED, the text
-         * of the reply that ended it, the last `assistant/message` (no turn was open since);
+         * The answer of a turn that [ended], whose records are [turn]: its summary for END_NOT_DONE;
+         * for COMPLETED, the text of the reply that ended it, the turn's last `assistant/message`;
          * nothing for any other end.
          */
         private fun answerOf(
             ended: TurnEnded,
-            records: List<SessionRecord>,
+            turn: List<SessionRecord>,
         ): String? =
             when (ended.reason) {
                 TurnEndReason.END_NOT_DONE -> {
@@ -228,7 +239,7 @@ public data class TaskReport(
                 }
 
                 TurnEndReason.COMPLETED -> {
-                    val reply = records.lastOrNull { it.event is AssistantMessage }?.event as? AssistantMessage
+                    val reply = turn.lastOrNull { it.event is AssistantMessage }?.event as? AssistantMessage
                     reply?.let(::textOf)
                 }
 
