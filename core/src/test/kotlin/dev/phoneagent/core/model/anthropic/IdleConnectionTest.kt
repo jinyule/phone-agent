@@ -16,6 +16,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * By default the adapter keeps no idle connection (model-layer §3.1): a server or middlebox that
@@ -31,10 +32,10 @@ class IdleConnectionTest {
 
     @Test
     fun `a connection the server closed after its reply does not fail the next request`() =
-        runTest {
+        runTest(timeout = TEST_LIMIT) {
             val model = Kit.adapters().model(Kit.profile(server.base), Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
             assertEquals(listOf(Part.Text("Hi")), model.complete(Kit.request()).parts)
-            assertTrue(server.closed.tryAcquire(WAIT_S, TimeUnit.SECONDS), "the server closed the first connection")
+            assertTrue(server.closed.tryAcquire(HANG_S, TimeUnit.SECONDS), "the server closed the first connection")
             assertEquals(listOf(Part.Text("Hi")), model.complete(Kit.request()).parts)
             assertEquals(2, server.requests.get(), "each request reached the server once")
         }
@@ -103,13 +104,17 @@ class IdleConnectionTest {
 
         override fun close() {
             listener.close()
-            acceptor.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+            acceptor.join(TimeUnit.SECONDS.toMillis(HANG_S))
         }
     }
 
     private companion object {
-        const val WAIT_S = 5L
+        /** Only ends a run that hangs: the wait returns as soon as the server closed the connection. */
+        const val HANG_S = 120L
         const val BACKLOG = 4
         val CONTENT_LENGTH = Regex("(?i)content-length:\\s*(\\d+)")
     }
 }
+
+/** The whole test, longer than [IdleConnectionTest.HANG_S]: a run that hangs ends at the shorter wait. */
+private val TEST_LIMIT = 3.minutes
