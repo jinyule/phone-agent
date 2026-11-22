@@ -105,7 +105,12 @@ class TaskControllerTest {
             assertEquals(1, starts)
             assertEquals(listOf("open settings"), task.run.followups)
             assertEquals(
-                TaskView(ChatState.of(task.log, Phase.Idle), handed = 1, mainDisplay = SurfacePlan.Main(reason = null)),
+                TaskView(
+                    ChatState.of(task.log, Phase.Idle),
+                    handed = 1,
+                    mainDisplay = SurfacePlan.Main(reason = null),
+                    task = TASK,
+                ),
                 tasks.view.value,
             )
 

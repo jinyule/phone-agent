@@ -8,6 +8,7 @@ import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionRecord
@@ -114,6 +115,8 @@ internal enum class TaskProblem {
  *   the user; `null` on an agent display or without a task.
  * @property returned the command whose start the user cancelled, for the composer to take back,
  *   until the next command.
+ * @property task the current task's id, `null` without a task; its prompts' ids count anew in each
+ *   task, so a prompt is named by both.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -124,6 +127,7 @@ internal data class TaskView(
     val question: StartQuestion? = null,
     val mainDisplay: SurfacePlan.Main? = null,
     val returned: String? = null,
+    val task: TaskId? = null,
 ) {
     /** Whether the task has work: a command on its way, a turn open, or a run that runs or waits. */
     val busy: Boolean
@@ -426,7 +430,7 @@ internal class TaskController(
         watching?.cancel()
         session = task
         runtime = next
-        current.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main) }
+        current.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main, task = next.id) }
         val job = Job(scope.coroutineContext[Job])
         watching = job
         val shown = CoroutineScope(scope.coroutineContext + job)

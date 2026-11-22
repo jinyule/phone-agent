@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.TASK
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
@@ -19,6 +20,7 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -28,6 +30,7 @@ import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffStarted
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
@@ -54,7 +57,12 @@ import org.robolectric.android.controller.ServiceController
 class HandoffNoticeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val task = FakeTask()
-    private val tasks = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { task.started }
+
+    /** The task after [task], once the user starts a new one; its prompts count from 1 again. */
+    private val later = FakeTask(id = TaskId("task-2"))
+    private val launched = ArrayDeque(listOf(task, later))
+    private val tasks =
+        TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { launched.removeFirst().started }
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val first = PromptId("prompt-1")
     private val second = PromptId("prompt-2")
@@ -73,21 +81,25 @@ class HandoffNoticeTest {
             .startCommand(0, 1)
             .also { idle() }
 
-    /** The service of a task with work, its turn open. */
-    private fun working(): ServiceController<TaskService> {
-        tasks.send("a")
+    /** The service of a task with work, its turn open: [on], the task the command [text] goes to. */
+    private fun working(
+        on: FakeTask = task,
+        text: String = "a",
+    ): ServiceController<TaskService> {
+        tasks.send(text)
         idle()
-        task.append(TurnStarted(1))
-        task.append(command("a"))
+        on.append(TurnStarted(1))
+        on.append(command(text))
         return started()
     }
 
     private fun waitForHandoff(
         id: PromptId,
         kind: HandoffKind = HandoffKind.LOGIN,
+        on: FakeTask = task,
     ) {
-        task.append(HandoffStarted(id, kind, "$MARKER log in to the mail", ToolCallId("call-$id")))
-        task.run.phase.value = Phase.Waiting(WaitReason.HANDOFF, id)
+        on.append(HandoffStarted(id, kind, "$MARKER log in to the mail", ToolCallId("call-$id")))
+        on.run.phase.value = Phase.Waiting(WaitReason.HANDOFF, id)
         idle()
     }
 
@@ -168,19 +180,56 @@ class HandoffNoticeTest {
     }
 
     @Test
-    fun anActionWhoseDataIsNotAPromptAnswersNothing() {
+    fun anActionOfTheTaskBeforeAnswersNothingInTheNextOneEvenForAHandoffOfTheSameId() {
+        val service = working()
+        waitForHandoff(first)
+        val old = checkNotNull(handoffShown())
+        task.append(TurnEnded(1, TurnEndReason.COMPLETED))
+        task.run.phase.value = Phase.Done
+        idle()
+        service.destroy()
+        tasks.newTask()
+        idle()
+        task.run.phase.value = Phase.Stopped(StopCause.USER)
+        idle()
+
+        working(later, "b")
+        waitForHandoff(first, on = later)
+        val current = checkNotNull(handoffShown())
+        started(old.intentOf(0))
+        started(current.intentOf(1))
+
+        assertEquals("only the next task's own action", listOf(first to UserReply.Decline), later.run.answers)
+        assertEquals(emptyList<Pair<PromptId, UserReply>>(), task.run.answers)
+    }
+
+    @Test
+    fun anActionWhoseDataNamesNoValidTaskAndPromptAnswersNothing() {
         working()
         waitForHandoff(first)
         val done = checkNotNull(handoffShown()).intentOf(0)
         val scheme = checkNotNull(done.data?.scheme)
+        val own = TASK.value
+        val long = "x".repeat(LONG_ID)
 
         started(Intent(done).setData(null))
-        started(Intent(done).setData(Uri.fromParts(scheme, " ", null)))
-        started(Intent(done).setData(Uri.fromParts(scheme, "prompt-1$BELL", null)))
-        started(Intent(done).setData(Uri.fromParts("other", first.value, null)))
-        started(Intent(done).setData(Uri.fromParts(scheme, "x".repeat(LONG_ID), null)))
+        started(Intent(done).setData(Uri.fromParts("other", first.value, own)))
+        val wrong =
+            listOf(
+                " " to own,
+                "prompt-1$BELL" to own,
+                long to own,
+                first.value to null,
+                first.value to " ",
+                first.value to "task-1$BELL",
+                first.value to long,
+            )
+        for ((prompt, named) in wrong) started(Intent(done).setData(Uri.fromParts(scheme, prompt, named)))
+        val answeredByThem = task.run.answers.toList()
+        started(done)
 
-        assertEquals(emptyList<Pair<PromptId, UserReply>>(), task.run.answers)
+        assertEquals(emptyList<Pair<PromptId, UserReply>>(), answeredByThem)
+        assertEquals("the notification's own action", listOf(first to UserReply.HandoffDone), task.run.answers)
     }
 
     @Test

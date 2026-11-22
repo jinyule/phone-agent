@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
  *
  * While the task waits for a handoff, a second notification ([HandoffNotice]) asks the user to do
  * the step; its actions start this service with [ACTION_HANDOFF_DONE] or [ACTION_HANDOFF_DECLINE],
- * which answer that handoff only while the task still waits for it.
+ * which answer that handoff only while the same task still waits for it.
  *
  * The wake lock is renewed on every change of the task, each time for [WAKE_MS], longer than any
  * wait for the user ([LoopConfig] defaults), so it lapses only for a task that shows no change at
@@ -97,23 +97,23 @@ class TaskService : Service() {
     }
 
     /**
-     * Answers with [reply] the handoff [intent] names, when the task waits for that very handoff;
-     * else (an earlier prompt, another kind, none valid) nothing.
+     * Answers with [reply] the handoff [intent] names, when the task waits for that very handoff:
+     * the same task, the same prompt; else (an earlier task's or prompt's, another kind, none
+     * valid) nothing.
      */
     private fun answerHandoff(
         tasks: TaskController,
         intent: Intent,
         reply: UserReply,
     ) {
-        val id = handoffPromptOf(intent) ?: return
-        val waiting =
-            tasks.view.value.chat
-                ?.waitingFor as? PendingPrompt.Handoff
-        if (waiting?.id == id) tasks.answer(id, reply)
+        val named = handoffPromptOf(intent) ?: return
+        val view = tasks.view.value
+        val waiting = view.chat?.waitingFor as? PendingPrompt.Handoff
+        if (view.task == named.task && waiting?.id == named.prompt) tasks.answer(named.prompt, reply)
     }
 
     private fun shown(view: TaskView) {
-        handoffs.show(view.chat?.waitingFor as? PendingPrompt.Handoff)
+        handoffs.show(view.task, view.chat?.waitingFor as? PendingPrompt.Handoff)
         if (!view.busy) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -133,7 +133,7 @@ class TaskService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        handoffs.show(null)
+        handoffs.show(null, null)
         if (wakeLock.isHeld) wakeLock.release()
         val tasks = Tasks.of(this)
         if (tasks.view.value.busy) tasks.stop(StopCause.SHUTDOWN)
