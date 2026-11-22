@@ -14,7 +14,8 @@ import org.junit.jupiter.params.provider.EnumSource
 /**
  * A token after a format or control character, or in quotes, as a provider's error shows it:
  * `Bearer`, then a format or control character or a quote, then a token this request did not send
- * (model-layer §2 rule 4). In a message field, an error object without one (written back, its escapes escaped
+ * (model-layer §2 rule 4); and a token after a run of bearer words whose last word ends in a format
+ * character. In a message field, an error object without one (written back, its escapes escaped
  * again), an error page that is not JSON, and (the quote only: HTTP refuses control characters in
  * a header) a redirect target. The token is masked; the words around it stay.
  */
@@ -41,6 +42,9 @@ class BearerGapErrorTest {
         ZERO_WIDTH_SPACE("Bearer${point(0x200B)}$TOKEN", "Bearer${point(0x200B)}***"),
         FILE_SEPARATOR("Bearer${point(0x001C)}$TOKEN", "Bearer${point(0x001C)}***"),
         QUOTED("Bearer \"$TOKEN\"", "Bearer ***\""),
+
+        /** A run of bearer words, the last ending in a format character: the token after it. */
+        AFTER_A_RUN("Bearer Bearer${point(0x200B)} $TOKEN", "Bearer ***"),
     }
 
     /** One case: [shape] in [place]. */
@@ -52,10 +56,12 @@ class BearerGapErrorTest {
         MESSAGE_ZWSP(Place.MESSAGE, Shape.ZERO_WIDTH_SPACE),
         MESSAGE_FS(Place.MESSAGE, Shape.FILE_SEPARATOR),
         MESSAGE_QUOTED(Place.MESSAGE, Shape.QUOTED),
+        MESSAGE_AFTER_A_RUN(Place.MESSAGE, Shape.AFTER_A_RUN),
         NO_MESSAGE_MVS(Place.NO_MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         NO_MESSAGE_ZWSP(Place.NO_MESSAGE, Shape.ZERO_WIDTH_SPACE),
         NO_MESSAGE_FS(Place.NO_MESSAGE, Shape.FILE_SEPARATOR),
         NO_MESSAGE_QUOTED(Place.NO_MESSAGE, Shape.QUOTED),
+        NO_MESSAGE_AFTER_A_RUN(Place.NO_MESSAGE, Shape.AFTER_A_RUN),
         ERROR_PAGE_MVS(Place.ERROR_PAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         ERROR_PAGE_ZWSP(Place.ERROR_PAGE, Shape.ZERO_WIDTH_SPACE),
         ERROR_PAGE_FS(Place.ERROR_PAGE, Shape.FILE_SEPARATOR),

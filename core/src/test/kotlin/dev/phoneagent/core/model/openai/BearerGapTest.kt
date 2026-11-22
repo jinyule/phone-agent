@@ -92,6 +92,44 @@ class BearerGapTest {
         )
     }
 
+    /**
+     * A bearer word of a run that ends in gap characters (word ends are ASCII): they are its gap, so
+     * the run goes on and the token after it is masked. [text] masks to [masked].
+     */
+    enum class RunWordEndingInAGap(
+        val text: String,
+        val masked: String,
+    ) {
+        ZERO_WIDTH_SPACE("Bearer Bearer${text(0x200B)} tok rest", "Bearer *** rest"),
+        FILE_SEPARATOR("Bearer Bearer${text(0x001C)} tok rest", "Bearer *** rest"),
+        TAG_SPACE("Bearer Bearer${text(0xE0020)} tok rest", "Bearer *** rest"),
+        UNASSIGNED_GREEK("Bearer Bearer${text(0x0378)} tok rest", "Bearer *** rest"),
+        NO_BREAK_SPACE("Bearer Bearer${text(0x00A0)} tok rest", "Bearer *** rest"),
+        FORBEARER("Bearer forbearer${text(0x200B)} tok rest", "Bearer *** rest"),
+        DOUBLE_QUOTED("Bearer Bearer${text(0x200B)}\"tok\" rest", "Bearer ***\" rest"),
+        DOUBLE_QUOTED_AFTER_FORMAT_GAPS(
+            "Bearer${text(0x200B)}Bearer${text(0x200B)}\"tok\" rest",
+            "Bearer${text(0x200B)}***\" rest",
+        ),
+        SINGLE_QUOTED("Bearer Bearer${text(0x200B)}'tok' rest", "Bearer ***' rest"),
+        TWO_IN_ONE_WORD("Bearer Bearer${text(0x200B)}Bearer${text(0x200B)} tok rest", "Bearer *** rest"),
+
+        /** A token still ends at ASCII whitespace: a gap character inside it is part of it. */
+        GAP_INSIDE_THE_TOKEN("Bearer abc${text(0x00A0)}def rest", "Bearer *** rest"),
+
+        /** Text after the gap characters makes the word no bearer word: it is the token. */
+        TEXT_AFTER_THE_GAP("Bearer Bearer${text(0x200B)}tok rest", "Bearer *** rest"),
+    }
+
+    @ParameterizedTest
+    @EnumSource(RunWordEndingInAGap::class)
+    fun `a bearer word that ends in gap characters goes on the run`(case: RunWordEndingInAGap) {
+        assertAll(
+            { assertEquals(case.masked, SHAPES.text(case.text), "text") },
+            { assertEquals(case.masked, SHAPES.quote(case.text), "quote") },
+        )
+    }
+
     /** Model-layer §2, known gaps: without a gap after the word, nothing is masked. */
     @Test
     fun `a token right after the word is not masked`() {
@@ -155,6 +193,11 @@ class BearerGapTest {
         QUOTED_TOKENS({ "Bearer 'tok' ".repeat(N) }, { "Bearer ***' ".repeat(N) }),
         RUN_WITH_FORMAT_GAPS({ ("Bearer " + text(0x200B)).repeat(N) + "tok" }, { "Bearer " + text(0x200B) + "***" }),
         RUN_THEN_QUOTE({ "Bearer ".repeat(N) + "\"tok\"" }, { "Bearer ***\"" }),
+        RUN_ENDING_IN_GAPS({ ("Bearer" + text(0x200B) + " ").repeat(N) + "tok" }, { "Bearer" + text(0x200B) + " ***" }),
+        LONG_GAP_ENDING_A_RUN_WORD(
+            { "Bearer Bearer" + text(0x200B).repeat(N) + " tok rest" },
+            { "Bearer *** rest" },
+        ),
     }
 
     /**

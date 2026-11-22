@@ -46,14 +46,16 @@ class BearerRunTest {
     private companion object {
         /**
          * The rule as a regular expression: after a bearer word a [GAP], skipped whole; a word ends
-         * at ASCII whitespace or `"',;` and is taken whole; a token that opens with a quote, after any
-         * backslashes, runs to the next same quote (kept) or the end, and is a token only when
-         * something stands between. The stack it takes grows with the run.
+         * at ASCII whitespace or `"',;` and is taken whole; a word of the run ends in `bearer` and
+         * then gap characters ([WORD_GAP]), which are its gap, or in `bearer` right before ASCII
+         * whitespace; a token that opens with a quote, after any backslashes, runs to the next same
+         * quote (kept) or the end, and is a token only when something stands between. The stack it
+         * takes grows with the run.
          */
         val RULE =
             Regex(
                 "(?i)(bearer$GAP++)" +
-                    "(?:$WORD*+(?<=bearer)(?=[$ASCII_SPACES])$GAP++)*" +
+                    "(?:$WORD*?bearer(?:$WORD_GAP++(?!$WORD)|(?=[$ASCII_SPACES]))$GAP*+)*" +
                     "(?:$BACKSLASHES*+(?:\"[^\"]++|'[^']++)|$WORD++)",
             )
 
@@ -69,6 +71,9 @@ class BearerRunTest {
 
         /** What stands between a bearer word and its token: White_Space, format, control, unassigned. */
         const val GAP = "[$UNICODE_SPACES\\p{Cf}\\p{Cc}\\p{Cn}]"
+
+        /** A gap character that is part of a word: any but ASCII whitespace. */
+        const val WORD_GAP = "[$UNICODE_SPACES\\p{Cf}\\p{Cc}\\p{Cn}&&[^$ASCII_SPACES]]"
 
         /** A backslash, as a regex: what may stand before a token's opening quote. */
         const val BACKSLASHES = "\\\\"

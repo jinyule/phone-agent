@@ -176,11 +176,13 @@ internal class Redactor(
  * format character newer than a platform's Unicode data is gap there too. A word is a run of
  * characters other than ASCII whitespace (space, tab, line feed, vertical tab, form feed, carriage
  * return), `"`, `'`, `,` and `;`, so a token with other White_Space, format or control characters
- * inside is masked whole: each the stricter reading of the two platforms (model-layer §2). A token
- * that opens with `"` or `'`, after any backslashes (`\"`), is quoted: it runs to the next same
- * quote, which stays, or to the end of the text, whatever it holds (`Bearer "x y"` shows
- * `Bearer ***"`); with nothing before that quote it is no token. No gap, no token: `Bearer"x"` is
- * shown. One pass, in constant stack depth however long the run.
+ * inside is masked whole: each the stricter reading of the two platforms (model-layer §2). A
+ * bearer word of a run may end in gap code points, as word ends are ASCII: they are its gap, so
+ * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. A token that opens with `"` or `'`, after any
+ * backslashes (`\"`), is quoted: it runs to the next same quote, which stays, or to the end of the
+ * text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`); with nothing before that quote it
+ * is no token. No gap, no token: `Bearer"x"` is shown. One pass, in constant stack depth however
+ * long the run.
  */
 private fun maskBearer(text: String): String {
     val masked = StringBuilder(text.length)
@@ -234,14 +236,24 @@ private fun String.quotedEnd(from: Int): Int {
     return if (close > open + 1) close else NO_TOKEN
 }
 
-/** Whether the word from [start] to [end] ends in `bearer` and a gap follows it. */
+/**
+ * Whether the word from [start] to [end] is a bearer word of a run: it ends in `bearer` and then
+ * gap code points, which are its gap, or it ends in `bearer` and a gap follows it.
+ */
 private fun String.isRunWord(
     start: Int,
     end: Int,
-): Boolean =
-    end - start >= SCHEME.length &&
-        gapEnd(end) > end &&
-        regionMatches(end - SCHEME.length, SCHEME, 0, SCHEME.length, ignoreCase = true)
+): Boolean {
+    var stem = end
+    while (stem > start) {
+        val point = Character.codePointBefore(this, stem)
+        if (!isGap(point)) break
+        stem -= Character.charCount(point)
+    }
+    return stem - start >= SCHEME.length &&
+        (stem < end || gapEnd(end) > end) &&
+        regionMatches(stem - SCHEME.length, SCHEME, 0, SCHEME.length, ignoreCase = true)
+}
 
 private fun String.wordEnd(from: Int): Int {
     var end = from
