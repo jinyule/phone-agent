@@ -50,8 +50,10 @@ import kotlin.time.TimeSource
  * @property tools the phase-1 tools' timeouts and waits.
  * @property loop the loop's limits, timeouts and texts.
  * @property prune what client pruning keeps of old tool results (phase1 §3.8 "客户端裁剪").
- * @property retries how many times a failed request is retried within a step ([RetryInterceptor]),
- *   >= 0; 0 fails the turn at the first failure, a rate limit included.
+ * @property retries how many times [RetryInterceptor] retries a failed request within a step, >= 0;
+ *   at 0 it retries nothing, so a rate limit fails the turn at once. It bounds that interceptor
+ *   only: the recoveries after it (a stale thinking signature, a context overflow) retry on their
+ *   own conditions whatever it is.
  */
 public data class ProductConfig(
     val ownPackages: Set<String>,
@@ -109,10 +111,10 @@ public class ProductAssembly internal constructor(
     public val plan: RequestPlan = RequestPlan(model, SystemPrompt.BLOCKS, registry.manifest)
 
     /**
-     * The loop's extensions: the defaults (retrying failed requests [ProductConfig.retries] times,
-     * recovering from a stale thinking signature) with client pruning ([withClientPruning]) at the
-     * main model's context window (`capabilities.contextTokens`), keeping what
-     * [ProductConfig.prune] keeps.
+     * The loop's extensions: the defaults ([RetryInterceptor] retrying a failed request up to
+     * [ProductConfig.retries] times, then the recovery from a stale thinking signature, which retries
+     * on its own condition) with client pruning ([withClientPruning]) at the main model's context
+     * window (`capabilities.contextTokens`), keeping what [ProductConfig.prune] keeps.
      */
     public val interceptors: Interceptors =
         Interceptors(requestError = listOf(RetryInterceptor(maxRetries = config.retries), ReasoningDropRecovery()))
