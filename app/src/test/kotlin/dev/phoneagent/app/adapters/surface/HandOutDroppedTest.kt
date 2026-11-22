@@ -103,8 +103,29 @@ class HandOutDroppedTest {
         helper.top[display] = 79
         helper.packagesOf[79] = listOf("com.news")
         helper.othersOn.remove(display)
+        helper.unknownTop.remove(display)
         surfaces.takeBack(surfaces.handToUser(task, HandoffKind.OTHER))
         return "$dropped; after com.news's handoff: helper ${helper.muted}"
+    }
+
+    /**
+     * com.picker's page on com.mail's task 77, alone on the agent display, handed over from a
+     * caller cancelled at its move, then com.news handed over and taken back, as [droppedThenNews]
+     * tells it. [afterMove] sees each helper call of the hand-out from the move on, before it is
+     * answered.
+     */
+    private suspend fun TestScope.pickerDroppedThenNews(afterMove: (call: String, display: Int) -> Unit): String {
+        val surfaces = surfaces()
+        val display = surfaces.ready(task).displayId
+        surfaces.started(task, "com.mail")
+        surfaces.started(task, "com.picker")
+        helper.top[display] = 77
+        helper.packagesOf[77] = listOf("com.picker", "com.mail")
+        var moved = false
+        return droppedThenNews(surfaces, display, moved = 77) { call ->
+            if (call == "moveTask 77 0") moved = true
+            if (moved) afterMove(call, display)
+        }
     }
 
     private fun show(
@@ -212,7 +233,7 @@ class HandOutDroppedTest {
     @Test
     fun theTaskOnTopWhenTheHelperReadsIsTheOneMovedWithItsPackages() =
         runTest {
-            // 77 on top before and after, com.video's 78 only as the helper reads the list; the
+            // 77 on top before and after, com.video's 78 only as the hand-out reads the list; the
             // task in its answer is the one moved, with its own packages.
             val surfaces = surfaces()
             val display = surfaces.ready(task).displayId
@@ -222,10 +243,12 @@ class HandOutDroppedTest {
             helper.packagesOf[77] = listOf("com.mail")
             helper.packagesOf[78] = listOf("com.video")
             show(display, "com.mail")
+            var read = false
 
             val line =
                 droppedThenNews(surfaces, display, moved = 78) { call ->
-                    if (call == "taskOnTop $display") {
+                    if (call == "taskOnTop $display" && !read) {
+                        read = true
                         helper.top[display] = 78
                         helper.othersOn[display] = setOf("com.mail")
                     }
@@ -334,6 +357,50 @@ class HandOutDroppedTest {
             )
         }
 
+    @Test
+    fun aPackageATaskLeftOnTheDisplayUsesWhenTheHandOutIsDroppedStaysMuted() =
+        runTest {
+            // As 77 is moved out, task 76 comes to the top of the agent display with a page of
+            // com.mail: what the hand-out read before the move did not have it.
+            val got =
+                pickerDroppedThenNews { call, display ->
+                    if (call == "moveTask 77 0") {
+                        helper.top[display] = 76
+                        helper.packagesOf[76] = listOf("com.mail")
+                    }
+                }
+
+            assertEquals(
+                "got null, moves [moveTask 77 0], muted for the task [com.mail]; " +
+                    "after com.news's handoff: helper {com.mail=true, com.picker=false, com.news=true}",
+                got,
+            )
+        }
+
+    @Test
+    fun aDroppedHandOutAfterWhichTheHelperCannotTellTheDisplaysTasksForgetsNothing() =
+        runTest {
+            val got =
+                pickerDroppedThenNews { call, display ->
+                    if (call == "moveTask 77 0") helper.unknownTop += display
+                }
+
+            assertEquals(DROPPED_KEPT_ALL, got)
+        }
+
+    @Test
+    fun aDroppedHandOutWhoseLookAtTheDisplaysTasksIsNotAnsweredForgetsNothing() =
+        runTest {
+            val got =
+                pickerDroppedThenNews { call, display ->
+                    if (call == "taskOnTop $display") {
+                        throw HelperCallException("$call: the helper is gone", IllegalStateException("gone"))
+                    }
+                }
+
+            assertEquals(DROPPED_KEPT_ALL, got)
+        }
+
     private fun appWindow(
         pkg: String,
         display: Int,
@@ -342,5 +409,10 @@ class HandOutDroppedTest {
     private companion object {
         const val WIDTH = 1000
         const val HEIGHT = 2000
+
+        /** What [pickerDroppedThenNews] tells when nothing is forgotten: both muted again in the end. */
+        const val DROPPED_KEPT_ALL =
+            "got null, moves [moveTask 77 0], muted for the task [com.mail, com.picker]; " +
+                "after com.news's handoff: helper {com.mail=true, com.picker=true, com.news=true}"
     }
 }

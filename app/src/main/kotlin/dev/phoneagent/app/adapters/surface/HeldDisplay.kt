@@ -5,6 +5,7 @@ import android.view.Display
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.app.helper.TopTask
 import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
@@ -41,7 +42,7 @@ internal class HeldDisplay(
     /**
      * What the app of the last hand-out took along ([TaskMoves.handOut]), read by the helper with
      * its task in one answer. Forgotten with those muted when its task was moved back once the user
-     * keeps it ([kept]), but for those another task on the display had then.
+     * keeps it ([kept]), but for those another task on the display had then or has at that time.
      */
     @Volatile
     var carried: Carried = Carried.NONE
@@ -102,12 +103,39 @@ internal class HeldDisplay(
     /**
      * The app of the handoff, Android task [taskId], stays with the user: forgets what it took along,
      * [carried] and those muted when it was moved back here, as [taken] does, keeping those another
-     * task on the display had when it was handed out ([Carried.shared]).
+     * task on the display had when it was handed out ([Carried.shared]) and those a task on it has
+     * now. Which those are the helper is asked again here, under the lock, as the tasks on the
+     * display may have changed since the hand-out; when it cannot tell, or does not answer, none is
+     * forgotten. What a task starts using after that answer is not seen.
      */
     fun kept(taskId: Int) {
         val took = carried
-        taken(taskId, took.packages, keep = took.shared)
+        synchronized(muted) {
+            val inUse = inUseHere()
+            val keep = if (inUse == null) mutedFor[taskId].orEmpty() + took.packages else took.shared + inUse
+            taken(taskId, took.packages, keep)
+        }
         carried = Carried.NONE
+    }
+
+    /**
+     * The packages of the tasks on this display now, from one answer of the helper; null when it
+     * cannot tell them ([TopTask.Unknown]) or does not answer.
+     */
+    private fun inUseHere(): Set<String>? {
+        val now =
+            try {
+                helper.taskOnTop(displayId)
+            } catch (unanswered: HelperCallException) {
+                // The helper died or threw: which packages the display's tasks use is not known.
+                Log.w(TAG, "taskOnTop($displayId) was not answered", unanswered)
+                return null
+            }
+        return when (now) {
+            is TopTask.On -> now.packages.toSet() + now.others
+            TopTask.Empty -> emptySet()
+            TopTask.Unknown -> null
+        }
     }
 
     /** The packages muted for the task, in the order they were. */

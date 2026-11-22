@@ -82,7 +82,8 @@ class HandOutQueuedTest {
                 }
 
             assertEquals(
-                "cancelled true, calls [], on main 77, muted {com.mail=false}, handed null, again $NOT_OPEN",
+                "cancelled true, calls [taskOnTop ${display.displayId}], on main 77, muted {com.mail=false}, " +
+                    "handed null, again $NOT_OPEN",
                 "cancelled ${caller.isCancelled}, calls ${helper.calls.drop(before)}, on main ${helper.top[0]}, " +
                     "muted ${helper.muted}, handed ${surfaces.displayOf(task)?.handed}, again $again",
             )

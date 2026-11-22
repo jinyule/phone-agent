@@ -30,7 +30,8 @@ import java.io.IOException
  * moved, which the helper gives with the task in one answer, from one read of the task list
  * ([HeldDisplay.carried]): its base and top activities' packages. A page of a
  * third package between them is not in that answer and stays among the mutes, as does a package
- * another task on the display had in it. Only a failure before the move is a
+ * another task on the display had in it, or has when they are forgotten: the helper is asked again
+ * then, and when it cannot tell, none is forgotten. Only a failure before the move is a
  * [ScreenUnavailableException]; a helper that does not answer the move, or a refused move after
  * which the agent display's top changed, leaves it unknown whether the app moved (a plain
  * [IOException]).
