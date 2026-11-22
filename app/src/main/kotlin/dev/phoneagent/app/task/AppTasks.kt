@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.util.Locale
 import java.util.UUID
@@ -67,7 +68,9 @@ internal fun productConfig(context: Context): ProductConfig {
  *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
- * - the product assembly over it ([assemble]) with this app's [productConfig];
+ * - the product assembly over it ([assemble]) with this app's [productConfig], retrying a failed
+ *   request as many times as a debug build was told to ([retryOverride], read on [work]; release
+ *   builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
  *   analyzer;
  * - the task at [level], attended; its session directory is made here, by the first run.
@@ -122,11 +125,18 @@ internal class AppTaskLauncher(
     ): StartedTask {
         val session = NewSession.of(storage)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
-        val assembly = assemble(model, productConfig(context))
+        val assembly = assemble(model, taskConfig())
         val device = TaskDevice.of(context, plan, task, assembly.analyzer)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
         val started = AppTaskSession(setup, work, plan)
         return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))
+    }
+
+    /** [productConfig], with the retries of [retryOverride] when it has any. */
+    private suspend fun taskConfig(): ProductConfig {
+        val config = productConfig(context)
+        val retries = withContext(work) { retryOverride(context) } ?: return config
+        return config.copy(retries = retries)
     }
 
     /**

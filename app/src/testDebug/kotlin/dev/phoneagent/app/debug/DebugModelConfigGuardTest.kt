@@ -40,7 +40,7 @@ class DebugModelConfigGuardTest {
     private val files by lazy { temp.newFolder("files") }
     private val noBackup by lazy { temp.newFolder("no_backup") }
     private val services by lazy { ModelServices(files, noBackup, cipher) }
-    private val config by lazy { DebugModelConfig(services) }
+    private val config by lazy { DebugModelConfig(services, DebugRetries(File(temp.newFolder("debug"), "retries"))) }
     private val settingsFile get() = File(files, ModelSettingsFile.NAME)
     private val keyDir get() = File(noBackup, "credentials")
 

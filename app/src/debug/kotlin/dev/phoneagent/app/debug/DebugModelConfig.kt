@@ -11,6 +11,7 @@ import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.ui.settings.stepsOf
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProviderPresets
@@ -37,21 +38,24 @@ import kotlinx.serialization.serializer
  * Debug-only model configuration for emulators and eval runs, without the UI
  * ([DebugModelConfigProvider]). A submitted request goes through the same "test and save" as the
  * form, so every model it names is really called once, and its key ends up in the Keystore-backed
- * store like a typed one. [status] reports how the last request went and never repeats its input,
- * except the request's `nonce`.
+ * store like a typed one. A request that is saved also saves its `retries` in [retries] (none: the
+ * product's default) for the tasks started after it. [status] reports how the last request went
+ * and never repeats its input, except the request's `nonce` and, once saved, its `retries`.
  *
  * - One request runs at a time. One that arrives while another runs is not run: the status says
  *   `busy` (with the refused request's nonce) until the running one ends with its own outcome and
  *   its own nonce. The running request's progress (`running` with the model being checked) never
  *   replaces a newer request's `receiving`, `busy` or `broken`; only its outcome does.
  * - While the saved settings are broken a request is not run (`settings_broken`); nothing is
- *   saved or deleted. `"reset": true` first deletes the settings and every key, as the UI's reset.
+ *   saved or deleted. `"reset": true` first deletes the settings and every key, as the UI's reset,
+ *   and the saved `retries`.
  * - Anything unexpected ends the request as `error` with the exception's class only.
  *
  * [scope] is never cancelled while the process lives.
  */
 internal class DebugModelConfig(
     private val services: ModelServices,
+    private val retries: DebugRetries,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     /** What [status] says; written only under this object's lock, read without it. */
@@ -103,13 +107,19 @@ internal class DebugModelConfig(
             null
         } else {
             scope.launch(failures(nonce)) {
-                if (request.reset) services.reset() else services.reload()
+                if (request.reset) {
+                    services.reset()
+                    retries.write(null)
+                } else {
+                    services.reload()
+                }
                 var shown = started
                 val outcome =
                     services.testAndSave(request.form()) { model ->
                         shown = progress(shown, state("running", nonce) { put("model", model.value) })
                     }
-                finish(report(outcome, nonce))
+                if (outcome is SetupOutcome.Saved) retries.write(request.retries)
+                finish(report(outcome, request))
             }
         }
     }
@@ -162,9 +172,10 @@ internal class DebugModelConfig(
 
     private fun report(
         outcome: SetupOutcome,
-        nonce: String?,
-    ): JsonObject =
-        when (outcome) {
+        request: DebugModelRequest,
+    ): JsonObject {
+        val nonce = request.nonce
+        return when (outcome) {
             SetupOutcome.SettingsBroken -> {
                 state("settings_broken", nonce)
             }
@@ -190,9 +201,11 @@ internal class DebugModelConfig(
                 state("passed", nonce) {
                     put("models", checks(outcome.checks))
                     put("credential", credential())
+                    put("retries", request.retries ?: RetryInterceptor.DEFAULT_MAX_RETRIES)
                 }
             }
         }
+    }
 
     /** The status of the saved keys: `NONE` without any, else each key's [CredentialStatus]. */
     private fun credential(): String {
@@ -217,7 +230,7 @@ internal class DebugModelConfig(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: DebugModelConfig(ModelServices.of(app)).also {
+                        ?: DebugModelConfig(ModelServices.of(app), DebugRetries.of(app)).also {
                             instance = app to it
                         }
                 }
@@ -280,11 +293,14 @@ private fun state(
  * {"preset": "deepseek", "auth": "api_key", "apiKey": "…", "models": {"main": "deepseek-chat"}}
  * {"baseUrl": "http://10.0.2.2:11434/v1", "protocol": "OPENAI_CHAT_COMPLETIONS", "auth": "none",
  *  "models": {"main": "qwen3:8b", "vision": "qwen2.5vl:7b"}, "visionImages": true,
- *  "nonce": "eval-17", "reset": true}
+ *  "retries": 0, "nonce": "eval-17", "reset": true}
  * ```
  *
  * @property reset delete the saved settings and every key before this request, as the UI's reset
- *   does: the way out of `settings_broken`.
+ *   does: the way out of `settings_broken`. The saved `retries` go too.
+ * @property retries how many times the app's tasks retry a failed request, in [DEBUG_RETRIES];
+ *   none for the product's default. Saved only with the settings, for the tasks started after:
+ *   an eval run sends 0, so a rate limit fails the turn at once.
  * @property nonce 1 to 64 of `A-Z a-z 0-9 . _ : -`, repeated in every status of this request so a
  *   reader can tell its own outcome from another request's. It is echoed as is: never put
  *   anything secret in it.
@@ -302,10 +318,12 @@ internal class DebugModelRequest(
     val visionImages: Boolean = false,
     val contextTokens: Int? = null,
     val reset: Boolean = false,
+    val retries: Int? = null,
     val nonce: String? = null,
 ) {
     init {
         require(nonce == null || NONCE.matches(nonce)) { "the nonce is 1 to 64 of A-Z a-z 0-9 . _ : -" }
+        require(retries == null || retries in DEBUG_RETRIES) { "retries are in $DEBUG_RETRIES" }
     }
 
     /** The form this request fills in. */
