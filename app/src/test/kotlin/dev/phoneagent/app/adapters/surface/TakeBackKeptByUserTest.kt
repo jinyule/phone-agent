@@ -137,6 +137,32 @@ class TakeBackKeptByUserTest {
         }
 
     @Test
+    fun aTakeBackRefusedWhileTheHelperCannotTellTheDisplaysTasksForgetsNothing() =
+        runTest {
+            // Neither com.mail, which the app took along, nor com.inbox, muted when its task was
+            // moved back, is forgotten.
+            val got =
+                keptAfter { surfaces, ticket, _ ->
+                    val display = ticket.from.displayId
+                    helper.unknownTop += display
+                    val moves = helper.move
+                    helper.move = { taskId, displayId -> taskId != 77 && moves(taskId, displayId) }
+                    val ended =
+                        try {
+                            surfaces.takeBack(ticket)
+                            "taken back"
+                        } catch (refused: ScreenUnavailableException) {
+                            refused.message.orEmpty()
+                        }
+                    helper.move = moves
+                    helper.unknownTop -= display
+                    ended
+                }
+
+            assertEquals("the helper did not move the app back to the agent display, on main 77, $KEPT_ALL", got)
+        }
+
+    @Test
     fun aTakeBackTheHelperRefusedAsItsCallerWasCancelledForgetsTheAppsPackages() =
         runTest {
             // WP14 D PR1 r3 T2 (Codex B2): the refusal comes back on io after the caller, off io,
