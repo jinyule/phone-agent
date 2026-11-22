@@ -13,13 +13,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * The phone's task-level tools over [client]: a task run on the phone with its own main model,
- * which the computer starts, waits for, reads and cancels. Every call returns the task's
- * [TaskReport] ([reportOf]); a refusal is [TaskToolRefused], any other failure an [McpException].
+ * The phone's task-level tools: a task run on the phone with its own main model, which the
+ * computer starts, waits for, reads and cancels. Every call returns the task's [TaskReport].
  */
-internal class PhoneTasks(
-    private val client: McpClient,
-) {
+internal interface TaskTools {
     /**
      * `task_run`: starts a task with the user's [prompt]; [unattended] runs it with nobody to
      * answer, [maxSteps] (when given) caps its steps below the app's own limit.
@@ -28,6 +25,35 @@ internal class PhoneTasks(
         prompt: String,
         unattended: Boolean,
         maxSteps: Int? = null,
+    ): TaskReport
+
+    /** `task_status` of [taskId]. */
+    suspend fun status(taskId: TaskId): TaskReport
+
+    /**
+     * `task_wait` of [taskId]: returns once the task no longer runs (done, idle, stopped or waiting
+     * for the user) or [timeoutMs] (in [TASK_WAIT_MS]) ran out.
+     */
+    suspend fun await(
+        taskId: TaskId,
+        timeoutMs: Long,
+    ): TaskReport
+
+    /** `task_cancel` of [taskId]: stops it and returns once it stopped. */
+    suspend fun cancel(taskId: TaskId): TaskReport
+}
+
+/**
+ * [TaskTools] over [client]: each report read by [reportOf]; a refusal is [TaskToolRefused], any
+ * other failure an [McpException], and a report about another task than the one asked about is one too.
+ */
+internal class PhoneTasks(
+    private val client: McpClient,
+) : TaskTools {
+    override suspend fun run(
+        prompt: String,
+        unattended: Boolean,
+        maxSteps: Int?,
     ): TaskReport =
         call(
             RUN,
@@ -38,14 +64,9 @@ internal class PhoneTasks(
             },
         )
 
-    /** `task_status` of [taskId]. */
-    suspend fun status(taskId: TaskId): TaskReport = call(STATUS, task(taskId), taskId)
+    override suspend fun status(taskId: TaskId): TaskReport = call(STATUS, task(taskId), taskId)
 
-    /**
-     * `task_wait` of [taskId]: returns once the task no longer runs (done, idle, stopped or waiting
-     * for the user) or [timeoutMs] (in [TASK_WAIT_MS]) ran out.
-     */
-    suspend fun await(
+    override suspend fun await(
         taskId: TaskId,
         timeoutMs: Long,
     ): TaskReport {
@@ -60,8 +81,7 @@ internal class PhoneTasks(
         )
     }
 
-    /** `task_cancel` of [taskId]: stops it and returns once it stopped. */
-    suspend fun cancel(taskId: TaskId): TaskReport = call(CANCEL, task(taskId), taskId)
+    override suspend fun cancel(taskId: TaskId): TaskReport = call(CANCEL, task(taskId), taskId)
 
     /** [tool]'s report; when it was asked about [taskId], a report of another task is an [McpException]. */
     private suspend fun call(
