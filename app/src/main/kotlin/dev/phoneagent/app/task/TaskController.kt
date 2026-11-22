@@ -216,11 +216,12 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * command waits for it as for the computer's run.
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
- * opens all wait under the lock, with no time limit, until the stopped run is [Phase.Stopped]. This
- * relies on a stop always getting there in bounded time: the run's work ends when cancelled and
- * its log's close returns (`AgentLoop.shutDown` then sets the phase in a `finally`). A run that
- * never gets there keeps the lock: the commands after it wait for good, the task stays busy, and
- * only ending the process frees it.
+ * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
+ * within its stop deadline (`LoopConfig.stopDeadlineMs`), also when the run's work ignores its
+ * cancellation or its log hangs: it then writes nothing more and leaves the log as a crash leaves
+ * it, and the next command opens the next run as usual, which repairs the log first. Left open
+ * (phase1 §3.7): a write already in a system call at the deadline may still land after the next
+ * run read the log.
  *
  * Threading: [scope] runs on one thread (the main thread in the app), and every method is called
  * there but [claimForClient], which moves there; the controller's state is touched nowhere else.
@@ -350,10 +351,10 @@ internal class TaskController(
     /**
      * Forgets the task unless it is busy, so the next command starts a new one. Its run is stopped
      * first ([StopCause.USER]; a computer's task after pausing the computer) and waited for until
-     * [Phase.Stopped], by when it has closed its log and ended its coroutines; only then is the task
-     * closed ([TaskSession.close]) and does the
-     * view stop following it. A command sent while the run is waited for stays counted
-     * ([TaskView.queued]) and goes to the new task.
+     * [Phase.Stopped], by when it has closed its log and ended its coroutines, or, past the stop
+     * deadline, given them up (its log then takes no more writes); only then is the task closed
+     * ([TaskSession.close]) and does the view stop following it. A command sent while the run is
+     * waited for stays counted ([TaskView.queued]) and goes to the new task.
      */
     fun newTask() {
         scope.launch {

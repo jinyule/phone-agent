@@ -1,0 +1,142 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.app.task
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.agent.AgentSetup
+import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.RequestPlan
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.PromptBlock
+import dev.phoneagent.core.policy.ActionIntent
+import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.IntentResolver
+import dev.phoneagent.core.policy.PolicyEngine
+import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.Clock
+import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionResumed
+import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.TaskStopped
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.testing.FakeChatModel
+import dev.phoneagent.core.testing.FakeTool
+import dev.phoneagent.core.testing.InMemoryStoragePort
+import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ToolGroup
+import dev.phoneagent.core.tool.ToolRegistry
+import dev.phoneagent.core.tool.ToolResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * A stop reaches the app's view within the runtime's deadline, under core's real runtime, when the
+ * run's tool ignores its cancellation: the view shows [Phase.Stopped] at the deadline, though the
+ * log still has the stopped run's turn open. The next command opens the next run, which repairs the
+ * log as after a crash. The tool let go afterwards writes nothing into the log.
+ */
+@RunWith(AndroidJUnit4::class)
+class TaskControllerStopDeadlineTest {
+    private val storage = InMemoryStoragePort()
+    private val entered = CompletableDeferred<Unit>()
+    private val gate = CompletableDeferred<Unit>()
+    private val tool =
+        FakeTool("tap", RiskClass.WRITE, timeoutMs = 3_600_000) { _, _ ->
+            entered.complete(Unit)
+            withContext(NonCancellable) { gate.await() }
+            ToolResult.ok("done")
+        }
+    private val model = FakeChatModel().calls(FakeChatModel.call("c1", "tap")).answers("ok")
+
+    /** The log of the task opened [n]th (from 1). */
+    private fun files(n: Int) = SessionFiles(storage, StoragePath("s$n"))
+
+    /** A controller whose tasks share [model] and [tool]; the task opened nth logs into [files] n. */
+    private fun TestScope.controller(): TaskController {
+        var opened = 0
+        return TaskController(backgroundScope) { scope ->
+            opened++
+            val setup =
+                AgentSetup(
+                    TaskId("t$opened"),
+                    files(opened),
+                    RequestPlan(model, listOf(PromptBlock("identity", "test")), listOf(tool.def)),
+                    ToolRegistry(listOf(tool), ToolGroup.entries),
+                    PolicyEngine { _, _, _ -> Verdict.Allow },
+                    IntentResolver { _, _, _ -> ActionIntent(IntentKind.INPUT) },
+                    clock = Clock { testScheduler.currentTime },
+                    timeSource = testScheduler.timeSource,
+                )
+            val session = AppTaskSession(setup, StandardTestDispatcher(testScheduler), SurfacePlan.Main(reason = null))
+            val settings = TaskStarted(SecurityLevel.STANDARD, unattended = false)
+            StartedTask(session, session.start(SessionId("s$opened"), settings, scope))
+        }
+    }
+
+    /** The phase the view shows, or `null` while it shows no task. */
+    private val TaskController.shownPhase: Phase?
+        get() = view.value.chat?.phase
+
+    /** Sends a command whose tool ignores the stop, stops it, and lets the default deadline pass. */
+    private suspend fun TestScope.stopGivenUp(tasks: TaskController) {
+        tasks.send("tap it")
+        entered.await()
+        runCurrent()
+
+        tasks.stop(StopCause.USER)
+        advanceTimeBy(LoopConfig.DEFAULT_STOP_DEADLINE_MS - 1)
+        runCurrent()
+        assertNotEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
+        val shown = tasks.view.value
+        assertTrue("the stopped run's turn is left open", shown.chat?.openTurn == true)
+        val events = SessionStore.read(files(1)).records.map { it.event }
+        assertTrue("no task/stopped", events.none { it is TaskStopped })
+    }
+
+    @Test
+    fun aRunWhoseToolIgnoresTheStopShowsStoppedAtTheDeadlineAndTheNextCommandOpensTheNextRun() =
+        runTest {
+            val tasks = controller()
+            stopGivenUp(tasks)
+
+            tasks.send("go on")
+            runCurrent()
+            assertEquals(Phase.Done, tasks.shownPhase)
+            gate.complete(Unit)
+            runCurrent()
+            val next = SessionStore.read(files(1)).records.map { it.event }
+            val resumed = next.indexOfFirst { it is SessionResumed }
+            assertEquals(
+                "the turn the stop left open ends FAILED in the repair",
+                TurnEndReason.FAILED,
+                (next[resumed - 1] as TurnEnded).reason,
+            )
+            assertEquals(
+                "the next run's turn ends the log; the tool let go wrote nothing after it",
+                TurnEnded(2, TurnEndReason.COMPLETED),
+                next.last(),
+            )
+        }
+}
