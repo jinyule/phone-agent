@@ -1,5 +1,6 @@
 package dev.phoneagent.core.replay
 
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -75,10 +76,12 @@ enum class SnapshotMode(
          * `null` when it found nothing (no `live.json`, or no commit in it). Fails with
          * [IllegalArgumentException] when only one of [session] and [name] is set, when [mode] is
          * not [RECORD], when [name] is not a fixture's name (lower-case letters and digits joined
-         * by single hyphens: it names a directory next to the others), when only one of [commit]
-         * and [changes] is set or either is set without an import, and when [changes] is neither
-         * a whole number nor [UNKNOWN_COMMIT]; a value is named by its property, never quoted.
+         * by single hyphens: it names a directory next to the others), when [session] is not a path
+         * (a NUL in it, say), when only one of [commit] and [changes] is set or either is set
+         * without an import, and when [changes] is neither a whole number nor [UNKNOWN_COMMIT]; a
+         * value is named by its property, never quoted, and the failure has no cause.
          */
+        @Suppress("SwallowedException") // InvalidPathException quotes the value.
         fun live(
             mode: SnapshotMode,
             session: String?,
@@ -106,7 +109,13 @@ enum class SnapshotMode(
             require(changes == null || changes == UNKNOWN_COMMIT || (count != null && count >= 0)) {
                 "$LIVE_CORE_CHANGES_PROPERTY: expected a whole number or $UNKNOWN_COMMIT"
             }
-            return LiveImport(Path.of(session), name, commit?.let { LiveBuild(it, count) })
+            val path =
+                try {
+                    Path.of(session)
+                } catch (invalid: InvalidPathException) {
+                    throw IllegalArgumentException("$LIVE_SESSION_PROPERTY is not a path")
+                }
+            return LiveImport(path, name, commit?.let { LiveBuild(it, count) })
         }
 
         /** The live import of this test JVM, if any ([live]). */

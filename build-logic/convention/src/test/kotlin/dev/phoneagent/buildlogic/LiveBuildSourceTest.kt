@@ -4,11 +4,13 @@ import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * `phoneagent.session-replay` with a live import, in a real clone laid out as this repository
@@ -234,6 +236,21 @@ class LiveBuildSourceTest {
     }
 
     @Test
+    fun aLiveJsonThatCannotBeReadChecksNothingAndNamesNoPath() {
+        // The test JVM refuses the file by its place; an IOException's message is its path.
+        val base = commit()
+        val session = File(dir, "$MARKED/pulled")
+        pull(base, session)
+        val manifest = File(session, "live.json").toPath()
+        Files.setPosixFilePermissions(manifest, PosixFilePermissions.fromString("---------"))
+        assumeFalse(Files.isReadable(manifest), "this user reads files it may not (root)")
+        val output = runner(session).build().output
+        val args = output.lines().single { it.startsWith("ARGS [") }
+        assertFalse("liveCommit" in args || "liveCoreChanges" in args, args)
+        assertEquals(emptyList<String>(), output.lines().filter { MARKED in it && it != args }, output)
+    }
+
+    @Test
     fun noLiveJsonOrNoFullCommitInItChecksNothing() {
         commit()
         val written = File(dir, "written")
@@ -253,5 +270,10 @@ class LiveBuildSourceTest {
             }
         assertEquals(cells.map { it.first to emptyList<String>() }, got)
         assertFalse(written.exists(), "a value that is not a commit never reaches git")
+    }
+
+    private companion object {
+        /** A directory of the import, as the path an IOException's message would give. */
+        const val MARKED = "synthetic-unreadable-dir-mq"
     }
 }

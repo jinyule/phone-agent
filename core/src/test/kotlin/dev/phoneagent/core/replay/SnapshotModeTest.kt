@@ -2,6 +2,7 @@ package dev.phoneagent.core.replay
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -85,6 +86,16 @@ class SnapshotModeTest {
                 .map { (want, cell) -> want to failure(cell) }
                 .filter { (want, got) -> want !in got || "marker" in got }
         assertEquals(emptyList<Pair<String, String>>(), missed)
+    }
+
+    @Test
+    fun `a live session that is not a path is refused by its property, never quoted and with no cause`() {
+        val failure =
+            assertThrows<IllegalArgumentException> {
+                SnapshotMode.live(SnapshotMode.RECORD, MARKED + Char(0) + "/later", "web-cart")
+            }
+        assertEquals("phoneagent.liveSession is not a path", failure.message)
+        assertNull(failure.cause)
     }
 
     @Test

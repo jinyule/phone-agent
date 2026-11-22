@@ -70,7 +70,7 @@ class LiveLogKeysTest {
                 assertTrue(SPELLED in text && KEY !in text, "the raw text does not hold the key as written")
                 val refused = refusal(dir)
                 val want =
-                    "$NAME: not imported from $dir: ${LiveLogSource.MANIFEST} is not as this build writes it " +
+                    "${LiveLogSource.NOT_IMPORTED}: ${LiveLogSource.MANIFEST} is not as this build writes it " +
                         "(LiveManifest.encode), at ${position(text, text.indexOf(SPELLED))}"
                 assertFalse(KEY.drop(1) in refused, refused)
                 if (refused == want) "as wanted" else refused
@@ -141,7 +141,7 @@ class LiveLogKeysTest {
             assertTrue(inFile in staged, "$cell: the staged scenario.json holds the key")
             val message = failure.message.orEmpty()
             val want =
-                "$NAME: keys of the run are in the staged fixture, $dir untouched: " +
+                "${SessionRecorder.NOT_RECORDED}: keys of the run are in the staged fixture: " +
                     "${ReplayFiles.SCENARIO}: {{credential:1}} 1 time(s); find out how they got there"
             assertEquals(want, message, cell)
             assertFalse(dir.exists(), "$cell: nothing is installed")
@@ -162,7 +162,7 @@ class LiveLogKeysTest {
                 runTest { SessionRecorder.record(this, source, target, temp.resolve("work"), gitleaks()) }
             }
         val want =
-            "$NAME: keys of the run are in the recording, $target untouched: {{credential:1}} 3 time(s); " +
+            "${SessionRecorder.NOT_RECORDED}: keys of the run are in the recording: {{credential:1}} 3 time(s); " +
                 "find out how they got into the phone's log"
         assertEquals(want, failure.message)
         assertFalse(target.exists(), "nothing is installed")

@@ -28,6 +28,9 @@ import java.util.concurrent.TimeUnit
 object Gitleaks {
     private const val TIMEOUT_S = 60L
 
+    /** The warning on stderr when gitleaks is not installed. */
+    private const val NOT_INSTALLED = "gitleaks not installed: the staged fixture is not scanned"
+
     /** An ANSI colour code: `--no-color` covers the findings, not gitleaks' own log lines. */
     private val COLOUR = Regex("\u001B\\[[0-9;]*m")
 
@@ -53,18 +56,17 @@ object Gitleaks {
 
     /**
      * Scans [dir] with the repository's config, using [executable] ([onPath] by default; `null` is
-     * [Scan.NotInstalled]). Fails with [IllegalStateException] when gitleaks fails itself or does
-     * not finish within [timeoutS] seconds: the fixture is then not scanned, which is not the same
-     * as leaks.
+     * [Scan.NotInstalled], with a warning on stderr that names no path: a live recording's staged
+     * fixture is under its name). Fails with [IllegalStateException] when gitleaks fails itself or
+     * does not finish within [timeoutS] seconds: the fixture is then not scanned, which is not the
+     * same as leaks.
      */
     fun scan(
         dir: Path,
         executable: Path? = onPath(),
         timeoutS: Long = TIMEOUT_S,
     ): Scan {
-        val gitleaks =
-            executable
-                ?: return Scan.NotInstalled.also { System.err.println("gitleaks not installed: $dir not scanned") }
+        val gitleaks = executable ?: return Scan.NotInstalled.also { System.err.println(NOT_INSTALLED) }
         val config = Path.of("..", ".gitleaks.toml").takeIf { Files.isRegularFile(it) }
         val command =
             listOf(gitleaks.toString(), "dir", "--verbose", "--redact", "--no-color", "--no-banner") +

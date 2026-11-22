@@ -8,6 +8,7 @@ import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import javax.inject.Inject
@@ -20,8 +21,9 @@ import javax.inject.Inject
  * [UNKNOWN] when it is not a commit of this clone: git resolves it to no commit, or to a commit
  * that is not itself (a tag of that name, or a tag object). `null`, and git is not run, when
  * `live.json` is not a regular file in a directory, either of them a link (nothing is read through
- * one), or has no line [COMMIT_LINE] matches exactly once: the import then refuses the link, or for
- * want of a check, or for the commit itself.
+ * one), cannot be read, or has no line [COMMIT_LINE] matches exactly once: the import then refuses
+ * the link or the file it cannot read, each by its place and never by its path, or refuses for want
+ * of a check, or for the commit itself.
  *
  * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
  * the whole file and refuses unless the commit it names is the one checked here. A value that is
@@ -46,9 +48,16 @@ abstract class LiveBuildSource : ValueSource<String, LiveBuildSource.Parameters>
         val manifest = parameters.manifest.get().asFile
         val path = manifest.toPath()
         if (!Files.isDirectory(path.parent, NOFOLLOW_LINKS) || !Files.isRegularFile(path, NOFOLLOW_LINKS)) return null
+        val text =
+            try {
+                manifest.readText()
+            } catch (unreadable: IOException) {
+                // Its message is the path; the test JVM refuses the file by its place instead.
+                return null
+            }
         val commit =
             COMMIT_LINE
-                .findAll(manifest.readText())
+                .findAll(text)
                 .map { it.groupValues[1] }
                 .singleOrNull()
                 ?: return null

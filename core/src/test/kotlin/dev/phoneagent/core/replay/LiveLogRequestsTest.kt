@@ -398,7 +398,7 @@ class LiveLogRequestsTest {
         val context = seqOf(log) { it is UserMessage && it.kind == UserMessageKind.RUNTIME_CONTEXT }
         assertTrue(log.records.single { it.event is AssistantAttempt }.seq < context, "the hook ran after the attempt")
         val dir = pulled(log)
-        assertEquals("$NAME: not imported from $dir: seq $context: $BEYOND", refusal(dir))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $context: $BEYOND", refusal(dir))
     }
 
     @Test
@@ -440,7 +440,7 @@ class LiveLogRequestsTest {
             observeTap.take(close) + reply.copy(seq = reply.seq + 1) +
                 observeTap.drop(close).map { it.copy(seq = it.seq + 1) }
         val dir = pulled(observeTapLog.copy(records = records))
-        assertEquals("$NAME: not imported from $dir: seq ${reply.seq + 1}: ${twice(attempt)}", refusal(dir))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${reply.seq + 1}: ${twice(attempt)}", refusal(dir))
     }
 
     @Test
@@ -458,7 +458,7 @@ class LiveLogRequestsTest {
         val got =
             cells.mapValues { (_, cell) ->
                 val dir = pulled(observeTapLog.copy(records = cell.first))
-                (cell.second?.let { "$NAME: not imported from $dir: $it" } ?: "loaded") to refusal(dir)
+                (cell.second?.let { "${LiveLogSource.NOT_IMPORTED}: $it" } ?: "loaded") to refusal(dir)
             }
         assertEquals(emptyMap<String, Pair<String, String>>(), got.filterValues { (want, refused) -> want != refused })
     }

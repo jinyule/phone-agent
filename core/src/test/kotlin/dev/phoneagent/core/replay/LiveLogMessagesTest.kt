@@ -25,9 +25,9 @@ import kotlin.io.path.writeText
 
 /**
  * What a refusal of the live import says (WP11 design §7.2): where (a line and column, a seq, a
- * request, a path of the manifest's own fields) and a fixed reason, never the input's text, its
- * field names or a parser's message, and never a key, the import's name and directory included.
- * Each cell puts a synthetic marker where the refusal is; the marker must not come back.
+ * path of the manifest's own fields) and a fixed reason; never the input's text, its field names,
+ * anything of a parser's or a script's message, the import's name or directory, or a key. Each
+ * cell puts a synthetic marker where the refusal is; the marker must not come back.
  */
 class LiveLogMessagesTest {
     @TempDir
@@ -94,7 +94,7 @@ class LiveLogMessagesTest {
                         pulled().also { it.resolve("$MARK.txt").writeText("x") }
                     },
                 "not JSON" to
-                    Cell("live.json is not JSON, at line 6, column") {
+                    Cell("live.json is not JSON") {
                         pulled(manifestText = { it.replace(description, "\"description\": \"run with $MARK\",") })
                     },
                 "an unknown field" to
@@ -179,7 +179,7 @@ class LiveLogMessagesTest {
                         pulled(session = { it.replace(turn, "$turn\"ignorable\":false,") })
                     },
                 "the user side" to
-                    Cell("the user side (UserScript) cannot be given again, at seq 3") {
+                    Cell("the user side (UserScript) cannot be given again: IllegalArgumentException") {
                         pulled(session = { log ->
                             edited(log, 3) { event ->
                                 val spliced = event as InboxSpliced
@@ -189,12 +189,12 @@ class LiveLogMessagesTest {
                         })
                     },
                 "the model side" to
-                    Cell("the model side (ModelScript) cannot be given again, at request #1") {
+                    Cell("the model side (ModelScript) cannot be given again: IllegalArgumentException") {
                         val other = { event: SessionEvent -> (event as AssistantMessage).copy(model = ModelId(MARK)) }
                         pulled(session = { log -> edited(log, 9, other) })
                     },
                 "the device side" to
-                    Cell("the device side (DeviceScript) cannot be given again, at seq 19") {
+                    Cell("the device side (DeviceScript) cannot be given again: IllegalArgumentException") {
                         pulledFixture(temp, pruned, session = { log ->
                             edited(log, 19) { (it as ScreenFrame).copy(snapshotId = SnapshotId(MARK)) }
                         })
@@ -222,14 +222,15 @@ class LiveLogMessagesTest {
     }
 
     @Test
-    fun `a key in the import's name or directory is redacted`() {
-        val dir = Files.createDirectory(temp.resolve("pulled-$KEY"))
+    fun `neither the import's name nor its directory is in a refusal, nor a key in them`() {
+        val dir = Files.createDirectory(temp.resolve("pulled-$KEY-$MARK"))
         Files.list(pulled()).use { it.toList() }.forEach { Files.move(it, dir.resolve(it.fileName)) }
         dir.resolve("notes.txt").writeText("x")
-        val refused = refusal(dir, name = KEY)
-        assertTrue(refused.startsWith("{{credential:1}}: not imported from "), refused)
-        assertTrue("pulled-{{credential:1}}" in refused, refused)
-        assertFalse(KEY in refused, refused)
+        val refused = refusal(dir, name = "$KEY-$MARK")
+        val want =
+            "${LiveLogSource.NOT_IMPORTED}: stray entries: 1 (an import directory holds live.json, session.jsonl, " +
+                "blobs only)"
+        assertEquals(want, refused)
     }
 
     private fun gitleaks(): Path {

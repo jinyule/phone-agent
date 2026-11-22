@@ -354,14 +354,15 @@ class LiveLogSourceTest {
         val refused = refusal(dir, name = "observe-tap", unclassified = listOf("tool/result .x leaf"))
         val reasons =
             listOf(
-                "observe-tap: not imported from $dir: ",
+                "${LiveLogSource.NOT_IMPORTED}: ",
                 "pool heldout: held-out tasks stay out of CI",
                 "mode A: the phone ran a computer's task",
                 "a real device: its screens may show the owner's data",
                 "tool/result .x leaf has no class in normalized-fields.txt",
-                "observe-tap is an authored fixture's name",
+                "the name is an authored fixture's name",
             )
         assertEquals(reasons, reasons.filter { it in refused }, refused)
+        assertTrue(refused.startsWith(reasons.first()) && dir.toString() !in refused, refused)
     }
 
     @Test
@@ -375,7 +376,7 @@ class LiveLogSourceTest {
                 "has no class in normalized-fields.txt" to {
                     refusal(pulled(observeTap), unclassified = listOf("tool/result .x leaf"))
                 },
-                "observe-tap is an authored fixture's name" to { refusal(pulled(observeTap), name = "observe-tap") },
+                "the name is an authored fixture's name" to { refusal(pulled(observeTap), name = "observe-tap") },
                 "seq 10: phone_wait condition=stable: awaitChange is never logged" to {
                     val stable = buildJsonObject { put("condition", "stable") }
                     val waits =
@@ -385,7 +386,7 @@ class LiveLogSourceTest {
                         }
                     refusal(pulled(observeTap, session = { edited(it, waits) }))
                 },
-                "the user side (UserScript) cannot be given again, at seq 3" to {
+                "the user side (UserScript) cannot be given again: IllegalArgumentException" to {
                     val twice = at(3) { event -> (event as InboxSpliced).let { it.copy(added = it.added + it.added) } }
                     refusal(pulled(observeTap, session = { edited(it, twice) }))
                 },

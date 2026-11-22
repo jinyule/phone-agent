@@ -1,10 +1,13 @@
 package dev.phoneagent.buildlogic
 
+import org.gradle.api.InvalidUserDataException
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
@@ -158,6 +161,16 @@ class SessionReplayConventionPluginTest {
     }
 
     @Test
+    fun aLiveDirectoryThatIsNoPathFailsWithoutQuotingIt() {
+        val failure =
+            assertThrows<InvalidUserDataException> {
+                LiveImport.parse(MARKED + Char(0) + "/later", "web-cart", SessionSnapshotMode.RECORD, dir)
+            }
+        assertEquals("-PliveSession is not a path", failure.message)
+        assertNull(failure.cause)
+    }
+
+    @Test
     fun aLiveNameThatIsNoFixtureNameFails() {
         // The name is not quoted: it may be anything, a key too.
         val names = listOf("Web-cart", "web_cart", "web--cart", "-web", "../web", "synthetic-MARKER-qz")
@@ -170,5 +183,10 @@ class SessionReplayConventionPluginTest {
                 "-PliveName: a fixture's name is lower-case" in output && "MARKER" !in output
             }
         assertEquals(names.associateWith { true }, refused)
+    }
+
+    private companion object {
+        /** A value of -PliveSession, which a failure does not quote. */
+        const val MARKED = "synthetic-session-dir-mq"
     }
 }

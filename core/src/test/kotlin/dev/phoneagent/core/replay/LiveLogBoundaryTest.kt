@@ -38,12 +38,11 @@ class LiveLogBoundaryTest {
 
     /** The refusal of a `live.json` that differs from its canonical text first at [index] of [text]. */
     private fun notEncoded(
-        dir: Path,
         text: String,
         index: Int,
     ): String {
         val lines = text.substring(0, index).split('\n')
-        return "$NAME: not imported from $dir: ${LiveLogSource.MANIFEST} is not as this build writes it " +
+        return "${LiveLogSource.NOT_IMPORTED}: ${LiveLogSource.MANIFEST} is not as this build writes it " +
             "(LiveManifest.encode), at line ${lines.size}, column ${lines.last().length + 1}"
     }
 
@@ -54,7 +53,7 @@ class LiveLogBoundaryTest {
     ): Pair<String, String> {
         val dir = pulledFixture(temp, observeTap, manifestText = edit)
         val text = dir.resolve(LiveLogSource.MANIFEST).readText()
-        return notEncoded(dir, text, at(text)) to refusal(dir)
+        return notEncoded(text, at(text)) to refusal(dir)
     }
 
     @Test
@@ -162,7 +161,7 @@ class LiveLogBoundaryTest {
     @Test
     fun `an import directory that is a link is refused, not followed`() {
         val link = Files.createSymbolicLink(temp.resolve("linked-import"), pulledFixture(temp, observeTap))
-        val want = "$NAME: not imported from $link: the import directory is not a directory (a link or another type)"
+        val want = "${LiveLogSource.NOT_IMPORTED}: the import directory is not a directory (a link or another type)"
         assertEquals(want, refusal(link))
     }
 
@@ -187,7 +186,7 @@ class LiveLogBoundaryTest {
                 val at = text.substring(0, text.indexOf(MARK)).encodeToByteArray().size
                 file.writeBytes(raw.copyOfRange(0, at) + bad + raw.copyOfRange(at + MARK.length, raw.size))
                 val want =
-                    "$NAME: not imported from $dir: ${LiveLogSource.MANIFEST} is not UTF-8, " +
+                    "${LiveLogSource.NOT_IMPORTED}: ${LiveLogSource.MANIFEST} is not UTF-8, " +
                         "at line ${lines.size}, column ${lines.last().length + 1}"
                 want to refusal(dir)
             }

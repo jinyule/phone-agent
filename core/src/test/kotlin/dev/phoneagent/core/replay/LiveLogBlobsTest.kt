@@ -128,15 +128,7 @@ class LiveLogBlobsTest {
             )
         val got =
             cells.mapValues { (_, cell) ->
-                refusal(cell.first).let {
-                    if (it ==
-                        "loaded"
-                    ) {
-                        it
-                    } else {
-                        it.substringAfter(": not imported from ").substringAfter(": ")
-                    }
-                }
+                refusal(cell.first).removePrefix("${LiveLogSource.NOT_IMPORTED}: ")
             }
         assertEquals(cells.mapValues { it.value.second }, got)
     }
@@ -175,7 +167,7 @@ class LiveLogBlobsTest {
                 runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
             }
         val want =
-            "$NAME: keys of the run are in the staged fixture, $dir untouched: " +
+            "${SessionRecorder.NOT_RECORDED}: keys of the run are in the staged fixture: " +
                 "blobs/ entry 1: {{credential:1}} 1 time(s); find out how they got there"
         assertEquals(want, failure.message)
         assertFalse(dir.exists(), "nothing is installed")

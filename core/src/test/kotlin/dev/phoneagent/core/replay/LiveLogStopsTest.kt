@@ -181,7 +181,7 @@ class LiveLogStopsTest {
         val stop = UserScript.of(log.records).filterIsInstance<Stimulus.Stop>().single()
         assertEquals(reply, stop.after, "where the stop was given")
         val dir = pulled(log)
-        assertEquals("$NAME: not imported from $dir: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
     }
 
     @Test
@@ -192,7 +192,7 @@ class LiveLogStopsTest {
             log = run(model) { runtime -> runtime.stop(StopCause.USER) }
         }
         val dir = pulled(log)
-        assertEquals("$NAME: not imported from $dir: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
     }
 
     private companion object {

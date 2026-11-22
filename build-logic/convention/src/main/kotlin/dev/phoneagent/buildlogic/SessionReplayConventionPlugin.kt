@@ -16,6 +16,7 @@ import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.newInstance
 import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
+import java.nio.file.InvalidPathException
 
 /**
  * How the session replay tests treat the committed fixtures (engineering-baseline §3.2), chosen
@@ -97,8 +98,9 @@ data class LiveImport(
          * The import [session] and [name] ask for, or `null` when neither is set; [session] is
          * relative to [root] (the repository root) unless absolute. Fails with
          * [InvalidUserDataException], at configuration, when only one of them is set, the
-         * directory is blank, the name is not a fixture directory's name, or [mode] is not
-         * [SessionSnapshotMode.RECORD] (only record writes a new fixture).
+         * directory is blank or not a path (a NUL in it, say), the name is not a fixture
+         * directory's name, or [mode] is not [SessionSnapshotMode.RECORD] (only record writes a new
+         * fixture). Neither value is quoted, and the failure has no cause.
          */
         fun parse(
             session: String?,
@@ -128,6 +130,12 @@ data class LiveImport(
             }
             val given = File(session)
             val dir = if (given.isAbsolute) given else File(root, session)
+            try {
+                dir.toPath()
+            } catch (invalid: InvalidPathException) {
+                // Its message quotes the value, which may be anything, a key too.
+                throw InvalidUserDataException("-P$SESSION_PROPERTY is not a path")
+            }
             return LiveImport(dir.absoluteFile.normalize(), name)
         }
     }

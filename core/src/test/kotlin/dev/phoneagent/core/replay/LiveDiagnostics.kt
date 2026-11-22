@@ -30,40 +30,30 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.serializer
 
 /**
- * The live import's reasons (WP11 design §7.2): where (a line and column, a seq, a request, a path
- * of [LiveManifest]'s own field names, list items and map entries by number) and a fixed reason.
- * Never the input's text, its field names or a parser's or a script's message: those quote the
- * input, and an excerpt can cut a key so that redaction no longer sees it.
+ * The live import's reasons, made of three things only: a fixed reason, a place
+ * the import's own code found (a line and column, a seq, a path of [LiveManifest]'s own field
+ * names, list items and map entries by number, a blob by number) and counts. Never the input's
+ * text, its field names, or anything of an exception's message or cause, a place found in one
+ * included: another code's message may quote the input, and a seq or a request number in it may
+ * be the input too.
  */
 object LiveDiagnostics {
-    private val POSITION = Regex("seq [0-9]+|request #[0-9]+")
-    private val OFFSET = Regex("at offset ([0-9]+)")
+    /** Why a live import's test fails when its installed fixture does not replay ([installedReplay]). */
+    const val INSTALLED: String =
+        "the installed fixture does not replay; replay mode (-PsessionSnapshot=replay, the default) says why"
 
     /** Why `live.json` [text], which did not decode, is refused. */
+    @Suppress("SwallowedException") // The parser's message quotes the text; only that it is not JSON is said.
     fun manifest(text: String): String {
         val element =
             try {
                 Json.parseToJsonElement(text)
             } catch (notJson: SerializationException) {
-                val offset =
-                    OFFSET
-                        .find(notJson.message.orEmpty())
-                        ?.groupValues
-                        ?.get(1)
-                        ?.toIntOrNull()
-                return "${LiveLogSource.MANIFEST} is not JSON" + offset?.let { ", at ${position(text, it)}" }.orEmpty()
+                // Where it fails is only in the parser's message, which quotes the text.
+                return "${LiveLogSource.MANIFEST} is not JSON"
             }
         val problem = shape(serializer<LiveManifest>().descriptor, element, "") ?: outOfRange(element as JsonObject)
         return "${LiveLogSource.MANIFEST}: $problem"
-    }
-
-    /** `line L, column C` (from 1) of [index] in [text], or its end. */
-    fun position(
-        text: String,
-        index: Int,
-    ): String {
-        val before = text.substring(0, index.coerceIn(0, text.length))
-        return "line ${before.count { it == '\n' } + 1}, column ${before.length - before.lastIndexOf('\n')}"
     }
 
     /** Why `session.jsonl` did not decode ([failure]): its line, seq or version. */
@@ -90,9 +80,10 @@ object LiveDiagnostics {
 
     /**
      * Runs [block], code a fixture's replay shares ([UserScript], [ModelScript], [DeviceScript],
-     * the normalizer); a refusal of it is reported as [reason] with the first seq or request its
-     * message names, and nothing else of it.
+     * the normalizer); a refusal of it is reported as [reason] and the refusal's class, without
+     * its message or a cause.
      */
+    @Suppress("SwallowedException") // The message may quote the log; the reason and the class say what failed.
     fun <T> script(
         reason: String,
         block: () -> T,
@@ -100,19 +91,25 @@ object LiveDiagnostics {
         try {
             block()
         } catch (refused: IllegalArgumentException) {
-            throw IllegalArgumentException(reason + position(refused.message), refused)
+            throw IllegalArgumentException("$reason: ${refused.javaClass.simpleName}")
         }
 
     /**
-     * `, at <place>`, the first seq or request [message] (another code's, which may quote its
-     * input) names, as `seq N` or `request #N`; empty when it names none. Nothing else of it.
+     * Runs [block], the replay of a live fixture just installed; a failure of it is said as
+     * [INSTALLED] and the failure's class, without its message or a cause: the checks name the
+     * fixture and quote its files. Replay mode says it all, the fixture being in the sources then.
      */
-    fun position(message: String?): String =
-        POSITION
-            .find(message.orEmpty())
-            ?.value
-            ?.let { ", at $it" }
-            .orEmpty()
+    @Suppress("TooGenericExceptionCaught", "SwallowedException") // Whatever failed, only its class is said.
+    fun installedReplay(block: () -> Unit) {
+        try {
+            block()
+        } catch (failed: AssertionError) {
+            throw AssertionError("$INSTALLED: ${failed.javaClass.simpleName}")
+        } catch (failed: Exception) {
+            // As above: a check's exception, or one of the replay's own.
+            throw AssertionError("$INSTALLED: ${failed.javaClass.simpleName}")
+        }
+    }
 
     /** The first value of [element] that [descriptor] does not admit, as `path: reason`, or `null`. */
     private fun shape(

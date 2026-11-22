@@ -188,6 +188,9 @@ class LiveLogSource private constructor(
         /** The manifest's file name in an import directory. */
         const val MANIFEST: String = "live.json"
 
+        /** How every refusal of [load] starts. */
+        const val NOT_IMPORTED: String = "not imported"
+
         /** The environment variable with the run's key (WP11 design §5.4). */
         const val KEY_VARIABLE: String = "PA_EVAL_API_KEY"
 
@@ -232,16 +235,18 @@ class LiveLogSource private constructor(
         /**
          * The live session in [dir] (`live.json`, `session.jsonl`, `blobs/`), to record as the fixture
          * [name] with [secrets], the run's keys ([keys]); [build] is what the Gradle convention found
-         * about the phone's build ([LiveImport.build]). Fails with [IllegalArgumentException] naming
-         * where and a fixed reason ([LiveDiagnostics]), never the input's text, field names or a
-         * parser's or script's message, and with no cause; the keys are redacted from the whole
-         * message, [name] and [dir] included:
+         * about the phone's build ([LiveImport.build]). Fails with [IllegalArgumentException],
+         * [NOT_IMPORTED] and its reasons, with no cause. A reason is made of three things only
+         * ([LiveDiagnostics]): a fixed reason, a place the import's own code found (a seq, a line and
+         * column, a field path of [LiveManifest], a blob by number) and counts; never the input's
+         * text or field names, anything of an exception's message or cause, [name] or [dir]:
          * - the directory: itself a link or not a directory; a stray file, a missing file, a link or
          *   a file of another type ([requireTypes]); a file that cannot be read, by its place
          *   ([readable]);
          * - a key anywhere in `live.json`, the log or the bytes of a blob, in the three spellings
          *   of [Credentials.redact] only (as written, or JSON-escaped once or twice): a key in
-         *   another case, or split across values, is not seen. A blob is named by its number;
+         *   another case, or split across values, is not seen. A blob is named by its number, a key
+         *   by its placeholder;
          * - `live.json` that is not UTF-8 (where the bad bytes start), does not decode, or is not as
          *   [LiveManifest.encode] writes it, byte for byte;
          * - a log that does not decode, has records of unknown types or a torn last line, or is not
@@ -250,15 +255,15 @@ class LiveLogSource private constructor(
          *   this checkout's or was not checked ([LiveBuild.refusal]), what replay cannot give again
          *   ([refusals], a request the log cannot tell was sent among them), a field of
          *   [unclassified] (no class in `normalized-fields.txt`), and [name] of an authored fixture;
-         * - what [UserScript], [ModelScript] and [DeviceScript] refuse (named by its first seq or
-         *   request);
+         * - what [UserScript], [ModelScript] and [DeviceScript] refuse, by the side and the class of
+         *   the refusal ([LiveDiagnostics.script]);
          * - blobs that do not match their names, are missing or not referenced ([blobs]: counted,
          *   by the first seq that references one, never by a name), and blobs that are not the image
          *   the log says they are ([requireImages]): the pictures of the frames are reviewed by
          *   hand with the privacy checklist, which takes each blob for the image it was checked to
          *   be here.
          */
-        @Suppress("SwallowedException") // The cause holds the unredacted message; only the redacted one is kept.
+        @Suppress("SwallowedException") // A cause may quote the input; the reasons say what failed.
         fun load(
             dir: Path,
             name: String,
@@ -267,14 +272,12 @@ class LiveLogSource private constructor(
             unclassified: List<String> = NormalizedFields.unclassified(),
         ): LiveLogSource {
             require(secrets.isNotEmpty() && secrets.none(String::isBlank)) {
-                "$name: a live import needs the run's keys ($KEY_VARIABLE), none blank"
+                "$NOT_IMPORTED: a live import needs the run's keys ($KEY_VARIABLE), none blank"
             }
             return try {
                 read(dir, name, secrets, build, unclassified)
             } catch (refused: IllegalArgumentException) {
-                // A reason holds no input text, but the name and the directory are the caller's.
-                val message = "$name: not imported from $dir: ${refused.message.orEmpty()}"
-                throw IllegalArgumentException(Credentials.redact(message, secrets).text)
+                throw IllegalArgumentException("$NOT_IMPORTED: ${refused.message.orEmpty()}")
             }
         }
 
@@ -557,7 +560,7 @@ class LiveLogSource private constructor(
                     listOfNotNull(LiveBuild.refusal(manifest.commit, build)) +
                     refusals(records) +
                     unclassified.map { "$it has no class in normalized-fields.txt (add it there)" } +
-                    listOfNotNull("$name is an authored fixture's name".takeIf { name in authored })
+                    listOfNotNull("the name is an authored fixture's name".takeIf { name in authored })
             require(refused.isEmpty()) { refused.joinToString("; ") }
             val started =
                 requireNotNull(records.first().event as? TaskStarted) { "the log does not start with task/start" }
