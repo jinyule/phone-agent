@@ -97,7 +97,7 @@ public data class ActionOutcome(
          * than the planned snapshot gives it: to another element, to one where that gave none, or
          * to none where that gave one.
          */
-        MOVED("it moved since it was planned"),
+        MOVED("it moved or changed since it was planned"),
 
         /** Several elements are alike and none can be told for it. */
         AMBIGUOUS("several elements now match it"),
