@@ -20,53 +20,69 @@ fail() {
   exit 1
 }
 
+# Whether $1 is a pid (digits, no leading zero) that no helper had before the launch ($before).
+new_pid() {
+  case "$1" in
+    '' | 0* | *[!0-9]*) return 1 ;;
+  esac
+  case "$before" in
+    *" $1 "*) return 1 ;;
+  esac
+  return 0
+}
+
 start_helper() {
   pkg='@PACKAGE@'
   authority='content://@AUTHORITY@'
   name='@PROCESS@'
   main='@HELPER_MAIN@'
+  log='adb logcat -d -s PhoneAgentHelper PhoneAgentHelperClient'
+  command -v pidof > /dev/null || fail "pidof is missing on this phone"
 
   # 1. The helper's code comes from the installed APK; the helper checks this itself.
   apk=$(pm path "$pkg" | sed -n 's/^package://p' | grep '/base\.apk$' | head -n 1)
   [ -n "$apk" ] || fail "$pkg is not installed"
 
-  # 2. The nonce: 32 random bytes as 64 lowercase hex characters.
+  # 2. The nonce: 32 random bytes as 64 lowercase hex characters, and their SHA-256.
   nonce=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-  [ "${#nonce}" -eq 64 ] || fail "could not make a nonce"
+  [ "${#nonce}" -eq 64 ] || fail "could not read 32 random bytes"
   hash=$(echo -n "$nonce" | sha256sum | cut -d ' ' -f 1)
+  [ "${#hash}" -eq 64 ] || fail "could not compute a SHA-256 (is sha256sum missing on this phone?)"
 
-  # 3. Arm the app with the nonce's hash; this also starts the app if it is not running.
+  # 3. Arm the app with the SHA-256; this also starts the app if it is not running.
   armed=$(content call --uri "$authority" --method arm --arg "$hash")
   case "$armed" in
     *accepted=true*) ;;
-    *) fail "the app did not arm the nonce: $armed" ;;
+    *) fail "the app refused to arm: $armed" ;;
   esac
 
   # 4. Launch. setsid takes the helper out of this adb session, which ends with this script.
   before=" $(pidof "$name") "
   echo "$nonce" | CLASSPATH="$apk" setsid app_process /system/bin --nice-name="$name" "$main" "$pkg" > /dev/null 2>&1 &
 
-  # 5. Wait until the app reports a new helper pid as connected.
+  # 5. Wait until the app reports as connected a helper that was not running before step 4. A
+  #    helper the app refuses exits: once no new one runs, waiting longer is pointless.
   tries=0
   status=""
   while [ "$tries" -lt 40 ]; do
     status=$(content call --uri "$authority" --method status)
-    pid=$(echo "$status" | sed -n 's/.*helperPid=\([0-9]*\).*/\1/p')
-    case "$status" in
-      *state=CONNECTED*)
-        case "$before" in
-          *" $pid "*) ;;
-          *)
-            echo "start-helper: the app admitted helper pid $pid"
-            exit 0
-            ;;
-        esac
-        ;;
-    esac
+    state=$(echo "$status" | sed -n 's/.*[{ ]state=\([^,}]*\)[,}].*/\1/p')
+    pid=$(echo "$status" | sed -n 's/.*[{ ]helperPid=\([^,}]*\)[,}].*/\1/p')
+    if [ "$state" = CONNECTED ] && new_pid "$pid"; then
+      echo "start-helper: the app admitted helper pid $pid"
+      exit 0
+    fi
+    if [ "$tries" -ge 6 ]; then
+      running=no
+      for p in $(pidof "$name"); do
+        new_pid "$p" && running=yes
+      done
+      [ "$running" = yes ] || fail "the helper exited without being admitted ($status); its log: $log"
+    fi
     sleep 0.5
     tries=$((tries + 1))
   done
-  fail "the app did not admit the helper within 20 seconds ($status); its log: adb logcat -d -s PhoneAgentHelper PhoneAgentHelperClient"
+  fail "the app did not admit the helper after 40 checks ($status); its log: $log"
 }
 
 start_helper

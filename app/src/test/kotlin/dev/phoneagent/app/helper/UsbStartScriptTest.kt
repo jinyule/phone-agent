@@ -13,8 +13,8 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * The start script for phones without wireless debugging: what it may do with the nonce, what it
- * must not hold, how it is laid out, and the command that runs it. Whether it starts a helper is
- * checked on a device.
+ * must not hold, how it is laid out, and the command that runs it. How it runs is checked on fake
+ * phone commands by scripts/test/usb-start-script-test.sh, whether it starts a helper on a device.
  */
 @RunWith(RobolectricTestRunner::class)
 class UsbStartScriptTest {
@@ -26,9 +26,9 @@ class UsbStartScriptTest {
     private val rendered = UsbStartScript.render(template, OTHER_PACKAGE)
 
     @Test
-    fun theNonceIsOnlyEverAnArgumentOfTheBuiltinEchoPipedIntoAProgram() {
-        assertEquals(emptyList<String>(), nonceViolations(rendered))
-        assertEquals("the hash and the helper's stdin", 2, nonceUses(rendered).size)
+    fun onlyTheseCommandsNameTheNonce() {
+        assertEquals(NONCE_COMMANDS, commands(rendered).filter { NONCE_WORD.containsMatchIn(it) })
+        assertEquals(emptyList<String>(), violations(rendered))
     }
 
     @Test
@@ -44,15 +44,37 @@ class UsbStartScriptTest {
                 "true; cat \"\$nonce\" | sha256sum",
             )
         for (line in bad) {
-            assertEquals(line, 1, nonceViolations(line).size)
+            assertEquals(line, 1, violations(line).size)
         }
     }
 
+    /** Each copy passes the nonce on, or may, without a command that names it. */
     @Test
-    fun theNonceIsMadeOnceAndNeverTraced() {
-        val commands = commands(rendered)
-        assertEquals(1, commands.count { NONCE_ASSIGNED.containsMatchIn(it) })
-        assertEquals(emptyList<String>(), commands.filter { TRACING.containsMatchIn(it) })
+    fun theCheckRejectsWhatCouldPassTheNonceOnUnnamed() {
+        val made = NONCE_COMMANDS.first()
+        val copies =
+            mapOf(
+                "export" to "export nonce\n$rendered",
+                "typeset -x" to "typeset -x nonce\n$rendered",
+                "set -a" to "set -a\n$rendered",
+                "set -o allexport" to "set -o allexport\n$rendered",
+                "typeset -n" to rendered.replace(made, "$made\ntypeset -n ref=no''nce\ncat \"\$ref\""),
+                "nameref" to rendered.replace(made, "$made\nnameref ref=no''nce\ncat \"\$ref\""),
+                "eval" to rendered.replace(made, "$made\neval 'ref=\$'no''nce\ncat \"\$ref\""),
+                "indirection" to rendered.replace(made, "$made\nref=no''nce\ncat \"\${!ref}\""),
+                "an echo function" to "echo() { toybox echo \$*; }\n$rendered",
+                "a ksh echo function" to "function echo { toybox echo \"\$@\"; }\n$rendered",
+                "an echo alias" to "alias echo='toybox echo'\n$rendered",
+                "a sha256sum function" to "sha256sum() { tee /sdcard/n | toybox sha256sum; }\n$rendered",
+                "another PATH" to "PATH=/sdcard/bin:\$PATH\n$rendered",
+                "sourced code" to ". /sdcard/x.sh\n$rendered",
+                "tee" to rendered.replace("| sha256sum", "| tee /sdcard/n | sha256sum"),
+                "xargs" to rendered.replace("echo -n \"\$nonce\" |", "echo -n \"\$nonce\" | xargs echo -n |"),
+                "another random source" to rendered.replace("/dev/urandom", "/dev/random"),
+                "tracing" to "set -x\n$rendered",
+            )
+        assertEquals("unchanged", emptySet<String>(), copies.filterValues { it == rendered }.keys)
+        assertEquals("not rejected", emptySet<String>(), copies.filterValues { violations(it).isEmpty() }.keys)
         assertFalse("printf may be another program in mksh", "printf" in rendered)
     }
 
@@ -80,8 +102,9 @@ class UsbStartScriptTest {
             "--method ${HandoffContract.METHOD_ARM}",
             "--method ${HandoffContract.METHOD_STATUS}",
             "${HandoffContract.KEY_ACCEPTED}=true",
-            "${HandoffContract.KEY_STATE}=CONNECTED",
-            "${HandoffContract.KEY_HELPER_PID}=",
+            "[{ ]${HandoffContract.KEY_STATE}=",
+            "[{ ]${HandoffContract.KEY_HELPER_PID}=",
+            "\"\$state\" = ${HelperState.Connected(FakeHelper(), 1).name} ",
         )) {
             assertTrue(word, word in rendered)
         }
@@ -91,7 +114,7 @@ class UsbStartScriptTest {
     @Test
     fun nothingRunsBeforeTheLastLine() {
         val outside = rendered.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.first().isWhitespace() }
-        assertEquals(listOf("fail() {", "}", "start_helper() {", "}", "start_helper"), outside)
+        assertEquals(listOf("fail() {", "}", "new_pid() {", "}", "start_helper() {", "}", "start_helper"), outside)
         assertTrue(rendered.endsWith("\nstart_helper\n"))
     }
 
@@ -108,14 +131,33 @@ class UsbStartScriptTest {
         const val OTHER_PACKAGE = "org.example.agent"
         const val ASCII_END = 128
 
-        /** Reads the nonce's value: `$nonce` or `${nonce}`, not its length `${#nonce}`. */
-        val NONCE_READ = Regex("""\$\{?nonce\b""")
-        val NONCE_ASSIGNED = Regex("""(^|[\s;(])nonce=""")
-        val TRACING = Regex("""\bset\s+(-\w*[xv]|-o\s+(xtrace|verbose))""")
         val HEX_64 = Regex("[0-9a-fA-F]{64}")
 
-        /** Where one simple command of a pipeline or list starts or ends. */
-        val COMMAND_BOUNDARY = charArrayOf('|', ';', '&', '(', ')', '`')
+        /**
+         * Every command that names the nonce, once each and in this order: it is made from
+         * /dev/urandom, its length checked, its SHA-256 taken, and it is piped into the helper. Only
+         * the builtin echo gets it as an argument, piped into sha256sum or the helper's stdin.
+         */
+        val NONCE_COMMANDS =
+            listOf(
+                "nonce=\$(od -An -N32 -tx1 /dev/urandom | tr -d ' \\n')",
+                "[ \"\${#nonce}\" -eq 64 ] || fail \"could not read 32 random bytes\"",
+                "hash=\$(echo -n \"\$nonce\" | sha256sum | cut -d ' ' -f 1)",
+                "echo \"\$nonce\" | CLASSPATH=\"\$apk\" setsid app_process /system/bin " +
+                    "--nice-name=\"\$name\" \"\$main\" \"\$pkg\" > /dev/null 2>&1 &",
+            )
+        val NONCE_WORD = Regex("""\bnonce\b""")
+
+        /**
+         * What passes values on without naming them, or changes what a command name runs: exports,
+         * references, eval, aliases, shell options (tracing, allexport), another PATH, other code.
+         */
+        val UNNAMED_PASSING =
+            Regex("""\b(export|typeset|local|nameref|readonly|alias|eval|source)\b|\bset\s+[-+]|\$\{!|\bPATH=|^\.\s""")
+
+        /** A function definition, `name() {` or `function name`; its name is in group 1 or 2. */
+        val FUNCTION = Regex("""^(?:function\s+([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*\(\s*\))""")
+        val FUNCTIONS = setOf("fail", "new_pid", "start_helper")
 
         /** The script's commands: comment lines dropped, continued lines joined. */
         fun commands(script: String): List<String> =
@@ -125,30 +167,22 @@ class UsbStartScriptTest {
                 .map(String::trim)
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
 
-        /** Each simple command that reads the nonce, and the two characters after it. */
-        fun nonceUses(script: String): List<Pair<String, String>> =
-            commands(script).flatMap { line ->
-                NONCE_READ
-                    .findAll(line)
-                    .map { read ->
-                        val start = line.lastIndexOfAny(COMMAND_BOUNDARY, read.range.first) + 1
-                        val end = line.indexOfAny(COMMAND_BOUNDARY, read.range.last).takeIf { it >= 0 } ?: line.length
-                        line.substring(start, end).trim() to line.substring(end).take(2)
-                    }.toList()
-            }
-
         /**
-         * The uses of the nonce that may put it where other processes can read it: anything but the
-         * builtin `echo`, without redirection, piped (`|`, not `||`) into the next program.
+         * The commands that may put the nonce where other processes can read it: one that names it
+         * and is none of [NONCE_COMMANDS], one of [UNNAMED_PASSING], a function other than
+         * [FUNCTIONS] (an `echo` or `sha256sum` that is not the phone's).
          */
-        fun nonceViolations(script: String): List<String> =
-            nonceUses(script)
-                .filterNot { (command, after) ->
-                    command.split(' ').first() == "echo" &&
-                        '>' !in command &&
-                        '<' !in command &&
-                        after.startsWith('|') &&
-                        !after.startsWith("||")
-                }.map { it.first }
+        fun violations(script: String): List<String> =
+            commands(script).filter { command ->
+                val function =
+                    FUNCTION
+                        .find(command)
+                        ?.groupValues
+                        ?.drop(1)
+                        ?.firstOrNull { it.isNotEmpty() }
+                (NONCE_WORD.containsMatchIn(command) && command !in NONCE_COMMANDS) ||
+                    UNNAMED_PASSING.containsMatchIn(command) ||
+                    (function != null && function !in FUNCTIONS)
+            }
     }
 }
