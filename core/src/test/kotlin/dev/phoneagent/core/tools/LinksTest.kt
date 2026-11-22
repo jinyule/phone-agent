@@ -8,6 +8,7 @@ import org.junit.jupiter.api.assertAll
 /**
  * A link holds no whitespace, the 25 White_Space characters, on every platform. The JVM's `\S`
  * let the Unicode spaces in and `$` let a line break end the link; Android's let VT and FF end it.
+ * It holds no control character either, as the policy reads it.
  */
 class LinksTest {
     @Test
@@ -18,6 +19,21 @@ class LinksTest {
                     "inside" to "https://a.com/x${space}y",
                     "at the end" to "https://a.com/x$space",
                     "after the scheme" to "https:$space//a.com",
+                ).map { (where, link) -> { assertFalse(Links.allowed(link), "$name $where") } }
+            }
+        assertAll(cells)
+    }
+
+    @Test
+    fun `a control character anywhere in a link refuses it`() {
+        val cells =
+            CONTROLS.flatMap { code ->
+                val control = String(Character.toChars(code))
+                val name = "U+" + code.toString(HEX).uppercase().padStart(4, '0')
+                listOf(
+                    "inside" to "https://a.com/x${control}y",
+                    "at the end" to "https://a.com/x$control",
+                    "after the scheme" to "https:$control//a.com",
                 ).map { (where, link) -> { assertFalse(Links.allowed(link), "$name $where") } }
             }
         assertAll(cells)
@@ -66,3 +82,8 @@ private val SPACES: List<Pair<String, String>> =
         "MMSP" to 0x205F,
         "IDEOGRAPHIC" to 0x3000,
     ).map { (name, code) -> name to String(Character.toChars(code)) }
+
+/** The ISO control characters: U+0000–U+001F and U+007F–U+009F. */
+private val CONTROLS: List<Int> = (0x00..0x1F) + (0x7F..0x9F)
+
+private const val HEX = 16

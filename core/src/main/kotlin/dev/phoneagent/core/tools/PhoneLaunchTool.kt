@@ -156,13 +156,14 @@ internal object Links {
         "`link` 只能是网址（https://…、http://…）或 geo:、mailto:、market: 链接；" +
             "App 深链、intent:、file: 这类链接不能打开。打开 App 用 `app`"
 
-    /** A scheme, then one or more characters, none of them whitespace. */
-    private val SCHEME = Regex("([A-Za-z][A-Za-z0-9+.-]*):[^$UNICODE_SPACES]+")
+    /** A scheme, then one or more characters, none of them whitespace or a control character. */
+    private val SCHEME = Regex("([A-Za-z][A-Za-z0-9+.-]*):[^$UNICODE_SPACES\\x00-\\x1F\\x7F-\\x9F]+")
 
     /**
      * Whether [uri] has a scheme of [LaunchTarget.Link.SCHEMES] and something after it, and no
-     * whitespace anywhere: none of the 25 White_Space characters, on every platform. A line break
-     * at the end refuses it too.
+     * whitespace or control character anywhere: none of the 25 White_Space characters and none of
+     * the ISO controls (U+0000–U+001F, U+007F–U+009F), on every platform. A line break at the end
+     * refuses it too. The policy takes the same links (`Launches.linkAllowed`).
      */
     fun allowed(uri: String): Boolean {
         val scheme =

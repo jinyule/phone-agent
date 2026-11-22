@@ -87,7 +87,7 @@
 | Activity 名片段 | `SettingsPages`（`SENSITIVE_ACTIVITIES`） | accessibility、development、permission、security、privacy、vpn、masterclear、account 等 |
 | 一个 App 的设置页：应用信息页、存储页，以及它们弹出的确认对话框 | `SettingsPages`（`DETAILS`、`DETAILS_ACTIVITIES`、`MANAGEMENT`） | Activity 名含 installedappdetails、appinfo、appdetail、appstorage（AOSP 的 `Settings$AppStorageSettingsActivity`），或者屏上任何一段短文字说的是这类页面（应用信息、强行停止、存储和缓存、清除存储、清除数据、删除应用数据、Storage & cache、Clear storage……）时，页上的短文字（树和 OCR）按名称（本 App、名单）识别被管理的 App；识别出来就按那个 App 拒绝。其他 App（包括识别不出的）的这些页上，强行停止、清除数据 / 存储、卸载、停用、禁用这类控件一律拒绝（`hard.app_management`）；在说这些的对话框里点"确定""删除"这类按钮同样拒绝；权限入口按敏感页拒绝 |
 | 桌面 / 应用选择器 | `HardRules.LAUNCHERS` | 列出的启动器和系统应用选择器包名：AOSP Launcher3、Pixel、MIUI、华为、荣耀、三星、vivo、OPPO、OnePlus 的桌面，`com.android.intentresolver` 和 `android`（系统的应用选择器）。在这些包的屏上，点到的图标名字按名称匹配本 App 和名单。不在清单里的桌面不按图标名称拒绝，只靠打开之后的新屏判定（§6.4）。**更新方式**：在 `LAUNCHERS` 里加包名，只收厂商预装的桌面和系统选择器，包名以真机上桌面前台时的 `pkg` 或 AOSP 源码为准；判定本身由 `CallsTest` 的桌面图标用例覆盖 |
-| 链接 | `LaunchTarget.Link.SCHEMES`（`core.ports`，和 `phone_launch`、适配器共用一份；`Launches.linkAllowed` 按它判） | 只能打开 https、http、geo、mailto、market 链接（§6.1 第 1 步），设置页的链接打不开 |
+| 链接 | `LaunchTarget.Link.SCHEMES`（`core.ports`，和 `phone_launch`、适配器共用一份；`Launches.linkAllowed` 按它判） | 只能打开 https、http、geo、mailto、market 链接（§6.1 第 1 步），设置页的链接打不开。scheme 只认 ASCII 字母，不分大小写（开尔文符号 U+212A 不算 k）；链接里不能有空白（25 个 White_Space）或控制字符（U+0000–U+001F、U+007F–U+009F）。和 `phone_launch` 的判法一样，逐字的对照在 `LinkRulesAgreementTest` |
 | `phone_intent kind=settings` | `Launches.SAFE_SETTINGS_PAGES` | **白名单**：wifi、bluetooth、display、sound、battery、date、locale、location、storage、app_details。不在白名单里（包括不给 `page`）就拒绝 |
 
 ---
@@ -274,7 +274,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - `phone_key back / home` → Allow，任何屏都放行，保证 agent 能离开被拒绝的页面；
    - 屏幕动作（点击、输入、滚动、滑动、回车）而 `ctx.screen` 为 null → Refuse `call.no_screen`，提示先 `phone_observe`；
    - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；
-   - `phone_launch` 的 `app` 不是包名 → Refuse `call.launch_package`，提示先用 `phone_apps` 查包名；`link` 的 scheme 不是 https、http、geo、mailto、market → Refuse `call.link_scheme`（`intent:`、`weixin://`、`alipays://` 这类都打不开）。
+   - `phone_launch` 的 `app` 不是包名 → Refuse `call.launch_package`，提示先用 `phone_apps` 查包名；`link` 的 scheme 不是 https、http、geo、mailto、market → Refuse `call.link_scheme`（`intent:`、`weixin://`、`alipays://` 这类都打不开）；链接里有空白或控制字符、scheme 不是 ASCII 的也一样（§1 链接一行）。
 2. **硬拒绝**
    - `intent.pkg` 是本 App → `hard.own_app`；在名单里 → `hard.finance_app` / `hard.system_app`；
    - `phone_intent settings page=app_details` 的 `package` 是本 App 或在名单里 → 同上（那一页能强行停止、清除数据）；
@@ -388,7 +388,7 @@ WP09 装配时要加集成测试：`ToolRegistry` 里每个工具，要么 resol
 
 ## 8. 阈值（`PolicyTuning`）
 
-决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过。
+决定漏报和误报的启发式参数和读取上限集中在 `PolicyTuning`，经 `PolicyRules` 的构造参数传入，构造时校验范围，超出就抛 `IllegalArgumentException` 并说出字段名。默认值就是规则本身的一部分，不向普通用户暴露；改默认值或改规则要升 `PolicyTuning.RULES_VERSION`，并同步改本文和测试。7：also、and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用在屏幕文字上的正则"一条），在 Android 上，非 ASCII 字母和附加符号紧挨着这三个词时，判定比 6 严。8（WP-ICU）：规则读文字在 JVM 和 Android 上一样，两边不一致的地方取严的一边：空白是 25 个 White_Space（归一化时换成空格，§3.2），所以"<U+0085>Delete"、"删<U+0085>除"在 JVM 上也按 DELETE 确认，链接里有其中任何一个（或 `Char.isWhitespace` 认的 U+001C–U+001F）就不放行；否决（发给自己的验证码、无害的删除）是反方向：它们也按这 25 个读，所以"Send<U+2028>code"在 JVM 上原来按 OUTWARD 处理，现在和旧 ICU 一样放行（`PlatformTextTable` 的 SPACED 行）。否决按旧 ICU 的读法；生产平台是 Android，设备上没有变松；标签里的金额、计数按 ASCII 数字和任何文字的数字两种读法各读一遍，取严（§3.2），所以用阿拉伯-印度数字写的"订阅 ¥20""Comment 23"在两个平台上都和 ASCII 写的一样确认；大小只认 ASCII 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax` 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过；链接和 `phone_launch` 的判法对齐：有任何控制字符（U+0000–U+001F、U+007F–U+009F）就不放行（8 只拒绝其中的空白和 U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+212A 不再读成 k。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标。
 

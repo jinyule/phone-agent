@@ -116,7 +116,8 @@ public data class PolicyTuning(
          * "删除" and Arabic-Indic digits asks (policy-rules.md §8).
          * 9: a tap at a point, and typing or scrolling without a ref, planned on another snapshot
          * than the current one or naming none, are refused as stale like a ref from it
-         * (policy-rules.md §6.1).
+         * (policy-rules.md §6.1); a link with any control character, or with a scheme outside
+         * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1).
          */
         public const val RULES_VERSION: Int = 9
 
