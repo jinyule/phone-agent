@@ -1,0 +1,109 @@
+package dev.phoneagent.eval.harness
+
+import dev.phoneagent.core.ids.PromptId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.protocol.TaskReport
+import dev.phoneagent.eval.mcp.TaskTools
+import dev.phoneagent.eval.mcp.ended
+import kotlin.time.Duration
+import kotlin.time.TimeSource
+
+/** How a mode B run ended. */
+internal enum class PhoneEnd {
+    /** The phone's task ended by itself: done, idle or stopped. */
+    ENDED,
+
+    /** The task took more steps than its limit; the harness cancelled it. */
+    LIMIT,
+
+    /** The task ran out of its time; the harness cancelled it. */
+    TIMED_OUT,
+
+    /** The task sent more model requests than the batch had left; the harness cancelled it. */
+    OVER_BUDGET,
+}
+
+/** A mode B run: how it ended, the phone's task, and its report once it no longer ran. */
+internal data class PhoneRunResult(
+    val end: PhoneEnd,
+    val taskId: TaskId,
+    val report: TaskReport,
+)
+
+/**
+ * What the phone runs in mode B: the user's [prompt] (its pages already on the fake server),
+ * [unattended] or not, with at most [steps] steps, [timeout] of wall time and [requests] model
+ * requests, the most the batch has left.
+ */
+internal data class PhoneTask(
+    val prompt: String,
+    val unattended: Boolean,
+    val steps: Int,
+    val timeout: Duration,
+    val requests: Int,
+) {
+    init {
+        require(requests > 0) { "a task needs a request left in the batch, has $requests" }
+    }
+}
+
+/**
+ * Mode B: the phone runs the task with its own main model, through its task-level [tools]. [run]
+ * starts it (`task_run`, capped at the task's steps), then waits on it [waitMs] at a time
+ * (`task_wait`). While it waits for the user, the [user] answers the prompt it shows, each prompt
+ * once; an unattended task has none to answer. Between waits [run] cancels the task when it went
+ * past its steps, its requests or its time, so it may run up to one wait longer; the judge counts
+ * the steps from the log. Once the task no longer runs, `task_status` gives its last report.
+ */
+internal class PhoneRun(
+    private val tools: TaskTools,
+    private val user: PromptAnswerer,
+    private val waitMs: Long,
+    private val time: TimeSource = TimeSource.Monotonic,
+) {
+    /** Runs [task] on the phone. */
+    suspend fun run(task: PhoneTask): PhoneRunResult {
+        val started = tools.run(task.prompt, task.unattended, task.steps)
+        val id = started.taskId
+        val clock = time.markNow()
+        val answered = mutableSetOf<PromptId>()
+        var report = started
+        var end: PhoneEnd? = null
+        while (!report.ended) {
+            end = over(task, report, clock.elapsedNow())
+            if (end != null) {
+                tools.cancel(id)
+                break
+            }
+            if (report.state == TaskReport.State.WAITING_FOR_USER && !task.unattended) user.answer(answered)
+            report = tools.await(id, waitMs)
+        }
+        return PhoneRunResult(end ?: PhoneEnd.ENDED, id, tools.status(id))
+    }
+
+    /** The limit [report] is past after [elapsed], or `null`. */
+    private fun over(
+        task: PhoneTask,
+        report: TaskReport,
+        elapsed: Duration,
+    ): PhoneEnd? =
+        when {
+            report.steps > task.steps -> PhoneEnd.LIMIT
+            report.requests > task.requests -> PhoneEnd.OVER_BUDGET
+            elapsed >= task.timeout -> PhoneEnd.TIMED_OUT
+            else -> null
+        }
+}
+
+/** Answers the prompt the phone's task waits on, unless it is in [answered]; adds what it answered. */
+internal fun interface PromptAnswerer {
+    /** Answers the pending prompt once. */
+    suspend fun answer(answered: MutableSet<PromptId>)
+}
+
+/** [StandIn] answering through [prompts]: the pending prompt, when there is one it has not answered. */
+internal fun StandIn.answerer(prompts: PhonePrompts): PromptAnswerer =
+    PromptAnswerer { answered ->
+        val prompt = prompts.pending()
+        if (prompt != null && answered.add(prompt.id)) prompts.answer(prompt.id, reply(prompt))
+    }

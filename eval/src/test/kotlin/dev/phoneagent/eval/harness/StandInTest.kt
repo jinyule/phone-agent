@@ -100,6 +100,21 @@ class StandInTest {
             serving.cancel()
         }
 
+    @Test
+    fun `answering on demand answers each prompt it is shown once`() =
+        runTest {
+            val phone = FakePrompts()
+            phone.shown = PendingPrompt.Ask(PromptId("p1"), Question("哪个？"))
+            val answerer = standIn().answerer(phone)
+            val answered = mutableSetOf<PromptId>()
+            answerer.answer(answered)
+            answerer.answer(answered)
+            phone.shown = null
+            answerer.answer(answered)
+            val reply = UserReply.Answer(replies.text(AskReply.CANNOT_ANSWER))
+            assertEquals(listOf(PromptId("p1") to reply), phone.answers)
+        }
+
     /** A phone that shows [shown] until a test changes it, and keeps every answer. */
     private class FakePrompts : PhonePrompts {
         var shown: PendingPrompt? = null
