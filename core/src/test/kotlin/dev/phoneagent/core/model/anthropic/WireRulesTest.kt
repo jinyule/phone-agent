@@ -152,6 +152,21 @@ class WireRulesTest {
     }
 
     @Test
+    fun `a header value changed after the snapshot was made is refused without being echoed`() {
+        // The snapshot keeps the map it was given, so a value changed afterwards gets past the snapshot's own
+        // check; the adapter refuses it too, naming the kind of problem and not the value.
+        val headers = mutableMapOf("X-Trace" to "1")
+        val snapshot = wire.copy(headers = headers)
+        headers["X-Trace"] = "secret-ish" + Char(1) + "value"
+        val error = refused(snapshot)
+        assertEquals(
+            listOf("wire.headers", "a header value is not valid HTTP (IllegalArgumentException)"),
+            listOf(error.param, error.detail),
+        )
+        assertFalse(error.message!!.contains("secret-ish"), error.message)
+    }
+
+    @Test
     fun `placeholder images come from the snapshot, not the capabilities`() {
         assertFalse(rules(wire.copy(images = ImageMode.PLACEHOLDER)).inlineImages)
     }
