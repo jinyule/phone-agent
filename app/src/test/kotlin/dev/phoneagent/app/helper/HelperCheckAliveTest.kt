@@ -17,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /**
  * [HelperClient.checkAlive]: a helper that died while this app could not hear of it (a frozen
@@ -251,16 +250,19 @@ class HelperCheckAliveTest {
         val old = connectedAndWatched()
         val new = helper(pid + 1)
         val admitted = CountDownLatch(1)
+        var handoff: Worker? = null
         old.onPing = {
-            thread(isDaemon = true) {
-                connect(new, pid + 1)
-                admitted.countDown()
-            }
-            assertTrue("the handoff waited for the ping", admitted.await(WAIT_SECONDS, TimeUnit.SECONDS))
+            handoff =
+                Worker("handoff") {
+                    connect(new, pid + 1)
+                    admitted.countDown()
+                }
+            assertTrue("the handoff waited for the ping", admitted.await(WORKER_WAIT_SECONDS, TimeUnit.SECONDS))
         }
 
         client.checkAlive()
 
+        checkNotNull(handoff) { "not asked" }.joinBounded()
         assertEquals(HelperState.Connected(new, pid + 1), client.state)
         assertEquals("the replaced helper is not taken for dead", emptyList<Any>(), launches.toList())
     }
@@ -268,6 +270,5 @@ class HelperCheckAliveTest {
     private companion object {
         const val NOW = 1_000L
         const val BOOT = 7
-        const val WAIT_SECONDS = 5L
     }
 }

@@ -18,8 +18,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /**
  * [HelperClient.forgetHelpers], for when the user unpairs: no helper stays connected or can hand
@@ -72,22 +70,6 @@ class HelperForgetTest {
         HandoffBundles.readReply(this) as HandoffBundles.Reply.Accepted
 
     private fun Bundle.rejected(): String? = (HandoffBundles.readReply(this) as? HandoffBundles.Reply.Rejected)?.reason
-
-    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(WAIT_SECONDS, TimeUnit.SECONDS))
-
-    private fun Thread.joinBounded() {
-        join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
-        assertFalse("$name did not finish", isAlive)
-    }
-
-    /** Waits until [thread] waits for a lock, or has finished without waiting. */
-    private fun awaitWaitingOrDone(thread: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (thread.isAlive && thread.state != Thread.State.BLOCKED) {
-            assertTrue("${thread.name} neither finished nor waited", System.nanoTime() < deadline)
-            Thread.yield()
-        }
-    }
 
     @Test
     fun theConnectedHelperIsToldToStopAndItsDeathAsksForNoLaunch() {
@@ -183,12 +165,15 @@ class HelperForgetTest {
             paused.countDown()
             release.awaitBounded()
         }
-        val offering = thread(isDaemon = true, name = "offering") { offer(new, newNonce, pid + 1).accepted() }
-        paused.awaitBounded()
-
-        val forgetting = thread(isDaemon = true, name = "forgetting") { client.forgetHelpers() }
-        awaitWaitingOrDone(forgetting)
-        release.countDown()
+        val offering = Worker("offering") { offer(new, newNonce, pid + 1).accepted() }
+        val forgetting: Worker
+        try {
+            paused.awaitBounded()
+            forgetting = Worker("forgetting") { client.forgetHelpers() }
+            forgetting.awaitBlockedOrDone()
+        } finally {
+            release.countDown()
+        }
         offering.joinBounded()
         forgetting.joinBounded()
 
@@ -217,17 +202,20 @@ class HelperForgetTest {
                 release.awaitBounded()
             }
         }
-        val offering = thread(isDaemon = true, name = "offering") { offer(new, newNonce, pid + 1).accepted() }
-        delivering.awaitBounded()
-
+        val offering = Worker("offering") { offer(new, newNonce, pid + 1).accepted() }
         var oldToldToStop: Boolean? = null
-        val forgetting =
-            thread(isDaemon = true, name = "forgetting") {
-                client.forgetHelpers()
-                oldToldToStop = "shutdown" in old.calls
-            }
-        awaitWaitingOrDone(forgetting)
-        release.countDown()
+        val forgetting: Worker
+        try {
+            delivering.awaitBounded()
+            forgetting =
+                Worker("forgetting") {
+                    client.forgetHelpers()
+                    oldToldToStop = "shutdown" in old.calls
+                }
+            forgetting.awaitBlockedOrDone()
+        } finally {
+            release.countDown()
+        }
         offering.joinBounded()
         forgetting.joinBounded()
 
@@ -315,6 +303,5 @@ class HelperForgetTest {
     private companion object {
         const val NOW = 1_000L
         const val BOOT = 7
-        const val WAIT_SECONDS = 10L
     }
 }

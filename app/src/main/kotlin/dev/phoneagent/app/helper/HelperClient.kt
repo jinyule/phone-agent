@@ -57,7 +57,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Listeners and `onLaunchNeeded` may run inside that lock. They must not wait for another handoff
  * (in-app launches, WP13, start the helper asynchronously): one they wait for on another thread
  * would deadlock, and one they start on their own thread fails with [IllegalStateException].
- * [forgetHelpers] called from any of them, for any change, fails the same way.
+ * [forgetHelpers] called from any of them, for any change, fails the same way, and waiting for it
+ * on another thread would deadlock too.
  *
  * Thread-safe. State changes are queued under the internal lock, in the order they happen, and
  * delivered outside it, one at a time: by the thread that caused the change, or by the thread that
@@ -68,7 +69,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * others still receive it, later changes are still delivered, and a handoff that caused the change
  * still replies.
  */
-@Suppress("TooManyFunctions") // Every change of the one connection happens under the same two private locks.
+@Suppress("TooManyFunctions") // One state machine: a death takes lock; handoff, unpair, found dead: admitting, lock.
 class HelperClient internal constructor(
     private val nonces: HandoffNonces,
     appBuild: () -> AppBuild,
@@ -157,7 +158,7 @@ class HelperClient internal constructor(
                     }
                 }
             deliverChanges()
-            replaced?.let(::retire)
+            replaced?.let { retire(it, "replaced") }
             return reply
         }
     }
@@ -230,6 +231,10 @@ class HelperClient internal constructor(
      * in progress and returns once the helper that handoff replaced was told to shut down too.
      * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded`, before it
      * changes anything (see the class comment).
+     *
+     * Blocks: it waits for both locks, held by a handoff while it asks the offered helper over
+     * Binder, and tells the dropped helper to shut down over Binder itself. Do not call it on the
+     * main thread.
      */
     fun forgetHelpers() {
         check(inCallback.get() != true) { "helpers cannot be forgotten from a listener or onLaunchNeeded" }
@@ -243,7 +248,7 @@ class HelperClient internal constructor(
                     }
                 }
             deliverChanges()
-            dropped?.let(::retire)
+            dropped?.let { retire(it, "forgotten") }
         }
     }
 
@@ -300,7 +305,7 @@ class HelperClient internal constructor(
                 }
             if (dropped) {
                 Log.w(TAG, "helper pid ${asked.pid} does not answer a ping and its Binder is dead")
-                retire(asked)
+                retire(asked, "found dead")
                 deliverChanges()
             }
         }
@@ -322,23 +327,26 @@ class HelperClient internal constructor(
      * A newer helper was admitted, [forgetHelpers] forgets [previous], or [checkAlive] found it dead:
      * stop following it and tell it to release and exit. Runs outside [lock], inside [admitting]; a
      * death of [previous] meanwhile is ignored, it is no longer [connection]. From here on [offer]
-     * refuses it, until its Binder dies.
+     * refuses it, until its Binder dies. [why] goes into the log.
      */
-    private fun retire(previous: Connection) {
+    private fun retire(
+        previous: Connection,
+        why: String,
+    ) {
         val binder = previous.core.asBinder()
         val forget = IBinder.DeathRecipient { synchronized(lock) { retired -= binder } }
         synchronized(lock) { retired += binder }
         try {
             binder.linkToDeath(forget, 0)
         } catch (e: RemoteException) {
-            Log.i(TAG, "replaced helper ${previous.pid} died before it was told to stop", e)
+            Log.i(TAG, "helper ${previous.pid} ($why) died before it was told to stop", e)
             synchronized(lock) { retired -= binder }
         }
         binder.unlinkToDeath(previous.death, 0)
         try {
             previous.core.shutdown()
         } catch (e: RemoteException) {
-            Log.i(TAG, "replaced helper ${previous.pid} is already gone", e)
+            Log.i(TAG, "helper ${previous.pid} ($why) could not be told to stop; it is gone", e)
         }
     }
 
