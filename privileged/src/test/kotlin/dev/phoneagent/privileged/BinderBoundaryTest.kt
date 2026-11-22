@@ -75,7 +75,9 @@ class BinderBoundaryTest {
     @Test
     fun otherCallersStillGetSecurityException() {
         ShadowBinder.setCallingUid(OTHER_UID)
-        assertThrows(SecurityException::class.java) { core.topTask(2) }
+        for ((name, call) in calls) {
+            assertThrows(name, SecurityException::class.java) { call() }
+        }
         assertEquals("the guard runs before any capability", emptyList<String>(), caps.calls)
     }
 

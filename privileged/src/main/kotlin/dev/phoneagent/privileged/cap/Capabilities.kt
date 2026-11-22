@@ -231,8 +231,10 @@ internal class AndroidCapabilities(
         } else {
             try {
                 TopTasks.of(taskTable.on(displayId))
-            } catch (e: CapabilityUnavailable) {
-                Log.e(TAG, "taskOnTop failed", e)
+            } catch (unavailable: CapabilityUnavailable) {
+                // No usable task list (the hidden API cannot be read): which task is on top is not
+                // known, so the only answer is that.
+                Log.e(TAG, "taskOnTop: no usable task list", unavailable)
                 TopTasks.unknown()
             }
         }
