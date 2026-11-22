@@ -79,8 +79,11 @@ internal class ActionRun(
     suspend fun perform(
         action: UiAction,
         aim: Aim,
-    ): ActionOutcome =
-        when {
+    ): ActionOutcome {
+        val tap = action as? UiAction.Tap
+        val point = (aim as? Aim.AtPixel)?.takeIf { tap != null }
+        val stale = point?.let { PointCheck.check(it.screens, before, Touch(it.point, it.pixel, tap?.long == true)) }
+        return when {
             Aims.onOwnUi(aim, ownPackage) -> {
                 Outcomes.OWN_UI
             }
@@ -97,10 +100,9 @@ internal class ActionRun(
                 moved("a point planned on ${compareWith?.id}", resizedFrom(compareWith, geometry))
             }
 
-            action is UiAction.Tap && aim is Aim.AtPixel &&
-                !PointCheck.holds(aim.screens, before, Touch(aim.point, aim.pixel, action.long)) -> {
+            point != null && stale != null -> {
                 // Only the coordinates and the reason: nothing of what the screen shows.
-                moved("the tap at (${aim.point.x},${aim.point.y})", "what takes it there")
+                staleBy("the tap at (${point.point.x},${point.point.y})", stale, "what takes it there")
             }
 
             else -> {
@@ -110,6 +112,7 @@ internal class ActionRun(
                 }
             }
         }
+    }
 
     private suspend fun gesture(
         action: UiAction,
@@ -183,9 +186,10 @@ internal class ActionRun(
             return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
         }
         return when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
-            Press.Elsewhere -> {
+            is Press.Elsewhere -> {
+                // Only the ref, the screen id and the reason: nothing of what the screen shows.
                 val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
-                moved("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", "the press")
+                staleBy("@${aim.planned.ref} planned on ${aim.planned.on}$allowed", press.reason, "the press")
             }
 
             is Press.To -> {
@@ -385,8 +389,14 @@ private const val SAMPLED_SLOWER =
 private fun moved(
     subject: String,
     why: String,
+): ActionOutcome = staleBy(subject, StaleReason.MOVED, why)
+
+/** [subject] is stale for [reason], logged with [why]: only refs, ids and coordinates, nothing the screen shows. */
+private fun staleBy(
+    subject: String,
+    reason: StaleReason,
+    why: String,
 ): ActionOutcome {
-    val reason = StaleReason.MOVED
     Log.i(AndroidScreen.TAG, "$subject is stale: $reason ($why)")
     return Outcomes.stale(reason)
 }

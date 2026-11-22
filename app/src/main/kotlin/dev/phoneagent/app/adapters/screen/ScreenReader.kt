@@ -95,20 +95,40 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * @property packages package of each content window by window id (`null` when its root is
  *   unreadable), the status and navigation bars included: the own-UI guard needs every window.
  * @property bounds bounds in pixels of each content window by id, top-most first, bars included.
- * @property top id of the top-most application window with a readable package, or `null`.
- * @property appOnTop the top-most application window, `null` when there is none: what a launch is
- *   confirmed by.
+ * @property top the top-most application windows ([TopWindows]).
  * @property front package of the window keys act on: the focused content window, else the
  *   top-most one (`null` when unknown).
  * @property bars ids of the status and navigation bar windows, which the read leaves out.
+ * @property touch every window of the display a touch may land on, top-most first
+ *   ([ScreenReader.touchWindows]): the soft keyboard and the other windows the read leaves out too.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
     val bounds: List<Pair<Int, Rect>>,
-    val top: Int?,
-    val appOnTop: AppOnTop?,
+    val top: TopWindows,
     val front: String?,
     val bars: Set<Int>,
+    val touch: List<TouchWindow>,
+)
+
+/** A window a touch may land on: its [id], its [bounds] in pixels, and whether it is the soft [keyboard]. */
+internal class TouchWindow(
+    val id: Int,
+    val bounds: Rect,
+    val keyboard: Boolean,
+)
+
+/**
+ * The top-most application windows of a read.
+ *
+ * @property readable id of the top-most application window with a readable package, or `null`:
+ *   the window the read's package comes from.
+ * @property app the top-most application window, `null` when there is none: what a launch is
+ *   confirmed by.
+ */
+internal class TopWindows(
+    val readable: Int?,
+    val app: AppOnTop?,
 )
 
 /**
@@ -143,16 +163,16 @@ internal class TreeRead(
     val windowBounds: List<Pair<Int, Rect>> get() = windows.bounds
 
     /** Id of the window [pkg] comes from, or `null` when there is none. */
-    val topWindow: Int? get() = windows.top
+    val topWindow: Int? get() = windows.top.readable
 
     /**
      * Package of the top-most application window, `null` when there is none or its package cannot
-     * be read ([ScreenReader.topPackage], [WindowFacts.appOnTop]).
+     * be read ([ScreenReader.topPackage], [TopWindows.app]).
      */
-    val topApplication: String? get() = windows.appOnTop?.pkg
+    val topApplication: String? get() = windows.top.app?.pkg
 
     /** Whether there is a top-most application window and its package cannot be read. */
-    val topUnreadable: Boolean get() = windows.appOnTop.let { it != null && it.pkg == null }
+    val topUnreadable: Boolean get() = windows.top.app.let { it != null && it.pkg == null }
 
     /** Package of the window keys act on (`null` when unknown). */
     val frontPackage: String? get() = windows.front
@@ -162,6 +182,9 @@ internal class TreeRead(
 
     /** Whether the display had no content window, bars aside: nothing for the read to walk. */
     val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
+
+    /** Every window a touch may land on, top-most first, the soft keyboard included. */
+    val touchWindows: List<TouchWindow> get() = windows.touch
 
     /**
      * The elements [detail] shows, with [refs] (one per element of the read) as their refs; each
@@ -256,6 +279,18 @@ internal object ScreenReader {
         windows.filter { it.type !in SKIPPED_WINDOW_TYPES }.sortedByDescending { it.layer }
 
     /**
+     * Every window of [windows] a touch may land on, top-most first: all of them, those the read
+     * leaves out included (the soft keyboard, accessibility overlays, the split-screen divider),
+     * as each of those takes the touches made on it. One that takes none makes a check of what a
+     * touch reaches ([PointCheck]) stricter, never looser.
+     */
+    fun touchWindows(windows: List<AccessibilityWindowInfo>): List<TouchWindow> =
+        windows.sortedByDescending { it.layer }.map { window ->
+            val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            TouchWindow(window.id, Rect().also(window::getBoundsInScreen), keyboard)
+        }
+
+    /**
      * Whether [window] is a status or navigation bar: a system window spanning the display along
      * one edge, at most [BAR_SHARE] thick, that is not [ownPackage]'s (a floating control of this
      * app may have that shape).
@@ -316,10 +351,10 @@ internal object ScreenReader {
                 WindowFacts(
                     packages = packages,
                     bounds = windowBounds,
-                    top = topWindow,
-                    appOnTop = appOnTop?.let { AppOnTop(packages[it.id]) },
+                    top = TopWindows(topWindow, appOnTop?.let { AppOnTop(packages[it.id]) }),
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
+                    touch = touchWindows(windows),
                 ),
         )
     }

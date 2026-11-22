@@ -37,3 +37,9 @@ AMBIGUOUS
 NOT_FOUND
 --- part 1: text ---
 编号过期了（it is no longer on the screen），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+
+=====
+
+KEYBOARD
+--- part 1: text ---
+键盘盖住了这个元素的中心，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。

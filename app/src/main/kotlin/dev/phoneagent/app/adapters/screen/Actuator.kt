@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -300,8 +301,14 @@ internal sealed interface Press {
         val element: ReadElement?,
     ) : Press
 
-    /** The action's read gives it to another element than the planned snapshot does: it is not made. */
-    data object Elsewhere : Press
+    /**
+     * Not made, for [reason]: MOVED, the action's read gives it to another element than the
+     * planned snapshot does, or a touch at the center would reach something else there now;
+     * KEYBOARD, that touch would land on the soft keyboard.
+     */
+    data class Elsewhere(
+        val reason: StaleReason,
+    ) : Press
 }
 
 /** Node-level decisions of [Actuator], free of service state. */
@@ -384,9 +391,13 @@ internal object NodeActions {
                 val expected = pressTarget(planned.element, planned.elements, long)
                 if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
-        val reaches =
-            actual != null || PointCheck.holds(aim.plans.map(Planned::seen), read, PointCheck.center(aim.element, long))
-        return if (agrees && reaches) Press.To(actual) else Press.Elsewhere
+        val center = PointCheck.center(aim.element, long)
+        val atCenter = if (actual == null) PointCheck.check(aim.plans.map(Planned::seen), read, center) else null
+        return when {
+            !agrees -> Press.Elsewhere(StaleReason.MOVED)
+            atCenter != null -> Press.Elsewhere(atCenter)
+            else -> Press.To(actual)
+        }
     }
 
     /**

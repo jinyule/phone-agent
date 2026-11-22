@@ -68,8 +68,10 @@ internal object ToolResults {
      * says that nothing was done; `details.staleReason` names the reason. A tap at a point ([point])
      * is stale when something else at that point would take it now, or the screen it was planned
      * on is forgotten: its text says so of the point, without the hint, which speaks of an
-     * element. The latest screen, when there is one, follows as a whole page in the screen part;
-     * without one the result is that text alone and has no screen part.
+     * element. A touch that would land on the soft keyboard (KEYBOARD), at a point or at an
+     * element's center, gets a text of its own saying how to go on. The latest screen, when there
+     * is one, follows as a whole page in the screen part; without one the result is that text
+     * alone and has no screen part.
      */
     fun outcome(
         done: String,
@@ -112,6 +114,12 @@ internal object ToolResults {
     ): ToolResult {
         val stale =
             when {
+                reason == ActionOutcome.StaleReason.KEYBOARD -> {
+                    val where = point?.let { "坐标 ${it.shown()} 那一点" } ?: "这个元素的中心"
+                    "键盘盖住了$where，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；" +
+                        "要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。"
+                }
+
                 point == null -> {
                     "编号过期了（${reason.hint}），这一步没有执行。"
                 }
@@ -126,15 +134,14 @@ internal object ToolResults {
                 }
             }
         val aims = if (point == null) "编号" else "坐标或编号"
+        val keyboard = reason == ActionOutcome.StaleReason.KEYBOARD
+        val onward = if (keyboard) "" else "先 phone_observe 读最新一屏，再用新的 screen 和$aims。"
         val after =
             outcome.after
-                ?: return ToolResult(
-                    ToolStatus.ERROR,
-                    listOf(Part.Text(stale + "先 phone_observe 读最新一屏，再用新的 screen 和$aims。")),
-                    details(outcome),
-                )
+                ?: return ToolResult(ToolStatus.ERROR, listOf(Part.Text(stale + onward)), details(outcome))
         val page = ScreenText(presenter.page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
-        return withScreen(ToolStatus.ERROR, stale + "下面是最新一屏，请用它的 screen 和$aims：", page, outcome)
+        val below = if (keyboard) "下面是现在的一屏：" else "下面是最新一屏，请用它的 screen 和$aims："
+        return withScreen(ToolStatus.ERROR, stale + below, page, outcome)
     }
 
     /** [line], then [screen] in a text of its own that `details` names as the screen part. */

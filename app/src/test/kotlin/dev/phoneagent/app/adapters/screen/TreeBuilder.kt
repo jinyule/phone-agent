@@ -84,10 +84,10 @@ internal class TreeBuilder(
                 WindowFacts(
                     emptyMap(),
                     emptyList(),
-                    top = window,
-                    appOnTop = AppOnTop(APP),
+                    top = TopWindows(window, AppOnTop(APP)),
                     front = APP,
                     bars = emptySet(),
+                    touch = emptyList(),
                 ),
         )
 }

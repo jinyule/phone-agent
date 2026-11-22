@@ -14,8 +14,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 private const val OTHER_APP = "com.example.other"
+private const val KEYBOARD_APP = "com.example.keyboard"
 
 /**
  * A screen shown when a press is planned ([planned]) and the one shown when it is made ([acted]);
@@ -33,9 +35,9 @@ private class PointCase(
  * planned on, and the one the policy judged it on, show there: the innermost elements at the point
  * that take a touch of its kind (short: clickable; long: clickable or long-clickable; not
  * disabled), told by the pairing, and the top-most window at the point. Else it is stale (MOVED)
- * and nothing is touched; a screen the port has forgotten makes it FORGOTTEN. This holds for a
- * press by ref that no element on the way up takes, pressed as a gesture at the element's center,
- * and for a tap at a point.
+ * and nothing is touched; a screen the port has forgotten makes it FORGOTTEN. A touch that would
+ * land on the soft keyboard is never made (KEYBOARD). This holds for a press by ref that no element
+ * on the way up takes, pressed as a gesture at the element's center, and for a tap at a point.
  */
 @RunWith(AndroidJUnit4::class)
 class PointCheckTest {
@@ -77,6 +79,19 @@ class PointCheckTest {
             isClickable = true
             isEnabled = enabled
         }.with(inner)
+
+    /** The soft keyboard from pixel row [top] down, with a key over the point when it reaches it. */
+    private fun keyboard(top: Int = 400): AccessibilityWindowInfo {
+        val bounds = Rect(0, top, 1000, 2000)
+        val key =
+            node("android.widget.Button", Rect(450, top + 80, 550, top + 120), KEYBOARD_APP) {
+                text = "Send"
+                isClickable = true
+            }
+        val keys = node("android.widget.FrameLayout", bounds, KEYBOARD_APP).with(key)
+        val type = AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        return window(keys, id = 3, layer = 3, type = type).also { shadowOf(it).setBoundsInScreen(bounds) }
+    }
 
     /** Another app's window over the whole display, holding [content]. */
     private fun popup(vararg content: AccessibilityNodeInfo): AccessibilityWindowInfo =
@@ -125,6 +140,9 @@ class PointCheckTest {
             },
             PointCase("a control that takes long clicks only comes up at the point", long = false, plain) {
                 host.show(row(badge { isLongClickable = true }))
+            },
+            PointCase("the keyboard comes up away from the point", long = false, plain) {
+                host.show(row(), extra = listOf(keyboard(top = 1400)))
             },
             PointCase(
                 "a control around the point is disabled, the one inside it still takes clicks",
@@ -224,6 +242,30 @@ class PointCheckTest {
             val seen = listOf(false, true).flatMap { atPoint -> pressEach(listOf(back), atPoint, judged = overS) }
 
             assertEquals(List(2) { "${back.name}: $stale, gestures []" }, seen)
+        }
+
+    @Test
+    fun aTouchThatWouldLandOnTheKeyboardIsNotMade() =
+        runTest {
+            val overThePoint = { host.show(row(), extra = listOf(keyboard())) }
+            val cases =
+                listOf(
+                    PointCase("the keyboard comes up over the point", long = false, plain, overThePoint),
+                    PointCase("the keyboard was over the point when planned", long = false, overThePoint, overThePoint),
+                )
+            val stale = ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD)
+
+            val seen =
+                listOf(
+                    false,
+                    true,
+                ).flatMap { atPoint -> pressEach(cases, atPoint).map { "atPoint=$atPoint $it" } }
+
+            val expected =
+                listOf(false, true).flatMap { atPoint ->
+                    cases.map { "atPoint=$atPoint ${it.name}: $stale, gestures []" }
+                }
+            assertEquals(expected, seen)
         }
 
     @Test

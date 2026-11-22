@@ -27,3 +27,29 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 FORGOTTEN
 --- part 1: text ---
 计划时那一屏太旧了，核对不了坐标 (500,300) 那一点上的东西，这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和坐标或编号。
+
+=====
+
+KEYBOARD
+--- part 1: text ---
+键盘盖住了坐标 (500,300) 那一点，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。
+
+=====
+
+KEYBOARD, with the latest screen
+--- part 1: text ---
+键盘盖住了坐标 (500,300) 那一点，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。下面是现在的一屏：
+--- part 2: screen (page) ---
+screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
+状态：键盘已弹出
+[顶部]
+@e1 按钮 "返回" (40,60)
+@e2 "张三"
+@e3 按钮 "更多" (940,60)
+[中部]
+↕ 列表 @e5 "聊天记录"
+  @e6 "张三：明天几点到？"
+  @e7 "我：十点"
+[底部]
+@e9 输入框 (提示:"发送消息") {可编辑,焦点} (480,955)
+@e10 ⚠ 按钮 "发送" (930,955)

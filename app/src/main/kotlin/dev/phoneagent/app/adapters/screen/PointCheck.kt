@@ -1,6 +1,6 @@
 package dev.phoneagent.app.adapters.screen
 
-import android.graphics.Rect
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -9,13 +9,13 @@ import dev.phoneagent.core.ports.UiElement
 
 /**
  * A screen an action was planned or judged on, as a touch is checked against a fresh read: its
- * [elements] (refs and parents as the snapshot shows them), its windows' bounds in pixels,
+ * [elements] (refs and parents as the snapshot shows them), the windows a touch could land on,
  * top-most first ([windows]), and, for each element of the fresh read, the ref of its element
  * that one is ([carried], the pairing [RefCarrier.pair] gives), or `null` for none.
  */
 internal class Seen(
     val elements: List<UiElement>,
-    val windows: List<Pair<Int, Rect>>,
+    val windows: List<TouchWindow>,
     val carried: List<ElementRef?>,
 )
 
@@ -33,7 +33,9 @@ internal class Touch(
 
 /**
  * Whether a touch would reach now what the screens it was planned and judged on show at its point
- * (phase1 §3.3 "和 PolicyEngine 对齐"). Two things are compared with each screen:
+ * (phase1 §3.3 "和 PolicyEngine 对齐"). A touch that would land on the soft keyboard is never
+ * made (KEYBOARD), whatever those screens showed: the policy judges what lies under the keyboard,
+ * never its keys. Else two things are compared with each screen (MOVED when one differs):
  * - the innermost elements at [Touch.point] that take the touch: the elements containing it,
  *   edges included, that take a click (a long press: a click or a long click) and are not
  *   disabled, with no other such element below them, as the policy finds them (its `Tree.under`,
@@ -41,23 +43,30 @@ internal class Touch(
  *   read are told for the screen's by its [Seen.carried]: one it pairs with nothing differs from
  *   any. Every element that takes a touch is shown at every [SnapshotDetail], so the detail a
  *   screen was read at changes nothing here;
- * - the top-most window containing [Touch.pixel], by id: a window that came up over the place
- *   since, even one that takes nothing there, gets the touch.
+ * - the top-most window containing [Touch.pixel], by id, among every window a touch may land on
+ *   ([TreeRead.touchWindows]): a window that came up over the place since, even one that takes
+ *   nothing there, gets the touch.
  */
 internal object PointCheck {
-    /** Whether [touch] reaches on [read] what each of [screens] shows at its point. */
-    fun holds(
+    /**
+     * Why [touch] would not reach on [read] what each of [screens] shows at its point: KEYBOARD,
+     * MOVED; `null` when it would.
+     */
+    fun check(
         screens: List<Seen>,
         read: TreeRead,
         touch: Touch,
-    ): Boolean {
+    ): StaleReason? {
+        val window = windowAt(read.touchWindows, touch.pixel)
+        if (window?.keyboard == true) return StaleReason.KEYBOARD
         val now = innermost(read.elements.map { it.element }, touch)
-        val window = windowAt(read.windowBounds, touch.pixel)
-        return screens.all { screen ->
-            val then = innermost(screen.elements, touch)
-            val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
-            same && windowAt(screen.windows, touch.pixel) == window
-        }
+        val holds =
+            screens.all { screen ->
+                val then = innermost(screen.elements, touch)
+                val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
+                same && windowAt(screen.windows, touch.pixel)?.id == window?.id
+            }
+        return if (holds) null else StaleReason.MOVED
     }
 
     /**
@@ -108,9 +117,9 @@ internal object PointCheck {
             touch.point.y in bounds.top..bounds.bottom
     }
 
-    /** Id of the first of [windows] (top-most first) containing [pixel], or `null`. */
+    /** The first of [windows] (top-most first) containing [pixel], or `null`. */
     private fun windowAt(
-        windows: List<Pair<Int, Rect>>,
+        windows: List<TouchWindow>,
         pixel: PixelPoint,
-    ): Int? = windows.firstOrNull { (_, bounds) -> bounds.contains(pixel.x.toInt(), pixel.y.toInt()) }?.first
+    ): TouchWindow? = windows.firstOrNull { it.bounds.contains(pixel.x.toInt(), pixel.y.toInt()) }
 }

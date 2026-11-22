@@ -62,8 +62,9 @@ public data class ActionOutcome(
 
         /**
          * The target ref no longer matches an element, or not reliably; or, for a tap at a point,
-         * something else at the point would take it now: nothing was done on the device, and the
-         * model must use a fresh screen. [reason] says why.
+         * something else at the point would take it now; or a touch would land on the soft
+         * keyboard: nothing was done on the device, and the model must use a fresh screen.
+         * [reason] says why.
          */
         @Serializable
         @SerialName("stale_ref")
@@ -115,6 +116,13 @@ public data class ActionOutcome(
 
         /** Nothing on the screen now is it, or the screen the policy judged the action on did not show it. */
         NOT_FOUND("it is no longer on the screen"),
+
+        /**
+         * The touch, at a point or at its center, would land on the soft keyboard, whatever the
+         * screen it was planned on showed there: the policy judges what lies under the keyboard,
+         * never its keys.
+         */
+        KEYBOARD("the soft keyboard covers it, so a touch would press a key; type with phone_type instead"),
     }
 
     /** Observed effect of the action. */

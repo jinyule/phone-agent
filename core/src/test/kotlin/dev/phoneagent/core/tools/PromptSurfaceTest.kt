@@ -307,6 +307,9 @@ class PromptSurfaceTest {
                     "MOVED, a long press, with the latest screen" to
                         run("phone_tap", longAt, stale(ActionOutcome.StaleReason.MOVED, Screens.CHAT)),
                     "FORGOTTEN" to run("phone_tap", at, stale(ActionOutcome.StaleReason.FORGOTTEN)),
+                    "KEYBOARD" to run("phone_tap", at, stale(ActionOutcome.StaleReason.KEYBOARD)),
+                    "KEYBOARD, with the latest screen" to
+                        run("phone_tap", at, stale(ActionOutcome.StaleReason.KEYBOARD, Screens.CHAT)),
                 ).joinToString("\n\n=====\n\n") { (name, result) -> "$name\n$result" }
             Golden.assertMatches("results/tap-stale-point.expected.txt", text)
         }

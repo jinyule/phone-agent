@@ -53,7 +53,7 @@ internal class Planned(
     val ref: ElementRef,
     val elements: List<UiElement>,
     val carried: List<ElementRef?>,
-    val windows: List<Pair<Int, Rect>>,
+    val windows: List<TouchWindow>,
 ) {
     /** The element [ref] as the planned snapshot shows it. */
     val element: UiElement get() = elements.first { it.ref == ref }
