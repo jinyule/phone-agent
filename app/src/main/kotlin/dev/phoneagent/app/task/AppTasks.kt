@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import dev.phoneagent.app.R
-import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.RoleModels
 import dev.phoneagent.app.model.SettingsState
@@ -21,17 +20,14 @@ import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.openai.OpenAiAdapters
 import dev.phoneagent.core.policy.SecurityLevel
-import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionStore
 import dev.phoneagent.core.session.TaskStarted
-import dev.phoneagent.core.storage.FileStoragePort
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
 import java.util.UUID
@@ -68,9 +64,8 @@ internal fun productConfig(context: Context): ProductConfig {
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig];
- * - the plan's ScreenPort ([screenPort]), built with the assembly's analyzer so its fingerprints and
- *   diffs follow what the model reads; on an agent display, its manager for the runtime's handoffs;
- *   and the app catalog;
+ * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
+ *   analyzer;
  * - the task at [level], attended; its session directory is made here, by the first run.
  *
  * The planner runs no task on an agent display yet: every task runs on the main display, and is
@@ -84,7 +79,7 @@ internal class AppTaskLauncher(
     private val steps: StartSteps = StartSteps(),
 ) : TaskLauncher {
     private val adapters = OpenAiAdapters(services.credentials)
-    private val storage = FileStoragePort(File(context.filesDir, SESSIONS_DIR).toPath())
+    private val storage = sessionStorage(context)
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
         val roles = roles()
@@ -121,15 +116,13 @@ internal class AppTaskLauncher(
         roles: RoleModels,
         scope: CoroutineScope,
     ): StartedTask {
-        val sessionId = SessionId(UUID.randomUUID().toString())
-        val files = SessionFiles(storage, StoragePath(sessionId.value))
-        val model = roles.model(ModelRole.MAIN, sessionBlobs(files))
+        val session = NewSession.of(storage)
+        val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val assembly = assemble(model, productConfig(context))
-        val screen = screenPort(context, plan, task, assembly.analyzer)
-        val surfaces = (plan as? SurfacePlan.Agent)?.surfaces
-        val setup = assembly.setup(task, files, screen, surfaces, apps = AndroidAppCatalog(context))
-        val session = AppTaskSession(setup, work, plan)
-        return StartedTask(session, session.start(sessionId, TaskStarted(level, unattended = false), scope))
+        val device = TaskDevice.of(context, plan, task, assembly.analyzer)
+        val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
+        val started = AppTaskSession(setup, work, plan)
+        return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))
     }
 
     /**
@@ -146,10 +139,6 @@ internal class AppTaskLauncher(
             throw TaskUnavailableException(TaskProblem.KEY_MISSING)
         }
         return roles
-    }
-
-    private companion object {
-        const val SESSIONS_DIR = "sessions"
     }
 }
 

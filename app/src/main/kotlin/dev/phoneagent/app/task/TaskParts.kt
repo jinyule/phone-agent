@@ -1,0 +1,72 @@
+package dev.phoneagent.app.task
+
+import android.content.Context
+import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.AppCatalog
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.StoragePort
+import dev.phoneagent.core.ports.SurfaceManager
+import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.storage.FileStoragePort
+import java.io.File
+import java.util.UUID
+
+/** Where the sessions of the app's tasks live: `filesDir/sessions`, one directory per session. */
+internal fun sessionStorage(context: Context): StoragePort =
+    FileStoragePort(File(context.filesDir, SESSIONS_DIR).toPath())
+
+/**
+ * A new session in [storage]: a random id, and the directory named after it.
+ *
+ * @property id the session's id.
+ * @property files its directory.
+ */
+internal class NewSession private constructor(
+    val id: SessionId,
+    val files: SessionFiles,
+) {
+    companion object {
+        /** A new session in [storage]. */
+        fun of(storage: StoragePort): NewSession {
+            val id = SessionId(UUID.randomUUID().toString())
+            return NewSession(id, SessionFiles(storage, StoragePath(id.value)))
+        }
+    }
+}
+
+/**
+ * What a task drives on this device, built the same way for every task the app runs: the plan's
+ * ScreenPort ([screenPort]), built with the task's analyzer so its fingerprints and diffs follow
+ * what the task's model reads; on an agent display, its manager for the runtime's handoffs; and the
+ * app catalog.
+ *
+ * @property screen the ScreenPort.
+ * @property surfaces where hand-offs go; `null` on the main display.
+ * @property apps the installed apps.
+ */
+internal class TaskDevice(
+    val screen: ScreenPort,
+    val surfaces: SurfaceManager?,
+    val apps: AppCatalog,
+) {
+    companion object {
+        /** The parts of [task] where [plan] puts it, its screen text analysed by [analyzer]. */
+        fun of(
+            context: Context,
+            plan: SurfacePlan,
+            task: TaskId,
+            analyzer: SnapshotAnalyzer,
+        ): TaskDevice =
+            TaskDevice(
+                screenPort(context, plan, task, analyzer),
+                surfaces = (plan as? SurfacePlan.Agent)?.surfaces,
+                apps = AndroidAppCatalog(context),
+            )
+    }
+}
+
+private const val SESSIONS_DIR = "sessions"
