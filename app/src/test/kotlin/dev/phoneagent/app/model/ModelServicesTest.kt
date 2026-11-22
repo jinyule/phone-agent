@@ -333,7 +333,7 @@ class ModelServicesTest {
                     aad: ByteArray,
                 ): ByteArray {
                     opens++
-                    if (opens == 1) throw CipherUnreadable(null)
+                    if (opens == 1) throw CipherUnreadable(null, permanent = false)
                     return cipher.open(sealed, aad)
                 }
             }

@@ -15,7 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
  * [SecretCipher] on one AES-256-GCM key in the Android Keystore under [alias]. The key needs
  * neither user authentication nor an unlocked device (tasks run in the background) and is not in
  * StrongBox. [seal] creates it when it is missing; [open] never does, so a cleared Keystore or a
- * restore onto another device reads as [CipherUnreadable], never as an empty secret.
+ * restore onto another device reads as a permanent [CipherUnreadable], never as an empty secret.
+ * Which Keystore exceptions are permanent is [cipherUnreadable]'s.
  */
 @ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; checked by the debug keystore self-check")
 internal class KeystoreCipher(
@@ -40,11 +41,11 @@ internal class KeystoreCipher(
         return try {
             decrypt(key, sealed, aad)
         } catch (e: GeneralSecurityException) {
-            // Wrong key, AAD or tag: unreadable, named by class only.
-            throw CipherUnreadable(e)
+            // Wrong key, AAD or tag, or a Keystore failing for now: unreadable, named by class only.
+            throw cipherUnreadable(e)
         } catch (e: ProviderException) {
-            // Keystore-internal failures (key invalidated underneath us) arrive unchecked.
-            throw CipherUnreadable(e)
+            // Keystore-internal failures arrive unchecked; the file is kept for a later try.
+            throw cipherUnreadable(e)
         }
     }
 
@@ -66,10 +67,10 @@ internal class KeystoreCipher(
 
     private fun keyOrUnreadable(): SecretKey =
         try {
-            key() ?: throw CipherUnreadable(null)
+            key() ?: throw CipherUnreadable(null, permanent = true)
         } catch (e: GeneralSecurityException) {
-            // The Keystore itself cannot be read.
-            throw CipherUnreadable(e)
+            // The Keystore itself cannot be read, or the key entry cannot be recovered.
+            throw cipherUnreadable(e)
         }
 
     private fun key(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey

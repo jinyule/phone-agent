@@ -11,8 +11,8 @@ import java.security.SecureRandom
 /**
  * Checks [KeystoreCipher] on the device, under a test alias of its own (the credential key is
  * never touched): a sealed secret opens again, a wrong AAD, a tampered ciphertext and a deleted
- * key all fail as [CipherUnreadable]. Returns `PASS`, or `FAIL: <step>` naming exception classes
- * only. The test key is deleted afterwards.
+ * key all fail as a [CipherUnreadable.permanent] one. Returns `PASS`, or `FAIL: <step>` naming
+ * exception classes only. The test key is deleted afterwards.
  */
 @ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; run on a device through the debug provider")
 internal object KeystoreSelfCheck {
@@ -46,23 +46,24 @@ internal object KeystoreSelfCheck {
             listOfNotNull(
                 "round trip".takeUnless { cipher.open(sealed, aad).contentEquals(plain) },
                 "IV length ${sealed.iv.size}".takeUnless { sealed.iv.size == IV_BYTES },
-                "wrong AAD opened".takeUnless { refuses { cipher.open(sealed, "other".toByteArray()) } },
-                "tampered ciphertext opened".takeUnless { refuses { cipher.open(tampered, aad) } },
-                "deleted key opened".takeUnless {
+                "wrong AAD".takeUnless { refusesForGood { cipher.open(sealed, "other".toByteArray()) } },
+                "tampered ciphertext".takeUnless { refusesForGood { cipher.open(tampered, aad) } },
+                "deleted key".takeUnless {
                     cipher.delete()
-                    refuses { cipher.open(sealed, aad) }
+                    refusesForGood { cipher.open(sealed, aad) }
                 },
             )
         return if (failures.isEmpty()) "PASS" else "FAIL: ${failures.joinToString()}"
     }
 
-    private inline fun refuses(open: () -> ByteArray): Boolean =
+    /** Whether [open] fails as a permanent [CipherUnreadable]; opening, or a failure that may pass, fails the step. */
+    private inline fun refusesForGood(open: () -> ByteArray): Boolean =
         try {
             open()
             false
-        } catch (ignoredExpected: CipherUnreadable) {
-            // What this step expects.
-            true
+        } catch (e: CipherUnreadable) {
+            // What this step expects, if it is permanent.
+            e.permanent
         }
 
     private const val IV_BYTES = 12
