@@ -121,6 +121,8 @@ class AdbCommandTest {
             DumpsysAccessibility to sh("dumpsys", "accessibility"),
             DumpsysWindowFocus to sh("dumpsys", "window"),
             PidofHelper to sh("pidof", "dev.phoneagent:helper"),
+            RunAsLs(AppDir.SESSIONS) to sh("run-as", "dev.phoneagent", "ls", "-1", "files/sessions"),
+            RunAsLs(AppDir.MCP) to sh("run-as", "dev.phoneagent", "ls", "-1", "files/mcp"),
             RunAsTar(AppFile.Session(SessionId("s-1"))) to exec(*tar, "sessions/s-1"),
             RunAsTar(AppFile.McpAudit) to exec(*tar, "mcp/audit.jsonl"),
             Screencap to exec("screencap", "-p"),

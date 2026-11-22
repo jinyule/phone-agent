@@ -1,5 +1,7 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.core.ids.SessionId
+
 /**
  * The packages `pm list packages` printed, one `package:<name>` line each; any other line is an
  * [AdbException].
@@ -35,13 +37,39 @@ internal data class ServiceState(
     val crashed: Boolean,
 )
 
+/**
+ * The names `ls -1` printed for the app's [dir] ([RunAsLs]): none when the app has not made it yet,
+ * as `ls` says on stderr. Any other failure is an [AdbException].
+ */
+internal fun appDirNames(
+    output: AdbOutput,
+    dir: AppDir,
+): Set<String> =
+    when {
+        output.exitCode == 0 -> withoutNewline(output.text).lines().filter { it.isNotEmpty() }.toSet()
+        NO_SUCH_FILE in output.stderr -> emptySet()
+        else -> unreadable("ls of files/${dir.path} exited ${output.exitCode}: ${output.stderr.trim()}")
+    }
+
+/**
+ * The session directories [RunAsLs] of [AppDir.SESSIONS] printed ([appDirNames]); a name that is no
+ * session id is an [AdbException].
+ */
+internal fun sessionIds(output: AdbOutput): Set<SessionId> =
+    appDirNames(output, AppDir.SESSIONS).mapTo(mutableSetOf()) { name ->
+        if (!SESSION_NAME.matches(name)) unreadable("files/sessions holds an entry that is no session id")
+        SessionId(name)
+    }
+
 private fun withoutNewline(output: String): String = output.removeSuffix("\n").removeSuffix("\r")
 
 private fun unreadable(problem: String): Nothing = throw AdbException(problem)
 
 private const val PACKAGE_LINE = "package:"
+private const val NO_SUCH_FILE = "No such file or directory"
 private const val BOUND = "Bound services:{"
 private const val CRASHED_LIST = "Crashed services:{"
+private val SESSION_NAME = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*")
 
 // The service's label starts with the app's name in every language; the class name stands in
 // while the label is not loaded.

@@ -422,11 +422,37 @@ internal sealed interface AppFile {
     }
 }
 
-/** A tar of [file] on stdout, read as this app (`run-as`, a debug build): its logs, nothing else. */
+/**
+ * A tar of [file] on stdout, read as this app (`run-as`, a debug build): its logs, nothing else.
+ * `exec-out` returns no exit status and puts stderr into stdout, so a tar that fails shows only as
+ * output that is no tar; list the file with [RunAsLs] first where it may not be there yet.
+ */
 internal data class RunAsTar(
     val file: AppFile,
 ) : AdbCommand() {
     override val args: List<String> = execOut("run-as", OWN_PACKAGE, "tar", "-c", "-f", "-", "-C", "files", file.path)
+}
+
+/** A directory of this app, under its `files/`, that the harness lists with [RunAsLs]. */
+internal enum class AppDir(
+    /** The path under `files/`. */
+    val path: String,
+) {
+    /** The session directories. */
+    SESSIONS("sessions"),
+
+    /** The tool server's directory, which holds its audit log. */
+    MCP("mcp"),
+}
+
+/**
+ * `ls -1` of [dir], read as this app (`run-as`, a debug build) ([appDirNames]). Through `shell`,
+ * whose exit status and stderr come back apart, which `exec-out` does not return.
+ */
+internal data class RunAsLs(
+    val dir: AppDir,
+) : AdbCommand() {
+    override val args: List<String> = shell("run-as", OWN_PACKAGE, "ls", "-1", "files/${dir.path}")
 }
 
 /** The screen as PNG on stdout. */
