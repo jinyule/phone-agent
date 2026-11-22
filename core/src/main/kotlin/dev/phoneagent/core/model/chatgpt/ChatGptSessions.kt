@@ -1,0 +1,92 @@
+package dev.phoneagent.core.model.chatgpt
+
+import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.TimeSource
+
+/**
+ * The process's ChatGPT sign-ins, one [SessionSlot] per session ref. Renewals, sign-outs,
+ * deletions and commits run in [scope], so a caller that stops waiting stops nothing.
+ *
+ * - A token goes out only from a signed-in record with plan use that is on disk; never while a
+ *   refresh marker is on disk, and never once a sign-out has begun.
+ * - A refresh token is POSTed at most once. After a refresh that may have reached the server
+ *   without a usable answer, its tokens are set aside and the user signs in again with the same
+ *   client. Callers waiting on one renewal share its outcome.
+ * - Sign-out stops handing out first, waits for a running renewal, saves the sign-out, revokes the
+ *   refresh token only when it is certainly the latest, then saves the result.
+ */
+@Suppress("LongParameterList") // Its ports, clocks, scope and limits, named at the call sites that build it.
+public class ChatGptSessions internal constructor(
+    private val vault: ChatGptVault,
+    tokens: TokenEndpoint,
+    idTokens: IdTokenChecker,
+    revocation: RevocationLookup,
+    clock: WallClock,
+    time: TimeSource.WithComparableMarks,
+    scope: CoroutineScope,
+    limits: SessionLimits = SessionLimits(),
+) {
+    /** Where renewals, sign-outs, deletions and commits run: in [scope]; one that throws ends only itself. */
+    private val work = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private val slots = ConcurrentHashMap<SecretRef, SessionSlot>()
+    private val issuer = TokenIssuer(Refresher(tokens, idTokens, clock, limits), clock, work, limits)
+    private val signOuts = SignOuts(vault, Revoker(tokens, revocation, time, limits))
+    private val commits = Commits(limits)
+
+    private fun slot(ref: SecretRef): SessionSlot = slots.computeIfAbsent(ref) { SessionSlot(it, vault) }
+
+    /**
+     * The access token of [ref], for [dev.phoneagent.core.model.CredentialResolver.secret]: the
+     * current one unless it is [rejected] or due, else a renewed one. Throws
+     * [dev.phoneagent.core.model.ModelError] with fixed text when none can be had.
+     */
+    public suspend fun secret(
+        ref: SecretRef,
+        rejected: SecretValue?,
+    ): SecretValue = issuer.issued(slot(ref), rejected)
+
+    /** Signs [ref] out. From its start no token of [ref] goes out, whatever it comes to. */
+    public suspend fun signOut(ref: SecretRef): SignOutResult {
+        val slot = slot(ref)
+        return work.async { slot.operations.withLock { signOuts.signedOut(slot) } }.await()
+    }
+
+    /** Signs [ref] out, then deletes its record; a record that is missing or lost is deleted at once. */
+    public suspend fun delete(ref: SecretRef): Deletion {
+        val slot = slot(ref)
+        return work.async { slot.operations.withLock { signOuts.deleted(slot) } }.await()
+    }
+
+    /**
+     * Saves that the first-use notice of plan use was shown for the registration under [ref]; it is
+     * kept through sign-out and signing in again. `true` once saved (also when it was before);
+     * `false` when there is no readable record or it could not be written.
+     */
+    public suspend fun markPlanNoticeShown(ref: SecretRef): Boolean {
+        val slot = slot(ref)
+        return work.async { slot.operations.withLock { commits.noticed(slot) } }.await()
+    }
+
+    /** Where [ref] stands, from what this process knows or else the vault; looking changes nothing. */
+    public suspend fun status(ref: SecretRef): SessionStatus {
+        val slot = slot(ref)
+        return slot.state.withLock { statusOf(slot.latest(), slot.closing) }
+    }
+
+    /** Saves a verified sign-in [record] under [ref] ([Commits]), in [work]. */
+    internal suspend fun commit(
+        ref: SecretRef,
+        record: SessionRecord.SignedIn,
+        returning: Boolean,
+    ): Commit {
+        val slot = slot(ref)
+        return work.async { slot.operations.withLock { commits.committed(slot, record, returning) } }.await()
+    }
+}
