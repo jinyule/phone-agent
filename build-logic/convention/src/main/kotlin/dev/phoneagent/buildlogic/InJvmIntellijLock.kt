@@ -1,5 +1,6 @@
 package dev.phoneagent.buildlogic
 
+import com.diffplug.gradle.spotless.SpotlessDiagnoseTask
 import com.diffplug.gradle.spotless.SpotlessTask
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.DetektCreateBaselineTask
@@ -12,7 +13,7 @@ import org.gradle.kotlin.dsl.withType
 
 /**
  * Held by every task that starts IntelliJ inside the Gradle JVM: detekt's tasks and Spotless's
- * formatting tasks (ktlint). At most one holder runs at a time.
+ * formatting and diagnose tasks (ktlint). At most one holder runs at a time.
  *
  * ktlint 1.8.0 sets the JVM-wide system property `idea.config.path` while it starts and clears it
  * again afterwards when it was unset. detekt's start-up sets that property only when it is unset and
@@ -41,10 +42,12 @@ internal fun Project.detektHoldsInJvmIntellijLock() {
 }
 
 /**
- * Every Spotless formatting task of this project holds [InJvmIntellijLock]: these run the formatter
- * steps, ktlint among them, inside this JVM. The `Check` and `Apply` tasks only read their output.
+ * Every Spotless task of this project that runs the formatter steps, ktlint among them, inside this
+ * JVM holds [InJvmIntellijLock]: the formatting tasks and the diagnose tasks. The `Check` and `Apply`
+ * tasks only read the formatting tasks' output.
  */
 internal fun Project.spotlessHoldsInJvmIntellijLock() {
     val lock = inJvmIntellijLock()
     tasks.withType<SpotlessTask>().configureEach { usesService(lock) }
+    tasks.withType<SpotlessDiagnoseTask>().configureEach { usesService(lock) }
 }
