@@ -12,8 +12,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * The start script written for phones without wireless debugging: what it may do with the nonce,
- * what it must not hold, and where it is written. Whether it starts a helper is checked on a device.
+ * The start script for phones without wireless debugging: what it may do with the nonce, what it
+ * must not hold, how it is laid out, and the command that runs it. Whether it starts a helper is
+ * checked on a device.
  */
 @RunWith(RobolectricTestRunner::class)
 class UsbStartScriptTest {
@@ -86,20 +87,21 @@ class UsbStartScriptTest {
         }
     }
 
+    /** Every command is in a function the last line calls: a copy cut short runs nothing. */
     @Test
-    fun theScriptIsWrittenToTheAppsExternalFilesAndReplacesTheOldOne() {
-        val script = UsbStartScript(context)
-        val written = checkNotNull(script.write()) { "no external files directory" }
-        assertEquals(context.getExternalFilesDir(null), written.parentFile)
-        assertEquals(UsbStartScript.FILE_NAME, written.name)
-        assertEquals(UsbStartScript.render(template, context.packageName), written.readText())
+    fun nothingRunsBeforeTheLastLine() {
+        val outside = rendered.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.first().isWhitespace() }
+        assertEquals(listOf("fail() {", "}", "start_helper() {", "}", "start_helper"), outside)
+        assertTrue(rendered.endsWith("\nstart_helper\n"))
+    }
 
-        written.writeText("an older script")
-        assertEquals(written, script.write())
-
-        assertEquals(script.render(), written.readText())
-        assertEquals("nothing else is left behind", listOf(written), written.parentFile?.listFiles()?.toList())
-        assertEquals("adb shell sh ${written.absolutePath}", UsbStartScript.command(written))
+    @Test
+    fun theCommandCopiesTheScriptFromTheAppToTheShellAndRunsIt() {
+        assertEquals(
+            "adb shell \"content read --uri content://$OTHER_PACKAGE.helper/start-helper.sh" +
+                " > /data/local/tmp/pa-start.sh && sh /data/local/tmp/pa-start.sh\"",
+            UsbStartScript.command(OTHER_PACKAGE),
+        )
     }
 
     private companion object {

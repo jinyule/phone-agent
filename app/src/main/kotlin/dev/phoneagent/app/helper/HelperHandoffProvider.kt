@@ -4,7 +4,8 @@
  * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
  *
  * Modified by PhoneAgent contributors: added the arm and status methods; the calling uid is
- * passed to HelperClient for every method; unknown methods are logged.
+ * passed to HelperClient for every method; unknown methods are logged; the USB start script is
+ * served to the shell.
  */
 package dev.phoneagent.app.helper
 
@@ -14,12 +15,17 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import dev.phoneagent.privileged.handoff.HandoffContract
+import java.io.FileNotFoundException
+import java.io.IOException
+import kotlin.concurrent.thread
 
 /**
- * Where the shell-uid helper hands its Binder over (`call(attach)`), and where the shell arms a
- * nonce (`call(arm)`) or reads the connection state (`call(status)`).
+ * Where the shell-uid helper hands its Binder over (`call(attach)`), where the shell arms a nonce
+ * (`call(arm)`) or reads the connection state (`call(status)`), and where it reads the USB start
+ * script (`content read`, see [openFile]).
  *
  * Exported for the shell; the manifest additionally requires INTERACT_ACROSS_USERS_FULL, which
  * shell holds and ordinary apps cannot. Every method still checks the calling uid itself, and
@@ -54,6 +60,43 @@ class HelperHandoffProvider : ContentProvider() {
                 null
             }
         }
+    }
+
+    /**
+     * The USB start script ([UsbStartScript]) for `content read` from the shell, through a pipe.
+     * Throws [SecurityException] for every other caller, and [FileNotFoundException] with the reason
+     * for any path but `/start-helper.sh` ([UsbStartScript.SCRIPT_PATH]) and any mode but `r`:
+     * nothing can be written, and nothing else is served.
+     */
+    override fun openFile(
+        uri: Uri,
+        mode: String,
+    ): ParcelFileDescriptor {
+        val uid = Binder.getCallingUid()
+        if (uid != HandoffContract.SHELL_UID) {
+            Log.w(TAG, "refused to open a file for uid $uid")
+            throw SecurityException("only the shell may read the start script")
+        }
+        val served = "/${UsbStartScript.SCRIPT_PATH}"
+        val refusal =
+            when {
+                uri.path != served -> "no such file; the start script is $served"
+                mode != "r" -> "the start script is read-only"
+                else -> null
+            }
+        if (refusal != null) throw FileNotFoundException(refusal)
+        val context = checkNotNull(context) { "provider not attached" }
+        val script = UsbStartScript(context).render().toByteArray(Charsets.UTF_8)
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        thread(name = "usb-start-script") {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(script) }
+            } catch (e: IOException) {
+                // The reader went away; a copy cut short runs nothing (see the template).
+                Log.w(TAG, "could not write the start script (${e.javaClass.name})")
+            }
+        }
+        return read
     }
 
     override fun query(
