@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -71,8 +72,17 @@ class FakeWebServerTest {
 
     @Test
     fun `the port comes from the caller`() {
-        val port = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
-        FakeWebServer.start(port).use { assertEquals(port, it.address.port) }
+        // A free port is found by binding it and letting it go, and something else may take it before the
+        // server does: a port taken by then is tried again with another.
+        val started =
+            (1..PORT_TRIES).firstNotNullOfOrNull { _ ->
+                val port = ServerSocket(0, 1, LOOPBACK).use { socket -> socket.localPort }
+                val start = runCatching { FakeWebServer.start(port) }
+                start.exceptionOrNull()?.takeUnless { failure -> failure is BindException }?.let { throw it }
+                start.getOrNull()?.let { fake -> port to fake }
+            }
+        val (port, fake) = checkNotNull(started) { "every free port found was taken before the server started" }
+        fake.use { assertEquals(port, it.address.port) }
         assertThrows<IllegalArgumentException> { FakeWebServer.start(-1) }
         assertThrows<IllegalArgumentException> { FakeWebServer.start(65_536) }
     }
@@ -249,3 +259,6 @@ class FakeWebServerTest {
 
 private val TIMEOUT: Duration = Duration.ofSeconds(5)
 private const val FORM_TYPE = "application/x-www-form-urlencoded;charset=UTF-8"
+
+/** How many free ports the test tries before it gives up. */
+private const val PORT_TRIES = 5
