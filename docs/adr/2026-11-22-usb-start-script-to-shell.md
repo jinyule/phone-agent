@@ -1,0 +1,57 @@
+# USB 兜底脚本只经 App 的 provider 交给 shell，在 shell 自己的目录里执行
+
+- 日期：2026-11-22
+- 状态：采纳
+
+## 背景
+
+没有无线调试的手机上，增强服务（shell 身份的助手）只能从电脑经 USB 拉起。开发者用仓库里的 `scripts/start-helper.sh`；普通用户手里没有仓库，要由 App 把一份脚本（模板 `app/src/main/res/raw/start_helper.sh`）交给手机上的 shell，用户照着界面在电脑上敲一行 `adb shell …`。
+
+脚本以 uid 2000 运行：文件里写什么，shell 就执行什么。脚本里没有秘密（口令在手机上现生成，只把 SHA-256 交给 App），要保证的是**完整性**：从 App 给出脚本到 shell 执行它，中间不能有别的 App 改得了它。
+
+第一版把脚本写到 App 的外部文件目录（`Android/data/<包名>/files/start-helper.sh`），命令是 `adb shell sh <路径>`。这个目录在共享存储上：
+
+- Android 11/12 上，经系统文件选择器（DocumentsUI）拿到 `Android/data` 树授权的 App 能读写所有 App 的这个目录（当年文件管理、清理类 App 常用的做法，后来的版本封掉了）【推理，未在设备上核实】；
+- 从写入到用户执行可以隔几分钟到几天，其间都可能被换掉。换掉它的 App 就以 shell 身份执行了自己的代码，比如给自己授开发者权限、打开自己的无障碍服务，重启后仍然有效。
+
+## 决定
+
+1. **脚本不落共享存储，只经 `HelperHandoffProvider.openFile` 交给 shell**（`content://<包名>.helper/start-helper.sh`）：
+   - 调用方 uid 不是 2000 一律 `SecurityException`。provider 在 manifest 里还要求 `INTERACT_ACROSS_USERS_FULL`，普通 App 连调都调不进来；
+   - 只认这一个路径，只认 `r` 模式；别的路径、写模式都是 `FileNotFoundException`，带原因；
+   - 每次打开都从 APK 里的模板现渲染，经管道写出去，App 不写任何文件。
+
+   `HelperHandoffProviderTest` 钉住：非 shell、写模式、别的路径各一格，shell 读到的就是渲染结果。
+
+2. **界面给的命令**（`UsbStartScript.command`）：
+
+   ```
+   adb shell "content read --uri content://dev.phoneagent.helper/start-helper.sh > /data/local/tmp/pa-start.sh && sh /data/local/tmp/pa-start.sh"
+   ```
+
+   - `/data/local/tmp` 只有 shell 和 root 能写。从复制到执行这段时间，能改这份副本的只有本来就是 shell 的进程，不构成提权；
+   - 双引号在 cmd.exe、PowerShell、bash/zsh 里都能用；
+   - 副本留在 `/data/local/tmp`，里面没有秘密，下次执行时覆盖。
+
+3. **复制断在半截时一条命令也不跑**：模板里的命令都在函数里，最后一行才调用。副本不完整时，shell 要么遇到语法错误，要么缺了最后那行调用（`UsbStartScriptTest` 钉住这种布局）。
+
+4. **同时跑两份时结果不保证**：后一份会覆盖前一份正在读的副本，两份的状态轮询也可能把对方拉起的助手当成自己的。
+
+5. **还没在设备上确认的**（接上界面时在模拟器上实测）：
+   - 目标系统的 `content` 命令有 `read`，能把管道里的字节原样写到 stdout（读 AOSP 源码得出，没在设备上跑过）；
+   - `/data/local/tmp` 对 shell 可写，`sh <文件>` 能执行；
+   - `content read` 失败时的退出码。AOSP 的 `Content.java` 接住异常、打印 "Error while accessing provider" 后正常退出【读源码推理】，那样 `&&` 拦不住，`sh` 跑的是一个空文件：什么都不做，用户看到的是 `content` 打印的错误。
+
+## Alternatives considered
+
+- **外部文件目录，不校验**（第一版）：见背景。没有谁保证完整性，Android 11/12 上拿到 `Android/data` 授权的 App 改得了它，写入到执行之间的时间窗也长。写临时文件再改名只防读到半截，不防被换掉；两个写者同时写还会互相踩临时文件。
+- **外部文件目录 + SHA-256 校验**：界面显示脚本的摘要，命令执行前先核对。用户要在电脑上手打 64 个十六进制字符（手机上的复制按钮到不了电脑）。核对和执行是两次打开同一路径，两次之间照样能被换掉；要避开，就得先在电脑上取一份快照、核对后再经 stdin 送回手机，步骤多，容易出错。
+- **`content read … | sh` 管道**：命令短，不留副本。但脚本从 stdin 进 sh，脚本里的每条命令都继承这个 stdin，有一条读 stdin，后面的脚本就被它吃掉。要靠"整个脚本先读完再执行"和"每条命令都不读 stdin"两件事同时成立，以后改脚本的人也得记着，比落一份副本脆弱。出了问题，用户也没有一份副本可以 `cat` 出来看。
+- **`adb push` 一份脚本再执行**：用户电脑上没有这份脚本，得先从 App 导出到电脑，又回到"中间经过别人改得了的存储"。
+
+## 后果
+
+- 多了一个给 shell 的 IPC 入口（`openFile`），属于安全边界：只读、只一个路径、只给 uid 2000，测试钉住。
+- 命令比 `adb shell sh <路径>` 长（140 个字符左右），用户要在电脑上手打。界面要把它显示成一整行等宽文字，并说明每次重启后要再执行一次。
+- 手机上留一份没有秘密的 `/data/local/tmp/pa-start.sh`。
+- 重新评估的时机：设备实测 `content read` 不可用或行为不同；Android 收紧 shell 对 provider 的访问。
