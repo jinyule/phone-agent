@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -146,10 +147,15 @@ class DebugRetriesTest {
                 }
             }
             withTimeout(WAIT_MS) { inside.await() }
-            val task = async { DebugRetries(File(file.path)).withCount { "models" } }
-            assertNull(withTimeoutOrNull(EARLY_MS) { task.await() })
-            letGo.complete(Unit)
-            assertEquals("models" to COUNT, withTimeout(WAIT_MS) { task.await() })
+            supervisorScope {
+                // A task that read the file now would see the mark and be refused: that ends it early too.
+                val task = async { DebugRetries(File(file.path)).withCount { "models" } }
+                withTimeoutOrNull(EARLY_MS) { task.join() }
+                val early = task.isCompleted
+                letGo.complete(Unit)
+                assertFalse("a task read the count while a request ran", early)
+                assertEquals("models" to COUNT, withTimeout(WAIT_MS) { task.await() })
+            }
         }
     }
 

@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -30,7 +31,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,11 +76,15 @@ class DebugModelConfigGenerationTest {
         app.provider.trialStatus = RATE_LIMITED
         val task =
             runBlocking {
-                val starting = async { app.start() }
-                val early = withTimeoutOrNull(EARLY) { starting.await() }
-                release.countDown()
-                assertNull("a task started before the count was written", early)
-                withTimeout(WAIT) { starting.await() }
+                supervisorScope {
+                    // A task that read the count now would see the mark and be refused: that ends it early too.
+                    val starting = async { app.start() }
+                    withTimeoutOrNull(EARLY) { starting.join() }
+                    val early = starting.isCompleted
+                    release.countDown()
+                    assertFalse("a task started, or was refused, before the count was written", early)
+                    withTimeout(WAIT) { starting.await() }
+                }
             }
         runBlocking { withTimeout(WAIT) { saving.join() } }
         assertEquals(List(1 + COUNT) { NEW }, app.rateLimited(task))
