@@ -172,7 +172,7 @@ internal object PromptLinks {
     /**
      * Every `{{` must open `{{web}}/`; any other placeholder, or one left open, fails. One pass: the
      * `}}` that closes a `{{` is searched for only past the last one found. The first
-     * [MAX_PLACEHOLDER_PROBLEMS] problems are listed, each showing at most [SHOWN] characters, then
+     * [MAX_PLACEHOLDER_PROBLEMS] problems are listed, each showing at most [SHOWN] code points, then
      * how many more there are.
      */
     private fun placeholderProblems(prompt: String): List<String> {
@@ -218,12 +218,17 @@ internal object PromptLinks {
         }
     }
 
-    /** [prompt] from [from] to [to], cut after [SHOWN] characters. */
+    /** [prompt] from [from] to [to], cut after [SHOWN] code points, so never inside a character. */
     private fun shown(
         prompt: String,
         from: Int,
         to: Int,
-    ): String = if (to - from <= SHOWN) prompt.substring(from, to) else prompt.substring(from, from + SHOWN) + "…"
+    ): String =
+        if (prompt.codePointCount(from, to) <= SHOWN) {
+            prompt.substring(from, to)
+        } else {
+            prompt.substring(from, prompt.offsetByCodePoints(from, SHOWN)) + "…"
+        }
 }
 
 /**

@@ -242,6 +242,10 @@ internal class PromptPageTest : TaskFileCells() {
                 "question-and-han" to ("能打开 {{web}}/shop?然后打开{{web}}/cart" to "?然后打开"),
                 "no-break-space" to ("打开 {{web}}/shop!${Char(0xA0)}{{web}}/cart 看看" to "!${Char(0xA0)}"),
                 "a-long-gap" to ("能打开 {{web}}/shop，${"然".repeat(25)}{{web}}/cart" to "，${"然".repeat(19)}…"),
+                // The gap is shown up to the cut whole: the 20th character, the last one shown, is past U+FFFF.
+                "emoji-at-the-cut" to ("打开 {{web}}/shop!${"然".repeat(18)}😀!{{web}}/cart" to "!${"然".repeat(18)}😀…"),
+                // 20 characters are shown whole, with no ellipsis, though the last one takes two UTF-16 units.
+                "emoji-at-twenty" to ("打开 {{web}}/shop!${"然".repeat(18)}😀{{web}}/cart" to "!${"然".repeat(18)}😀"),
             )
         val loading =
             mapOf(

@@ -292,7 +292,8 @@ private class EventRules(
             fail(
                 mark,
                 parent.path,
-                "key '${name.take(SHOWN_KEY)}…' has more than ${YamlTree.MAX_KEY_LENGTH} characters",
+                "key '${name.substring(0, name.offsetByCodePoints(0, SHOWN_KEY))}…' has more than " +
+                    "${YamlTree.MAX_KEY_LENGTH} characters",
             )
         }
         if (!KEY.matches(name)) fail(mark, parent.path, "key '$name' is not a name ($KEY)")
@@ -524,5 +525,5 @@ private fun markAt(
 
 private val KEY = Regex("[A-Za-z][A-Za-z0-9]*")
 
-/** How much of a key over the limit a problem shows. */
+/** How much of a key over the limit a problem shows, in code points. */
 private const val SHOWN_KEY = 16

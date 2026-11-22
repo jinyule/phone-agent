@@ -262,6 +262,13 @@ class YamlTreeTest {
     }
 
     @Test
+    fun aLongKeyIsShownUpToTheCutWhole() {
+        // The 16th character, the last one shown, is past U+FFFF.
+        val key = "s".repeat(15) + "😀" + "s".repeat(49)
+        assertEquals("key '${"s".repeat(15)}😀…' has more than 64 characters", rejected("$key: 1\n").problem)
+    }
+
+    @Test
     fun aNonDecimalIntegerFails() {
         assertEquals(
             "t.yaml:1:4: a: integers must be decimal, without leading zeros: 0x1F",

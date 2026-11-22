@@ -297,6 +297,8 @@ class TaskRulesTest {
             mapOf(
                 "{{web}}/login，密码 {{credential}}" to listOf("t.yaml:5:9: prompt: unknown placeholder {{credential}}"),
                 "{{unknown" to listOf("t.yaml:5:9: prompt: '{{unknown 看看' opens a placeholder it does not close"),
+                // Shown up to the cut whole: the 20th character, the last one shown, is past U+FFFF.
+                "{{${"x".repeat(17)}😀}}" to listOf("t.yaml:5:9: prompt: unknown placeholder {{${"x".repeat(17)}😀…"),
                 "{{web}}" to listOf("t.yaml:5:9: prompt: {{web}} is followed by /, a page of the fake web server"),
             )
         assertEquals(expected, promptProblems(expected.keys.toList()))
