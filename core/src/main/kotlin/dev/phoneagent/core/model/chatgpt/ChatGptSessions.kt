@@ -80,6 +80,25 @@ public class ChatGptSessions internal constructor(
         return slot.state.withLock { statusOf(slot.latest(), slot.closing) }
     }
 
+    /**
+     * How to sign in again to the registration under [ref], or `null` when there is none to sign in
+     * again to now (missing, unreadable, lost or signing out). The ID token goes as a hint only
+     * while the record is signed in with one; the email only when it was verified.
+     */
+    internal suspend fun returning(
+        ref: SecretRef,
+        consent: Boolean,
+    ): Authorization? {
+        val slot = slot(ref)
+        val record = slot.state.withLock { (slot.latest() as? View.Present)?.record }
+        return record?.takeIf { it !is SessionRecord.SigningOut }?.let {
+            val registration = it.registration
+            val idToken = (it as? SessionRecord.SignedIn)?.let { signedIn -> signedIn.tokens.idToken }
+            val email = if (registration.emailVerified) registration.email else null
+            Authorization.Returning(registration.clientId, idToken, email, consent)
+        }
+    }
+
     /** Saves a verified sign-in [record] under [ref] ([Commits]), in [work]. */
     internal suspend fun commit(
         ref: SecretRef,
