@@ -198,22 +198,27 @@ class HelperClient internal constructor(
     }
 
     /**
-     * Asks the connected helper whether it still answers, with one ping on its Binder. A helper that
-     * does not is handled as dead, as its death notice would: [HelperState.NeedsLaunch] with
-     * [HelperState.LaunchReason.HelperDied], once (the notice arriving later changes nothing).
-     * Nothing changes when no helper is connected, when it answers, or when another helper was
-     * admitted meanwhile.
+     * Asks the connected helper whether it still answers, with one ping on its Binder. A helper
+     * whose process is gone is handled as dead, as its death notice would: it is told to shut down
+     * (in case it runs after all) and, after that, [HelperState.NeedsLaunch] with
+     * [HelperState.LaunchReason.HelperDied] is delivered, once (the notice arriving later changes
+     * nothing). Nothing changes when no helper is connected, when it answers, when the ping failed
+     * but the Binder is not known to be dead (a full Binder buffer fails a ping too), or when another
+     * helper was admitted meanwhile.
      *
      * For an app process that may have missed the death notice (it was frozen): a ping asks the
-     * helper process, while `isBinderAlive` only reflects the death notices delivered so far. The
-     * ping is a Binder call, made without the client's lock, so a handoff does not wait for it; do
-     * not call this on the main thread.
+     * helper process, and one that finds the process gone also makes `isBinderAlive` false, which
+     * otherwise only reflects the death notices delivered so far. The ping is a Binder call, made
+     * without the client's locks, so a handoff does not wait for it; do not call this on the main
+     * thread. Handling a dead helper waits for a handoff in progress, like [offer].
      */
     fun checkAlive() {
-        val binder = synchronized(lock) { connection?.core?.asBinder() } ?: return
-        if (!binder.pingBinder()) {
-            Log.w(TAG, "the connected helper does not answer a ping")
-            onHelperDied(binder)
+        val asked = synchronized(lock) { connection } ?: return
+        val binder = asked.core.asBinder()
+        when {
+            binder.pingBinder() -> Unit
+            binder.isBinderAlive -> Log.w(TAG, "helper pid ${asked.pid} did not answer a ping, but its Binder is alive")
+            else -> foundDead(asked)
         }
     }
 
@@ -278,6 +283,29 @@ class HelperClient internal constructor(
         }
     }
 
+    /**
+     * [checkAlive] found [asked] dead. Unless another helper was admitted meanwhile, drops it, tells
+     * it to shut down, then delivers the change; inside [admitting], as a handoff.
+     */
+    private fun foundDead(asked: Connection) {
+        synchronized(admitting) {
+            val dropped =
+                synchronized(lock) {
+                    (connection === asked).also { current ->
+                        if (current) {
+                            connection = null
+                            change(HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, asked.pid))
+                        }
+                    }
+                }
+            if (dropped) {
+                Log.w(TAG, "helper pid ${asked.pid} does not answer a ping and its Binder is dead")
+                retire(asked)
+                deliverChanges()
+            }
+        }
+    }
+
     private fun onHelperDied(binder: IBinder) {
         val pid =
             synchronized(lock) {
@@ -291,10 +319,10 @@ class HelperClient internal constructor(
     }
 
     /**
-     * A newer helper was admitted, or [forgetHelpers] forgets [previous]: stop following it and tell
-     * it to release and exit. Runs outside [lock], inside [admitting]; a death of [previous]
-     * meanwhile is ignored, it is no longer [connection]. From here on [offer] refuses it, until its
-     * Binder dies.
+     * A newer helper was admitted, [forgetHelpers] forgets [previous], or [checkAlive] found it dead:
+     * stop following it and tell it to release and exit. Runs outside [lock], inside [admitting]; a
+     * death of [previous] meanwhile is ignored, it is no longer [connection]. From here on [offer]
+     * refuses it, until its Binder dies.
      */
     private fun retire(previous: Connection) {
         val binder = previous.core.asBinder()

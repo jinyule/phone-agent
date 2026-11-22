@@ -12,8 +12,8 @@ import dev.phoneagent.privileged.handoff.HandoffContract
 
 /**
  * In-process stand-in for the helper's Binder. Records the calls the app makes and lets a test
- * kill it ([die]) the way a dead remote process would, or let it go without a death notice yet
- * ([vanish]), as a frozen app process sees it.
+ * kill it ([die]) the way a dead remote process would, let it go without a death notice yet
+ * ([vanish]), as a frozen app process sees it, or fail its pings while it runs ([pingFails]).
  */
 class FakeHelper(
     var reportedIdentity: IntArray = intArrayOf(HandoffContract.SHELL_UID, PID),
@@ -40,14 +40,21 @@ class FakeHelper(
     /** Runs inside [unlinkToDeath], before the recipient is removed. */
     var onUnlink: () -> Unit = {}
 
-    /** Whether the process still answers a ping; [vanish] and [die] clear it. */
+    /** Whether the process still runs; [vanish] and [die] clear it. */
     @Volatile
     var answers: Boolean = true
         private set
 
-    /** Set once [die] delivered the death notices. */
+    /**
+     * Pings fail although the process runs, as a ping transaction that fails for another reason
+     * than the death of the process does (a full Binder buffer: FAILED_TRANSACTION).
+     */
     @Volatile
-    private var deathDelivered = false
+    var pingFails: Boolean = false
+
+    /** Set once [die] delivered the death notices, or a ping found the process gone. */
+    @Volatile
+    private var deathKnown = false
 
     /** How often [pingBinder] was called. */
     @Volatile
@@ -63,7 +70,7 @@ class FakeHelper(
 
     fun die() {
         answers = false
-        deathDelivered = true
+        deathKnown = true
         recipients.toList().forEach { it.binderDied() }
     }
 
@@ -72,15 +79,22 @@ class FakeHelper(
         answers = false
     }
 
-    /** Asks the process, like a ping transaction: false once it is gone, notice or not. */
+    /**
+     * Asks the process, like a ping transaction: false once it is gone, notice or not, and while
+     * [pingFails]. One that finds the process gone makes [isBinderAlive] false.
+     */
     override fun pingBinder(): Boolean {
         pings++
         onPing()
-        return answers
+        if (!answers) deathKnown = true
+        return answers && !pingFails
     }
 
-    /** Like a BinderProxy's: only what the death notices said so far. */
-    override fun isBinderAlive(): Boolean = !deathDelivered
+    /**
+     * Like a BinderProxy's: the last known death state, from the death notices or from a
+     * transaction made after the death.
+     */
+    override fun isBinderAlive(): Boolean = !deathKnown
 
     override fun asBinder(): IBinder {
         onAsBinder()
