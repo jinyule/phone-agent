@@ -125,6 +125,20 @@ class BearerGapErrorTest {
             assertTrue(error.message.orEmpty().contains(shown), "$cell: ${error.message}")
         }
 
+    /**
+     * A scheme quoted with the space after it: the closing quote opens no token, so the note is shown
+     * whole (as an error object without a message shows it: written back, its quotes escaped).
+     */
+    @ParameterizedTest
+    @EnumSource(Place::class, names = ["MESSAGE", "NO_MESSAGE", "ERROR_PAGE"])
+    fun `a quoted scheme with a space before its closing quote is shown whole`(place: Place) =
+        runTest {
+            val note = "scheme \"Bearer \" is not accepted"
+            val error = failure(place, note)
+            val shown = if (place == Place.NO_MESSAGE) JsonPrimitive(note).toString().removeSurrounding("\"") else note
+            assertTrue(error.message.orEmpty().contains(shown), "$place: ${error.message}")
+        }
+
     private companion object {
         /** The token after `Bearer`, of no credential shape. Assembled so scanners do not take it for one. */
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"

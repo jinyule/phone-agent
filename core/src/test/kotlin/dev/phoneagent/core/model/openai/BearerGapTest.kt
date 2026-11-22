@@ -81,6 +81,32 @@ class BearerGapTest {
 
         /** An empty pair after backslashes: the backslashes are a word, the token. */
         EMPTY_AFTER_BACKSLASH("Bearer $BS\"\" here", "Bearer ***\"\" here"),
+
+        /**
+         * A quote with White_Space after it opens nothing, and nothing after it is a token: a token
+         * does not start with white space, and this quote closes the scheme someone quoted.
+         */
+        SPACE_AFTER_THE_QUOTE("invalid scheme \"Bearer \" given", "invalid scheme \"Bearer \" given"),
+        SPACE_AFTER_A_SINGLE_QUOTE("scheme 'Bearer ' then key", "scheme 'Bearer ' then key"),
+
+        /** The same after backslashes, as JSON written back shows it: the backslash stays too. */
+        SPACE_AFTER_AN_ESCAPED_QUOTE(
+            "scheme $BS\"Bearer $BS\" is not accepted",
+            "scheme $BS\"Bearer $BS\" is not accepted",
+        ),
+        NO_BREAK_SPACE_AFTER_THE_QUOTE(
+            "missing 'Bearer${text(0x00A0)}' prefix",
+            "missing 'Bearer${text(0x00A0)}' prefix",
+        ),
+
+        /** After a run, its last word is the token, as with nothing after it. */
+        SPACE_AFTER_THE_QUOTE_AFTER_A_RUN("rejected Bearer Bearer \" here", "rejected Bearer *** \" here"),
+
+        /** Only White_Space: a format character after the quote can start a token. */
+        FORMAT_CHARACTER_AFTER_THE_QUOTE("Bearer \"${text(0x200B)}tok\" here", "Bearer ***\" here"),
+
+        /** Model-layer §2, known gaps: a quoted token that starts with white space is shown. */
+        TOKEN_STARTING_WITH_A_SPACE("Bearer \" tok\" here", "Bearer \" tok\" here"),
     }
 
     @ParameterizedTest
@@ -193,6 +219,7 @@ class BearerGapTest {
         QUOTED_TOKENS({ "Bearer 'tok' ".repeat(N) }, { "Bearer ***' ".repeat(N) }),
         RUN_WITH_FORMAT_GAPS({ ("Bearer " + text(0x200B)).repeat(N) + "tok" }, { "Bearer " + text(0x200B) + "***" }),
         RUN_THEN_QUOTE({ "Bearer ".repeat(N) + "\"tok\"" }, { "Bearer ***\"" }),
+        QUOTES_BEFORE_SPACES({ "Bearer \" ".repeat(N) + "tok" }, { "Bearer \" ".repeat(N) + "tok" }),
         RUN_ENDING_IN_GAPS({ ("Bearer" + text(0x200B) + " ").repeat(N) + "tok" }, { "Bearer" + text(0x200B) + " ***" }),
         LONG_GAP_ENDING_A_RUN_WORD(
             { "Bearer Bearer" + text(0x200B).repeat(N) + " tok rest" },

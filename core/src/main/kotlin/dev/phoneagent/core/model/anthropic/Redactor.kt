@@ -181,8 +181,10 @@ internal class Redactor(
  * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. A token that opens with `"` or `'`, after any
  * backslashes (`\"`), is quoted: it runs to the next same quote, which stays, or to the end of the
  * text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`); with nothing before that quote it
- * is no token. No gap, no token: `Bearer"x"` is shown. One pass, in constant stack depth however
- * long the run.
+ * opens no quoted token and the word rule applies. A quote with White_Space right after it opens
+ * nothing, and the word after it is no token either: no token starts with white space, and that
+ * quote is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown whole). No gap,
+ * no token: `Bearer"x"` is shown. One pass, in constant stack depth however long the run.
  */
 private fun maskBearer(text: String): String {
     val masked = StringBuilder(text.length)
@@ -203,7 +205,7 @@ private fun maskBearer(text: String): String {
 /**
  * The end of the token from [from] on, past the words ending in `bearer` before it; [NO_TOKEN] when
  * there is none. A run word never opens a quoted token: a quote ends a word, and backslashes alone
- * do not end in `bearer`.
+ * do not end in `bearer`. After a quote that opens nothing, the last word of the run is the token.
  */
 private fun String.tokenEnd(from: Int): Int {
     var start = from
@@ -216,6 +218,7 @@ private fun String.tokenEnd(from: Int): Int {
     }
     val quoted = quotedEnd(start)
     return when {
+        quoted == OPENS_NOTHING -> lastOfRun
         quoted != NO_TOKEN -> quoted
         end > start -> end
         else -> lastOfRun
@@ -224,16 +227,21 @@ private fun String.tokenEnd(from: Int): Int {
 
 /**
  * Where a quoted token from [from] on ends: after any backslashes, `"` or `'`, then at least one
- * character up to the next same quote (its index) or the end of the text; [NO_TOKEN] when no
- * quote opens there or nothing stands before the closing one.
+ * character up to the next same quote (its index) or the end of the text. [OPENS_NOTHING] when
+ * White_Space follows the quote; [NO_TOKEN] when no quote opens there or nothing stands before the
+ * closing one.
  */
 private fun String.quotedEnd(from: Int): Int {
     var open = from
     while (open < length && this[open] == BACKSLASH) open++
     val quote = getOrNull(open)
     if (quote == null || quote !in QUOTES) return NO_TOKEN
-    val close = indexOf(quote, open + 1).takeIf { it >= 0 } ?: length
-    return if (close > open + 1) close else NO_TOKEN
+    val content = open + 1
+    return when {
+        content == length || this[content] == quote -> NO_TOKEN
+        this[content].isUnicodeSpace() -> OPENS_NOTHING
+        else -> indexOf(quote, content).takeIf { it >= 0 } ?: length
+    }
 }
 
 /**
@@ -300,6 +308,9 @@ private const val UNASSIGNED = Character.UNASSIGNED.toInt()
 
 /** No token after `bearer` and its gap: nothing to mask there. */
 private const val NO_TOKEN = -1
+
+/** A quote that opens no token, and leaves the word after it none either (see [quotedEnd]). */
+private const val OPENS_NOTHING = -2
 
 /** A credential shape [Redactor.text] masks wherever it stands (model-layer §2), by the characters it starts with. */
 internal enum class Shape(
