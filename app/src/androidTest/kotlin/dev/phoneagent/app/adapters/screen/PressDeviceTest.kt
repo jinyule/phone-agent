@@ -30,8 +30,11 @@ import org.junit.runner.RunWith
  * Presses by ref on [PressActivity] on the main display (fix list fwd S1): which element a press
  * goes to through a wrapper, at both details, short and long; that a press the screen gives to
  * another element since the plan is stale (MOVED) and touches nothing; and that a press the
- * element refuses is not made up for with a touch. Every count of the page is read back once the
- * page is at rest, so a click or touch made late would show.
+ * element refuses is not made up for with a touch. Also touches at a point, a press by ref that no
+ * element takes (a touch at the center of the text) and a tap at the text's center: made when
+ * nothing came over the point since the plan, stale (MOVED) and not made when a popup window did,
+ * whether it holds a button or a view that takes no click. Every count of the page is read back
+ * once the page is at rest, so a click or touch made late would show.
  *
  * Run as [AndroidScreenDeviceTest] says, with `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`;
  * it connects and restores the accessibility service the same way. Results are logged under tag
@@ -91,6 +94,16 @@ class PressDeviceTest {
 
     private fun ScreenSnapshot.label() = elements.single { it.resourceId == "press_label" }
 
+    /** Touches of the text, clicks of the popup's button and touches of the plain popup. */
+    private data class Touches(
+        val label: Int,
+        val popupClicks: Int,
+        val popupTouches: Int,
+    )
+
+    private fun ScreenSnapshot.touches() =
+        Touches(count("label_touches"), count("popup_clicks"), count("popup_touches"))
+
     private var runs = 0
 
     /**
@@ -147,6 +160,18 @@ class PressDeviceTest {
                 }
             }
             while (!enabled()) screen.awaitChange(CHANGE_TIMEOUT_MS)
+        }
+
+    /** Waits for the popup to show in the accessibility tree, reading the tree itself, as [childEnables]. */
+    private suspend fun popupShows() =
+        withTimeout(CHANGE_TIMEOUT_MS) {
+            val id = "$testPackage:id/popup_content"
+            val shown = {
+                checkNotNull(AgentAccessibility.host.value).windowsOn(Display.DEFAULT_DISPLAY).any { window ->
+                    window.root?.findAccessibilityNodeInfosByViewId(id)?.isNotEmpty() == true
+                }
+            }
+            while (!shown()) screen.awaitChange(CHANGE_TIMEOUT_MS)
         }
 
     /** Returns once the page shows no change for [REST_MS]. */
@@ -237,8 +262,47 @@ class PressDeviceTest {
             assertEquals(emptyList<String>(), failures)
         }
 
+    @Test
+    fun aTouchAtAPointIsMadeOnlyWhenNothingCameOverItSinceThePlan() =
+        runBlocking<Unit> {
+            val failures = ArrayList<String>()
+            for (detail in SnapshotDetail.entries) {
+                for (atPoint in listOf(false, true)) {
+                    for (popup in listOf(NO_POPUP, PressActivity.POPUP_BUTTON, PressActivity.POPUP_PLAIN)) {
+                        val cell = "$detail ${if (atPoint) "at the point" else "by ref"} popup=$popup"
+                        val planned = open(detail, PressActivity.NO_TAKERS to true)
+                        if (popup != NO_POPUP) {
+                            context.startActivity(
+                                Intent()
+                                    .setClassName(testPackage, PressActivity::class.java.name)
+                                    .putExtra(PressActivity.POPUP, popup)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                            popupShows()
+                        }
+                        val label = planned.label()
+                        val target = if (atPoint) label.bounds.center() else Target.Ref(label.ref)
+                        val outcome = screen.act(UiAction.Tap(target), planned.id)
+                        rest()
+                        val after = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
+                        val seen = after.counts() to after.touches()
+                        log("$cell: tap $target on ${planned.id}: ${outcome.status} ${outcome.effect} $seen")
+                        val made = popup == NO_POPUP
+                        val status =
+                            if (made) ActionOutcome.Status.Ok else ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+                        val touches = Touches(label = if (made) 1 else 0, popupClicks = 0, popupTouches = 0)
+                        if (outcome.status != status) failures += "$cell: ${outcome.status}"
+                        if (seen != (Counts.NONE to touches)) failures += "$cell: $seen"
+                    }
+                }
+            }
+
+            assertEquals(emptyList<String>(), failures)
+        }
+
     companion object {
         private const val TAG = "WP07"
+        private const val NO_POPUP = 0
         private const val CHANGE_TIMEOUT_MS = 5_000L
 
         /** How long the page shows no change before its counts are read. */

@@ -10,4 +10,8 @@
     <item name="parent_long_clicks" type="id" />
     <item name="child_clicks" type="id" />
     <item name="child_long_clicks" type="id" />
+    <item name="label_touches" type="id" />
+    <item name="popup_clicks" type="id" />
+    <item name="popup_touches" type="id" />
+    <item name="popup_content" type="id" />
 </resources>
