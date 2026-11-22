@@ -107,6 +107,7 @@ class AdbCommandTest {
             ReverseRemove(3425) to "reverse --remove tcp:3425",
             Forward(27311) to "forward tcp:27311 tcp:27311",
             ForwardRemove(27311) to "forward --remove tcp:27311",
+            Install(Path.of("/tmp/eval build/app-debug.apk")) to "install -r /tmp/eval build/app-debug.apk",
         )
     }
 
@@ -119,6 +120,7 @@ class AdbCommandTest {
             DumpsysAlarm to sh("dumpsys", "alarm"),
             DumpsysAccessibility to sh("dumpsys", "accessibility"),
             DumpsysWindowFocus to sh("dumpsys", "window"),
+            PidofHelper to sh("pidof", "dev.phoneagent:helper"),
             RunAsTar(AppFile.Session(SessionId("s-1"))) to exec(*tar, "sessions/s-1"),
             RunAsTar(AppFile.McpAudit) to exec(*tar, "mcp/audit.jsonl"),
             Screencap to exec("screencap", "-p"),
@@ -223,6 +225,8 @@ class AdbCommandTest {
                 { Rm("..") },
                 { Rm("a/b") },
                 { Rm("/") },
+                { Install(Path.of("/tmp/app-debug.zip")) },
+                { Install(Path.of("/")) },
                 { Reverse(0) },
                 { ReverseRemove(65_536) },
                 { Forward(-1) },

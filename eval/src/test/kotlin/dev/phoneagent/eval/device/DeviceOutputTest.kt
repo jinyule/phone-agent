@@ -133,4 +133,36 @@ class DeviceOutputTest {
         assertEquals("NotificationShade", focusedPackage("  mCurrentFocus=Window{1c u0 NotificationShade}\n"))
         assertNull(focusedPackage("  mCurrentFocus=null\n"))
     }
+
+    @Test
+    fun `the installed packages are read from their package lines, and any other line is refused`() {
+        val list = "package:com.android.chrome\npackage:dev.phoneagent\n\n"
+        assertEquals(setOf("com.android.chrome", "dev.phoneagent"), installedPackages(list))
+        assertEquals(emptySet<String>(), installedPackages(""))
+        assertThrows<AdbException> { installedPackages("package:com.android.chrome\nError: cannot list\n") }
+    }
+
+    @Test
+    fun `the service is bound or crashed as those lines name it, by its label or its class name`() {
+        val service = "dev.phoneagent/dev.phoneagent.app.service.AgentAccessibilityService"
+
+        fun dump(
+            bound: String,
+            crashed: String,
+        ) = "User state[\n     Bound services:{$bound}\n     Enabled services:{{$service}}\n" +
+            "     Crashed services:{$crashed}\n"
+        assertEquals(ServiceState(bound = false, crashed = false), serviceState(dump("", "")))
+        assertEquals(
+            ServiceState(bound = true, crashed = false),
+            serviceState(dump("Service[label=PhoneAgent screen control]", "")),
+        )
+        assertEquals(ServiceState(bound = true, crashed = false), serviceState(dump("Service[label=$service]", "")))
+        assertEquals(ServiceState(bound = false, crashed = true), serviceState(dump("", "{$service}")))
+        assertEquals(
+            ServiceState(bound = false, crashed = false),
+            serviceState(dump("Service[label=Reader]", "{com.example/.Reader}")),
+        )
+        assertThrows<AdbException> { serviceState("     Bound services:{}\n") }
+        assertThrows<AdbException> { serviceState("     Crashed services:{}\n") }
+    }
 }

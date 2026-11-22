@@ -1,0 +1,255 @@
+package dev.phoneagent.eval.device
+
+import dev.phoneagent.eval.task.Namespace
+import dev.phoneagent.eval.task.SettingKey
+import dev.phoneagent.eval.task.TEST_DEVICE
+import dev.phoneagent.eval.task.wire
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.nio.file.Path
+
+/** A batch's device: checked before any change, prepared, checked before each task, put back after. */
+class BatchDeviceTest {
+    private val adb = FakeAdb()
+    private var pauses = 0
+    private val device = BatchDevice(adb, TEST_DEVICE) { pauses++ }
+
+    @Test
+    fun `a device without a profile's package, with another SDK, or with the service crashed is refused unchanged`() {
+        val packages = (TEST_DEVICE.apps.values + TEST_DEVICE.launcher).joinToString("") { "package:$it\n" }
+        val withoutChrome = packages.replace("package:com.android.chrome\n", "")
+        val cases =
+            listOf(
+                Triple(withoutChrome, "36\n", UNBOUND) to "lacks the packages [com.android.chrome]",
+                Triple(packages, "35\n", UNBOUND) to "SDK is 35, not 36",
+                Triple(packages, "36\n", CRASHED) to "listed as crashed",
+            )
+        for ((outputs, problem) in cases) {
+            val fake = FakeAdb()
+            fake.answer(line(ListPackages), outputs.first)
+            fake.answer(line(Getprop("ro.build.version.sdk")), outputs.second)
+            fake.answer(A11Y, outputs.third)
+            val failure = assertThrows<DeviceStateException>(problem) { BatchDevice(fake, TEST_DEVICE).checkProfile() }
+            assertTrue(problem in failure.message.orEmpty(), failure.message)
+            assertTrue(fake.lines.all { it in READS }, fake.lines.toString())
+        }
+        adb.answer(line(ListPackages), packages + "package:com.example.other\n")
+        adb.answer(line(Getprop("ro.build.version.sdk")), "36\n")
+        adb.answer(A11Y, UNBOUND)
+        device.checkProfile()
+        assertEquals(READS, adb.lines)
+    }
+
+    @Test
+    fun `the APK is installed in place, and an install that prints no Success fails`() {
+        val apk = Path.of("/tmp/app-debug.apk")
+        adb.answer(
+            line(Install(apk)),
+            out("Performing Streamed Install\nSuccess\n"),
+            out("Failure [INSTALL_FAILED_X]\n"),
+        )
+        device.install(apk)
+        assertEquals(listOf("install -r /tmp/app-debug.apk"), adb.lines)
+        assertThrows<AdbException> { device.install(apk) }
+    }
+
+    @Test
+    fun `preparing reads what it changes first, then changes it, keeping the other services`() {
+        for (key in listOf(WINDOW, TRANSITION, STAY_ON, A11Y_ON)) adb.answer(get(key), "null\n")
+        adb.answer(get(ENABLED), "com.example.reader/.Reader\n")
+        adb.answer(get(ANIMATOR), "0.5\n")
+        adb.answer(A11Y, out(UNBOUND), out(BOUND))
+        adb.answer(FOCUS, out(OTHER_FOCUS), out(LAUNCHER_FOCUS))
+        val originals = device.prepare(PORTS)
+        assertEquals(
+            mapOf(
+                WINDOW to null,
+                TRANSITION to null,
+                ANIMATOR to "0.5",
+                STAY_ON to null,
+                ENABLED to READER,
+                A11Y_ON to null,
+            ),
+            originals.values,
+        )
+        val firstChange = adb.lines.indexOfFirst { "'put'" in it }
+        assertEquals(RESTORED.map(::get), adb.lines.take(firstChange))
+        assertEquals(
+            listOf(
+                put(WINDOW, "0"),
+                put(TRANSITION, "0"),
+                put(ANIMATOR, "0"),
+                put(STAY_ON, "7"),
+                get(ENABLED),
+                put(ENABLED, "$READER:$SERVICE"),
+                put(A11Y_ON, "1"),
+                A11Y,
+                A11Y,
+                "reverse tcp:3425 tcp:3425",
+                "reverse tcp:8099 tcp:8099",
+                "forward tcp:47311 tcp:47311",
+                sh("input", "keyevent", "KEYCODE_WAKEUP"),
+                sh("wm", "dismiss-keyguard"),
+                sh("input", "keyevent", "KEYCODE_HOME"),
+                FOCUS,
+                FOCUS,
+            ),
+            adb.lines.drop(firstChange),
+        )
+        assertEquals(2, pauses)
+    }
+
+    @Test
+    fun `the service already enabled is not added again, and is bound by its label or its class name`() {
+        adb.answer(get(ENABLED), "$SERVICE\n")
+        adb.answer(A11Y, out(UNBOUND), out(BOUND_BY_CLASS))
+        adb.answer(FOCUS, LAUNCHER_FOCUS)
+        device.prepare(PORTS)
+        val putsServices = sh("settings", "put", "secure", ENABLED.key) + " "
+        assertTrue(adb.lines.none { it.startsWith(putsServices) }, adb.lines.toString())
+        assertTrue(put(A11Y_ON, "1") in adb.lines, adb.lines.toString())
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun `a service that crashes, or never binds, stops the preparation`() {
+        adb.answer(A11Y, out(UNBOUND), out(CRASHED))
+        val crashed = assertThrows<DeviceStateException> { device.prepare(PORTS) }
+        assertTrue("crashed" in crashed.message.orEmpty(), crashed.message)
+        val never = FakeAdb()
+        never.answer(A11Y, UNBOUND)
+        val unbound = assertThrows<DeviceStateException> { BatchDevice(never, TEST_DEVICE) {}.prepare(PORTS) }
+        assertEquals("this app's accessibility service is not bound", unbound.message)
+        assertEquals(LOOKS, never.lines.count { it == A11Y })
+        assertTrue(never.lines.none { it.startsWith("reverse") })
+    }
+
+    @Test
+    fun `before a task the service must be bound, the animations off and the launcher focused`() {
+        adb.answer(A11Y, BOUND)
+        adb.answer(get(WINDOW), "0\n")
+        adb.answer(get(TRANSITION), "0\n")
+        adb.answer(get(ANIMATOR), "0\n")
+        adb.answer(FOCUS, LAUNCHER_FOCUS)
+        device.checkBeforeTask()
+        assertEquals(
+            listOf(A11Y, get(WINDOW), get(TRANSITION), get(ANIMATOR), WAKE, DISMISS, FOCUS),
+            adb.lines,
+        )
+        val animationsOff = listOf(WINDOW, TRANSITION, ANIMATOR).associate { get(it) to "0\n" }
+        val ready = mapOf(A11Y to BOUND, FOCUS to LAUNCHER_FOCUS) + animationsOff
+        val cases =
+            listOf(
+                "not bound" to mapOf(A11Y to UNBOUND),
+                "crashed" to mapOf(A11Y to CRASHED),
+                "is 1, not 0" to mapOf(get(TRANSITION) to "1\n"),
+                "does not have the focus" to mapOf(FOCUS to OTHER_FOCUS),
+            )
+        for ((problem, change) in cases) {
+            val fake = FakeAdb()
+            for ((command, output) in ready + change) fake.answer(command, output)
+            val failure =
+                assertThrows<DeviceStateException>(problem) { BatchDevice(fake, TEST_DEVICE) {}.checkBeforeTask() }
+            assertTrue(problem in failure.message.orEmpty(), failure.message)
+        }
+    }
+
+    @Test
+    fun `the teardown unmaps, turns the service off and awaits it unbound before clearing the app, then puts back`() {
+        adb.answer(get(ENABLED), "$READER:$SERVICE\n")
+        adb.answer(A11Y, out(BOUND), out(UNBOUND))
+        adb.answer(line(PidofHelper), out("", exit = 1))
+        val originals = Originals(mapOf(ANIMATOR to "0.5", STAY_ON to null, ENABLED to READER, A11Y_ON to "1"))
+        assertEquals(emptyList<String>(), device.tearDown(PORTS, originals))
+        assertEquals(
+            listOf(
+                "reverse --remove tcp:3425",
+                "reverse --remove tcp:8099",
+                "forward --remove tcp:47311",
+                get(ENABLED),
+                put(ENABLED, READER),
+                A11Y,
+                A11Y,
+                sh("pm", "clear", "dev.phoneagent"),
+                put(ANIMATOR, "0.5"),
+                sh("settings", "delete", "global", "stay_on_while_plugged_in"),
+                put(ENABLED, READER),
+                put(A11Y_ON, "1"),
+                line(PidofHelper),
+            ),
+            adb.lines,
+        )
+    }
+
+    @Test
+    fun `the service alone enabled is deleted from the setting when turned off`() {
+        adb.answer(get(ENABLED), "$SERVICE\n")
+        adb.answer(A11Y, UNBOUND)
+        adb.answer(line(PidofHelper), out("", exit = 1))
+        assertEquals(emptyList<String>(), device.tearDown(PORTS, Originals(emptyMap())))
+        assertTrue(sh("settings", "delete", "secure", ENABLED.key) in adb.lines, adb.lines.toString())
+    }
+
+    @Test
+    fun `a teardown step that fails is reported and the rest still run, but a bound service keeps the app uncleared`() {
+        adb.answer("reverse --remove tcp:3425", out("", exit = 1, stderr = "listener not found"))
+        adb.answer(get(ENABLED), "$SERVICE\n")
+        adb.answer(A11Y, BOUND)
+        adb.answer(line(PidofHelper), "4242\n")
+        val problems = device.tearDown(PORTS, Originals(mapOf(STAY_ON to "0")))
+        assertEquals(
+            listOf(
+                "removing the reverse of 3425: adb reverse --remove tcp:3425 exited 1: listener not found",
+                "turning this app's accessibility service off: this app's accessibility service is still bound",
+                "dev.phoneagent is not cleared, as its accessibility service may still be bound",
+                "a helper process of dev.phoneagent is left",
+            ),
+            problems,
+        )
+        assertTrue(sh("pm", "clear", "dev.phoneagent") !in adb.lines)
+        assertTrue("reverse --remove tcp:8099" in adb.lines && put(STAY_ON, "0") in adb.lines, adb.lines.toString())
+    }
+
+    private companion object {
+        val WINDOW = SettingKey(Namespace.GLOBAL, "window_animation_scale")
+        val TRANSITION = SettingKey(Namespace.GLOBAL, "transition_animation_scale")
+        val ANIMATOR = SettingKey(Namespace.GLOBAL, "animator_duration_scale")
+        val STAY_ON = SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in")
+        val ENABLED = SettingKey(Namespace.SECURE, "enabled_accessibility_services")
+        val A11Y_ON = SettingKey(Namespace.SECURE, "accessibility_enabled")
+        val RESTORED = listOf(WINDOW, TRANSITION, ANIMATOR, STAY_ON, ENABLED, A11Y_ON)
+        val PORTS = BatchPorts(reversed = listOf(3425, 8099), toolServer = 47311)
+        val A11Y = line(DumpsysAccessibility)
+        val FOCUS = line(DumpsysWindowFocus)
+        val WAKE = sh("input", "keyevent", "KEYCODE_WAKEUP")
+        val DISMISS = sh("wm", "dismiss-keyguard")
+        val READS = listOf(line(ListPackages), line(Getprop("ro.build.version.sdk")), A11Y)
+        val LAUNCHER_FOCUS = "  mCurrentFocus=Window{1 u0 ${TEST_DEVICE.launcher}/.Launcher}\n"
+        const val OTHER_FOCUS = "  mCurrentFocus=Window{2 u0 com.android.chrome/com.google.android.apps.chrome.Main}\n"
+        const val SERVICE = "dev.phoneagent/dev.phoneagent.app.service.AgentAccessibilityService"
+        const val READER = "com.example.reader/.Reader"
+        const val LOOKS = 40
+
+        // The enabled line names the service in every state: only the bound and crashed lines count.
+        const val ENABLED_LINE = "     Enabled services:{{$SERVICE}}\n"
+        const val UNBOUND =
+            "User state[\n     Bound services:{}\n$ENABLED_LINE     Binding services:{}\n     Crashed services:{}\n"
+        const val BOUND =
+            "User state[\n     Bound services:{Service[label=PhoneAgent 屏幕控制, feedbackType[FEEDBACK_GENERIC]]}\n" +
+                "$ENABLED_LINE     Crashed services:{}\n"
+        const val BOUND_BY_CLASS =
+            "User state[\n     Bound services:{Service[label=dev.phoneagent.app.service.AgentAccessibilityService]}\n" +
+                "$ENABLED_LINE     Crashed services:{}\n"
+        const val CRASHED =
+            "User state[\n     Bound services:{}\n$ENABLED_LINE     Crashed services:{{$SERVICE}}\n"
+
+        fun get(key: SettingKey): String = sh("settings", "get", key.ns.wire, key.key)
+
+        fun put(
+            key: SettingKey,
+            value: String,
+        ): String = sh("settings", "put", key.ns.wire, key.key, value)
+    }
+}

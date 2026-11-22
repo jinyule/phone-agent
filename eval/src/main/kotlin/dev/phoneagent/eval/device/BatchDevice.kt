@@ -1,0 +1,225 @@
+package dev.phoneagent.eval.device
+
+import dev.phoneagent.eval.task.DeviceProfile
+import dev.phoneagent.eval.task.Namespace
+import dev.phoneagent.eval.task.OWN_PACKAGE
+import dev.phoneagent.eval.task.SettingKey
+import java.nio.file.Path
+
+/**
+ * The device side of a batch, around its tasks' [TaskDevice]s: the preparation, the checks before
+ * each task, and the teardown that puts back what the preparation changed. A device that is not as
+ * a step needs is a [DeviceStateException]: the batch does not start, or stops.
+ *
+ * @param pause waits between two looks at a state the device reaches by itself (the accessibility
+ *   service bound or unbound, the launcher focused).
+ */
+internal class BatchDevice(
+    private val adb: Adb,
+    private val profile: DeviceProfile,
+    private val pause: () -> Unit = { Thread.sleep(PAUSE_MS) },
+) {
+    /**
+     * Checks the device is [profile]'s before anything is changed: every package of its roles and
+     * its launcher installed, its SDK, and this app's accessibility service not listed as crashed
+     * (a crashed service sees no window, and turning it on again does not mend it).
+     */
+    fun checkProfile() {
+        val installed = installedPackages(adb.text(ListPackages))
+        val missing = (profile.apps.values + profile.launcher).filterNot { it in installed }.sorted()
+        if (missing.isNotEmpty()) refuse("the device lacks the packages $missing of the profile ${profile.id}")
+        val sdk = propertyValue(adb.text(Getprop(SDK_PROPERTY)))
+        if (sdk != profile.sdk.toString()) refuse("the device's SDK is $sdk, not ${profile.sdk} as ${profile.id} says")
+        if (accessibility().crashed) refuse(CRASHED)
+    }
+
+    /** Installs [apk], replacing the app's build; once a batch, before the service is turned on. */
+    fun install(apk: Path) {
+        val output = adb.text(Install(apk))
+        val installed = output.lineSequence().any { it.trim() == INSTALLED }
+        if (!installed) throw AdbException("adb install printed no $INSTALLED")
+    }
+
+    /**
+     * Prepares the device for the batch's tasks and returns what [tearDown] puts back: the
+     * animations off, the device awake while plugged in, this app's accessibility service on and
+     * bound, the [ports] mapped, and the device awake, unlocked and at home.
+     */
+    fun prepare(ports: BatchPorts): Originals {
+        val originals = Originals(RESTORED.associateWith { settingValue(adb.text(SettingsGet(it))) })
+        for (key in ANIMATIONS) adb.ok(SettingsPut(key, NO_ANIMATION))
+        adb.ok(SettingsPut(STAY_ON, STAY_ON_ALWAYS))
+        serviceOn()
+        for (port in ports.reversed) adb.ok(Reverse(port))
+        adb.ok(Forward(ports.toolServer))
+        adb.ok(KeyEvent(Key.WAKEUP))
+        adb.ok(DismissKeyguard)
+        adb.ok(KeyEvent(Key.HOME))
+        awaitFocus()
+        return originals
+    }
+
+    /**
+     * Checks the device is as the preparation left it before a task: the service bound and not
+     * crashed, the animations off, and the launcher focused once the device is woken and unlocked.
+     */
+    fun checkBeforeTask() {
+        val service = accessibility()
+        if (service.crashed) refuse(CRASHED)
+        if (!service.bound) refuse("this app's accessibility service is not bound")
+        for (key in ANIMATIONS) {
+            val value = settingValue(adb.text(SettingsGet(key)))
+            if (value != NO_ANIMATION) refuse("$key is $value, not $NO_ANIMATION")
+        }
+        adb.ok(KeyEvent(Key.WAKEUP))
+        adb.ok(DismissKeyguard)
+        awaitFocus()
+    }
+
+    /**
+     * Puts the device back as [prepare] found it and returns the problems; a step that fails is
+     * reported and the rest still run: the ports unmapped; this app's service off and unbound, and
+     * only then the app cleared, which deletes its saved key and logs (pulled before), since clearing
+     * it while bound leaves the service crashed; [originals] put back; no helper process left.
+     */
+    fun tearDown(
+        ports: BatchPorts,
+        originals: Originals,
+    ): List<String> {
+        val problems = mutableListOf<String>()
+
+        fun attempt(
+            what: String,
+            step: () -> Unit,
+        ): Boolean {
+            val failure = deviceFailure(step) ?: return true
+            problems += "$what: $failure"
+            return false
+        }
+        for (port in ports.reversed) attempt("removing the reverse of $port") { adb.ok(ReverseRemove(port)) }
+        attempt("removing the forward of ${ports.toolServer}") { adb.ok(ForwardRemove(ports.toolServer)) }
+        if (attempt("turning this app's accessibility service off") { serviceOff() }) {
+            attempt("clearing $OWN_PACKAGE") { adb.ok(ClearOwnApp) }
+        } else {
+            problems += "$OWN_PACKAGE is not cleared, as its accessibility service may still be bound"
+        }
+        for ((key, value) in originals.values) {
+            attempt("putting back $key") { adb.ok(if (value == null) SettingsDelete(key) else SettingsPut(key, value)) }
+        }
+        attempt("looking for a helper process") {
+            if (adb.run(PidofHelper).exitCode == 0) problems += "a helper process of $OWN_PACKAGE is left"
+        }
+        return problems
+    }
+
+    private fun serviceOn() {
+        val now = settingValue(adb.text(SettingsGet(ENABLED_SERVICES)))
+        val services = enabledServices(now)
+        if (SERVICE !in services) adb.ok(SettingsPut(ENABLED_SERVICES, (services + SERVICE).joinToString(SEPARATOR)))
+        adb.ok(SettingsPut(ACCESSIBILITY_ENABLED, "1"))
+        await("this app's accessibility service is not bound") {
+            val service = accessibility()
+            if (service.crashed) refuse(CRASHED)
+            service.bound
+        }
+    }
+
+    private fun serviceOff() {
+        val others = enabledServices(settingValue(adb.text(SettingsGet(ENABLED_SERVICES)))) - SERVICE
+        val put =
+            if (others.isEmpty()) {
+                SettingsDelete(
+                    ENABLED_SERVICES,
+                )
+            } else {
+                SettingsPut(ENABLED_SERVICES, others.joinToString(SEPARATOR))
+            }
+        adb.ok(put)
+        await("this app's accessibility service is still bound") { !accessibility().bound }
+    }
+
+    private fun accessibility(): ServiceState = serviceState(adb.text(DumpsysAccessibility))
+
+    private fun awaitFocus() =
+        await("the launcher ${profile.launcher} does not have the focus") {
+            focusedPackage(adb.text(DumpsysWindowFocus)) == profile.launcher
+        }
+
+    private fun await(
+        problem: String,
+        reached: () -> Boolean,
+    ) {
+        for (look in 1..LOOKS) {
+            if (reached()) return
+            if (look < LOOKS) pause()
+        }
+        refuse(problem)
+    }
+}
+
+/**
+ * The local ports a batch maps: [reversed] the phone's to the PC's (the gateway, the fake server),
+ * [toolServer] the PC's to the phone's.
+ */
+internal data class BatchPorts(
+    val reversed: List<Int>,
+    val toolServer: Int,
+)
+
+/** What the preparation changed, as it found it: each setting's value, `null` for unset. */
+internal data class Originals(
+    val values: Map<SettingKey, String?>,
+)
+
+private fun refuse(problem: String): Nothing = throw DeviceStateException(problem)
+
+/**
+ * What [step] failed with as a device step fails ([AdbException], [DeviceStateException]), on one
+ * line, or `null` once it ran.
+ */
+internal fun deviceFailure(step: () -> Unit): String? {
+    val message =
+        try {
+            step()
+            null
+        } catch (failure: AdbException) {
+            // The caller reports it, and goes on or stops: what the step left is not undone.
+            failure.message.orEmpty()
+        } catch (failure: DeviceStateException) {
+            // As above: the device did not get where the step waits for.
+            failure.message.orEmpty()
+        }
+    return message?.let(::oneLine)
+}
+
+/** [text] on one line, each control character a space, as a run's reason must be; never blank. */
+private fun oneLine(text: String): String =
+    text
+        .map { if (it.isISOControl()) ' ' else it }
+        .joinToString("")
+        .trim()
+        .ifEmpty { "no message" }
+
+/** The services `enabled_accessibility_services` lists (`null` for unset), in order. */
+private fun enabledServices(value: String?): List<String> = value.orEmpty().split(SEPARATOR).filter { it.isNotEmpty() }
+
+private val ANIMATIONS =
+    listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
+        .map { SettingKey(Namespace.GLOBAL, it) }
+private val STAY_ON = SettingKey(Namespace.GLOBAL, "stay_on_while_plugged_in")
+private val ENABLED_SERVICES = SettingKey(Namespace.SECURE, "enabled_accessibility_services")
+private val ACCESSIBILITY_ENABLED = SettingKey(Namespace.SECURE, "accessibility_enabled")
+private val RESTORED = ANIMATIONS + STAY_ON + ENABLED_SERVICES + ACCESSIBILITY_ENABLED
+private const val NO_ANIMATION = "0"
+private const val SEPARATOR = ":"
+
+// AC, USB and wireless charging: the screen stays on while a task runs.
+private const val STAY_ON_ALWAYS = "7"
+private const val SERVICE = "$OWN_PACKAGE/$OWN_PACKAGE.app.service.AgentAccessibilityService"
+private const val SDK_PROPERTY = "ro.build.version.sdk"
+private const val INSTALLED = "Success"
+private const val CRASHED =
+    "this app's accessibility service is listed as crashed: turn it off, wait until it is neither bound " +
+        "nor crashed, and run again"
+private const val LOOKS = 40
+private const val PAUSE_MS = 250L

@@ -383,6 +383,27 @@ internal data object ListPackages : AdbCommand() {
     override val args: List<String> = shell("pm", "list", "packages")
 }
 
+/** `adb install -r` of the host file [apk], this checkout's debug build, replacing the app's. */
+internal data class Install(
+    val apk: Path,
+) : AdbCommand() {
+    init {
+        require(
+            apk.fileName
+                ?.toString()
+                .orEmpty()
+                .endsWith(".apk"),
+        ) { "'$apk' is not an APK" }
+    }
+
+    override val args: List<String> = listOf("install", "-r", apk.toString())
+}
+
+/** `pidof` of this app's helper process (`<package>:helper`): exit 0 with its pid while one runs, 1 when none does. */
+internal data object PidofHelper : AdbCommand() {
+    override val args: List<String> = shell("pidof", "$OWN_PACKAGE:helper")
+}
+
 /** A file or directory of this app, under its `files/`, that the harness pulls with [RunAsTar]. */
 internal sealed interface AppFile {
     /** The path under `files/`. */
