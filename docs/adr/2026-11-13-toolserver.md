@@ -122,7 +122,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 ### 5. HTTP、令牌和服务（B、C 段，这里只记结论）
 
 - **HTTP 服务**：手写 HTTP/1.1，放在 `core.protocol.http`，不新增依赖。
-  - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。
+  - 请求体只认 `Content-Length`：带 `Transfer-Encoding` 的请求拒绝，不解析 chunked。实测的三个客户端（§7"请求行前面有空行"一条列出）发的请求都带 `Content-Length`，没有一个用 chunked；其他客户端未实测。
   - **头值里有非法字符**（可见 ASCII、空格、制表符以外的字符）：回 400，正文是不带 id 的 JSON-RPC 错误 `-32020`，文字固定。规格 2026-07-28 Server Validation 的原文是 "When rejecting a request due to header validation failure, servers MUST return HTTP status 400 Bad Request and MUST include a JSON-RPC error response using the following error code"，列出的失败条件里有 "A header value contains invalid characters"，对应的码是 `-32020`。空正文会让两代都支持的客户端以为这是旧版服务器，退回去发 `initialize`。请求行不合格、头名不是 token、折行这些是 HTTP 本身的格式错误，照旧回不带正文的 400。
   - 不支持流水线：前一个响应没写完时到了下一个请求，就关闭连接。
   - 只绑 127.0.0.1，默认端口 29470，默认关闭。端口选在别的程序取端口的范围之外：
@@ -171,7 +171,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **静态 Bearer 令牌，不走 MCP 的 OAuth**：Authorization 的原文是 "Authorization is OPTIONAL for MCP implementations."，Base Protocol 的原文是 "clients and servers MAY negotiate their own custom authentication and authorization strategies."。401 只带 `WWW-Authenticate: Bearer`，没有 `resource_metadata`；令牌在路径前检查，所以 `/.well-known/oauth-protected-resource` 也回 401。
 - **没实现的方法先回 404，再查 `Mcp-Name`**：2026-07-28 的 Streamable HTTP 有两条 MUST："If the server does not implement the requested RPC method, it MUST respond with `404 Not Found` and a JSON-RPC error with code `-32601`"；Server Validation 里 "A required standard header (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) is missing" 回 `-32020`。规格没说两条谁先。`resources/read` 这类方法我们不执行，回 `-32601` 对客户端更有用，所以先查方法。
 - **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。MCP 规范没有相关条文，这是本项目的兼容性决定。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。
-- **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：主流 MCP 客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。
+- **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：实测的三个客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。实测（2026-11）用 MCP Inspector CLI 2.16.0、官方 Python SDK 2.3.0、Claude Code 2.1.330 的 `claude mcp list`，连本机 JVM 上的服务器，抓线上字节：同一连接上连发的请求，请求行前面都没有空行。其他客户端未实测。
 
 ## Alternatives considered
 
@@ -204,5 +204,5 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **什么时候重新评估**：
   - 规格变了（2026-07-28 刚发布几个月）；
   - 主流客户端都用上了现行版本：可以去掉旧版；
-  - 客户端需要 chunked 请求体：C 段用真客户端实测，结果报给协调者；
+  - 有客户端要发 chunked 请求体：实测的三个客户端都不发（§5），其他客户端未实测；
   - 要支持局域网监听：M1 没有这个设置项，要做必须另写 ADR。
