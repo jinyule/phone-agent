@@ -7,7 +7,9 @@ import dev.phoneagent.app.debug.DebugModelConfig
 import dev.phoneagent.app.debug.DebugRetries
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
+import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.setup.FakeProvider
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
@@ -26,19 +28,25 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * A debug build's tasks retry a failed request as many times as the debug model configuration
  * saved, through the app's own launcher: an eval run saves 0, so a rate limit fails the turn after
- * one request.
+ * one request. Only a count that is not there is the product's default; one the app cannot read
+ * keeps the task from starting. Every 429 says `Retry-After: 0`, so retries do not wait.
  */
 @RunWith(AndroidJUnit4::class)
 class DebugRetriesTaskTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
-    private val provider = FakeProvider()
+    private val provider = FakeProvider().apply { retryAfter = "0" }
+    private val saved = File(context.noBackupFilesDir, "debug/retries")
     private val services by lazy { ModelServices(context.filesDir, context.noBackupFilesDir, SoftwareCipher()) }
     private val config by lazy { DebugModelConfig(services, DebugRetries.of(context)) }
     private val job = SupervisorJob()
@@ -105,14 +113,34 @@ class DebugRetriesTaskTest {
     @Test
     fun toldNothingATaskRetriesARateLimitAsTheProductDoes() {
         configure("")
+        assertFalse(saved.exists())
         val before = provider.requests.size
         val task = rateLimitedTask()
-        awaitUntil { provider.requests.size - before >= 2 }
+        awaitUntil { events(task).any { it is TurnEnded } }
 
-        assertEquals(emptyList<TurnEnded>(), events(task).filterIsInstance<TurnEnded>())
+        assertEquals(TurnEndReason.FAILED, events(task).filterIsInstance<TurnEnded>().single().reason)
+        assertEquals(
+            List(1 + PRODUCT) { ModelErrorKind.RATE_LIMITED },
+            events(task).filterIsInstance<AssistantAttempt>().map { it.error },
+        )
+        assertEquals(1 + PRODUCT, provider.requests.size - before)
+    }
+
+    @Test
+    fun aSavedCountTheAppCannotReadKeepsTheTaskFromStarting() {
+        configure(""","retries":0""")
+        SettingsFixtures.unreadable(saved, "0")
+        val before = provider.requests.size
+        try {
+            assertThrows(IOException::class.java) { rateLimitedTask() }
+        } finally {
+            check(saved.setReadable(true, true))
+        }
+        assertEquals(0, provider.requests.size - before)
     }
 
     private companion object {
+        const val PRODUCT = RetryInterceptor.DEFAULT_MAX_RETRIES
         const val RATE_LIMITED = 429
         const val POLL_MS = 20L
         val WAIT = 20.seconds

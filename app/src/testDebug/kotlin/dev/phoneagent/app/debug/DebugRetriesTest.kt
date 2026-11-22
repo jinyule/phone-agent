@@ -1,14 +1,17 @@
 package dev.phoneagent.app.debug
 
+import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.core.agent.RetryInterceptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /** The retry count the debug model configuration saves for the app's tasks. */
 class DebugRetriesTest {
@@ -51,6 +54,29 @@ class DebugRetriesTest {
             val failure = assertThrows(text, IllegalStateException::class.java) { retries.read() }
             assertEquals("retries holds no retry count in 0..5", failure.message)
         }
+    }
+
+    @Test
+    fun aCountThatIsThereButCannotBeReadIsNotTakenForNone() {
+        checkNotNull(file.parentFile).mkdirs()
+        SettingsFixtures.unreadable(file, "0")
+        try {
+            assertThrows(IOException::class.java) { retries.read() }
+        } finally {
+            check(file.setReadable(true, true))
+        }
+        assertTrue(file.delete())
+        SettingsFixtures.directoryAt(file)
+        assertThrows(IOException::class.java) { retries.read() }
+    }
+
+    @Test
+    fun aDeleteThatIsRefusedFails() {
+        checkNotNull(file.parentFile).mkdirs()
+        SettingsFixtures.directoryAt(file)
+        File(file, "kept").writeText("")
+        assertThrows(IOException::class.java) { retries.write(null) }
+        assertTrue(file.isDirectory)
     }
 
     private companion object {
