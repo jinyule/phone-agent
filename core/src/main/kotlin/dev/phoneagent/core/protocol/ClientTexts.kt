@@ -10,8 +10,11 @@ import dev.phoneagent.core.agent.WaitReason
  * need the `prompt-surface/mcp/` goldens updated in the same change (AGENTS.md §5).
  */
 public data class ClientTexts(
-    /** Opens the task's first turn; followed by the client's name, then [openedEnd]. */
-    val opened: String = "电脑通过 MCP 直接调用手机工具（客户端：",
+    /**
+     * Opens the task's first turn; followed by the client's name, then [openedEnd]. The name is the
+     * one the client gave itself (`clientInfo`), unchecked, so the text says it is the client's own.
+     */
+    val opened: String = "电脑通过 MCP 直接调用手机工具（客户端自称：",
     /** Closes [opened]. */
     val openedEnd: String = "）。",
     /** Stands for the client's name when it gave none. */

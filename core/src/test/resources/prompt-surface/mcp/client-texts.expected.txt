@@ -1,5 +1,5 @@
-openedFor(pc-client): 电脑通过 MCP 直接调用手机工具（客户端：pc-client）。
-openedFor(none): 电脑通过 MCP 直接调用手机工具（客户端：未说明）。
+openedFor(pc-client): 电脑通过 MCP 直接调用手机工具（客户端自称：pc-client）。
+openedFor(none): 电脑通过 MCP 直接调用手机工具（客户端自称：未说明）。
 continued: 电脑继续调用工具。
 idleEnd: 电脑停止了调用。
 queueFull: 前面的调用还没结束，请等它们返回后再调用。

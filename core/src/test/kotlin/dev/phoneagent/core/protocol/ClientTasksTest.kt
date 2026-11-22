@@ -136,7 +136,7 @@ class ClientTasksTest {
             assertEquals(rig.settings, events.first())
             val opened = events.filterIsInstance<UserMessage>().single()
             assertEquals(UserMessageKind.USER, opened.kind)
-            assertEquals(listOf(Part.Text("电脑通过 MCP 直接调用手机工具（客户端：pc-client）。")), opened.parts)
+            assertEquals(listOf(Part.Text("电脑通过 MCP 直接调用手机工具（客户端自称：pc-client）。")), opened.parts)
             val header = events.filterIsInstance<RequestHeader>().single()
             assertEquals(ModelProtocol.EXTERNAL, header.protocol)
             assertEquals(McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT), header.system)
@@ -150,7 +150,7 @@ class ClientTasksTest {
             val rig = ClientRig(this, listOf(Taps().tool))
             ran(rig, tap(1).copy(client = null))
             val opened = rig.events().filterIsInstance<UserMessage>().single()
-            assertEquals(listOf(Part.Text("电脑通过 MCP 直接调用手机工具（客户端：未说明）。")), opened.parts)
+            assertEquals(listOf(Part.Text("电脑通过 MCP 直接调用手机工具（客户端自称：未说明）。")), opened.parts)
         }
 
     @Test
