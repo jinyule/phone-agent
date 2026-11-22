@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.DEBUG_CLASSES
 import dev.phoneagent.app.DEBUG_MODEL_AUTHORITY
+import dev.phoneagent.app.DEBUG_TASK_AUTHORITY
 import dev.phoneagent.app.declaredComponents
 import dev.phoneagent.app.service.TaskService
 import org.junit.Assert.assertEquals
@@ -42,6 +43,18 @@ class DebugEntryTest {
         assertEquals(context.packageName, processes.getValue(DebugModelConfigProvider::class.java.name))
         assertEquals(context.packageName, processes.getValue(TaskService::class.java.name))
         assertEquals(setOf(context.packageName), processes.values.toSet())
+    }
+
+    @Test
+    fun theDebugManifestDeclaresTheTaskProviderForTheShellOnly() {
+        assertTrue(DebugTaskProvider::class.java.name in declaredComponents(context))
+
+        @Suppress("DEPRECATION")
+        val info = checkNotNull(context.packageManager.resolveContentProvider(DEBUG_TASK_AUTHORITY, 0))
+        assertEquals(DebugTaskProvider::class.java.name, info.name)
+        assertTrue(info.exported)
+        assertEquals("android.permission.DUMP", info.readPermission)
+        assertEquals("android.permission.DUMP", info.writePermission)
     }
 
     @Test

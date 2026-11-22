@@ -29,7 +29,12 @@ internal val DEBUG_CLASSES =
         "dev.phoneagent.app.debug.KeystoreSelfCheck",
         "dev.phoneagent.app.debug.HelperSelfCheckReceiver",
         "dev.phoneagent.app.debug.DebugToolServerProvider",
+        "dev.phoneagent.app.debug.DebugTaskProvider",
+        "dev.phoneagent.app.debug.DebugTasks",
     )
 
 /** The debug model provider's authority for the app id `dev.phoneagent`. */
 internal const val DEBUG_MODEL_AUTHORITY = "dev.phoneagent.debug.model"
+
+/** The debug task provider's authority for the app id `dev.phoneagent`. */
+internal const val DEBUG_TASK_AUTHORITY = "dev.phoneagent.debug.task"
