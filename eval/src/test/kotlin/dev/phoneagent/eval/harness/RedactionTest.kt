@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.eval.mcp.Secret
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
@@ -48,6 +49,16 @@ class RedactionTest {
     fun `a placeholder is not a secret, and no secret is left`() {
         val cleaned = redaction.clean("a", "$key $token")
         assertFalse(key in cleaned || token in cleaned)
+    }
+
+    @Test
+    fun `bytes hold a secret in any of its forms, and nothing else does`() {
+        val once = "gw-key/with\\\"quote"
+        for (form in listOf(key, once, token)) {
+            assertTrue(redaction.holdsSecret(byteArrayOf(0, -1) + form.toByteArray() + byteArrayOf(-128)), form)
+        }
+        assertFalse(redaction.holdsSecret(byteArrayOf(0, -1) + key.dropLast(1).toByteArray()))
+        assertFalse(Redaction(emptyList()).holdsSecret(key.toByteArray()))
     }
 
     @Test

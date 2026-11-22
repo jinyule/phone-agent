@@ -28,11 +28,17 @@ internal class Redaction(
     fun redact(text: String): String {
         var result = text
         secrets.forEachIndexed { index, secret ->
-            val raw = secret.reveal()
-            val forms = listOf(raw, escaped(raw), escaped(escaped(raw))).distinct().sortedByDescending { it.length }
-            for (form in forms) result = result.replace(form, placeholder(index + 1))
+            for (form in forms(secret.reveal())) result = result.replace(form, placeholder(index + 1))
         }
         return result
+    }
+
+    /** Whether [bytes] hold any form of any secret, as UTF-8: a file that is not text cannot be redacted. */
+    fun holdsSecret(bytes: ByteArray): Boolean {
+        val bytesAsText = String(bytes, Charsets.ISO_8859_1)
+        return secrets.any { secret ->
+            forms(secret.reveal()).any { String(it.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1) in bytesAsText }
+        }
     }
 
     private fun check(
@@ -53,6 +59,10 @@ internal class Redaction(
         fun placeholder(n: Int): String = "{{secret:$n}}"
     }
 }
+
+/** [raw] as written and as it reads inside a JSON string once and twice, longest first. */
+private fun forms(raw: String): List<String> =
+    listOf(raw, escaped(raw), escaped(escaped(raw))).distinct().sortedByDescending { it.length }
 
 /** [value] as it reads inside a JSON string, without the quotes. */
 private fun escaped(value: String): String = JsonPrimitive(value).toString().let { it.substring(1, it.length - 1) }
