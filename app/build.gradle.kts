@@ -43,6 +43,7 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver3)
+    testImplementation(libs.konsist)
 
     // On-device checks of the accessibility ScreenPort (run with `am instrument`, see AndroidScreenDeviceTest).
     androidTestImplementation(libs.androidx.test.runner)
