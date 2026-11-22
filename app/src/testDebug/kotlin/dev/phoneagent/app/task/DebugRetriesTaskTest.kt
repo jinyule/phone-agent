@@ -127,6 +127,21 @@ class DebugRetriesTaskTest {
     }
 
     @Test
+    fun toldToRetryTwiceATaskSendsThreeRequestsOnARateLimit() {
+        configure(""","retries":2""")
+        val before = provider.requests.size
+        val task = rateLimitedTask()
+        awaitUntil { events(task).any { it is TurnEnded } }
+
+        assertEquals(TurnEndReason.FAILED, events(task).filterIsInstance<TurnEnded>().single().reason)
+        assertEquals(
+            List(1 + 2) { ModelErrorKind.RATE_LIMITED },
+            events(task).filterIsInstance<AssistantAttempt>().map { it.error },
+        )
+        assertEquals(1 + 2, provider.requests.size - before)
+    }
+
+    @Test
     fun aSavedCountTheAppCannotReadKeepsTheTaskFromStarting() {
         configure(""","retries":0""")
         SettingsFixtures.unreadable(saved, "0")

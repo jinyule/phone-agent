@@ -26,6 +26,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -310,9 +311,10 @@ private fun state(
  *
  * @property reset delete the saved settings and every key before this request, as the UI's reset
  *   does: the way out of `settings_broken`. The saved `retries` go too.
- * @property retries how many times the app's tasks retry a failed request, in [DEBUG_RETRIES];
- *   none for the product's default. Saved only with the settings, for the tasks started after:
- *   an eval run sends 0, so a rate limit fails the turn at once.
+ * @property retries how many times the app's tasks retry a failed request: a JSON number written
+ *   as one digit in [DEBUG_RETRIES] (not `"0"`, `1e0` or `0.0`, which are broken), or `null` (the
+ *   same as leaving it out) for the product's default. Saved only with the settings, for the tasks
+ *   started after: an eval run sends 0, so a rate limit fails the turn at once.
  * @property nonce 1 to 64 of `A-Z a-z 0-9 . _ : -`, repeated in every status of this request so a
  *   reader can tell its own outcome from another request's. It is echoed as is: never put
  *   anything secret in it.
@@ -330,13 +332,19 @@ internal class DebugModelRequest(
     val visionImages: Boolean = false,
     val contextTokens: Int? = null,
     val reset: Boolean = false,
-    val retries: Int? = null,
+    @SerialName("retries")
+    private val retriesValue: JsonPrimitive? = null,
     val nonce: String? = null,
 ) {
     init {
         require(nonce == null || NONCE.matches(nonce)) { "the nonce is 1 to 64 of A-Z a-z 0-9 . _ : -" }
-        require(retries == null || retries in DEBUG_RETRIES) { "retries are in $DEBUG_RETRIES" }
+        require(retriesValue == null || retriesValue is JsonNull || isCount(retriesValue)) {
+            "retries are a JSON number in $DEBUG_RETRIES"
+        }
     }
+
+    /** The count of [retriesValue], `null` for the product's default. */
+    val retries: Int? get() = retriesValue?.takeUnless { it is JsonNull }?.content?.toInt()
 
     /** The form this request fills in. */
     fun form(): ProviderForm {
@@ -357,6 +365,12 @@ internal class DebugModelRequest(
 }
 
 private val NONCE = Regex("[A-Za-z0-9._:-]{1,64}")
+
+/** Whether [value] is a JSON number written as the digit of a count in [DEBUG_RETRIES], and nothing else. */
+private fun isCount(value: JsonPrimitive): Boolean {
+    val count = value.content.toIntOrNull()
+    return !value.isString && count != null && count in DEBUG_RETRIES && "$count" == value.content
+}
 
 /** The models of a [DebugModelRequest]; blank light and vision follow the main model. */
 @Serializable

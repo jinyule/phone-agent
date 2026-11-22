@@ -81,14 +81,23 @@ class DebugModelConfigRetriesTest {
     }
 
     @Test
-    fun retriesBeyondTheProductsOrBelowNoneAreBrokenRequests() {
-        for (count in listOf(-1, PRODUCT + 1)) {
-            assertEquals("broken", submit(request(extra = ""","retries":$count""")).str("state"))
+    fun retriesOtherThanAJsonDigitFromNoneToTheProductsAreBrokenRequests() {
+        val counts = listOf("-1", "${PRODUCT + 1}", "\"0\"", "1e0", "0.0", "05", "true", "[0]", "{}", "2147483648")
+        for (count in counts) {
+            assertEquals(count, "broken", submit(request(extra = ""","retries":$count""")).str("state"))
         }
         assertNull(retries.read())
         assertEquals(emptyList<FakeProvider.Seen>(), provider.requests)
         assertEquals("passed", submit(request(extra = ""","retries":$PRODUCT""")).str("state"))
         assertEquals(PRODUCT, retries.read())
+    }
+
+    @Test
+    fun aNullCountIsTheProductsDefaultAsNoCountIs() {
+        assertEquals("passed", submit(request(extra = ""","retries":0""")).str("state"))
+        val none = submit(request(extra = ""","retries":null"""))
+        assertEquals(listOf("passed", "$PRODUCT"), listOf(none.str("state"), none.str("retries")))
+        assertNull(retries.read())
     }
 
     private companion object {
