@@ -65,6 +65,24 @@ class DeviceOutputTest {
     }
 
     @Test
+    fun `an answer's outcome is read from the bundle content call prints`() {
+        assertEquals(
+            listOf(AnswerOutcome.ANSWERED, AnswerOutcome.CLOSED, AnswerOutcome.BROKEN),
+            listOf("answered", "closed", "broken").map { answerOutcome("Result: Bundle[{outcome=$it}]\n") },
+        )
+        for (output in listOf(
+            "Result: Bundle[{outcome=maybe}]\n",
+            "Result: Bundle[{outcome=answered, at=1}]\n",
+            "Result: Bundle[{outcome=answered}]\nResult: Bundle[{outcome=answered}]\n",
+            "Result: null\n",
+            "",
+        )) {
+            val failure = assertThrows<AdbException>(output) { answerOutcome(output) }
+            assertEquals("content call of answer printed no outcome the harness knows", failure.message)
+        }
+    }
+
+    @Test
     fun `ls lists the names, none when the directory is not there yet`() {
         assertEquals(setOf("临时-1.txt", "保留-2.txt", ".hidden"), fileNames(out("临时-1.txt\n保留-2.txt\n.hidden\n")))
         assertEquals(emptySet<String>(), fileNames(out("")))

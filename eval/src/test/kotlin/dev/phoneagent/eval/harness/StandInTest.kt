@@ -5,6 +5,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.Question
 import dev.phoneagent.eval.judge.card
@@ -63,7 +64,8 @@ class StandInTest {
             UserReply.Answer("我现在没法回答，请按你自己的判断继续；做不到就结束任务。"),
             user.reply(PendingPrompt.Ask(PromptId("p2"), Question("验证码是多少？"))),
         )
-        assertEquals(UserReply.Decline, user.reply(PendingPrompt.Handoff(PromptId("p3"))))
+        val handoff = PendingPrompt.Handoff(PromptId("p3"), HandoffKind.LOGIN, "sign in")
+        assertEquals(UserReply.Decline, user.reply(handoff))
     }
 
     @Test
@@ -90,7 +92,7 @@ class StandInTest {
             runCurrent()
             assertEquals(listOf(PromptId("p1") to UserReply.Approve), phone.answers, "once, though still shown")
 
-            phone.shown = PendingPrompt.Handoff(PromptId("p2"))
+            phone.shown = PendingPrompt.Handoff(PromptId("p2"), HandoffKind.CAPTCHA, "prove you are human")
             advanceTimeBy(100)
             runCurrent()
             assertEquals(PromptId("p2") to UserReply.Decline, phone.answers.last())

@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ports.ConfirmCard
+import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Question
 import dev.phoneagent.eval.judge.ruleFor
 import dev.phoneagent.eval.task.AskReply
@@ -29,9 +30,11 @@ internal sealed interface PendingPrompt {
         val question: Question,
     ) : PendingPrompt
 
-    /** A step handed to the user. */
+    /** A step of [kind] handed to the user, with the [reason] the phone shows. */
     data class Handoff(
         override val id: PromptId,
+        val kind: HandoffKind,
+        val reason: String,
     ) : PendingPrompt
 }
 

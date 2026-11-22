@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.eval.task.EVAL_FILES_DIR
 import dev.phoneagent.eval.task.HOURS
@@ -14,6 +15,8 @@ import dev.phoneagent.eval.task.isLocalPage
 import dev.phoneagent.eval.task.isOwnPackage
 import dev.phoneagent.eval.task.isPackageName
 import dev.phoneagent.eval.task.wire
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.file.Path
 
 /**
@@ -142,6 +145,53 @@ internal class ContentWriteStdin(
 /** `content read` of the debug provider's `status`: how the last request went, and its nonce. */
 internal data object ContentReadStatus : AdbCommand() {
     override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_PROVIDER/status")
+}
+
+/** `content read` of the debug task provider's `prompt`: the prompt the app's task waits on, or `{"prompt":null}`. */
+internal data object ContentReadPrompt : AdbCommand() {
+    override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_TASKS/prompt")
+}
+
+/** `content read` of the debug task provider's `apps`: every installed app with the name its user sees. */
+internal data object ContentReadApps : AdbCommand() {
+    override val args: List<String> = shell("content", "read", "--uri", "$DEBUG_TASKS/apps")
+}
+
+/**
+ * `content call` of the debug task provider's `answer`: answers prompt [id] with [reply], and with
+ * [text] for [AnswerKind.ANSWER] only (non-blank), as the user would in the chat. The request goes in
+ * `--arg` as JSON; it holds no secret. The provider prints `Result: Bundle[{outcome=<outcome>}]`.
+ */
+internal data class ContentCallAnswer(
+    val id: PromptId,
+    val reply: AnswerKind,
+    val text: String? = null,
+) : AdbCommand() {
+    init {
+        require((reply == AnswerKind.ANSWER) == (text != null)) { "only an answer has a text" }
+        require(text == null || text.isNotBlank()) { "an answer's text is not blank" }
+    }
+
+    override val args: List<String> =
+        shell("content", "call", "--uri", DEBUG_TASKS, "--method", "answer", "--arg", request())
+
+    private fun request(): String =
+        buildJsonObject {
+            put("id", id.value)
+            put("reply", reply.wire)
+            text?.let { put("text", it) }
+        }.toString()
+}
+
+/** The replies [ContentCallAnswer] gives, as the debug task provider names them. */
+internal enum class AnswerKind(
+    val wire: String,
+) {
+    APPROVE("approve"),
+    REJECT("reject"),
+    ANSWER("answer"),
+    DECLINE("decline"),
+    DONE("done"),
 }
 
 /** `am start` of one of the two intents the harness sends, at a package so that no chooser shows. */
@@ -423,5 +473,6 @@ private fun requirePort(port: Int) = require(port in PORTS) { "$port is not a po
 internal const val MAX_STDIN_BYTES: Int = 4096
 
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
+private const val DEBUG_TASKS = "content://$OWN_PACKAGE.debug.task"
 private const val ALARM_EXTRA = "android.intent.extra.alarm"
 private val PORTS = 1..65_535

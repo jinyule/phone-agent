@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.device
 
+import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.eval.task.Category
 import dev.phoneagent.eval.task.Limits
@@ -40,6 +41,29 @@ class AdbCommandTest {
                 " '--where' '_id = '\\''7'\\'' AND deleted = '\\''0'\\'''",
             ContentReadStatus to sh("content", "read", "--uri", "content://dev.phoneagent.debug.model/status"),
         )
+    }
+
+    @Test
+    fun `debug task commands have one shape each, an answer's request in one word`() {
+        val answer = sh("content", "call", "--uri", TASKS, "--method", "answer", "--arg")
+        assertShapes(
+            ContentReadPrompt to sh("content", "read", "--uri", "$TASKS/prompt"),
+            ContentReadApps to sh("content", "read", "--uri", "$TASKS/apps"),
+            ContentCallAnswer(PROMPT, AnswerKind.APPROVE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"approve\"}'",
+            ContentCallAnswer(PROMPT, AnswerKind.REJECT) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"reject\"}'",
+            ContentCallAnswer(PROMPT, AnswerKind.DECLINE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"decline\"}'",
+            ContentCallAnswer(PROMPT, AnswerKind.DONE) to "$answer '{\"id\":\"prompt-1\",\"reply\":\"done\"}'",
+            ContentCallAnswer(PromptId("p'1"), AnswerKind.ANSWER, "M, it's \"fine\"") to
+                "$answer '{\"id\":\"p'\\''1\",\"reply\":\"answer\",\"text\":\"M, it'\\''s \\\"fine\\\"\"}'",
+        )
+    }
+
+    @Test
+    fun `only an answer has a text, and not a blank one`() {
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.APPROVE, "yes") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.DECLINE, "no") }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.ANSWER) }
+        assertThrows<IllegalArgumentException> { ContentCallAnswer(PROMPT, AnswerKind.ANSWER, " ") }
     }
 
     @Test
@@ -271,3 +295,5 @@ internal val BROWSER_PKG: String = TEST_DEVICE.packageOf("browser")
 internal val CONTACTS_PKG: String = TEST_DEVICE.packageOf("contacts")
 internal const val RAW: String = "content://com.android.contacts/raw_contacts"
 internal const val DATA: String = "content://com.android.contacts/data"
+private const val TASKS = "content://dev.phoneagent.debug.task"
+private val PROMPT = PromptId("prompt-1")
