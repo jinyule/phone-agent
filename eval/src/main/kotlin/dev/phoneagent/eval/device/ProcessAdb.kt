@@ -24,8 +24,9 @@ import kotlin.concurrent.thread
  * before any command starts.
  *
  * Only the process is destroyed, not what it started: an adb server it forks must live on. Such a
- * descendant keeps the pipes it inherited, so the thread reading an output it holds lives until it
- * closes it or ends, after [run] returned. A stdin has at most [MAX_STDIN_BYTES], so it goes into its
+ * descendant keeps the pipes it inherited. On Linux the thread reading an output it holds lives until
+ * it closes it or ends, after [run] returned; on macOS that thread ends when [run] destroys the
+ * process, the descendant still running. A stdin has at most [MAX_STDIN_BYTES], so it goes into its
  * pipe in one write, and neither the write nor destroying the process waits for a reader, unless
  * macOS's pipe memory is used up (`kern.ipc.maxpipekva`): then a stdin of more than 512 bytes waits
  * until a reader takes the data in or the last read end is closed ([MAX_STDIN_BYTES]). A descendant
@@ -102,8 +103,8 @@ internal class ProcessAdb(
         try {
             task.get(remaining(deadline), TimeUnit.NANOSECONDS)
         } catch (notDone: TimeoutException) {
-            // The deadline passed first: run destroys the process. The task's daemon thread ends when its pipe
-            // closes, which a descendant holding the pipe delays until it closes it or ends.
+            // The deadline passed first: run destroys the process. The task's daemon thread ends then on macOS;
+            // on Linux it ends when its pipe closes, which a descendant holding it delays until it closes it or ends.
             throw AdbException(late, notDone)
         } catch (broken: ExecutionException) {
             // The pipe failed (the process ended before it read its input, say): the command did not run whole.
