@@ -136,9 +136,10 @@ internal data class TaskView(
     val working: Boolean = false,
 ) {
     /**
-     * Whether the task has work: a command on its way, a turn open, or a run that runs or waits.
-     * A computer's task has work only while it has a call queued or running: its turn stays open
-     * while it waits for the computer's next call, which is no work of the phone's.
+     * Whether the task has work: a command on its way, a turn open (not one a stopped run left
+     * open, [ChatState.busy]), or a run that runs or waits. A computer's task has work only while it
+     * has a call queued or running: its turn stays open while it waits for the computer's next call,
+     * which is no work of the phone's.
      */
     val busy: Boolean
         get() =

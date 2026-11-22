@@ -220,6 +220,16 @@ class ChatStateTest {
     }
 
     @Test
+    fun aTurnLeftOpenByAStoppedRunIsNoWork() {
+        val left = state(TurnStarted(1))
+        assertTrue(left.phase(Phase.Idle).busy)
+        assertTrue(left.phase(Phase.Done).busy)
+        assertFalse(left.phase(Phase.Stopped(StopCause.USER)).busy)
+        assertFalse(left.phase(Phase.Stopped(StopCause.ERROR)).busy)
+        assertTrue(left.phase(Phase.Stopped(StopCause.USER)).openTurn)
+    }
+
+    @Test
     fun theCardShowsTheWithheldNoteForTheScreenItsResultNames() {
         val observe = call("call-1", "phone_observe")
 

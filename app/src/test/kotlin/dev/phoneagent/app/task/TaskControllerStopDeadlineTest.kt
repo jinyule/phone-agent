@@ -2,7 +2,12 @@
 
 package dev.phoneagent.app.task
 
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.service.TaskService
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.Phase
@@ -43,16 +48,23 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowPowerManager
 
 /**
  * A stop reaches the app's view within the runtime's deadline, under core's real runtime, when the
  * run's tool ignores its cancellation: the view shows [Phase.Stopped] at the deadline, though the
- * log still has the stopped run's turn open. The next command opens the next run, which repairs the
- * log as after a crash. The tool let go afterwards writes nothing into the log.
+ * log still has the stopped run's turn open. That turn is no work: the task is idle, the service
+ * lets go, and a new task can be started. The next command opens the next run, which repairs the
+ * log as after a crash. The tool let go afterwards writes nothing into any log. A run stopped by a
+ * log that takes no writes leaves its turn open too, and the task is idle the same way.
  */
 @RunWith(AndroidJUnit4::class)
 class TaskControllerStopDeadlineTest {
@@ -96,11 +108,18 @@ class TaskControllerStopDeadlineTest {
     private val TaskController.shownPhase: Phase?
         get() = view.value.chat?.phase
 
-    /** Sends a command whose tool ignores the stop, stops it, and lets the default deadline pass. */
-    private suspend fun TestScope.stopGivenUp(tasks: TaskController) {
+    /**
+     * Sends a command whose tool ignores the stop, runs [running] once the tool started, stops it,
+     * and lets the default deadline pass.
+     */
+    private suspend fun TestScope.stopGivenUp(
+        tasks: TaskController,
+        running: () -> Unit = {},
+    ) {
         tasks.send("tap it")
         entered.await()
         runCurrent()
+        running()
 
         tasks.stop(StopCause.USER)
         advanceTimeBy(LoopConfig.DEFAULT_STOP_DEADLINE_MS - 1)
@@ -120,6 +139,8 @@ class TaskControllerStopDeadlineTest {
         runTest {
             val tasks = controller()
             stopGivenUp(tasks)
+            assertFalse("a turn left open by a stopped run is no work", tasks.view.value.busy)
+            assertEquals(TaskStatus.IDLE, tasks.view.value.status)
 
             tasks.send("go on")
             runCurrent()
@@ -138,5 +159,76 @@ class TaskControllerStopDeadlineTest {
                 TurnEnded(2, TurnEndReason.COMPLETED),
                 next.last(),
             )
+        }
+
+    @Test
+    fun aNewTaskCanBeStartedWhileTheGivenUpRunIsStillStuckAndItsLateWritesReachNoLog() =
+        runTest {
+            val tasks = controller()
+            stopGivenUp(tasks)
+            val old = SessionStore.read(files(1)).records
+
+            tasks.newTask()
+            runCurrent()
+            assertNull("the view no longer follows the given-up run", tasks.view.value.chat)
+            tasks.send("something else")
+            runCurrent()
+            assertEquals(Phase.Done, tasks.shownPhase)
+            val fresh = SessionStore.read(files(2)).records
+            assertTrue("a new task, not the next run of the old one", fresh.none { it.event is SessionResumed })
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals("the old log is fenced", old, SessionStore.read(files(1)).records)
+            assertEquals("the new task's log is not the old run's", fresh, SessionStore.read(files(2)).records)
+        }
+
+    @Test
+    fun theServiceLetsGoOfTheForegroundAndTheWakeLockOnceTheStopIsGivenUp() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val tasks = controller()
+            Tasks.install(context, tasks)
+            val main = shadowOf(Looper.getMainLooper())
+            var service: TaskService? = null
+            stopGivenUp(tasks) {
+                service =
+                    Robolectric
+                        .buildService(TaskService::class.java, Intent(context, TaskService::class.java))
+                        .create()
+                        .startCommand(0, 1)
+                        .get()
+                main.idle()
+                assertTrue("held while the run works", ShadowPowerManager.getLatestWakeLock().isHeld)
+            }
+            main.idle()
+            val shadow = shadowOf(checkNotNull(service))
+            assertTrue(shadow.isStoppedBySelf)
+            assertTrue(shadow.isForegroundStopped)
+            assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+            gate.complete(Unit)
+            runCurrent()
+        }
+
+    @Test
+    fun aRunStoppedByALogThatTakesNoWritesLeavesItsTurnOpenAndTheTaskIdle() =
+        runTest {
+            var turnWritten = false
+            storage.beforeAppendOf = { bytes ->
+                if (turnWritten) storage.failAppend = true
+                if ("\"type\":\"turn/start\"" in bytes.decodeToString()) turnWritten = true
+            }
+            val tasks = controller()
+            tasks.send("tap it")
+            runCurrent()
+            assertEquals(Phase.Stopped(StopCause.ERROR), tasks.shownPhase)
+            val shown = tasks.view.value
+            assertTrue("the failed run's turn is left open", shown.chat?.openTurn == true)
+            assertFalse("a turn left open by a stopped run is no work", shown.busy)
+            assertEquals(TaskStatus.IDLE, shown.status)
+
+            tasks.newTask()
+            runCurrent()
+            assertNull("a new task can be started", tasks.view.value.chat)
         }
 }

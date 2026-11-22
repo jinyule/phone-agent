@@ -24,6 +24,8 @@ class TaskStatusTest {
                 TaskView(chat = inPhase(Phase.Done), handed = 1) to TaskStatus.WORKING,
                 TaskView(chat = inPhase(Phase.Idle), handed = 1) to TaskStatus.WORKING,
                 TaskView(chat = ChatState(openTurn = true)) to TaskStatus.WORKING,
+                // A turn left open by a stopped run: the log failed, or the stop was given up.
+                TaskView(chat = ChatState(openTurn = true).phase(Phase.Stopped(StopCause.ERROR))) to TaskStatus.IDLE,
                 TaskView(chat = inPhase(Phase.Running(1, 1))) to TaskStatus.WORKING,
                 TaskView(starting = true, queued = 1) to TaskStatus.STARTING,
                 TaskView(chat = inPhase(Phase.Stopped(StopCause.USER)), starting = true) to TaskStatus.STARTING,
