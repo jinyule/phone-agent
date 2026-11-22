@@ -8,6 +8,11 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property quietMs event silence that counts as settled (phase1 §3.3: 300 ms).
  * @property settleCapMs longest wait for the display to settle after an action (phase1 §3.3: 3 s).
  * @property launchWaitMs longest wait for a launched app to reach the front.
+ * @property lateWindowMs after a tap or ENTER whose display settled without any change, how much
+ *   longer a window may take to come up or change (a page another app starts, drawn after the
+ *   click's own events have gone quiet) before the action is reported as changing nothing; 0 does
+ *   not wait. At most [launchWaitMs]: a page a tap may have started is not waited for longer than
+ *   an app that was launched.
  * @property readbackCapMs longest wait for a text field to report what was typed before the next
  *   input fallback is tried.
  * @property pasteWaitMs longest wait for a pasted field to change before the clipboard is restored.
@@ -37,6 +42,7 @@ internal data class ScreenTimings(
     val quietMs: Long = 300,
     val settleCapMs: Long = 3_000,
     val launchWaitMs: Long = 5_000,
+    val lateWindowMs: Long = 2_000,
     val readbackCapMs: Long = 1_000,
     val pasteWaitMs: Long = 1_500,
     val tapMs: Long = 60,
@@ -73,6 +79,9 @@ internal data class ScreenTimings(
         require(tapMs < longPressMs) { "tapMs ($tapMs) must be shorter than longPressMs ($longPressMs)" }
         require(quietMs < clickUncertainMs) {
             "quietMs ($quietMs) must be shorter than clickUncertainMs ($clickUncertainMs)"
+        }
+        require(lateWindowMs in 0..launchWaitMs) {
+            "lateWindowMs must be in 0..launchWaitMs ($launchWaitMs), got $lateWindowMs"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
         require(noWindowPollMs < noWindowWaitMs) {

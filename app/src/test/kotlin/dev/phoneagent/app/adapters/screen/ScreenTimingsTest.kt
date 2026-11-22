@@ -32,6 +32,14 @@ class ScreenTimingsTest {
     }
 
     @Test
+    fun theLateWindowMayBeOffAndIsAtMostTheLaunchWait() {
+        ScreenTimings(lateWindowMs = 0)
+        ScreenTimings(launchWaitMs = 5_000, lateWindowMs = 5_000)
+        rejects("lateWindowMs") { ScreenTimings(lateWindowMs = -1) }
+        rejects("lateWindowMs") { ScreenTimings(launchWaitMs = 5_000, lateWindowMs = 5_001) }
+    }
+
+    @Test
     fun orderedPairsStayOrdered() {
         rejects("settleCapMs") { ScreenTimings(quietMs = 3_000, settleCapMs = 3_000) }
         rejects("longPressMs") { ScreenTimings(tapMs = 800, longPressMs = 800) }

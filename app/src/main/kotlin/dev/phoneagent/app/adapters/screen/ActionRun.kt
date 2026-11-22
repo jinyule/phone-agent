@@ -50,7 +50,9 @@ internal class PortParts(
 
 /**
  * One action against one fresh read ([baseline]) of the display: perform it through the fallback
- * chains, let the display settle, read it back at the baseline's detail, and judge the effect.
+ * chains, let the display settle, read it back at the baseline's detail, and judge the effect. A
+ * tap or ENTER that changed nothing waits up to [ScreenTimings.lateWindowMs] more for a window to
+ * come up or change.
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
@@ -141,7 +143,7 @@ internal class ActionRun(
             else -> {
                 ChangeWatch.watching(host.events, displayId, timings) { watch ->
                     watch.ignore(before.systemBars)
-                    finish(gesture(action, aim), watch, timings.settleCapMs)
+                    finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
                 }
             }
         }
@@ -263,7 +265,7 @@ internal class ActionRun(
                             host.windowsOn(displayId)
                         }
                     val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
-                    finish(result, watch, timings.settleCapMs)
+                    finish(result, watch, timings.settleCapMs, late = true)
                 }
             }
         }
@@ -391,11 +393,19 @@ internal class ActionRun(
                 },
         )
 
-    /** Settles, reads back and builds the outcome of [result]. */
+    /**
+     * Settles, reads back and builds the outcome of [result]. With [late] (a tap or ENTER), an action
+     * done whose read back shows no change waits up to [ScreenTimings.lateWindowMs] more for a
+     * window to come up or change on the display: a page another app starts may be drawn after
+     * the click's own events have gone quiet. Once one came, the display settles again and is read
+     * back again; other events in that time (content changing in a window) neither end the wait
+     * nor make another read.
+     */
     private suspend fun finish(
         result: Actuator.Result,
         watch: ChangeWatch,
         settleMs: Long,
+        late: Boolean = false,
     ): ActionOutcome {
         // Nothing was touched: nothing to wait for or read back.
         val untouched =
@@ -408,7 +418,13 @@ internal class ActionRun(
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
-        val after = parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail)
+        val read = suspend { parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail) }
+        val after =
+            if (late && result is Actuator.Result.Done) {
+                lateRead(baseline, read) { watch.awaitChange(timings.lateWindowMs, ::isWindowChange) }
+            } else {
+                read()
+            }
         val diff = compareWith?.let { parts.analyzer.diff(it, after) }
         return when (result) {
             is Actuator.Result.Done -> {
@@ -430,6 +446,28 @@ internal class ActionRun(
         }
     }
 }
+
+/** Whether [action] may open a page that comes up after the display settled: a tap, or ENTER. */
+private fun opensPages(action: UiAction): Boolean =
+    action is UiAction.Tap || (action is UiAction.Key && action.key == SystemKey.ENTER)
+
+/**
+ * Reads the display back after a tap or ENTER ([read]); when that read shows no change since
+ * [baseline], waits for a window to come up or change ([awaitWindow], which settles again once
+ * one did) and returns a second read, else the first.
+ */
+private suspend fun lateRead(
+    baseline: Baseline,
+    read: suspend () -> ScreenSnapshot,
+    awaitWindow: suspend () -> Boolean,
+): ScreenSnapshot {
+    val first = read()
+    return if (baseline.effectOf(first) == ActionOutcome.Effect.NO_CHANGE && awaitWindow()) read() else first
+}
+
+/** A window came up, went away or changed what it shows as a whole (an activity, a dialog). */
+private fun isWindowChange(event: A11yEvent): Boolean =
+    event.type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 
 /**
  * Why a swipe on the main display was not made when the display samples gestures more slowly now
