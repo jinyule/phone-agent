@@ -48,10 +48,13 @@ internal enum class TaskRefusal(
  * - `task_status`, `task_wait`, `task_cancel` take only a task [PhoneTasks.find] gives, so only one
  *   the computer started and the phone still has; they are answered with its report once
  *   [TaskHandle.cancel] returned, or the wait ended: the task no longer [Phase.Running] (done,
- *   idle, stopped, or waiting for the user), or `timeoutMs` passed (`timedOut`).
+ *   idle, stopped, or waiting for the user), or `timeoutMs` passed (`timedOut`). [PhoneTasks.find]
+ *   is asked again then, before the report is read: a task it no longer gives (the user opened a
+ *   new task while the call waited) is answered as one it never gave ([TaskTexts.noTask]).
  * - A report is one JSON object, the call's structured content, and its text content serialized.
  *   Its phase is read before its log ([TaskReport.of]); a log that cannot be read is an internal
- *   error, since nothing else may stand in for it.
+ *   error, since nothing else may stand in for it, and so is a log of another task than the handle's
+ *   (a handle that breaks its contract): nothing of that log is sent.
  * - A refusal ([TaskTexts], [ClientTexts.paused]) is an error result with its fixed text, sent only
  *   once its line is in the client's audit file, else an internal error. Its line names the task only for
  *   [TaskRunOutcome.ClientBusy], whose id the refusal gives; never the call's arguments.
@@ -76,7 +79,7 @@ internal class TaskCalls(
             TaskTools.RUN -> run(call, args)
             TaskTools.WAIT -> handled(call, args) { wait(it, args) }
             TaskTools.CANCEL -> handled(call, args) { cancel(it) }
-            else -> handled(call, args) { report(it, timedOut = null) }
+            else -> handled(call, args) { null }
         }
     }
 
@@ -110,31 +113,41 @@ internal class TaskCalls(
         }
     }
 
-    /** [answer] for the task the call names, or [TaskTexts.noTask] when the computer may not follow it. */
+    /**
+     * The report of the task the call names once [act] is done, with the `timedOut` it gives; or
+     * [TaskTexts.noTask] when the computer may not follow that task. [PhoneTasks.find] must give it
+     * both before [act] and after, since [act] may take long (a wait, a stop), and the user may open
+     * a new task on the phone meanwhile.
+     */
     private suspend fun handled(
         call: McpOutcome.Call,
         args: JsonObject,
-        answer: suspend (TaskHandle) -> ClientAnswer,
+        act: suspend (TaskHandle) -> Boolean?,
     ): ClientAnswer {
-        val handle = taskIdOf((args.getValue("taskId") as JsonPrimitive).content)?.let(phone::find)
-        return if (handle == null) refuse(call, TaskRefusal.NO_TASK, texts.noTask) else answer(handle)
+        val handle =
+            taskIdOf((args.getValue("taskId") as JsonPrimitive).content)?.let(phone::find)
+                ?: return refuse(call, TaskRefusal.NO_TASK, texts.noTask)
+        val timedOut = act(handle)
+        val current = phone.find(handle.id) != null
+        return if (current) report(handle, timedOut) else refuse(call, TaskRefusal.NO_TASK, texts.noTask)
     }
 
+    /** Waits until [handle] no longer runs, at most `timeoutMs`; whether that time passed first. */
     private suspend fun wait(
         handle: TaskHandle,
         args: JsonObject,
-    ): ClientAnswer {
+    ): Boolean {
         val timeoutMs = number(args, "timeoutMs")?.longValueExact() ?: TaskTools.defaultWaitMs(client.config)
-        val settled = withTimeoutOrNull(timeoutMs) { handle.phase.first { it !is Phase.Running } }
-        return report(handle, timedOut = settled == null)
+        return withTimeoutOrNull(timeoutMs) { handle.phase.first { it !is Phase.Running } } == null
     }
 
-    private suspend fun cancel(handle: TaskHandle): ClientAnswer {
+    /** Stops [handle]; a stop has no `timedOut`. */
+    private suspend fun cancel(handle: TaskHandle): Boolean? {
         handle.cancel()
-        return report(handle, timedOut = null)
+        return null
     }
 
-    /** The report of [handle]: its phase, then its log. */
+    /** The report of [handle]: its phase, then its log, which must be the log of task [TaskHandle.id]. */
     private suspend fun report(
         handle: TaskHandle,
         timedOut: Boolean?,
@@ -149,9 +162,16 @@ internal class TaskCalls(
                 // A log that cannot be read has no report; its message may name files.
                 return INTERNAL
             }
-        val report = TaskReport.of(log, phase).copy(timedOut = timedOut).toJson()
+        // Another task's log: the handle broke its contract, and nothing of that log is sent.
+        val own = log.header.taskId == handle.id
+        return if (own) reported(TaskReport.of(log, phase).copy(timedOut = timedOut)) else INTERNAL
+    }
+
+    /** [report] as the call's result: its JSON object, and that object as text. */
+    private fun reported(report: TaskReport): ClientAnswer {
+        val json = report.toJson()
         return ClientAnswer.Result(
-            CallToolResult(listOf(ContentBlock.Text(report.toString())), isError = false, NO_META, report),
+            CallToolResult(listOf(ContentBlock.Text(json.toString())), isError = false, NO_META, json),
         )
     }
 

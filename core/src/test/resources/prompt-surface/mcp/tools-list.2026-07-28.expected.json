@@ -560,7 +560,7 @@
       },
       {
         "name": "task_wait",
-        "description": "等任务不再运行：做完、停住、被停止，或者在等手机上的用户。timeoutMs 最多 60000，默认 30000；到时间还在运行就返回，这时 timedOut 是 true。返回任务的报告（格式见 task_status）。",
+        "description": "等任务不再运行：做完、停住、被停止，或者在等手机上的用户。timeoutMs 最多 60000，默认 30000；到时间还在运行就返回，这时 timedOut 是 true。返回任务的报告（格式见 task_status）。等待期间手机上的用户开了新任务时，旧任务就查不到了，返回的是查不到任务的错误，不是报告。",
         "inputSchema": {
           "type": "object",
           "properties": {

@@ -1,0 +1,166 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.testing.InMemoryStoragePort
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** The task-level calls while the phone's task changes under them. */
+class TaskCallsMeanwhileTest {
+    private val texts = TaskTexts()
+    private val storage = InMemoryStoragePort()
+    private val audit = McpAudit(storage)
+    private val phone = FakePhone()
+
+    private fun TestScope.calls(
+        config: ClientConfig = ClientConfig(),
+        scope: CoroutineScope = backgroundScope,
+    ): TaskCalls {
+        val client = ClientTasks(ClientLauncher { error("no tool task opens here") }, backgroundScope, audit, config)
+        return TaskCalls(phone, client, scope)
+    }
+
+    /** [call]'s answer, which must come without virtual time passing. */
+    private suspend fun TestScope.answeredNow(
+        calls: TaskCalls,
+        call: McpOutcome.Call,
+    ): ClientAnswer {
+        val answer = async { calls.submit(call).answer() }
+        runCurrent()
+        assertTrue(answer.isCompleted, "answered without waiting")
+        return answer.await()
+    }
+
+    @Test
+    fun `a wait whose task the phone replaced meanwhile answers no task, reading neither task's log`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            var reads = 0
+            task.onLog = { reads += 1 }
+            val calls = calls()
+            val answer =
+                async { calls.submit(call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":10000}""", 3)).answer() }
+            runCurrent()
+            phone.forget("t1")
+            phone.task("t2", Phase.Running(1, 1)).onLog = { reads += 1 }
+            task.phaseFlow.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertTrue(answer.isCompleted, "the wait ended with the old task's run")
+            assertRefused(texts.noTask, answer.await())
+            assertEquals(0, reads)
+            assertEquals(listOf(line(3, "task_wait", "task/noTask", null)), auditLines())
+        }
+
+    @Test
+    fun `a wait that times out after the phone dropped its task answers no task`() =
+        runTest {
+            phone.task("t1", Phase.Running(1, 1))
+            val answer =
+                async { calls().submit(call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":10000}""")).answer() }
+            runCurrent()
+            phone.forget("t1")
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertRefused(texts.noTask, answer.await())
+        }
+
+    @Test
+    fun `a cancel whose task the phone dropped while it stopped answers no task`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            task.cancelGate = { phone.forget("t1") }
+            assertRefused(texts.noTask, answeredNow(calls(), call(TaskTools.CANCEL, """{"taskId":"t1"}""")))
+            assertEquals(1, task.cancels, "the stop asked for was made")
+        }
+
+    @Test
+    fun `a handle whose log is another task's is an internal error, with nothing of that log`() =
+        runTest {
+            val task = phone.task("t1", Phase.Done)
+            task.logged = TaskId("t2")
+            phone.outcome = TaskRunOutcome.Started(task)
+            val calls = calls()
+            val asked =
+                listOf(
+                    call(TaskTools.RUN, """{"prompt":"a"}"""),
+                    status("t1"),
+                    call(TaskTools.WAIT, """{"taskId":"t1"}"""),
+                    call(TaskTools.CANCEL, """{"taskId":"t1"}"""),
+                )
+            for (call in asked) {
+                val answer = answeredNow(calls, call)
+                assertEquals(ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error")), answer, call.tool)
+            }
+        }
+
+    private fun assertRefused(
+        text: String,
+        answer: ClientAnswer,
+    ) {
+        val result = (answer as ClientAnswer.Result).result
+        assertTrue(result.isError)
+        assertEquals(text, result.content.joinToString("") { (it as ContentBlock.Text).text })
+        assertNull(result.structuredContent)
+    }
+
+    private fun auditLines(): List<JsonObject> =
+        storage.text(AUDIT_PATH.value).lines().filter { it.isNotEmpty() }.map {
+            Json
+                .parseToJsonElement(it)
+                .jsonObject
+                .filterKeys { key -> key != "time" }
+                .let(::JsonObject)
+        }
+
+    /** The line an audited refusal writes, without its time. */
+    private fun line(
+        id: Long,
+        tool: String,
+        key: String,
+        task: String?,
+    ): JsonObject =
+        buildJsonObject {
+            put("id", id)
+            put("tool", tool)
+            put("text", key)
+            put("taskId", task)
+        }
+
+    private companion object {
+        const val INTERNAL_ERROR = -32603
+
+        fun call(
+            tool: String,
+            arguments: String,
+            id: Long = 1,
+        ): McpOutcome.Call =
+            McpOutcome.Call(
+                JsonRpcId.Numeric(id),
+                McpVersion.V2026_07_28,
+                tool,
+                Json.parseToJsonElement(arguments).jsonObject,
+                null,
+                null,
+            )
+
+        fun status(taskId: String): McpOutcome.Call = call(TaskTools.STATUS, """{"taskId":"$taskId"}""")
+    }
+}

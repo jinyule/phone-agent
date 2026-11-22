@@ -121,7 +121,8 @@ public object TaskTools {
             WAIT,
             "等任务不再运行：做完、停住、被停止，或者在等手机上的用户。" +
                 "timeoutMs 最多 ${config.maxWaitMs}，默认 $default；到时间还在运行就返回，这时 timedOut 是 true。" +
-                "返回任务的报告（格式见 $STATUS）。",
+                "返回任务的报告（格式见 $STATUS）。" +
+                "等待期间手机上的用户开了新任务时，旧任务就查不到了，返回的是查不到任务的错误，不是报告。",
             schema(
                 listOf("taskId"),
                 "taskId" to TASK_ID,

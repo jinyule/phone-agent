@@ -50,6 +50,12 @@ internal class FakeTask(
     var cancels = 0
     var onLog: () -> Unit = {}
 
+    /** Run at the start of each [cancel]: may suspend until the run stops, or throw. */
+    var cancelGate: suspend () -> Unit = {}
+
+    /** The task [log]'s header names: [id], unless a test makes it another task's log. */
+    var logged: TaskId = id
+
     override val phase: StateFlow<Phase> get() = phaseFlow
 
     override suspend fun log(): SessionLog {
@@ -58,7 +64,7 @@ internal class FakeTask(
             SessionHeader(
                 version = SessionFormat.CURRENT_VERSION,
                 sessionId = SessionId("s"),
-                taskId = id,
+                taskId = logged,
                 createdAt = 0,
             ),
             listOf(SessionRecord(1, 5, TurnStarted(1))),
@@ -66,6 +72,7 @@ internal class FakeTask(
     }
 
     override suspend fun cancel() {
+        cancelGate()
         cancels += 1
         phaseFlow.value = Phase.Stopped(StopCause.USER)
     }

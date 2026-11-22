@@ -218,7 +218,7 @@ class TaskCallsTest {
             task.onLog = { task.phaseFlow.value = Phase.Done }
             val report = TaskReport.decode(answeredNow(calls(), status("t1")).result().text())
             assertEquals(TaskReport.State.WAITING_FOR_USER, report.state, "the phase as it was before the log was read")
-            assertEquals(listOf(TaskId("t1")), phone.found)
+            assertEquals(listOf(TaskId("t1"), TaskId("t1")), phone.found, "asked for again before the report")
         }
 
     @Test

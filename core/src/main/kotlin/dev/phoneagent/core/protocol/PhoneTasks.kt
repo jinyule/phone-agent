@@ -92,7 +92,14 @@ public sealed interface TaskRunOutcome {
     }
 }
 
-/** A task the computer may follow: one [PhoneTasks.find] or [PhoneTasks.run] gave. */
+/**
+ * A task the computer may follow: one [PhoneTasks.find] or [PhoneTasks.run] gave. It stands for
+ * task [id] alone, for good: [phase] and [log] are always that task's, also once [PhoneTasks.find]
+ * no longer gives it (the user opened a new task on the phone), never those of a task that took
+ * the slot since; [cancel] acts on that task only, and leaves a task that took the slot since
+ * alone. That a new task taking the slot and a stop of the old one never mix is the
+ * implementation's to make atomic.
+ */
 public interface TaskHandle {
     /** The task. */
     public val id: TaskId
