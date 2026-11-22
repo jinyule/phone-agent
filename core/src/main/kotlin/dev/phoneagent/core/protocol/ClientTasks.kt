@@ -156,6 +156,7 @@ public class ClientTasks(
 ) {
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)
+    private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null
     private var closed = false
@@ -165,6 +166,14 @@ public class ClientTasks(
 
     /** Whether the user on the phone paused the computer's calls. */
     public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
+
+    /**
+     * Whether the computer's task has work: a call submitted and not answered yet, queued or
+     * running (waiting on the phone's user included). `false` while the task waits for the
+     * computer's next call, and with no task; a refused call is no work. The phone stays awake for
+     * the task only while this is `true`.
+     */
+    public val working: StateFlow<Boolean> = workingFlow.asStateFlow()
 
     /**
      * The latest run of the computer's task, `null` before the first: what the phone shows, and
@@ -232,7 +241,7 @@ public class ClientTasks(
 
     /** A new task with [call] queued, its first turn opened; refused when the phone's task slot is taken. */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
-        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit)
+        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
         val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
         val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
         val task = ClientTask(this, driver, launch, runtime)
