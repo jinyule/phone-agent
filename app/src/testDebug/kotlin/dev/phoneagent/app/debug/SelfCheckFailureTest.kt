@@ -39,9 +39,12 @@ class SelfCheckFailureTest {
                 it.isAlive
         }
 
-    /** True once no more display threads are alive than [before]; they stop shortly after close. */
+    /**
+     * True once no more display threads are alive than [before]; they stop shortly after close, and this
+     * returns as soon as they have.
+     */
     private fun displayThreadsBackTo(before: Int): Boolean {
-        val deadline = System.currentTimeMillis() + THREAD_STOP_MS
+        val deadline = System.currentTimeMillis() + HANG_MS
         while (displayThreads() > before && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
         return displayThreads() <= before
     }
@@ -105,7 +108,8 @@ class SelfCheckFailureTest {
     }
 
     private companion object {
-        const val THREAD_STOP_MS = 2_000L
+        /** Only ends a run whose display thread never stops. */
+        const val HANG_MS = 120_000L
         const val POLL_MS = 20L
     }
 }

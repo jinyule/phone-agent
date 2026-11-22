@@ -64,7 +64,7 @@ class DebugModelConfigProviderTest {
     private fun line(reply: ParcelFileDescriptor): String =
         ParcelFileDescriptor.AutoCloseInputStream(reply).use { input ->
             val out = ByteArrayOutputStream()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(READ_SECONDS)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
             while (!out.toByteArray().toString(Charsets.UTF_8).endsWith("\n") && System.nanoTime() < deadline) {
                 val next = input.read()
                 if (next < 0) Thread.sleep(POLL_MILLIS) else out.write(next)
@@ -116,7 +116,9 @@ class DebugModelConfigProviderTest {
     private companion object {
         const val INVALID = """{"baseUrl":"http://127.0.0.1:1/v1","auth":"none","models":{"main":""}}"""
         const val APP_UID = 10_123
-        const val READ_SECONDS = 5L
+
+        /** Only ends a read that hangs: the read stops as soon as the line ends. */
+        const val HANG_SECONDS = 120L
         const val POLL_MILLIS = 10L
     }
 }

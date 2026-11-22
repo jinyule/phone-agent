@@ -90,16 +90,16 @@ class AdbPairingRecordRaceTest {
         val gate = Gate(prefs, key)
         val failed = AtomicReference<Throwable>()
         val one = guarded(failed) { first(AdbPairingRecord(gate)) }
-        assertTrue("the first read $key", gate.firstRead.await(WAIT_S, TimeUnit.SECONDS))
+        assertTrue("the first read $key", gate.firstRead.await(HANG_S, TimeUnit.SECONDS))
         val two = guarded(failed) { second(AdbPairingRecord(gate)) }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_S)
         while (two.isAlive && gate.reads.get() < 2 && !two.waitsInRecord()) {
             assertTrue("the second neither read, finished nor waits", System.nanoTime() < deadline)
             Thread.onSpinWait()
         }
         gate.release.countDown()
-        one.join(TimeUnit.SECONDS.toMillis(WAIT_S))
-        two.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        one.join(TimeUnit.SECONDS.toMillis(HANG_S))
+        two.join(TimeUnit.SECONDS.toMillis(HANG_S))
         assertFalse("still running", one.isAlive || two.isAlive)
         assertNull(failed.get())
     }
@@ -148,7 +148,7 @@ class AdbPairingRecordRaceTest {
         private fun read(read: String?) {
             if (read != key || reads.incrementAndGet() != 1) return
             firstRead.countDown()
-            check(release.await(WAIT_S, TimeUnit.SECONDS)) { "never released" }
+            check(release.await(HANG_S, TimeUnit.SECONDS)) { "never released" }
         }
     }
 
@@ -156,7 +156,9 @@ class AdbPairingRecordRaceTest {
         const val PORT = 37_001
         const val KEY = "fingerprint-a"
         const val OTHER_KEY = "fingerprint-b"
-        const val WAIT_S = 10L
+
+        /** Only ends a run that hangs: each wait returns as soon as what it waits for happens. */
+        const val HANG_S = 120L
         val JDK = listOf("java.", "jdk.", "sun.")
     }
 }

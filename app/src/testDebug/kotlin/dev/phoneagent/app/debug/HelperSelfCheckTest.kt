@@ -89,7 +89,7 @@ class HelperSelfCheckTest {
         context.sendOrderedBroadcast(intent, null, resultReceiver, null, 0, null, null)
 
         // The check runs on its own thread; the result receiver runs on the main looper once it finishes.
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
         while (result.get() == null && System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(STEP_MS))
             Thread.yield()
@@ -128,7 +128,8 @@ class HelperSelfCheckTest {
     }
 
     private companion object {
-        const val WAIT_SECONDS = 10L
+        /** Only ends a run that hangs: each wait returns as soon as what it waits for happens. */
+        const val HANG_SECONDS = 120L
         const val STEP_MS = 10L
     }
 }

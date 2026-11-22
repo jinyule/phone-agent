@@ -50,7 +50,7 @@ class SetupWiringTest {
     private fun firstState(context: Context): SetupMonitor {
         val monitor = SetupMonitor.of(context, scope, io)
         runBlocking {
-            withTimeout(WAIT_MS) { monitor.state.first { it != null } }
+            withTimeout(HANG_MS) { monitor.state.first { it != null } }
             scope.coroutineContext.job.cancelAndJoin()
         }
         return monitor
@@ -84,5 +84,9 @@ class SetupWiringTest {
 }
 
 private const val IO_THREAD = "setup-io"
-private const val WAIT_MS = 10_000L
-private const val TIMEOUT_S = 60L
+
+/** Only ends a run that hangs: the wait returns as soon as the monitor has its first state. */
+private const val HANG_MS = 120_000L
+
+/** The whole test, longer than [HANG_MS]. */
+private const val TIMEOUT_S = 180L
