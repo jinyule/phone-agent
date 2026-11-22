@@ -1,7 +1,6 @@
 package dev.phoneagent.app.task
 
 import android.util.Log
-import dev.phoneagent.core.agent.LoopEvent
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
@@ -11,12 +10,10 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.SessionLog
-import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
-import java.util.TreeMap
 
 /**
  * One task: the way to open the next run of it after a stop (phase1 §3.7: the task goes on in a
@@ -195,9 +191,7 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * A stop drops every command sent before it: those handed to the run (the runtime clears its
  * inbox) and those not handed yet. A stop that comes while a run is being opened is kept, and the
  * run is stopped as soon as it is open, before anything is handed to it.
- * A view that missed events still shows the truth (`TaskRuntime.events`): when a record comes after
- * a gap in seq, or the task waits for a prompt the view does not know, the view is rebuilt from the
- * log.
+ * The view follows the task's runs through a [ChatFollower].
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock, with no time limit, until the stopped run is [Phase.Stopped]. This
@@ -227,6 +221,7 @@ internal class TaskController(
     private var session: TaskSession? = null
     private var runtime: TaskRuntime? = null
     private var stopping: TaskRuntime? = null
+    private var follower: ChatFollower? = null
 
     /**
      * Counts the stops; a command sent before the latest one is dropped. Each [stop] counts once,
@@ -245,14 +240,6 @@ internal class TaskController(
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
     private var pendingStop: StopCause? = null
-    private var watching: Job? = null
-
-    /** Records heard while a log read was under way; kept until no read is. */
-    private val heard = TreeMap<Long, SessionRecord>()
-    private var reading = 0
-
-    /** Where the newest log read shown ended (its last seq); a read that ends before it is stale. */
-    private var shownLog = 0L
 
     /**
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
@@ -336,15 +323,13 @@ internal class TaskController(
             if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
             old.phase.first { it is Phase.Stopped }
         }
-        watching?.cancel()
-        watching = null
+        follower?.close()
+        follower = null
         session?.close()
         session = null
         runtime = null
         stopping = null
         displayLost = false
-        heard.clear()
-        shownLog = 0L
         // Commands sent meanwhile are counted outside the lock and go to the new task.
         current.update { TaskView(queued = it.queued) }
     }
@@ -432,89 +417,20 @@ internal class TaskController(
     }
 
     /**
-     * Shows [next], the current run of [task]: subscribes to its events first, then reads the log,
-     * so every record reaches the view one way or the other (seq keeps one of each). Follows the
-     * loss of the task's agent display until the next run is shown or the task is forgotten.
+     * Shows [next], the current run of [task], in place of the run before; the task's follower
+     * ([ChatFollower]) also follows the loss of its agent display.
      */
     private suspend fun watch(
         task: TaskSession,
         next: TaskRuntime,
     ) {
-        watching?.cancel()
+        if (task !== session) follower?.close()
+        val following =
+            follower?.takeIf { task === session } ?: ChatFollower(scope, task, current, shownProblem, ::lost)
+        follower = following
         session = task
         runtime = next
-        current.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main, task = next.id) }
-        val job = Job(scope.coroutineContext[Job])
-        watching = job
-        val shown = CoroutineScope(scope.coroutineContext + job)
-        shown.launch(start = CoroutineStart.UNDISPATCHED) { next.events.collect { show(task, it) } }
-        rebuild(task)
-        shown.launch { next.phase.collect { phased(task, it) } }
-        shown.launch { task.lost.collect { lost() } }
-    }
-
-    private suspend fun phased(
-        task: TaskSession,
-        phase: Phase,
-    ) {
-        val chat = current.value.chat ?: ChatState(cards = task.cards)
-        val unknown = phase is Phase.Waiting && phase.promptId != null && phase.promptId !in chat.prompts
-        if (unknown) {
-            rebuild(task)
-        } else {
-            showChat(chat.phase(phase))
-        }
-    }
-
-    /** Folds [event]'s record in (cards come from the records); one after a gap in seq rebuilds the view instead. */
-    private suspend fun show(
-        task: TaskSession,
-        event: LoopEvent,
-    ) {
-        if (event !is LoopEvent.Recorded) return
-        if (reading > 0) heard[event.record.seq] = event.record
-        val chat = current.value.chat ?: ChatState(cards = task.cards)
-        if (chat.follows(event.record)) showChat(chat.recorded(event.record)) else rebuild(task)
-    }
-
-    /**
-     * Rebuilds the view from [task]'s log and the records heard while it was read. A record is in
-     * the file before its event is sent, so only a record appended during the read can be missing
-     * from it (cut off as a torn last line).
-     *
-     * Reads overlap (a gap and an unknown prompt each start one) and may end in any order: a read
-     * whose log ends before that of a read already shown is dropped, since showing it could take
-     * back records only that newer log holds (ones whose events were lost). Order by where the log
-     * ends, not by when the read started: reads run off this thread.
-     */
-    private suspend fun rebuild(task: TaskSession) {
-        reading++
-        val log =
-            try {
-                guarded(shownProblem) { task.log() }
-            } finally {
-                reading--
-            }
-        if (log != null && log.lastSeq >= shownLog) {
-            shownLog = log.lastSeq
-            val records = TreeMap(heard)
-            log.records.forEach { records.putIfAbsent(it.seq, it) }
-            val phase = runtime?.phase?.value ?: Phase.Idle
-            showChat(ChatState.of(records.values, phase, task.cards).through(log.lastSeq))
-        }
-        if (reading == 0) heard.clear()
-    }
-
-    /**
-     * Shows [chat]: the commands it took since the view before are no longer handed, and a stopped
-     * run takes none of those left.
-     */
-    private fun showChat(chat: ChatState) {
-        current.update { view ->
-            val taken = (chat.commands - (view.chat?.commands ?: 0)).coerceAtLeast(0)
-            val handed = if (chat.phase is Phase.Stopped) 0 else (view.handed - taken).coerceAtLeast(0)
-            view.copy(chat = chat, handed = handed)
-        }
+        following.follow(next)
     }
 }
 
@@ -522,7 +438,7 @@ private const val TAG = "PhoneAgentTask"
 
 /** [action]'s result, or `null` with the [problem] reported. Cancellation propagates. */
 @Suppress("TooGenericExceptionCaught") // Any failure becomes a problem shown; only its class is logged.
-private suspend fun <T : Any> guarded(
+internal suspend fun <T : Any> guarded(
     problem: (TaskProblem) -> Unit,
     action: suspend () -> T?,
 ): T? =
