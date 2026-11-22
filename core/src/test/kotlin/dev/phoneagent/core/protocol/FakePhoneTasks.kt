@@ -50,6 +50,9 @@ internal class FakeTask(
     var cancels = 0
     var onLog: () -> Unit = {}
 
+    /** Run at the start of each [log] read: may suspend, as a slow read would, or throw. */
+    var logGate: suspend () -> Unit = {}
+
     /** Run at the start of each [cancel]: may suspend until the run stops, or throw. */
     var cancelGate: suspend () -> Unit = {}
 
@@ -59,6 +62,7 @@ internal class FakeTask(
     override val phase: StateFlow<Phase> get() = phaseFlow
 
     override suspend fun log(): SessionLog {
+        logGate()
         onLog()
         return SessionLog(
             SessionHeader(

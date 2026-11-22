@@ -37,8 +37,10 @@ internal enum class TaskRefusal(
  * Answers the task-level calls ([TaskTools]) from the phone's tasks ([phone]), never as
  * steps of the computer's tool task: of [client], the server's tasks of the computer's tool calls,
  * only its settings, pause, texts and audit file are used. Each call's work runs in [scope] from
- * [submit] on, so a client that gives up only stops waiting for it: a `task_run` or `task_cancel`
- * under way is not cut in half. Closing the server cancels [scope], and with it what still runs.
+ * [submit] on, so a client that gives up a `task_run` or `task_cancel` only stops waiting for it:
+ * one under way is not cut in half. Giving up a `task_status` or `task_wait`, which only read, ends
+ * its work too: nobody waits for what it would read. Closing the server cancels [scope], and with it
+ * what still runs.
  *
  * - Arguments are checked against the tool's schema ([TaskTools.listed] for the client's
  *   [ClientConfig]) first.
@@ -68,7 +70,12 @@ internal class TaskCalls(
     private val schemas = TaskTools.listed(client.config).associate { it.def.name to it.def.parameters }
 
     /** [call], one of the [TaskTools], under way. */
-    fun submit(call: McpOutcome.Call): ClientCall = TaskCall(scope.async { answer(call) })
+    fun submit(call: McpOutcome.Call): ClientCall =
+        TaskCall(
+            scope.async { answer(call) },
+            readOnly =
+                call.tool in READ_ONLY,
+        )
 
     private suspend fun answer(call: McpOutcome.Call): ClientAnswer {
         val args = call.arguments
@@ -202,11 +209,13 @@ internal class TaskCalls(
 
 /**
  * A task-level call whose [work] runs on its own: [answer] waits for it, [cancel] (the client gave
- * up) ends that wait with [ClientAnswer.GivenUp], not the work. The answer is given once: asked
- * again, it is an internal error.
+ * up) ends that wait with [ClientAnswer.GivenUp], and the work too when the call only reads
+ * ([readOnly]); else the work goes on. The answer is given once: asked again, it is an internal
+ * error.
  */
 private class TaskCall(
     private val work: Deferred<ClientAnswer>,
+    private val readOnly: Boolean,
 ) : ClientCall {
     private val gaveUp = CompletableDeferred<Unit>()
     private val given = AtomicBoolean(false)
@@ -225,6 +234,7 @@ private class TaskCall(
 
     override suspend fun cancel() {
         gaveUp.complete(Unit)
+        if (readOnly) work.cancel()
     }
 }
 
@@ -245,5 +255,7 @@ private fun number(
     key: String,
 ): BigDecimal? = (args[key] as JsonPrimitive?)?.let { BigDecimal(it.content) }
 
+/** The task-level tools that only read: given up, their work ends ([TaskCall]). */
+private val READ_ONLY = setOf(TaskTools.STATUS, TaskTools.WAIT)
 private val NO_META = JsonObject(emptyMap())
 private val INTERNAL = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))

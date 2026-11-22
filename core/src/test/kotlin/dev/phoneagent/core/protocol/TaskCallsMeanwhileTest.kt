@@ -6,9 +6,13 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.testing.InMemoryStoragePort
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -23,7 +27,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** The task-level calls while the phone's task changes under them. */
+/** The task-level calls while the phone's task changes under them, or the client gives them up. */
 class TaskCallsMeanwhileTest {
     private val texts = TaskTexts()
     private val storage = InMemoryStoragePort()
@@ -109,6 +113,74 @@ class TaskCallsMeanwhileTest {
                 val answer = answeredNow(calls, call)
                 assertEquals(ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error")), answer, call.tool)
             }
+        }
+
+    @Test
+    fun `a task_wait given up stops waiting - no log read at its timeout, nothing left running`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            var reads = 0
+            task.onLog = { reads += 1 }
+            val listening =
+                CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job))
+            val calls = calls(ClientConfig(maxWaitMs = 300_000), listening)
+            val given = List(3) { calls.submit(call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":300000}""")) }
+            runCurrent()
+            assertEquals(3, task.phaseFlow.subscriptionCount.value, "each call waits")
+            for (call in given) call.cancel()
+            runCurrent()
+            for (call in given) assertEquals(ClientAnswer.GivenUp, call.answer())
+            assertEquals(
+                0,
+                listening.coroutineContext.job.children
+                    .count { it.isActive },
+                "nothing left running",
+            )
+            assertEquals(0, task.phaseFlow.subscriptionCount.value)
+            advanceTimeBy(300_000)
+            runCurrent()
+            assertEquals(0, reads)
+            assertEquals(0, task.cancels)
+        }
+
+    @Test
+    fun `a task_status given up while its log is read stops reading`() =
+        runTest {
+            val task = phone.task("t1", Phase.Done)
+            val reading = CompletableDeferred<Unit>()
+            val ended = CompletableDeferred<Unit>()
+            task.logGate = {
+                reading.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    ended.complete(Unit)
+                }
+            }
+            val call = calls().submit(status("t1"))
+            runCurrent()
+            assertTrue(reading.isCompleted)
+            call.cancel()
+            runCurrent()
+            assertEquals(ClientAnswer.GivenUp, call.answer())
+            assertTrue(ended.isCompleted, "the read was cancelled")
+        }
+
+    @Test
+    fun `a task_cancel given up still stops the task`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            val go = CompletableDeferred<Unit>()
+            task.cancelGate = { go.await() }
+            val call = calls().submit(call(TaskTools.CANCEL, """{"taskId":"t1"}"""))
+            runCurrent()
+            call.cancel()
+            runCurrent()
+            assertEquals(ClientAnswer.GivenUp, call.answer())
+            go.complete(Unit)
+            runCurrent()
+            assertEquals(1, task.cancels)
+            assertEquals(Phase.Stopped(StopCause.USER), task.phaseFlow.value)
         }
 
     private fun assertRefused(
