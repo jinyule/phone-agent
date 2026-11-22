@@ -17,7 +17,8 @@ package dev.phoneagent.core.agent
  * @property takeBackTimeoutMs how long the runtime waits to take the task back from the user after
  *   a call cut its own handoff off; slower counts as failed (the call then ends with an error), > 0.
  * @property stopDeadlineMs how long a stopping runtime may take to end, counted from the first stop
- *   it claims (or from its scope's cancellation, when that comes first); then it shows
+ *   it claims (`stop`, a log failure's ERROR, or the SHUTDOWN its shutdown claims for a driver that
+ *   ended on an exception) or from its scope's cancellation, when that comes first; then it shows
  *   [Phase.Stopped] and writes nothing more to the log (`AgentLoop`), > 0 and <= 300 000.
  * @property texts model-visible feedback the loop writes into tool results.
  */

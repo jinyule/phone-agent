@@ -10,7 +10,6 @@ import dev.phoneagent.core.session.TaskLevelChanged
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,49 +32,18 @@ internal class Driver(
     prompts: Prompts,
     private val intake: Intake,
     private var turn: Int,
+    private val stop: StopClaim,
 ) {
     private val steps = Steps(loop, prompts)
     private val endings = TurnEndings(loop)
-    private val stopLock = Any()
-
-    @Volatile
-    private var stopCause: StopCause? = null
-    private val claimed = CompletableDeferred<Unit>()
     private var current: TurnState? = null
-
-    /** Whether the task was stopped (input is then ignored). */
-    val stopped: Boolean get() = stopCause != null
-
-    /** Records [cause] as the reason to stop; `false` when the task was already stopping. */
-    fun claimStop(cause: StopCause): Boolean =
-        synchronized(stopLock) {
-            val first = stopCause == null
-            if (first) claim(cause)
-            first
-        }
-
-    /** Suspends until a cause to stop was claimed: by [claimStop], or by [finalCause]. */
-    suspend fun awaitStop() {
-        claimed.await()
-    }
 
     /** Runs until stopped (by cancellation or a log failure); then call [finish]. */
     suspend fun drive() {
-        while (!stopped) {
+        while (!stop.stopped) {
             intake.awaitWake()
-            while (!stopped && loop.inbox.hasTurnWork()) runTurn()
+            while (!stop.stopped && loop.inbox.hasTurnWork()) runTurn()
         }
-    }
-
-    /**
-     * Why the task stopped: the claimed cause, else [StopCause.SHUTDOWN] (the scope was cancelled),
-     * which it claims then.
-     */
-    fun finalCause(): StopCause = synchronized(stopLock) { stopCause ?: StopCause.SHUTDOWN.also(::claim) }
-
-    private fun claim(cause: StopCause) {
-        stopCause = cause
-        claimed.complete(Unit)
     }
 
     /** Closes the turn a stop interrupted, if any. */
@@ -123,7 +91,7 @@ internal class Driver(
         logFailure: SessionLogException,
         state: TurnState,
     ) {
-        claimStop(StopCause.ERROR)
+        stop.claim(StopCause.ERROR)
         withContext(NonCancellable) { endings.afterLogFailure(state, logFailure) }
     }
 

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
 /**
@@ -104,8 +105,10 @@ public data class AgentSetup(
  * new runtime from [resume] on the same log.
  *
  * Deadline: a stop ends within [LoopConfig.stopDeadlineMs], counted from the first stop claimed
- * (by [stop], or by a log failure: [StopCause.ERROR]) or from the scope's cancellation, whichever
- * comes first. When the shutdown has not ended by then (a driver that ignores its cancellation, a
+ * (by [stop]; by a log failure: [StopCause.ERROR]; by the shutdown itself when the driver ended on
+ * an exception and nothing was claimed: [StopCause.SHUTDOWN]) or from the scope's cancellation,
+ * whichever comes first, measured at that moment with [AgentSetup.timeSource] (a watch that runs
+ * late waits only what is left). When the shutdown has not ended by then (a driver that ignores its cancellation, a
  * write or flush that hangs), the runtime gives up: the log takes no more writes (the one under
  * way ends; see `SessionStore.abandon`) and [phase] shows [Phase.Stopped] for good. The log then
  * ends as a crash leaves it, without `task/stopped`, and [resume] repairs it as it repairs a crash.
@@ -132,8 +135,10 @@ public class AgentLoop private constructor(
     private val loop =
         LoopContext(setup, log, inbox, phaseFlow, eventFlow, settingsOf(records).unattended)
 
+    private val stopping = StopClaim(setup.timeSource)
+
     // Stopping: stop() claimed a cause, or the scope was cancelled (SHUTDOWN, claimed later).
-    private val prompts: Prompts = Prompts(loop) { driver.stopped || driverJob.isCancelled }
+    private val prompts: Prompts = Prompts(loop) { stopping.stopped || driverJob.isCancelled }
     private val intake = Intake(inbox, { log.append(it) }) { stop(StopCause.ERROR) }
     private val driver: Driver =
         Driver(
@@ -141,6 +146,7 @@ public class AgentLoop private constructor(
             prompts,
             intake,
             records.mapNotNull { (it.event as? TurnStarted)?.turn }.lastOrNull() ?: 0,
+            stopping,
         )
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
@@ -179,11 +185,11 @@ public class AgentLoop private constructor(
     }
 
     override fun changeLevel(level: SecurityLevel) {
-        if (!driver.stopped) intake.changeLevel(level)
+        if (!stopping.stopped) intake.changeLevel(level)
     }
 
     override fun stop(cause: StopCause) {
-        if (driver.claimStop(cause)) driverJob.cancel()
+        if (stopping.claim(cause)) driverJob.cancel()
     }
 
     override fun answer(
@@ -196,7 +202,7 @@ public class AgentLoop private constructor(
         entry: InboxEntry,
         wake: Boolean,
     ) {
-        if (!driver.stopped) intake.submit(queue, entry, wake)
+        if (!stopping.stopped) intake.submit(queue, entry, wake)
     }
 
     /**
@@ -208,7 +214,7 @@ public class AgentLoop private constructor(
      * when that fails. After the deadline ([watchStop]) every write here is refused.
      */
     private suspend fun shutDown() {
-        val cause = driver.finalCause()
+        val cause = stopping.finalCause()
         try {
             intake.close()
             intakeJob.cancelAndJoin()
@@ -226,18 +232,20 @@ public class AgentLoop private constructor(
 
     /**
      * Waits for the first stop claimed, or for the scope's cancellation; then gives the shutdown
-     * [deadlineMs] to end, and gives up when it has not: the log is fenced (the write under way
+     * what is left of [deadlineMs] counted from that moment ([StopClaim.stoppingFor], not from when
+     * this runs again), and gives up when it has not ended: the log is fenced (the write under way
      * ends, nothing later is written) and [Phase.Stopped] shown. A shutdown that ends later finds
      * every write refused and shows the same phase again.
      */
     private suspend fun watchStop(deadlineMs: Long) {
         try {
-            driver.awaitStop()
+            stopping.await()
         } finally {
             withContext(NonCancellable) {
-                withTimeoutOrNull(deadlineMs) { shutDownDone.await() } ?: run {
+                val left = deadlineMs.milliseconds - stopping.stoppingFor()
+                withTimeoutOrNull(left) { shutDownDone.await() } ?: run {
                     log.abandon()
-                    phaseFlow.value = Phase.Stopped(driver.finalCause())
+                    phaseFlow.value = Phase.Stopped(stopping.finalCause())
                 }
             }
         }

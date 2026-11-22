@@ -494,7 +494,7 @@ interface TaskRuntime {
 
   日志失败导致的停止（`ERROR`）：turn 先按失败修复（`turn/end(FAILED)`，日志重新打开成功时），`task/stopped(ERROR)` 照样放最后；日志一直写不进去时，两条都没有，下次打开按崩溃修复。
 
-  **停止的期限**：上面的收尾可能卡住：工具不响应取消，或者存储慢得一次写入、刷盘、关闭都不返回。期限从第一次成功的停止声明算起（`stop`；日志失败声明的 `ERROR`；录入协程写日志失败也走 `stop(ERROR)`），外部 scope 先被取消时从取消算起，长度是 `LoopConfig.stopDeadlineMs`（默认 15 s，校验 > 0 且 ≤ 300 s）。到期时收尾还没结束，runtime 就放弃它：
+  **停止的期限**：上面的收尾可能卡住：工具不响应取消，或者存储慢得一次写入、刷盘、关闭都不返回。期限从第一次成功的停止声明算起（`stop`；日志失败声明的 `ERROR`；录入协程写日志失败也走 `stop(ERROR)`；驱动协程因异常结束、没有人声明停止时，收尾补声明的 `SHUTDOWN`），外部 scope 先被取消时从取消算起。起点在声明或取消的那一刻用 `AgentSetup.timeSource` 记下，看门的协程晚些才被调度时只等剩下的时间，已经到期就立即放弃；长度是 `LoopConfig.stopDeadlineMs`（默认 15 s，校验 > 0 且 ≤ 300 s）。到期时收尾还没结束，runtime 就放弃它：
   1. 日志加围栏：正在执行的那一次写入（持有 store 的锁）照常写完，之后的 append 和 flush 一律被拒绝（`SessionWriteException`），已经在排队等锁的也一样；日志失败后的重新打开也不再进行，打开过程中被放弃的，新打开的 store 一并放弃；
   2. 显示 `Stopped(cause)`。这之后驱动器即使被放行，也不再改 phase；
   3. 不写任何标记。日志停在卡住的地方，形状和进程崩溃时相同（打开的 turn，或 `turn/end(STOPPED)` 后面没有 `task/stopped`），下一个实例的 `AgentLoop.resume` 按崩溃修复。
