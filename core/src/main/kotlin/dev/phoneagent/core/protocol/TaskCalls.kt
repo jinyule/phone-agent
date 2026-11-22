@@ -54,8 +54,11 @@ internal enum class TaskRefusal(
  *   is asked again then, before the report is read: a task it no longer gives (the user opened a
  *   new task while the call waited) is answered as one it never gave ([TaskTexts.noTask]).
  * - A report is one JSON object, the call's structured content, and its text content serialized.
- *   Its phase is read before its log ([TaskReport.of]); a log of another task than the handle's (a
- *   handle that breaks its contract) is an internal error: nothing of that log is sent.
+ *   Its phase is read before its log ([TaskReport.of]), and once more after it: a phase that changed
+ *   meanwhile (the user's follow-up opened a turn, say) is reported with the log read again after
+ *   it. Only once, so the phase may still change during that second read. A log of another task
+ *   than the handle's (a handle that breaks its contract) is an internal error: nothing of that log
+ *   is sent.
  * - A phone that fails the call, [PhoneTasks.find], [TaskHandle.cancel] or [TaskHandle.log]
  *   throwing an [IOException], gets an internal error too, with nothing of the failure: there is no
  *   report, since nothing else may stand in for it, and nothing reaches the server's scope.
@@ -165,13 +168,18 @@ internal class TaskCalls(
         return null
     }
 
-    /** The report of [handle]: its phase, then its log, which must be the log of task [TaskHandle.id]. */
+    /**
+     * The report of [handle]: its phase, then its log, which must be the log of task [TaskHandle.id];
+     * a phase that changed while the log was read, with the log read once more.
+     */
     private suspend fun report(
         handle: TaskHandle,
         timedOut: Boolean?,
     ): ClientAnswer {
+        val first = handle.phase.value
+        val firstLog = handle.log()
         val phase = handle.phase.value
-        val log = handle.log()
+        val log = if (phase == first) firstLog else handle.log()
         // Another task's log: the handle broke its contract, and nothing of that log is sent.
         val own = log.header.taskId == handle.id
         return if (own) reported(TaskReport.of(log, phase).copy(timedOut = timedOut)) else INTERNAL

@@ -4,7 +4,11 @@ package dev.phoneagent.core.protocol
 
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -224,14 +228,40 @@ class TaskCallsMeanwhileTest {
             }
         }
 
+    @Test
+    fun `a phase that changed while the log was read is read again, with the log, once`() =
+        runTest {
+            val task = phone.task("t1", Phase.Done)
+            task.records =
+                listOf(SessionRecord(1, 5, TurnStarted(1)), SessionRecord(2, 6, TurnEnded(1, TurnEndReason.COMPLETED)))
+            var reads = 0
+            task.onLog = {
+                reads += 1
+                if (reads == 1) {
+                    task.records += SessionRecord(3, 7, TurnStarted(2))
+                    task.phaseFlow.value = Phase.Running(2, 1)
+                }
+            }
+            val report = TaskReport.decode(text(answeredNow(calls(), status("t1"))))
+            assertEquals(TaskReport.State.RUNNING, report.state, "the follow-up's turn runs")
+            assertNull(report.turnEnd)
+            assertEquals(2, reads)
+            task.onLog = {
+                reads += 1
+                task.phaseFlow.value = Phase.Running(3, reads)
+            }
+            reads = 0
+            answeredNow(calls(), status("t1"))
+            assertEquals(2, reads, "read again once, however often the phase changes")
+        }
+
     private fun assertRefused(
-        text: String,
+        expected: String,
         answer: ClientAnswer,
     ) {
-        val result = (answer as ClientAnswer.Result).result
-        assertTrue(result.isError)
-        assertEquals(text, result.content.joinToString("") { (it as ContentBlock.Text).text })
-        assertNull(result.structuredContent)
+        assertTrue((answer as ClientAnswer.Result).result.isError)
+        assertEquals(expected, text(answer))
+        assertNull(answer.result.structuredContent)
     }
 
     private fun auditLines(): List<JsonObject> =
@@ -275,5 +305,9 @@ class TaskCallsMeanwhileTest {
             )
 
         fun status(taskId: String): McpOutcome.Call = call(TaskTools.STATUS, """{"taskId":"$taskId"}""")
+
+        /** The text of [answer], a result. */
+        fun text(answer: ClientAnswer): String =
+            (answer as ClientAnswer.Result).result.content.joinToString("") { (it as ContentBlock.Text).text }
     }
 }

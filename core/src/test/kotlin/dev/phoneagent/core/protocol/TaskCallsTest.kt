@@ -6,7 +6,9 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.testing.Golden
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import kotlinx.coroutines.CompletableDeferred
@@ -212,12 +214,19 @@ class TaskCallsTest {
         }
 
     @Test
-    fun `task_status reports the task the phone hands out, phase first, then log`() =
+    fun `task_status reports the task the phone hands out - its phase, then a log read after it`() =
         runTest {
             val task = phone.task("t1", Phase.Waiting(WaitReason.USER, PromptId("p1")))
-            task.onLog = { task.phaseFlow.value = Phase.Done }
+            var reads = 0
+            task.onLog = {
+                reads += 1
+                task.records += SessionRecord(reads + 1L, 5L + reads, TurnStarted(1))
+                if (reads == 1) task.phaseFlow.value = Phase.Done
+            }
             val report = TaskReport.decode(answeredNow(calls(), status("t1")).result().text())
-            assertEquals(TaskReport.State.WAITING_FOR_USER, report.state, "the phase as it was before the log was read")
+            assertEquals(TaskReport.State.DONE, report.state, "the phase as the first read left it")
+            assertEquals(7L, report.updatedAt, "with the log of the read after that phase")
+            assertEquals(2, reads)
             assertNull(report.timedOut, "only task_wait sets it")
             assertEquals(listOf(TaskId("t1"), TaskId("t1")), phone.found, "asked for again before the report")
         }

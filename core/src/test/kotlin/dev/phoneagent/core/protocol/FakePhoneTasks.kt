@@ -60,6 +60,9 @@ internal class FakeTask(
     /** Run at the start of each [cancel]: may suspend until the run stops, or throw. */
     var cancelGate: suspend () -> Unit = {}
 
+    /** The records [log] gives. */
+    var records: List<SessionRecord> = listOf(SessionRecord(1, 5, TurnStarted(1)))
+
     /** The task [log]'s header names: [id], unless a test makes it another task's log. */
     var logged: TaskId = id
 
@@ -75,7 +78,7 @@ internal class FakeTask(
                 taskId = logged,
                 createdAt = 0,
             ),
-            listOf(SessionRecord(1, 5, TurnStarted(1))),
+            records,
         )
     }
 
