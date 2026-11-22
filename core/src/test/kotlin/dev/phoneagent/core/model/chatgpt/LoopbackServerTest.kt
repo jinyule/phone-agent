@@ -73,6 +73,17 @@ class LoopbackServerTest {
         }
 
     @Test
+    fun `the first callback ends the attempt, and one queued behind it is never served`() =
+        runTest {
+            listener.connect().send(request("code=first&state=$STATE&client_id=oaiapp_issued"))
+            val second = listener.connect()
+            second.send(request("code=second&state=$STATE&client_id=oaiapp_issued"))
+            assertEquals("first", authorized(server().await()).code)
+            assertEquals("", second.written)
+            assertTrue(listener.closed)
+        }
+
+    @Test
     fun `an OAuth error with the attempt's state ends it too`() =
         runTest {
             val connection = listener.connect()
