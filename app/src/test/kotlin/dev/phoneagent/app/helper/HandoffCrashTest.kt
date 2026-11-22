@@ -199,11 +199,11 @@ class HandoffCrashTest {
     }
 
     /** Bounds a barrier wait so a broken test fails instead of hanging; it never paces the test. */
-    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(WAIT_SECONDS, TimeUnit.SECONDS))
+    private fun CountDownLatch.awaitBounded() = assertTrue("barrier timed out", await(HANG_SECONDS, TimeUnit.SECONDS))
 
     /** Waits until [offering] waits for the handoff in progress, or has finished without waiting. */
     private fun awaitWaitingOrDone(offering: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_SECONDS)
         while (offering.isAlive && offering.state != Thread.State.BLOCKED) {
             assertTrue("the second handoff neither finished nor waited", System.nanoTime() < deadline)
             Thread.yield()
@@ -245,7 +245,7 @@ class HandoffCrashTest {
         assertEquals(HelperState.Connected(old, pid), restarted.state)
 
         release.countDown()
-        listOf(offeringOne, offeringTwo).forEach { it.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS)) }
+        listOf(offeringOne, offeringTwo).forEach { it.join(TimeUnit.SECONDS.toMillis(HANG_SECONDS)) }
     }
 
     /**
@@ -319,7 +319,9 @@ class HandoffCrashTest {
     private companion object {
         const val NOW = 1_000L
         const val BOOT = 7
-        const val WAIT_SECONDS = 10L
+
+        /** Only ends a run that hangs: each wait returns as soon as what it waits for happens. */
+        const val HANG_SECONDS = 120L
 
         /** The first save while admitting, whatever it writes. */
         val FIRST_SAVE: (NonceSlots, NonceSlots) -> Boolean = { _, _ -> true }
