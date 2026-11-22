@@ -33,8 +33,9 @@ import java.io.IOException
 public fun interface ClientLauncher {
     /**
      * A new task driven by [model]: its setup, whose `plan.model` is [model], whose system blocks
-     * are the MCP instructions (`McpInstructions.blocks`) and whose tools are the listed ones, with
-     * the screen presenter built for `model.info.capabilities.vision`, [ClientConfig.loopConfig] and
+     * are the MCP instructions (`McpInstructions.blocks`) and whose tools are the phone tools,
+     * those `tools/list` lists but the [TaskTools] (which are no tools of a task), with the screen
+     * presenter built for `model.info.capabilities.vision`, [ClientConfig.loopConfig] and
      * the default interceptors only (anything that adds to the model view would show the log
      * something the client never saw); a new session id; and the start settings: the app's
      * security level, unattended when the server refuses what needs confirming (D9).
