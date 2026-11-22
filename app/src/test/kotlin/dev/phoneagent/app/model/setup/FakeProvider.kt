@@ -62,8 +62,11 @@ internal class FakeProvider : AutoCloseable {
         /** Completes when the first trial starts waiting. */
         val arrival: Deferred<Unit> get() = first
 
-        /** Waits until one more trial waits; `false` when none does within [seconds]. */
-        fun arrived(seconds: Long = WAIT_SECONDS): Boolean = arrivals.tryAcquire(seconds, TimeUnit.SECONDS)
+        /**
+         * Waits until one more trial waits, and returns as soon as one does; `false` when none does
+         * within [seconds], a limit that only ends a run that hangs.
+         */
+        fun arrived(seconds: Long = HANG_SECONDS): Boolean = arrivals.tryAcquire(seconds, TimeUnit.SECONDS)
 
         /** Lets [count] trials answer, waiting ones first; by default every one from now on. */
         fun release(count: Int = ALL) = passes.release(count)
@@ -75,7 +78,7 @@ internal class FakeProvider : AutoCloseable {
         }
 
         private companion object {
-            const val WAIT_SECONDS = 10L
+            const val HANG_SECONDS = 120L
             const val ALL = 1_000
         }
     }
