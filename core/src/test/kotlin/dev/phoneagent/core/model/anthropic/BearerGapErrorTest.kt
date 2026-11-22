@@ -43,6 +43,9 @@ class BearerGapErrorTest {
         FILE_SEPARATOR("Bearer${point(0x001C)}$TOKEN", "Bearer${point(0x001C)}***"),
         QUOTED("Bearer \"$TOKEN\"", "Bearer ***\""),
 
+        /** Quotes written as HTML entities, as a gateway's error page writes them. */
+        HTML_QUOTED("Bearer &quot;$TOKEN&quot;", "Bearer ***&quot;"),
+
         /** A run of bearer words, the last ending in a format character: the token after it. */
         AFTER_A_RUN("Bearer Bearer${point(0x200B)} $TOKEN", "Bearer ***"),
     }
@@ -57,6 +60,7 @@ class BearerGapErrorTest {
         MESSAGE_FS(Place.MESSAGE, Shape.FILE_SEPARATOR),
         MESSAGE_QUOTED(Place.MESSAGE, Shape.QUOTED),
         MESSAGE_AFTER_A_RUN(Place.MESSAGE, Shape.AFTER_A_RUN),
+        MESSAGE_HTML_QUOTED(Place.MESSAGE, Shape.HTML_QUOTED),
         NO_MESSAGE_MVS(Place.NO_MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         NO_MESSAGE_ZWSP(Place.NO_MESSAGE, Shape.ZERO_WIDTH_SPACE),
         NO_MESSAGE_FS(Place.NO_MESSAGE, Shape.FILE_SEPARATOR),
@@ -66,6 +70,7 @@ class BearerGapErrorTest {
         ERROR_PAGE_ZWSP(Place.ERROR_PAGE, Shape.ZERO_WIDTH_SPACE),
         ERROR_PAGE_FS(Place.ERROR_PAGE, Shape.FILE_SEPARATOR),
         ERROR_PAGE_QUOTED(Place.ERROR_PAGE, Shape.QUOTED),
+        ERROR_PAGE_HTML_QUOTED(Place.ERROR_PAGE, Shape.HTML_QUOTED),
         REDIRECT_QUOTED(Place.REDIRECT, Shape.QUOTED),
     }
 

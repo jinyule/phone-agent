@@ -105,6 +105,24 @@ class BearerGapTest {
         /** Only White_Space: a format character after the quote can start a token. */
         FORMAT_CHARACTER_AFTER_THE_QUOTE("Bearer \"${text(0x200B)}tok\" here", "Bearer ***\" here"),
 
+        /** More of the same quote after the opening one open with it, as CSV and some templates double them. */
+        TRIPLED("Bearer \"\"\"tok\"\"\" rejected", "Bearer ***\"\"\" rejected"),
+        DOUBLED_SINGLE("Bearer ''tok'' rejected", "Bearer ***'' rejected"),
+        CSV_FIELD("\"Authorization: Bearer \"\"tok\"\"\",next", "\"Authorization: Bearer ***\"\"\",next"),
+
+        /** An HTML entity for a quote is a quote, in any case; it is closed by the same entity. */
+        HTML_QUOT("Bearer &quot;tok&quot; rejected", "Bearer ***&quot; rejected"),
+        HTML_DECIMAL_DOUBLE("Bearer &#34;tok&#34; rejected", "Bearer ***&#34; rejected"),
+        HTML_HEX_DOUBLE("Bearer &#x22;tok&#x22; rejected", "Bearer ***&#x22; rejected"),
+        HTML_APOS("Bearer &apos;tok&apos; rejected", "Bearer ***&apos; rejected"),
+        HTML_DECIMAL_SINGLE("Bearer &#39;tok&#39; rejected", "Bearer ***&#39; rejected"),
+        HTML_HEX_SINGLE("Bearer &#x27;tok&#x27; rejected", "Bearer ***&#x27; rejected"),
+        HTML_ANY_CASE("Bearer &QUOT;tok&quot; rejected", "Bearer ***&quot; rejected"),
+        HTML_OTHER_QUOTE_INSIDE("Bearer &quot;to\"k en&quot; rejected", "Bearer ***&quot; rejected"),
+        HTML_REPEATED("Bearer &quot;&QUOT;tok&quot;&quot; rejected", "Bearer ***&quot;&quot; rejected"),
+        HTML_NOT_CLOSED("rejected Bearer &quot;tok and the rest", "rejected Bearer ***"),
+        HTML_SPACE_AFTER_THE_QUOTE("missing &quot;Bearer &quot; prefix", "missing &quot;Bearer &quot; prefix"),
+
         /** Model-layer §2, known gaps: a quoted token that starts with white space is shown. */
         TOKEN_STARTING_WITH_A_SPACE("Bearer \" tok\" here", "Bearer \" tok\" here"),
     }
@@ -220,6 +238,10 @@ class BearerGapTest {
         RUN_WITH_FORMAT_GAPS({ ("Bearer " + text(0x200B)).repeat(N) + "tok" }, { "Bearer " + text(0x200B) + "***" }),
         RUN_THEN_QUOTE({ "Bearer ".repeat(N) + "\"tok\"" }, { "Bearer ***\"" }),
         QUOTES_BEFORE_SPACES({ "Bearer \" ".repeat(N) + "tok" }, { "Bearer \" ".repeat(N) + "tok" }),
+        REPEATED_QUOTES({ "Bearer " + "\"".repeat(N) + "tok\" rest" }, { "Bearer ***\" rest" }),
+        REPEATED_QUOTES_THEN_SPACE({ "Bearer " + "\"".repeat(N) + " tok" }, { "Bearer " + "\"".repeat(N) + " tok" }),
+        ENTITY_QUOTED_TOKENS({ "Bearer &quot;tok&quot; ".repeat(N) }, { "Bearer ***&quot; ".repeat(N) }),
+        ENTITY_NOT_CLOSED({ "Bearer &#x27;" + "tok ".repeat(N) }, { "Bearer ***" }),
         RUN_ENDING_IN_GAPS({ ("Bearer" + text(0x200B) + " ").repeat(N) + "tok" }, { "Bearer" + text(0x200B) + " ***" }),
         LONG_GAP_ENDING_A_RUN_WORD(
             { "Bearer Bearer" + text(0x200B).repeat(N) + " tok rest" },

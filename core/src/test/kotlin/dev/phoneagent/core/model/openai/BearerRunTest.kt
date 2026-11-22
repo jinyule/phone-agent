@@ -45,26 +45,36 @@ class BearerRunTest {
 
     private companion object {
         /**
+         * Each spelling of a quote, as a regular expression: the characters and their HTML entities.
+         * Declared before [RULE], which reads it.
+         */
+        val QUOTES =
+            listOf("\"", "'", "&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;").map { Regex.escape(it) }
+
+        /**
          * The rule as a regular expression: after a bearer word a [GAP], skipped whole; a word ends
          * at ASCII whitespace or `"',;` and is taken whole; a word of the run ends in `bearer` and
          * then gap characters ([WORD_GAP]), which are its gap, or in `bearer` right before ASCII
-         * whitespace; a token that opens with a quote, after any backslashes, runs to the next same
-         * quote (kept) or the end, and is a token only when something stands between; a quote with
-         * White_Space ([SPACE]) after it opens nothing, and the word after it is no token. The stack
-         * it takes grows with the run.
+         * whitespace; a token that opens with a quote ([QUOTES], and more of the same spelling), after
+         * any backslashes, runs to the next same spelling (kept) or the end, and is a token only when
+         * something stands between; a lone quote with White_Space ([SPACE]) after it opens nothing,
+         * and the word after it is no token. The stack it takes grows with the run.
          */
         val RULE =
             Regex(
                 "(?i)(bearer$GAP++)" +
                     "(?:$WORD*?bearer(?:$WORD_GAP++(?!$WORD)|(?=[$ASCII_SPACES]))$GAP*+)*" +
-                    "(?:$BACKSLASHES*+(?:\"(?!$SPACE)[^\"]++|'(?!$SPACE)[^']++)|(?!$BACKSLASHES*+[\"']$SPACE)$WORD++)",
+                    "(?:$BACKSLASHES*+(?:" +
+                    QUOTES.joinToString("|") { quote -> "(?:$quote)++(?!$SPACE)(?:(?!$quote)[\\s\\S])++" } +
+                    ")|(?!$BACKSLASHES*+(?:${QUOTES.joinToString("|")})$SPACE)$WORD++)",
             )
 
-        /** Every way to spell the word, parts of it, each character that ends a word, and text. */
+        /** Every way to spell the word, parts of it, each character that ends a word, each quote, and text. */
         val PIECES =
             listOf("bearer", "Bearer", "BEARER", "bEaReR", "bear", "er", "for", "forbearer", "x", "tok", ":", "é") +
                 listOf(" ", "  ", "\t", "\n", "\r", Char(VT).toString(), Char(FF).toString(), "\\n") +
                 listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), Char(NEL).toString(), "\"", "'", ",", ";") +
+                listOf("&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;", "&QUOT;", "&", "quot") +
                 listOf(ZWSP, MVS, FS, NUL, TAG_SPACE, UNASSIGNED, BACKSLASH).map { String(Character.toChars(it)) }
 
         /** A character of a word: none of ASCII whitespace and `"',;`. */
