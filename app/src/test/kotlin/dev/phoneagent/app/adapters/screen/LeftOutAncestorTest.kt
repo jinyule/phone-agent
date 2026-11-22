@@ -29,16 +29,21 @@ private const val WIDE = 40
 /** How many times pairing and explaining a stale ref may read each node of the two reads. */
 private const val READS_PER_NODE = 10
 
-/** [list], counting the [reads] of its items. */
+/**
+ * [list], counting the reads of each of its items. A copy made of it is read without being
+ * counted: [PairingScaleTest] times a pass over a copy.
+ */
 private class CountingList<T>(
     private val list: List<T>,
 ) : AbstractList<T>() {
-    var reads = 0
-        private set
+    private val reads = IntArray(list.size)
+
+    /** The most times any one item was read. */
+    val most: Int get() = reads.maxOrNull() ?: 0
 
     override val size: Int get() = list.size
 
-    override fun get(index: Int): T = list[index].also { reads++ }
+    override fun get(index: Int): T = list[index].also { reads[index]++ }
 }
 
 /**
@@ -445,12 +450,11 @@ class LeftOutAncestorTest {
                 val fresh = CountingList(deepAndWide(top).nodes)
                 val paired = RefCarrier.pair(tree, fresh)
                 val reason = if (deepest in paired) null else StaleReasons.of(deepest, tree, fresh, paired)
-                reason to tree.reads + fresh.reads
+                reason to maxOf(tree.most, fresh.most)
             }
-        val bound = READS_PER_NODE * 2 * planned.size
 
         assertEquals(mapOf("top" to null, "other" to StaleReason.NOT_FOUND), seen.mapValues { it.value.first })
-        assertEquals(emptyMap<String, Int>(), seen.mapValues { it.value.second }.filterValues { it > bound })
+        assertEquals(emptyMap<String, Int>(), seen.mapValues { it.value.second }.filterValues { it > READS_PER_NODE })
     }
 
     @Test
