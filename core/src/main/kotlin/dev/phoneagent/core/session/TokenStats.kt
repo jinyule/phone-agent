@@ -164,6 +164,14 @@ public fun tokenStats(records: List<SessionRecord>): Map<TokenStatsKey, TokenTal
     return fold.result()
 }
 
+/**
+ * The main requests [records] confirm, counted as [tokenStats] counts them: the
+ * [TokenTally.requests] of its [RequestKind.MAIN] rows. A reply cut short and the failed attempt the
+ * loop wrote after it are one request; a request the log has no record of is not counted.
+ */
+internal fun mainRequests(records: List<SessionRecord>): Int =
+    tokenStats(records).entries.sumOf { (key, tally) -> if (key.kind == RequestKind.MAIN) tally.requests else 0 }
+
 /** The state of [tokenStats] between records. */
 private class TokenFold {
     private val tallies = LinkedHashMap<TokenStatsKey, TokenTally>()

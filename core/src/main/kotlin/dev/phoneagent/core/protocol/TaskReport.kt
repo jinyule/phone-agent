@@ -6,7 +6,6 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.ApprovalAsked
-import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.QuestionAsked
 import dev.phoneagent.core.session.SessionEvent
@@ -17,6 +16,7 @@ import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
+import dev.phoneagent.core.session.mainRequests
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -44,8 +44,11 @@ import kotlinx.serialization.serializer
  * @property answer the last turn's final answer when it ended [TurnEndReason.COMPLETED] (the text of
  *   the reply that ended it), its summary when it ended [TurnEndReason.END_NOT_DONE]; else `null`.
  * @property steps the steps of the whole task (`step/start` records).
- * @property requests the main requests of the whole task the log records: every reply, cut or
- *   complete, and every failed attempt (`assistant/message`, `assistant/attempt`).
+ * @property requests the main requests of the whole task, only those the log confirms, counted as
+ *   the token statistics count them (`tokenStats`): each complete reply, each failed attempt, each
+ *   reply cut short; a failed attempt and the prefix of it the loop wrote before it are one request.
+ *   A request the log has no record of (cut before its first text, in flight when the process died)
+ *   is not counted.
  * @property startedAt when the task's log was created, epoch milliseconds.
  * @property updatedAt when its last record was written, epoch milliseconds ([startedAt] for none).
  * @property timedOut `task_wait` only: whether the wait ended at its timeout, the task still running.
@@ -155,7 +158,7 @@ public data class TaskReport(
                 turnEnd = ended?.reason,
                 answer = ended?.let { answerOf(it, records) },
                 steps = records.count { it.event is StepStarted },
-                requests = records.count { it.event is AssistantMessage || it.event is AssistantAttempt },
+                requests = mainRequests(records),
                 startedAt = log.header.createdAt,
                 updatedAt = records.lastOrNull()?.time ?: log.header.createdAt,
             )

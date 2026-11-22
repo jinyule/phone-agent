@@ -13,8 +13,13 @@ import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.CacheLayout
+import dev.phoneagent.core.model.ContextEditPolicy
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.PromptBlock
 import dev.phoneagent.core.model.ReasoningKind
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.policy.SecurityLevel
@@ -29,6 +34,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.QuestionAsked
+import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFormat
@@ -50,6 +56,7 @@ import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.testing.Golden
+import dev.phoneagent.core.testing.TEST_WIRE
 import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -215,6 +222,7 @@ class TaskReportTest {
             log(
                 TurnStarted(1),
                 StepStarted(1, 1),
+                HEADER,
                 AssistantAttempt(1, ModelErrorKind.RATE_LIMITED, "slow down"),
                 RequestRetry(2, 1_000, ModelErrorKind.RATE_LIMITED),
                 AssistantMessage(2, PROVIDER, MODEL, listOf(Part.Text("好")), StopReason.END_TURN),
@@ -294,6 +302,30 @@ class TaskReportTest {
             assertEquals(2, report.requests)
             assertEquals(LoopHarness.TASK, report.taskId)
             assertFalse("SECRET-RESULT" in report.encode())
+        }
+
+    @Test
+    fun `a reply cut by a model error and its failed attempt are one request`() =
+        runTest {
+            val model =
+                FakeChatModel()
+                    .fails(ModelError.Server(503, "unavailable"), delivered = "余额是")
+                    .answers("余额是 12.50 元。")
+            val harness = LoopHarness(this, model)
+            val runtime = harness.start()
+            runtime.followup(text("查余额"))
+            advanceUntilIdle()
+            runtime.awaitPhase(Phase.Idle)
+            val failed = SessionStore.read(harness.files)
+            val events = failed.records.map { it.event }
+            val cut = events.filterIsInstance<AssistantMessage>().single()
+            assertEquals(cut.attempt, events.filterIsInstance<AssistantAttempt>().single().attempt, "two records")
+            assertEquals(1, TaskReport.of(failed, runtime.phase.value).requests)
+            runtime.followup(text("再查一次"))
+            advanceUntilIdle()
+            runtime.awaitPhase(Phase.Done)
+            assertEquals(2, model.requests.size)
+            assertEquals(2, TaskReport.of(SessionStore.read(harness.files), runtime.phase.value).requests)
         }
 
     @Test
@@ -379,6 +411,19 @@ class TaskReportTest {
         val PROVIDER = ProviderId("p")
         val MODEL = ModelId("m")
         val CARD = ConfirmCard(ToolCallId("c1"), ConfirmReason.OUTWARD, "发送消息")
+
+        /** The header the loop writes before each main request. */
+        val HEADER =
+            RequestHeader(
+                PROVIDER,
+                MODEL,
+                ModelProtocol.ANTHROPIC_MESSAGES,
+                TEST_WIRE,
+                listOf(PromptBlock("identity", "You operate a phone.")),
+                emptyList(),
+                CacheLayout.NONE,
+                ContextEditPolicy.ClientSide,
+            )
 
         /** A log of task `task-7`, created at [CREATED], whose records are written 10 ms apart after it. */
         fun log(vararg events: SessionEvent): SessionLog =
