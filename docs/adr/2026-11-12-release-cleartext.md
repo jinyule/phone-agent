@@ -13,7 +13,7 @@ Android 的网络安全配置（`network_security_config.xml`）在平台层决�
 - 只能整个 App 一份。不能只给模型客户端放开，别的客户端照旧拦着。
 - 运行时不能改。
 
-WP09 A 段（2026-11-03）把 release 的 `base-config` 设成 `cleartextTrafficPermitted="true"`，取舍原来只写在 XML 注释里。评审要求把它记成 ADR，因为这样一来，以后 App 里任何别的 HTTP 客户端，在平台层都没有明文拦截了。
+release 的 `base-config` 允许明文（`cleartextTrafficPermitted="true"`），这项配置对整个 App 生效。也就是说，App 里除模型适配器以外的任何出站 HTTP 客户端，在平台层都没有明文拦截，要自己拒绝明文请求。这份 ADR 记下这个取舍，原来它只写在 XML 注释里。
 
 ## 决定
 
@@ -56,7 +56,7 @@ WP09 A 段（2026-11-03）把 release 的 `base-config` 设成 `cleartextTraffic
 ## 后果
 
 - 平台层不再兜底。哪个新 HTTP 客户端忘了第 3 条，就可能明文发出请求，而且不会有任何报错。代码评审必须核对第 3 条：新增 `OkHttpClient`、`HttpURLConnection`，或者别的发出网络请求的地方，都要有不含 `CLEARTEXT` 的 `connectionSpecs`（或者 scheme 检查）和对应的测试。以后可以把这一条加进 `.agents/skills/code-review` 的必查项，或者做成 detekt 规则。
-- 局域网里的 key 是明文传输的。本地服务大多用 `Credential.None`（model-layer §2），确实填了 key 的，会经过局域网明文发送。已经保证：已存的 key 只发给保存时的 origin，改了地址就要重新填。
+- 局域网里的 key 是明文传输的。本地服务大多用 `Credential.None`（model-layer §2），确实填了 key 的，会经过局域网明文发送。已存的 key 只发给保存它时的 origin（scheme、host、port）：同一服务器上换路径或换模型，可以沿用；scheme、host 或 port 变了，就要重新填（`ModelSetupTest` 的 `aBlankKeyIsNotSentToAnotherHostPortOrScheme` 和 `aBlankKeyIsKeptForAnotherModelOrPathOnTheSameServer`）。
 - 出现下面任一情况，要重新评估这份 ADR：
   - Android 的网络安全配置支持按网段放开明文；
   - 除模型适配器以外，还有别的客户端需要明文；
