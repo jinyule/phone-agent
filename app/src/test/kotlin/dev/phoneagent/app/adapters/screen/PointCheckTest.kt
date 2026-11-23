@@ -104,6 +104,14 @@ class PointCheckTest {
     private fun popup(vararg content: AccessibilityNodeInfo): AccessibilityWindowInfo =
         window(node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER_APP).with(*content), id = 2, layer = 2)
 
+    /** Another app's window along the top of the display, away from the point. */
+    private fun banner(): AccessibilityWindowInfo {
+        val bounds = Rect(0, 0, 1000, 150)
+        return window(node("android.widget.FrameLayout", bounds, OTHER_APP), id = 4, layer = 3).also {
+            shadowOf(it).setBoundsInScreen(bounds)
+        }
+    }
+
     private val plain = { host.show(row()) }
 
     /** Changes after which something else at the point would take the touch. */
@@ -143,6 +151,13 @@ class PointCheckTest {
                 planned = { host.show(row(payNow(Rect(850, 450, 950, 550)))) },
                 acted = { host.show(row(payNow(aroundCenter))) },
             ),
+            PointCase(
+                "a control whose right edge is at the point is gone",
+                long = false,
+                // Pixels 400–500 across: 0–999 cells 400–500, the point's cell its last.
+                planned = { host.show(row(badge(Rect(400, 480, 501, 520)) { isClickable = true })) },
+                acted = plain,
+            ),
         )
 
     /** Changes after which what would take the touch at the point is what it was. */
@@ -158,6 +173,9 @@ class PointCheckTest {
             },
             PointCase("the keyboard comes up away from the point", long = false, plain) {
                 host.show(row(), extra = listOf(keyboard(top = 1400)))
+            },
+            PointCase("another app's window comes up away from the point", long = false, plain) {
+                host.show(row(), extra = listOf(banner()))
             },
             PointCase(
                 "a control around the point is disabled, the one inside it still takes clicks",
