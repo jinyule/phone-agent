@@ -245,6 +245,30 @@ class PointCheckTest {
         }
 
     @Test
+    fun theScreenThePolicyJudgedIsPairedWithTheReadByItsOwnPairing() =
+        runTest {
+            // A badge over the label's center keeps its ref from the planned screen to the judged
+            // one, where a second badge alike comes up elsewhere; the read now has one badge, grown,
+            // still over the center. The planned screen pairs it with its badge; the judged one
+            // cannot tell which of its two it is, so what takes the touch differs there.
+            val port = mainPort(host)
+            host.show(node("android.widget.TextView", Rect(0, 100, 1000, 200)) { text = "Welcome" })
+            port.snapshot()
+            host.show(row(badge { isClickable = true }))
+            val planned = port.snapshot()
+            host.show(row(badge { isClickable = true }, badge(Rect(850, 450, 950, 550)) { isClickable = true }))
+            val judged = port.snapshot()
+            host.show(row(badge(Rect(440, 470, 560, 530)) { isClickable = true }))
+            host.gestures.clear()
+            val label = planned.elements.single { it.resourceId == "label" }.ref
+
+            val outcome = port.act(UiAction.Tap(Target.Ref(label)), planned.id, judged.id)
+
+            assertEquals(ActionOutcome.Status.StaleRef(StaleReason.MOVED), outcome.status)
+            assertEquals(emptyList<Any>(), host.gestures)
+        }
+
+    @Test
     fun aTouchThatWouldLandOnTheKeyboardIsNotMade() =
         runTest {
             val overThePoint = { host.show(row(), extra = listOf(keyboard())) }
