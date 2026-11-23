@@ -94,15 +94,19 @@ class PressDeviceTest {
 
     private fun ScreenSnapshot.label() = elements.single { it.resourceId == "press_label" }
 
-    /** Touches of the text, clicks of the popup's button and touches of the plain popup. */
+    /**
+     * Touches of the text, clicks of the popup's button and touches going down on it, and touches of
+     * the plain popup.
+     */
     private data class Touches(
         val label: Int,
         val popupClicks: Int,
+        val popupDowns: Int,
         val popupTouches: Int,
     )
 
     private fun ScreenSnapshot.touches() =
-        Touches(count("label_touches"), count("popup_clicks"), count("popup_touches"))
+        Touches(count("label_touches"), count("popup_clicks"), count("popup_downs"), count("popup_touches"))
 
     private var runs = 0
 
@@ -290,7 +294,8 @@ class PressDeviceTest {
                         val made = popup == NO_POPUP
                         val status =
                             if (made) ActionOutcome.Status.Ok else ActionOutcome.Status.StaleRef(StaleReason.MOVED)
-                        val touches = Touches(label = if (made) 1 else 0, popupClicks = 0, popupTouches = 0)
+                        val touches =
+                            Touches(label = if (made) 1 else 0, popupClicks = 0, popupDowns = 0, popupTouches = 0)
                         if (outcome.status != status) failures += "$cell: ${outcome.status}"
                         if (seen != (Counts.NONE to touches)) failures += "$cell: $seen"
                     }

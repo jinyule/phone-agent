@@ -31,7 +31,8 @@ import dev.phoneagent.app.test.R
  * new intent with [ENABLE_CHILD] `true` enables the child; one with [POPUP] shows a popup window
  * over the center of the text: [POPUP_BUTTON] holding a button, [POPUP_PLAIN] holding a view that
  * takes no click. The page counts touches that reach the text (`label_touches`), clicks of the
- * popup's button (`popup_clicks`) and touches of the plain popup (`popup_touches`).
+ * popup's button (`popup_clicks`) and the touches that go down on it (`popup_downs`), whether or
+ * not they make a click, and touches of the plain popup (`popup_touches`).
  *
  * It runs in the test APK's own process, and the test APK carries no Kotlin standard library (the
  * app's is left out of it): nothing here calls into it, so no `lateinit`, no `listOf`, and
@@ -42,6 +43,7 @@ class PressActivity : Activity() {
     private var label: TextView? = null
     private var popup: PopupWindow? = null
     private var popupClicks: TextView? = null
+    private var popupDowns: TextView? = null
     private var popupTouches: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,8 +54,10 @@ class PressActivity : Activity() {
         val childLongClicks = counter(R.id.child_long_clicks)
         val labelTouches = counter(R.id.label_touches)
         val popupClicks = counter(R.id.popup_clicks)
+        val popupDowns = counter(R.id.popup_downs)
         val popupTouches = counter(R.id.popup_touches)
         this.popupClicks = popupClicks
+        this.popupDowns = popupDowns
         this.popupTouches = popupTouches
         val takes = !intent.getBooleanExtra(NO_TAKERS, false)
         val run =
@@ -95,6 +99,7 @@ class PressActivity : Activity() {
                 childLongClicks,
                 labelTouches,
                 popupClicks,
+                popupDowns,
                 popupTouches,
             )
         setContentView(page(counters, parent))
@@ -151,6 +156,12 @@ class PressActivity : Activity() {
                     setOnClickListener {
                         val clicks = popupClicks
                         if (clicks != null) bump(clicks)
+                    }
+                    // Counts the touch and lets it go on to make the click.
+                    setOnTouchListener { _, event ->
+                        val downs = popupDowns
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN && downs != null) bump(downs)
+                        false
                     }
                 }
             } else {
