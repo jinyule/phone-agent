@@ -204,7 +204,7 @@ class RefusedPressTest {
                                 StaleReason.MOVED,
                             )
                         }
-                    val touches = if (touched) listOf(listOf(PixelPoint(499.5f, 499f))) else emptyList()
+                    val touches = if (touched) listOf(listOf(PixelPoint(499f, 499f))) else emptyList()
                     val made = screen.host.gestures.map { (_, strokes) -> strokes.single().points }
                     listOfNotNull(
                         "$status, got ${outcome.status}".takeUnless { outcome.status == status },

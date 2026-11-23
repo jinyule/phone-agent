@@ -399,7 +399,7 @@ class AndroidScreenTest {
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             val (display, strokes) = host.gestures.single()
             assertEquals(0, display)
-            assertEquals(listOf(PixelPoint(250.5f, 1051f)), strokes.single().points)
+            assertEquals(listOf(PixelPoint(250f, 1051f)), strokes.single().points)
         }
 
     @Test
@@ -432,7 +432,7 @@ class AndroidScreenTest {
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
             val (display, stroke) = injected.single()
             assertEquals(5, display)
-            assertEquals(listOf(PixelPoint(250.5f, 1051f)), stroke.points)
+            assertEquals(listOf(PixelPoint(250f, 1051f)), stroke.points)
             assertEquals(5, outcome.after?.surface?.displayId)
         }
 

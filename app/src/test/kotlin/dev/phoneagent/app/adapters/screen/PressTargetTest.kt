@@ -171,10 +171,8 @@ class PressTargetTest {
                     .single()
                     .second
                     .single()
-            // At the center cell of the planned label, as a tap there: on the fixtures' 1000 x 2000
-            // display a cell is a pixel across and two down, and a tap aims at its middle.
-            val center = target.bounds.center()
-            assertEquals(PixelPoint(center.x + 0.5f, center.y * 2f + 1f), stroke.points.single())
+            // The pixel of the label's center cell.
+            assertEquals(GEOMETRY.toPixel(target.bounds.center()), stroke.points.single())
             assertEquals(if (long) TIMINGS.longPressMs else TIMINGS.tapMs, stroke.durationMs)
         } else {
             assertEquals("$detail: the snapshot's element took it", listOf(expected.resourceId), actedIds)
@@ -248,8 +246,8 @@ class PressTargetTest {
     @Test
     fun anElementThatDoesNotCoverTheCenterIsNotPressedEdgesIncluded() =
         runTest {
-            // The label's center in 0–999 is (299, 249); an edge on it covers it, though the pixel the
-            // gesture would go to, (300, 500), lies just past the right edge in pixels.
+            // The label's center in 0–999 is (299, 249), made at the pixel (299, 499); an edge on it
+            // covers it.
             val label = Rect(100, 400, 500, 600)
             pressEach(
                 listOf(

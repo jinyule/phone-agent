@@ -2,13 +2,15 @@ package dev.phoneagent.app.adapters.screen
 
 import android.graphics.Rect
 import dev.phoneagent.core.ports.Bounds
+import dev.phoneagent.core.ports.ScreenCoordinates
 import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchSurface
 
 /**
- * Maps between display pixels and the normalized 0–999 grid (`ScreenCoordinates`) as
- * [ScreenPixels] does, which the policy judges touches by. Pixel rects are half-open
+ * Maps between display pixels and the normalized 0–999 grid (`ScreenCoordinates`): a pixel to its
+ * cell as [ScreenPixels.cellOf] does, which the policy judges touches by, and a cell to the one
+ * whole pixel a touch there is made at ([toPixel]). Pixel rects are half-open
  * (`right`/`bottom` exclusive, as in [Rect]); normalized [Bounds] are inclusive, so a full-width
  * element spans from 0 to the cell of the last pixel, 999 on an axis of 1000 pixels or more.
  * [touch] says how the display takes touches, for the snapshots read from it: of a display of this
@@ -46,10 +48,36 @@ internal class DisplayGeometry(
         return if (clipped.intersect(0, 0, width, height) && !clipped.isEmpty) clipped else null
     }
 
-    /** The pixel at the center of the normalized cell [point] ([ScreenPixels.aim]). */
+    /**
+     * The one pixel a touch aimed at the normalized cell [point] is made at and checked at, whole
+     * on each axis: of the pixels inside the cell (those [normalize] puts in it), the one nearest
+     * its middle; with none inside (a display under 1000 pixels across has cells between two
+     * pixels), the pixel under its middle. Every touch is made at the pixel this gives, by a
+     * gesture and by the helper alike, and what it reaches is checked there ([PointCheck]). It lies
+     * in the cells the policy judges the touch by ([ScreenPixels.reach]): the cell itself, or the
+     * one of the pixel under the cell's center ([ScreenPixels.aim]).
+     */
     fun toPixel(point: Target.Point): PixelPoint =
         PixelPoint(
-            x = ScreenPixels.aim(point.x, width),
-            y = ScreenPixels.aim(point.y, height),
+            x = pixelOf(point.x, width).toFloat(),
+            y = pixelOf(point.y, height).toFloat(),
         )
+
+    /** The whole pixel along an axis of [size] pixels that [toPixel] gives the cell [cell]. */
+    private fun pixelOf(
+        cell: Int,
+        size: Int,
+    ): Int {
+        // The cell holds the pixels p with cell * size <= p * CELLS < (cell + 1) * size.
+        val first = ceilDiv(cell.toLong() * size)
+        val last = ceilDiv((cell + 1L) * size) - 1
+        val middle = (2L * cell + 1) * size / (2L * CELLS)
+        return (if (first <= last) middle.coerceIn(first, last) else middle).toInt()
+    }
+
+    private fun ceilDiv(scaled: Long): Long = (scaled + CELLS - 1) / CELLS
+
+    private companion object {
+        const val CELLS = ScreenCoordinates.MAX + 1
+    }
 }

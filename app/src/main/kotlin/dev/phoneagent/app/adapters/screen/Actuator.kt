@@ -67,13 +67,13 @@ internal class Actuator(
     enum class Via { NODE, GESTURE, INJECTED }
 
     /**
-     * Taps (or long-presses) an element: the click (long click) action of [press], the node the press
-     * goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the element's
-     * center as the policy judged the press (`ActionRun.press`), which the caller checked first for
-     * what takes a touch there ([PointCheck]). A press given to [press] is never followed by a
-     * gesture (ADR 2026-11-12-no-touch-after-refused-press): the policy judged [press], not what a
-     * touch at the center would reach (a sibling over it, a window come since). Apps may answer the
-     * action `false` although it ran, so a `false` after
+     * Taps (or long-presses) an element: the click (long click) action of [press], the node the
+     * press goes to ([NodeActions.pressTarget]), else, with none, a gesture at [center], the pixel
+     * at the element's center cell the caller checked first for what takes a touch there
+     * ([PointCheck.center]), the touch the policy judged the press by (`ActionRun.press`). A press
+     * given to [press] is never followed by a gesture (ADR 2026-11-12-no-touch-after-refused-press):
+     * the policy judged [press], not what a touch at the center would reach (a sibling over it, a
+     * window come since). Apps may answer the action `false` although it ran, so a `false` after
      * which [probe] sees a change is done; any other `false` is [Result.NotDone], saying it may have
      * happened when the answer took [ScreenTimings.clickUncertainMs] or longer (the platform gave up
      * waiting), else that the app refused it. The touch may come back for a `false` answered quickly
@@ -296,9 +296,13 @@ internal class NodeTarget(
 
 /** Where a press by ref goes ([NodeActions.press]). */
 internal sealed interface Press {
-    /** To [element] of the action's read, the one the planned snapshot gives it to; `null`: a gesture at the center. */
+    /**
+     * To [element] of the action's read, the one the planned snapshot gives it to; `null`: a
+     * gesture at [center], the pixel checked for it ([PointCheck.center]).
+     */
     class To(
         val element: ReadElement?,
+        val center: PixelPoint,
     ) : Press
 
     /**
@@ -383,6 +387,7 @@ internal object NodeActions {
         read: TreeRead,
         detail: SnapshotDetail,
         long: Boolean,
+        geometry: DisplayGeometry,
     ): Press {
         val actual = pressTarget(aim.element, read, detail, long)
         val at = read.elements.indexOfFirst { it === actual }
@@ -391,12 +396,12 @@ internal object NodeActions {
                 val expected = pressTarget(planned.element, planned.elements, long)
                 if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
-        val center = PointCheck.center(aim.element, long)
+        val center = PointCheck.center(aim.element, long, geometry)
         val atCenter = if (actual == null) PointCheck.check(aim.plans.map(Planned::seen), read, center) else null
         return when {
             !agrees -> Press.Elsewhere(StaleReason.MOVED)
             atCenter != null -> Press.Elsewhere(atCenter)
-            else -> Press.To(actual)
+            else -> Press.To(actual, center.pixel)
         }
     }
 

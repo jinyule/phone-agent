@@ -43,7 +43,10 @@ private class PointCase(
 class PointCheckTest {
     private val host = FakeHost()
 
-    /** The label's center, (500, 500) in pixels: (500, 250) in 0–999 coordinates. */
+    /**
+     * About the label's center, (500, 250) in 0–999 coordinates, made at the pixel (500, 501); a
+     * press by ref is made at the label's center cell, (499, 249), on the pixel (499, 499).
+     */
     private val center = Target.Point(500, 250)
     private val aroundCenter = Rect(450, 480, 550, 520)
 
@@ -190,9 +193,7 @@ class PointCheckTest {
             "${case.name}: ${outcome.status}, gestures ${host.gestures.map { (_, strokes) -> strokes.single().points }}"
         }
 
-    /** A press by ref is aimed at the label's center cell (499, 249), as a tap there. */
-    private fun pixelAt(atPoint: Boolean): PixelPoint =
-        if (atPoint) GEOMETRY.toPixel(center) else PixelPoint(499.5f, 499f)
+    private fun pixelAt(atPoint: Boolean): PixelPoint = if (atPoint) PixelPoint(500f, 501f) else PixelPoint(499f, 499f)
 
     @Test
     fun aPressAtTheCenterIsStaleWhenSomethingElseThereWouldTakeIt() =

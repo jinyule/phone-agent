@@ -170,11 +170,9 @@ internal class ActionRun(
      * Presses [aim] where the planned snapshot, and the judged one, give the press
      * ([NodeActions.press]); a press the fresh read gives elsewhere, or a touch at the center that
      * would reach something else there now, touches nothing and is stale (MOVED). Without a node to
-     * press, it is a touch at the planned element's center cell, aimed as a tap at that cell is
-     * ([DisplayGeometry.toPixel]): the touch the policy judged the press by, not made when the
-     * display was [resized]. On an element only one or two cells wide, that aim may lie a pixel
-     * beside it, in the cell next to it, which the policy judged too; the element's pixel center is
-     * on it but may lie in a cell the policy did not judge.
+     * press, it is a touch at the one pixel of the element's center cell, as a tap at that cell is
+     * made ([PointCheck.center], [DisplayGeometry.toPixel]): the touch the policy judged the press
+     * by, checked at that pixel, and not made when the display was [resized].
      */
     private suspend fun press(
         action: UiAction.Tap,
@@ -185,7 +183,7 @@ internal class ActionRun(
             val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
             return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
         }
-        return when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
+        return when (val press = NodeActions.press(aim, before, baseline.detail, action.long, geometry)) {
             is Press.Elsewhere -> {
                 // Only the ref, the screen id and the reason: nothing of what the screen shows.
                 val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)
@@ -199,13 +197,8 @@ internal class ActionRun(
                         WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
                             host.windowsOn(displayId)
                         }
-                    val center =
-                        geometry.toPixel(
-                            aim.planned.element.bounds
-                                .center(),
-                        )
-                    val node = press.element?.node
-                    finish(actuator.tap(center, node, action.long, probe), watch, timings.settleCapMs)
+                    val result = actuator.tap(press.center, press.element?.node, action.long, probe)
+                    finish(result, watch, timings.settleCapMs)
                 }
             }
         }

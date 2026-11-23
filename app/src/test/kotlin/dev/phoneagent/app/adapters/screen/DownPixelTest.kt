@@ -34,62 +34,67 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A touch goes down on the pixel the production mapping gives ([DisplayGeometry.toPixel]): on a
- * background display the helper's, rounded ([HelperInput.pointsOf]); on the main display the
- * gesture's, which a view takes where its pixels start. On an axis of fewer pixels than cells,
- * two cells give one pixel, so a point outside a control's bounds on the grid can go down on it.
- * Taps and swipes from such a point are judged as touches of that control.
+ * A touch goes down on the pixel the production mapping gives ([DisplayGeometry.toPixel]), one
+ * whole pixel of its cell when the cell holds one, else the pixel under its middle: on a
+ * background display the helper's ([HelperInput.pointsOf]), on the main display the gesture's.
+ * On an axis of fewer pixels than cells, a cell may hold no pixel and give the one of the cell
+ * before it, so a point just past a control's bounds on the grid can go down on it. Taps and
+ * swipes from such a point are judged as touches of that control, and so is a touch next to a
+ * control in the pixel past it when the cell's center lies in the control's last pixel.
  */
 @RunWith(AndroidJUnit4::class)
 class DownPixelTest {
     private val policy = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
 
     @Test
-    fun onA720PxWideBackgroundDisplayCells49And50GoDownOnTheSamePixelOfTheSendButton() {
+    fun onA720PxWideBackgroundDisplayCells48And49GoDownOnTheSamePixelOfTheSendButton() {
+        // Cell 49 holds no pixel (35.28 to 36.0 px); its middle, 35.64 px, is in pixel 35, cell 48.
         val geometry = DisplayGeometry(720, 1600)
-        val send = Rect(36, 700, 200, 760)
+        val send = Rect(10, 700, 36, 760)
         val screen = screen(geometry, send, SurfaceRef(2, SurfaceKind.AGENT), TouchSurface(720, 1600, 16, 400))
 
         assertEquals(
-            50,
+            48,
             screen.elements
                 .single()
-                .bounds.left,
+                .bounds.right,
         )
-        assertEquals(listOf(36, 36), listOf(49, 50).map { helperDown(geometry, Target.Point(it, 450)).first })
-        assertTrue(send.contains(36, helperDown(geometry, Target.Point(49, 450)).second))
+        assertEquals(listOf(35, 35), listOf(48, 49).map { helperDown(geometry, Target.Point(it, 450)).first })
+        assertTrue(send.contains(35, helperDown(geometry, Target.Point(49, 450)).second))
         assertEquals(
             listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
-            listOf(tap(49, 450), tap(50, 450), swipe(49, 450, 150, 450), swipe(50, 450, 150, 450)).map {
+            listOf(tap(48, 450), tap(49, 450), swipe(48, 450, 20, 450), swipe(49, 450, 20, 450)).map {
                 decide(it, screen)
             },
         )
     }
 
     @Test
-    fun onA320PxWideBackgroundDisplayCells139And140GoDownOnTheSamePixelOfTheSendButton() {
+    fun onA320PxWideBackgroundDisplayCells138And139GoDownOnTheLastPixelOfTheSendButton() {
+        // Cells 138 and 139 hold no pixel; their middles, 44.32 and 44.64 px, are in pixel 44, cell 137.
         val geometry = DisplayGeometry(320, 711)
-        val send = Rect(45, 280, 80, 330)
+        val send = Rect(10, 280, 45, 330)
         val screen = screen(geometry, send, SurfaceRef(2, SurfaceKind.AGENT), TouchSurface(320, 711, 8, 400))
 
         assertEquals(
-            140,
+            137,
             screen.elements
                 .single()
-                .bounds.left,
+                .bounds.right,
         )
-        assertEquals(listOf(45, 45), listOf(139, 140).map { helperDown(geometry, Target.Point(it, 425)).first })
+        assertEquals(listOf(44, 44), listOf(138, 139).map { helperDown(geometry, Target.Point(it, 425)).first })
         assertEquals(
             listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
-            listOf(tap(139, 425), tap(140, 425), swipe(139, 425, 230, 425), swipe(140, 425, 230, 425)).map {
+            listOf(tap(138, 425), tap(139, 425), swipe(138, 425, 50, 425), swipe(139, 425, 50, 425)).map {
                 decide(it, screen)
             },
         )
     }
 
     @Test
-    fun onA1080PxWideMainDisplayAGestureAtCell401GoesDownInTheSendButtonThatEndsAt400() {
-        // Cell 401 is at 433.62 px; the button's pixels end before 434, whose cell is 401.
+    fun onA1080PxWideMainDisplayAGestureAtCell401NextToTheSendButtonThatEndsAt400IsJudgedAsATouchOfIt() {
+        // Cell 401's middle, 433.62 px, is in the button's last pixel, 433; the gesture goes down
+        // on 434, the one pixel the cell holds, past the button.
         val geometry = DisplayGeometry(1080, 2400)
         val send = Rect(300, 1000, 434, 1080)
         val screen = screen(geometry, send, SurfaceRef(0, SurfaceKind.MAIN), TouchSurface(1080, 2400, 24, 400))
@@ -101,7 +106,8 @@ class DownPixelTest {
                 .single()
                 .bounds.right,
         )
-        assertTrue(down.x >= send.left && down.x < send.right && down.y >= send.top && down.y < send.bottom)
+        assertEquals(434f, down.x)
+        assertTrue(down.y >= send.top && down.y < send.bottom)
         assertEquals(
             listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
             listOf(tap(400, 430), tap(401, 430), swipe(400, 430, 330, 430), swipe(401, 430, 330, 430)).map {

@@ -37,19 +37,29 @@ class DisplayGeometryTest {
     }
 
     @Test
-    fun pointsMapToTheCenterOfTheirCell() {
-        assertEquals(PixelPoint(0.5f * 1280 / 1000, 0.5f * 2856 / 1000), phone.toPixel(Target.Point(0, 0)))
-        val last = phone.toPixel(Target.Point(999, 999))
-        assertEquals(1279.36f, last.x, 0.01f)
-        assertEquals(2854.57f, last.y, 0.01f)
+    fun pointsMapToTheWholePixelNearestTheMiddleOfTheirCell() {
+        // Across, 1.28 pixels a cell: cell 0 holds pixels 0 and 1, cell 999 pixel 1279; down, 2.856
+        // a cell: cell 0 holds 0–2, cell 999 holds 2854 and 2855.
+        assertEquals(PixelPoint(0f, 1f), phone.toPixel(Target.Point(0, 0)))
+        assertEquals(PixelPoint(1279f, 2854f), phone.toPixel(Target.Point(999, 999)))
+    }
+
+    @Test
+    fun aPointIsMadeOnAPixelOfItsOwnCellWhenItHasOne() {
+        // 1.08 pixels a cell: the middle of cell 1 lies over pixel 1, which is in cell 0; the one
+        // pixel of cell 1 is 2.
+        assertEquals(2f, DisplayGeometry(1080, 2400).toPixel(Target.Point(1, 0)).x)
+        // 0.72 pixels a cell: cell 3 holds no pixel; its middle lies over pixel 2.
+        val narrow = DisplayGeometry(720, 1600)
+        assertEquals(listOf(2f, 2f, 3f), listOf(2, 3, 4).map { narrow.toPixel(Target.Point(it, 0)).x })
     }
 
     @Test
     fun aPointLandsInsideItsOwnCell() {
         for (value in listOf(0, 1, 333, 500, 998, 999)) {
             val pixel = phone.toPixel(Target.Point(value, value))
-            assertEquals(value, (pixel.x * 1000 / 1280).toInt())
-            assertEquals(value, (pixel.y * 1000 / 2856).toInt())
+            val cell = phone.normalize(Rect(pixel.x.toInt(), pixel.y.toInt(), pixel.x.toInt() + 1, pixel.y.toInt() + 1))
+            assertEquals(Bounds(value, value, value, value), cell)
         }
     }
 
