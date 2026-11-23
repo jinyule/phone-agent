@@ -83,7 +83,6 @@ internal class TreeBuilder(
             windows =
                 WindowFacts(
                     emptyMap(),
-                    emptyList(),
                     top = TopWindows(window, AppOnTop(APP)),
                     front = APP,
                     bars = emptySet(),

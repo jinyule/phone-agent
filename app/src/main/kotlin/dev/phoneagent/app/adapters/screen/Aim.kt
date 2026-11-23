@@ -27,13 +27,11 @@ internal sealed interface Aim {
     }
 
     /**
-     * A pixel; [windowPackage] is the package of the top-most window under it, or `null`. A tap
-     * there was aimed at [point] (0–999) and must reach what each of [screens] shows there
-     * ([PointCheck]); for other actions [screens] is empty.
+     * A pixel, the one [point] (0–999) gives ([DisplayGeometry.toPixel]). A tap there must reach
+     * what each of [screens] shows at [point] ([PointCheck]); for other actions [screens] is empty.
      */
     class AtPixel(
         val pixel: PixelPoint,
-        val windowPackage: String?,
         val point: Target.Point,
         val screens: List<Seen>,
     ) : Aim
@@ -161,7 +159,7 @@ internal object Aims {
                     (screens.on != null && screens.planned == null) || screens.judged == JudgedScreen.Forgotten
                 when {
                     !tap -> {
-                        Resolution.Aimed(Aim.AtPixel(pixel, windowPackageAt(read, pixel), target, emptyList()))
+                        Resolution.Aimed(Aim.AtPixel(pixel, target, emptyList()))
                     }
 
                     forgotten -> {
@@ -170,7 +168,7 @@ internal object Aims {
 
                     else -> {
                         Resolution.Aimed(
-                            Aim.AtPixel(pixel, windowPackageAt(read, pixel), target, screens.seen(read)),
+                            Aim.AtPixel(pixel, target, screens.seen(read)),
                         )
                     }
                 }
@@ -252,28 +250,31 @@ internal object Aims {
     }
 
     /**
-     * Whether [aim] is on [ownPackage]'s UI. Actions without a target are checked by what they act
-     * on (ActionRun: BACK, HOME and a scroll of the main list by the window in front, ENTER and
-     * typing by the field's package; Actuator: every gesture at its start point).
+     * Whether [aim] is on [ownPackage]'s UI in [read]. Actions without a target are checked by what
+     * they act on (ActionRun: BACK, HOME and a scroll of the main list by the window in front,
+     * ENTER and typing by the field's package; Actuator: every gesture at its start point).
      */
     fun onOwnUi(
         aim: Aim,
+        read: TreeRead,
         ownPackage: String,
     ): Boolean =
         when (aim) {
             is Aim.AtElement -> aim.element.windowPackage == ownPackage
-            is Aim.AtPixel -> aim.windowPackage == ownPackage
+            is Aim.AtPixel -> ownAt(read, aim.pixel, ownPackage)
             Aim.Anywhere -> false
         }
 
-    /** Package of the top-most window containing [pixel], status and navigation bars included. */
-    fun windowPackageAt(
+    /**
+     * Whether a touch at [pixel] may reach a window of [ownPackage] in [read]: the window it goes
+     * to, or one above it whose place is not known ([TouchWindows.at]), among every window a touch
+     * may land on, the status and navigation bars, the keyboard and overlays included.
+     */
+    fun ownAt(
         read: TreeRead,
         pixel: PixelPoint,
-    ): String? =
-        read.windowBounds
-            .firstOrNull { (_, bounds) -> bounds.contains(pixel.x.toInt(), pixel.y.toInt()) }
-            ?.let { (id, _) -> read.windowPackages[id] }
+        ownPackage: String,
+    ): Boolean = TouchWindows.at(read.touchWindows, pixel).any { it.pkg == ownPackage }
 
     /** [node] itself when editable, else its first editable descendant. */
     fun editableIn(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {

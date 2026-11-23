@@ -63,7 +63,7 @@ internal class ActionRun(
     private val agentDisplay = parts.surface.kind == SurfaceKind.AGENT
     private val actuator =
         Actuator(host, parts.surface, geometry, timings, parts.injector) {
-            Aims.windowPackageAt(before, it) == ownPackage
+            Aims.ownAt(before, it, ownPackage)
         }
 
     /**
@@ -84,7 +84,7 @@ internal class ActionRun(
         val point = (aim as? Aim.AtPixel)?.takeIf { tap != null }
         val stale = point?.let { PointCheck.check(it.screens, before, Touch(it.point, it.pixel, tap?.long == true)) }
         return when {
-            Aims.onOwnUi(aim, ownPackage) -> {
+            Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
             }
 

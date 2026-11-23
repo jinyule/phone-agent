@@ -48,9 +48,12 @@ internal class Touch(
  *   the point, but whose pixels do not hold the pixel, differs too: the touch would not reach what
  *   the policy judged there. Every element that takes a touch is shown at every [SnapshotDetail],
  *   so the detail a screen was read at changes nothing here;
- * - the top-most window containing [Touch.pixel], by id, among every window a touch may land on
- *   ([TreeRead.touchWindows]): a window that came up over the place since, even one that takes
- *   nothing there, gets the touch.
+ * - the window the touch goes to, by id ([TouchWindows.hit]): the top-most one taking touches at
+ *   [Touch.pixel] among every window a touch may land on ([TreeRead.touchWindows]). A window that
+ *   came up over the place since, even one that takes nothing there, gets the touch. When which
+ *   window it goes to is not known, on the fresh read or on a screen (no window takes touches
+ *   there, or one above lies nobody knows where), it is not the same: neither read tells what the
+ *   touch reaches.
  */
 internal object PointCheck {
     /**
@@ -62,7 +65,7 @@ internal object PointCheck {
         read: TreeRead,
         touch: Touch,
     ): StaleReason? {
-        val window = windowAt(read.touchWindows, touch.pixel)
+        val window = TouchWindows.hit(read.touchWindows, touch.pixel)
         if (window?.keyboard == true) return StaleReason.KEYBOARD
         val x = touch.pixel.x.toInt()
         val y = touch.pixel.y.toInt()
@@ -71,7 +74,7 @@ internal object PointCheck {
             screens.all { screen ->
                 val then = innermost(screen.elements, touch.long) { screen.elements[it].bounds.holds(touch.point) }
                 val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
-                same && windowAt(screen.windows, touch.pixel)?.id == window?.id
+                same && window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
             }
         return if (holds) null else StaleReason.MOVED
     }
@@ -120,10 +123,32 @@ internal object PointCheck {
 
     /** Whether these 0–999 bounds hold [point], edges included. */
     private fun Bounds.holds(point: Target.Point): Boolean = point.x in left..right && point.y in top..bottom
+}
 
-    /** The first of [windows] (top-most first) containing [pixel], or `null`. */
-    private fun windowAt(
+/** Which of the windows a touch may land on ([TreeRead.touchWindows], top-most first) a touch reaches. */
+internal object TouchWindows {
+    /**
+     * The windows of [windows] a touch at [pixel] may go to, top-most first: each one above whose
+     * place is not known ([TouchWindow.located]), then the top-most one taking touches at the
+     * pixel, when there is one. A window known to take no touches there is not among them.
+     */
+    fun at(
         windows: List<TouchWindow>,
         pixel: PixelPoint,
-    ): TouchWindow? = windows.firstOrNull { it.bounds.contains(pixel.x.toInt(), pixel.y.toInt()) }
+    ): List<TouchWindow> {
+        val x = pixel.x.toInt()
+        val y = pixel.y.toInt()
+        val first = windows.indexOfFirst { it.located && it.area.contains(x, y) }
+        val above = if (first < 0) windows else windows.subList(0, first)
+        return above.filterNot(TouchWindow::located) + listOfNotNull(windows.getOrNull(first))
+    }
+
+    /**
+     * The window a touch at [pixel] goes to when that is known: the top-most one taking touches
+     * there, with no window above it whose place is not known; `null` when there is none.
+     */
+    fun hit(
+        windows: List<TouchWindow>,
+        pixel: PixelPoint,
+    ): TouchWindow? = at(windows, pixel).singleOrNull()?.takeIf(TouchWindow::located)
 }

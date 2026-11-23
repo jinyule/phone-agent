@@ -9,6 +9,7 @@ package dev.phoneagent.app.adapters.screen
 
 import android.annotation.SuppressLint
 import android.graphics.Rect
+import android.graphics.Region
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.Bounds
@@ -93,8 +94,7 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * What a read found about the windows of the display.
  *
  * @property packages package of each content window by window id (`null` when its root is
- *   unreadable), the status and navigation bars included: the own-UI guard needs every window.
- * @property bounds bounds in pixels of each content window by id, top-most first, bars included.
+ *   unreadable), the status and navigation bars included.
  * @property top the top-most application windows ([TopWindows]).
  * @property front package of the window keys act on: the focused content window, else the
  *   top-most one (`null` when unknown).
@@ -104,19 +104,26 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
-    val bounds: List<Pair<Int, Rect>>,
     val top: TopWindows,
     val front: String?,
     val bars: Set<Int>,
     val touch: List<TouchWindow>,
 )
 
-/** A window a touch may land on: its [id], its [bounds] in pixels, and whether it is the soft [keyboard]. */
+/**
+ * A window a touch may land on: its [id], the part of the display where it takes the touches
+ * ([area], in pixels; empty when where it lies is not known, [located]), the package of its root
+ * ([pkg], `null` when unreadable), and whether it is the soft [keyboard].
+ */
 internal class TouchWindow(
     val id: Int,
-    val bounds: Rect,
+    val area: Region,
     val keyboard: Boolean,
-)
+    val pkg: String?,
+) {
+    /** Whether where it takes touches is known: a window with no area could be anywhere. */
+    val located: Boolean get() = !area.isEmpty
+}
 
 /**
  * The top-most application windows of a read.
@@ -159,9 +166,6 @@ internal class TreeRead(
     /** Package of each content window by window id, bars included. */
     val windowPackages: Map<Int, String?> get() = windows.packages
 
-    /** Bounds in pixels of each content window by id, top-most first, bars included. */
-    val windowBounds: List<Pair<Int, Rect>> get() = windows.bounds
-
     /** Id of the window [pkg] comes from, or `null` when there is none. */
     val topWindow: Int? get() = windows.top.readable
 
@@ -183,7 +187,10 @@ internal class TreeRead(
     /** Whether the display had no content window, bars aside: nothing for the read to walk. */
     val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
 
-    /** Every window a touch may land on, top-most first, the soft keyboard included. */
+    /**
+     * Every window a touch may land on, top-most first, the soft keyboard and this app's own
+     * overlays included: what a touch reaches ([TouchWindows]) and whether it is this app's.
+     */
     val touchWindows: List<TouchWindow> get() = windows.touch
 
     /**
@@ -221,7 +228,8 @@ internal class TreeRead(
  * The status and navigation bars are left out ([isSystemBar]): their clock and icons change on
  * their own and would make every screen look changed. Other system windows (dialogs, heads-up
  * notifications, the notification shade, pickers) are kept, and so is every window of this app,
- * whatever its shape. Which window lies where is recorded for the bars too ([TreeRead.windowBounds]).
+ * whatever its shape. Which window takes touches where is recorded for every window, those left
+ * out included ([TreeRead.touchWindows]).
  *
  * Window filtering, ordering and the depth limit are adapted from Mika's ScreenReader (Apache-2.0,
  * see NOTICE). Modified by PhoneAgent contributors.
@@ -280,15 +288,29 @@ internal object ScreenReader {
 
     /**
      * Every window of [windows] a touch may land on, top-most first: all of them, those the read
-     * leaves out included (the soft keyboard, accessibility overlays, the split-screen divider),
-     * as each of those takes the touches made on it. One that takes none makes a check of what a
-     * touch reaches ([PointCheck]) stricter, never looser.
+     * leaves out included (the soft keyboard, accessibility overlays of any app, this one's too,
+     * the magnifier, the split-screen divider), as each of those takes the touches made on it;
+     * windows that take none are not given to accessibility services at all. Each one's
+     * [TouchWindow.area] is its region on the screen (API 30), the part of it that takes touches
+     * and is not under a window above, holes left open; when the system gives an empty region with
+     * non-empty bounds, its bounds. [packages] are the packages already read, by window id; the
+     * others' roots are read here.
      */
-    fun touchWindows(windows: List<AccessibilityWindowInfo>): List<TouchWindow> =
+    fun touchWindows(
+        windows: List<AccessibilityWindowInfo>,
+        packages: Map<Int, String?> = emptyMap(),
+    ): List<TouchWindow> =
         windows.sortedByDescending { it.layer }.map { window ->
             val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-            TouchWindow(window.id, Rect().also(window::getBoundsInScreen), keyboard)
+            val pkg = if (window.id in packages) packages[window.id] else window.root?.packageName?.toString()
+            TouchWindow(window.id, areaOf(window), keyboard, pkg)
         }
+
+    private fun areaOf(window: AccessibilityWindowInfo): Region {
+        val area = Region().also(window::getRegionInScreen)
+        if (area.isEmpty) area.set(Rect().also(window::getBoundsInScreen))
+        return area
+    }
 
     /**
      * Whether [window] is a status or navigation bar: a system window spanning the display along
@@ -321,10 +343,8 @@ internal object ScreenReader {
         val bars = all.filter { isSystemBar(it, geometry, ownPackage) }.map { it.id }.toSet()
         val walker = Walker(geometry)
         val packages = LinkedHashMap<Int, String?>()
-        val windowBounds = ArrayList<Pair<Int, Rect>>()
         for (window in all) {
             packages[window.id] = window.root?.packageName?.toString()
-            windowBounds += window.id to Rect().also(window::getBoundsInScreen)
         }
         val content = all.filter { it.id !in bars }
         var pkg: String? = null
@@ -350,11 +370,10 @@ internal object ScreenReader {
             windows =
                 WindowFacts(
                     packages = packages,
-                    bounds = windowBounds,
                     top = TopWindows(topWindow, appOnTop?.let { AppOnTop(packages[it.id]) }),
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
-                    touch = touchWindows(windows),
+                    touch = touchWindows(windows, packages),
                 ),
         )
     }

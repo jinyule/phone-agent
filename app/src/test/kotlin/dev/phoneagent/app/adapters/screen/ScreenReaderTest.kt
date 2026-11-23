@@ -273,7 +273,11 @@ class ScreenReaderTest {
         )
         assertTrue(read.elements.none { it.element.name == "q" })
         assertTrue(read.keyboard)
-        assertEquals(listOf(2, 1), read.windowBounds.map { it.first })
+        assertEquals(
+            "every window a touch may land on, top-most first",
+            listOf(3, 2, 1),
+            read.touchWindows.map { it.id },
+        )
         assertEquals(APP, read.pkg)
     }
 
