@@ -35,7 +35,7 @@ class BearerRunTest {
     }
 
     @Test
-    fun `random text is masked as the regular expression of fix-list r10 masks it`() {
+    fun `random text is masked as the regular expression of the rule masks it`() {
         val random = Random(SEED)
         repeat(CASES) {
             val text = buildString { repeat(random.nextInt(MAX_PIECES)) { append(PIECES.random(random)) } }
@@ -110,7 +110,7 @@ class BearerRunTest {
         const val UNASSIGNED = 0x0378
         const val BACKSLASH = 0x5C
 
-        /** Whitespace after a bearer word, but part of a word (WP-ICU N3). */
+        /** Whitespace after a bearer word, but part of a word. */
         const val NBSP = 0xA0
         const val EM_SPACE = 0x2003
         const val NEL = 0x85

@@ -123,6 +123,9 @@ class BearerGapTest {
         HTML_NOT_CLOSED("rejected Bearer &quot;tok and the rest", "rejected Bearer ***"),
         HTML_SPACE_AFTER_THE_QUOTE("missing &quot;Bearer &quot; prefix", "missing &quot;Bearer &quot; prefix"),
 
+        /** Only `"`, `'` and their entities are quotes: a backtick is part of a word. */
+        BACKTICK("Bearer `tok en`", "Bearer *** en`"),
+
         /** Model-layer §2, known gaps: a quoted token that starts with white space is shown. */
         TOKEN_STARTING_WITH_A_SPACE("Bearer \" tok\" here", "Bearer \" tok\" here"),
     }

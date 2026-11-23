@@ -4,6 +4,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.anthropic.Kit.enqueueError
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -16,8 +17,9 @@ import org.junit.jupiter.params.provider.EnumSource
  * `Bearer`, then a format or control character or a quote, then a token this request did not send
  * (model-layer §2 rule 4); and a token after a run of bearer words whose last word ends in a format
  * character. In a message field, an error object without one (written back, its escapes escaped
- * again), an error page that is not JSON, and (the quote only: HTTP refuses control characters in
- * a header) a redirect target. The token is masked; the words around it stay.
+ * again), an error page that is not JSON, and a redirect target: the test server's addHeader refuses
+ * characters other than printable ASCII, so the target is added with addHeaderLenient, as a server
+ * may send it. The token is masked; the words around it stay.
  */
 class BearerGapErrorTest {
     private val server = Kit.loopbackServer()
@@ -71,6 +73,9 @@ class BearerGapErrorTest {
         ERROR_PAGE_FS(Place.ERROR_PAGE, Shape.FILE_SEPARATOR),
         ERROR_PAGE_QUOTED(Place.ERROR_PAGE, Shape.QUOTED),
         ERROR_PAGE_HTML_QUOTED(Place.ERROR_PAGE, Shape.HTML_QUOTED),
+        REDIRECT_MVS(Place.REDIRECT, Shape.MONGOLIAN_VOWEL_SEPARATOR),
+        REDIRECT_ZWSP(Place.REDIRECT, Shape.ZERO_WIDTH_SPACE),
+        REDIRECT_FS(Place.REDIRECT, Shape.FILE_SEPARATOR),
         REDIRECT_QUOTED(Place.REDIRECT, Shape.QUOTED),
     }
 
@@ -100,7 +105,7 @@ class BearerGapErrorTest {
             }
 
             Place.REDIRECT -> {
-                server.enqueueError(307, "", "Location" to "https://proxy.example.com/v1?note=$text")
+                server.enqueue(redirect("https://proxy.example.com/v1?note=$text"))
             }
         }
         return assertThrows<ModelError> { Kit.model(server).complete(Kit.request()) }
@@ -144,9 +149,19 @@ class BearerGapErrorTest {
             assertTrue(error.message.orEmpty().contains(shown), "$place: ${error.message}")
         }
 
+    /** A temporary redirect to [target], which may hold characters a header field of addHeader refuses. */
+    private fun redirect(target: String): MockResponse =
+        MockResponse
+            .Builder()
+            .code(TEMPORARY_REDIRECT)
+            .addHeaderLenient("Location", target)
+            .build()
+
     private companion object {
         /** The token after `Bearer`, of no credential shape. Assembled so scanners do not take it for one. */
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"
+
+        const val TEMPORARY_REDIRECT = 307
 
         /** Backslash, built here: tool inputs decode escapes written out. */
         val BS = Char(BACKSLASH).toString()
