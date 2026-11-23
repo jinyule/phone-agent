@@ -16,6 +16,7 @@ snakeyaml-engine = "3.2"
 robolectric = "4.17"
 compose-bom = "2026.09.00"
 activity = "1.13.0"
+browser = "1.10.0"
 lifecycle = "2.11.0"
 androidx-test-core = "1.7.0"
 androidx-test-ext-junit = "1.3.0"
@@ -52,6 +53,7 @@ snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "s
 
 # Android.
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
 androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version.ref = "lifecycle" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
