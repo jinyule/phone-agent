@@ -228,7 +228,11 @@ class AgentDisplayInputTest {
         val aim =
             Aim.AtElement(
                 read,
-                Planned(SnapshotId("s1"), element.ref, listOf(element), listOf(element.ref), emptyList()),
+                Planned(
+                    SnapshotId("s1"),
+                    element.ref,
+                    Seen(listOf(element), emptyList(), listOf(element.ref), SnapshotDetail.BRIEF),
+                ),
             )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
         return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)

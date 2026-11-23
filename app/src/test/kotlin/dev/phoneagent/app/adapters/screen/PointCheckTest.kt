@@ -72,6 +72,9 @@ class PointCheckTest {
             setup()
         }
 
+    private fun payNow(bounds: Rect): AccessibilityNodeInfo =
+        node("android.widget.TextView", bounds) { text = "Pay now" }
+
     /** A clickable view at the point, around [inner], disabled unless [enabled]. */
     private fun frame(
         enabled: Boolean,
@@ -132,6 +135,13 @@ class PointCheckTest {
             PointCase("a control that takes long clicks only comes up at the point", long = true, plain) {
                 host.show(row(badge { isLongClickable = true }))
             },
+            PointCase(
+                "a text that takes no click moves to the point",
+                long = false,
+                // Shown before and after, it leaves the label's ref as it was.
+                planned = { host.show(row(payNow(Rect(850, 450, 950, 550)))) },
+                acted = { host.show(row(payNow(aroundCenter))) },
+            ),
         )
 
     /** Changes after which what would take the touch at the point is what it was. */
@@ -141,8 +151,9 @@ class PointCheckTest {
             PointCase("a control comes up elsewhere", long = false, plain) {
                 host.show(row(badge(Rect(0, 1500, 100, 1600)) { isClickable = true }))
             },
-            PointCase("a control that takes long clicks only comes up at the point", long = false, plain) {
-                host.show(row(badge { isLongClickable = true }))
+            PointCase("a control that takes long clicks only comes up around the point", long = false, plain) {
+                // Larger than the label, which stays the smallest element there.
+                host.show(row(badge(Rect(150, 420, 850, 580)) { isLongClickable = true }))
             },
             PointCase("the keyboard comes up away from the point", long = false, plain) {
                 host.show(row(), extra = listOf(keyboard(top = 1400)))

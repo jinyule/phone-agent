@@ -11,14 +11,25 @@ import dev.phoneagent.core.ports.UiElement
 /**
  * A screen an action was planned or judged on, as a touch is checked against a fresh read: its
  * [elements] (refs and parents as the snapshot shows them), the windows a touch could land on,
- * top-most first ([windows]), and, for each element of the fresh read, the ref of its element
- * that one is ([carried], the pairing [RefCarrier.pair] gives), or `null` for none.
+ * top-most first ([windows]), for each element of the fresh read, the ref of its element that one
+ * is ([carried], the pairing [RefCarrier.pair] gives), or `null` for none, and the [detail] the
+ * screen was read at.
  */
 internal class Seen(
     val elements: List<UiElement>,
     val windows: List<TouchWindow>,
     val carried: List<ElementRef?>,
-)
+    val detail: SnapshotDetail,
+) {
+    /** How to make one. */
+    companion object {
+        /** [observed] with [carried], the pairing of the fresh read with it. */
+        fun of(
+            observed: Observed,
+            carried: List<ElementRef?>,
+        ): Seen = Seen(observed.snapshot.elements, observed.windows, carried, observed.detail)
+    }
+}
 
 /**
  * A touch about to be made, aimed at [point] (0–999) of a fresh read and made at [pixel], the one
@@ -37,17 +48,22 @@ internal class Touch(
  * Whether a touch would reach now what the screens it was planned and judged on show at its point
  * (phase1 §3.3 "和 PolicyEngine 对齐"). A touch that would land on the soft keyboard is never
  * made (KEYBOARD), whatever those screens showed: the policy judges what lies under the keyboard,
- * never its keys. Else two things are compared with each screen (MOVED when one differs):
+ * never its keys. Else these are compared with each screen (MOVED when one differs):
  * - the innermost elements at the touch that take it: the elements containing it that take a
  *   click (a long press: a click or a long click) and are not disabled, with no other such element
  *   below them. On each screen they are found at [Touch.point] as the policy finds them there (its
- *   `Tree.under`, edges of the 0–999 bounds included, without its fallback to the smallest element
- *   there, which takes no touch); on the fresh read, at [Touch.pixel] in display pixels, where the
- *   touch is made. Those of the fresh read are told for the screen's by its [Seen.carried]: one it
- *   pairs with nothing differs from any. A pixel on the edge of an element whose 0–999 bounds hold
- *   the point, but whose pixels do not hold the pixel, differs too: the touch would not reach what
- *   the policy judged there. Every element that takes a touch is shown at every [SnapshotDetail],
- *   so the detail a screen was read at changes nothing here;
+ *   `Tree.under`, edges of the 0–999 bounds included); on the fresh read, at [Touch.pixel] in
+ *   display pixels, where the touch is made. Those of the fresh read are told for the screen's by
+ *   its [Seen.carried]: one it pairs with nothing differs from any. A pixel on the edge of an
+ *   element whose 0–999 bounds hold the point, but whose pixels do not hold the pixel, differs
+ *   too: the touch would not reach what the policy judged there. Every element that takes a touch
+ *   is shown at every [SnapshotDetail], so the detail a screen was read at changes nothing here;
+ * - with none on either, what the policy judges in their stead (`Tree.under`'s fallback): the
+ *   smallest element there, among those the screen's [Seen.detail] shows (the first in reading
+ *   order of equal ones), told by the pairing as well, with its name and value and the names inside
+ *   it as the policy reads them (`Elements.content`). A view taking touches without saying so
+ *   (a touch listener, a Compose pointer input, a WebView) is judged as that element: "Cancel"
+ *   become "Pay now" there would be touched otherwise;
  * - the window the touch goes to, by id ([TouchWindows.hit]): the top-most one taking touches at
  *   [Touch.pixel] among every window a touch may land on ([TreeRead.touchWindows]). A window that
  *   came up over the place since, even one that takes nothing there, gets the touch. When which
@@ -74,7 +90,8 @@ internal object PointCheck {
             screens.all { screen ->
                 val then = innermost(screen.elements, touch.long) { screen.elements[it].bounds.holds(touch.point) }
                 val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
-                same && window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
+                val sameWindow = window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
+                same && sameWindow && (then.isNotEmpty() || sameFallback(screen, read, touch))
             }
         return if (holds) null else StaleReason.MOVED
     }
@@ -120,6 +137,68 @@ internal object PointCheck {
     ): Boolean =
         (ElementState.CLICKABLE in states || (long && ElementState.LONG_CLICKABLE in states)) &&
             ElementState.DISABLED !in states
+
+    /**
+     * Whether the element the policy judges at [touch] on [screen] when none there takes it is
+     * the one the touch would reach on [read], saying the same: on the fresh read, among the
+     * elements the screen's detail shows, at the touch's pixel.
+     */
+    private fun sameFallback(
+        screen: Seen,
+        read: TreeRead,
+        touch: Touch,
+    ): Boolean {
+        val then = said(screen.elements, { screen.elements[it].ref }) { screen.elements[it].bounds.holds(touch.point) }
+        val shown = read.elements.indices.filter { screen.detail == SnapshotDetail.FULL || read.elements[it].brief }
+        val x = touch.pixel.x.toInt()
+        val y = touch.pixel.y.toInt()
+        val refs = { i: Int -> screen.carried[shown[i]] }
+        val now = said(read.provisional(screen.detail), refs) { read.elements[shown[it]].pixels.contains(x, y) }
+        return then == now
+    }
+
+    /**
+     * What the policy reads of the smallest of [elements] holding the touch ([contains]), the first
+     * in reading order of equal ones: who it is ([refOf]), its name and value, and the names inside
+     * it ([namesInside]); `null` when none holds it.
+     */
+    private fun said(
+        elements: List<UiElement>,
+        refOf: (Int) -> ElementRef?,
+        contains: (Int) -> Boolean,
+    ): List<Any?>? {
+        val at = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) } ?: return null
+        val element = elements[at]
+        return listOf(refOf(at), element.name, element.value) + namesInside(elements, at)
+    }
+
+    /**
+     * The names inside the element [at] of [elements], at any depth in reading order, as the policy
+     * reads them (`Elements.content`): other controls inside that do not cover its center are left
+     * out, with what is inside them.
+     */
+    private fun namesInside(
+        elements: List<UiElement>,
+        at: Int,
+    ): List<String> {
+        val children = elements.indices.groupBy { elements[it].parent }
+        val center = elements[at].bounds.center()
+        val inside = ArrayList<Int>()
+        val queue = ArrayDeque(listOf(at))
+        while (queue.isNotEmpty()) {
+            for (child in children[elements[queue.removeFirst()].ref].orEmpty()) {
+                val separate = takes(elements[child].states, long = false) && !elements[child].bounds.holds(center)
+                if (!separate) {
+                    queue.addLast(child)
+                    inside += child
+                }
+            }
+        }
+        return inside.sorted().mapNotNull { elements[it].name?.takeIf(String::isNotBlank) }
+    }
+
+    private fun area(bounds: Bounds): Long =
+        (bounds.right - bounds.left + 1).toLong() * (bounds.bottom - bounds.top + 1)
 
     /** Whether these 0–999 bounds hold [point], edges included. */
     private fun Bounds.holds(point: Target.Point): Boolean = point.x in left..right && point.y in top..bottom
