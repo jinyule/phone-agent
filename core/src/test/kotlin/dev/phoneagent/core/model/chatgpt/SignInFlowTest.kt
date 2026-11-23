@@ -4,7 +4,9 @@ package dev.phoneagent.core.model.chatgpt
 
 import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
@@ -57,7 +59,7 @@ class SignInFlowTest {
         name: String,
     ) = checkNotNull(url.toHttpUrl().queryParameter(name)) { "no $name" }
 
-    private fun TestScope.flow(): SignInFlow {
+    private fun TestScope.flow(scope: CoroutineScope = backgroundScope): SignInFlow {
         val sessions =
             ChatGptSessions(
                 vault = vault,
@@ -66,7 +68,7 @@ class SignInFlowTest {
                 revocation = { REVOKE_URL },
                 clock = { NOW_MS },
                 time = testScheduler.timeSource,
-                scope = backgroundScope,
+                scope = scope,
             )
         return SignInFlow(
             endpoints = endpoints,
@@ -85,7 +87,7 @@ class SignInFlowTest {
                 listenFailure?.let { throw it }
                 FakeCallbackListener().also { listeners += it }
             },
-            scope = backgroundScope,
+            scope = scope,
         )
     }
 
@@ -391,10 +393,13 @@ class SignInFlowTest {
         runTest {
             tokens.exchangeReplies += { throw BrokenEndpoint() }
             tokens.exchangeReplies += { grant() }
-            val flow = flow()
+            val shared = Job()
+            val flow = flow(CoroutineScope(backgroundScope.coroutineContext + shared))
             assertInstanceOf(BrokenEndpoint::class.java, broken { flow.signIn() })
+            assertTrue(shared.isActive, "the scope the sign-in was given goes on")
             assertTrue(listeners.single().closed)
             assertEquals(SignInResult.SIGNED_IN, flow.signIn().result)
+            shared.cancel()
         }
 
     @Test

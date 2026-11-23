@@ -6,7 +6,9 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -34,7 +36,10 @@ class ChatGptSessionsRefreshTest {
         IdTokenCheck.Valid(IdClaims("user-test-1", null, null, null, false))
     }
 
-    private fun TestScope.sessions(checker: IdTokenChecker? = null): ChatGptSessions =
+    private fun TestScope.sessions(
+        checker: IdTokenChecker? = null,
+        scope: CoroutineScope = backgroundScope,
+    ): ChatGptSessions =
         ChatGptSessions(
             vault = vault,
             tokens = tokens,
@@ -47,7 +52,7 @@ class ChatGptSessionsRefreshTest {
             revocation = { REVOKE_URL },
             clock = { now },
             time = testScheduler.timeSource,
-            scope = backgroundScope,
+            scope = scope,
         )
 
     private suspend fun ChatGptSessions.token(rejected: String? = null): String =
@@ -273,11 +278,14 @@ class ChatGptSessionsRefreshTest {
         runTest {
             vault.put(ref, signedIn(1))
             tokens.refreshReplies += { throw BrokenEndpoint() }
-            val sessions = sessions()
+            val shared = Job()
+            val sessions = sessions(scope = CoroutineScope(backgroundScope.coroutineContext + shared))
             assertInstanceOf(BrokenEndpoint::class.java, broken { sessions.token(rejected = "test-access-1") })
+            assertTrue(shared.isActive, "the scope the sessions were given goes on")
             assertInstanceOf(ModelError.SignInExpired::class.java, failure { sessions.token() })
             assertEquals(SignInReason.UNCERTAIN, (vault.record(ref) as SessionRecord.NeedsSignIn).reason)
             assertEquals(1, tokens.refreshed.size)
+            shared.cancel()
         }
 
     @Test

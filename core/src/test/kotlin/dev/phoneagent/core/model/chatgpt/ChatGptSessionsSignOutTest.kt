@@ -6,7 +6,9 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -33,7 +35,7 @@ class ChatGptSessionsSignOutTest {
     private val tokens = FakeTokens()
     private var revocationUrl: suspend () -> HttpUrl? = { REVOKE_URL }
 
-    private fun TestScope.sessions(): ChatGptSessions =
+    private fun TestScope.sessions(scope: CoroutineScope = backgroundScope): ChatGptSessions =
         ChatGptSessions(
             vault = vault,
             tokens = tokens,
@@ -41,7 +43,7 @@ class ChatGptSessionsSignOutTest {
             revocation = { revocationUrl() },
             clock = { NOW_MS },
             time = testScheduler.timeSource,
-            scope = backgroundScope,
+            scope = scope,
         )
 
     @Test
@@ -269,11 +271,14 @@ class ChatGptSessionsSignOutTest {
         runTest {
             vault.put(ref, signedIn(1))
             tokens.revokeReplies += { throw BrokenEndpoint() }
-            val sessions = sessions()
+            val shared = Job()
+            val sessions = sessions(CoroutineScope(backgroundScope.coroutineContext + shared))
             assertInstanceOf(BrokenEndpoint::class.java, broken { sessions.signOut(ref) })
+            assertTrue(shared.isActive, "the scope the sessions were given goes on")
             assertEquals(SessionState.SIGNING_OUT, sessions.status(ref).state)
             tokens.revokeReplies += { Revoked.CONFIRMED }
             assertEquals(SignOutResult.CONFIRMED, sessions.signOut(ref))
+            shared.cancel()
         }
 
     @Test
