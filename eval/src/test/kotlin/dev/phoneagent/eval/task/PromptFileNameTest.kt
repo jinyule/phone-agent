@@ -147,7 +147,8 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun dashesAndLowLinesThatLookLikeJoinersTouchAPushedNameOnEitherSide() {
-        // These joined `my` or `old` to a pushed name; every joiner after a name.
+        // Each look-alike between `my` or `old` and a pushed name, and every joiner right after a name,
+        // makes the whole word a link.
         val dashes = listOf(0xFE63, 0x2212, 0x2012, 0x2013, 0x2043)
         val lowLines = listOf(0xFE4D, 0xFE4E, 0xFE4F, 0xFE33, 0xFE34, 0x2017)
         val before =
@@ -178,7 +179,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aFormatCharacterInAPromptFailsWhenTheFileLoads() {
-        // Unseen, each one split `my` from the pushed name, so the name was taken out.
+        // Each is invisible yet would split `my` from the pushed name, so the file fails to load on it.
         val unseen =
             mapOf(
                 0x00AD to "U+00AD",
@@ -278,8 +279,8 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aFullWidthFullStopEndsASentenceWhereItEndsAWord() {
-        // `看看 Android．` failed, `．` being a dot of links too. Inside
-        // a word it still is one: between ASCII letters or digits, and before a label such as `公司`.
+        // `．` is a dot of links too, yet where it ends a word it ends a sentence, as in `看看 Android．`.
+        // Inside a word it still is a dot: between ASCII letters or digits, and before a label such as `公司`.
         val cells =
             mapOf(
                 "sentence-end" to Cell("看看 Android．"),
@@ -288,7 +289,7 @@ internal class PromptFileNameTest : TaskFileCells() {
                 "after-a-number" to Cell("调到 16．"),
                 "after-a-pushed-name" to Cell("删掉 notes.txt．", "notes.txt"),
                 "after-a-page" to Cell("打开 {{web}}/shop．"),
-                // As the ASCII one does, which no cell pinned.
+                // An ASCII full stop after a page ends the sentence too.
                 "ascii-after-a-page" to Cell("打开 {{web}}/shop."),
                 "host-after-a-page" to Cell("打开 {{web}}/shop．evil．com"),
                 "between-two-words" to Cell("打开 Chrome．Firefox"),
@@ -329,7 +330,7 @@ internal class PromptFileNameTest : TaskFileCells() {
 
     @Test
     fun aTimeMayHaveAFullWidthColonBetweenItsDigits() {
-        // `闹钟设成 6：45` failed. A time is what `6:45` is, with
+        // A time with a full-width colon loads. A time is what `6:45` is, with
         // either colon: one or two digits, the colon and two digits, the whole word.
         val cells =
             mapOf(
