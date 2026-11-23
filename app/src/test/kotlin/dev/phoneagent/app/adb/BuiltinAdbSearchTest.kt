@@ -85,7 +85,7 @@ class BuiltinAdbSearchTest {
 
     @Test
     fun `a cached port that takes the connection and never answers is forgotten after one search`() {
-        // Codex r2: something posing as adbd holds the cached port and never speaks.
+        // Something posing as adbd holds the cached port and never speaks.
         ServerSocket(0, BACKLOG, InetAddress.getByName(PortSearchConfig.LOOPBACK)).use { silent ->
             record.connectionEnded(silent.localPort, LaunchOutcome.Launched(4242, PortSource.MDNS))
             assertEquals(loopback(silent.localPort), search().tried.first())

@@ -54,8 +54,8 @@ class SpillWatchLateOrderTest {
         assertEquals(listOf("act", "snapshot FULL r1"), rig.inner.calls)
     }
 
-    // C1: a task-stack signal's scan records the spill as the second action starts; with the late
-    // check first it fell between that check's read and the second watch's start.
+    // A task-stack signal's scan records the spill as the second action starts; with the late
+    // check first it would fall between that check's read and the second watch's start.
 
     @Test
     fun aSpillRecordedAsTheNextActionStartsIsMovedBackAndTheActionNotDone() =
@@ -73,7 +73,7 @@ class SpillWatchLateOrderTest {
             assertLateSpill(outcome)
         }
 
-    // C2: the second watch's own scan records the spill; with the late check first it was the top
+    // The second watch's own scan records the spill; with the late check first it would be the top
     // task before the second action, never a spill.
 
     @Test
@@ -95,7 +95,7 @@ class SpillWatchLateOrderTest {
     @Test
     fun aSpillBeforeTheNextActionIsMovedBackAndTheActionNotDone() =
         runTest(timeout = 30.seconds) {
-            // C0
+            // The spill comes up between the two actions.
             val outcome = rig.watch(this).secondAction(afterFirst = { rig.up(rig.spill.copy(at = SINCE + 2_000)) })
 
             assertLateSpill(outcome)
@@ -104,7 +104,7 @@ class SpillWatchLateOrderTest {
     @Test
     fun aSpillDuringTheNextActionIsMovedBackAfterIt() =
         runTest(timeout = 30.seconds) {
-            // C3
+            // The spill comes up during the second action.
             val outcome =
                 rig.watch(this).secondAction {
                     rig.inner.during = { rig.up(rig.spill.copy(at = SINCE + 3_003)) }

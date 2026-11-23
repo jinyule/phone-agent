@@ -85,8 +85,7 @@ class SealedFileKeyStoreTest {
 
     @Test
     fun `a stored key file that cannot be opened fails the read as IOException, and a launch leaves it`() {
-        // Codex's b-r1 existingUnreadableIdentityIsNotReplacedDuringLaunch (B r1 K2): AtomicFile
-        // reports a file there that it cannot open as FileNotFoundException, as it does no file.
+        // AtomicFile reports a file there that it cannot open as FileNotFoundException, as it does no file.
         store.write(pkcs8)
         val before = file.readBytes()
         assertTrue(file.setReadable(false))
@@ -106,7 +105,7 @@ class SealedFileKeyStoreTest {
 
     @Test
     fun `a key only in the backup AtomicFile restores reads as the stored key`() {
-        // B r1 K2: only no file and no backup is nothing stored.
+        // Only no file and no backup is nothing stored.
         assertEquals(IdentityLoad.Origin.CREATED, load("first"))
         val stored = file.readBytes()
         assertTrue(file.renameTo(File(file.path + ".bak")))

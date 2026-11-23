@@ -22,10 +22,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Two page changes of one task in one millisecond are two arrivals, told apart by the helper's
- * numbers (WP14 C r2 S1, C r3): the second one is judged too, also after the first one could not
- * be moved. wp04's and Codex's C r2 cells, asserting what should happen. A start of this app is
- * matched with the first of two arrivals of its app in one millisecond, by those numbers (Codex's
- * C r4 cell, C r5 L9).
+ * numbers: the second one is judged too, also after the first one could not be moved. A start of
+ * this app is matched with the first of two arrivals of its app in one millisecond, by those
+ * numbers.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillSameMillisecondTest {
@@ -56,8 +55,7 @@ class SpillSameMillisecondTest {
     @Test(timeout = 60_000)
     fun aStartIsMatchedWithTheFirstOfTwoArrivalsOfItsAppInOneMillisecond() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r4 twoSameMillisecondOwnLaunchCandidatesUseTheHelperSequenceOrder: two tasks
-            // of CHAT come up in the same millisecond after this app's start of CHAT; the one the
+            // Two tasks of CHAT come up in the same millisecond after this app's start of CHAT; the one the
             // helper numbered first is the start's, the other one is moved back.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
@@ -103,7 +101,7 @@ class SpillSameMillisecondTest {
     @Test(timeout = 60_000)
     fun anotherPageOfTheSameTaskInTheSameMillisecondNeedsItsOwnVerdict() =
         runTest(timeout = 30.seconds) {
-            // Codex's cell: every move fails, so each page is a spill still on the main display.
+            // Every move fails, so each page is a spill still on the main display.
             val watch = rig.watch(this)
             rig.helper.move = { _, _ -> false }
             rig.inner.during = { rig.up(page) }

@@ -104,8 +104,7 @@ class AccessibilityRepairTest {
     @Test
     fun `a service the user turns off during the repair stays off once it is stuck`() =
         runTest {
-            // fix05's b-r1 probe A1 (B r1 K1): before, the list as it was before the repair was
-            // written back, b/.B with it.
+            // Writing back the list as it was before the repair would turn b/.B on again.
             val settings = settings("$OURS:a/.A:b/.B")
             userChanges(settings, at = config.a11yRepairGapMs + 1) { list -> list - "b/.B" }
             assertEquals(RepairResult.STUCK, repair(settings).repair())
@@ -115,7 +114,6 @@ class AccessibilityRepairTest {
     @Test
     fun `a service the user turns on during the repair stays on once it is stuck`() =
         runTest {
-            // fix05's b-r1 probe A2 (B r1 K1).
             val settings = settings("$OURS:a/.A")
             userChanges(settings, at = config.a11yRepairGapMs + 1) { list -> list + "c/.C" }
             assertEquals(RepairResult.STUCK, repair(settings).repair())
@@ -125,7 +123,7 @@ class AccessibilityRepairTest {
     @Test
     fun `the user's list of other services made during the repair is the one it ends with`() =
         runTest {
-            // Codex's b-r1 repairPreservesConcurrentOtherServiceChanges (B r1 K1): a/.A off, b/.B on.
+            // During the repair the user turns a/.A off and b/.B on.
             val settings = settings("$OURS:a/.A")
             userChanges(settings, at = config.a11yRepairGapMs + 1) { listOf(OURS, "b/.B") }
             assertEquals(RepairResult.STUCK, repair(settings).repair())
@@ -135,7 +133,7 @@ class AccessibilityRepairTest {
     @Test
     fun `ours, turned off by the user during the last wait, is not put back with the user's other changes`() =
         runTest {
-            // B r1 K1: put back and read back, then gone, is the user's doing.
+            // Put back and read back, then gone, is the user's doing.
             val settings = settings("$OURS:a/.A")
             val gap = config.a11yRepairGapMs
             val lastBack = gap + config.a11yConnectTimeoutMs + config.a11yRepairBackoffMs + gap
@@ -148,7 +146,7 @@ class AccessibilityRepairTest {
     @Test
     fun `a repair cancelled with ours taken out puts ours back, and only ours`() =
         runTest {
-            // B r1 K1: cancelled during the gap, after the user turned c/.C on.
+            // Cancelled during the gap, after the user turned c/.C on.
             val settings = settings("$OURS:a/.A")
             val gap = config.a11yRepairGapMs
             userChanges(settings, at = gap / 2) { list -> list + "c/.C" }
@@ -164,7 +162,7 @@ class AccessibilityRepairTest {
     @Test
     fun `a repair cancelled after a put back that was not kept puts ours back`() =
         runTest {
-            // B r1 K1: ours is out by the repair's doing also across tries, in the backoff.
+            // Ours is out by the repair's doing also across tries, in the backoff.
             val settings = settings("$OURS:a/.A")
             val repairing = launch { repair(settings) { SwitchResult.NOT_KEPT }.repair() }
             advanceTimeBy(config.a11yRepairGapMs + config.a11yRepairBackoffMs / 2)
@@ -193,7 +191,7 @@ class AccessibilityRepairTest {
     @Test
     fun `a repair cancelled after ours is back does not put it back once the user turned it off`() =
         runTest {
-            // B r1 K1: during the wait for the bind, ours was put back and read back.
+            // During the wait for the bind, ours was put back and read back.
             val settings = settings("$OURS:a/.A")
             val gap = config.a11yRepairGapMs
             userChanges(settings, at = gap + 1) { list -> list - OURS }

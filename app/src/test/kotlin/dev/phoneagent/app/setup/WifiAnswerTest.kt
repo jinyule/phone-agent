@@ -33,11 +33,11 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
- * While the system has not answered about Wi-Fi yet, the setup holds at the Wi-Fi step (wp04 N2):
+ * While the system has not answered about Wi-Fi yet, the setup holds at the Wi-Fi step:
  * on a phone with no Wi-Fi and the steps after it to do, the current step stays Wi-Fi as the
  * answer comes, the first time and on coming back after the monitor stopped watching. While
  * nothing watches, as after a watch that failed, no answer is coming: Wi-Fi is unknown and holds
- * nothing up, and what was seen before does not count (wp04 a-r2 N2).
+ * nothing up, and what was seen before does not count.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -169,7 +169,7 @@ class WifiAnswerTest {
             val network = BlockingNetwork()
             val failure = AtomicReference<Throwable?>()
             var worker: Thread? = null
-            // The callback has entered the network set when the next registration fails (Codex A r3 S1).
+            // The callback has entered the network set when the next registration fails.
             val flaky =
                 FlakyListener(failing = true) {
                     val dispatched = callbacks().single()

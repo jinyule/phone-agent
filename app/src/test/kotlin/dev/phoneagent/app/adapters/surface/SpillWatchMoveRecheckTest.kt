@@ -12,11 +12,10 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The user's taps and this app's starts for the user, read again just before each move back
- * (WP14 C r3 item 3, Codex's C r2 S3): a spill the user took after the verdicts is left with them,
- * neither moved nor muted, and reported as opened for the user; one this app started for them is
- * left and reported so too (C r4 K5, Codex's C r3 S5). A spill left for a tap is not matched with
- * a start: the start is left to the next spill of its app (C r7 C7-2).
+ * The user's taps and this app's starts for the user, read again just before each move back: a
+ * spill the user took after the verdicts is left with them, neither moved nor muted, and reported
+ * as opened for the user; one this app started for them is left and reported so too. A spill left
+ * for a tap is not matched with a start: the start is left to the next spill of its app.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveRecheckTest {
@@ -42,7 +41,6 @@ class SpillWatchMoveRecheckTest {
     @Test
     fun aSpillTheUserTakesWhileAnotherOneMovesIsLeftWithItsSound() =
         runTest(timeout = 30.seconds) {
-            // Codex's userTakingTheSecondSpillWhileTheFirstMovesMustPreventItsMute.
             userTakesTheSecondWhileTheFirstMoves()
 
             rig.watch(this).act(rig.tap, null)
@@ -137,8 +135,7 @@ class SpillWatchMoveRecheckTest {
     @Test
     fun aSpillTheUserTookBeforeItsMoveLeavesAStartSeenThenToTheNextSpillOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r6 anArrivalAlreadyKeptByALateTapDoesNotUseTheLateStartDuringReread (C r7
-            // C7-2): tasks 7 and 8 of CHAT. As task 7 is read again before its move, the user's tap
+            // Tasks 7 and 8 of CHAT. As task 7 is read again before its move, the user's tap
             // in CHAT after task 7 came up and this app's start of CHAT before both are seen. Task 7
             // is left for the tap and not matched with the start; task 8, read again, is: both stay
             // on the main display, neither muted.

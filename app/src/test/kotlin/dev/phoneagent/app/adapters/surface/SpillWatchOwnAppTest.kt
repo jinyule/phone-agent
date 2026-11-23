@@ -31,7 +31,7 @@ class SpillWatchOwnAppTest {
     @Test
     fun aPageThisAppStartsInItsOwnTaskIsLeftThereAndNotReportedAsOpenedForTheUser() =
         runTest(timeout = 30.seconds) {
-            // A1: this app's page (task 3) is on top; its link starts Settings without a new task.
+            // This app's page (task 3) is on top; its link starts Settings without a new task.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val inOwnTask =
                 rig.spill.copy(3, SETTINGS, basePackage = own, from = SpillJudge.MAIN, sameTask = true)
@@ -49,7 +49,7 @@ class SpillWatchOwnAppTest {
     @Test
     fun anAppThisAppStartsForTheUserIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // A2: this app's page is on top; its link starts Settings in a new task.
+            // This app's page is on top; its link starts Settings in a new task.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.userTap(SINCE + 100, own)

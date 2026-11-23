@@ -39,7 +39,7 @@ class SpillWatchTakenTest {
     @Test
     fun aPermissionDialogMutedWithItsAppIsUnmutedOnceTheUserTakesTheApp() =
         runTest(timeout = 30.seconds) {
-            // E1: the dialog was closed as the user took the app.
+            // The dialog was closed as the user took the app.
             rig.watch(this).spilledThenTaken(top = PERMISSIONS, base = CHAT, takenTop = CHAT)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
@@ -49,7 +49,7 @@ class SpillWatchTakenTest {
     @Test
     fun aBrowserPageMutedWithItsAppIsUnmutedOnceTheUserTakesTheApp() =
         runTest(timeout = 30.seconds) {
-            // E2: the custom tab was closed as the user took the app.
+            // The custom tab was closed as the user took the app.
             rig.watch(this).spilledThenTaken(top = BROWSER, base = CHAT, takenTop = CHAT)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
