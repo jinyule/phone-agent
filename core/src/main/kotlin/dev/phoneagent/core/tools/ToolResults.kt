@@ -125,12 +125,12 @@ internal object ToolResults {
                 }
 
                 reason == ActionOutcome.StaleReason.FORGOTTEN -> {
-                    "计划时那一屏太旧了，核对不了坐标 ${point.shown()} 那一点上的东西，这一步没有执行。"
+                    "计划或批准时的那一屏太旧了，核对不了坐标 ${point.shown()} 那一点上的东西，这一步没有执行。"
                 }
 
                 else -> {
-                    "坐标 ${point.shown()} 那一点上能接这次按压的东西和计划时那一屏不一样了" +
-                        "（新出现了窗口或控件，或者那里的控件变了），这一步没有执行。"
+                    "坐标 ${point.shown()} 那一点上的东西和计划或批准时核对的那一屏不一样了" +
+                        "（新出现了窗口或控件，或者那里的控件或文字变了），这一步没有执行。"
                 }
             }
         val aims = if (point == null) "编号" else "坐标或编号"

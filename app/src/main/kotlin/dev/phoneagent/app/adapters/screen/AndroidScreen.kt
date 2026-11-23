@@ -129,9 +129,9 @@ internal class AndroidScreen(
                     }
 
                     is Resolution.Stale -> {
-                        // Only the ref, the screen id and the reason: nothing of what the screen shows.
-                        val ref = targetOf(action)?.let(::refOf)
-                        Log.i(TAG, "$ref planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
+                        // Only the ref or the point, the screen id and the reason: nothing of what the screen shows.
+                        val what = targetOf(action)?.let(::named)
+                        Log.i(TAG, "$what planned on $on${allowedOn(on, judged)} is stale: ${resolved.reason}")
                         Outcomes.stale(resolved.reason)
                     }
 
@@ -229,7 +229,12 @@ internal class AndroidScreen(
             return { SnapshotId("s${next.getAndIncrement()}") }
         }
 
-        private fun refOf(target: Target): String? = (target as? Target.Ref)?.let { "@${it.ref}" }
+        /** How a log line names [target]: `@ref`, or `(x,y)` for a point. */
+        private fun named(target: Target): String =
+            when (target) {
+                is Target.Ref -> "@${target.ref}"
+                is Target.Point -> "(${target.x},${target.y})"
+            }
 
         /** " (allowed on [judged])" for a log line, when the policy judged another screen than [on]. */
         fun allowedOn(

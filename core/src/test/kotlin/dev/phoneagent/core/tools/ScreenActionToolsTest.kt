@@ -456,7 +456,8 @@ class ScreenActionToolsTest {
                 run("phone_tap", args, screen(ActionOutcome(Status.StaleRef(StaleReason.NOT_FOUND), Effect.UNKNOWN)))
             assertEquals(ToolStatus.ERROR, staleBlind.status)
             assertEquals(
-                "编号过期了（it is no longer on the screen），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。",
+                "编号过期了（it is not on the screen now, or was not on the one it was allowed on），这一步没有执行。" +
+                    "先 phone_observe 读最新一屏，再用新的 screen 和编号。",
                 staleBlind.text(),
             )
             assertEquals("NOT_FOUND", staleBlind.detail("staleReason"))

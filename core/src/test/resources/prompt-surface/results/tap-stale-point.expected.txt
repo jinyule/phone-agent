@@ -1,12 +1,12 @@
 MOVED
 --- part 1: text ---
-坐标 (500,300) 那一点上能接这次按压的东西和计划时那一屏不一样了（新出现了窗口或控件，或者那里的控件变了），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和坐标或编号。
+坐标 (500,300) 那一点上的东西和计划或批准时核对的那一屏不一样了（新出现了窗口或控件，或者那里的控件或文字变了），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和坐标或编号。
 
 =====
 
 MOVED, a long press, with the latest screen
 --- part 1: text ---
-坐标 (500,300) 那一点上能接这次按压的东西和计划时那一屏不一样了（新出现了窗口或控件，或者那里的控件变了），这一步没有执行。下面是最新一屏，请用它的 screen 和坐标或编号：
+坐标 (500,300) 那一点上的东西和计划或批准时核对的那一屏不一样了（新出现了窗口或控件，或者那里的控件或文字变了），这一步没有执行。下面是最新一屏，请用它的 screen 和坐标或编号：
 --- part 2: screen (page) ---
 screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
 状态：键盘已弹出
@@ -26,7 +26,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 
 FORGOTTEN
 --- part 1: text ---
-计划时那一屏太旧了，核对不了坐标 (500,300) 那一点上的东西，这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和坐标或编号。
+计划或批准时的那一屏太旧了，核对不了坐标 (500,300) 那一点上的东西，这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和坐标或编号。
 
 =====
 

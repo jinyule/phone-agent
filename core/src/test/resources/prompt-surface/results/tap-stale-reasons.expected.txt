@@ -1,6 +1,6 @@
 FORGOTTEN
 --- part 1: text ---
-编号过期了（the screen it was planned on is too old to check against），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（the screen it was planned or allowed on is too old to check against），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
@@ -24,7 +24,7 @@ UNRELIABLE
 
 MOVED
 --- part 1: text ---
-编号过期了（it moved or changed since it was planned），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it moved or changed since it was planned or allowed），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
@@ -36,7 +36,7 @@ AMBIGUOUS
 
 NOT_FOUND
 --- part 1: text ---
-编号过期了（it is no longer on the screen），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it is not on the screen now, or was not on the one it was allowed on），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 

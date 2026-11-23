@@ -84,7 +84,7 @@ public data class ActionOutcome(
         public val hint: String,
     ) {
         /** The snapshot the action was planned on, or the one the policy judged it on, is no longer remembered. */
-        FORGOTTEN("the screen it was planned on is too old to check against"),
+        FORGOTTEN("the screen it was planned or allowed on is too old to check against"),
 
         /** What tells it apart outside lists changed (a label of its window), or its window is gone. */
         WINDOW_CHANGED("the screen around it changed since it was planned"),
@@ -109,13 +109,13 @@ public data class ActionOutcome(
          * a swipe, a tap by ref made as a touch) when the display is no longer the size that
          * snapshot was read at.
          */
-        MOVED("it moved or changed since it was planned"),
+        MOVED("it moved or changed since it was planned or allowed"),
 
         /** Several elements are alike and none can be told for it. */
         AMBIGUOUS("several elements now match it"),
 
         /** Nothing on the screen now is it, or the screen the policy judged the action on did not show it. */
-        NOT_FOUND("it is no longer on the screen"),
+        NOT_FOUND("it is not on the screen now, or was not on the one it was allowed on"),
 
         /**
          * The touch, at a point or at its center, would land on the soft keyboard, whatever the

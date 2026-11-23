@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 
 private const val OTHER_APP = "com.example.other"
 private const val KEYBOARD_APP = "com.example.keyboard"
@@ -310,6 +311,7 @@ class PointCheckTest {
             host.show(row())
             val port = mainPort(host)
             val planned = port.snapshot()
+            ShadowLog.clear()
 
             val forgottenPlan = port.act(UiAction.Tap(center), SnapshotId("s99"))
             val forgottenJudged = port.act(UiAction.Tap(center), planned.id, SnapshotId("s99"))
@@ -317,5 +319,13 @@ class PointCheckTest {
             val stale = ActionOutcome.Status.StaleRef(StaleReason.FORGOTTEN)
             assertEquals(listOf(stale, stale), listOf(forgottenPlan.status, forgottenJudged.status))
             assertEquals(emptyList<Any>(), host.gestures)
+            assertEquals(
+                "the log names the point, and only the point, the screens and the reason",
+                listOf(
+                    "(500,250) planned on s99 is stale: FORGOTTEN",
+                    "(500,250) planned on ${planned.id} (allowed on s99) is stale: FORGOTTEN",
+                ),
+                ShadowLog.getLogsForTag(AndroidScreen.TAG).map { it.msg },
+            )
         }
 }
