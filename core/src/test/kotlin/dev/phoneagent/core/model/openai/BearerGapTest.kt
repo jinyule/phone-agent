@@ -166,6 +166,13 @@ class BearerGapTest {
 
         /** Text after the gap characters makes the word no bearer word: it is the token. */
         TEXT_AFTER_THE_GAP("Bearer Bearer${text(0x200B)}tok rest", "Bearer *** rest"),
+
+        /** A quoted token after each kind of gap ending the run word, and after a mixed gap. */
+        NO_BREAK_SPACE_QUOTED("Bearer Bearer${text(0x00A0)}\"tok\" rest", "Bearer ***\" rest"),
+        FILE_SEPARATOR_QUOTED("Bearer Bearer${text(0x001C)}\"tok\" rest", "Bearer ***\" rest"),
+        TAG_SPACE_QUOTED("Bearer Bearer${text(0xE0020)}\"tok\" rest", "Bearer ***\" rest"),
+        UNASSIGNED_PLANE_3_QUOTED("Bearer Bearer${text(0x3FFFD)}\"tok\" rest", "Bearer ***\" rest"),
+        ZERO_WIDTH_SPACE_AND_A_SPACE_QUOTED("Bearer Bearer${text(0x200B)} \"tok\" rest", "Bearer ***\" rest"),
     }
 
     @ParameterizedTest
@@ -248,6 +255,14 @@ class BearerGapTest {
         RUN_ENDING_IN_GAPS({ ("Bearer" + text(0x200B) + " ").repeat(N) + "tok" }, { "Bearer" + text(0x200B) + " ***" }),
         LONG_GAP_ENDING_A_RUN_WORD(
             { "Bearer Bearer" + text(0x200B).repeat(N) + " tok rest" },
+            { "Bearer *** rest" },
+        ),
+        RUN_WORD_OF_BEARERS_AND_GAPS(
+            { "Bearer " + ("bearer" + text(0x200B)).repeat(N) + "\"tok\" rest" },
+            { "Bearer ***\" rest" },
+        ),
+        WORD_OF_BEARERS_AND_GAPS_THEN_TEXT(
+            { "Bearer " + ("bearer" + text(0x200B)).repeat(N) + "tok rest" },
             { "Bearer *** rest" },
         ),
     }

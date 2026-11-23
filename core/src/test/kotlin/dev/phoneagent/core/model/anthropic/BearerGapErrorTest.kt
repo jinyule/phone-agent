@@ -50,6 +50,9 @@ class BearerGapErrorTest {
 
         /** A run of bearer words, the last ending in a format character: the token after it. */
         AFTER_A_RUN("Bearer Bearer${point(0x200B)} $TOKEN", "Bearer ***"),
+
+        /** The same, the token quoted right after the format character. */
+        QUOTED_AFTER_A_RUN("Bearer Bearer${point(0x200B)}\"$TOKEN\"", "Bearer ***\""),
     }
 
     /** One case: [shape] in [place]. */
@@ -60,17 +63,20 @@ class BearerGapErrorTest {
         MESSAGE_MVS(Place.MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         MESSAGE_ZWSP(Place.MESSAGE, Shape.ZERO_WIDTH_SPACE),
         MESSAGE_FS(Place.MESSAGE, Shape.FILE_SEPARATOR),
+        MESSAGE_QUOTED_AFTER_A_RUN(Place.MESSAGE, Shape.QUOTED_AFTER_A_RUN),
         MESSAGE_QUOTED(Place.MESSAGE, Shape.QUOTED),
         MESSAGE_AFTER_A_RUN(Place.MESSAGE, Shape.AFTER_A_RUN),
         MESSAGE_HTML_QUOTED(Place.MESSAGE, Shape.HTML_QUOTED),
         NO_MESSAGE_MVS(Place.NO_MESSAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         NO_MESSAGE_ZWSP(Place.NO_MESSAGE, Shape.ZERO_WIDTH_SPACE),
         NO_MESSAGE_FS(Place.NO_MESSAGE, Shape.FILE_SEPARATOR),
+        NO_MESSAGE_QUOTED_AFTER_A_RUN(Place.NO_MESSAGE, Shape.QUOTED_AFTER_A_RUN),
         NO_MESSAGE_QUOTED(Place.NO_MESSAGE, Shape.QUOTED),
         NO_MESSAGE_AFTER_A_RUN(Place.NO_MESSAGE, Shape.AFTER_A_RUN),
         ERROR_PAGE_MVS(Place.ERROR_PAGE, Shape.MONGOLIAN_VOWEL_SEPARATOR),
         ERROR_PAGE_ZWSP(Place.ERROR_PAGE, Shape.ZERO_WIDTH_SPACE),
         ERROR_PAGE_FS(Place.ERROR_PAGE, Shape.FILE_SEPARATOR),
+        ERROR_PAGE_QUOTED_AFTER_A_RUN(Place.ERROR_PAGE, Shape.QUOTED_AFTER_A_RUN),
         ERROR_PAGE_QUOTED(Place.ERROR_PAGE, Shape.QUOTED),
         ERROR_PAGE_HTML_QUOTED(Place.ERROR_PAGE, Shape.HTML_QUOTED),
         REDIRECT_MVS(Place.REDIRECT, Shape.MONGOLIAN_VOWEL_SEPARATOR),
