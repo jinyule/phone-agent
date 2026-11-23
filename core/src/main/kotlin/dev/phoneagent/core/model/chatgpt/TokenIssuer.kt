@@ -73,8 +73,8 @@ internal class TokenIssuer(
         }
 
     /**
-     * Due: [rejected] is the current token, the clock is before its issue, or it expires within
-     * the margin ([SessionLimits]).
+     * Due: [rejected] or the token the API refused ([SessionSlot.refused]) is the current token,
+     * the clock is before its issue, or it expires within the margin ([SessionLimits]).
      */
     private fun signedIn(
         slot: SessionSlot,
@@ -84,7 +84,8 @@ internal class TokenIssuer(
         val tokens = record.tokens
         val now = clock.nowMs()
         val margin = minOf(limits.renewBefore.inWholeMilliseconds, (tokens.expiresAtMs - tokens.issuedAtMs) / 2)
-        val due = rejected?.value == tokens.accessToken || now < tokens.issuedAtMs || now >= tokens.expiresAtMs - margin
+        val refusedNow = tokens.accessToken == rejected?.value || tokens.accessToken == slot.refused
+        val due = refusedNow || now < tokens.issuedAtMs || now >= tokens.expiresAtMs - margin
         return when {
             !tokens.plan -> Step.Now(Outcome.Failed(Failure.Fixed.PLAN))
             due -> Step.Wait(renew(slot, record))
@@ -92,11 +93,15 @@ internal class TokenIssuer(
         }
     }
 
-    /** Starts the slot's one renewal; called holding [SessionSlot.state], which also orders its settling after this. */
+    /**
+     * Starts the slot's one renewal, which spends a refusal ([SessionSlot.refused]); called holding
+     * [SessionSlot.state], which also orders its settling after this.
+     */
     private fun renew(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
     ): Deferred<Outcome> {
+        slot.refused = null
         val renewal =
             scope.async {
                 var settled = false

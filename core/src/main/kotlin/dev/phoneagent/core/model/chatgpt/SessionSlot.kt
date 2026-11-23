@@ -47,6 +47,13 @@ internal class SessionSlot(
     private var unsaved: SessionRecord? = null
     var renewal: Deferred<Outcome>? = null
 
+    /**
+     * The access token a plan request last sent before it ended with a 401
+     * ([ChatGptSessions.refused]): while it is the current one, the next hand-out renews first. The
+     * next renewal to start clears it.
+     */
+    var refused: String? = null
+
     /** Set from the start of a sign-out until a sign-in commits or the sign-out fails: no token goes out. */
     @Volatile
     var closing: Boolean = false

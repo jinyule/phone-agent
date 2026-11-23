@@ -19,6 +19,8 @@ import kotlin.time.TimeSource
  * - A refresh token is POSTed at most once. After a refresh that may have reached the server
  *   without a usable answer, its tokens are set aside and the user signs in again with the same
  *   client. Callers waiting on one renewal share its outcome.
+ * - A token a plan request last sent before it ended with a 401 ([refused]) is renewed before it
+ *   goes out again, once; this is kept in memory only.
  * - Sign-out stops handing out first, waits for a running renewal, saves the sign-out, revokes the
  *   refresh token only when it is certainly the latest, then saves the result.
  */
@@ -51,6 +53,20 @@ public class ChatGptSessions internal constructor(
         ref: SecretRef,
         rejected: SecretValue?,
     ): SecretValue = issuer.issued(slot(ref), rejected)
+
+    /**
+     * For [dev.phoneagent.core.model.CredentialResolver.refused]: [value] is the token of [ref] a
+     * plan request last sent before it ended with a 401. While [value] is the current token of
+     * [ref], the next [secret] renews it before anything goes out; the next renewal to start spends
+     * the refusal. Kept in memory only: nothing is read or written, and the sign-in does not end.
+     */
+    public suspend fun refused(
+        ref: SecretRef,
+        value: SecretValue,
+    ) {
+        val slot = slot(ref)
+        slot.state.withLock { slot.refused = value.value }
+    }
 
     /** Signs [ref] out. From its start no token of [ref] goes out, whatever it comes to. */
     public suspend fun signOut(ref: SecretRef): SignOutResult {

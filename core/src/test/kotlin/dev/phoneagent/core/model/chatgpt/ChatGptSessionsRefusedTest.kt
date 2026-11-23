@@ -1,0 +1,103 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.phoneagent.core.model.chatgpt
+
+import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+/**
+ * [ChatGptSessions.refused]: the token a plan request last sent before it ended with a 401 is
+ * renewed before it goes out again, in memory only.
+ */
+class ChatGptSessionsRefusedTest {
+    private val ref = SecretRef("chatgpt-test-1")
+    private val vault = FakeVault()
+    private val tokens = FakeTokens()
+
+    private fun TestScope.sessions(): ChatGptSessions =
+        ChatGptSessions(
+            vault = vault,
+            tokens = tokens,
+            idTokens = { _, _, _, _ -> IdTokenCheck.Valid(IdClaims("user-test-1", null, null, null, false)) },
+            revocation = { REVOKE_URL },
+            clock = { NOW_MS },
+            time = testScheduler.timeSource,
+            scope = backgroundScope,
+        )
+
+    private suspend fun ChatGptSessions.token(): String = secret(ref, null).value
+
+    @Test
+    fun `the refused token is renewed before anything goes out, once, with nothing written and nothing ended`() =
+        runTest {
+            vault.put(ref, signedIn(1))
+            val sessions = sessions()
+            assertEquals("test-access-1", sessions.token())
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals(emptyList<SessionRecord>(), vault.written, "a refusal is not written")
+            assertEquals(SessionState.SIGNED_IN, sessions.status(ref).state, "a refusal ends nothing")
+            assertEquals(emptyList<String>(), tokens.refreshed)
+            tokens.refreshReplies += { granted(2) }
+            assertEquals("test-access-2", sessions.token())
+            assertEquals("test-access-2", sessions.token())
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refused token that is no longer the current one changes nothing`() =
+        runTest {
+            vault.put(ref, signedIn(2))
+            tokens.refreshReplies += { granted(3) }
+            val sessions = sessions()
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals("test-access-2", sessions.token())
+            assertEquals(emptyList<String>(), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal renews once, even when the renewal gives the same access token back`() =
+        runTest {
+            vault.put(ref, signedIn(1))
+            tokens.refreshReplies += { TokenReply.Granted(Grant("test-access-1", "test-refresh-2", null, 3600, null)) }
+            tokens.refreshReplies += { granted(3) }
+            val sessions = sessions()
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals("test-access-1", sessions.token())
+            assertEquals("test-access-1", sessions.token())
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal of the token a running renewal replaces adds no second renewal`() =
+        runTest {
+            vault.put(ref, signedIn(1))
+            val gate = CompletableDeferred<TokenReply>()
+            tokens.refreshReplies += { gate.await() }
+            tokens.refreshReplies += { granted(3) }
+            val sessions = sessions()
+            val renewing = async { sessions.secret(ref, SecretValue("test-access-1")).value }
+            runCurrent()
+            sessions.refused(ref, SecretValue("test-access-1"))
+            gate.complete(granted(2))
+            assertEquals("test-access-2", renewing.await())
+            assertEquals("test-access-2", sessions.token())
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal for a ref with no record changes nothing`() =
+        runTest {
+            val sessions = sessions()
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals(0, vault.reads, "a refusal reads nothing")
+            assertEquals(SessionState.MISSING, sessions.status(ref).state)
+        }
+}
