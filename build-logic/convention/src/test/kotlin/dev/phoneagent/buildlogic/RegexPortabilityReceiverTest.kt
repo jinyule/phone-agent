@@ -13,7 +13,7 @@ private val FACTORY =
         "internal fun scannerFor(s: String): java.util.Scanner = java.util.Scanner(s)\n" +
         "internal const val SEP: String = \"$BS$BS\" + \"s+\"\n"
 
-/** How a regex is read when its call has no receiver written, or is a reference (claude-r3.md S1). */
+/** How a regex is read when its call has no receiver written, or is a reference. */
 class RegexPortabilityReceiverTest {
     /** The constructs reported for a file holding [source] next to [FACTORY], as `line construct`. */
     private fun found(source: String): List<String> =
@@ -25,8 +25,7 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a call on an implicit receiver reads its pattern as one on a receiver does`() {
-        // reports/wp-icu/claude-r3-evidence/probes/{S3With,S4Extension,S5Run,S6Apply,R1WithToRegex,R2RunToPattern}.kt,
-        // then each name once.
+        // `with`, an extension, `run` and `apply` around a Scanner or a string, then each name once.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -49,7 +48,7 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a call on an implicit receiver after an elvis is read as one`() {
-        // claude-r4.md S1: reports/wp-icu/claude-r4-evidence/probes-miss/{V05ElvisNext,V06ElvisToRegex,V17ElvisNewline}.kt.
+        // A Scanner's call and `toRegex` right after `?:`, and a Scanner's call after a `?:` that starts a line.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -65,8 +64,7 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a reference to a Scanner's pattern call or to Pattern's matches is unresolved`() {
-        // reports/wp-icu/claude-r3-evidence/probes/{S1NextRef,S2DelimiterRef,S9HasNextRef,R6PatternMatchesRef}.kt,
-        // then each name once.
+        // References to `next`, `useDelimiter`, `hasNext` and `Pattern::matches`, then each other name once.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -111,9 +109,8 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `an argument that starts with a number but goes on is a pattern that cannot be read`() {
-        // reports/wp-icu/catchup/codex-review.md S1: catchup/codex-evidence/probes/{P01NumericNext,P02NumericSkip,
-        // P03NumericHasNext,P04ExplicitNumeric}.kt, each name on an implicit and on a written receiver, then
-        // arithmetic, a fraction that goes on, and a number's property.
+        // `next`, `skip` and `hasNext` with a number that goes on, each name on an implicit and on a written
+        // receiver, then arithmetic, a fraction that goes on, and a number's property.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -148,8 +145,8 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a name in backticks is no number, nor the fraction of one`() {
-        // reports/wp-icu/r5/codex.md S1: r5/codex-evidence/probes/{A01DigitProperty,A02DigitName,A05NumericContinuations}.kt,
-        // each name of A01 on an implicit and on a written receiver.
+        // A property named by a digit, with each name on an implicit and on a written receiver, then a parameter
+        // named by a digit and a property named as a number with an exponent.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -170,8 +167,8 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a call with no receiver named as a fun of its file is no finding when its pattern cannot be read`() {
-        // The shape of ToolServer.accept on wp/10-toolserver (b373773c), one in a template's code, and
-        // one by a name whose Scanner call reads its first argument, findInLine (claude-r4 N1).
+        // The shape of ToolServer.accept, which calls its own `next(socket)`, one in a template's code, and
+        // one by a name whose Scanner call reads its first argument, findInLine.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
@@ -190,7 +187,8 @@ class RegexPortabilityReceiverTest {
 
     @Test
     fun `a call with no receiver named as a fun of its file is checked when its pattern can be read`() {
-        // claude-r4.md S2: reports/wp-icu/claude-r4-evidence/probes-miss/{V07UnrelatedFun,V10IteratorOverScanner}.kt.
+        // A Scanner's call inside `with` in a file with a fun of the same name, and an Iterator over a Scanner
+        // whose `hasNext` and `next` call the Scanner's.
         val source =
             """
             package dev.phoneagent.core.reviewprobe
