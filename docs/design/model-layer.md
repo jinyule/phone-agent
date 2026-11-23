@@ -269,7 +269,7 @@ data class WireProfile(
     - 只比较有语义的字段，不一致报 `BadResponse`：类型；message 的每个 content 的 `type`、`text`、`refusal`；function_call 的 `call_id`、名字、参数（条目 `id` 不比较，流式阶段仍用它关联参数增量）；reasoning 的 `id` 和加密内容。
     - 所以流里是空 content、最终是拒答时报 `BadResponse`，拒答不会被空 content 静默抹掉；一边缺 content 时，以有的那边为准。
   - 带图片的 `function_call_output`，`output` 用 `input_text` / `input_image` 数组。
-  - 套餐模式（映射版本 2）把所有工具放进一个 namespace：`tools` 只有一项 `{"type":"namespace","name":"phoneagent","description":…,"tools":[function…]}`，回传的 `function_call` 带 `"namespace":"phoneagent"`。发送前校验：顶层只能是带非空 description 和工具列表的 namespace，里面只能是 function，否则 `InvalidRequest("tools")`。回复一侧，流里的 `output_item.added`、`output_item.done`、最终 `output` 和整段 JSON 回复中的 `function_call`，`namespace` 只能缺省、`null` 或 `"phoneagent"`，别的值报 `BadResponse`；`added` 在显示调用之前就检查。API Key 模式不发也不查 namespace。
+  - 套餐模式（映射版本 2）把所有工具放进一个 namespace：`tools` 只有一项 `{"type":"namespace","name":"phoneagent","description":…,"tools":[function…]}`，回传的 `function_call` 带 `"namespace":"phoneagent"`。发送前校验：顶层只能是带非空 description 和工具列表的 namespace，里面只能是 function，否则 `InvalidRequest("tools")`。回复一侧，流里的 `output_item.added`、`output_item.done`、最终 `output` 和整段 JSON 回复中的 `function_call`，`namespace` 只能缺省、`null` 或 `"phoneagent"`，别的值报 `BadResponse`；`added` 在显示调用之前就检查，合并以后、用到任何条目之前再整体查一次（没有 `type` 或 `type` 为 `null` 的 `done` 副本，合并以后才看得出是调用）。API Key 模式不发也不查 namespace。
 
 ### 3.3 Anthropic Messages
 

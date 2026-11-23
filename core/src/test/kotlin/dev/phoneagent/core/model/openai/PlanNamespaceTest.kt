@@ -206,4 +206,38 @@ class PlanNamespaceTest {
             server.enqueueSse(call(added = "\"other\"", done = "\"other\"", final = "\"other\""))
             assertEquals(listOf("get_weather"), model(Kit.KEY).send(Kit.request()).toolCalls.map { it.name })
         }
+
+    /**
+     * A call whose done copy has [doneType] (the JSON after `"type":`, or no type) and names another
+     * namespace, while the final copy is a `function_call` that names none: the merged call is checked.
+     */
+    private fun foreignInUntypedDone(doneType: String?): String {
+        val type = doneType?.let { "\"type\":$it," }.orEmpty()
+        val done =
+            "{\"id\":\"fc_1\",$type\"status\":\"completed\",\"call_id\":\"call_1\",\"name\":\"get_weather\"," +
+                "\"namespace\":\"other\",\"arguments\":\"{}\"}"
+        val final =
+            "{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_1\"," +
+                "\"name\":\"get_weather\",\"arguments\":\"{}\"}"
+        return Kit.sse(
+            "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":$done}",
+            "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[$final]}}",
+        )
+    }
+
+    @Test
+    fun `a done copy without a type cannot carry another namespace into the merged call`() =
+        runTest {
+            server.enqueueSse(foreignInUntypedDone(null))
+            val error = assertThrows<ModelError.BadResponse> { model(Kit.PLAN).send(Kit.request()) }
+            assertEquals("bad response: a function_call is not in the request's namespace", error.message)
+        }
+
+    @Test
+    fun `a done copy whose type is null cannot carry another namespace into the merged call`() =
+        runTest {
+            server.enqueueSse(foreignInUntypedDone("null"))
+            val error = assertThrows<ModelError.BadResponse> { model(Kit.PLAN).send(Kit.request()) }
+            assertEquals("bad response: a function_call is not in the request's namespace", error.message)
+        }
 }

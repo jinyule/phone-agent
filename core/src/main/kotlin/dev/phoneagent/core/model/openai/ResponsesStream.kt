@@ -41,9 +41,10 @@ import kotlinx.serialization.json.putJsonArray
  * whole JSON reply), is [ModelError.BadResponse]. An incomplete
  * reply stops with [StopReason.MAX_TOKENS] or [StopReason.OTHER] (a content filter is a
  * [ModelError.Refusal]); on the ChatGPT plan only `response.completed` succeeds, and every
- * function call must name the request's namespace or none ([PlanMode.checkCall]) wherever it shows
- * up (`response.output_item.added`, `response.output_item.done`, the final output, a whole JSON
- * reply), checked before it is used or merged.
+ * function call must name the request's namespace or none ([PlanMode.checkCall]): each copy is
+ * checked as it arrives (`response.output_item.added`, `response.output_item.done`, the final
+ * output, a whole JSON reply), and the merged items once more before any is used, since a copy
+ * without its type is only known to be a call once merged.
  * `response.failed` and `error` events become [ModelError]s. A reply whose content holds a
  * request secret fails as [CredentialEcho] ([EchoGuard]), the deltas checked as they are shown and
  * the argument text shown for each call checked whole at the end (the final output may replace
@@ -99,6 +100,7 @@ internal class ResponsesStream(
         val response = last.response
         val incomplete = last.incomplete
         val output = items.merged(last.output)
+        if (plan) PlanMode.checkCalls(output)
         val reason = response.obj("incomplete_details")?.str("reason")
         val rawFirst = reasoningChannel == RAW_REASONING_DELTA
         val parts = ResponsesOutput.parts(output, provider, model, rawFirst)
