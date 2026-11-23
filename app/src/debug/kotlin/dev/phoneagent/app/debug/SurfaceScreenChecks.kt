@@ -29,6 +29,10 @@ internal object SurfaceScreenChecks {
     private const val READ_POLL_MS = 100L
     private val SEARCH_NAMES = listOf("Search", "搜索")
 
+    /** Settings' search page, which another app shows: the only page whose field the step types into. */
+    private const val SEARCH_PACKAGE = "com.google.android.settings.intelligence"
+    private const val SEARCH_ACTIVITY = "$SEARCH_PACKAGE.modules.search.activity.SearchActivity"
+
     /**
      * Observes again after the take-back, as its caller must: accessibility may list the app's
      * window on the agent display a little after the helper has it on top (seen once under load,
@@ -125,8 +129,10 @@ internal object SurfaceScreenChecks {
     /**
      * Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back.
      * The search page belongs to another app and may come up after the tap has settled, so the
-     * screen is read again until it shows a text field, for at most [READ_WAIT_MS]; the tap's
-     * outcome and how long the field took are noted.
+     * screen is read again until it is that page ([SEARCH_PACKAGE], [SEARCH_ACTIVITY]) with its
+     * text field, for at most [READ_WAIT_MS]; the tap's outcome and how long the page took are
+     * noted. Only that page's field is typed into and read back: a field of any other screen
+     * (another app that came up meanwhile) is not touched, and a read back of another screen fails.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -141,10 +147,11 @@ internal object SurfaceScreenChecks {
         }
         val tapped = port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
         val start = TimeSource.Monotonic.markNow()
-        val page = untilTextField(port)
+        val page = untilSearchField(port)
         val ms = start.elapsedNow().inWholeMilliseconds
-        val field = page.find { it.role == ElementRole.INPUT }
-        val found = if (field == null) "no text field after $ms ms" else "text field after $ms ms"
+        val field = searchFieldOf(page)
+        val found =
+            if (field == null) "no search field after $ms ms: ${describeScreen(page)}" else "search field after $ms ms"
         steps.note("tap search: ${describeOutcome(tapped)}; $found")
         val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id, judged = null) }
         steps.check(
@@ -152,22 +159,34 @@ internal object SurfaceScreenChecks {
             typed?.status == ActionOutcome.Status.Ok,
             typed?.let(::describeOutcome) ?: describeScreen(page),
         )
-        val read = port.snapshot().find { it.role == ElementRole.INPUT }
-        steps.check("read back", read?.value == text, "field value ${read?.value}")
+        val after = port.snapshot()
+        val read = searchFieldOf(after)
+        steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}")
         backTo(port, top.pkg)
     }
 
-    /** The first read that shows a text field, or the last read once [READ_WAIT_MS] passed without one. */
-    private suspend fun untilTextField(port: AndroidScreen): ScreenSnapshot {
+    /**
+     * The first read that is the search page with its text field, or the last read once
+     * [READ_WAIT_MS] passed without one.
+     */
+    private suspend fun untilSearchField(port: AndroidScreen): ScreenSnapshot {
         var page = port.snapshot()
         withTimeoutOrNull(READ_WAIT_MS) {
-            while (page.find { it.role == ElementRole.INPUT } == null) {
+            while (searchFieldOf(page) == null) {
                 delay(READ_POLL_MS)
                 page = port.snapshot()
             }
         }
         return page
     }
+
+    /** The text field of [snapshot] when it is Settings' search page (package and activity), else `null`. */
+    private fun searchFieldOf(snapshot: ScreenSnapshot): UiElement? =
+        if (snapshot.pkg == SEARCH_PACKAGE && snapshot.activity == SEARCH_ACTIVITY) {
+            snapshot.find { it.role == ElementRole.INPUT }
+        } else {
+            null
+        }
 
     /** BACK until [pkg] is on top again, at most [MAX_BACKS] times: one more would leave the app. */
     private suspend fun backTo(
