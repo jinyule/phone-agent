@@ -11,7 +11,8 @@ import kotlinx.serialization.Serializable
  * as they are. Construction rejects any other value without echoing it.
  *
  * @property status the HTTP status of the reply; `null` for an error reported inside a stream that
- *   opened with 200 (a numeric code there is not a status).
+ *   opened with 200 (a numeric code there is not a status), and for a reply whose status line holds
+ *   a number HTTP does not define (outside 100..599: an HTTP client reads any three digits).
  * @property body what the body held.
  * @property code the error's `code`, or `null`.
  * @property requestId the reply's `x-request-id`, or `null`.
@@ -24,7 +25,7 @@ public data class ErrorDiagnostic(
     val requestId: String? = null,
 ) {
     init {
-        require(status == null || status in HTTP_STATUSES) { "error diagnostic: status $status is not an HTTP status" }
+        require(status == null || isHttpStatus(status)) { "error diagnostic: status $status is not an HTTP status" }
         require(code == null || isDiagnosticIdentifier(code)) { "error diagnostic: code is not an identifier" }
         require(requestId == null || isDiagnosticIdentifier(requestId)) {
             "error diagnostic: requestId is not an identifier"
@@ -52,5 +53,8 @@ public data class ErrorDiagnostic(
 internal fun isDiagnosticIdentifier(value: String): Boolean = DIAGNOSTIC_IDENTIFIER.matches(value)
 
 private val DIAGNOSTIC_IDENTIFIER = Regex("[A-Za-z0-9._:-]{1,128}")
+
+/** Whether [status] is one HTTP defines (100..599) and so may stand in an [ErrorDiagnostic]. */
+internal fun isHttpStatus(status: Int): Boolean = status in HTTP_STATUSES
 
 private val HTTP_STATUSES = 100..599

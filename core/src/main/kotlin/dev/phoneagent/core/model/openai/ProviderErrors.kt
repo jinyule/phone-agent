@@ -4,6 +4,7 @@ import dev.phoneagent.core.model.ErrorDiagnostic
 import dev.phoneagent.core.model.ErrorDiagnostic.BodyShape
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.isDiagnosticIdentifier
+import dev.phoneagent.core.model.isHttpStatus
 import dev.phoneagent.core.text.ASCII_SPACES
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -448,12 +449,21 @@ internal object PlanErrors {
             error is ModelError.Auth &&
             error.diagnostic?.code?.lowercase(Locale.ROOT) !in Codes.GRANT
 
-    /** The diagnostic of a plan failure with [status] (`null` inside a stream). */
+    /**
+     * The diagnostic of a plan failure with [status] (`null` inside a stream). A status HTTP does
+     * not define is left out: the failure still maps (as [ModelError.BadResponse]) and keeps its
+     * code and request id.
+     */
     fun diagnostic(
         status: Int?,
         error: ProviderError,
         requestId: String?,
-    ) = ErrorDiagnostic(status, error.body, error.code?.takeIf(::isDiagnosticIdentifier), requestId)
+    ) = ErrorDiagnostic(
+        status?.takeIf(::isHttpStatus),
+        error.body,
+        error.code?.takeIf(::isDiagnosticIdentifier),
+        requestId,
+    )
 }
 
 /** A code rule: which keys it matches and the error it makes (the matched key is the refusal category). */

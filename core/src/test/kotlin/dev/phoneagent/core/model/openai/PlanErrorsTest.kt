@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * ChatGPT plan errors as OpenAI documents them (Sign in with ChatGPT, "Errors and recovery",
@@ -378,5 +380,49 @@ class PlanErrorsTest {
             enqueueStream(failed)
             val keyed = assertThrows<ModelError.QuotaExceeded> { model(Kit.KEY).send(Kit.request()) }
             assertEquals(null, keyed.diagnostic, "API-key requests keep their errors as they were")
+        }
+
+    /** A reply whose status line says [status], which HTTP does not define; OkHttp reads any three digits. */
+    private fun enqueueOddStatus(status: Int) {
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .status("HTTP/1.1 $status Odd")
+                .body("{}")
+                .build(),
+        )
+    }
+
+    private fun planProfile() =
+        Kit.profile(server.base(), protocol = ModelProtocol.OPENAI_RESPONSES, credential = Kit.PLAN)
+
+    @ParameterizedTest
+    @ValueSource(ints = [600, 999])
+    fun `a plan reply whose status HTTP does not define fails as a bad response`(status: Int) =
+        runTest {
+            enqueueOddStatus(status)
+            val error = assertThrows<ModelError.BadResponse> { model(Kit.PLAN).send(Kit.request()) }
+            assertEquals(ErrorDiagnostic(null, BodyShape.OTHER), error.diagnostic)
+        }
+
+    @ParameterizedTest
+    @ValueSource(ints = [600, 999])
+    fun `a plan catalog reply whose status HTTP does not define fails as a bad response`(status: Int) =
+        runTest {
+            enqueueOddStatus(status)
+            val probe = Kit.adapters(planBase = server.base()).probe()
+            val error = assertThrows<ModelError.BadResponse> { probe.listModels(planProfile()) }
+            assertEquals(ErrorDiagnostic(null, BodyShape.OTHER), error.diagnostic)
+        }
+
+    @ParameterizedTest
+    @ValueSource(ints = [600, 999])
+    fun `test and save reports a plan reply whose status HTTP does not define as a bad response`(status: Int) =
+        runTest {
+            enqueueOddStatus(status)
+            val probe = Kit.adapters(planBase = server.base()).probe()
+            val result = probe.testAndSave(planProfile(), Kit.MODEL, Kit.capabilities()) as ProbeResult.Failed
+            assertEquals(ProbeStep.LIST_MODELS to ModelErrorKind.BAD_RESPONSE, result.step to result.kind)
+            assertEquals(ErrorDiagnostic(null, BodyShape.OTHER), result.diagnostic)
         }
 }
