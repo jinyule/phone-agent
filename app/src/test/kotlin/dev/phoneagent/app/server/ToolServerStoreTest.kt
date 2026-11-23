@@ -55,6 +55,25 @@ class ToolServerStoreTest {
     }
 
     @Test
+    fun anUpdateChangesTheSettingsAsReadFirst() {
+        store().save(ToolServerSettings(enabled = true, port = 29471, screenshots = false))
+        val store = store()
+        store.update { it.copy(confirm = Confirm.REFUSE) }
+        val expected = ToolServerSettings(enabled = true, port = 29471, confirm = Confirm.REFUSE, screenshots = false)
+        assertEquals(expected, (store.state.value as ToolServerState.Loaded).settings)
+        assertEquals(expected, store().load().settings)
+    }
+
+    @Test
+    fun anUpdateOfSettingsThatCannotBeReadChangesTheDefaults() {
+        settingsFile.parentFile!!.mkdirs()
+        settingsFile.writeText("{ not json")
+        val store = store()
+        store.update { it.copy(enabled = true) }
+        assertEquals(ToolServerSettings(enabled = true), store().load().settings)
+    }
+
+    @Test
     fun savedSettingsArePublishedAndLoadAgainFromTheirFile() {
         val settings = ToolServerSettings(enabled = true, port = 29471, confirm = Confirm.REFUSE, screenshots = false)
         val store = store()

@@ -35,6 +35,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
+import dev.phoneagent.app.server.ToolServerHub
+import dev.phoneagent.app.server.ToolServerService
 import dev.phoneagent.app.ui.chat.ChatActions
 import dev.phoneagent.app.ui.chat.ChatScreen
 import dev.phoneagent.app.ui.chat.ChatViewModel
@@ -44,6 +48,7 @@ import dev.phoneagent.app.ui.settings.ModelSettingsViewModel
 import dev.phoneagent.app.ui.setup.SetupBanner
 import dev.phoneagent.app.ui.setup.SetupDestination
 import dev.phoneagent.app.ui.setup.SetupViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val settings: ModelSettingsViewModel by viewModels { ModelSettingsViewModel.Factory }
@@ -60,6 +65,24 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 AppRoot(chat, settings, setup, openSetup)
+            }
+        }
+    }
+
+    /**
+     * Starts the MCP server's service when its setting is on: the app opening is one of the two
+     * places it starts (the other is the setting turned on); a foreground service may start only
+     * while the app is visible, so never at boot.
+     */
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch {
+            if (ToolServerHub
+                    .of(
+                        this@MainActivity,
+                    ).settingOn()
+            ) {
+                withStarted { ToolServerService.start(this@MainActivity) }
             }
         }
     }

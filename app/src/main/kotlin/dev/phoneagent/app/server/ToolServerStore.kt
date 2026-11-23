@@ -55,6 +55,16 @@ internal class ToolServerStore(
     }
 
     /**
+     * Saves the settings [change] makes of the current ones, read first if they were not, or of the
+     * defaults when they cannot be read. Throws the [IOException] the write failed with, changing
+     * nothing.
+     */
+    @Synchronized
+    fun update(change: (ToolServerSettings) -> ToolServerSettings) {
+        save(change(loaded().settings ?: ToolServerSettings()))
+    }
+
+    /**
      * Pairs the token whose SHA-256 is [digest] (64 lowercase hex digits), in place of any other.
      * Throws [IllegalArgumentException] for anything else, changing nothing. Pairing again with the
      * same digest is a change too ([Pairing.Paired.generation]).

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +36,12 @@ import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.server.ToolServerHub
+import dev.phoneagent.app.server.ToolServerService
+import dev.phoneagent.app.server.ToolServerSettings
+import dev.phoneagent.app.server.ToolServerState
+import dev.phoneagent.app.server.ToolServerStore
+import dev.phoneagent.app.server.awaitUntil
 import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
@@ -70,6 +77,30 @@ class MainActivityTest {
     val compose = createEmptyComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test
+    fun openingWithTheComputerSettingOnStartsTheServersService() {
+        ToolServerStore(context.filesDir, context.noBackupFilesDir).save(ToolServerSettings(enabled = true))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitUntil("the server's service started") {
+                shadowOf(context as Application).peekNextStartedService()?.component?.className ==
+                    ToolServerService::class.java.name
+            }
+        }
+    }
+
+    @Test
+    fun openingWithTheComputerSettingOffStartsNoService() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitUntil("the setting read") {
+                ToolServerHub
+                    .of(context)
+                    .store.state.value is ToolServerState.Loaded
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(null, shadowOf(context as Application).peekNextStartedService())
+        }
+    }
 
     @Test
     fun opensOnAnEmptyChatWithTheModelSettingsOneTabAway() {

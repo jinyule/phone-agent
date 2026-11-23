@@ -264,6 +264,17 @@
     <string name="task_waiting_lock">等屏幕解锁</string>
     <string name="task_stop">停止</string>
 
+    <!-- MCP 服务（电脑页和服务的通知） -->
+    <string name="toolserver_channel">电脑连接</string>
+    <string name="toolserver_starting">正在打开电脑连接</string>
+    <string name="toolserver_listening">电脑可以通过 MCP 操作手机 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_paused">已暂停电脑的操作 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_port_taken">端口 %1$d 被占用，请在“电脑”页换一个端口。</string>
+    <string name="toolserver_unpaired">还没有配对电脑</string>
+    <string name="toolserver_settings_broken">电脑连接的设置无法读取，请在“电脑”页重置。</string>
+    <string name="toolserver_turn_off">关闭</string>
+    <string name="toolserver_allow">允许继续</string>
+
     <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">手机设置还没完成：%1$s</string>
     <string name="setup_loading">正在读取手机设置…</string>

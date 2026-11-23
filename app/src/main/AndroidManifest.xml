@@ -89,6 +89,17 @@
             android:name=".setup.PairingReplyReceiver"
             android:exported="false" />
 
+        <!-- The MCP server for a computer (app.server.ToolServerService): specialUse, as the task's
+             service; it runs while its setting is on. Not exported: only the app starts it. -->
+        <service
+            android:name=".server.ToolServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A local server on 127.0.0.1 through which the user's own computer, connected over adb, operates apps on the phone, while the user has it turned on." />
+        </service>
+
         <service
             android:name=".service.AgentAccessibilityService"
             android:exported="true"
