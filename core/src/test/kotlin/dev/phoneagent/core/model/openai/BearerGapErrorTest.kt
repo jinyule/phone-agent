@@ -115,16 +115,9 @@ class BearerGapErrorTest {
                 "$cell: the error shows the token",
             )
             val masked = "upstream: " + cell.shape.masked + " rejected"
-            // An error object without a message is shown written back: its escapes escaped again. The
-            // written-back text is masked once more, and that pass takes `***` and the backslash of
-            // the escaped quote after it for a token: the backslash goes too, which only shows less.
-            val writtenBack = cell.place == Place.NO_MESSAGE
+            // An error object without a message is shown written back: its escapes escaped again.
             val shown =
-                if (writtenBack) {
-                    JsonPrimitive(masked).toString().removeSurrounding("\"").replace("***$BS\"", "***\"")
-                } else {
-                    masked
-                }
+                if (cell.place == Place.NO_MESSAGE) JsonPrimitive(masked).toString().removeSurrounding("\"") else masked
             assertTrue(error.message.orEmpty().contains(shown), "$cell: ${error.message}")
         }
 
@@ -155,10 +148,6 @@ class BearerGapErrorTest {
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"
 
         const val TEMPORARY_REDIRECT = 307
-
-        /** Backslash, built here: tool inputs decode escapes written out. */
-        val BS = Char(BACKSLASH).toString()
-        const val BACKSLASH = 92
 
         fun point(code: Int): String = String(Character.toChars(code))
     }

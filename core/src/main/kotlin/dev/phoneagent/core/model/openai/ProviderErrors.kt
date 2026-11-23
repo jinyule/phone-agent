@@ -94,10 +94,12 @@ internal data class ProviderError(
          * All of [root], JSON the server wrote that has no message field to read: not shown at all
          * when [Redactor.quote] would not show a string in it (a name or a value, decoded), else
          * written back with each string masked while it is decoded text ([masked]), then masked
-         * whole once more for what no string holds (a secret written as a number). Strings are
-         * masked before they are written back: writing back turns a control character into an
-         * escape that ends in a letter (`\n`, `\t`), and a credential shape right after it would
-         * lose the word boundary it starts with.
+         * whole once more for what no string holds (a secret written as a number), by the exact
+         * forms of the secrets only ([Redactor.exact]). Shapes are matched in each decoded string,
+         * never on the whole written back: there an escape of a control character ends in a letter
+         * (`\n`, `\t`), so a credential shape right after it would lose the word boundary it
+         * starts with, and a quote of the JSON itself would pass for the quote of a token after
+         * `Bearer`.
          */
         private fun whole(
             root: JsonElement,
@@ -106,7 +108,7 @@ internal data class ProviderError(
             if (root.strings().any { redactor.quote(it) == Redactor.WITHHELD }) {
                 Redactor.WITHHELD
             } else {
-                redactor.text(root.masked(redactor).toString())
+                redactor.exact(root.masked(redactor).toString())
             }
 
         /**

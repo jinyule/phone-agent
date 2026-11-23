@@ -72,11 +72,13 @@ internal data class AnthropicError(
          * All of [root], JSON the server wrote that has no message field to read: not shown at all
          * when [Redactor.quote] would not show a string in it (a member name or a value, decoded),
          * else written back with each string masked while it is decoded text ([masked]), then masked
-         * whole once more for what no string holds (a secret written as a number). The whole written
-         * back is neither what is checked nor what shapes are matched on: writing it back escapes
-         * each backslash again, so one decoding would only take that layer off, and turns a control
-         * character into an escape that ends in a letter (`\n`, `\t`), so a credential shape right
-         * after it would lose the word boundary it starts with. The OpenAI adapters' `whole` (WP03).
+         * whole once more for what no string holds (a secret written as a number), by the exact
+         * forms of the secrets only ([Redactor.exact]). The whole written back is neither what is
+         * checked nor what shapes are matched on: writing it back escapes each backslash again, so
+         * one decoding would only take that layer off, and turns a control character into an
+         * escape that ends in a letter (`\n`, `\t`), so a credential shape right after it would
+         * lose the word boundary it starts with; and a quote of the JSON itself would pass for the
+         * quote of a token after `Bearer`. The OpenAI adapters' `whole` is the same.
          */
         private fun whole(
             root: JsonElement,
@@ -85,7 +87,7 @@ internal data class AnthropicError(
             if (root.strings().any { redactor.quote(it) == Redactor.WITHHELD }) {
                 Redactor.WITHHELD
             } else {
-                redactor.text(root.masked(redactor).toString())
+                redactor.exact(root.masked(redactor).toString())
             }
 
         /**
