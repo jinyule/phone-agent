@@ -330,7 +330,36 @@ class PlanListingTest {
             server.next().assertBearer("plan-token-two")
         }
 
+    @Test
+    fun `the plan catalog request carries no header the caller's map gains after the profile is made`() =
+        runTest {
+            val live = mutableMapOf<String, String>()
+            val profile = Kit.profile(server.base(), ModelProtocol.OPENAI_RESPONSES, Kit.PLAN, headers = live)
+            live[MARKER] = "added-later"
+            enqueueListing(catalog(entry("gpt-a", "GPT A", LIST)))
+            assertEquals(listOf("gpt-a"), adapters().probe().listModels(profile)?.map { it.id.value })
+            val sent = server.next()
+            assertEquals("/v1/models", sent.url.encodedPath)
+            assertEquals(null, sent.headers[MARKER])
+        }
+
+    @Test
+    fun `the trial's catalog request carries no header the caller's map gains after the profile is made`() =
+        runTest {
+            val live = mutableMapOf<String, String>()
+            val profile = Kit.profile(server.base(), ModelProtocol.OPENAI_RESPONSES, Kit.PLAN, headers = live)
+            live[MARKER] = "added-later"
+            enqueueListing(catalog(entry("gpt-a", "GPT A", LIST)))
+            server.enqueueSse(TRIAL_REPLY)
+            adapters().probe().testAndSave(profile, ModelId("gpt-a"), Kit.capabilities(), token = "pa-1")
+            val sent = server.next()
+            assertEquals("/v1/models", sent.url.encodedPath)
+            assertEquals(null, sent.headers[MARKER])
+        }
+
     private companion object {
+        const val MARKER = "X-Added-Later"
+
         val LIST = JsonPrimitive("list")
 
         /** A trial reply that passes with token `pa-1`. */

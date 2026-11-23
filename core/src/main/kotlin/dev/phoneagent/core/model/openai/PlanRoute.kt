@@ -4,6 +4,8 @@ import dev.phoneagent.core.model.CredentialKind
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.kind
+import okhttp3.Headers
+import okhttp3.Headers.Companion.headersOf
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -23,6 +25,12 @@ internal class PlanRoute(
 
     /** The Responses endpoint. */
     val responses: HttpUrl = base.newBuilder().addPathSegment("responses").build()
+
+    /**
+     * The extra headers of a catalog request: none, whatever the profile holds. The Responses
+     * request has none either: [WireRules.accept] refuses a plan wire that carries any.
+     */
+    val headers: Headers = headersOf()
 
     /**
      * Whether [profile] signs in with a ChatGPT plan, checked: throws [ModelError.InvalidRequest] when it

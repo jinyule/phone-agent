@@ -80,7 +80,7 @@ public class ProviderProbe internal constructor(
         secret: SecretValue?,
     ): Listing? {
         val url = if (plan) env.planRoute.models else "${profile.baseUrl}/models".toHttpUrl()
-        val headers = profile.httpHeaders()
+        val headers = if (plan) env.planRoute.headers else profile.httpHeaders()
         var sent = secret
         // Every secret sent so far: after a refresh the rejected token may still be echoed.
         var redactor = env.redactor(sent)
