@@ -78,7 +78,7 @@ WP15 分三段交付：
      - 在第一次交接成功的那次连接上钉住；
      - 对不上时只把那个端点排到后面，不拦死。
 6. **无线配对的授权 7 天过期，重连续不上（D19；TLS 不续期、和主机密钥在同一个 keystore 里，实测确认；到期以后删除和被拒，依据源码）。**
-   - 读 AOSP 源码（[AdbDebuggingManager，android-14.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/adb/AdbDebuggingManager.java)；Codex 的 r1 复审另外核对了 main 和 Android 11，结论相同）：无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期，默认 7 天。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉这把密钥，拉起持续报 `Unauthorized`。
+   - 读 AOSP 源码（[AdbDebuggingManager，android-14.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/adb/AdbDebuggingManager.java)；另外核对了 main 和 Android 11 的源码，结论相同）：无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期，默认 7 天。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉这把密钥，拉起持续报 `Unauthorized`。
    - 实测（2026-11-21，WP15 B，API 36 模拟器）：App 经 TLS 拉起新助手前后，AdbKeyStore 里我们这把密钥的最后连接时间没变，还是配对那一刻；它和主机的 USB 密钥在同一个 keystore 里。到期以后删除、拉起被拒这一半没有实测：把期限设短会让系统马上清理过期的密钥，主机那把也可能被删，删了要有人在模拟器上点"允许"。持续被拒时状态页给"要重新配对"和 [重新配对]，由单测钉住（`HelperStepTest`、`RefusalsAcrossProcessesTest`、`SetupTextTest`）。
    - 所以"每天连一次 adbd"续不上授权，不拿它当缓解。状态页在持续被拒时把它列为最常见的原因，并提到用户可以自己打开"停用 adb 授权超时功能"。这是用户自己的设置，App 不代写。
    - 真机上也不改这个期限，只读出原值记下。哪天实测到期以后的行为和源码不同，就修订这一条。
