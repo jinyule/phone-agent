@@ -274,8 +274,8 @@ internal data class SetupView(
  *
  * @property unauthorizedRepeats after this many searches in a row that adbd refused, counted across
  *   processes by the pairing record ([SetupFacts.refusals]), the user is asked to pair again rather
- *   than to try again: one refusal may be adbd going away right after the handshake (m2-notes,
- *   WP13 r1 S1). 1..[MAX_REPEATS].
+ *   than to try again: one refusal may be adbd going away right after the handshake.
+ *   1..[MAX_REPEATS].
  * @property wifiAnswerMs how long after the setup starts watching the system gets to report a
  *   connected Wi-Fi network before none counts as no Wi-Fi (until then Wi-Fi is unknown, and its
  *   step in progress). 1..[MAX_WAIT_MS].
