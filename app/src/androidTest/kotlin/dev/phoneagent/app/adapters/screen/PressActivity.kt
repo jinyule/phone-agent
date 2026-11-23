@@ -10,7 +10,9 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -32,7 +34,9 @@ import dev.phoneagent.app.test.R
  * over the center of the text: [POPUP_BUTTON] holding a button, [POPUP_PLAIN] holding a view that
  * takes no click. The page counts touches that reach the text (`label_touches`), clicks of the
  * popup's button (`popup_clicks`) and the touches that go down on it (`popup_downs`), whether or
- * not they make a click, and touches of the plain popup (`popup_touches`).
+ * not they make a click, and touches of the plain popup (`popup_touches`). With [FIELD], a text
+ * field (`press_field`) lies above the parent; a new intent with [KEYBOARD] focuses it and shows
+ * the soft keyboard ([SHOW_KEYBOARD]) or hides the keyboard and clears its focus ([HIDE_KEYBOARD]).
  *
  * It runs in the test APK's own process, and the test APK carries no Kotlin standard library (the
  * app's is left out of it): nothing here calls into it, so no `lateinit`, no `listOf`, and
@@ -45,6 +49,7 @@ class PressActivity : Activity() {
     private var popupClicks: TextView? = null
     private var popupDowns: TextView? = null
     private var popupTouches: TextView? = null
+    private var field: EditText? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,7 +107,9 @@ class PressActivity : Activity() {
                 popupDowns,
                 popupTouches,
             )
-        setContentView(page(counters, parent))
+        val field = if (intent.getBooleanExtra(FIELD, false)) EditText(this).apply { id = R.id.press_field } else null
+        this.field = field
+        setContentView(page(counters, field, parent))
     }
 
     /** The text pressed, counting in [touches] the touches that reach it. */
@@ -118,9 +125,10 @@ class PressActivity : Activity() {
             }
         }
 
-    /** The page: [counters] one under the other, then [parent]. */
+    /** The page: [counters] one under the other, then [field] when there is one, then [parent]. */
     private fun page(
         counters: Array<TextView>,
+        field: View?,
         parent: View,
     ): LinearLayout =
         LinearLayout(this).apply {
@@ -130,6 +138,7 @@ class PressActivity : Activity() {
             for (counter in counters) {
                 addView(counter, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
+            if (field != null) addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(parent, LinearLayout.LayoutParams(MATCH_PARENT, BOX_PX))
         }
 
@@ -138,6 +147,21 @@ class PressActivity : Activity() {
         if (intent != null && intent.getBooleanExtra(ENABLE_CHILD, false)) child?.isEnabled = true
         val kind = intent?.getIntExtra(POPUP, 0) ?: 0
         if (kind != 0) label?.post { showPopup(kind) }
+        val asked = intent?.getIntExtra(KEYBOARD, 0) ?: 0
+        if (asked != 0) field?.post { keyboard(asked == SHOW_KEYBOARD) }
+    }
+
+    /** Focuses the field and shows the soft keyboard when [show], else hides it and clears the focus. */
+    private fun keyboard(show: Boolean) {
+        val field = this.field ?: return
+        val input = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        if (show) {
+            field.requestFocus()
+            input.showSoftInput(field, 0)
+        } else {
+            input.hideSoftInputFromWindow(field.windowToken, 0)
+            field.clearFocus()
+        }
     }
 
     override fun onDestroy() {
@@ -251,6 +275,18 @@ class PressActivity : Activity() {
 
         /** [POPUP]: the popup holds a view that takes no click. */
         const val POPUP_PLAIN: Int = 2
+
+        /** Boolean extra: the page has a text field above the parent. */
+        const val FIELD: String = "field"
+
+        /** Int extra of a new intent: [SHOW_KEYBOARD] or [HIDE_KEYBOARD] for the field. */
+        const val KEYBOARD: String = "keyboard"
+
+        /** [KEYBOARD]: focus the field and show the soft keyboard. */
+        const val SHOW_KEYBOARD: Int = 1
+
+        /** [KEYBOARD]: hide the soft keyboard and clear the field's focus. */
+        const val HIDE_KEYBOARD: Int = 2
 
         /** The text of the popup's button. */
         const val POPUP_TEXT: String = "OK"

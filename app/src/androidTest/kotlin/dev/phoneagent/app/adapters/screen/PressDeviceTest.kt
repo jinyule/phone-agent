@@ -2,8 +2,11 @@ package dev.phoneagent.app.adapters.screen
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,12 +19,15 @@ import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,8 +39,9 @@ import org.junit.runner.RunWith
  * element refuses is not made up for with a touch. Also touches at a point, a press by ref that no
  * element takes (a touch at the center of the text) and a tap at the text's center: made when
  * nothing came over the point since the plan, stale (MOVED) and not made when a popup window did,
- * whether it holds a button or a view that takes no click. Every count of the page is read back
- * once the page is at rest, so a click or touch made late would show.
+ * whether it holds a button or a view that takes no click; and a tap at a point on the soft
+ * keyboard, never made. Every count of the page is read back once the page is at rest, so a click
+ * or touch made late would show.
  *
  * Run as [AndroidScreenDeviceTest] says, with `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`;
  * it connects and restores the accessibility service the same way. Results are logged under tag
@@ -178,6 +185,33 @@ class PressDeviceTest {
             while (!shown()) screen.awaitChange(CHANGE_TIMEOUT_MS)
         }
 
+    /**
+     * Where the soft keyboard lies on the main display, from the windows the service is given;
+     * `null` when there is none.
+     */
+    private fun keyboard(): Rect? =
+        checkNotNull(AgentAccessibility.host.value)
+            .windowsOn(Display.DEFAULT_DISPLAY)
+            .firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?.let { window -> Rect().also(window::getBoundsInScreen) }
+
+    /** Whether the soft keyboard comes ([shown]) or goes (not [shown]) within [CHANGE_TIMEOUT_MS]. */
+    private suspend fun keyboardTurns(shown: Boolean): Boolean =
+        withTimeoutOrNull(CHANGE_TIMEOUT_MS) {
+            while ((keyboard() != null) != shown) screen.awaitChange(CHANGE_TIMEOUT_MS)
+            true
+        } ?: false
+
+    /** Asks the page to show or hide the soft keyboard for its field ([PressActivity.KEYBOARD]). */
+    private fun askKeyboard(asked: Int) {
+        context.startActivity(
+            Intent()
+                .setClassName(testPackage, PressActivity::class.java.name)
+                .putExtra(PressActivity.KEYBOARD, asked)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+    }
+
     /** Returns once the page shows no change for [REST_MS]. */
     private suspend fun rest() =
         withTimeout(CHANGE_TIMEOUT_MS) {
@@ -305,8 +339,61 @@ class PressDeviceTest {
             assertEquals(emptyList<String>(), failures)
         }
 
+    @Test
+    fun aTapAtAPointOnTheSoftKeyboardIsNotMade() =
+        runBlocking<Unit> {
+            // Read only: with a hardware keyboard, the system may show no soft keyboard unless it is 1.
+            val withHardKeyboard =
+                Settings.Secure.getInt(context.contentResolver, "show_ime_with_hard_keyboard", 0)
+            open(SnapshotDetail.FULL, PressActivity.FIELD to true)
+            askKeyboard(PressActivity.SHOW_KEYBOARD)
+            val keys = if (keyboardTurns(shown = true)) keyboard() else null
+            log("soft keyboard: $keys (show_ime_with_hard_keyboard=$withHardKeyboard)")
+            assumeTrue("no soft keyboard came up (show_ime_with_hard_keyboard=$withHardKeyboard)", keys != null)
+            rest()
+            // Planned with the keyboard there: the policy sees the page under it, not its keys.
+            val planned = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
+            val size = checkNotNull(checkNotNull(AgentAccessibility.host.value).displaySize(Display.DEFAULT_DISPLAY))
+            val at = checkNotNull(keys)
+            val point = Target.Point(at.centerX() * CELLS / size.width, at.centerY() * CELLS / size.height)
+            val typed = { shot: ScreenSnapshot ->
+                shot.elements.single { it.resourceId == "press_field" }.let { it.name to it.value }
+            }
+
+            val outcome = screen.act(UiAction.Tap(point), planned.id, judged = null)
+            rest()
+            val after = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
+            log("tap $point on the keyboard on ${planned.id}: ${outcome.status} ${outcome.effect} ${typed(after)}")
+
+            askKeyboard(PressActivity.HIDE_KEYBOARD)
+            val hidden = keyboardTurns(shown = false)
+            screen.act(UiAction.Key(SystemKey.BACK), null, judged = null)
+            rest()
+            val field = "$testPackage:id/press_field"
+            val focused =
+                checkNotNull(AgentAccessibility.host.value).windowsOn(Display.DEFAULT_DISPLAY).any { window ->
+                    window.root?.findAccessibilityNodeInfosByViewId(field)?.any { it.isFocused } == true
+                }
+            log("after: keyboard hidden=$hidden, field focused=$focused")
+            // The status, what the field holds, the page's counts, the touches of the text, and the clean-up.
+            assertEquals(
+                listOf(
+                    ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD),
+                    typed(planned),
+                    Counts.NONE,
+                    0,
+                    true,
+                    false,
+                ),
+                listOf(outcome.status, typed(after), after.counts(), after.touches().label, hidden, focused),
+            )
+        }
+
     companion object {
         private const val TAG = "WP07"
+
+        /** Cells of the 0–999 grid across and down. */
+        private const val CELLS = 1000
         private const val NO_POPUP = 0
         private const val CHANGE_TIMEOUT_MS = 5_000L
 

@@ -6,6 +6,7 @@
     <item name="press_wrapper" type="id" />
     <item name="press_child" type="id" />
     <item name="press_label" type="id" />
+    <item name="press_field" type="id" />
     <item name="parent_clicks" type="id" />
     <item name="parent_long_clicks" type="id" />
     <item name="child_clicks" type="id" />
