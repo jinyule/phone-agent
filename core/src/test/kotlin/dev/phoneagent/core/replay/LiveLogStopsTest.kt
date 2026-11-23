@@ -1,6 +1,7 @@
 package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.agent.AgentLoop
+import dev.phoneagent.core.agent.ContextInput
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
@@ -9,6 +10,8 @@ import dev.phoneagent.core.ports.StorageAppender
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.InboxQueue
+import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.StopCause
@@ -38,7 +41,8 @@ import kotlin.time.Duration.Companion.seconds
  * stop while a steer was cutting the request off, before the runtime took it, is refused when
  * loaded: the runtime goes from the cut to taking the steer without waiting for anything, and
  * replay gives a stop only where the runtime waits. Such a stop was given after the steer's
- * interrupted reply, which is not one of the stop's own records.
+ * interrupted reply, which is not one of the stop's own records; a stop that clears both queues of
+ * the inbox was given before both clears.
  */
 @Timeout(60)
 class LiveLogStopsTest {
@@ -193,6 +197,35 @@ class LiveLogStopsTest {
         }
         val dir = pulled(log)
         assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+    }
+
+    @Test
+    fun `a stop that clears both queues was given before both clears, and records as the phone's log`() {
+        lateinit var log: SessionLog
+        var before = 0L
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).hangs("我先")
+            val harness = ReplayHarness(this, scenario, model, authored::screen)
+            val runtime = AgentLoop.start(harness.setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
+            runtime.followup(input("看看微信里有谁"))
+            model.awaitStarted(1)
+            runtime.followup(input("再看看李四"))
+            runtime.inject(ContextInput("synthetic-timer", listOf(Part.Text("十点了"))))
+            testScheduler.runCurrent()
+            before = harness.log().lastSeq
+            runtime.stop(StopCause.USER)
+            runtime.phase.first { it is Phase.Stopped }
+            assertTrue(harness.uncaught.isEmpty(), harness.uncaught.toString())
+            log = harness.log()
+        }
+        val clears = log.records.filter { it.seq > before }.mapNotNull { (it.event as? InboxSpliced)?.queue }
+        assertEquals(listOf(InboxQueue.NEXT_TURN, InboxQueue.NEXT_STEP), clears, "the stop cleared both queues")
+        val stop = UserScript.of(log.records).filterIsInstance<Stimulus.Stop>().single()
+        assertEquals(before, stop.after, "where the stop was given")
+        val source = LiveLogSource.load(pulled(log), NAME, KEYS, SAME_BUILD, unclassified = emptyList())
+        val dir = temp.resolve("sessions").resolve(NAME)
+        runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
+        assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
     }
 
     private companion object {
