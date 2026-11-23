@@ -12,7 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 
-/** S1: fixtures come from the generator only, and it never overwrites a published version. */
+/** Fixtures come from the generator only, and it never overwrites a published version. */
 class FormatFixtureTest {
     @Test
     fun `the generator writes a new version directory with the fixture text`(

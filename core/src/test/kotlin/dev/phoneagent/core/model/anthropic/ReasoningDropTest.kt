@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 /**
- * WP01 A9: `context/reasoning-dropped` removes only the blocks whose kind `isReasoning`. The
+ * `context/reasoning-dropped` removes only the blocks whose kind `isReasoning`. The
  * blocks this adapter keeps are of the kinds that say so: thinking and redacted thinking are
  * reasoning, a compaction block holds history and is not, so after a drop it still goes back.
  */

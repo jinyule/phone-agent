@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
 
 /**
- * B3: every input of PolicyEngine is derivable from the session log (phase1 §3.6, addendum §8).
+ * Every input of PolicyEngine is derivable from the session log (phase1 §3.6, addendum §8).
  * Each `PolicyContext` property names the log fields it is computed from; a new property without
  * a source, or a source that no longer exists, fails here. The two package sets come from
  * execution facts, and [PolicyContextSamples] shows on small logs what they hold.
