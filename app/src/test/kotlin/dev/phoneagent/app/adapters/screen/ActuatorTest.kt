@@ -70,7 +70,14 @@ class ActuatorTest {
             val row = node("android.widget.LinearLayout", Rect(0, 400, 1000, 500)) { isClickable = true }
             row.with(label)
 
-            val result = actuator().tap(centerOf(row.getChild(0)), press = row, long = false, probe = unchanged)
+            val result =
+                actuator().tap(
+                    centerOf(row.getChild(0)),
+                    press = row,
+                    long = false,
+                    probe = unchanged,
+                    look = LastLook.NONE,
+                )
 
             assertEquals(Actuator.Result.Done(Actuator.Via.NODE), result)
             assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK), row.log.ids)
@@ -83,7 +90,10 @@ class ActuatorTest {
         runTest {
             val label = node("android.widget.TextView", Rect(100, 900, 500, 950)) { text = "Detail" }
 
-            val result = actuator(displayId = 4).tap(centerOf(label), press = null, long = false, probe = unchanged)
+            val result =
+                actuator(
+                    displayId = 4,
+                ).tap(centerOf(label), press = null, long = false, probe = unchanged, look = LastLook.NONE)
 
             assertEquals(Actuator.Result.Done(Actuator.Via.GESTURE), result)
             assertTrue(label.log.ids.isEmpty())
@@ -101,13 +111,13 @@ class ActuatorTest {
 
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.NODE),
-                actuator().tap(centerOf(item), press = item, long = true, probe = unchanged),
+                actuator().tap(centerOf(item), press = item, long = true, probe = unchanged, look = LastLook.NONE),
             )
             assertEquals(listOf(AccessibilityNodeInfo.ACTION_LONG_CLICK), item.log.ids)
 
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.GESTURE),
-                actuator().tap(centerOf(plain), press = null, long = true, probe = unchanged),
+                actuator().tap(centerOf(plain), press = null, long = true, probe = unchanged, look = LastLook.NONE),
             )
             assertTrue(plain.log.ids.isEmpty())
             assertEquals(
@@ -139,7 +149,13 @@ class ActuatorTest {
                             "If it still needs pressing, tap its coordinates instead: that tap is checked for " +
                             "what lies at that point",
                     ),
-                    actuator().tap(centerOf(button), press = button, long = long, probe = unchanged),
+                    actuator().tap(
+                        centerOf(button),
+                        press = button,
+                        long = long,
+                        probe = unchanged,
+                        look = LastLook.NONE,
+                    ),
                 )
                 val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
                 assertEquals(listOf(action), button.log.ids)
@@ -155,12 +171,15 @@ class ActuatorTest {
 
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.INJECTED),
-                actuator(displayId = 3, injector = injector).tapAt(PixelPoint(10f, 10f), long = false),
+                actuator(
+                    displayId = 3,
+                    injector = injector,
+                ).tapAt(PixelPoint(10f, 10f), long = false, look = LastLook.NONE),
             )
             assertEquals(3, injector.strokes.single().first)
             assertEquals(
                 Actuator.Result.NotDone("the tap gesture was not accepted by the system"),
-                actuator().tapAt(PixelPoint(10f, 10f), long = false),
+                actuator().tapAt(PixelPoint(10f, 10f), long = false, look = LastLook.NONE),
             )
         }
 
@@ -343,14 +362,17 @@ class ActuatorTest {
             val injector = RecordingInjector(accept = true)
             val actuator = actuator(injector = injector, ownAt = { it.x <= 500f })
 
-            assertEquals(Actuator.Result.Refused, actuator.tapAt(PixelPoint(10f, 10f), long = false))
+            assertEquals(
+                Actuator.Result.Refused,
+                actuator.tapAt(PixelPoint(10f, 10f), long = false, look = LastLook.NONE),
+            )
             assertEquals(Actuator.Result.Refused, actuator.swipe(PixelPoint(10f, 900f), PixelPoint(900f, 900f), 300))
             assertEquals(Actuator.Result.Refused, actuator.scroll(null, Direction.DOWN))
             assertTrue(host.gestures.isEmpty())
             assertTrue(injector.strokes.isEmpty())
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.GESTURE),
-                actuator.tapAt(PixelPoint(900f, 900f), long = false),
+                actuator.tapAt(PixelPoint(900f, 900f), long = false, look = LastLook.NONE),
             )
         }
 }

@@ -1,0 +1,4 @@
+tap a point; another app's window comes up after the check: stale: MOVED
+tap a point; the keyboard comes up after the check: stale: KEYBOARD
+tap a point; the system cancels the gesture and another app's window comes up: stale: MOVED
+tap a point; the gesture is not answered in time and another app's window comes up: failed: the tap gesture did not end in time, so it may have happened; what lies at that point changed since, so it was not made again. Look at the screen before trying again

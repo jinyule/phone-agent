@@ -293,17 +293,15 @@ internal object ScreenReader {
      * windows that take none are not given to accessibility services at all. Each one's
      * [TouchWindow.area] is its region on the screen (API 30), the part of it that takes touches
      * and is not under a window above, holes left open; when the system gives an empty region with
-     * non-empty bounds, its bounds. [packages] are the packages already read, by window id; the
-     * others' roots are read here.
+     * non-empty bounds, its bounds. Each one's package is [packageOf] it.
      */
     fun touchWindows(
         windows: List<AccessibilityWindowInfo>,
-        packages: Map<Int, String?> = emptyMap(),
+        packageOf: (AccessibilityWindowInfo) -> String?,
     ): List<TouchWindow> =
         windows.sortedByDescending { it.layer }.map { window ->
             val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-            val pkg = if (window.id in packages) packages[window.id] else window.root?.packageName?.toString()
-            TouchWindow(window.id, areaOf(window), keyboard, pkg)
+            TouchWindow(window.id, areaOf(window), keyboard, packageOf(window))
         }
 
     private fun areaOf(window: AccessibilityWindowInfo): Region {
@@ -373,7 +371,10 @@ internal object ScreenReader {
                     top = TopWindows(topWindow, appOnTop?.let { AppOnTop(packages[it.id]) }),
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
-                    touch = touchWindows(windows, packages),
+                    touch =
+                        touchWindows(windows) {
+                            if (it.id in packages) packages[it.id] else it.root?.packageName?.toString()
+                        },
                 ),
         )
     }

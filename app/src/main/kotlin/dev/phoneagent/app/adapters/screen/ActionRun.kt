@@ -75,6 +75,9 @@ internal class ActionRun(
     private val resized: Boolean =
         compareWith?.touch?.let { it.widthPx != geometry.width || it.heightPx != geometry.height } == true
 
+    /** The windows at a touch's pixel, looked at again just before it is made ([PointCheck.lastLook]). */
+    private val look = LastLook { PointCheck.lastLook(before, host.windowsOn(displayId), it) }
+
     /** Performs [action] aimed at [aim]. */
     suspend fun perform(
         action: UiAction,
@@ -122,7 +125,7 @@ internal class ActionRun(
             is UiAction.Tap -> {
                 // A tap by ref is a press ([press]); a tap always has a target.
                 val pixel = (aim as? Aim.AtPixel)?.pixel ?: error("a tap here is at a pixel")
-                actuator.tapAt(pixel, action.long)
+                actuator.tapAt(pixel, action.long, look)
             }
 
             is UiAction.Scroll -> {
@@ -197,7 +200,7 @@ internal class ActionRun(
                         WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
                             host.windowsOn(displayId)
                         }
-                    val result = actuator.tap(press.center, press.element?.node, action.long, probe)
+                    val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
                     finish(result, watch, timings.settleCapMs)
                 }
             }
@@ -339,7 +342,14 @@ internal class ActionRun(
         watch: ChangeWatch,
         settleMs: Long,
     ): ActionOutcome {
-        if (result == Actuator.Result.Refused) return Outcomes.OWN_UI
+        // Nothing was touched: nothing to wait for or read back.
+        val untouched =
+            when (result) {
+                Actuator.Result.Refused -> Outcomes.OWN_UI
+                is Actuator.Result.Stale -> Outcomes.stale(result.reason)
+                is Actuator.Result.Done, is Actuator.Result.NotDone -> null
+            }
+        if (untouched != null) return untouched
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
@@ -359,8 +369,8 @@ internal class ActionRun(
                 )
             }
 
-            Actuator.Result.Refused -> {
-                error("refusals return before the display is read")
+            Actuator.Result.Refused, is Actuator.Result.Stale -> {
+                error("refusals and stale touches return before the display is read")
             }
         }
     }

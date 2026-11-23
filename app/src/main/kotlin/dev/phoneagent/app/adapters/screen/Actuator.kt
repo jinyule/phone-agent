@@ -2,6 +2,7 @@ package dev.phoneagent.app.adapters.screen
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
@@ -61,6 +62,14 @@ internal class Actuator(
 
         /** Not performed: it would have touched this app's own UI. */
         data object Refused : Result
+
+        /**
+         * Not performed: a look just before the touch ([LastLook]) found it would no longer reach
+         * what was checked, for [reason].
+         */
+        data class Stale(
+            val reason: StaleReason,
+        ) : Result
     }
 
     /** Which fallback level performed an action. */
@@ -87,9 +96,10 @@ internal class Actuator(
         press: AccessibilityNodeInfo?,
         long: Boolean,
         probe: ClickProbe,
+        look: LastLook,
     ): Result {
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
-        if (press == null) return tapAt(center, long)
+        if (press == null) return tapAt(center, long, look)
         val asked = probe.nowMs()
         val clicked = press.performAction(action)
         val answeredInMs = probe.nowMs() - asked
@@ -120,13 +130,18 @@ internal class Actuator(
         }
     }
 
-    /** Taps (or long-presses) the pixel [point] with a gesture. */
+    /**
+     * Taps (or long-presses) the pixel [point] with a gesture, after [look] found it still
+     * reaches what was checked there, just before the touch and again before the helper makes it
+     * for a gesture the system did not complete.
+     */
     suspend fun tapAt(
         point: PixelPoint,
         long: Boolean,
+        look: LastLook,
     ): Result {
         val hold = if (long) timings.longPressMs else timings.tapMs
-        return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap")
+        return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap", look)
     }
 
     /** Swipes from [from] to [to] in [durationMs]. */
@@ -221,39 +236,36 @@ internal class Actuator(
             }
         }
 
+    /**
+     * Makes [stroke] by the first level that takes it: an accessibility gesture, else the helper.
+     * A [look] is taken just before the first level, and again before the helper makes a stroke
+     * the system did not complete as a gesture: one that finds the touch would no longer reach
+     * what was checked makes no touch. A gesture the system cancelled made no tap, so the result
+     * is [Result.Stale]; one that did not end in time may have, so the result says so.
+     */
     private suspend fun gesture(
         stroke: Stroke,
         what: String,
+        look: LastLook = LastLook.NONE,
     ): Result {
-        if (ownAt(stroke.points.first())) return Result.Refused
+        val start = stroke.points.first()
+        val held = if (ownAt(start)) Result.Refused else look.at(start)?.let { stale(what, start, it) }
+        if (held != null) return held
         // The agent display takes no accessibility gesture, only the helper's injection.
-        val dispatched =
-            !agentDisplay &&
+        val sent =
+            if (agentDisplay) {
+                false
+            } else {
                 withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
                     host.dispatchStrokes(displayId, listOf(stroke))
-                } == true
+                }
+            }
+        val again = if (sent != true && !agentDisplay && injector != null) look.at(start) else null
         return when {
-            dispatched -> {
-                Result.Done(Via.GESTURE)
-            }
-
-            injector?.stroke(displayId, stroke) == true -> {
-                Result.Done(Via.INJECTED)
-            }
-
-            agentDisplay && injector == null -> {
-                Result.NotDone(
-                    "the $what needs the privileged helper on the background display",
-                )
-            }
-
-            agentDisplay -> {
-                Result.NotDone("the privileged helper did not inject the $what")
-            }
-
-            else -> {
-                Result.NotDone("the $what gesture was not accepted by the system")
-            }
+            sent == true -> Result.Done(Via.GESTURE)
+            again != null -> notMadeAgain(what, start, again, timedOut = sent == null)
+            injector?.stroke(displayId, stroke) == true -> Result.Done(Via.INJECTED)
+            else -> notInjected(what, agentDisplay, helper = injector != null)
         }
     }
 
@@ -273,6 +285,69 @@ internal class Actuator(
     private companion object {
         /** HOME on the agent display (WP14 D16): there is no launcher there, the model switches apps itself. */
         const val NO_HOME = "there is no home screen on the background display; use phone_launch to switch apps"
+    }
+}
+
+/**
+ * A [what] the system did not complete as a gesture, not made by the helper since what lies at
+ * [at] changed ([reason]): stale when the system cancelled it, as it made no touch; when it
+ * [timedOut], it may have happened, and the result says so.
+ */
+private fun notMadeAgain(
+    what: String,
+    at: PixelPoint,
+    reason: StaleReason,
+    timedOut: Boolean,
+): Actuator.Result =
+    if (timedOut) {
+        Actuator.Result.NotDone(
+            "the $what gesture did not end in time, so it may have happened; what lies at that " +
+                "point changed since, so it was not made again. Look at the screen before trying again",
+        )
+    } else {
+        stale(what, at, reason)
+    }
+
+/**
+ * A [what] neither the system nor the helper made, on the agent display when [agentDisplay];
+ * [helper] when there is one.
+ */
+private fun notInjected(
+    what: String,
+    agentDisplay: Boolean,
+    helper: Boolean,
+): Actuator.Result.NotDone =
+    Actuator.Result.NotDone(
+        when {
+            agentDisplay && !helper -> "the $what needs the privileged helper on the background display"
+            agentDisplay -> "the privileged helper did not inject the $what"
+            else -> "the $what gesture was not accepted by the system"
+        },
+    )
+
+/** Logs that the [what] at [at] is stale just before it, for [reason], and says so. */
+private fun stale(
+    what: String,
+    at: PixelPoint,
+    reason: StaleReason,
+): Actuator.Result {
+    // Only the pixel and the reason: nothing of what the screen shows.
+    Log.i(AndroidScreen.TAG, "the $what at (${at.x.toInt()},${at.y.toInt()}) is stale just before it: $reason")
+    return Actuator.Result.Stale(reason)
+}
+
+/**
+ * A look at the display just before a touch at a pixel is made ([Actuator.tapAt]): why it must
+ * not be made now, or `null`.
+ */
+internal fun interface LastLook {
+    /** Why a touch at [pixel] must not be made now, or `null`. */
+    fun at(pixel: PixelPoint): StaleReason?
+
+    /** Ways to look. */
+    companion object {
+        /** No look: the touch is made. */
+        val NONE: LastLook = LastLook { null }
     }
 }
 

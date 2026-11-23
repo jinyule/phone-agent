@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.screen
 
+import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
@@ -94,6 +95,26 @@ internal object PointCheck {
                 same && sameWindow && (then.isNotEmpty() || sameFallback(screen, read, touch))
             }
         return if (holds) null else StaleReason.MOVED
+    }
+
+    /**
+     * Why a touch at [pixel] must not be made now, looked at just before it is made: the window it
+     * would go to among [windows], the display's windows now, is not the one it goes to on [read]
+     * (MOVED), or is the soft keyboard (KEYBOARD); `null` when it is the same. Only the windows are
+     * looked at, not what they hold, so the look is quick; what changed inside the same window
+     * since [read] is not seen.
+     */
+    fun lastLook(
+        read: TreeRead,
+        windows: List<AccessibilityWindowInfo>,
+        pixel: PixelPoint,
+    ): StaleReason? {
+        val now = TouchWindows.hit(ScreenReader.touchWindows(windows) { null }, pixel)
+        return when {
+            now?.keyboard == true -> StaleReason.KEYBOARD
+            now == null || now.id != TouchWindows.hit(read.touchWindows, pixel)?.id -> StaleReason.MOVED
+            else -> null
+        }
     }
 
     /**

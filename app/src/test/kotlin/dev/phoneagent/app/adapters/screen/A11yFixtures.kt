@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Size
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.robolectric.Shadows.shadowOf
@@ -109,6 +110,9 @@ internal class FakeHost(
     /** Called after every gesture, e.g. to change the tree as the app would. */
     var onGesture: () -> Unit = {}
 
+    /** How long a gesture takes to be answered, after [onGesture]. */
+    var gestureAnswerMs: Long = 0
+
     /** Called each time [events] is read, before it is returned. */
     var onEvents: () -> Unit = {}
 
@@ -128,6 +132,7 @@ internal class FakeHost(
     ): Boolean {
         gestures += displayId to strokes
         onGesture()
+        delay(gestureAnswerMs)
         return acceptGestures
     }
 
