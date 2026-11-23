@@ -160,7 +160,7 @@ internal object SpillSelfCheck {
         val start = TimeSource.Monotonic.markNow()
         val outcome =
             try {
-                watched.act(UiAction.Scroll(null, direction), null)
+                watched.act(UiAction.Scroll(null, direction), null, judged = null)
             } finally {
                 holding?.holdMs = 0
             }

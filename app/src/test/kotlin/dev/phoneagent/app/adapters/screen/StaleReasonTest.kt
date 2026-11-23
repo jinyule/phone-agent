@@ -37,7 +37,7 @@ class StaleReasonTest {
         ref: String,
     ): StaleReason {
         ShadowLog.clear()
-        val outcome = port.act(UiAction.Tap(Target.Ref(ElementRef(ref))), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(ElementRef(ref))), planned.id, judged = null)
         val reason = (outcome.status as ActionOutcome.Status.StaleRef).reason
         assertEquals(ActionOutcome.Effect.UNKNOWN, outcome.effect)
         assertTrue("nothing touched", host.gestures.isEmpty())

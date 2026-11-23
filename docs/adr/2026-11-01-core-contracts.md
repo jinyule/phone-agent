@@ -287,9 +287,9 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 
 执行器按计划快照 `on` 找回目标、对齐按压目标，PolicyEngine 判的却是 `PolicyContext.screen`。普通流程里两者是同一屏（带 ref 的调用必须用最新一屏，`call.stale_screen`）；批准后复核时 policy 判的是新读的 S′。S′ 之后屏幕又变回 S 的话，执行器在 S 上对齐成功，按到的却可能是 policy 在 S′ 上没判过的元素。所以端口要知道放行用的是哪一屏：
 
-- `ScreenPort.act` 加参数 `judged: SnapshotId? = null`：PolicyEngine 放行这次动作时判的那一屏，policy 没有屏可判时为 null。runtime 总是传：Gate 放行时把判定用的屏随调用交出（`Ruling.Run.judged`），这个调用的 `RecordingScreen` 把它带进每一次 `act`，工具自己传的值不算。端口怎么用它见 phase1 §3.3"对齐的前提"。
+- `ScreenPort.act` 加参数 `judged: SnapshotId?`，没有默认值：PolicyEngine 放行这次动作时判的那一屏，policy 没有屏可判时为 null。runtime 总是传：Gate 放行时把判定用的屏随调用交出（`Ruling.Run.judged`），这个调用的 `RecordingScreen` 把它带进每一次 `act`，工具自己传的值不算。端口怎么用它见 phase1 §3.3"对齐的前提"。
 - 不记进日志，v1 格式不变，因为日志推得出来：看 `tool/started.verdictSeq` 指向的那条 Allow。它是这个调用的第一次判定时，`judged` 就是那次判定的 `PolicyContext.screen`，也就是它之前记的最新一屏（`latestSnapshot`）；否则调用经过批准，`judged` 是这条 Allow 和这个调用前一次判定之间记在调用名下的 `screen/snapshot`（复核读的 S′），没有这一条（复核没读到屏）就是 null。测试钉住"日志推出来的屏 = 实际传给 `act` 的屏"。
-- 默认值 null 只留给不经过 Gate 的调用方（测试、调试自检）；包在端口外面的适配器原样转交收到的值。null 时端口只按 `on` 判，和以前一样。
+- 不给默认值，免得新的调用方不知不觉漏传：不经过 Gate 的调用方（测试、调试自检）显式传 null，工具也传 null（由 runtime 换成判定用的屏）；包在端口外面的适配器原样转交收到的值。null 时端口只按 `on` 判，和以前一样。
 
 ## Alternatives considered
 

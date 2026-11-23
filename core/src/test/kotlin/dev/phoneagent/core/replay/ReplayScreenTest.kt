@@ -140,7 +140,7 @@ class ReplayScreenTest {
     @Test
     fun `an action returns its outcome with the after tree re-analyzed and the diff as recorded`() =
         runTest {
-            val outcome = acting().act(tap, ReplaySamples.snapshot.id)
+            val outcome = acting().act(tap, ReplaySamples.snapshot.id, judged = null)
             assertEquals(moved.copy(after = after.copy(fingerprint = "now-1", quality = TreeQuality.SPARSE)), outcome)
         }
 
@@ -149,7 +149,9 @@ class ReplayScreenTest {
         runTest {
             val screen = acting()
             val message =
-                failure(screen) { screen.act(UiAction.Tap(Target.Ref(ElementRef("e3"))), ReplaySamples.snapshot.id) }
+                failure(
+                    screen,
+                ) { screen.act(UiAction.Tap(Target.Ref(ElementRef("e3"))), ReplaySamples.snapshot.id, judged = null) }
             assertTrue("the recording did" in message, message)
         }
 
@@ -157,7 +159,7 @@ class ReplayScreenTest {
     fun `the same action on another snapshot fails`() =
         runTest {
             val screen = acting()
-            failure(screen) { screen.act(tap, SnapshotId("s9")) }
+            failure(screen) { screen.act(tap, SnapshotId("s9"), judged = null) }
         }
 
     @Test
@@ -273,7 +275,7 @@ class ReplayScreenTest {
     fun `a step that hung waits until cancelled`() =
         runTest {
             val screen = acting(DeviceResult.Hangs)
-            val acting = async { screen.act(tap, ReplaySamples.snapshot.id) }
+            val acting = async { screen.act(tap, ReplaySamples.snapshot.id, judged = null) }
             advanceUntilIdle()
             assertTrue(acting.isActive)
             acting.cancel()
@@ -289,7 +291,7 @@ class ReplayScreenTest {
     fun `a mismatch fails the consumption check too`() =
         runTest {
             val screen = acting()
-            failure(screen) { screen.act(tap, SnapshotId("s9")) }
+            failure(screen) { screen.act(tap, SnapshotId("s9"), judged = null) }
             val message = assertThrows<AssertionError> { screen.assertConsumed() }.message.orEmpty()
             assertTrue("call-1 op 1: the recording did" in message, message)
         }

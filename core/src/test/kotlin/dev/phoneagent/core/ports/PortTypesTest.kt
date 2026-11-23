@@ -250,7 +250,10 @@ class PortTypesTest {
             port.frame()
             assertEquals(listOf(SnapshotOptions(), 1280 to false), seen)
             assertEquals(ActionOutcome.Effect.NEW_APP, port.launch(LaunchTarget.App("a.b")).effect)
-            assertEquals(ActionOutcome.Effect.NO_CHANGE, port.act(UiAction.Key(SystemKey.HOME), null).effect)
+            assertEquals(
+                ActionOutcome.Effect.NO_CHANGE,
+                port.act(UiAction.Key(SystemKey.HOME), null, judged = null).effect,
+            )
             assertFalse(port.awaitChange(10))
         }
 

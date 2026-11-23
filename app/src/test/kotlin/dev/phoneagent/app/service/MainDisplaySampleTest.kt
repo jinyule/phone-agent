@@ -101,7 +101,7 @@ class MainDisplaySampleTest {
             val planned = port.snapshot(SnapshotOptions())
             refreshRate(15f)
 
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.NAVIGATE to null, decide(planned))
             assertEquals(ActionOutcome.Status.Failed(SAMPLED_SLOWER), outcome.status)
@@ -142,7 +142,7 @@ class MainDisplaySampleTest {
             sampleKnown = true
             refreshRate(15f)
 
-            val outcome = port.act(held, snapshot.id)
+            val outcome = port.act(held, snapshot.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(MAIN_DISPLAY), fake.gestures.map { it.first })
@@ -157,7 +157,7 @@ class MainDisplaySampleTest {
             refreshRate(60f)
 
             val planned = port.snapshot(SnapshotOptions())
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.DELETE to ConfirmReason.DELETE, decide(planned))
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -173,7 +173,7 @@ class MainDisplaySampleTest {
             val planned = port.snapshot(SnapshotOptions())
             refreshRate(15f)
 
-            val outcome = port.act(held, planned.id)
+            val outcome = port.act(held, planned.id, judged = null)
 
             assertEquals(IntentKind.NAVIGATE to null, decide(planned))
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -199,7 +199,7 @@ class MainDisplaySampleTest {
         sampleKnown = true
         refreshRate(now)
         val gestures = fake.gestures.size
-        val outcome = port.act(held, snapshot.id)
+        val outcome = port.act(held, snapshot.id, judged = null)
         return outcome.status to fake.gestures.size - gestures
     }
 

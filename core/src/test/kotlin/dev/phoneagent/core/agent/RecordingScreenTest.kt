@@ -139,7 +139,7 @@ class RecordingScreenTest {
         runTest {
             val seen = screen.snapshot()
             val back = UiAction.Key(SystemKey.BACK)
-            val acted = screen.act(back, on = SnapshotId("s1"))
+            val acted = screen.act(back, on = SnapshotId("s1"), judged = null)
             val target = LaunchTarget.App("com.example.chat")
             val launched = screen.launch(target)
             assertEquals(
@@ -273,7 +273,7 @@ class RecordingScreenTest {
                     screen(
                         ScriptedScreen(s1).answers(outcome),
                         ScriptedPolicy(refuse),
-                    ).act(UiAction.Key(SystemKey.BACK), null)
+                    ).act(UiAction.Key(SystemKey.BACK), null, judged = null)
                 val expected = ActionOutcome(shown, Effect.CHANGED, s2.withheld(), diff = null)
                 if (acted != expected) wrong += "$status: $acted"
             }
@@ -311,7 +311,10 @@ class RecordingScreenTest {
                 Status.Ok to Status.Ok,
             )) {
                 val outcome = ActionOutcome(status, Effect.UNKNOWN, after = null)
-                val acted = screen(ScriptedScreen(s1).answers(outcome)).act(UiAction.Key(SystemKey.BACK), null)
+                val acted =
+                    screen(
+                        ScriptedScreen(s1).answers(outcome),
+                    ).act(UiAction.Key(SystemKey.BACK), null, judged = null)
                 if (acted != ActionOutcome(shown, Effect.UNKNOWN)) wrong += "$status: $acted"
             }
             assertEquals(emptyList<String>(), wrong)
@@ -327,7 +330,10 @@ class RecordingScreenTest {
             val diff = ScreenDiff(SnapshotId("s1"), ocrRemoved = s1.ocr!!)
             val outcome = ActionOutcome(Status.Failed("MARK_FAILED"), Effect.CHANGED, s2, diff)
 
-            val acted = screen(ScriptedScreen(s1).answers(outcome)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"))
+            val acted =
+                screen(
+                    ScriptedScreen(s1).answers(outcome),
+                ).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"), judged = null)
 
             assertEquals(outcome, acted)
         }
@@ -344,7 +350,7 @@ class RecordingScreenTest {
                 val acted =
                     screen(
                         ScriptedScreen(s1).answers(outcome),
-                    ).act(UiAction.Key(SystemKey.BACK), SnapshotId(base))
+                    ).act(UiAction.Key(SystemKey.BACK), SnapshotId(base), judged = null)
                 assertEquals(outcome.copy(diff = null), acted, base)
             }
         }
@@ -359,7 +365,10 @@ class RecordingScreenTest {
             val outcome =
                 ActionOutcome(Status.Ok, Effect.CHANGED, s2, ScreenDiff(SnapshotId("s1"), ocrRemoved = s1.ocr!!))
 
-            val acted = screen(ScriptedScreen(s1).answers(outcome)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"))
+            val acted =
+                screen(
+                    ScriptedScreen(s1).answers(outcome),
+                ).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"), judged = null)
 
             assertEquals(outcome.copy(diff = null), acted)
         }
@@ -383,8 +392,14 @@ class RecordingScreenTest {
             val onS1 = ActionOutcome(Status.Ok, Effect.CHANGED, s2, ScreenDiff(SnapshotId("s1"), ocrRemoved = s1.ocr!!))
             val onS4 = onS1.copy(diff = ScreenDiff(SnapshotId("s4"), ocrRemoved = s1.ocr))
 
-            val kept = screen(ScriptedScreen(s1).answers(onS1)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"))
-            val dropped = screen(ScriptedScreen(s1).answers(onS4)).act(UiAction.Key(SystemKey.BACK), SnapshotId("s4"))
+            val kept =
+                screen(
+                    ScriptedScreen(s1).answers(onS1),
+                ).act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"), judged = null)
+            val dropped =
+                screen(
+                    ScriptedScreen(s1).answers(onS4),
+                ).act(UiAction.Key(SystemKey.BACK), SnapshotId("s4"), judged = null)
 
             assertEquals(onS1, kept)
             assertEquals(onS4.copy(diff = null), dropped)
@@ -418,7 +433,7 @@ class RecordingScreenTest {
             val calls: List<Pair<String, suspend () -> Any?>> =
                 listOf(
                     "snapshot" to { screen.snapshot() },
-                    "act" to { screen.act(UiAction.Key(SystemKey.BACK), SnapshotId("s1")) },
+                    "act" to { screen.act(UiAction.Key(SystemKey.BACK), SnapshotId("s1"), judged = null) },
                     "launch" to { screen.launch(LaunchTarget.App("com.tencent.mm")) },
                     "framedSnapshot" to { screen.framedSnapshot(SnapshotOptions(), maxEdge = 720, som = false) },
                     "awaitChange" to { screen.awaitChange(100) },
@@ -454,7 +469,7 @@ class RecordingScreenTest {
             log.failOn = ScreenJudged::class.java
 
             assertThrows<IOException> { screen.snapshot() }
-            assertThrows<IOException> { screen.act(UiAction.Key(SystemKey.BACK), null) }
+            assertThrows<IOException> { screen.act(UiAction.Key(SystemKey.BACK), null, judged = null) }
             assertEquals(listOf(ScreenObserved::class, ScreenActed::class), recorded.map { it::class })
         }
 
@@ -657,7 +672,10 @@ class RecordingScreenTest {
             val back = UiAction.Key(SystemKey.BACK)
             val target = LaunchTarget.App("com.example.chat")
 
-            assertSame(failure, assertThrows<IllegalStateException> { screen.act(back, on = SnapshotId("s1")) })
+            assertSame(
+                failure,
+                assertThrows<IllegalStateException> { screen.act(back, on = SnapshotId("s1"), judged = null) },
+            )
             assertSame(failure, assertThrows<IllegalStateException> { screen.launch(target) })
             val outcome =
                 ActionOutcome(
@@ -686,7 +704,7 @@ class RecordingScreenTest {
             val screen = screen(broken)
 
             val back = UiAction.Key(SystemKey.BACK)
-            assertSame(bug, assertThrows<AssertionError> { screen.act(back, on = null) })
+            assertSame(bug, assertThrows<AssertionError> { screen.act(back, on = null, judged = null) })
             val unfinished = ActionOutcome(Status.Failed("did not finish"), Effect.UNKNOWN)
             assertEquals(listOf(ScreenActed(c1, null, back, unfinished)), recorded)
         }

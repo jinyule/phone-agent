@@ -189,11 +189,11 @@ class RecordingRoundTripTest {
             device.onAct = { _, _ -> throw IOException("connection reset") }
             val (records, override) =
                 recorded { screen ->
-                    assertThrows<IOException> { screen.act(tap, Screens.CHAT.id) }
+                    assertThrows<IOException> { screen.act(tap, Screens.CHAT.id, judged = null) }
                 }
             val failed = (records.last().event as ScreenActed).outcome.status
             assertEquals(ActionOutcome.Status.Failed(DeviceScript.THREW + IOException::class.java.name), failed)
-            val error = assertThrows<IOException> { replay(records, override).act(tap, Screens.CHAT.id) }
+            val error = assertThrows<IOException> { replay(records, override).act(tap, Screens.CHAT.id, judged = null) }
             assertEquals("connection reset", error.message)
         }
 
@@ -202,12 +202,14 @@ class RecordingRoundTripTest {
         runTest {
             device.onAct = { _, _ -> throw CancellationException("stopped") }
             val (records, override) =
-                recorded { screen -> assertThrows<CancellationException> { screen.act(tap, Screens.CHAT.id) } }
+                recorded { screen ->
+                    assertThrows<CancellationException> { screen.act(tap, Screens.CHAT.id, judged = null) }
+                }
             val failed = (records.last().event as ScreenActed).outcome.status
             assertEquals(ActionOutcome.Status.Failed(DeviceScript.UNFINISHED), failed)
             assertEquals(emptyList<DeviceFact>(), override.device, "the log says it all")
             val screen = replay(records, override)
-            val acting = async(start = CoroutineStart.UNDISPATCHED) { screen.act(tap, Screens.CHAT.id) }
+            val acting = async(start = CoroutineStart.UNDISPATCHED) { screen.act(tap, Screens.CHAT.id, judged = null) }
             advanceUntilIdle()
             assertTrue(acting.isActive)
             acting.cancel()
@@ -423,7 +425,11 @@ class RecordingRoundTripTest {
     fun `an exception replay cannot rebuild fails the recording`() =
         runTest {
             device.onAct = { _, _ -> throw UnsupportedOperationException("x") }
-            assertThrows<IllegalArgumentException> { recorded { screen -> screen.act(tap, Screens.CHAT.id) } }
+            assertThrows<IllegalArgumentException> {
+                recorded { screen ->
+                    screen.act(tap, Screens.CHAT.id, judged = null)
+                }
+            }
         }
 
     private companion object {

@@ -73,7 +73,7 @@ class OwnUiGuardTest {
                     UiAction.Key(SystemKey.ENTER),
                     UiAction.Scroll(null, Direction.DOWN),
                     UiAction.Type(null, "x"),
-                ).associateWith { port.act(it, on = null).status }
+                ).associateWith { port.act(it, on = null, judged = null).status }
 
             outcomes.forEach { (action, status) -> assertEquals("$action", refused, status) }
             assertTrue("no global action", host.globalActions.isEmpty())
@@ -93,7 +93,7 @@ class OwnUiGuardTest {
             FocusShadow.focused = theirs
             host.show(theirs)
 
-            val outcome = mainPort(host).act(UiAction.Key(SystemKey.ENTER), on = null)
+            val outcome = mainPort(host).act(UiAction.Key(SystemKey.ENTER), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(AccessibilityAction.ACTION_IME_ENTER.id), theirs.log.ids)
@@ -108,7 +108,7 @@ class OwnUiGuardTest {
                 window(node("android.widget.FrameLayout", Rect(0, 0, 1000, 400), OWN).with(field), id = 2, layer = 5)
             host.show(button("Send", Rect(0, 1000, 500, 1100)), extra = listOf(own))
 
-            val outcome = mainPort(host).act(UiAction.Key(SystemKey.ENTER), on = null)
+            val outcome = mainPort(host).act(UiAction.Key(SystemKey.ENTER), on = null, judged = null)
 
             assertEquals(refused, outcome.status)
             assertTrue(field.log.actions.isEmpty())
@@ -132,7 +132,7 @@ class OwnUiGuardTest {
         runTest {
             appUnderOwnWindow(focused = 1)
 
-            val outcome = mainPort(host).act(UiAction.Key(SystemKey.BACK), on = null)
+            val outcome = mainPort(host).act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(listOf(AccessibilityService.GLOBAL_ACTION_BACK), host.globalActions)
@@ -153,7 +153,7 @@ class OwnUiGuardTest {
             listOf(app, own).forEach { shadowOf(it).setFocused(it.id == 2) }
             host.windows = mapOf(0 to listOf(app, own))
 
-            val outcome = mainPort(host).act(UiAction.Scroll(null, Direction.DOWN), on = null)
+            val outcome = mainPort(host).act(UiAction.Scroll(null, Direction.DOWN), on = null, judged = null)
 
             assertEquals(refused, outcome.status)
             assertTrue("no node action", list.log.actions.isEmpty())
@@ -180,7 +180,7 @@ class OwnUiGuardTest {
             shadowOf(own).setBoundsInScreen(strip)
             host.show(button("Send", Rect(0, 1000, 500, 1100)), extra = listOf(own))
 
-            val outcome = mainPort(host).act(UiAction.Tap(Target.Point(950, 962)), on = null)
+            val outcome = mainPort(host).act(UiAction.Tap(Target.Point(950, 962)), on = null, judged = null)
 
             assertEquals(refused, outcome.status)
             assertTrue("no gesture", host.gestures.isEmpty())
@@ -191,7 +191,7 @@ class OwnUiGuardTest {
         runTest {
             appUnderOwnWindow(focused = 2)
 
-            val outcome = mainPort(host).act(UiAction.Key(SystemKey.HOME), on = null)
+            val outcome = mainPort(host).act(UiAction.Key(SystemKey.HOME), on = null, judged = null)
 
             assertEquals(refused, outcome.status)
             assertTrue(host.globalActions.isEmpty())

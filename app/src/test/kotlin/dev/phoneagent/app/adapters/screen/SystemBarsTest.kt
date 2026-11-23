@@ -85,7 +85,7 @@ class SystemBarsTest {
             val planned = port.snapshot()
             host.onGesture = { showApp("10:09") }
 
-            val outcome = port.act(UiAction.Tap(Target.Point(800, 525)), planned.id)
+            val outcome = port.act(UiAction.Tap(Target.Point(800, 525)), planned.id, judged = null)
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
         }

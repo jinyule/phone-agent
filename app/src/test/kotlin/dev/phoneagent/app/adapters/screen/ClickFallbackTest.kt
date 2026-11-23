@@ -52,7 +52,7 @@ class ClickFallbackTest {
             val port = mainPort(host)
             val s1 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id, judged = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
@@ -69,7 +69,7 @@ class ClickFallbackTest {
             val port = mainPort(host)
             val s1 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id, judged = null)
 
             assertEquals(refused, outcome.status)
             assertEquals(ActionOutcome.Effect.UNKNOWN, outcome.effect)
@@ -100,7 +100,7 @@ class ClickFallbackTest {
             val port = mainPort(host)
             val s1 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id, judged = null)
 
             assertEquals("not taken for the click", refused, outcome.status)
             assertTrue("no touch", host.gestures.isEmpty())
@@ -139,7 +139,12 @@ class ClickFallbackTest {
         }
         val port = mainPort(host)
         val s1 = port.snapshot()
-        val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Share" }.ref)), s1.id)
+        val outcome =
+            port.act(
+                UiAction.Tap(Target.Ref(s1.elements.single { it.name == "Share" }.ref)),
+                s1.id,
+                judged = null,
+            )
         assertTrue("no touch", host.gestures.isEmpty())
         assertTrue(
             "Ok or refused: ${outcome.status}",
@@ -290,7 +295,7 @@ class ClickFallbackTest {
             val port = mainPort(host)
             val s1 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id, judged = null)
 
             assertEquals(listOf("Page 2"), outcome.after!!.elements.mapNotNull { it.name })
             assertTrue("no second tap", host.gestures.isEmpty())
@@ -310,7 +315,7 @@ class ClickFallbackTest {
             val port = mainPort(host, system)
             val s1 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.elements.single().ref)), s1.id, judged = null)
 
             val status = outcome.status as ActionOutcome.Status.Failed
             assertTrue(status.reason, status.reason.contains("not repeated"))

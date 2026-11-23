@@ -132,7 +132,13 @@ class TouchWindowTest {
                     host.show(label(), extra = windows)
                     val shot = port.snapshot()
                     val tap = port.act(UiAction.Tap(center), shot.id, shot.id).status
-                    val swipe = port.act(UiAction.Swipe(center, Target.Point(500, 100), 300), shot.id).status
+                    val swipe =
+                        port
+                            .act(
+                                UiAction.Swipe(center, Target.Point(500, 100), 300),
+                                shot.id,
+                                judged = null,
+                            ).status
                     listOf(tap, swipe) to host.gestures.size
                 }
 

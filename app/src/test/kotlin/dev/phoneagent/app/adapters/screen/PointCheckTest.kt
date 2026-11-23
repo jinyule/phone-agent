@@ -313,7 +313,7 @@ class PointCheckTest {
             val planned = port.snapshot()
             ShadowLog.clear()
 
-            val forgottenPlan = port.act(UiAction.Tap(center), SnapshotId("s99"))
+            val forgottenPlan = port.act(UiAction.Tap(center), SnapshotId("s99"), judged = null)
             val forgottenJudged = port.act(UiAction.Tap(center), planned.id, SnapshotId("s99"))
 
             val stale = ActionOutcome.Status.StaleRef(StaleReason.FORGOTTEN)

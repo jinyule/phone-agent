@@ -62,7 +62,7 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val bar = planned.elements.single { it.name == BAR }
 
-            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id, judged = null)
 
             val down =
                 host.gestures
@@ -88,7 +88,7 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val bar = planned.elements.single { it.name == BAR }
 
-            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(bar.ref)), planned.id, judged = null)
 
             val (xs, ys, _) = helper.strokes.single()
             assertEquals("取消", downOn(halves, size, PixelPoint(xs.first().toFloat(), ys.first().toFloat())))
@@ -118,7 +118,7 @@ class RefTouchAimTest {
             val planned = port.snapshot(SnapshotOptions())
             val element = planned.elements.single { it.name == THIN }
 
-            port.act(UiAction.Tap(Target.Ref(element.ref)), planned.id)
+            port.act(UiAction.Tap(Target.Ref(element.ref)), planned.id, judged = null)
 
             val down =
                 host.gestures

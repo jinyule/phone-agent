@@ -100,7 +100,7 @@ class UnreadableChildTest {
             host.show(card("Ada"))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.buttons("Like").single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.buttons("Like").single().ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("the Like on Ada's card is new", s2.buttons("Like").single().ref in s1.refs())
@@ -142,14 +142,17 @@ class UnreadableChildTest {
             val s2 = port.snapshot()
             val (bobs, cys) = s1.buttons("Like")
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(bobs.ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(bobs.ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertNothingTouched()
             // The other row, read in full, and the toolbar outside the list keep their refs.
             assertEquals("Cy's Like", cys.ref, s2.buttons("Like")[1].ref)
             assertEquals("the toolbar's Search", s1.buttons("Search").single().ref, s2.buttons("Search").single().ref)
-            assertEquals(ActionOutcome.Status.Ok, port.act(UiAction.Tap(Target.Ref(cys.ref)), s1.id).status)
+            assertEquals(
+                ActionOutcome.Status.Ok,
+                port.act(UiAction.Tap(Target.Ref(cys.ref)), s1.id, judged = null).status,
+            )
         }
 
     /** A list whose rows have no node of their own: each of [products], then its Add; [hidden] cannot be read. */
@@ -199,7 +202,7 @@ class UnreadableChildTest {
             val s2 = port.snapshot()
             val (kettles, toasters) = s1.buttons("Add")
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(kettles.ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(kettles.ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertNothingTouched()

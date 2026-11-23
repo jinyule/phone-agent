@@ -34,6 +34,8 @@ public interface ScreenPort {
      *
      * [judged] is the snapshot the policy allowed the action on, when the caller knows it; `null`
      * when it does not, or the policy judged no screen. The runtime always passes it (phase1 §3.8).
+     * It has no default, so that no caller leaves it out unawares: a tool passes `null`, which the
+     * runtime replaces, and so do callers outside the Gate (tests, debug self-checks).
      * It is not recorded; the log gives it from the Allow the call's `tool/started` names. When
      * that Allow is the call's first verdict, it is that verdict's `PolicyContext.screen`: the
      * newest screen recorded before it, as the policy context derives it. Else the call was
@@ -43,7 +45,7 @@ public interface ScreenPort {
     public suspend fun act(
         action: UiAction,
         on: SnapshotId?,
-        judged: SnapshotId? = null,
+        judged: SnapshotId?,
     ): ActionOutcome
 
     /** Opens [target] on this surface. */

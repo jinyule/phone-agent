@@ -562,7 +562,12 @@ class PressTargetTest {
                     val target = planned.elements.single { it.resourceId == "label" }
                     host.show(case.acted())
 
-                    val outcome = port.act(UiAction.Tap(Target.Ref(target.ref), long = case.long), planned.id)
+                    val outcome =
+                        port.act(
+                            UiAction.Tap(Target.Ref(target.ref), long = case.long),
+                            planned.id,
+                            judged = null,
+                        )
 
                     val acted = made.filter { it.log.actions.isNotEmpty() }.map { it.viewIdResourceName }
                     wanted += "${case.name} in $detail: ${case.from} -> ${case.to}, $stale, nodes [], gestures 0"

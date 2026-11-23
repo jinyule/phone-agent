@@ -140,7 +140,7 @@ class OmittedNestedListTest {
         val planned = port.snapshot(options)
         val like = planned.elements.single { it.name == "Like" }
         screen.show(cell, after, unreadable)
-        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id, judged = null)
         val touched = screen.touched()
         val likeClickedOnly = screen.likeClickedOnly()
         return Tapped(planned, outcome, outcome.after ?: port.snapshot(options), touched, likeClickedOnly)
@@ -236,7 +236,7 @@ class OmittedNestedListTest {
         val planned = port.snapshot(options)
         val like = planned.elements.single { it.name == "Like" }
         screen.showWindowAroundAListLeftOut(after, unreadable)
-        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id, judged = null)
         val touched = screen.touched()
         val likeClickedOnly = screen.likeClickedOnly()
         return Tapped(planned, outcome, outcome.after ?: port.snapshot(options), touched, likeClickedOnly)

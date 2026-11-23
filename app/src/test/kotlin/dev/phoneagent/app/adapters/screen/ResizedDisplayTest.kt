@@ -44,7 +44,7 @@ class ResizedDisplayTest {
             // Turned, the same cell is at (601.2, 471.42) px, on "删除".
             turn(host, MAIN_DISPLAY, bar(Rect(1200, 420, 2400, 520), Rect(0, 420, 1200, 520)))
 
-            val tap = port.act(UiAction.Tap(Target.Point(250, 436)), planned.id)
+            val tap = port.act(UiAction.Tap(Target.Point(250, 436)), planned.id, judged = null)
 
             assertMoved(tap.status)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
@@ -63,8 +63,13 @@ class ResizedDisplayTest {
             val planned = port.snapshot(SnapshotOptions())
             turn(host, MAIN_DISPLAY, page(LANDSCAPE, clickable = false))
 
-            val swipe = port.act(UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300), planned.id)
-            val long = port.act(UiAction.Tap(Target.Point(500, 500), long = true), on = null)
+            val swipe =
+                port.act(
+                    UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
+                    planned.id,
+                    judged = null,
+                )
+            val long = port.act(UiAction.Tap(Target.Point(500, 500), long = true), on = null, judged = null)
 
             assertMoved(swipe.status)
             assertMoved(long.status)
@@ -81,7 +86,7 @@ class ResizedDisplayTest {
             val view = planned.elements.single { it.name == PAGE }
             turn(host, MAIN_DISPLAY, page(LANDSCAPE, clickable = false))
 
-            val tap = port.act(UiAction.Tap(Target.Ref(view.ref)), planned.id)
+            val tap = port.act(UiAction.Tap(Target.Ref(view.ref)), planned.id, judged = null)
 
             assertMoved(tap.status)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
@@ -107,7 +112,7 @@ class ResizedDisplayTest {
                     UiAction.Tap(Target.Point(250, 436)),
                     UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
                     UiAction.Tap(Target.Ref(view.ref)),
-                ).map { port.act(it, planned.id) }
+                ).map { port.act(it, planned.id, judged = null) }
 
             outcomes.forEach { assertMoved(it.status) }
             assertEquals(0, helper.strokes.size)
@@ -134,7 +139,7 @@ class ResizedDisplayTest {
             val planned = port.snapshot(SnapshotOptions())
             turn(host, MAIN_DISPLAY, page(LANDSCAPE, clickable = false))
 
-            val tap = port.act(UiAction.Tap(Target.Point(250, 436)), planned.id)
+            val tap = port.act(UiAction.Tap(Target.Point(250, 436)), planned.id, judged = null)
 
             assertEquals(null, planned.touch)
             assertTrue("${tap.status}", tap.status !is ActionOutcome.Status.StaleRef)
@@ -151,7 +156,12 @@ class ResizedDisplayTest {
             val turned = page(LANDSCAPE, clickable = true)
             turn(host, MAIN_DISPLAY, turned)
 
-            val tap = port.act(UiAction.Tap(Target.Ref(planned.elements.single { it.name == PAGE }.ref)), planned.id)
+            val tap =
+                port.act(
+                    UiAction.Tap(Target.Ref(planned.elements.single { it.name == PAGE }.ref)),
+                    planned.id,
+                    judged = null,
+                )
 
             assertTrue("${tap.status}", tap.status !is ActionOutcome.Status.StaleRef)
             assertTrue("clicked", turned.clicked)
@@ -207,7 +217,7 @@ class ResizedDisplayTest {
                 UiAction.Tap(Target.Point(250, 436)),
                 UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
                 UiAction.Tap(Target.Ref(view.ref)),
-            ).map { port.act(it, planned.id) }
+            ).map { port.act(it, planned.id, judged = null) }
         return outcomes.map { (it.status as? ActionOutcome.Status.StaleRef)?.reason } to helper.strokes.size - strokes
     }
 

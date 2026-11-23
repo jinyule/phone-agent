@@ -199,7 +199,7 @@ class PressDeviceTest {
         what: String,
     ): Pair<ActionOutcome, Counts> {
         val label = planned.label()
-        val outcome = screen.act(UiAction.Tap(Target.Ref(label.ref), cell.long), planned.id)
+        val outcome = screen.act(UiAction.Tap(Target.Ref(label.ref), cell.long), planned.id, judged = null)
         val counts = countsAtRest()
         log("$what $cell: tap @${label.ref} on ${planned.id}: ${outcome.status} ${outcome.effect} $counts")
         return outcome to counts
@@ -286,7 +286,7 @@ class PressDeviceTest {
                         }
                         val label = planned.label()
                         val target = if (atPoint) label.bounds.center() else Target.Ref(label.ref)
-                        val outcome = screen.act(UiAction.Tap(target), planned.id)
+                        val outcome = screen.act(UiAction.Tap(target), planned.id, judged = null)
                         rest()
                         val after = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
                         val seen = after.counts() to after.touches()

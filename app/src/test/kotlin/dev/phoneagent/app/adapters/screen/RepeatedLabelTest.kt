@@ -87,7 +87,7 @@ class RepeatedLabelTest {
             host.show(cutRow())
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().first().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().first().ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("the residue on the next screen is new", s2.likes().first().ref in s1.refs())
@@ -104,7 +104,7 @@ class RepeatedLabelTest {
             host.show(cutRow(text("Bob", Rect(0, LIST_TOP, 600, LIST_TOP + 60))))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().first().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().first().ref)), s1.id, judged = null)
 
             assertEquals(s1.likes().first().ref, s2.likes().first().ref)
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
@@ -133,7 +133,7 @@ class RepeatedLabelTest {
                 snapshot.elements.first { it.name == "Add" && it.role == ElementRole.BUTTON }
             }
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(add(s1).ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(add(s1).ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("the Lamp's Add is new", add(s2).ref in s1.refs())
@@ -157,7 +157,7 @@ class RepeatedLabelTest {
             host.show(card("Ada"))
             val s2 = port.snapshot()
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().single().ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likes().single().ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse("Ada's Like is new", s2.likes().single().ref in s1.refs())

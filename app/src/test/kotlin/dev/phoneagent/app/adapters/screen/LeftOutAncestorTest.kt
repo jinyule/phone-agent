@@ -250,7 +250,7 @@ class LeftOutAncestorTest {
         // A checkable node between takes the Like's text for its name: the Like is the button.
         val like = planned.elements.single { it.name == "Like" && it.role == ElementRole.BUTTON }
         screen.show(false)
-        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id)
+        val outcome = port.act(UiAction.Tap(Target.Ref(like.ref)), planned.id, judged = null)
         val actions = screen.made.flatMap { it.log.ids }
         val gestures = screen.host.gestures.size
         val fresh = outcome.after ?: port.snapshot(options)

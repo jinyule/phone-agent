@@ -94,7 +94,7 @@ class RefusedPressTest {
         val planned = port.snapshot(SnapshotOptions(detail = cell.detail))
         val text = planned.elements.single { it.resourceId == "label" }
         screen.showPressed()
-        return port.act(UiAction.Tap(Target.Ref(text.ref), cell.long), planned.id)
+        return port.act(UiAction.Tap(Target.Ref(text.ref), cell.long), planned.id, judged = null)
     }
 
     @Test

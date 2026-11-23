@@ -40,7 +40,7 @@ class SpillWatchOwnAppTest {
                 rig.helper.arrivals += inOwnTask
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), rig.moves)
@@ -57,7 +57,7 @@ class SpillWatchOwnAppTest {
                 rig.up(settings)
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), rig.moves)
@@ -75,7 +75,7 @@ class SpillWatchOwnAppTest {
                 rig.up(settings)
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.CHANGED, outcome.effect)
             assertEquals(emptyList<String>(), rig.moves)
@@ -92,7 +92,7 @@ class SpillWatchOwnAppTest {
                 rig.up(settings)
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
@@ -108,7 +108,7 @@ class SpillWatchOwnAppTest {
                 rig.up(settings)
             }
 
-            val outcome = rig.watch(this).act(rig.tap, null)
+            val outcome = rig.watch(this).act(rig.tap, null, judged = null)
 
             assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)

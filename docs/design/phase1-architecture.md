@@ -243,7 +243,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
 interface ScreenPort {
     val surface: SurfaceRef                         // displayId + 类型（AGENT / MAIN）
     suspend fun snapshot(opts: SnapshotOptions = SnapshotOptions()): ScreenSnapshot
-    suspend fun act(action: UiAction, on: SnapshotId?, judged: SnapshotId? = null): ActionOutcome   // judged：policy 放行时判的屏（§3.8）
+    suspend fun act(action: UiAction, on: SnapshotId?, judged: SnapshotId?): ActionOutcome   // judged：policy 放行时判的屏（§3.8），没有默认值
     suspend fun launch(target: LaunchTarget): ActionOutcome   // App / 深链 / 分享 / 白名单系统 intent
     suspend fun frame(maxEdge: Int = 1280, som: Boolean = false): Frame?   // JPEG；som=true 时画编号框；只有 runtime 调（ToolContext.framedSnapshot）
     suspend fun awaitChange(timeoutMs: Long): Boolean          // 事件驱动

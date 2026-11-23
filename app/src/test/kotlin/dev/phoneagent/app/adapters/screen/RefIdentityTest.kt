@@ -51,11 +51,11 @@ class RefIdentityTest {
             val bobLike = s1.likeOf("Bob").ref
             val adaRefs = s1.refsOf("Ada")
 
-            val s2 = port.act(UiAction.Scroll(null, Direction.DOWN), s1.id).after!!
+            val s2 = port.act(UiAction.Scroll(null, Direction.DOWN), s1.id, judged = null).after!!
 
             assertEquals("Bob's Like keeps its ref", bobLike, s2.likeOf("Bob").ref)
             assertTrue("Ada's refs are void, not handed on", adaRefs.none { s2.at(it) != null })
-            val tap = port.act(UiAction.Tap(Target.Ref(bobLike)), s2.id)
+            val tap = port.act(UiAction.Tap(Target.Ref(bobLike)), s2.id, judged = null)
             assertEquals(ActionOutcome.Status.Ok, tap.status)
             assertTrue(feed.likes.getValue("Bob").clicked)
             assertFalse("the ref never names Cy's Like", feed.likes.getValue("Cy").clicked)
@@ -117,7 +117,7 @@ class RefIdentityTest {
             val s1 = port.snapshot()
             host.show(feed.list(listOf("Zed", "Ada", "Bob"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertTrue(feed.likes.values.none { it.clicked })
@@ -134,7 +134,7 @@ class RefIdentityTest {
             val delete = button("OK", Rect(0, 1000, 500, 1100), viewId = "delete")
             host.show(delete)
 
-            val outcome = port.act(UiAction.Tap(s1.ref("OK")), s1.id)
+            val outcome = port.act(UiAction.Tap(s1.ref("OK")), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(delete.clicked)
@@ -149,7 +149,7 @@ class RefIdentityTest {
             val s1 = port.snapshot()
             host.show(feed.list(listOf("Ada"), top = 300))
 
-            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id)
+            val outcome = port.act(UiAction.Tap(Target.Ref(s1.likeOf("Bob").ref)), s1.id, judged = null)
 
             assertStale(outcome.status)
             assertFalse(feed.likes.getValue("Ada").clicked)
@@ -192,7 +192,7 @@ class RefIdentityTest {
             val port = mainPort(host)
             val s1 = port.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
 
-            val tapped = port.act(UiAction.Tap(s1.ref("OK")), s1.id)
+            val tapped = port.act(UiAction.Tap(s1.ref("OK")), s1.id, judged = null)
             val s3 = port.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
 
             assertEquals(ActionOutcome.Effect.NO_CHANGE, tapped.effect)

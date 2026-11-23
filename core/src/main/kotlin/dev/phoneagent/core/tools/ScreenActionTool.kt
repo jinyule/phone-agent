@@ -54,7 +54,8 @@ internal abstract class ScreenActionTool(
         ctx: ToolContext,
     ): ToolResult {
         val screen = ctx.screen ?: return ToolResults.NO_SCREEN
-        return when (val acted = screenCall { screen.act(plan.action, plan.on) }) {
+        // The tool does not know the screen the policy judged; the runtime passes it in place of null.
+        return when (val acted = screenCall { screen.act(plan.action, plan.on, judged = null) }) {
             is ScreenCall.Done -> {
                 val point = (plan.action as? UiAction.Tap)?.target as? Target.Point
                 ToolResults.outcome(plan.done, acted.value, plan.on, presenter, point)
