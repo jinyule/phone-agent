@@ -36,8 +36,10 @@ internal sealed interface CheckReport {
      *
      * @property step which one.
      * @property kind the classified error, or `null` when no request failed.
-     * @property message what went wrong, with the provider's own words (masked by core).
+     * @property message what went wrong, with the provider's own words (masked by core); for a
+     *   [window] that is too small, a fixed sentence with its numbers.
      * @property reason why the key made it fail, or `null`.
+     * @property window the listing's context window for the model when it is the failure, or `null`.
      * @property pastLimit the reply limit the trial reply went past, or `null`; [message] then says
      *   the same in core's English.
      */
@@ -46,6 +48,7 @@ internal sealed interface CheckReport {
         val kind: ModelErrorKind?,
         val message: String,
         val reason: KeyFailure? = null,
+        val window: ShortWindow? = null,
         val pastLimit: PastLimit? = null,
     ) : CheckReport
 
@@ -65,7 +68,7 @@ internal sealed interface CheckReport {
                 result.kind,
                 result.message,
                 result.reason?.let(::keyFailureOf),
-                result.pastLimit,
+                pastLimit = result.pastLimit,
             )
 
         /** The report of an Anthropic Messages result. */
@@ -121,6 +124,26 @@ internal data class ListedEntry(
     val contextTokens: Int? = null,
     val vision: Boolean? = null,
 )
+
+/**
+ * The provider's listing gives [model] a context window ([listed]) smaller than the smallest it
+ * runs with ([floor]): both probe steps passed, but the model cannot be saved, and no other window
+ * replaces the one the provider gives.
+ */
+internal data class ShortWindow(
+    val model: ModelId,
+    val listed: Int,
+    val floor: Long,
+) {
+    /** The failed report it makes: the listing step, no request failed. */
+    fun report(): CheckReport.Failed =
+        CheckReport.Failed(
+            CheckStep.LIST_MODELS,
+            null,
+            "the listing gives $model a context window of $listed; it needs at least $floor",
+            window = this,
+        )
+}
 
 /** Which "test and save" step a [CheckReport] line is about. */
 internal enum class CheckStep {

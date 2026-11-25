@@ -17,6 +17,7 @@ import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.anthropic.AnthropicListedModel
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
@@ -220,6 +221,53 @@ class AnthropicSetupTest {
     }
 
     @Test
+    fun aListedWindowBelowTheFloorFailsTheModelWhateverTheFormSaysAndWritesNothing() {
+        val opus = AnthropicPresets.MAIN_MODEL
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY, lightModel = "")
+        assertEquals(opus.value, claude.mainModel)
+        val forms =
+            mapOf(
+                "no window in the form" to claude,
+                "a window in the form" to claude.copy(contextTokens = 200_000),
+            )
+        // Collected first, so every form that saves something, or fails otherwise, is reported.
+        val seen =
+            forms.mapValues { (_, form) ->
+                val root = temp.newFolder()
+                val checks = listing(opus, FLOOR - 1)
+                val on = ModelServices(root.dir("files"), root.dir("no_backup"), cipher, checks = checks)
+                val outcome = save(form, on)
+                val result = (outcome as? SetupOutcome.Failed)?.checks?.single()?.result as? CheckReport.Failed
+                listOf(
+                    outcome.javaClass.simpleName,
+                    result?.step,
+                    result?.kind,
+                    result?.window,
+                    root.walk().filter { it.isFile }.toList(),
+                    on.state.value,
+                )
+            }
+        val failed =
+            listOf(
+                "Failed",
+                CheckStep.LIST_MODELS,
+                null,
+                ShortWindow(opus, FLOOR - 1, FLOOR.toLong()),
+                emptyList<File>(),
+                SettingsState.Ready(null, emptyMap()),
+            )
+        assertEquals(forms.mapValues { failed }, seen)
+    }
+
+    @Test
+    fun aListedWindowAtTheFloorIsSaved() {
+        val opus = AnthropicPresets.MAIN_MODEL
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY, lightModel = "")
+        val on = ModelServices(files, noBackup, cipher, checks = listing(opus, FLOOR))
+        assertEquals(FLOOR, windowOf(save(claude, on) as SetupOutcome.Saved, opus))
+    }
+
+    @Test
     fun whatTheListingSaysOfImagesComesBeforeThePresetsForAModelThePresetKnows() {
         val light = AnthropicPresets.LIGHT_MODEL
         assertEquals(true, AnthropicPresets.capabilities(light)?.vision)
@@ -257,6 +305,23 @@ class AnthropicSetupTest {
             .single { it.id == model }
             .capabilities.contextTokens
 
+    /** Checks that pass like core's probe with a listing of [model] alone, giving it [window]. */
+    private fun listing(
+        model: ModelId,
+        window: Int,
+    ) = ProviderChecks(anthropic = { _ ->
+        AnthropicCheck { profile, candidate, capabilities ->
+            AnthropicProbeResult.Passed(
+                models = listOf(AnthropicListedModel(model, window)),
+                capabilities = capabilities.copy(verified = setOf(VerifiedCapability.TOOL_CALL)),
+                candidateListed = candidate == model,
+                settings = AnthropicSettings.defaultsFor(profile, candidate),
+            )
+        }
+    })
+
+    private fun File.dir(name: String): File = File(this, name).also { it.mkdir() }
+
     /** A check that passes like core's probe without a listing, and notes what it was given. */
     private fun passing(
         credentials: CredentialResolver,
@@ -288,5 +353,8 @@ class AnthropicSetupTest {
         const val KEY = "sk-test-not-a-real-key"
         const val OTHER_KEY = "sk-test-second-not-a-real-key"
         const val HAIKU_LISTED = 300_000
+
+        /** The smallest window the Claude API's main model runs with: one above where the server compacts. */
+        const val FLOOR = 150_001
     }
 }

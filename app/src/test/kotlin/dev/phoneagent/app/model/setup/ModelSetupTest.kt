@@ -335,16 +335,17 @@ class ModelSetupTest {
     }
 
     @Test
-    fun aListedWindowTheLoopCannotTakeIsNotSavedForAnyModel() {
+    fun aListedWindowTheLoopCannotTakeFailsTheModelAndNothingIsSaved() {
         val tooSmall = MIN_CONTEXT_TOKENS - 1
         provider.listing =
             "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$tooSmall}," +
             "{\"id\":\"small\",\"context_length\":$tooSmall}]}"
-        val saved = save(form.copy(lightModel = "small")) as SetupOutcome.Saved
+        val failed = save(form.copy(lightModel = "small")) as SetupOutcome.Failed
         assertEquals(
-            mapOf("main-model" to ProviderForm.DEFAULT_CONTEXT_TOKENS, "small" to ProviderForm.DEFAULT_CONTEXT_TOKENS),
-            capabilities(saved).mapValues { it.value.contextTokens },
+            listOf(ShortWindow(ModelId("main-model"), tooSmall, MIN_CONTEXT_TOKENS.toLong())),
+            failed.checks.map { (it.result as CheckReport.Failed).window },
         )
+        assertNothingWritten()
     }
 
     @Test

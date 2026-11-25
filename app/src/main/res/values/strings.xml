@@ -93,6 +93,7 @@
     <string name="result_not_run">Not run</string>
     <string name="result_no_listing">The provider has no model list; the trial call checks the address.</string>
     <string name="result_not_listed">The model list does not include this model.</string>
+    <string name="result_window_below_floor">The model list gives %1$s a context window too small to run with. Listed: %2$d. Smallest it runs with: %3$d. Choose another model.</string>
     <string name="result_saved">Saved.</string>
     <string name="result_not_saved_key">All checks passed, but the key could not be stored. The previous setup stays.</string>
     <string name="result_not_saved_settings">All checks passed, but the settings could not be written. The previous setup stays.</string>

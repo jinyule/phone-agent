@@ -29,12 +29,14 @@ import dev.phoneagent.app.model.setup.KeyFailure
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.openai.ProviderPreset
 import dev.phoneagent.core.model.openai.ProviderPresets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,6 +83,23 @@ class ModelSettingsResultTest {
         compose.onNodeWithText(stepLine(R.string.result_step_list_models, R.string.result_failed)).assertExists()
         compose.onNodeWithText(stepLine(R.string.result_step_tool_call, R.string.result_not_run)).assertExists()
         compose.onNodeWithText(text(R.string.kind_auth)).assertExists()
+    }
+
+    @Test
+    fun aListedWindowBelowTheFloorSaysTheModelAndBothNumbersAfterAPassedTrial() {
+        val short = ShortWindow(ModelId("listed-model"), 150_000, 150_001L)
+        FakeSettingsScreen(
+            compose,
+            ProviderForm.start(null),
+            run = RunState.Done(SetupOutcome.Failed(listOf(check(short.report())))),
+        )
+        compose.onNodeWithText(stepLine(R.string.result_step_list_models, R.string.result_failed)).assertExists()
+        compose.onNodeWithText(stepLine(R.string.result_step_tool_call, R.string.result_passed)).assertExists()
+        val shown = text(R.string.result_window_below_floor, "listed-model", 150_000, 150_001L)
+        assertTrue(shown, listOf("listed-model", "150000", "150001").all { it in shown })
+        compose.onNodeWithText(shown).assertExists()
+        compose.onNodeWithText(short.report().message).assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.result_nothing_saved)).assertExists()
     }
 
     @Test

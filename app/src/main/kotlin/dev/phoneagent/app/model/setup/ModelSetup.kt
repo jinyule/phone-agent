@@ -200,7 +200,7 @@ private class Trials(
         for (name in form.models) {
             val model = ModelId(name)
             onModel(model)
-            when (val report = trial.check(model, initial(name))) {
+            when (val report = judged(name, trial.check(model, initial(name)))) {
                 is CheckReport.Failed -> {
                     checks += ModelCheck(model, rolesOf(name), report, null)
                     return TrialRun.Failed(checks)
@@ -213,6 +213,33 @@ private class Trials(
         }
         return TrialRun.Passed(checks, trial.wire)
     }
+
+    /** [report], or the failure it is when it passed with a listed window below the floor ([shortWindow]). */
+    private fun judged(
+        name: String,
+        report: CheckReport,
+    ): CheckReport = (report as? CheckReport.Passed)?.let { shortWindow(name, it)?.report() } ?: report
+
+    /**
+     * The listing's window for [name] when it is below the floor ([mainContextFloor], as for
+     * [contextTokens]), else `null`. The model then fails whatever the form says: the provider
+     * gives it no larger window, and saving one (the protocol's, the stored one, the form's) would
+     * overflow at run time.
+     */
+    private fun shortWindow(
+        name: String,
+        passed: CheckReport.Passed,
+    ): ShortWindow? {
+        val model = ModelId(name)
+        val listed = entryOf(name, passed)?.contextTokens ?: return null
+        val floor = mainContextFloor(profile, model)
+        return ShortWindow(model, listed, floor).takeIf { listed < floor }
+    }
+
+    private fun entryOf(
+        name: String,
+        passed: CheckReport.Passed,
+    ): ListedEntry? = passed.models?.firstOrNull { it.id.value == name }
 
     /**
      * What the trial starts from: what the protocol knows about the model ([ProtocolTrial.known]),
@@ -234,7 +261,7 @@ private class Trials(
         name: String,
         passed: CheckReport.Passed,
     ): ModelCapabilities {
-        val entry = passed.models?.firstOrNull { it.id.value == name }
+        val entry = entryOf(name, passed)
         val said = entry?.vision ?: trial.known(ModelId(name))?.vision
         val vision = if (name == visionTarget()) form.visionImages || said == true else said ?: false
         return passed.capabilities.copy(vision = vision, contextTokens = contextTokens(name, entry?.contextTokens))
@@ -243,9 +270,10 @@ private class Trials(
     /**
      * The context window saved for [name] (the rule of [ProviderForm.contextTokens]): the form's
      * value for the main model (checked against the floor by [FormCheck]), else the first of the
-     * provider's [listed] value, the one the protocol knows and the stored one that is at least
-     * the floor, else the default. The floor is the main model's ([mainContextFloor]) for every
-     * model: a smaller window would not load once [name] is the main model
+     * provider's [listed] value (a smaller one has already failed the check: [shortWindow]), the
+     * one the protocol knows and the stored one that is at least the floor, else the default. The
+     * floor is the main model's ([mainContextFloor]) for every model: a smaller window would not
+     * load once [name] is the main model
      * ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
      */
     private fun contextTokens(

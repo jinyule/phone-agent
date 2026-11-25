@@ -8,6 +8,7 @@ import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.KeyFailure
 import dev.phoneagent.app.model.setup.SaveFailure
+import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ReplyLimit
@@ -23,8 +24,9 @@ internal enum class StepState {
  * One step of a model's "test and save" as shown (model-layer §4.1): which step, how it went, a
  * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason],
  * the limit of the reply it went past ([pastLimit]) and the provider's own [message] (already
- * masked by core). A failure past a limit has no [message]: the limit's text, in the app's
- * language, says what the fixed English text of the result would.
+ * masked by core), or the listing's [window] that is too small. A failure past a limit has no
+ * [message]: the limit's text, in the app's language, says what the fixed English text of the
+ * result would.
  */
 internal data class StepLine(
     val step: CheckStep,
@@ -33,6 +35,7 @@ internal data class StepLine(
     @param:StringRes val kind: Int? = null,
     @param:StringRes val reason: Int? = null,
     val message: String? = null,
+    val window: ShortWindow? = null,
     val pastLimit: PastLimit? = null,
 )
 
@@ -53,6 +56,13 @@ internal fun stepsOf(result: CheckReport): List<StepLine> =
         }
 
         is CheckReport.Failed -> {
+            // Both steps passed, but the listing's window is too small: its own text, no message.
+            result.window?.let {
+                return listOf(
+                    StepLine(CheckStep.LIST_MODELS, StepState.FAILED, window = it),
+                    StepLine(CheckStep.TOOL_CALL, StepState.PASSED),
+                )
+            }
             val failed =
                 StepLine(
                     result.step,
@@ -61,7 +71,7 @@ internal fun stepsOf(result: CheckReport): List<StepLine> =
                     result.kind?.let(::kindText),
                     result.reason?.let(::reasonText),
                     result.message.takeIf { result.pastLimit == null },
-                    result.pastLimit,
+                    pastLimit = result.pastLimit,
                 )
             when {
                 result.step == CheckStep.LIST_MODELS -> {

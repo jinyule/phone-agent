@@ -8,6 +8,7 @@ import dev.phoneagent.app.model.settings.StoredProvider
 import dev.phoneagent.app.model.setup.AnthropicCheck
 import dev.phoneagent.app.model.setup.FakeAnthropicProvider
 import dev.phoneagent.app.model.setup.ProviderChecks
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ProviderProfile
@@ -18,6 +19,7 @@ import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -77,6 +79,24 @@ class DebugAnthropicConfigTest {
         assertNull(saved.wire)
         assertEquals(listOf("GET /v1/models", "POST /v1/messages"), gateway.requests.map { "${it.method} ${it.path}" })
         assertTrue(gateway.requests.all { it.apiKey == KEY })
+    }
+
+    @Test
+    fun aListedWindowBelowTheFloorFailsWithBothNumbers() {
+        gateway.listing = """{"data":[{"id":"gateway-main","max_input_tokens":1}],"has_more":false}"""
+        val status =
+            submit(
+                services(),
+                """{"baseUrl":"${gateway.baseUrl}","protocol":"ANTHROPIC_MESSAGES","auth":"api_key",""" +
+                    """"apiKey":"$KEY","models":{"main":"gateway-main"}}""",
+            )
+        assertEquals("failed", status["state"]?.jsonPrimitive?.content)
+        val model = checkNotNull(status["models"]).jsonArray.single().jsonObject
+        assertEquals(
+            """[{"step":"LIST_MODELS","state":"FAILED"},{"step":"TOOL_CALL","state":"PASSED"}]""",
+            model["steps"].toString(),
+        )
+        assertEquals("""{"listed":1,"floor":$MIN_CONTEXT_TOKENS}""", model["window"].toString())
     }
 
     @Test

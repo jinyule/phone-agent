@@ -297,6 +297,15 @@ private fun checkOf(check: ModelCheck): JsonObject =
             is CheckReport.Failed -> {
                 result.kind?.let { put("kind", it.name) }
                 result.reason?.let { put("reason", it.name) }
+                result.window?.let {
+                    put(
+                        "window",
+                        buildJsonObject {
+                            put("listed", it.listed)
+                            put("floor", it.floor)
+                        },
+                    )
+                }
                 // Core's text: the provider's words with every key of the run masked.
                 put("message", result.message)
             }
