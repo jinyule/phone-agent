@@ -11,6 +11,8 @@ import dev.phoneagent.app.model.setup.AuthChoice
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -19,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +74,23 @@ class ModelServicesTest {
         assertNotNull(filesOn)
         assertNotNull(noBackupOn)
         assertNotSame("the files directory was got on the calling thread", caller, filesOn)
+        assertNotSame("the no-backup directory was got on the calling thread", caller, noBackupOn)
+    }
+
+    @Test
+    fun aKeyReadBeforeAnyLoadGetsOnlyTheNoBackupDirectoryOffTheCallingThread() {
+        val caller = Thread.currentThread()
+        val filesDir = lazy { files }
+        var noBackupOn: Thread? = null
+        val made = ModelServices(filesDir, lazy { noBackup.also { noBackupOn = Thread.currentThread() } }, cipher)
+        val missing = SecretRef("api-key/custom/missing")
+        val refused =
+            assertThrows(ModelError.Auth::class.java) {
+                runBlocking { made.credentials.secret(Credential.ApiKey(missing), rejected = false) }
+            }
+        assertTrue(refused.message, refused.message.orEmpty().contains("no API key is stored for $missing"))
+        assertFalse(filesDir.isInitialized())
+        assertNotNull(noBackupOn)
         assertNotSame("the no-backup directory was got on the calling thread", caller, noBackupOn)
     }
 
