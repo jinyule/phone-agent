@@ -22,7 +22,7 @@ internal fun mutedApps(
     names: AppNames,
 ): Flow<List<String>> = surfaces.mutedOnLostDisplays.map(names::of)
 
-/** That the apps [names] may still be muted, and what brings their sound back; nothing when there are none. */
+/** That the apps [names] may still be muted, and what tries to bring their sound back; nothing when there are none. */
 @Composable
 internal fun MutedApps(names: List<String>) {
     if (names.isEmpty()) return
