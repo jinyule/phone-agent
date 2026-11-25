@@ -68,6 +68,9 @@ internal class ToolServerHub(
     @Volatile
     private var tasks: ClientTasks? = null
 
+    @Volatile
+    private var bound: Int? = null
+
     /** What the server does. */
     val state: StateFlow<ServerState> = shown.asStateFlow()
 
@@ -90,6 +93,12 @@ internal class ToolServerHub(
             turnedAway = { counted.update { it.copy(turnedAway = it.turnedAway + 1) } },
             dropped = { counted.update { it.copy(dropped = it.dropped + 1) } },
         )
+
+    /**
+     * The port the server listens on, none while it does not: the app's own, which the search for
+     * adbd skips ([dev.phoneagent.app.adb.loopbackScan]).
+     */
+    fun ownPorts(): Set<Int> = bound?.let(::setOf).orEmpty()
 
     /** The user on the phone allows the computer's calls again, after pausing them. */
     fun allow() {
@@ -144,6 +153,7 @@ internal class ToolServerHub(
                 shown.value = ServerState.PortTaken(plan.port)
                 awaitCancellation()
             }
+            bound = address.port
             tasks = running
             withContext(main) { slot.serve(served) }
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
@@ -151,6 +161,7 @@ internal class ToolServerHub(
             withContext(NonCancellable) {
                 shown.value = ServerState.Starting
                 server.close()
+                bound = null
                 running.close()
                 tasks = null
                 withContext(main) { slot.serve(null) }
