@@ -136,17 +136,25 @@ class TestFixturesConventionTest {
     }
 
     @Test
-    fun whatCheckRunsIsFollowedThroughOtherTasksByPathButNotThroughTheVerifyTask() {
+    fun whatCheckRunsIsFollowedThroughOtherTasksAndTheVerifyTaskButNotThroughAnyReading() {
         val project = ProjectBuilder.builder().build()
+
+        fun reading(name: String) =
+            project.tasks.register<ReadTestFixturesWiringTask>(name) {
+                dependsOn(project.provider<List<Task>> { error("followed $name") })
+            }
         val detekt = project.tasks.register("detektTestFixtures")
         val quality = project.tasks.register("fixtureQuality") { dependsOn(detekt) }
-        val verify =
-            project.tasks.register("verify") {
-                dependsOn(project.provider<List<Task>> { error("followed the verify task") })
-            }
+        val own = reading(READ_TASK)
+        val other = reading("otherModulesReading")
+        val verify = project.tasks.register<VerifyTestFixturesWiringTask>(VERIFY_TASK) { dependsOn(own, "lint") }
+        project.tasks.register("lint") { dependsOn(other) }
         val check = project.tasks.register("check") { dependsOn(quality, verify) }
 
-        assertEquals(setOf(":fixtureQuality", ":detektTestFixtures", ":verify"), check.get().runsThrough(verify.get()))
+        assertEquals(
+            setOf(":fixtureQuality", ":detektTestFixtures", ":$VERIFY_TASK", ":lint"),
+            check.get().runsThrough(),
+        )
     }
 
     @Test

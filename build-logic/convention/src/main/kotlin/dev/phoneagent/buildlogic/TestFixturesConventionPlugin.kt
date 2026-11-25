@@ -1,6 +1,7 @@
 package dev.phoneagent.buildlogic
 
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
+import org.gradle.api.DefaultTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -45,41 +46,54 @@ class TestFixturesConventionPlugin : Plugin<Project> {
                 }
             }
             tasks.named("check") { dependsOn(verify) }
-            verify.configure {
-                // What check runs is resolved while Gradle builds the task graph: after all the
-                // wiring and before any task runs. Later, another module's task named by its
-                // path cannot be resolved: once the graph is ready Gradle refuses, and while this
-                // task runs it waits on the configuration of the projects. The task adds nothing
-                // to the graph here.
-                val self = this
-                dependsOn(
-                    provider {
-                        checkRuns.set(tasks.getByName("check").runsThrough(self))
-                        emptyList<Task>()
-                    },
-                )
-            }
+            val read =
+                tasks.register<ReadTestFixturesWiringTask>(READ_TASK) {
+                    description = "Reads what check runs for verifyTestFixturesWiring while the task graph is built."
+                    // What check runs is resolved while Gradle builds the task graph: after all the
+                    // wiring and before any task runs. Later, another module's task named by its
+                    // path cannot be resolved: once the graph is ready Gradle refuses, and while the
+                    // verify task runs it waits on the configuration of the projects. This adds
+                    // nothing to the graph.
+                    dependsOn(
+                        provider {
+                            verify.get().checkRuns.set(tasks.getByName("check").runsThrough())
+                            emptyList<Task>()
+                        },
+                    )
+                }
+            verify.configure { dependsOn(read) }
         }
 }
 
 /**
- * Paths of the tasks this one depends on, directly or through other tasks. [verify] is not
- * followed: its dependencies are what is being resolved.
+ * Paths of the tasks this one depends on, directly or through other tasks. No module's
+ * [ReadTestFixturesWiringTask] is followed: its dependency is a reading like this one, which
+ * another module's may be in the middle of; the verify task's other dependencies are.
  */
-internal fun Task.runsThrough(verify: Task): Set<String> {
+internal fun Task.runsThrough(): Set<String> {
     val seen = mutableSetOf<String>()
     val next = ArrayDeque(listOf(this))
     while (next.isNotEmpty()) {
         val task = next.removeFirst()
         for (dependency in task.taskDependencies.getDependencies(task)) {
-            if (seen.add(dependency.path) && dependency != verify) next.add(dependency)
+            if (dependency !is ReadTestFixturesWiringTask && seen.add(dependency.path)) next.add(dependency)
         }
     }
     return seen
 }
 
+/**
+ * Has no action: its dependency reads what the module's `check` runs into the verify task's
+ * [VerifyTestFixturesWiringTask.checkRuns] while the task graph is built, so that reading is a
+ * node of its own, which [runsThrough] does not follow in any module.
+ */
+abstract class ReadTestFixturesWiringTask : DefaultTask()
+
 /** The task that checks the other conventions took up the fixtures. */
 internal const val VERIFY_TASK = "verifyTestFixturesWiring"
+
+/** The task whose dependency reads what check runs for [VERIFY_TASK]. */
+internal const val READ_TASK = "readTestFixturesWiring"
 
 private const val KOVER = "org.jetbrains.kotlinx.kover"
 
