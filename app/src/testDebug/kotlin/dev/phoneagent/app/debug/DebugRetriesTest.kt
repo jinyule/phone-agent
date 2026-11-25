@@ -1,8 +1,11 @@
 package dev.phoneagent.app.debug
 
+import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.agent.RetryInterceptor
+import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.model.ModelRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -35,11 +38,12 @@ class DebugRetriesTest {
     }
 
     @Test
-    fun aSavedCountReadsBackAndNoneDeletesIt() {
-        retries.write(0)
-        assertEquals(0, retries.read())
-        retries.write(PRODUCT)
-        assertEquals(PRODUCT, retries.read())
+    fun aSavedCountReadsBackWithItsSettingsAndNoneDeletesIt() {
+        retries.write(SavedCount(0, FINGERPRINT))
+        assertEquals(SavedCount(0, FINGERPRINT), retries.read())
+        assertEquals("0 $FINGERPRINT", file.readText())
+        retries.write(SavedCount(PRODUCT, OTHER_FINGERPRINT))
+        assertEquals(SavedCount(PRODUCT, OTHER_FINGERPRINT), retries.read())
         retries.write(null)
         assertFalse(file.exists())
         assertNull(retries.read())
@@ -48,20 +52,58 @@ class DebugRetriesTest {
     }
 
     @Test
-    fun onlyCountsFromNoneToTheProductsAreSaved() {
-        assertThrows(IllegalArgumentException::class.java) { retries.write(-1) }
-        assertThrows(IllegalArgumentException::class.java) { retries.write(PRODUCT + 1) }
-        assertFalse(file.exists())
+    fun onlyCountsFromNoneToTheProductsAreSavedAndOnlyWithAFingerprint() {
+        assertThrows(IllegalArgumentException::class.java) { SavedCount(-1, FINGERPRINT) }
+        assertThrows(IllegalArgumentException::class.java) { SavedCount(PRODUCT + 1, FINGERPRINT) }
+        val fp = FINGERPRINT
+        val notFingerprints = listOf("", fp.uppercase(), fp.drop(1), fp + "0", "g" + fp.drop(1))
+        for (settings in notFingerprints) {
+            assertThrows(settings, IllegalArgumentException::class.java) { SavedCount(0, settings) }
+        }
     }
 
     @Test
-    fun aFileThatHoldsNoCountFailsLoudly() {
+    fun aFileThatHoldsNoCountWithItsSettingsFailsLoudly() {
         checkNotNull(file.parentFile).mkdirs()
-        for (text in listOf("", "zero", "6", "-1", "1 ")) {
+        val fp = FINGERPRINT
+        val texts =
+            listOf("", "zero", "6", "-1", "1 ", "0", "6 $fp", "-1 $fp", "01 $fp", "+1 $fp", "0  $fp", "0 $fp ") +
+                listOf("0 ${fp.uppercase()}", "0 ${fp.drop(1)}", "0 $fp 1", " 0 $fp", "0\n$fp")
+        for (text in texts) {
             file.writeText(text)
             val failure = assertThrows(text, IllegalStateException::class.java) { retries.read() }
             assertEquals("retries holds no retry count in 0..5", failure.message)
         }
+    }
+
+    @Test
+    fun aFingerprintIsOfTheWholeSettings() {
+        val settings = SettingsFixtures.settings()
+        assertEquals(FINGERPRINT, fingerprintOf(settings))
+        assertTrue(FINGERPRINT, Regex("[0-9a-f]{64}").matches(FINGERPRINT))
+        val provider = settings.providers.single()
+        val profile = provider.profile
+        val elsewhere = provider.copy(profile = profile.copy(baseUrl = "https://example.com/v1"))
+        val headed = provider.copy(profile = profile.copy(headers = mapOf("X-Case" to "1")))
+        val others =
+            listOf(
+                settings.copy(roles = mapOf(ModelRole.MAIN to RoleBinding(profile.id, ModelId("other-model")))),
+                settings.copy(providers = listOf(elsewhere)),
+                settings.copy(providers = listOf(headed)),
+            )
+        assertEquals(others.size, others.map(::fingerprintOf).toSet().size)
+        assertTrue(others.none { fingerprintOf(it) == FINGERPRINT })
+        assertEquals(FINGERPRINT, fingerprintOf(settings.copy(providers = settings.providers.toList())))
+    }
+
+    @Test
+    fun aTaskTakesTheCountOnlyWithTheSettingsItWasSavedWith() {
+        retries.write(SavedCount(1, FINGERPRINT))
+        val with = runBlocking { retries.withCount({ "models" }) { SettingsFixtures.settings() } }
+        assertEquals("models" to 1, with)
+        val other = SettingsFixtures.settings(providers = listOf(SettingsFixtures.provider(SettingsFixtures.local)))
+        val without = runBlocking { retries.withCount({ "models" }) { other } }
+        assertEquals("models" to null, without)
     }
 
     @Test
@@ -89,7 +131,7 @@ class DebugRetriesTest {
 
     @Test
     fun aRequestLeavesTheCountThatGoesWithTheSettingsItLeft() {
-        retries.write(0)
+        retries.write(SavedCount(0, OTHER_FINGERPRINT))
         val left =
             listOf(
                 Triple(false, NOT_SAVED, COUNT),
@@ -102,12 +144,21 @@ class DebugRetriesTest {
                 runBlocking { retries.replace(reset, count) { outcome } }
                 retries.read()
             }
-        assertEquals(listOf(0, COUNT, COUNT, null, OTHER, null), left)
+        val saved =
+            listOf(
+                SavedCount(0, OTHER_FINGERPRINT),
+                SavedCount(COUNT, FINGERPRINT),
+                SavedCount(COUNT, FINGERPRINT),
+                null,
+                SavedCount(OTHER, FINGERPRINT),
+                null,
+            )
+        assertEquals(saved, left)
     }
 
     @Test
     fun aRequestThatFailsHalfwayLeavesAMarkUntilARequestSavesOrAResetEnds() {
-        retries.write(1)
+        retries.write(SavedCount(1, OTHER_FINGERPRINT))
         runBlocking {
             retries.replace(reset = false, retries = 2) {
                 assertTrue(retries.marked())
@@ -115,7 +166,7 @@ class DebugRetriesTest {
                 NOT_SAVED
             }
         }
-        assertEquals(1 to false, retries.read() to retries.marked())
+        assertEquals(SavedCount(1, OTHER_FINGERPRINT) to false, retries.read() to retries.marked())
         assertThrows(IOException::class.java) {
             runBlocking { retries.replace(reset = false, retries = 2) { throw IOException("refused") } }
         }
@@ -124,7 +175,7 @@ class DebugRetriesTest {
         runBlocking { retries.replace(reset = false, retries = 2) { NOT_SAVED } }
         assertTrue(retries.marked())
         runBlocking { retries.replace(reset = false, retries = 2) { SAVED } }
-        assertEquals(2, retries.read())
+        assertEquals(SavedCount(2, FINGERPRINT), retries.read())
 
         file.writeText("zero")
         runBlocking { retries.replace(reset = false, retries = 2) { NOT_SAVED } }
@@ -135,7 +186,7 @@ class DebugRetriesTest {
 
     @Test
     fun aTaskOnTheSameFileWaitsWhileARequestRuns() {
-        retries.write(1)
+        retries.write(SavedCount(1, OTHER_FINGERPRINT))
         runBlocking {
             val inside = CompletableDeferred<Unit>()
             val letGo = CompletableDeferred<Unit>()
@@ -149,7 +200,8 @@ class DebugRetriesTest {
             withTimeout(WAIT_MS) { inside.await() }
             supervisorScope {
                 // A task that read the file now would see the mark and be refused: that ends it early too.
-                val task = async { DebugRetries(File(file.path)).withCount { "models" } }
+                val task =
+                    async { DebugRetries(File(file.path)).withCount({ "models" }) { SettingsFixtures.settings() } }
                 withTimeoutOrNull(EARLY_MS) { task.join() }
                 val early = task.isCompleted
                 letGo.complete(Unit)
@@ -167,5 +219,7 @@ class DebugRetriesTest {
         const val EARLY_MS = 300L
         val NOT_SAVED: SetupOutcome = SetupOutcome.SettingsBroken
         val SAVED: SetupOutcome = SetupOutcome.Saved(SettingsFixtures.settings(), emptyList())
+        val FINGERPRINT = fingerprintOf(SettingsFixtures.settings())
+        val OTHER_FINGERPRINT = "0".repeat(64)
     }
 }

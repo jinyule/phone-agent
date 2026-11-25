@@ -8,9 +8,12 @@ import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
 import dev.phoneagent.app.model.setup.FakeProvider
+import dev.phoneagent.app.model.setup.ProviderForm
+import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.task.AppTaskLauncher
 import dev.phoneagent.app.task.StartedTask
 import dev.phoneagent.app.task.TaskUnavailableException
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
@@ -29,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,13 +44,15 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * A debug request publishes the model settings and the retry count as one generation: a task never
  * starts with the settings of one request and the count of another, whether it starts while a
- * request saves or after one failed halfway. The app's own launcher starts the tasks; every 429
- * says `Retry-After: 0`, so a task's requests are one plus its retries at once.
+ * request saves or after one failed halfway, nor with a count saved for settings other than its
+ * own, which the settings screen saves without one. The app's own launcher starts the tasks; every
+ * 429 says `Retry-After: 0`, so a task's requests are one plus its retries at once.
  */
 @RunWith(AndroidJUnit4::class)
 class DebugModelConfigGenerationTest {
@@ -91,12 +97,84 @@ class DebugModelConfigGenerationTest {
     }
 
     @Test
+    fun aSettingsScreenSaveWhileARequestPublishesLeavesTasksTheProductsCountForTheScreensSettings() {
+        assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
+        val atWrite = CountDownLatch(1)
+        val racing =
+            DebugModelConfig(
+                app.services,
+                app.countWritten {
+                    atWrite.countDown()
+                    check(release.await(WAIT_S, TimeUnit.SECONDS)) { "the count's write was not let go" }
+                },
+            )
+        val saving = checkNotNull(racing.submit(app.request(NEW, ""","retries":$COUNT""")))
+        try {
+            assertTrue("the count's write was reached", atWrite.await(WAIT_S, TimeUnit.SECONDS))
+            assertTrue("the screen saved its settings", app.screenSaves(app.form(MAIN)) is SetupOutcome.Saved)
+        } finally {
+            release.countDown()
+            runBlocking { withTimeout(WAIT) { saving.join() } }
+        }
+        assertEquals("passed", statusOf(racing))
+        assertEquals(MAIN, app.savedModel())
+        app.provider.trialStatus = RATE_LIMITED
+        assertEquals(List(1 + PRODUCT) { MAIN }, app.rateLimited(runBlocking { app.start() }))
+    }
+
+    @Test
+    fun aSettingsScreenSaveBeforeARequestPublishesLeavesTasksTheRequestsCount() {
+        assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
+        val screen = AtomicReference<SetupOutcome>()
+        val racing =
+            DebugModelConfig(
+                app.services,
+                app.retriesWritten {
+                    // The request's mark is being written: its settings are not saved yet.
+                    if (screen.get() == null) screen.set(app.screenSaves(app.form(MAIN, HEADER)))
+                },
+            )
+        assertEquals("passed", app.submit(NEW, ""","retries":$COUNT""", through = racing))
+        assertTrue("the screen saved its settings first", screen.get() is SetupOutcome.Saved)
+        assertEquals(NEW, app.savedModel())
+        app.provider.trialStatus = RATE_LIMITED
+        assertEquals(List(1 + COUNT) { NEW }, app.rateLimited(runBlocking { app.start() }))
+    }
+
+    @Test
+    fun settingsTheScreenSavesAfterARequestTakeTheProductsCountWhateverPartOfThemDiffers() {
+        val other =
+            FakeProvider().apply {
+                listing = app.provider.listing
+                retryAfter = "0"
+            }
+        try {
+            val screens =
+                listOf(
+                    app.form(MAIN) to app.provider,
+                    app.form(NEW, HEADER) to app.provider,
+                    app.form(NEW, base = other.baseUrl) to other,
+                )
+            for ((form, provider) in screens) {
+                assertEquals("passed", app.submit(NEW, ""","retries":$COUNT"""))
+                assertTrue(app.screenSaves(form) is SetupOutcome.Saved)
+                provider.trialStatus = RATE_LIMITED
+                val sent = app.rateLimited(runBlocking { app.start() }, provider)
+                provider.trialStatus = OK
+                assertEquals("$form", List(1 + PRODUCT) { form.mainModel }, sent)
+            }
+        } finally {
+            other.close()
+        }
+    }
+
+    @Test
     fun aCountNotWrittenAfterTheSettingsWereSavedKeepsTasksFromStartingUntilARequestSaves() {
         assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
         val failing = DebugModelConfig(app.services, app.countWritten { throw IOException("refused") })
         assertEquals("error: $UNSAVED", app.submit(NEW, ""","retries":$COUNT""", through = failing))
         assertEquals(NEW, app.savedModel())
-        assertEquals("error: $UNSAVED", app.statusOf(DebugModelConfig(app.services, DebugRetries(app.saved))))
+        assertEquals("error: $UNSAVED", statusOf(DebugModelConfig(app.services, DebugRetries(app.saved))))
         app.provider.trialStatus = RATE_LIMITED
         app.refusedWith(IllegalStateException::class.java)
 
@@ -176,7 +254,22 @@ class DebugModelConfigGenerationTest {
         fun request(
             model: String,
             extra: String,
-        ) = """{"baseUrl":"${provider.baseUrl}","auth":"none","models":{"main":"$model"}$extra}""".toByteArray()
+            base: String = provider.baseUrl,
+        ) = """{"baseUrl":"$base","auth":"none","models":{"main":"$model"}$extra}""".toByteArray()
+
+        /** The form the settings screen fills in for [model] with [extra] fields, at [base]. */
+        fun form(
+            model: String,
+            extra: String = "",
+            base: String = provider.baseUrl,
+        ): ProviderForm =
+            Json
+                .decodeFromString(serializer<DebugModelRequest>(), String(request(model, extra, base), Charsets.UTF_8))
+                .form()
+
+        /** Saves [form] as the settings screen does. */
+        fun screenSaves(form: ProviderForm): SetupOutcome =
+            runBlocking { withTimeout(WAIT) { services.testAndSave(form) } }
 
         /** Submits a request for [model] with [extra] fields through [through]; [statusOf] once it ended. */
         fun submit(
@@ -186,12 +279,6 @@ class DebugModelConfigGenerationTest {
         ): String {
             runBlocking { withTimeout(WAIT) { through.submit(request(model, extra))?.join() } }
             return statusOf(through)
-        }
-
-        /** The state [through] reports, and its reason after a colon when it gives one. */
-        fun statusOf(through: DebugModelConfig): String {
-            val status = Json.parseToJsonElement(through.status()).jsonObject
-            return listOfNotNull(status["state"], status["reason"]).joinToString(": ") { it.jsonPrimitive.content }
         }
 
         /** The main model of the settings on disk, `null` without any. */
@@ -204,11 +291,14 @@ class DebugModelConfigGenerationTest {
                 ?.value
 
         /** The saved count, whose writes run [atWrite] once the settings on disk name [NEW]. */
-        fun countWritten(atWrite: () -> Unit): DebugRetries =
+        fun countWritten(atWrite: () -> Unit): DebugRetries = retriesWritten { if (savedModel() == NEW) atWrite() }
+
+        /** The saved count, whose every write (the mark too) runs [atWrite] first. */
+        fun retriesWritten(atWrite: () -> Unit): DebugRetries =
             DebugRetries(
                 object : File(saved.path) {
                     override fun getAbsoluteFile(): File {
-                        if (savedModel() == NEW) atWrite()
+                        atWrite()
                         return super.getAbsoluteFile()
                     }
                 },
@@ -216,10 +306,13 @@ class DebugModelConfigGenerationTest {
 
         suspend fun start(): StartedTask = AppTaskLauncher(context, services).start(CoroutineScope(job))
 
-        /** Runs [task] to the end of its turn while every model request meets a 429; the models it asked. */
-        fun rateLimited(task: StartedTask): List<String?> =
+        /** Runs [task] to the end of its turn while every model request meets a 429; the models it asked [on]. */
+        fun rateLimited(
+            task: StartedTask,
+            on: FakeProvider = provider,
+        ): List<String?> =
             runBlocking {
-                val before = provider.requests.size
+                val before = on.requests.size
                 task.runtime.followup(UserInput(listOf(Part.Text("打开设置"))))
                 withTimeout(WAIT) {
                     while (task.session
@@ -237,7 +330,7 @@ class DebugModelConfigGenerationTest {
                         .map { it.event }
                         .filterIsInstance<AssistantAttempt>()
                 assertEquals(attempts.map { ModelErrorKind.RATE_LIMITED }, attempts.map { it.error })
-                val sent = provider.requests.drop(before).map { it.model }
+                val sent = on.requests.drop(before).map { it.model }
                 assertEquals(attempts.size, sent.size)
                 sent
             }
@@ -254,6 +347,8 @@ class DebugModelConfigGenerationTest {
         const val MAIN = "main-model"
         const val NEW = "new-model"
         const val COUNT = 3
+        const val PRODUCT = RetryInterceptor.DEFAULT_MAX_RETRIES
+        const val HEADER = ""","headers":{"X-Case":"1"}"""
         const val OK = 200
         const val UNAUTHORIZED = 401
         const val RATE_LIMITED = 429
@@ -263,4 +358,10 @@ class DebugModelConfigGenerationTest {
         val WAIT = 20.seconds
         val EARLY = 2.seconds
     }
+}
+
+/** The state [through] reports, and its reason after a colon when it gives one. */
+private fun statusOf(through: DebugModelConfig): String {
+    val status = Json.parseToJsonElement(through.status()).jsonObject
+    return listOfNotNull(status["state"], status["reason"]).joinToString(": ") { it.jsonPrimitive.content }
 }

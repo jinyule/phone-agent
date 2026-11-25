@@ -41,7 +41,7 @@ internal class ModelSettingsFile(
     fun save(settings: ModelSettings) {
         val problem = settings.problem()
         require(problem == null) { "settings would not load: ${problem?.kind} at ${problem?.where}" }
-        writeAtomically(file, JSON.encodeToString(serializer<ModelSettings>(), settings).toByteArray(Charsets.UTF_8))
+        writeAtomically(file, encode(settings).toByteArray(Charsets.UTF_8))
     }
 
     /** Deletes the file: the next load is [SettingsLoad.Empty]. [IOException] when it cannot, and the file stays. */
@@ -54,6 +54,9 @@ internal class ModelSettingsFile(
         const val NAME: String = "model-settings.json"
 
         private val JSON = Json { encodeDefaults = true }
+
+        /** [settings] as [save] writes them: equal settings, equal text. */
+        fun encode(settings: ModelSettings): String = JSON.encodeToString(serializer<ModelSettings>(), settings)
 
         /**
          * [text] as settings. Decoding errors keep only their JSON path and offset: kotlinx quotes the

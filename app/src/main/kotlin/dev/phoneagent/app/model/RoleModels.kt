@@ -29,6 +29,9 @@ internal class RoleModels(
             roles = settings.roles.toMap(),
         )
 
+    /** The settings the models come from, as they were when this was created. */
+    val settings: ModelSettings get() = snapshot
+
     init {
         val problem = snapshot.problem()
         require(problem == null) { "model settings cannot be used: ${problem?.kind} at ${problem?.where}" }

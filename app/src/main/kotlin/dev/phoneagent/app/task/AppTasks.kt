@@ -68,8 +68,8 @@ internal fun productConfig(context: Context): ProductConfig {
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig], retrying a failed
- *   request as many times as a debug build was told to with those settings ([withRetryOverride];
- *   release builds always retry as the product does);
+ *   request as many times as a debug build was told to with exactly those settings
+ *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
  *   analyzer;
  * - the task at [level], attended; its session directory is made here, by the first run.
@@ -88,7 +88,7 @@ internal class AppTaskLauncher(
     private val storage = sessionStorage(context)
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
-        val (roles, retries) = withRetryOverride(context) { roles() }
+        val (roles, retries) = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
         val task = TaskId(UUID.randomUUID().toString())
         steps.prepare()
         val plan = steps.planner.plan(task)

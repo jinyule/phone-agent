@@ -56,10 +56,10 @@ class DebugModelConfigRetriesTest {
     fun aSavedRequestSavesItsRetriesForTheTasksAfterIt() {
         val none = submit(request(extra = ""","retries":0"""))
         assertEquals(listOf("passed", "0"), listOf(none.str("state"), none.str("retries")))
-        assertEquals(0, retries.read())
+        assertEquals(0, retries.read()?.count)
         val default = submit(request())
         assertEquals(listOf("passed", "$PRODUCT"), listOf(default.str("state"), default.str("retries")))
-        assertNull("no retries is the product's default", retries.read())
+        assertNull("no retries is the product's default", retries.read()?.count)
     }
 
     @Test
@@ -69,7 +69,7 @@ class DebugModelConfigRetriesTest {
         val failed = submit(request(extra = ""","retries":3"""))
         assertEquals("failed", failed.str("state"))
         assertNull(failed.str("retries"))
-        assertEquals(0, retries.read())
+        assertEquals(0, retries.read()?.count)
     }
 
     @Test
@@ -77,7 +77,7 @@ class DebugModelConfigRetriesTest {
         assertEquals("passed", submit(request(extra = ""","retries":0""")).str("state"))
         provider.listingStatus = UNAUTHORIZED
         assertEquals("failed", submit(request(extra = ""","reset":true,"retries":1""")).str("state"))
-        assertNull(retries.read())
+        assertNull(retries.read()?.count)
     }
 
     @Test
@@ -86,10 +86,10 @@ class DebugModelConfigRetriesTest {
         for (count in counts) {
             assertEquals(count, "broken", submit(request(extra = ""","retries":$count""")).str("state"))
         }
-        assertNull(retries.read())
+        assertNull(retries.read()?.count)
         assertEquals(emptyList<FakeProvider.Seen>(), provider.requests)
         assertEquals("passed", submit(request(extra = ""","retries":$PRODUCT""")).str("state"))
-        assertEquals(PRODUCT, retries.read())
+        assertEquals(PRODUCT, retries.read()?.count)
     }
 
     @Test
@@ -97,7 +97,7 @@ class DebugModelConfigRetriesTest {
         assertEquals("passed", submit(request(extra = ""","retries":0""")).str("state"))
         val none = submit(request(extra = ""","retries":null"""))
         assertEquals(listOf("passed", "$PRODUCT"), listOf(none.str("state"), none.str("retries")))
-        assertNull(retries.read())
+        assertNull(retries.read()?.count)
     }
 
     private companion object {

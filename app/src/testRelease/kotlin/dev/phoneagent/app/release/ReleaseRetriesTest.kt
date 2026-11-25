@@ -58,7 +58,8 @@ class ReleaseRetriesTest {
 
     @Test
     fun aReleaseBuildNeverOverridesTheRetries() {
-        assertEquals("models" to null, runBlocking { withRetryOverride(context) { "models" } })
+        val override = runBlocking { withRetryOverride(context, { "models" }) { SettingsFixtures.settings() } }
+        assertEquals("models" to null, override)
     }
 
     @Test

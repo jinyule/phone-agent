@@ -40,10 +40,11 @@ import kotlinx.serialization.serializer
  * ([DebugModelConfigProvider]). A submitted request goes through the same "test and save" as the
  * form, so every model it names is really called once, and its key ends up in the Keystore-backed
  * store like a typed one. A request that is saved also saves its `retries` in [retries] (none: the
- * product's default) for the tasks started after it, the settings and the count as one generation
- * ([DebugRetries.replace]): a task started meanwhile waits for the request. [status] reports how
- * the last request went and never repeats its input, except the request's `nonce` and, once saved,
- * its `retries`.
+ * product's default) for the tasks started after it with the settings it saved, the settings and
+ * the count as one generation ([DebugRetries.replace]): a task started meanwhile waits for the
+ * request, and once other settings are saved (the settings screen) tasks retry as the product
+ * does. [status] reports how the last request went and never repeats its input, except the
+ * request's `nonce` and, once saved, its `retries`.
  *
  * - One request runs at a time. One that arrives while another runs is not run: the status says
  *   `busy` (with the refused request's nonce) until the running one ends with its own outcome and
@@ -314,7 +315,7 @@ private fun state(
  * @property retries how many times the app's tasks retry a failed request: a JSON number written
  *   as one digit in [DEBUG_RETRIES] (not `"0"`, `1e0` or `0.0`, which are broken), or `null` (the
  *   same as leaving it out) for the product's default. Saved only with the settings, for the tasks
- *   started after: an eval run sends 0, so a rate limit fails the turn at once.
+ *   started after with those settings: an eval run sends 0, so a rate limit fails the turn at once.
  * @property nonce 1 to 64 of `A-Z a-z 0-9 . _ : -`, repeated in every status of this request so a
  *   reader can tell its own outcome from another request's. It is echoed as is: never put
  *   anything secret in it.
