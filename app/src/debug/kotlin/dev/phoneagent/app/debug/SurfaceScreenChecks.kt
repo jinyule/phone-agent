@@ -130,9 +130,10 @@ internal object SurfaceScreenChecks {
      * Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back.
      * The search page belongs to another app and may come up after the tap has settled, so the
      * screen is read again until it is that page ([SEARCH_PACKAGE], [SEARCH_ACTIVITY]) with its
-     * text field, for at most [READ_WAIT_MS]; the tap's outcome and how long the page took are
-     * noted. Only that page's field is typed into and read back: a field of any other screen
-     * (another app that came up meanwhile) is not touched, and a read back of another screen fails.
+     * text field, for at most [READ_WAIT_MS] from the start of the search, its first read
+     * included; the tap's outcome and how long the page took are noted. Only that page's field is
+     * typed into and read back: a field of any other screen (another app that came up meanwhile)
+     * is not touched, and a read back of another screen fails.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -149,16 +150,17 @@ internal object SurfaceScreenChecks {
         val start = TimeSource.Monotonic.markNow()
         val page = untilSearchField(port)
         val ms = start.elapsedNow().inWholeMilliseconds
-        val field = searchFieldOf(page)
-        val found =
-            if (field == null) "no search field after $ms ms: ${describeScreen(page)}" else "search field after $ms ms"
+        val field = page?.let(::searchFieldOf)
+        val seen = page?.let(::describeScreen) ?: "no read finished"
+        val found = if (field == null) "no search field after $ms ms: $seen" else "search field after $ms ms"
         steps.note("tap search: ${describeOutcome(tapped)}; $found")
-        val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id, judged = null) }
-        steps.check(
-            "type",
-            typed?.status == ActionOutcome.Status.Ok,
-            typed?.let(::describeOutcome) ?: describeScreen(page),
-        )
+        val typed =
+            if (page != null && field != null) {
+                port.act(UiAction.Type(Target.Ref(field.ref), text), page.id, judged = null)
+            } else {
+                null
+            }
+        steps.check("type", typed?.status == ActionOutcome.Status.Ok, typed?.let(::describeOutcome) ?: seen)
         val after = port.snapshot()
         val read = searchFieldOf(after)
         steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}")
@@ -167,12 +169,14 @@ internal object SurfaceScreenChecks {
 
     /**
      * The first read that is the search page with its text field, or the last read once
-     * [READ_WAIT_MS] passed without one.
+     * [READ_WAIT_MS] passed without one, counted from the start of the search (its first read
+     * included); `null` when not even the first read finished in that time.
      */
-    private suspend fun untilSearchField(port: AndroidScreen): ScreenSnapshot {
-        var page = port.snapshot()
+    private suspend fun untilSearchField(port: AndroidScreen): ScreenSnapshot? {
+        var page: ScreenSnapshot? = null
         withTimeoutOrNull(READ_WAIT_MS) {
-            while (searchFieldOf(page) == null) {
+            page = port.snapshot()
+            while (page?.let(::searchFieldOf) == null) {
                 delay(READ_POLL_MS)
                 page = port.snapshot()
             }
