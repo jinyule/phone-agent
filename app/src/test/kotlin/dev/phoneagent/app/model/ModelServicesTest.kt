@@ -17,6 +17,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +54,24 @@ class ModelServicesTest {
         runBlocking { made.reload() }
         assertTrue(filesDir.isInitialized())
         assertTrue(noBackupDir.isInitialized())
+    }
+
+    @Test
+    fun theFirstLoadGetsBothDirectoriesOffTheCallingThread() {
+        val caller = Thread.currentThread()
+        var filesOn: Thread? = null
+        var noBackupOn: Thread? = null
+        val made =
+            ModelServices(
+                lazy { files.also { filesOn = Thread.currentThread() } },
+                lazy { noBackup.also { noBackupOn = Thread.currentThread() } },
+                cipher,
+            )
+        assertTrue(runBlocking { made.reload() } is SettingsState.Ready)
+        assertNotNull(filesOn)
+        assertNotNull(noBackupOn)
+        assertNotSame("the files directory was got on the calling thread", caller, filesOn)
+        assertNotSame("the no-backup directory was got on the calling thread", caller, noBackupOn)
     }
 
     @Test
