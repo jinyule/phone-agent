@@ -72,7 +72,7 @@ internal class ModelSetup(
     ): SetupOutcome {
         val kept = withContext(io) { keptRef(form, current) }
         val problems = FormCheck.problems(form, hasStoredKey = kept != null)
-        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems)
+        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems, FormCheck.compactionFloor(form))
         val typed = form.typedKey.takeIf { form.auth == AuthChoice.API_KEY && it.isNotEmpty() }
         val ref = typed?.let { SecretRef("api-key/${form.providerId}/${newGeneration()}") } ?: kept
         val credential = ref?.let { Credential.ApiKey(it) } ?: Credential.None
@@ -427,9 +427,14 @@ internal sealed interface SetupOutcome {
      */
     data object SettingsBroken : SetupOutcome
 
-    /** The form cannot be tested; nothing was sent or written. */
+    /**
+     * The form cannot be tested; nothing was sent or written. [contextFloor] is the smallest
+     * context window the main model takes when [problems] holds
+     * [FormProblem.CONTEXT_BELOW_COMPACTION] (its text names the threshold one below), else `null`.
+     */
     data class Invalid(
         val problems: List<FormProblem>,
+        val contextFloor: Long? = null,
     ) : SetupOutcome
 
     /** A model failed its check (the last of [checks]); nothing was written. */

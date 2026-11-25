@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -35,7 +36,6 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
-import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProbeStep
@@ -123,12 +123,17 @@ class ModelSettingsFormTest {
     }
 
     @Test
-    fun aWindowAtTheCompactionThresholdSaysTheThreshold() {
-        val problem = SetupOutcome.Invalid(listOf(FormProblem.CONTEXT_BELOW_COMPACTION))
-        FakeSettingsScreen(compose, ProviderForm.start(FormPreset.Anthropic), run = RunState.Done(problem))
-        val shown = text(R.string.problem_context_below_compaction, AnthropicSettings.COMPACT_ABOVE_TOKENS)
-        assertTrue(shown, shown.contains("150000"))
-        compose.onNodeWithText(shown).performScrollTo().assertIsDisplayed()
+    fun aWindowAtTheCompactionThresholdSaysTheThresholdTheCheckComparedWith() {
+        val screen = FakeSettingsScreen(compose, ProviderForm.start(FormPreset.Anthropic))
+        val floors = listOf(150_001L, 200_001L)
+        // Collected first, so a text that does not follow the floor is reported for each.
+        val shown =
+            floors.associateWith { floor ->
+                screen.run = RunState.Done(SetupOutcome.Invalid(listOf(FormProblem.CONTEXT_BELOW_COMPACTION), floor))
+                val text = text(R.string.problem_context_below_compaction, floor - 1)
+                listOf("${floor - 1}" in text, compose.onAllNodesWithText(text).fetchSemanticsNodes().size)
+            }
+        assertEquals(floors.associateWith { listOf(true, 1) }, shown)
     }
 
     /** Each control on the screen (clickable, or a text field) by its tag, text or role, and whether it is enabled. */

@@ -48,8 +48,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * candidate model really call a trial tool (a few dozen tokens). The profile passes only when both
  * steps do; the result then carries [VerifiedCapability.TOOL_CALL] and the settings the trial
  * passed with. Nothing is negotiated: the trial sends the settings the model will run with, and a
- * refusal fails the run with the provider's own words. Saving and the "use the preset" hint
- * ([AnthropicPresets.isOfficial]) are the app's part.
+ * refusal fails the run with the provider's own words. Saving, and the "use the preset" hint (by the
+ * address's host), are the app's part.
  *
  * Its results mask every secret a run's requests sent: each run reads the credentials through a
  * [RecordingCredentials] of its own.

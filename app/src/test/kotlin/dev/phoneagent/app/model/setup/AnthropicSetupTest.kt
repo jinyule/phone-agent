@@ -260,6 +260,16 @@ class AnthropicSetupTest {
     }
 
     @Test
+    fun aMainWindowAtTheCompactionThresholdIsInvalidWithTheFloorItWasComparedWith() {
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY, contextTokens = FLOOR - 1)
+        assertEquals(
+            SetupOutcome.Invalid(listOf(FormProblem.CONTEXT_BELOW_COMPACTION), FLOOR.toLong()),
+            save(claude),
+        )
+        assertEquals(emptyList<FakeAnthropicProvider.Seen>(), provider.requests)
+    }
+
+    @Test
     fun aListedWindowAtTheFloorIsSaved() {
         val opus = AnthropicPresets.MAIN_MODEL
         val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY, lightModel = "")

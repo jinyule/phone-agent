@@ -291,8 +291,8 @@ internal enum class FormProblem {
 
     /**
      * The main model's context window is not above the point where the server compacts the
-     * conversation ([dev.phoneagent.core.model.anthropic.AnthropicSettings.COMPACT_ABOVE_TOKENS] on
-     * the Claude API): its requests would be refused before they are sent.
+     * conversation ([FormCheck.compactionFloor] on the Claude API): its requests would be refused
+     * before they are sent.
      */
     CONTEXT_BELOW_COMPACTION,
 
@@ -341,7 +341,7 @@ internal object FormCheck {
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
             FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: MIN_CONTEXT_TOKENS) < MIN_CONTEXT_TOKENS },
-            FormProblem.CONTEXT_BELOW_COMPACTION.takeIf { belowServerFloor(form) },
+            FormProblem.CONTEXT_BELOW_COMPACTION.takeIf { compactionFloor(form) != null },
             FormProblem.VISION_NEEDS_IMAGES.takeIf { form.visionModel.isNotBlank() && !form.visionImages },
         ) + profileProblems(form)
 
@@ -369,19 +369,24 @@ internal object FormCheck {
         if (form.presetId == null) FormPreset.matchingOfficial(form.baseUrl) else null
 
     /**
-     * Whether the main model's window [form] gives is at least the loop's minimum but not above the
-     * threshold its server-side context management uses ([serverContextFloor]); `false` when the
-     * form gives none, or its address or main model does not make a profile (reported otherwise).
+     * The smallest window the main model takes ([serverContextFloor]) when the window [form] gives
+     * is at least the loop's minimum but below it ([FormProblem.CONTEXT_BELOW_COMPACTION]); `null`
+     * when it is not, when the form gives none, or when its address or main model does not make a
+     * profile (reported otherwise).
      */
-    private fun belowServerFloor(form: ProviderForm): Boolean {
-        val tokens = form.contextTokens?.takeIf { it >= MIN_CONTEXT_TOKENS } ?: return false
-        return try {
-            tokens < serverContextFloor(form.profile(Credential.None), ModelId(form.mainModel.trim()))
+    fun compactionFloor(form: ProviderForm): Long? {
+        val tokens = form.contextTokens?.takeIf { it >= MIN_CONTEXT_TOKENS } ?: return null
+        return serverFloor(form)?.takeIf { tokens < it }
+    }
+
+    /** [serverContextFloor] of [form]'s main model; `null` when its address or main model makes no profile. */
+    private fun serverFloor(form: ProviderForm): Long? =
+        try {
+            serverContextFloor(form.profile(Credential.None), ModelId(form.mainModel.trim()))
         } catch (ignoredInvalid: IllegalArgumentException) {
             // An address, header or model name that fails is its own problem.
-            false
+            null
         }
-    }
 
     private fun keyProblem(
         form: ProviderForm,

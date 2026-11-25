@@ -15,7 +15,6 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
-import dev.phoneagent.core.model.anthropic.AnthropicSettings
 
 /** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
 @Composable
@@ -43,11 +42,12 @@ internal fun RunResult(run: RunState) {
 private fun Outcome(outcome: SetupOutcome) {
     when (outcome) {
         is SetupOutcome.Invalid -> {
+            val floor = outcome.contextFloor
             for (problem in outcome.problems) {
-                // The one problem with a number: the threshold of the recommended settings.
+                // The one problem with a number: the threshold the check compared the window with.
                 val text =
-                    if (problem == FormProblem.CONTEXT_BELOW_COMPACTION) {
-                        stringResource(problemText(problem), AnthropicSettings.COMPACT_ABOVE_TOKENS)
+                    if (problem == FormProblem.CONTEXT_BELOW_COMPACTION && floor != null) {
+                        stringResource(problemText(problem), floor - 1)
                     } else {
                         stringResource(problemText(problem))
                     }

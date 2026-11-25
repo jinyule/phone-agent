@@ -157,6 +157,18 @@ class FormCheckTest {
     }
 
     @Test
+    fun theCompactionFloorIsTheOneTheWindowWasComparedWithAndOnlyWhenBelowIt() {
+        val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY)
+        val windows = listOf(150_000, 150_001, 1, null)
+        assertEquals(
+            listOf(150_001L, null, null, null),
+            windows.map { FormCheck.compactionFloor(claude.copy(contextTokens = it)) },
+        )
+        assertEquals(null, FormCheck.compactionFloor(claude.copy(baseUrl = GATEWAY, contextTokens = 150_000)))
+        assertEquals(null, FormCheck.compactionFloor(claude.copy(baseUrl = "nope", contextTokens = 150_000)))
+    }
+
+    @Test
     fun aKeyIsNeededUnlessOneIsStored() {
         val blank = deepseek.copy(apiKey = "  ")
         assertEquals(listOf(FormProblem.KEY_MISSING), problems(blank))
