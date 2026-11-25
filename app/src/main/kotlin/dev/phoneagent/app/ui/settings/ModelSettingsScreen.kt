@@ -253,7 +253,7 @@ private fun ProtocolChoice(
     actions: SettingsActions,
 ) {
     Text(stringResource(R.string.form_protocol))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((protocol, text) in PROTOCOL_TEXTS) {
             FilterChip(
                 selected = form.protocol == protocol,
