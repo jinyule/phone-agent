@@ -231,7 +231,7 @@ internal class TaskController(
     /** Whether the task's agent display was lost: the next command starts a new task. */
     private var displayLost = false
 
-    /** Whether the user cancelled the start just opened; its command is given back. */
+    /** Whether the start just opened was cancelled (by the user, or by a stop); its command is given back. */
     private var startCancelled = false
 
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
@@ -289,8 +289,10 @@ internal class TaskController(
      * Stops the task's current run for [cause]: [StopCause.USER] by default, [StopCause.SHUTDOWN]
      * when the app's service goes away. Commands sent before it are dropped; a run being opened is
      * stopped once it is open, for the cause of the first stop that came meanwhile (as a run keeps
-     * the first cause it is stopped for). A question asked before a new task starts is answered
-     * [StartOption.CANCEL]. The next command continues the task.
+     * the first cause it is stopped for). A new task's start is cancelled instead
+     * ([StartQuestions.cancel]), as when the user cancels it, unless its session is being made
+     * already: its question, if one is asked, is answered [StartOption.CANCEL], and none is asked
+     * after the stop. The next command continues the task.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
@@ -367,8 +369,9 @@ internal class TaskController(
 
     /**
      * Opens the task's next run (its first one when there is no task) and shows it; a stop that
-     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start the user
-     * cancels opens nothing and shows no problem; the commands sent meanwhile are dropped.
+     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start cancelled (by
+     * the user, or by a stop) opens nothing and shows no problem; the commands sent meanwhile are
+     * dropped.
      */
     private suspend fun opened(): TaskRuntime? {
         val known = session
@@ -395,10 +398,11 @@ internal class TaskController(
     }
 
     /**
-     * A new task from the launcher, its questions before the start shown meanwhile; `null` when the
-     * user cancelled its start.
+     * A new task from the launcher, its questions before the start shown meanwhile; `null` when its
+     * start was cancelled, by the user or by a stop.
      */
     private suspend fun newTaskUnlessCancelled(): StartedTask? {
+        questions.begin()
         val shown =
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 questions.current.collect { asked -> current.update { it.copy(question = asked) } }

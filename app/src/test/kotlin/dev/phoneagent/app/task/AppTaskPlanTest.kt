@@ -236,6 +236,27 @@ class AppTaskPlanTest {
         }
 
     @Test
+    fun aStartStoppedBeforeItsSessionMakesNoneAndGivesBackTheDisplay() =
+        runTest {
+            val surfaces = surfaces()
+            val questions = StartQuestions()
+            val displays = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler))
+            // The controller's stop while the display is planned, with no question to ask after it.
+            val stoppedMeanwhile = SurfacePlanner { task -> displays.plan(task).also { questions.cancel() } }
+            val steps = StartSteps(planner = stoppedMeanwhile, questions = questions)
+            val launcher = AppTaskLauncher(context, services, steps = steps)
+
+            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+
+            assertTrue("$cancelled", cancelled is StartCancelledException)
+            assertEquals(emptyList<String>(), sessions())
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
+            assertEquals(listOf(11, 12), helper.released)
+            assertNull("nothing asked", questions.current.value)
+            job.cancelAndJoin()
+        }
+
+    @Test
     fun theChecksAreAskedInTurnAndACheckMayAskAgain() =
         runTest {
             val questions = StartQuestions()

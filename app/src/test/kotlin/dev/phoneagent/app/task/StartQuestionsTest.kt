@@ -61,16 +61,47 @@ class StartQuestionsTest {
         }
 
     @Test
-    fun aCancelledQuestionIsAnsweredCancelAndACancelWithNoQuestionDoesNothing() =
+    fun aCancelledQuestionIsAnsweredCancelAndACancelBeforeAStartBeganDoesNotCount() =
         runTest {
             val questions = StartQuestions()
             questions.cancel()
+            questions.begin()
             val asked = async(start = CoroutineStart.UNDISPATCHED) { questions.ask(onMain) }
+            val shown = questions.current.value
 
             questions.cancel()
 
+            assertEquals(onMain, shown?.ask)
             assertEquals(StartOption.CANCEL, asked.await())
             assertNull(questions.current.value)
+        }
+
+    @Test
+    fun aStartCancelledBeforeItsQuestionAsksNothingAndGoesNoFurtherUntilTheNextBegins() =
+        runTest {
+            val questions = StartQuestions()
+            questions.begin()
+
+            questions.cancel()
+            val asked = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { refused { questions.ask(onMain) } }
+            val shown = questions.current.value
+            val goesOn = refused { questions.ensureGoing() }
+            questions.begin()
+            val next = refused { questions.ensureGoing() }
+
+            assertNull("nothing asked", shown)
+            assertTrue("the question refused", asked.isCompleted && asked.await())
+            assertTrue("the start goes no further", goesOn)
+            assertFalse("the next start goes on", next)
+        }
+
+    /** Whether [block] was refused as a cancelled start. */
+    private suspend fun refused(block: suspend () -> Unit): Boolean =
+        try {
+            block()
+            false
+        } catch (expected: StartCancelledException) {
+            true
         }
 
     @Test

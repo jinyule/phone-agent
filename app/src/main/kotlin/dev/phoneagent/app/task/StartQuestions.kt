@@ -81,9 +81,10 @@ internal object MainDisplayCheck : StartCheck {
 internal class StartCancelledException : Exception("the user cancelled the start")
 
 /**
- * The questions asked before a task starts, one at a time: the launcher [ask]s and waits, the chat
- * shows [current] and [answer]s it, and a stop [cancel]s it. Called on one thread, like the
- * controller.
+ * The questions asked before a task starts, one at a time, and whether that start was stopped: the
+ * controller [begin]s each start and a stop [cancel]s it; the launcher [ask]s and waits, and makes
+ * sure the start goes on ([ensureGoing]) before it makes the session; the chat shows [current] and
+ * [answer]s it. Called on one thread, like the controller.
  */
 internal class StartQuestions {
     private val asked = MutableStateFlow<StartQuestion?>(null)
@@ -94,8 +95,25 @@ internal class StartQuestions {
     private var reply: CompletableDeferred<StartOption>? = null
     private var count = 0L
 
-    /** Asks [ask] and returns the answer; a question [cancel]led is answered [StartOption.CANCEL]. */
+    /** Whether the start under way was [cancel]led; cleared as the next one [begin]s. */
+    private var cancelled = false
+
+    /** A new start: a [cancel] of the one before no longer counts. */
+    fun begin() {
+        cancelled = false
+    }
+
+    /** Throws [StartCancelledException] once the start under way was [cancel]led. */
+    fun ensureGoing() {
+        if (cancelled) throw StartCancelledException()
+    }
+
+    /**
+     * Asks [ask] and returns the answer; a question [cancel]led is answered [StartOption.CANCEL].
+     * Once the start was cancelled, asks nothing and throws [StartCancelledException].
+     */
     suspend fun ask(ask: StartAsk): StartOption {
+        ensureGoing()
         val answer = CompletableDeferred<StartOption>()
         reply = answer
         asked.value = StartQuestion(++count, ask)
@@ -117,8 +135,13 @@ internal class StartQuestions {
         return reply?.complete(option) == true
     }
 
-    /** Answers the question asked now, if any, with [StartOption.CANCEL]. */
+    /**
+     * Cancels the start under way: the question asked now, if any, is answered
+     * [StartOption.CANCEL], and until the next [begin] no question is asked and the start does not
+     * go on ([ensureGoing]).
+     */
     fun cancel() {
+        cancelled = true
         reply?.complete(StartOption.CANCEL)
     }
 }

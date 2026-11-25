@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -24,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The chat's side of a question before a task starts: shown while it waits, answered from the chat
@@ -103,6 +105,37 @@ class TaskStartQuestionTest {
 
             assertEquals(emptyList<FakeTask>(), made)
             assertEquals(TaskView(returned = "a"), tasks.view.value)
+        }
+
+    @Test
+    fun aStopBeforeTheFirstQuestionCancelsTheStartAndTheNextCommandStartsAfresh() =
+        runTest(timeout = 10.seconds) {
+            val prepared = CompletableDeferred<Unit>()
+            val tasks =
+                TaskController(backgroundScope, questions) {
+                    prepared.await()
+                    if (questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
+                    FakeTask(plan = plan).also(made::add).started
+                }
+            tasks.send("a")
+            runCurrent()
+            val beforeStop = tasks.view.value
+
+            tasks.stop()
+            prepared.complete(Unit)
+            runCurrent()
+            val afterStop = tasks.view.value
+            tasks.send("b")
+            runCurrent()
+            val next = tasks.view.value.question
+            next?.let { tasks.answerStart(it.id, StartOption.CONTINUE) }
+            runCurrent()
+
+            assertTrue(beforeStop.starting)
+            assertNull("not asked yet", beforeStop.question)
+            assertEquals("no question left to answer; the command comes back", TaskView(returned = "a"), afterStop)
+            assertEquals("the next start asks", ask, next?.ask)
+            assertEquals("and goes on", listOf(listOf("b")), made.map { it.run.followups })
         }
 
     @Test

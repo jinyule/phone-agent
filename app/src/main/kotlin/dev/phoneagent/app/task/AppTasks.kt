@@ -63,7 +63,8 @@ internal fun productConfig(context: Context): ProductConfig {
  * `filesDir/sessions/<session id>`, in this order:
  * - the main model from the saved settings, checked first;
  * - the [steps] before the session: what the plan they make holds is given back when the start
- *   fails or is cancelled from then on; no session is made before they all let the start go on;
+ *   fails or is cancelled from then on; no session is made before they all let the start go on,
+ *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig];
@@ -92,6 +93,7 @@ internal class AppTaskLauncher(
         val plan = steps.planner.plan(task)
         return plan.releasedUnlessDone {
             steps.checks.forEach { asked(it, plan) }
+            steps.questions.ensureGoing()
             startOn(plan, task, roles, scope)
         }
     }
@@ -155,7 +157,8 @@ internal class AppTaskLauncher(
  * The steps of a task's start before its session is made, in this order: [prepare], which may end
  * the start by throwing [TaskUnavailableException]; where the task runs, by [planner]
  * ([SurfacePlan]); the [checks] in turn, each of which may ask the user one question through
- * [questions] and end the start with [StartCancelledException].
+ * [questions] and end the start with [StartCancelledException]. A stop through [questions] ends it
+ * that way too, at its next question or before the session.
  */
 internal class StartSteps(
     val prepare: suspend () -> Unit = {},
