@@ -1,6 +1,7 @@
 package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.agent.AgentLoop
+import dev.phoneagent.core.agent.ContextInput
 import dev.phoneagent.core.agent.Interceptor
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.Recovery
@@ -16,6 +17,10 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.StoragePort
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.InboxEntry
+import dev.phoneagent.core.session.InboxEntryKind
+import dev.phoneagent.core.session.InboxQueue
+import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionCodec
@@ -35,6 +40,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.core.testing.FakeChatModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -404,6 +410,12 @@ class LiveLogRequestsTest {
     @Test
     fun `a second outcome of an attempt, or runtime context after one, is refused at its seq`() {
         val context = UserMessage(UserMessageKind.RUNTIME_CONTEXT, listOf(Part.Text("synthetic context")))
+        val input =
+            InboxSpliced(
+                InboxQueue.NEXT_TURN,
+                removed = 0,
+                added = listOf(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text("再看看李四")))),
+            )
         val failed = arrayOf(StepEnded(1, 1, StepOutcome.FAILED), TurnEnded(1, TurnEndReason.FAILED))
         val cells =
             mapOf(
@@ -421,6 +433,8 @@ class LiveLogRequestsTest {
                         listOf("seq 13: ${twice(1)}")
                 ),
                 "a prefix and its failure" to (stepWith(header, prefix(1), failure(1), *failed) to emptyList()),
+                "a prefix, an input, then its failure" to
+                    (stepWith(header, prefix(1), input, failure(1), *failed) to listOf("seq 11: ${between(1)}")),
                 "runtime context after a failed attempt" to
                     (stepWith(header, failure(1), context, *failed) to listOf("seq 10: $BEYOND")),
                 "runtime context after a reply, in its step" to
@@ -429,6 +443,55 @@ class LiveLogRequestsTest {
                     (stepWith(context, header, reply(1), *done()) to emptyList()),
             )
         assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })
+    }
+
+    @Test
+    fun `an input the intake writes between a prefix and its failure is refused with a fixed reason`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).fails(ModelError.Auth("synthetic refusal"), "我先")
+            val harness = harness(model)
+            lateinit var inject: () -> Unit
+            var injected = false
+            val storage =
+                object : StoragePort by harness.storage {
+                    override suspend fun openAppender(path: StoragePath): StorageAppender {
+                        val appender = harness.storage.openAppender(path)
+                        return object : StorageAppender by appender {
+                            override suspend fun append(bytes: ByteArray) {
+                                appender.append(bytes)
+                                val last =
+                                    harness
+                                        .log()
+                                        .records
+                                        .last()
+                                        .event
+                                if (!injected && last is AssistantMessage && last.interrupted) {
+                                    injected = true
+                                    inject()
+                                    // The intake writes while the runtime is between the two appends.
+                                    delay(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            val setup = harness.setup.copy(files = SessionFiles(storage, harness.files.dir))
+            val runtime = AgentLoop.start(setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
+            inject = { runtime.inject(ContextInput("synthetic-timer", listOf(Part.Text("十点了")))) }
+            runtime.followup(input("看看微信里有谁"))
+            model.awaitStarted(1)
+            runtime.phase.first { it is Phase.Idle }
+            testScheduler.runCurrent()
+            assertTrue(injected, "the input came as the prefix was written")
+            assertTrue(harness.uncaught.isEmpty(), harness.uncaught.toString())
+            log = harness.log()
+        }
+        val prefixAt = seqOf(log) { it is AssistantMessage }
+        val failureAt = seqOf(log) { it is AssistantAttempt }
+        val written = log.records.filter { it.seq in prefixAt + 1 until failureAt }.map { it.event::class }
+        assertEquals(listOf(InboxSpliced::class), written, "the intake's record, between the two")
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $failureAt: ${between(1)}", refusal(pulled(log)))
     }
 
     @Test
@@ -510,6 +573,11 @@ class LiveLogRequestsTest {
         const val NOT_STOPPED =
             "turn/end (STOPPED) is not followed by task/stopped: the runtime stopped writing (a crash, or a stop " +
                 "past its deadline), and replay cannot end a run so"
+
+        /** The refusal of a failure of [attempt] with records between it and its interrupted prefix. */
+        fun between(attempt: Int): String =
+            "the failure of attempt $attempt of the step, with records between it and its interrupted prefix: the " +
+                "log is valid, but current replay does not support records between a prefix and its failure"
 
         /** The refusal of a second outcome of [attempt]. */
         fun twice(attempt: Int): String =

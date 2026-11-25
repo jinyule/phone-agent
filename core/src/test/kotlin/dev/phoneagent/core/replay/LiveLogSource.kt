@@ -206,6 +206,10 @@ class LiveLogSource private constructor(
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
+        /** The reason a failure with records between it and its interrupted prefix is refused ([unplaced]). */
+        private const val BETWEEN =
+            "the log is valid, but current replay does not support records between a prefix and its failure"
+
         /** The reason a log the runtime stopped writing in is refused ([unfinished]). */
         private const val UNFINISHED =
             "the runtime stopped writing (a crash, or a stop past its deadline), and replay cannot end a run so"
@@ -346,6 +350,10 @@ class LiveLogSource private constructor(
          *   attempt between off before anything came back, and the log holds nothing of it;
          * - an outcome of an attempt that has one already, or of an earlier attempt: the runtime
          *   writes one per attempt, but for a failure after its own interrupted prefix;
+         * - the failure of an attempt with records between it and its interrupted prefix (the
+         *   runtime appends the two one after the other, and the intake may write in between): the
+         *   log is valid, but replay's request assembly takes the failure only right after its
+         *   prefix, and would make a request more;
          * - runtime context (`user/message` RUNTIME_CONTEXT) after an attempt of the open step, as a
          *   `requestError` hook may append it: replay's request assembly pairs what follows an
          *   attempt with the next one, and does not take this shape.
@@ -361,6 +369,7 @@ class LiveLogSource private constructor(
             var pending = false
             var attempts = 0
             var previous: SessionEvent? = null
+            var prefix: AssistantMessage? = null
             for (record in records) {
                 val event = record.event
                 val attempt = (event as? AssistantMessage)?.attempt ?: (event as? AssistantAttempt)?.attempt
@@ -369,6 +378,7 @@ class LiveLogSource private constructor(
                         open = true
                         pending = true
                         attempts = 0
+                        prefix = null
                     }
 
                     open && attempts > 0 && isRuntimeContext(event) -> {
@@ -381,10 +391,11 @@ class LiveLogSource private constructor(
                     }
 
                     attempt != null -> {
-                        val afterPrefix = failedAfterPrefix(previous, event, attempt)
-                        refused += outcomeRefusals(record.seq, attempt, attempts, afterPrefix)
+                        val afterPrefix = failedAfterPrefix(prefix, event, attempt)
+                        refused += outcomeRefusals(record.seq, attempt, attempts, afterPrefix, previous === prefix)
                         attempts = maxOf(attempts, attempt)
                         pending = false
+                        prefix = interruptedPrefix(event)
                     }
 
                     event is StepEnded -> {
@@ -411,13 +422,15 @@ class LiveLogSource private constructor(
         /**
          * Why an outcome of [attempt], at [seq], is refused after the step's outcomes up to attempt
          * [attempts]: it skips an attempt, or it is a second outcome of one ([afterPrefix]: but for
-         * the failure right after its own interrupted prefix).
+         * the failure of the attempt whose interrupted prefix was the step's last outcome, which is
+         * refused only when other records came between the two, unless [adjacent]).
          */
         private fun outcomeRefusals(
             seq: Long,
             attempt: Int,
             attempts: Int,
             afterPrefix: Boolean,
+            adjacent: Boolean,
         ): List<String> {
             val skipped =
                 "seq $seq: attempt $attempt of the step, but attempt ${attempt - 1} got nothing back: a steer cut it " +
@@ -425,22 +438,26 @@ class LiveLogSource private constructor(
             val twice =
                 "seq $seq: a second outcome of attempt $attempt of the step: the runtime writes one per attempt, a " +
                     "failure after its own prefix aside"
+            val between =
+                "seq $seq: the failure of attempt $attempt of the step, with records between it and its interrupted " +
+                    "prefix: $BETWEEN"
             return listOfNotNull(
                 skipped.takeIf { attempt > attempts + 1 },
                 twice.takeIf { attempt <= attempts && !afterPrefix },
+                between.takeIf { afterPrefix && !adjacent },
             )
         }
 
-        /** Whether [event] is the failure of [attempt] right after its interrupted prefix ([previous]). */
+        /** Whether [event] fails [attempt], whose interrupted prefix [prefix] was the step's last outcome. */
         private fun failedAfterPrefix(
-            previous: SessionEvent?,
+            prefix: AssistantMessage?,
             event: SessionEvent,
             attempt: Int,
-        ): Boolean =
-            event is AssistantAttempt &&
-                previous is AssistantMessage &&
-                previous.interrupted &&
-                previous.attempt == attempt
+        ): Boolean = event is AssistantAttempt && prefix?.attempt == attempt
+
+        /** [event] when it is an interrupted prefix, the outcome a failure of its attempt may follow. */
+        private fun interruptedPrefix(event: SessionEvent): AssistantMessage? =
+            (event as? AssistantMessage)?.takeIf { it.interrupted }
 
         /**
          * Why [records] end where the runtime stopped writing, at the last seq: inside a turn, or
