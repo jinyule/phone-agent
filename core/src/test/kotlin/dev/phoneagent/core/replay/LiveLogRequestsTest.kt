@@ -383,6 +383,34 @@ class LiveLogRequestsTest {
     }
 
     @Test
+    fun `a stop after a steer is refused as the steer's cut only while a request waited`() {
+        val spliced =
+            InboxSpliced(
+                InboxQueue.NEXT_STEP,
+                removed = 0,
+                added = listOf(InboxEntry(InboxEntryKind.STEER, listOf(Part.Text("只要张三")))),
+            )
+        val cleared = InboxSpliced(InboxQueue.NEXT_STEP, removed = 1)
+        val ended = "the step ended before its last request got anything back; $UNPLACED"
+        val cells =
+            mapOf(
+                "a stop after the steer's cut" to
+                    (stepWith(header, spliced, prefix(1), cleared, *stopped()) to listOf("seq 14: $STEERING")),
+                "a stop with the steer, before its cut" to
+                    (stepWith(header, spliced, cleared, prefix(1), *stopped()) to listOf("seq 14: $STEERING")),
+                "a stop after the steer was taken" to
+                    (stepWith(header, spliced, prefix(1), cleared, steer, prefix(2), *stopped()) to emptyList()),
+                "a stop after a steer in a retry's backoff" to
+                    (stepWith(header, failure(1), retry(2), spliced, cleared, *stopped()) to listOf("seq 13: $ended")),
+                "a stop with a steer, before its cut of a retry" to (
+                    stepWith(header, failure(1), retry(2), spliced, cleared, prefix(2), *stopped()) to
+                        listOf("seq 16: $STEERING")
+                ),
+            )
+        assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })
+    }
+
+    @Test
     fun `runtime context after an attempt is refused, as a log shape replay does not assemble`() {
         lateinit var log: SessionLog
         runTest(timeout = 30.seconds) {
@@ -562,6 +590,10 @@ class LiveLogRequestsTest {
 
         /** The refusal of an attempt a steer cut off in a step's first attempt. */
         const val SKIPPED = "attempt 2 of the step, but attempt 1 got nothing back: $CUT"
+
+        const val STEERING =
+            "a stop while a steer was cutting the request off, before the runtime took it: replay gives a stop " +
+                "only where the runtime waits"
 
         const val BEYOND =
             "runtime context after an attempt of the step: a log shape beyond what replay's request assembly supports"

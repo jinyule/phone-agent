@@ -5,15 +5,20 @@ import dev.phoneagent.core.agent.ContextInput
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.StorageAppender
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.StoragePort
+import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.InboxEntryKind
 import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
+import dev.phoneagent.core.session.StepEnded
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
@@ -42,7 +47,8 @@ import kotlin.time.Duration.Companion.seconds
  * loaded: the runtime goes from the cut to taking the steer without waiting for anything, and
  * replay gives a stop only where the runtime waits. Such a stop was given after the steer's
  * interrupted reply, which is not one of the stop's own records; a stop that clears both queues of
- * the inbox was given before both clears.
+ * the inbox was given before both clears. A steer in a retry's backoff cuts no request: a stop
+ * after it is refused as a request that got nothing back, not as a steer's cut.
  */
 @Timeout(60)
 class LiveLogStopsTest {
@@ -102,13 +108,14 @@ class LiveLogStopsTest {
     }
 
     /**
-     * The user's task; the model streams a prefix and hangs, the user steers, and [stop] stops the
-     * task at its point. [steered] is called as each record is appended, once the steer was given,
-     * with the stop and the record's event.
+     * The user's task; once [ready] returns (by default, once the model has the first request) the
+     * user steers, and [stop] stops the task at its point. [steered] is called as each record is
+     * appended, once the steer was given, with the stop and the record's event.
      */
     private suspend fun TestScope.run(
         model: FakeChatModel,
         steered: (stop: () -> Unit, last: Any?) -> Unit = { _, _ -> },
+        ready: suspend () -> Unit = { model.awaitStarted(1) },
         stop: suspend (TaskRuntime) -> Unit,
     ): SessionLog {
         val harness = ReplayHarness(this, scenario, model, authored::screen)
@@ -130,7 +137,7 @@ class LiveLogStopsTest {
         val setup = harness.setup.copy(files = SessionFiles(storage, harness.files.dir))
         runtime = AgentLoop.start(setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
         runtime.followup(input("看看微信里有谁"))
-        model.awaitStarted(1)
+        ready()
         steer = true
         runtime.steer(input("只要告诉我有没有张三"))
         stop(runtime)
@@ -228,9 +235,54 @@ class LiveLogStopsTest {
         assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
     }
 
+    @Test
+    fun `a stop with a steer that cut a retry off is refused as the steer's cut`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).fails(ModelError.RateLimited(1_000), "我先").hangs("再看")
+            log = run(model, ready = { model.awaitStarted(2) }) { runtime -> runtime.stop(StopCause.USER) }
+        }
+        val retry = seqOf(log) { it is RequestRetry }
+        assertTrue(retry < seqOf(log) { it is InboxSpliced && it.added.any { e -> e.kind == InboxEntryKind.STEER } })
+        val dir = pulled(log)
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
+    }
+
+    @Test
+    fun `a stop after a steer in a retry's backoff is refused as unplaced, not as a steer's cut`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).fails(ModelError.RateLimited(30_000), "我先")
+            val inBackoff: suspend () -> Unit = {
+                model.awaitStarted(1)
+                testScheduler.runCurrent()
+            }
+            log = run(model, ready = inBackoff) { runtime -> runtime.stop(StopCause.USER) }
+        }
+        val retry = seqOf(log) { it is RequestRetry }
+        assertEquals(
+            retry + 1,
+            seqOf(log) {
+                it is InboxSpliced &&
+                    it.added.any { e ->
+                        e.kind == InboxEntryKind.STEER
+                    }
+            },
+        )
+        assertEquals(1, log.records.count { it.event is AssistantAttempt }, "the retry was never sent")
+        val ended = seqOf(log) { it is StepEnded }
+        val dir = pulled(log)
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $ended: $ENDED", refusal(dir))
+    }
+
     private companion object {
         const val NAME = "stops"
         val KEYS = listOf("not-a-real-key")
+
+        /** The fixed reason a step is refused with when its last request got nothing back. */
+        const val ENDED =
+            "the step ended before its last request got anything back; whether it was sent cannot be told from " +
+                "the log"
 
         /** The fixed reason a stop in a steer's cut is refused with. */
         const val CUT =

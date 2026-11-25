@@ -480,22 +480,51 @@ class LiveLogSource private constructor(
          * waited for its outcome, and no `user/message` took it before the stop cleared it. The
          * runtime goes from a steer's cut to taking it without waiting for anything, and replay
          * gives a stop only where the runtime waits: it cannot put the stop back there.
+         *
+         * After `request/retry` the runtime waits out the backoff, then sends the retry, with no
+         * record between when the header did not change: a steer there cuts a request only when an
+         * interrupted reply of the retry follows it. A stop after a steer in the backoff is not one
+         * of these: [unplaced] refuses it, the retry having no outcome.
          */
         private fun stopsInSteer(records: List<SessionRecord>): List<String> {
             val refused = mutableListOf<String>()
-            var waiting = false
-            var cutting = false
+            var waiting = Wait.NO
+            var cut = Cut()
             for (record in records) {
                 val event = record.event
-                if (event is TaskStopped && cutting) {
+                if (event is TaskStopped && cut.cutting) {
                     refused += "seq ${record.seq}: a stop while a steer was cutting the request off, before the " +
                         "runtime took it: replay gives a stop only where the runtime waits"
                 }
-                val steer = event is InboxSpliced && event.added.any { it.kind == InboxEntryKind.STEER }
-                cutting = if (steer) cutting || waiting else cutting && cutGoesOn(event)
+                cut = cut.after(event, waiting)
                 waiting = waits(event, waiting)
             }
             return refused
+        }
+
+        /** Whether an attempt waits for its outcome: no, yes, or the backoff of a retry or the retry. */
+        private enum class Wait { NO, YES, RETRY }
+
+        /**
+         * A steer's cut as [stopsInSteer] follows it: [cutting] a request, or [inRetry], a steer after
+         * `request/retry` that cuts the retry only once an interrupted reply of it follows.
+         */
+        private data class Cut(
+            val cutting: Boolean = false,
+            val inRetry: Boolean = false,
+        )
+
+        /** This cut after [event], given whether an attempt waited for its outcome before it. */
+        private fun Cut.after(
+            event: SessionEvent,
+            waiting: Wait,
+        ): Cut {
+            if (event is InboxSpliced && event.added.any { it.kind == InboxEntryKind.STEER }) {
+                return Cut(cutting || waiting == Wait.YES, inRetry || waiting == Wait.RETRY)
+            }
+            val sent = inRetry && event is AssistantMessage && event.interrupted
+            val goesOn = cutGoesOn(event)
+            return Cut((cutting || sent) && goesOn, inRetry && !sent && goesOn)
         }
 
         /**
@@ -513,12 +542,13 @@ class LiveLogSource private constructor(
         /** Whether an attempt waits for its outcome after [event], given whether one did before. */
         private fun waits(
             event: SessionEvent,
-            waiting: Boolean,
-        ): Boolean =
+            waiting: Wait,
+        ): Wait =
             when {
-                event is StepStarted || event is RequestRetry -> true
-                event is UserMessage -> waiting || event.kind == UserMessageKind.USER
-                event is AssistantMessage || event is AssistantAttempt || event is StepEnded -> false
+                event is StepStarted -> Wait.YES
+                event is RequestRetry -> Wait.RETRY
+                event is UserMessage -> if (event.kind == UserMessageKind.USER) Wait.YES else waiting
+                event is AssistantMessage || event is AssistantAttempt || event is StepEnded -> Wait.NO
                 else -> waiting
             }
 
