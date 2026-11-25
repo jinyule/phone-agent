@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
  * White_Space; a token that opens with a quote (after any backslashes) runs to the next same quote,
  * or to the end of the text. Each rule on text built for it, as [Redactor.text] and
  * [Redactor.quote] mask it, and on inputs as long as no error body is, in linear time and constant
- * stack. Characters are built from their code points: tool inputs decode escapes written out.
+ * stack. Characters are built from their code points.
  */
 class BearerGapTest {
     /** A code point between `Bearer` and the token; [type] is its general category on this JVM. */
@@ -288,7 +288,7 @@ class BearerGapTest {
     private companion object {
         val SHAPES = Redactor.SHAPES_ONLY
 
-        /** Backslash, built here: tool inputs decode escapes written out. */
+        /** A backslash, built from its code point. */
         val BS = Char(BACKSLASH).toString()
         const val BACKSLASH = 92
 

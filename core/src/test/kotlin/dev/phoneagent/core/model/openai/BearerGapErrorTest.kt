@@ -144,7 +144,7 @@ class BearerGapErrorTest {
             .build()
 
     private companion object {
-        /** The token after `Bearer`, of no credential shape. Assembled so scanners do not take it for one. */
+        /** The token after `Bearer`: a made-up value of no credential shape. */
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"
 
         const val TEMPORARY_REDIRECT = 307

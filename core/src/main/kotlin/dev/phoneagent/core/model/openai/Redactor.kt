@@ -189,15 +189,15 @@ private fun String.endsWithStartOf(
  * inside is masked whole: each the stricter reading of the two platforms (model-layer §2). A
  * bearer word of a run may end in gap code points, as word ends are ASCII: they are its gap, so
  * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. A token that opens with a quote, after any
- * backslashes (`\"`), is quoted: it runs to the next quote of the same spelling, which stays, or
- * to the end of the text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`,
- * `'` or an HTML entity for one ([QUOTE_ENTITIES], in any case), and more of the same spelling
- * right after it open with it (`""x""` reads as `"x"`). Quotes with the end of the text or
- * White_Space right after them open no quoted token, and the word rule applies; a lone quote with
- * White_Space right after it opens nothing at all, and the word after it is no token either: no
- * token starts with white space, and that quote is the closing one of a quoted scheme
- * (`missing "Bearer " prefix` is shown whole). No gap, no token: `Bearer"x"` is shown. One pass,
- * in constant stack depth however long the run.
+ * backslashes (`\"`), is quoted: it is masked, with the backslashes and its opening quote, up to
+ * the next quote of the same spelling, which stays, or to the end of the text, whatever it holds
+ * (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`, `'` or an HTML entity for one
+ * ([QUOTE_ENTITIES], in any case), and more of the same spelling right after it open with it
+ * (`""x""` reads as `"x"`). Quotes with the end of the text or White_Space right after them open no
+ * quoted token, and the word rule applies; a lone quote with White_Space right after it opens
+ * nothing at all, and the word after it is no token either: no token starts with white space, and
+ * that quote is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown whole). No
+ * gap, no token: `Bearer"x"` is shown. One pass, in constant stack depth however long the run.
  */
 private fun maskBearer(text: String): String {
     val masked = StringBuilder(text.length)
