@@ -203,16 +203,6 @@ class LiveLogSource private constructor(
         private const val MODEL_SIDE = "the model side (ModelScript) cannot be given again"
         private const val DEVICE_SIDE = "the device side (DeviceScript) cannot be given again"
 
-        private const val BLOB = "blob"
-        private const val MIME = "mime"
-
-        /** The first bytes of a PNG, a JPEG, and a WebP's RIFF container and its form type (at [RIFF_HEADER]). */
-        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-        private val JPEG_SIGNATURE = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
-        private val RIFF = "RIFF".toByteArray()
-        private val WEBP = "WEBP".toByteArray()
-        private const val RIFF_HEADER = 8
-
         /** The reason a request is refused when the log does not say whether it went out ([refusals]). */
         private const val UNPLACED = "whether it was sent cannot be told from the log"
 
@@ -614,112 +604,6 @@ class LiveLogSource private constructor(
             }
         }
 
-        /** The objects of [records] ([raw], their lines) that name a blob, each with its record's seq. */
-        private fun references(
-            raw: String,
-            records: List<SessionRecord>,
-        ): List<Pair<Long, JsonObject>> =
-            records.zip(raw.split('\n').drop(1)).flatMap { (record, line) ->
-                blobObjects(Json.parseToJsonElement(line)).map { record.seq to it }
-            }
-
-        /**
-         * [files] (`blobs/`, by name in name order) by reference, checked against the log's
-         * [references] to them: each content matches its name; together they are exactly the
-         * blobs referenced; each is the image the log says it is ([requireImages]). Refused
-         * counted, and named by the first seq that references one, never by a blob's name.
-         */
-        private fun blobs(
-            files: List<Pair<String, ByteArray>>,
-            references: List<Pair<Long, JsonObject>>,
-        ): Map<BlobRef, ByteArray> {
-            val referenced = linkedMapOf<String, Long>()
-            for ((seq, named) in references) referenced.putIfAbsent(named.getValue(BLOB).jsonPrimitive.content, seq)
-            val names = files.map { it.first }.toSet()
-            val mismatched = files.count { (name, bytes) -> ReplayFiles.sha256(bytes) != name }
-            val missing = referenced.filterKeys { it !in names }.values
-            val unused = names.count { it !in referenced }
-            val problems =
-                buildList {
-                    if (mismatched >
-                        0
-                    ) {
-                        add(
-                            "${ReplayFiles.BLOBS}/ holds entries whose content does not match their name: $mismatched",
-                        )
-                    }
-                    if (missing.isNotEmpty()) {
-                        add(
-                            "the log references blobs that ${ReplayFiles.BLOBS}/ does not hold: ${missing.size}, " +
-                                "the first at seq ${missing.min()}",
-                        )
-                    }
-                    if (unused > 0) add("${ReplayFiles.BLOBS}/ holds entries the log does not reference: $unused")
-                }
-            require(problems.isEmpty()) { problems.joinToString("; ") }
-            val blobs = files.associate { (name, bytes) -> BlobRef(name) to bytes }
-            requireImages(references, blobs)
-            return blobs
-        }
-
-        /**
-         * Refuses [blobs] unless each is the image the log's [references] say it is: every object
-         * that names a blob gives an image mime type ([Part.IMAGE_MIMES]) whose signature the blob
-         * starts with ([isImage]). A file of another kind (text, say) is not reviewed as a frame.
-         * Counted, and named by the first seq that references one.
-         */
-        private fun requireImages(
-            references: List<Pair<Long, JsonObject>>,
-            blobs: Map<BlobRef, ByteArray>,
-        ) {
-            val notImages = linkedMapOf<String, Long>()
-            for ((seq, named) in references) {
-                val blob = named.getValue(BLOB).jsonPrimitive.content
-                val mime = (named[MIME] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                val bytes = blobs.getValue(BlobRef(blob))
-                if (mime == null || !isImage(mime, bytes)) notImages.putIfAbsent(blob, seq)
-            }
-            require(notImages.isEmpty()) {
-                "blobs that are not the image the log says they are: ${notImages.size}, " +
-                    "the first referenced at seq ${notImages.values.min()}"
-            }
-        }
-
-        /** The objects in [element] that name a blob (a string field `blob` spelled as a blob's name). */
-        private fun blobObjects(element: JsonElement): List<JsonObject> =
-            when (element) {
-                is JsonObject -> {
-                    val blob = (element[BLOB] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    listOfNotNull(element.takeIf { blob != null && ReplayFiles.BLOB_NAME.matches(blob) }) +
-                        element.values.flatMap(::blobObjects)
-                }
-
-                is JsonArray -> {
-                    element.flatMap(::blobObjects)
-                }
-
-                is JsonPrimitive -> {
-                    emptyList()
-                }
-            }
-
-        /** Whether [bytes] start with the signature of [mime], one of [Part.IMAGE_MIMES]. */
-        private fun isImage(
-            mime: String,
-            bytes: ByteArray,
-        ): Boolean =
-            when (mime) {
-                "image/png" -> bytes.startsWith(PNG_SIGNATURE)
-                "image/jpeg" -> bytes.startsWith(JPEG_SIGNATURE)
-                "image/webp" -> bytes.startsWith(RIFF) && bytes.drop(RIFF_HEADER).startsWith(WEBP)
-                else -> false
-            }
-
-        private fun ByteArray.startsWith(prefix: ByteArray): Boolean = toList().startsWith(prefix)
-
-        private fun List<Byte>.startsWith(prefix: ByteArray): Boolean =
-            size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
-
         /**
          * Refuses [dir] unless `live.json` and `session.jsonl` are regular files and `blobs/`, if
          * there, is a directory of regular files named as blobs ([ReplayFiles.BLOB_NAME]). Links
@@ -934,3 +818,119 @@ class LiveLogSource private constructor(
         }
     }
 }
+
+private const val BLOB = "blob"
+private const val MIME = "mime"
+
+/** The first bytes of a PNG, a JPEG, and a WebP's RIFF container and its form type (at [RIFF_HEADER]). */
+private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+private val JPEG_SIGNATURE = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+private val RIFF = "RIFF".toByteArray()
+private val WEBP = "WEBP".toByteArray()
+private const val RIFF_HEADER = 8
+
+/** The objects of [records] ([raw], their lines) that name a blob, each with its record's seq. */
+private fun references(
+    raw: String,
+    records: List<SessionRecord>,
+): List<Pair<Long, JsonObject>> =
+    records.zip(raw.split('\n').drop(1)).flatMap { (record, line) ->
+        blobObjects(Json.parseToJsonElement(line)).map { record.seq to it }
+    }
+
+/**
+ * [files] (`blobs/`, by name in name order) by reference, checked against the log's
+ * [references] to them: each content matches its name; together they are exactly the
+ * blobs referenced; each is the image the log says it is ([requireImages]). Refused
+ * counted, and named by the first seq that references one, never by a blob's name.
+ */
+private fun blobs(
+    files: List<Pair<String, ByteArray>>,
+    references: List<Pair<Long, JsonObject>>,
+): Map<BlobRef, ByteArray> {
+    val referenced = linkedMapOf<String, Long>()
+    for ((seq, named) in references) referenced.putIfAbsent(named.getValue(BLOB).jsonPrimitive.content, seq)
+    val names = files.map { it.first }.toSet()
+    val mismatched = files.count { (name, bytes) -> ReplayFiles.sha256(bytes) != name }
+    val missing = referenced.filterKeys { it !in names }.values
+    val unused = names.count { it !in referenced }
+    val problems =
+        buildList {
+            if (mismatched >
+                0
+            ) {
+                add(
+                    "${ReplayFiles.BLOBS}/ holds entries whose content does not match their name: $mismatched",
+                )
+            }
+            if (missing.isNotEmpty()) {
+                add(
+                    "the log references blobs that ${ReplayFiles.BLOBS}/ does not hold: ${missing.size}, " +
+                        "the first at seq ${missing.min()}",
+                )
+            }
+            if (unused > 0) add("${ReplayFiles.BLOBS}/ holds entries the log does not reference: $unused")
+        }
+    require(problems.isEmpty()) { problems.joinToString("; ") }
+    val blobs = files.associate { (name, bytes) -> BlobRef(name) to bytes }
+    requireImages(references, blobs)
+    return blobs
+}
+
+/**
+ * Refuses [blobs] unless each is the image the log's [references] say it is: every object
+ * that names a blob gives an image mime type ([Part.IMAGE_MIMES]) whose signature the blob
+ * starts with ([isImage]). A file of another kind (text, say) is not reviewed as a frame.
+ * Counted, and named by the first seq that references one.
+ */
+private fun requireImages(
+    references: List<Pair<Long, JsonObject>>,
+    blobs: Map<BlobRef, ByteArray>,
+) {
+    val notImages = linkedMapOf<String, Long>()
+    for ((seq, named) in references) {
+        val blob = named.getValue(BLOB).jsonPrimitive.content
+        val mime = (named[MIME] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val bytes = blobs.getValue(BlobRef(blob))
+        if (mime == null || !isImage(mime, bytes)) notImages.putIfAbsent(blob, seq)
+    }
+    require(notImages.isEmpty()) {
+        "blobs that are not the image the log says they are: ${notImages.size}, " +
+            "the first referenced at seq ${notImages.values.min()}"
+    }
+}
+
+/** The objects in [element] that name a blob (a string field `blob` spelled as a blob's name). */
+private fun blobObjects(element: JsonElement): List<JsonObject> =
+    when (element) {
+        is JsonObject -> {
+            val blob = (element[BLOB] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            listOfNotNull(element.takeIf { blob != null && ReplayFiles.BLOB_NAME.matches(blob) }) +
+                element.values.flatMap(::blobObjects)
+        }
+
+        is JsonArray -> {
+            element.flatMap(::blobObjects)
+        }
+
+        is JsonPrimitive -> {
+            emptyList()
+        }
+    }
+
+/** Whether [bytes] start with the signature of [mime], one of [Part.IMAGE_MIMES]. */
+private fun isImage(
+    mime: String,
+    bytes: ByteArray,
+): Boolean =
+    when (mime) {
+        "image/png" -> bytes.startsWith(PNG_SIGNATURE)
+        "image/jpeg" -> bytes.startsWith(JPEG_SIGNATURE)
+        "image/webp" -> bytes.startsWith(RIFF) && bytes.drop(RIFF_HEADER).startsWith(WEBP)
+        else -> false
+    }
+
+private fun ByteArray.startsWith(prefix: ByteArray): Boolean = toList().startsWith(prefix)
+
+private fun List<Byte>.startsWith(prefix: ByteArray): Boolean =
+    size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
