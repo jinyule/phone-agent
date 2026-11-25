@@ -5,17 +5,24 @@ import dev.phoneagent.core.agent.ContextInput
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.StorageAppender
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.StoragePort
+import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.InboxEntryKind
 import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.RequestRetry
+import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.StepEnded
@@ -23,6 +30,9 @@ import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.testing.FakeChatModel
+import dev.phoneagent.core.testing.FakeChatModel.Companion.call
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -230,6 +240,52 @@ class LiveLogStopsTest {
         val stop = UserScript.of(log.records).filterIsInstance<Stimulus.Stop>().single()
         assertEquals(before, stop.after, "where the stop was given")
         val source = LiveLogSource.load(pulled(log), NAME, KEYS, SAME_BUILD, unclassified = emptyList())
+        val dir = temp.resolve("sessions").resolve(NAME)
+        runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
+        assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
+    }
+
+    @Test
+    fun `a stop after a steer while a tool runs, with no request waiting, records as the phone's log`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model =
+                FakeChatModel(scenario.model)
+                    .calls(call("c1", "phone_observe", """{"reason":"看看会话列表"}"""))
+                    .calls(call("c2", "phone_tap", """{"screen":"s7","ref":"e3","reason":"打开张三的会话"}"""))
+            val acting = CompletableDeferred<Unit>()
+            val harness =
+                ReplayHarness(this, scenario, model) { analyzer, current ->
+                    val port = authored.screen(analyzer, current)
+                    // Snapshots analyzed, as the phone's port gives them; the tap runs until the stop.
+                    object : ScreenPort by port {
+                        override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =
+                            analyzer.analyzed(port.snapshot(options))
+
+                        override suspend fun act(
+                            action: UiAction,
+                            on: SnapshotId?,
+                        ): ActionOutcome {
+                            acting.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                }
+            val runtime = AgentLoop.start(harness.setup, ReplayHarness.SESSION, settings, harness.runtimeScope())
+            runtime.followup(input("看看微信里有谁"))
+            acting.await()
+            runtime.steer(input("只要告诉我有没有张三"))
+            testScheduler.runCurrent()
+            runtime.stop(StopCause.USER)
+            runtime.phase.first { it is Phase.Stopped }
+            assertTrue(harness.uncaught.isEmpty(), harness.uncaught.toString())
+            log = harness.log()
+        }
+        val steer = seqOf(log) { it is InboxSpliced && it.added.any { e -> e.kind == InboxEntryKind.STEER } }
+        assertTrue(steer < seqOf(log) { it is ScreenActed }, "the steer came while the tap ran")
+        val pulled = pulled(log)
+        assertEquals("loaded", refusal(pulled))
+        val source = LiveLogSource.load(pulled, NAME, KEYS, SAME_BUILD, unclassified = emptyList())
         val dir = temp.resolve("sessions").resolve(NAME)
         runTest { SessionRecorder.record(this, source, dir, temp.resolve("work"), gitleaks()) }
         assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())

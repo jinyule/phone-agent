@@ -2,12 +2,14 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.session.InboxEntry
 import dev.phoneagent.core.session.InboxEntryKind
+import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.Screens
 import dev.phoneagent.core.testing.ScriptedScreen
@@ -149,6 +151,19 @@ class SessionRecorderTest {
         val failure = assertThrows<IllegalArgumentException> { FixtureTexts.install(broken, dir) }
         assertTrue("is missing" in failure.message.orEmpty(), failure.message)
         assertEquals(before, tree(sources))
+    }
+
+    @Test
+    fun `an authored run that fails says it all, with what escaped the loop as the cause`() {
+        val silent =
+            object : RecordingSource by source() {
+                override fun model(): ChatModel = FakeChatModel(info)
+            }
+        val failure = assertThrows<AssertionError> { record(silent, gitleaks(exit = 0)) }
+        assertEquals("$NAME: escaped the loop", failure.message)
+        val cause = failure.cause
+        assertTrue(cause is AssertionError && cause.message == "unexpected request #1", "$cause")
+        assertFalse(dir.exists())
     }
 
     @Test

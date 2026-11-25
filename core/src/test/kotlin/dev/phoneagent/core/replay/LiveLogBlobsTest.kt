@@ -133,6 +133,35 @@ class LiveLogBlobsTest {
         assertEquals(cells.mapValues { it.value.second }, got)
     }
 
+    @Test
+    fun `an object that references a blob with no mime type as a string is refused, by its seq`() {
+        val notImage = "blobs that are not the image the log says they are: 1, the first referenced at seq 21"
+        val cells =
+            mapOf(
+                "a mime type as a string" to (",\"mime\":\"$PNG\"" to "loaded"),
+                "no mime type" to ("" to notImage),
+                "a mime type that is a number" to (",\"mime\":1" to notImage),
+            )
+        val got =
+            cells.mapValues { (_, cell) ->
+                // The tool/result at seq 21, after the frame at seq 19 that names the blob with its mime type.
+                val dir = pulledFixture(temp, pruned)
+                val blob =
+                    Files
+                        .list(dir.resolve(ReplayFiles.BLOBS))
+                        .use { it.toList() }
+                        .single()
+                        .fileName
+                val session = dir.resolve(ReplayFiles.SESSION)
+                val text = session.readText()
+                val details = "\"details\":{\"screen\":\"s33\""
+                check(text.split(details).size == 2) { "one object to add the reference to" }
+                session.writeText(text.replace(details, details.replace("{", "{\"blob\":\"$blob\"${cell.first},")))
+                refusal(dir).removePrefix("${LiveLogSource.NOT_IMPORTED}: ")
+            }
+        assertEquals(cells.mapValues { it.value.second }, got)
+    }
+
     private fun gitleaks(): Path {
         val script = temp.resolve("gitleaks")
         if (!script.exists()) {
