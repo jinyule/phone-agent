@@ -300,6 +300,27 @@ class SurfacePlanTest {
     private class LookupFailed : RuntimeException("the display could not be looked up")
 
     @Test
+    fun aCollectorThatComesAsTheDisplayGoesHearsOfItOnce() =
+        runTest {
+            val source = FakeSource()
+            val device = FakeDevice()
+            val surfaces = helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler))
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            val plan = planner(surfaces).plan(task)
+            val heard = mutableListOf<Unit>()
+            val collect = UnconfinedTestDispatcher(testScheduler)
+            // The display's frames close once it is marked gone and before the loss is sent: the
+            // collector comes in between, so it sees the display gone and hears the loss as well.
+            device.queues.last().onClose = { backgroundScope.launch(collect) { plan.lost.collect { heard += it } } }
+
+            source.connect(null)
+            runCurrent()
+
+            assertEquals(listOf(Unit), heard)
+        }
+
+    @Test
     fun aTaskOnTheMainDisplayReadsTheMainDisplay() =
         runTest {
             val port = screenPort(context, SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED), task, analyzer)

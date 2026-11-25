@@ -341,9 +341,9 @@ internal class TaskController(
     }
 
     /**
-     * [task]'s agent display is lost: the user is told, a run that runs, or is being opened, is
-     * stopped for [StopCause.ERROR], and the next command starts a new task. A run already stopped
-     * is left as it is.
+     * The current task's agent display is lost: the user is told, a run that runs, or is being
+     * opened, is stopped for [StopCause.ERROR], and the next command starts a new task. A run
+     * already stopped is left as it is.
      */
     private fun lost() {
         if (displayLost) return

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withContext
 
 /** Where a task runs (phase1 §2.2), chosen once as it starts, before its session exists. */
@@ -54,11 +55,13 @@ internal sealed interface SurfacePlan {
             withContext(NonCancellable + io) { surfaces.release(task) }
         }
 
+        // A collector that comes as the display goes may see it gone and hear the loss too: once.
         override val lost: Flow<Unit> =
             surfaces.lost
                 .onSubscription { if (surfaces.displayOf(task) == null) emit(task) }
                 .filter { it == task }
                 .map { }
+                .take(1)
     }
 
     /**

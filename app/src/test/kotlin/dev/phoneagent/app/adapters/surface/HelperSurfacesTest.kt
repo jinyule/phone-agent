@@ -134,6 +134,20 @@ class HelperSurfacesTest {
         }
 
     @Test
+    fun atTheLimitTheHelperIsNotAskedForAnotherDisplay() =
+        runTest {
+            val one = surfaces()
+            connected()
+            one.ready(task)
+            val before = helper.calls.toList()
+
+            val refused = one.agentDisplay(other)
+
+            assertEquals(SurfaceUnavailableReason.CREATE_FAILED, (refused as? SurfaceAllocation.Unavailable)?.reason)
+            assertEquals("no call to the helper", before, helper.calls)
+        }
+
+    @Test
     fun aDisplayThatIsRefusedFailsOrNeverAppearsIsCreateFailedAndCleanedUp() =
         runTest {
             val surfaces = surfaces()
