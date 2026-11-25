@@ -219,10 +219,33 @@ class AnthropicSetupTest {
         assertTrue(preset != HAIKU_LISTED)
     }
 
-    /** A listing of the gateway's main model and the preset's light model, with [lightWindow]. */
-    private fun listing(lightWindow: Int): String =
-        """{"data":[{"id":"gateway-main","max_input_tokens":200000},""" +
-            """{"id":"${AnthropicPresets.LIGHT_MODEL.value}","max_input_tokens":$lightWindow}],"has_more":false}"""
+    @Test
+    fun whatTheListingSaysOfImagesComesBeforeThePresetsForAModelThePresetKnows() {
+        val light = AnthropicPresets.LIGHT_MODEL
+        assertEquals(true, AnthropicPresets.capabilities(light)?.vision)
+        provider.listing = listing(HAIKU_LISTED, lightImages = false)
+        val outcome = save(gateway.copy(lightModel = light.value)) as SetupOutcome.Saved
+        val saved =
+            outcome.settings.providers
+                .single()
+                .models
+                .single { it.id == light }
+        assertEquals(false, saved.capabilities.vision)
+    }
+
+    /**
+     * A listing of the gateway's main model and the preset's light model, with [lightWindow] and,
+     * when not `null`, whether it takes images ([lightImages]).
+     */
+    private fun listing(
+        lightWindow: Int,
+        lightImages: Boolean? = null,
+    ): String {
+        val images = lightImages?.let { ""","capabilities":{"image_input":{"supported":$it}}""" }.orEmpty()
+        return """{"data":[{"id":"gateway-main","max_input_tokens":200000},""" +
+            """{"id":"${AnthropicPresets.LIGHT_MODEL.value}","max_input_tokens":$lightWindow$images}],""" +
+            """"has_more":false}"""
+    }
 
     private fun windowOf(
         outcome: SetupOutcome.Saved,
