@@ -460,19 +460,27 @@ class LiveLogSource private constructor(
             (event as? AssistantMessage)?.takeIf { it.interrupted }
 
         /**
-         * Why [records] end where the runtime stopped writing, at the last seq: inside a turn, or
-         * after `turn/end(STOPPED)` without its `task/stopped`. A crash leaves such a log, and so
-         * does a stop that ran past its deadline; replay cannot end a run there.
+         * Why [records] end where the runtime stopped writing, at the last seq: inside a turn,
+         * after `turn/end(STOPPED)` without its `task/stopped`, or between turns after the inbox
+         * cleared (only a stop clears it there) without its `task/stopped`. A crash leaves such a
+         * log, and so does a stop that ran past its deadline; replay cannot end a run there.
          */
         private fun unfinished(records: List<SessionRecord>): List<String> {
             val last = records.lastOrNull() ?: return emptyList()
-            val turn = records.lastOrNull { it.event is TurnStarted || it.event is TurnEnded }?.event
+            val boundary = records.indexOfLast { it.event is TurnStarted || it.event is TurnEnded }
+            val turn = records.getOrNull(boundary)?.event
+            val cleared = records.drop(boundary + 1).any { (it.event as? InboxSpliced)?.clears() == true }
             return listOfNotNull(
                 "seq ${last.seq}: the log ends inside a turn: $UNFINISHED".takeIf { turn is TurnStarted },
                 "seq ${last.seq}: turn/end (STOPPED) is not followed by task/stopped: $UNFINISHED"
                     .takeIf { (last.event as? TurnEnded)?.reason == TurnEndReason.STOPPED },
+                "seq ${last.seq}: the inbox cleared between turns is not followed by task/stopped: $UNFINISHED"
+                    .takeIf { turn !is TurnStarted && cleared && last.event !is TaskStopped },
             )
         }
+
+        /** Whether this splice only removes entries, as a stop's clear (and a step's take) does. */
+        private fun InboxSpliced.clears(): Boolean = added.isEmpty() && removed > 0
 
         /**
          * The stops of [records] that came while a steer was cutting a request off, before the

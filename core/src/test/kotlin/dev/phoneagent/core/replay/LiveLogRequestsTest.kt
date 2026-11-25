@@ -536,6 +536,18 @@ class LiveLogRequestsTest {
 
     @Test
     fun `a log the runtime stopped writing in is refused, as a stop past its deadline leaves it`() {
+        // observe-tap ends between turns; a followup accepted there, then a stop's clear of it.
+        val accepted =
+            InboxSpliced(
+                InboxQueue.NEXT_TURN,
+                removed = 0,
+                added = listOf(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text("再看看李四")))),
+            )
+        val end = observeTap.last().seq
+        val cleared =
+            observeTap +
+                SessionRecord(end + 1, 0, accepted) +
+                SessionRecord(end + 2, 0, InboxSpliced(InboxQueue.NEXT_TURN, removed = 1))
         val cells =
             mapOf(
                 "the log ends after a reply, in its step" to (stepWith(header, reply(1)) to "seq 9: $IN_TURN"),
@@ -545,6 +557,9 @@ class LiveLogRequestsTest {
                     stepWith(header, prefix(1), *stopped().dropLast(1).toTypedArray()) to "seq 11: $NOT_STOPPED"
                 ),
                 "a stop that finished" to (stepWith(header, prefix(1), *stopped()) to null),
+                "a stop between turns, after its inbox clear" to (cleared to "seq ${end + 2}: $NOT_STOPPED_CLEARED"),
+                "a stop between turns that finished" to
+                    (cleared + SessionRecord(end + 3, 0, TaskStopped(StopCause.USER)) to null),
             )
         val got =
             cells.mapValues { (_, cell) ->
@@ -605,6 +620,10 @@ class LiveLogRequestsTest {
         const val NOT_STOPPED =
             "turn/end (STOPPED) is not followed by task/stopped: the runtime stopped writing (a crash, or a stop " +
                 "past its deadline), and replay cannot end a run so"
+
+        const val NOT_STOPPED_CLEARED =
+            "the inbox cleared between turns is not followed by task/stopped: the runtime stopped writing (a crash, " +
+                "or a stop past its deadline), and replay cannot end a run so"
 
         /** The refusal of a failure of [attempt] with records between it and its interrupted prefix. */
         fun between(attempt: Int): String =
