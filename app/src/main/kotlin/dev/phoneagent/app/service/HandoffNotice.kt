@@ -64,12 +64,17 @@ internal fun handoffPromptOf(intent: Intent): TaskPrompt? {
  * two actions start [TaskService] with [TaskService.ACTION_HANDOFF_DONE] or
  * [TaskService.ACTION_HANDOFF_DECLINE] for that task's prompt ([TaskPrompt]), which is in the
  * intent's data so that each prompt of each task has intents of its own. Posted when the handoff
- * starts, again only for another prompt, withdrawn once it ends. Called on one thread.
+ * starts, again only for another prompt, withdrawn once it ends. The first [show] also withdraws a
+ * notification an earlier process left (the system keeps it after the process went): only then
+ * is what is posted not known. Called on one thread.
  */
 internal class HandoffNotice(
     private val context: Context,
 ) {
     private var posted: Posted? = null
+
+    /** Whether [show] was called: from then on [posted] is what the system shows. */
+    private var shown = false
 
     /**
      * Shows [handoff], the prompt task [task] waits for, or withdraws the notification when either
@@ -80,7 +85,8 @@ internal class HandoffNotice(
         handoff: PendingPrompt.Handoff?,
     ) {
         val next = if (task != null && handoff != null) Posted(TaskPrompt(task, handoff.id), handoff.kind) else null
-        if (next == posted) return
+        if (shown && next == posted) return
+        shown = true
         val manager = NotificationManagerCompat.from(context)
         if (next == null) {
             manager.cancel(HANDOFF_NOTIFICATION_ID)

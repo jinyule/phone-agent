@@ -272,6 +272,35 @@ class HandoffNoticeTest {
         assertNull(handoffShown())
     }
 
+    @Test
+    fun aServiceStartedAnewWithdrawsAHandoffLeftFromBeforeAndStillPostsTheCurrentOne() {
+        val original = working()
+        waitForHandoff(first)
+        val oldAction = checkNotNull(handoffShown()).intentOf(0)
+        // The process went without the service's onDestroy; the system kept the notification. The
+        // new process has a controller of its own, with no task yet.
+        val fresh = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { later.started }
+        Tasks.install(context, fresh)
+        try {
+            val recreated = started(oldAction)
+            val afterStart = handoffShown()
+            fresh.send("b")
+            idle()
+            later.append(TurnStarted(1))
+            later.append(command("b"))
+            waitForHandoff(first, on = later)
+            val current = handoffShown()
+            recreated.destroy()
+
+            assertNull("withdrawn as the new service first follows the task", afterStart)
+            assertEquals(emptyList<Pair<PromptId, UserReply>>(), task.run.answers)
+            assertEquals(emptyList<Pair<PromptId, UserReply>>(), later.run.answers)
+            assertEquals(TaskPrompt(later.run.id, first), current?.let { handoffPromptOf(it.intentOf(0)) })
+        } finally {
+            original.destroy()
+        }
+    }
+
     private companion object {
         const val MARKER = "MODEL-WORDS-7f3a"
         const val BELL = '\u0007'
