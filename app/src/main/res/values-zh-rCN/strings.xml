@@ -140,6 +140,10 @@
     <string name="stopped_shutdown">应用被关闭，任务已停止。发消息可以接着做。</string>
     <string name="stopped_limit">达到上限，任务已停止。发消息可以接着做。</string>
     <string name="stopped_error">出错，任务已停止。发消息可以接着做。</string>
+    <string name="stopped_user_short">已停止。</string>
+    <string name="stopped_shutdown_short">应用被关闭，任务已停止。</string>
+    <string name="stopped_limit_short">达到上限，任务已停止。</string>
+    <string name="stopped_error_short">出错，任务已停止。</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">进行中</string>

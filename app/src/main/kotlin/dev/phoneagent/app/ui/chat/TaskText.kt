@@ -36,14 +36,29 @@ internal fun kindText(kind: HandoffKind): Int =
         HandoffKind.OTHER -> R.string.handoff_kind_other
     }
 
-/** Why a run stopped; each says that the next message continues. */
+/**
+ * Why a run stopped; when the task [continues], each also says that the next message continues it
+ * (not for a task whose agent display was lost: the problem shown says what the next message does).
+ */
 @StringRes
-internal fun stopText(cause: StopCause): Int =
-    when (cause) {
-        StopCause.USER -> R.string.stopped_user
-        StopCause.SHUTDOWN -> R.string.stopped_shutdown
-        StopCause.LIMIT -> R.string.stopped_limit
-        StopCause.ERROR -> R.string.stopped_error
+internal fun stopText(
+    cause: StopCause,
+    continues: Boolean = true,
+): Int =
+    if (continues) {
+        when (cause) {
+            StopCause.USER -> R.string.stopped_user
+            StopCause.SHUTDOWN -> R.string.stopped_shutdown
+            StopCause.LIMIT -> R.string.stopped_limit
+            StopCause.ERROR -> R.string.stopped_error
+        }
+    } else {
+        when (cause) {
+            StopCause.USER -> R.string.stopped_user_short
+            StopCause.SHUTDOWN -> R.string.stopped_shutdown_short
+            StopCause.LIMIT -> R.string.stopped_limit_short
+            StopCause.ERROR -> R.string.stopped_error_short
+        }
     }
 
 /** Why a task has no agent display and would run on the main display. */
