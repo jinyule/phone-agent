@@ -129,11 +129,14 @@ internal class HttpReply(
      * reads, an LF right after a CR not at all.
      *
      * Fails with [ModelError.BadResponse] (fixed text, [ModelError.discardsStreamed]) once a line
-     * is longer than [AnthropicReplyLimits.maxLineBytes], its terminator not counted: a line that
-     * never ends fails within a read past the limit, not at the end of the body. Fails the same way
-     * once the body bytes received pass [AnthropicReplyLimits.maxReplyBytes]; a read takes what has
-     * arrived, so a body longer than the limit whose terminal event ends within it may pass or
-     * fail, as the bytes after that event arrive with it or later.
+     * is longer than [AnthropicReplyLimits.maxLineBytes], its terminator not counted, or the body bytes
+     * received pass [AnthropicReplyLimits.maxReplyBytes]: a line that never ends fails within a read past
+     * the line limit, a body that never ends within a read past the reply limit. The lines before
+     * the one that passes a limit are handed out first (a line is within the reply limit when its
+     * terminator is) and the failure comes at the next call; no byte past the reply limit is handed
+     * out. So what is handed out, and how the reply fails, do not depend on how the body is cut into
+     * reads. A line that passes the line limit at a byte within the reply limit fails as too long a
+     * line, any other as too long a reply.
      */
     suspend fun lines(): List<String>? = blocking(io, READING) { readLines(response.body.source()) }
 
@@ -143,19 +146,24 @@ internal class HttpReply(
         while (true) {
             takeBuffered(buffer, lines)
             if (lines.isNotEmpty()) return lines
-            // What is buffered now is the start of a line: its end has not arrived.
+            // What is buffered now starts with a line whose end has not arrived, or is not within both limits.
+            if (received > limits.maxReplyBytes) {
+                requireLine(withinReply(buffer))
+                throw ModelError.BadResponse(replyTooLong(), discardsStreamed = true)
+            }
             requireLine(buffer.size)
             val before = buffer.size
             // Blocks for at least one more byte; false = the body ended, and what is left is its last line.
-            val more = source.request(before + 1)
-            received += buffer.size - before
-            if (received > limits.maxReplyBytes) throw ModelError.BadResponse(replyTooLong(), discardsStreamed = true)
-            if (!more) {
+            if (!source.request(before + 1)) {
                 scanned = 0
                 return if (buffer.size > 0) listOf(buffer.readUtf8()) else null
             }
+            received += buffer.size - before
         }
     }
+
+    /** How many bytes at the start of [buffer] are within the reply limit; negative when none is. */
+    private fun withinReply(buffer: Buffer): Long = limits.maxReplyBytes - (received - buffer.size)
 
     /** Fails the reply when a line of [length] bytes is longer than [AnthropicReplyLimits.maxLineBytes]. */
     private fun requireLine(length: Long) {
@@ -166,7 +174,11 @@ internal class HttpReply(
 
     private fun replyTooLong(): String = "the reply is longer than ${limits.maxReplyBytes} bytes"
 
-    /** Moves every complete line in [buffer] to [lines]. */
+    /**
+     * Moves the complete lines at the start of [buffer] to [lines], up to the first that does not
+     * end within the reply limit or is longer than the line limit: [readLines] fails on that one
+     * once the lines before it are handed out.
+     */
     private fun takeBuffered(
         buffer: Buffer,
         lines: MutableList<String>,
@@ -177,8 +189,7 @@ internal class HttpReply(
                 lfPending = false
             }
             val end = lineEnd(buffer)
-            if (end < 0) return
-            requireLine(end)
+            if (end < 0 || end >= withinReply(buffer) || end > limits.maxLineBytes) return
             lines += buffer.readUtf8(end)
             lfPending = buffer.readByte() == CR
         }
@@ -201,6 +212,8 @@ internal class HttpReply(
      * A caller cancelled by the time a read returns ends with its cancellation before anything is
      * parsed from that read, the last event or whole JSON reply the end of the body completes
      * included, also when the read returned without suspending.
+     * Past a limit ([lines]) the events that ended within it are dispatched before the failure: a
+     * terminal one among them ends the reply, as the bytes after it are never parsed.
      */
     suspend fun readEvents(
         onEvent: (SseEvent) -> Boolean,

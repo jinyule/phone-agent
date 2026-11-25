@@ -149,7 +149,8 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
 - **读的时候已被取消**（Anthropic Messages、Chat Completions、Responses 三条读路径相同）：每次读返回以后，先查调用方是否已被取消，再解析这次读到的行；读到 body 末尾时也是先查，再解析末尾补齐的最后一条事件或整份 JSON。读可能在调用方挂起之前就已做完，这时 `withContext` 直接交回结果、不查取消，所以要自己查。回复读完、判定之前再查一次。已被取消就以取消调用方时用的那个异常结束，不再解析，也不判定这份回复：截断的流不报 `Network`，畸形的最后一条事件或整份 JSON 不报 `BadResponse`。没被取消时分类照旧：截断报 `Network`，畸形报 `BadResponse`。
 - **流的长度上限**（两个适配器相同；配置是 `ReplyLimits` 和 `AnthropicReplyLimits`，随适配器的构造函数传入，构造时校验）：
   - 单行 `maxLineBytes` 默认 16 MiB，不含行尾（LF、CR、CRLF），取值 64 KiB 到 `Int.MAX_VALUE`：下限是正常回复里的长事件（Responses 的 `response.completed` 带着整份 response，是一整行 `data:`；忽略 `stream:true` 的端点回的整份紧凑 JSON 也是一整行），上限是一行要能读成一个字符串。整条 `maxReplyBytes` 默认 32 MiB，不小于单行上限。恰好等于上限的行和 body 都能过。
-  - 单行：找到的每一行都查；还没读到行尾的那一截也查，所以永不结束的一行在读过上限的那次读取就失败，不会读到 body 结束；body 结束时没有行尾的最后一行一样。整条：每次读取以后查已经收到的 body 字节数。一次读取取走当时已经到达的字节，所以 body 比上限长、终止事件却在上限以内结束时，过不过取决于终止事件后面的字节是和它一起到的还是后来才到。
+  - 单行：找到的每一行都查；还没读到行尾的那一截也查，所以永不结束的一行在读过上限的那次读取就失败，不会读到 body 结束；body 结束时没有行尾的最后一行一样。整条：每次读取以后查已经收到的 body 字节数。
+  - 越过上限时先交出上限以内的部分，再失败：越过哪个上限，那一行前面的行都先交出去（行尾在第 `maxReplyBytes` 字节以内的行才算在整条上限以内），下一次读行才报超限；整条上限以外的字节不交出、不解析。所以上限以内结束的事件照常派发，其中的调用参数照常先做凭据回显检查，查到回显就按回显拒绝，不报超限；终止事件在上限以内结束的回复照常完成，后面的字节不论是和它一起到的还是后来才到都不解析。两个上限都越过时，单行在整条上限以内就越过了单行上限的，报单行超限，否则报整条超限。交出什么、报哪种错只看字节，不看 body 被分成几次读到。
   - 超出时报 `BadResponse`，固定文字只写上限的数值（"a line of the reply is longer than N bytes"、"the reply is longer than N bytes"），不引用回复的内容，并设上 `discardsStreamed`：不设的话，这次 attempt 已经流出的前缀（最多 32 MiB）会写成 interrupted 的 `assistant/message`，每次重试一份，最终失败以后还会进模型视图。
   - `BAD_RESPONSE` 照默认可以重试，最坏要下载 (1+5)×32 MiB；重试时模型重新采样，失控的回复下一次未必还会失控。"测试并保存"把超限报成 `BAD_RESPONSE`，不说成"回显了 key"：只有回显的固定文字才算 `CREDENTIAL_ECHOED`。
   - 默认值是估算，没有实测：正常情况下最长的一行是 `response.completed` 或者忽略 `stream:true` 的端点回的整份紧凑 JSON，估计在几 MB 以内；64k 个输出 token 按每个事件只带一个 token 算，整条约 7–15 MB。上限不再放宽是因为 Android 上的内存：正文按每字符 2 字节累积，扩容时新旧数组同时存在，UI 还有一份预览，峰值约为上限的 4–6 倍。
