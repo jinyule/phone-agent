@@ -153,9 +153,17 @@ internal class DisplayMaker(
     private val device: SurfaceDevice,
     private val config: SurfaceConfig,
 ) {
-    /** A new display of [helper], or why there is none; on [SurfaceAllocation.Ready], [HeldDisplay] is its. */
-    suspend fun make(helper: HelperCore): Pair<SurfaceAllocation, HeldDisplay?> {
-        val shape = DisplayShape.agentFor(device.mainDisplay(), config.maxWidthPx)
+    /** The agent display's shape on this device. */
+    fun agentShape(): DisplayShape = DisplayShape.agentFor(device.mainDisplay(), config.maxWidthPx)
+
+    /**
+     * A new display of [helper] of [shape], or why there is none; on [SurfaceAllocation.Ready],
+     * [HeldDisplay] is its.
+     */
+    suspend fun make(
+        helper: HelperCore,
+        shape: DisplayShape,
+    ): Pair<SurfaceAllocation, HeldDisplay?> {
         val frames = device.frames(shape.width, shape.height)
         val made = made(helper, frames, shape)
         if (made !is SurfaceAllocation.Ready) frames.close()

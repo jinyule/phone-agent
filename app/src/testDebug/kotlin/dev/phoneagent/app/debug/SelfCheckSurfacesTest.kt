@@ -14,6 +14,8 @@ import dev.phoneagent.app.adapters.surface.helperSurfaces
 import dev.phoneagent.app.adapters.surface.ready
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -37,15 +39,19 @@ class SelfCheckSurfacesTest {
     private val device = FakeDevice()
     private val users = TaskId("a-users-task")
 
-    /** The app's displays, with the product's limit of one, [holder] holding it. */
-    private suspend fun TestScope.appSurfaces(holder: TaskId): HelperSurfaces {
+    private val helper = FakeHelperCore(pid = 100)
+
+    /** The app's displays, with the product's limit of one, [holder] holding it unless it is `null`. */
+    private suspend fun TestScope.appSurfaces(holder: TaskId?): HelperSurfaces {
         val surfaces = helperSurfaces(source, device, SurfaceConfig(), StandardTestDispatcher(testScheduler))
-        source.connect(FakeHelperCore(pid = 100))
+        source.connect(helper)
         runCurrent()
-        surfaces.ready(holder)
+        holder?.let { surfaces.ready(it) }
         AppSurfaces.install(context, surfaces)
         return surfaces
     }
+
+    private fun creates(): Int = helper.calls.count { it.startsWith("createDisplay") }
 
     @Test
     fun theStepsThatMakeADisplayStopWhileAUsersTaskHoldsOne() =
@@ -66,6 +72,57 @@ class SelfCheckSurfacesTest {
                 assertTrue("$name: $lines", lines.any { it.startsWith("busy: FAILED") })
             }
             assertEquals("the self-checks made no display", setOf(users), surfaces.holders)
+        }
+
+    @Test
+    fun theDiagnosisDisplayKeepsTasksAndTheOtherStepsFromTheLimitUntilItIsReleased() =
+        runTest {
+            val surfaces = appSurfaces(holder = null)
+
+            val held = SurfaceDiagnosis.take(surfaces, SelfCheckSteps())
+            val holders = surfaces.holders
+            val found = surfaces.displayOf(SurfaceDiagnosis.task)
+            val refused = surfaces.agentDisplay(users)
+            val p3 = SurfaceSelfCheck.run(context, "p3", null)
+            val released = SurfaceSelfCheck.run(context, "diag-release", null)
+            val afterRelease = surfaces.agentDisplay(users)
+
+            assertEquals(setOf(SurfaceDiagnosis.task), holders)
+            assertEquals(found, held)
+            assertEquals(SurfaceUnavailableReason.CREATE_FAILED, (refused as? SurfaceAllocation.Unavailable)?.reason)
+            assertEquals("$p3", "FAIL: p3", p3.last())
+            assertTrue("$p3", p3.any { it.startsWith("p3: FAILED") && "CREATE_FAILED" in it })
+            assertEquals("$released", "PASS", released.last())
+            assertTrue("$afterRelease", afterRelease is SurfaceAllocation.Ready)
+            assertEquals(setOf(users), surfaces.holders)
+        }
+
+    @Test
+    fun theDiagnosisGetsNoDisplayWhileTheSelfChecksTaskHoldsThePlaceOfTheLimit() =
+        runTest {
+            val surfaces = appSurfaces(SurfaceSelfCheck.task)
+            val createsBefore = creates()
+
+            val lines = SurfaceSelfCheck.run(context, "diag", null)
+
+            assertEquals("$lines", "FAIL: diag", lines.last())
+            assertTrue("$lines", lines.any { it.startsWith("diag: FAILED") && "CREATE_FAILED" in it })
+            assertEquals(setOf(SurfaceSelfCheck.task), surfaces.holders)
+            assertEquals("no display made", createsBefore, creates())
+        }
+
+    @Test
+    fun cleanupGivesBackTheDiagnosisDisplayToo() =
+        runTest {
+            val surfaces = appSurfaces(holder = null)
+            SurfaceDiagnosis.take(surfaces, SelfCheckSteps())
+            val held = surfaces.holders
+
+            val lines = SurfaceSelfCheck.run(context, "cleanup", null)
+
+            assertEquals(setOf(SurfaceDiagnosis.task), held)
+            assertEquals("$lines", "PASS", lines.last())
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
         }
 
     @Test

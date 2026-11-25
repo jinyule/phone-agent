@@ -74,6 +74,9 @@ import java.util.concurrent.ConcurrentHashMap
  * a helper comes again.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
+ *
+ * [unprobedDisplay] makes a display without the probe, for the debug diagnosis of what the probe
+ * checks; it is held, counted and given back like any other.
  */
 @Suppress("TooManyFunctions") // The port's four, the calls the app wires, the follow steps: one lock, one state.
 internal class HelperSurfaces(
@@ -163,29 +166,55 @@ internal class HelperSurfaces(
                     NOT_READY
                 }
 
-                held.values.count { !it.gone } >= config.maxDisplays -> {
-                    SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, limitReached)
-                }
-
                 else -> {
-                    val (allocation, display) = withContext(NonCancellable) { maker.make(helper) }
-                    when {
-                        display == null -> {
-                            allocation
-                        }
-
-                        source.current()?.pid != helper.pid -> {
-                            // The helper changed while it was made: the display went with the old one.
-                            display.frames.close()
-                            NOT_READY
-                        }
-
-                        else -> {
-                            held[task] = display
-                            allocation
-                        }
-                    }
+                    madeFor(task, helper, maker.agentShape())
                 }
+            }
+        }
+    }
+
+    /**
+     * A display for [task] of [shape] on the helper connected now, made without the capability
+     * probe: for the debug diagnosis of what the probe checks. Otherwise like [agentDisplay]'s: at
+     * most [SurfaceConfig.maxDisplays] with theirs, held until [release], found by [displayOf], and
+     * the one [task] holds already given again.
+     */
+    suspend fun unprobedDisplay(
+        task: TaskId,
+        shape: DisplayShape,
+    ): SurfaceAllocation =
+        mutex.withLock {
+            val mine = held[task]
+            if (mine != null && !mine.gone) return@withLock SurfaceAllocation.Ready(mine.ref)
+            held.remove(task)
+            val helper = source.current() ?: return@withLock NOT_READY
+            madeFor(task, helper, shape)
+        }
+
+    /** Under [mutex]: a new display of [shape] on [helper], held for [task], unless the limit is reached. */
+    private suspend fun madeFor(
+        task: TaskId,
+        helper: HelperCore,
+        shape: DisplayShape,
+    ): SurfaceAllocation {
+        if (held.values.count { !it.gone } >= config.maxDisplays) {
+            return SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, limitReached)
+        }
+        val (allocation, display) = withContext(NonCancellable) { maker.make(helper, shape) }
+        return when {
+            display == null -> {
+                allocation
+            }
+
+            source.current()?.pid != helper.pid -> {
+                // The helper changed while it was made: the display went with the old one.
+                display.frames.close()
+                NOT_READY
+            }
+
+            else -> {
+                held[task] = display
+                allocation
             }
         }
     }

@@ -39,18 +39,19 @@ import java.io.IOException
  * `type`, what to type (default `wifi`): a system in another language names its rows differently.
  * Besides: `reprobe` with `text` `off` or `on`, and `diag`/`diag-release` ([SurfaceDiagnosis]).
  *
- * The steps use the app's agent displays ([AppSurfaces]), with its limit of one at a time; `open`,
- * `p3` and `diag` stop as `busy` while a task the user started holds a display. The manager and the
- * task's screen port live in this process between broadcasts, so a script can check the main
- * display (`dumpsys`) between two steps. Each step's last line is `PASS` or `FAIL: …`.
+ * The steps use the app's agent displays ([AppSurfaces]), with its limit of one at a time, which
+ * the diagnosis's display counts against too; `open`, `p3` and `diag` stop as `busy` while a task
+ * the user started holds a display. The manager and the task's screen port live in this process
+ * between broadcasts, so a script can check the main display (`dumpsys`) between two steps. Each
+ * step's last line is `PASS` or `FAIL: …`.
  */
 internal object SurfaceSelfCheck {
     private const val WAIT_MS = 15_000L
     private const val POLL_MS = 100L
     private const val SETTLE_MS = 2_000L
-    private val task = TaskId("wp14b-device")
+    internal val task = TaskId("wp14b-device")
     private val second = TaskId("wp14b-device-second")
-    private val own = setOf(task, second)
+    private val own = setOf(task, second, SurfaceDiagnosis.task)
     private val makesDisplays = setOf("open", "p3", "diag")
     private var screen: AndroidScreen? = null
     private var ticket: HandoffTicket? = null
@@ -226,13 +227,14 @@ internal object SurfaceSelfCheck {
         manager.release(task)
     }
 
-    /** Scenario 9's app side: every display released. */
+    /** Scenario 9's app side: every display released, the diagnosis's too. */
     private suspend fun cleanup(
         manager: HelperSurfaces,
         steps: SelfCheckSteps,
     ) {
         manager.release(task)
         manager.release(second)
+        manager.release(SurfaceDiagnosis.task)
         screen = null
         ticket = null
         steps.check("cleanup", true)
