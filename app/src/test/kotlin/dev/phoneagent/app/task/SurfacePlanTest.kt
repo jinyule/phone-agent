@@ -23,6 +23,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.toList
@@ -38,6 +39,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
 
 /** Where a task runs: the plan, the display it holds and gives back, and its screen port. */
 @RunWith(AndroidJUnit4::class)
@@ -209,6 +211,93 @@ class SurfacePlanTest {
             assertEquals("at once to a collector that comes after", listOf(Unit), late)
             assertEquals(emptyList<Unit>(), SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED).lost.toList())
         }
+
+    @Test
+    fun aPlannerCancelledOnceTheDisplayIsMadeGivesItBackAndTheNextTaskGetsOne() =
+        runTest(timeout = 10.seconds) {
+            val helper = FakeHelperCore(pid = 100)
+            val surfaces = surfaces(helper)
+            lateinit var caller: Job
+            var made = false
+            var delivered = false
+            val planner =
+                planner(surfaces) { id ->
+                    val held = checkNotNull(surfaces.displayOf(id))
+                    made = true
+                    caller.cancel()
+                    held
+                }
+            // On another dispatcher than the planner's: the plan would come back by a dispatch.
+            caller =
+                launch {
+                    planner.plan(task)
+                    delivered = true
+                }
+
+            runCurrent()
+            caller.join()
+            val holdersAfter = surfaces.holders
+            val releasedAfter = helper.released.toList()
+            val next = planner(surfaces).plan(TaskId("task-b"))
+
+            assertTrue("the display had been made", made)
+            assertTrue(caller.isCancelled)
+            assertFalse("the plan never reached its caller", delivered)
+            assertEquals("a planner cancelled leaves no holder", emptySet<TaskId>(), holdersAfter)
+            assertEquals("the probe display, then the task's", listOf(11, 12), releasedAfter)
+            assertTrue("the next task gets a display: $next", next is SurfacePlan.Agent)
+        }
+
+    @Test
+    fun aPlannerThatFailsOnceTheDisplayIsMadeGivesItBackAndThrowsTheFailure() =
+        runTest {
+            val helper = FakeHelperCore(pid = 100)
+            val surfaces = surfaces(helper)
+            val broken = LookupFailed()
+
+            val thrown = thrownBy { planner(surfaces) { throw broken }.plan(task) }
+
+            assertSame(broken, thrown)
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
+            assertEquals("the probe display, then the task's", listOf(11, 12), helper.released)
+        }
+
+    @Test
+    fun aPlannerCancelledOnItsOwnDispatcherAlsoGivesTheDisplayBack() =
+        runTest(timeout = 10.seconds) {
+            val helper = FakeHelperCore(pid = 100)
+            val surfaces = surfaces(helper)
+            val io = StandardTestDispatcher(testScheduler)
+            lateinit var caller: Job
+            var delivered: SurfacePlan? = null
+            val planner =
+                DisplayPlanner(surfaces, io = io, displayOf = { id ->
+                    caller.cancel()
+                    surfaces.displayOf(id)
+                })
+            // No dispatch back to the caller: the plan is dropped as the planner's work is cancelled with it.
+            caller = launch(io) { delivered = planner.plan(task) }
+
+            runCurrent()
+            caller.join()
+
+            assertTrue(caller.isCancelled)
+            assertEquals("the plan never reached its caller", null, delivered)
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
+            assertEquals("the probe display, then the task's", listOf(11, 12), helper.released)
+        }
+
+    /** The [LookupFailed] [block] throws, `null` when it returns. */
+    private suspend fun thrownBy(block: suspend () -> Unit): LookupFailed? =
+        try {
+            block()
+            null
+        } catch (expected: LookupFailed) {
+            expected
+        }
+
+    /** A failure of the test's own, so that nothing else is caught for it. */
+    private class LookupFailed : RuntimeException("the display could not be looked up")
 
     @Test
     fun aTaskOnTheMainDisplayReadsTheMainDisplay() =

@@ -86,6 +86,11 @@ internal fun interface SurfacePlanner {
  * and the task runs on the main display as the helper is not ready. A task the user wants in front
  * of them ([onMain], read first) runs on the main display, with no reason, and asks for no agent
  * display. The helper's calls and [onMain] run on [io].
+ *
+ * A display given is the planner's until an agent plan holding it has reached the caller: one
+ * [displayOf] did not find, one given as [displayOf] throws, and one whose plan a caller cancelled
+ * meanwhile never gets (`withContext` drops it) are given back, on [io] and not cancellable,
+ * before the plan or the failure goes on.
  */
 internal class DisplayPlanner(
     private val surfaces: HelperSurfaces,
@@ -93,25 +98,39 @@ internal class DisplayPlanner(
     private val displayOf: (TaskId) -> HeldDisplay? = surfaces::displayOf,
     private val onMain: () -> Boolean = { false },
 ) : SurfacePlanner {
-    override suspend fun plan(task: TaskId): SurfacePlan =
-        withContext(io) {
-            if (onMain()) return@withContext SurfacePlan.Main(reason = null)
-            when (val allocation = surfaces.agentDisplay(task)) {
-                is SurfaceAllocation.Unavailable -> {
-                    SurfacePlan.Main(allocation.reason)
-                }
+    override suspend fun plan(task: TaskId): SurfacePlan {
+        // Set on io once the display is given; cleared once an agent plan holding it came back.
+        var holding = false
+        try {
+            return withContext(io) { planned(task) { holding = true } }
+                .also { if (it is SurfacePlan.Agent) holding = false }
+        } finally {
+            if (holding) withContext(NonCancellable + io) { surfaces.release(task) }
+        }
+    }
 
-                is SurfaceAllocation.Ready -> {
-                    val held = displayOf(task)
-                    if (held != null) {
-                        SurfacePlan.Agent(task, surfaces, held, io)
-                    } else {
-                        surfaces.release(task)
-                        SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
-                    }
+    /** [task]'s plan; [given] is called once [surfaces] gave it a display ([plan] gives it back unless held). */
+    private suspend fun planned(
+        task: TaskId,
+        given: () -> Unit,
+    ): SurfacePlan {
+        if (onMain()) return SurfacePlan.Main(reason = null)
+        return when (val allocation = surfaces.agentDisplay(task)) {
+            is SurfaceAllocation.Unavailable -> {
+                SurfacePlan.Main(allocation.reason)
+            }
+
+            is SurfaceAllocation.Ready -> {
+                given()
+                val held = displayOf(task)
+                if (held != null) {
+                    SurfacePlan.Agent(task, surfaces, held, io)
+                } else {
+                    SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
                 }
             }
         }
+    }
 }
 
 /**
