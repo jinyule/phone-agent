@@ -177,6 +177,37 @@ class AnthropicProbeTest {
         }
 
     @Test
+    fun `a refused listing shows no part of the key, behind an escape, a further escape or the cut`() =
+        runTest {
+            val key = "first-key-0123456789"
+            val escaped = "${BS}u0066${key.drop(1)}"
+            val refusals =
+                mapOf(
+                    "plain text, escaped" to (TEXT to "denied $escaped"),
+                    "JSON, escaped once more" to (JSON to refusal("bad ${escaped.replace(BS, BS + BS)}")),
+                    "JSON, cut inside the key" to (JSON to refusal("x".repeat(CUT_BEFORE_KEY) + key + " tail")),
+                )
+            // Collected first, so every refusal that shows the key is reported.
+            val shown =
+                refusals.mapValues { (_, refusal) ->
+                    val (type, body) = refusal
+                    server.enqueue(
+                        MockResponse
+                            .Builder()
+                            .code(401)
+                            .setHeader("Content-Type", type)
+                            .body(body)
+                            .build(),
+                    )
+                    val failed = probe(Keys(key)).run() as AnthropicProbeResult.Failed
+                    listOf(failed.step, failed.kind, partsOf(key).filter { it in failed.message })
+                }
+            val masked = listOf(AnthropicProbeStep.LIST_MODELS, ModelErrorKind.AUTH, emptyList<String>())
+            assertEquals(refusals.mapValues { masked }, shown)
+            assertEquals(refusals.size, server.requestCount, "no trial")
+        }
+
+    @Test
     fun `a listing that is not JSON, has no data or is cut fails without quoting it`() =
         runTest {
             fun body(text: String) = MockResponse.Builder().body(text).build()
@@ -422,8 +453,22 @@ class AnthropicProbeTest {
             assertEquals(listOf("spaced-key"), recording.known())
         }
 
+    /** An Anthropic error body whose message is [message]. */
+    private fun refusal(message: String) =
+        """{"type":"error","error":{"type":"authentication_error","message":"$message"}}"""
+
+    /** Every run of [KEY_PART] characters of [key]. */
+    private fun partsOf(key: String): List<String> = key.windowed(KEY_PART)
+
     private companion object {
         const val TOKEN = "pa-1234"
+        const val TEXT = "text/plain"
+        const val JSON = "application/json"
+        const val KEY_PART = 6
+
+        /** Characters of the error message before the key: the detail cut falls inside it. */
+        const val CUT_BEFORE_KEY = 490
+        val BS = 92.toChar().toString()
         const val LISTING_LIMIT = 8 * 1024 * 1024
 
         val MESSAGE_START =
