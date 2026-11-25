@@ -1,0 +1,176 @@
+package dev.phoneagent.app.adapters.screen
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ScreenFlag
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.tools.ToolsConfig
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLog
+import kotlin.time.Duration.Companion.seconds
+
+private const val PKG = "com.example.settings"
+
+/** The default late-read deadline of [ScreenTimings], as a literal so the default is pinned too. */
+private const val DEADLINE_MS = 12_000L
+
+/**
+ * The late wait after a tap that changed nothing, its second settle and its extra read end by
+ * [ScreenTimings.lateDeadlineMs] after the action started: a read back that is slow (the secure
+ * window's capture) does not turn a tap that was made into a tool timeout. The first read back,
+ * with its marks, is what such a tap reports. A stop from outside still ends the action.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class LateReadDeadlineTest {
+    private val host = FakeHost()
+    private val close = button("Close", Rect(0, 200, 1000, 300), PKG)
+    private var clicks = 0
+    private lateinit var script: Job
+
+    init {
+        host.show(close, pkg = PKG)
+        ShadowLog.clear()
+    }
+
+    /** A click sends its own event at once and, with [windowChange], a windows change 500 ms later. */
+    private fun TestScope.clicksSend(windowChange: Boolean) {
+        close.log.answer = { action, _ ->
+            if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+                clicks++
+                script =
+                    launch {
+                        host.flow.emit(A11yEvent(0, AccessibilityEvent.TYPE_VIEW_CLICKED, PKG, null, 1))
+                        if (windowChange) {
+                            delay(500)
+                            host.flow.emit(A11yEvent(0, AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 1))
+                        }
+                    }
+            }
+            true
+        }
+    }
+
+    /**
+     * A port whose top window is marked secure; from then on each capture of the window answers
+     * after the matching entry of [captureMs] (the last one for the rest), and one that takes longer
+     * than [ScreenTimings.screenshotWaitMs] is given up. Returns the port and the screen to tap on.
+     */
+    private suspend fun TestScope.secureScreen(vararg captureMs: Long): Pair<AndroidScreen, ScreenSnapshot> {
+        host.takeWindowShot = { Screenshot.Secure }
+        val port = mainPort(host)
+        assertNull(port.frame())
+        val top = port.snapshot()
+        var capture = 0
+        host.takeWindowShot = {
+            delay(captureMs[minOf(capture++, captureMs.lastIndex)])
+            Screenshot.Secure
+        }
+        clicksSend(windowChange = true)
+        return port to top
+    }
+
+    /** The one line the port logged about its late wait. */
+    private fun lateWaitLog(): String =
+        ShadowLog
+            .getLogsForTag(AndroidScreen.TAG)
+            .map { it.msg }
+            .single { it.startsWith("late wait") }
+
+    private suspend fun AndroidScreen.tapClose(on: ScreenSnapshot): ActionOutcome =
+        act(UiAction.Tap(Target.Ref(on.elements.single { it.name == "Close" }.ref)), on.id, judged = on.id)
+
+    @Test
+    fun aSlowFirstReadLeavesNoTimeForTheLateWaitAndIsWhatTheTapReports() =
+        runTest(timeout = 10.seconds) {
+            val slow = ScreenTimings().screenshotWaitMs + 1
+            val (port, top) = secureScreen(slow)
+            val captures = host.windowShots.size
+            val start = currentTime
+
+            val outcome = withTimeoutOrNull(ToolsConfig().actionTimeoutMs) { port.tapClose(top) }
+
+            assertEquals("tool budget kept", ActionOutcome.Status.Ok, outcome?.status)
+            assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome?.effect)
+            assertEquals("the first read back", SnapshotId("s2"), outcome?.after?.id)
+            assertTrue(outcome?.after?.flags.toString(), ScreenFlag.SECURE in outcome?.after?.flags.orEmpty())
+            assertEquals("settle, then one read back", 10_300L, currentTime - start)
+            assertEquals(1, host.windowShots.size - captures)
+            assertEquals(1, clicks)
+            assertEquals(
+                "late wait skipped: 1700 ms left, the read back took 10000 ms; s2 returned",
+                lateWaitLog(),
+            )
+            withTimeout(1_000) { script.join() }
+        }
+
+    @Test
+    fun anExtraReadStillRunningAtTheDeadlineIsCancelledAndTheFirstReadReported() =
+        runTest(timeout = 10.seconds) {
+            // The first read back ends 5.3 s in, early enough for one more; the second capture hangs.
+            val (port, top) = secureScreen(5_000, ScreenTimings().screenshotWaitMs + 1)
+            val captures = host.windowShots.size
+            val start = currentTime
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
+            assertEquals("the first read back", SnapshotId("s2"), outcome.after?.id)
+            assertTrue(outcome.after?.flags.toString(), ScreenFlag.SECURE in outcome.after?.flags.orEmpty())
+            assertEquals("the deadline, from the action's start", DEADLINE_MS, currentTime - start)
+            assertEquals("the first read back and the cancelled one", 2, host.windowShots.size - captures)
+            assertEquals(1, clicks)
+            assertEquals(0, host.flow.subscriptionCount.value)
+            assertEquals("late wait: the deadline passed first; s2 returned", lateWaitLog())
+        }
+
+    @Test
+    fun aStopDuringTheExtraReadEndsTheActionWithoutAResult() =
+        runTest(timeout = 10.seconds) {
+            val (port, top) = secureScreen(5_000, ScreenTimings().screenshotWaitMs + 1)
+            val start = currentTime
+
+            val outcome = withTimeoutOrNull(11_000) { port.tapClose(top) }
+
+            assertNull(outcome)
+            assertEquals(11_000L, currentTime - start)
+            assertEquals(1, clicks)
+            assertEquals(0, host.flow.subscriptionCount.value)
+        }
+
+    @Test
+    fun aStopDuringTheLateWaitEndsTheActionAndItsWatch() =
+        runTest(timeout = 10.seconds) {
+            clicksSend(windowChange = false)
+            val port = mainPort(host)
+            val top = port.snapshot()
+
+            val outcome = withTimeoutOrNull(700) { port.tapClose(top) }
+
+            assertNull(outcome)
+            assertEquals(700L, currentTime)
+            assertEquals(1, clicks)
+            assertEquals(0, host.flow.subscriptionCount.value)
+            assertTrue(script.isCompleted)
+        }
+}

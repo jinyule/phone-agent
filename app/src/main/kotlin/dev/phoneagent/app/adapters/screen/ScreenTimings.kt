@@ -1,6 +1,10 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.tools.ToolsConfig
+
+/** What a tap or key's budget keeps after its late phase, for the outcome to be presented and recorded. */
+private const val ACTION_RESULT_MARGIN_MS = 5_000L
 
 /**
  * Tunable waits and gesture durations of [AndroidScreen], validated on construction.
@@ -11,8 +15,18 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property lateWindowMs after a tap or ENTER whose display settled without any change, how much
  *   longer a window may take to come up or change (a page another app starts, drawn after the
  *   click's own events have gone quiet) before the action is reported as changing nothing; 0 does
- *   not wait. At most [launchWaitMs]: a page a tap may have started is not waited for longer than
- *   an app that was launched.
+ *   not wait. It bounds only this wait for a window event: once one came, the display settles
+ *   again (at most [settleCapMs]) and is read once more, all within [lateDeadlineMs]. At most
+ *   [launchWaitMs]: a page a tap may have started is not waited for longer than an app that was
+ *   launched.
+ * @property lateDeadlineMs by when, counted from the start of the action, the wait of
+ *   [lateWindowMs], its second settle and its extra read end: an extra read still running then is
+ *   cancelled and the action reports its first read back, with that read's marks (such as
+ *   SECURE); when less is left than the first read back took, there is no such wait. So these
+ *   never make the action end later than this. At most the tools' default action budget
+ *   ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are left for the outcome to be presented
+ *   and recorded: one read back of a secure window may take [screenshotWaitMs] (10 s), and with
+ *   the default no tap or ENTER whose reads are that slow turns into a tool timeout.
  * @property readbackCapMs longest wait for a text field to report what was typed before the next
  *   input fallback is tried.
  * @property pasteWaitMs longest wait for a pasted field to change before the clipboard is restored.
@@ -43,6 +57,7 @@ internal data class ScreenTimings(
     val settleCapMs: Long = 3_000,
     val launchWaitMs: Long = 5_000,
     val lateWindowMs: Long = 2_000,
+    val lateDeadlineMs: Long = 12_000,
     val readbackCapMs: Long = 1_000,
     val pasteWaitMs: Long = 1_500,
     val tapMs: Long = 60,
@@ -82,6 +97,11 @@ internal data class ScreenTimings(
         }
         require(lateWindowMs in 0..launchWaitMs) {
             "lateWindowMs must be in 0..launchWaitMs ($launchWaitMs), got $lateWindowMs"
+        }
+        val latestDeadline = ToolsConfig().actionTimeoutMs - ACTION_RESULT_MARGIN_MS
+        require(lateDeadlineMs in 1..latestDeadline) {
+            "lateDeadlineMs must be in 1..$latestDeadline (the tools' default action budget less " +
+                "$ACTION_RESULT_MARGIN_MS ms), got $lateDeadlineMs"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
         require(noWindowPollMs < noWindowWaitMs) {

@@ -11,6 +11,8 @@ import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Builds [ScreenSnapshot]s of one surface and remembers them in [history]; [secure] holds the
@@ -99,16 +101,19 @@ internal class ScreenObserver(
 
     /**
      * Reads the display before an action, keeping what the effect is judged against: the screen
-     * as [detail] shows it, which is also the detail of the read after the action. Not registered.
+     * as [detail] shows it, which is also the detail of the read after the action; [started] is
+     * when the action began. Not registered.
      */
     fun baseline(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
+        started: TimeMark = TimeSource.Monotonic.markNow(),
     ): Baseline {
         val read = ScreenReader.read(host.windowsOn(surface.displayId), geometry, system.ownPackage)
         val elements = read.provisional(detail)
-        return Baseline(read, detail, analyzer.fingerprint(read.pkg, activityOf(host, read.pkg), elements, ocr = null))
+        val fingerprint = analyzer.fingerprint(read.pkg, activityOf(host, read.pkg), elements, ocr = null)
+        return Baseline(read, detail, fingerprint, started)
     }
 
     private fun flagsOf(read: TreeRead): Set<ScreenFlag> =
@@ -148,12 +153,14 @@ internal class ReadBack(
 
 /**
  * The display just before an action: the fresh [read] and the [fingerprint] of its projection at
- * [detail] (refs left out by the analyzer).
+ * [detail] (refs left out by the analyzer); [started] is when the action began, on the port's
+ * clock ([AndroidScreen.Options.clock]), before this read.
  */
 internal class Baseline(
     val read: TreeRead,
     val detail: SnapshotDetail,
     val fingerprint: String,
+    val started: TimeMark,
 ) {
     /** Effect of the action that led from this baseline to [after]. */
     fun effectOf(after: ScreenSnapshot): ActionOutcome.Effect =

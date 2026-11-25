@@ -14,6 +14,9 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
 
 /**
  * What every run of one [AndroidScreen] shares.
@@ -52,7 +55,8 @@ internal class PortParts(
  * One action against one fresh read ([baseline]) of the display: perform it through the fallback
  * chains, let the display settle, read it back at the baseline's detail, and judge the effect. A
  * tap or ENTER that changed nothing waits up to [ScreenTimings.lateWindowMs] more for a window to
- * come up or change.
+ * come up or change, and is then read again; that late phase ends by
+ * [ScreenTimings.lateDeadlineMs] after the action started ([Baseline.started], [finish]).
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
@@ -76,6 +80,7 @@ internal class ActionRun(
     private val compareWith: ScreenSnapshot?,
     private val judgedOn: ScreenSnapshot? = null,
 ) {
+    private val lateDeadline = baseline.started + parts.timings.lateDeadlineMs.milliseconds
     private val displayId = parts.surface.displayId
     private val timings = parts.timings
     private val before = baseline.read
@@ -397,9 +402,18 @@ internal class ActionRun(
      * Settles, reads back and builds the outcome of [result]. With [late] (a tap or ENTER), an action
      * done whose read back shows no change waits up to [ScreenTimings.lateWindowMs] more for a
      * window to come up or change on the display: a page another app starts may be drawn after
-     * the click's own events have gone quiet. Once one came, the display settles again and is read
-     * back again; other events in that time (content changing in a window) neither end the wait
-     * nor make another read.
+     * the click's own events have gone quiet. That bound is for the wait for a window event only:
+     * once one came, the display settles again (at most [ScreenTimings.settleCapMs]) and is read
+     * back again, and the wait, that settle and that read all end by [lateDeadline]
+     * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). Other events in
+     * that time (content changing in a window) neither end the wait nor make another read.
+     *
+     * With the defaults, a page drawn up to about 2.3 s after the click (0.3 s of quiet, then the
+     * 2 s wait) is this action's only when the click's own event came at once, the first read back
+     * showed no change and was quick, and no other window event came earlier in the wait (it ends
+     * the wait). Not on this path: an app that first updates the old page (the first read back is
+     * CHANGED), and a page that sends only content events. The same ref pressed again within the
+     * wait is pressed again: nothing here keeps it from running twice.
      */
     private suspend fun finish(
         result: Actuator.Result,
@@ -421,7 +435,7 @@ internal class ActionRun(
         val read = suspend { parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail) }
         val after =
             if (late && result is Actuator.Result.Done) {
-                lateRead(baseline, read) { watch.awaitChange(timings.lateWindowMs, ::isWindowChange) }
+                lateRead(baseline, lateDeadline, read) { watch.awaitChange(timings.lateWindowMs, ::isWindowChange) }
             } else {
                 read()
             }
@@ -452,17 +466,49 @@ private fun opensPages(action: UiAction): Boolean =
     action is UiAction.Tap || (action is UiAction.Key && action.key == SystemKey.ENTER)
 
 /**
- * Reads the display back after a tap or ENTER ([read]); when that read shows no change since
- * [baseline], waits for a window to come up or change ([awaitWindow], which settles again once
- * one did) and returns a second read, else the first.
+ * Reads the display back after a tap or ENTER ([read]). When that read shows no change since
+ * [baseline], the late phase follows: it waits for a window to come up or change and for the
+ * display to settle again ([awaitWindow]), then reads it again, all by [deadline]. Returns that
+ * second read, or the first when it showed a change, when no window came, when what was left
+ * until [deadline] after the first read is shorter than that read took (there is then no wait),
+ * or when [deadline] passed first (the wait or the read is cancelled). Only the deadline's own
+ * timeout is caught: a cancellation from outside ends the action. Logs which read the late phase
+ * returned and why, with ids only.
  */
 private suspend fun lateRead(
     baseline: Baseline,
+    deadline: TimeMark,
     read: suspend () -> ScreenSnapshot,
     awaitWindow: suspend () -> Boolean,
 ): ScreenSnapshot {
+    val readFrom = deadline.elapsedNow()
     val first = read()
-    return if (baseline.effectOf(first) == ActionOutcome.Effect.NO_CHANGE && awaitWindow()) read() else first
+    val firstTook = deadline.elapsedNow() - readFrom
+    if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return first
+    val left = -deadline.elapsedNow()
+    val skipped = left < firstTook
+    val second = if (skipped) null else withTimeoutOrNull(left) { if (awaitWindow()) read() else null }
+    val said =
+        when {
+            skipped -> {
+                "late wait skipped: ${left.inWholeMilliseconds} ms left, the read back took " +
+                    "${firstTook.inWholeMilliseconds} ms; ${first.id} returned"
+            }
+
+            second != null -> {
+                "late wait: a window changed; the second read ${second.id} returned"
+            }
+
+            deadline.hasPassedNow() -> {
+                "late wait: the deadline passed first; ${first.id} returned"
+            }
+
+            else -> {
+                "late wait: no window changed; ${first.id} returned"
+            }
+        }
+    Log.i(AndroidScreen.TAG, said)
+    return second ?: first
 }
 
 /** A window came up, went away or changed what it shows as a whole (an activity, a dialog). */

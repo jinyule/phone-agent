@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.TimeSource
 
 /**
  * [ScreenPort] over the accessibility service (phase1 §3.3), for any display: everything is keyed by
@@ -77,6 +78,7 @@ internal class AndroidScreen(
      *   how its display takes touches, when whether the swipe presses there is asked of that screen
      *   ([PolicyTuning.unknownReachCells], [NamedScreens.presses]). Its values are checked when it
      *   is built.
+     * @property clock what an action's [ScreenTimings.lateDeadlineMs] is measured on.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
@@ -84,6 +86,7 @@ internal class AndroidScreen(
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
         val tuning: PolicyTuning = PolicyTuning(),
+        val clock: TimeSource = TimeSource.Monotonic,
     )
 
     /** The policy's tuning the port judges swipes by ([Options.tuning]). */
@@ -119,6 +122,7 @@ internal class AndroidScreen(
         judged: SnapshotId?,
     ): ActionOutcome =
         withContext(options.io) {
+            val started = options.clock.markNow()
             val host = host()
             val geometry = geometry(host)
             val planned = on?.let(parts.observer.history::get)
@@ -126,7 +130,7 @@ internal class AndroidScreen(
             // The screen the action was planned on; only without one named, the latest. A named
             // screen that was forgotten gives no diff rather than a diff against another screen.
             val base = if (on == null) parts.observer.history.newest() else planned
-            val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF)
+            val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF, started)
             if (action is UiAction.SetWheel) {
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
