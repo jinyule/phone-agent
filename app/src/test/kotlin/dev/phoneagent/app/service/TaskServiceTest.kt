@@ -168,6 +168,20 @@ class TaskServiceTest {
     }
 
     @Test
+    fun anInstanceThatStoppedItselfStopsNothingWhenDestroyedAfterTheNextWorkBegan() {
+        tasks.send("a")
+        idle()
+        val old = started()
+        finishTurn()
+        assertTrue(shadowOf(old.get()).isStoppedBySelf)
+        tasks.send("b")
+        idle()
+        assertTrue("the next command is work", tasks.view.value.busy)
+        old.destroy()
+        assertEquals(emptyList<StopCause>(), task.run.stops)
+    }
+
+    @Test
     fun startedWithoutWorkItStopsAtOnceAndStopsNothing() {
         tasks.send("a")
         idle()

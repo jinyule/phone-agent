@@ -44,8 +44,10 @@ import kotlinx.coroutines.launch
  * The chat starts it ([start]) right after it hands a command to [Tasks]; it stops itself once
  * the task has no work, or a computer's task has taken the slot. A [ACTION_STOP] start stops the
  * task's run ([TaskController.stop]) while the phone's task has work, and does nothing otherwise.
- * Should the system destroy it while the phone's task still has work, the run stops as a
- * shutdown; a computer's task that took the slot meanwhile is left alone.
+ * Should the system destroy it while it holds the phone's work (it saw that work and has not
+ * stopped itself since), the run stops as a shutdown. An instance that stopped itself stops nothing
+ * when it is destroyed, also when new work began meanwhile: that work is the next start's to keep
+ * up. A computer's task that took the slot meanwhile is left alone: the instance stopped itself.
  *
  * While the phone's task (not a computer's) waits for a handoff, a second notification
  * ([HandoffNotice]) asks the user to do the step; its actions start this service with
@@ -66,6 +68,13 @@ class TaskService : Service() {
     private var posted: Int? = null
 
     private val handoffs = HandoffNotice(this)
+
+    /**
+     * Whether this instance holds the phone's work ([phonesWork]): it saw that work, and has
+     * not stopped itself since. Once stopped it watches no more ([shown]); a later start of it
+     * watches again.
+     */
+    private var holding = false
 
     override fun onCreate() {
         super.onCreate()
@@ -125,10 +134,14 @@ class TaskService : Service() {
         // phone waits for that task to stop.
         val handoff = if (view.origin == TaskOrigin.CHAT) view.chat?.waitingFor as? PendingPrompt.Handoff else null
         handoffs.show(view.task, handoff)
+        holding = view.phonesWork
         if (!view.phonesWork) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
+            // The next work is the next start's to keep up, also when that start reaches this instance.
+            watching?.cancel()
+            watching = null
             return
         }
         wakeLock.acquire(WAKE_MS)
@@ -146,8 +159,7 @@ class TaskService : Service() {
         scope.cancel()
         handoffs.show(null, null)
         if (wakeLock.isHeld) wakeLock.release()
-        val tasks = Tasks.of(this)
-        if (tasks.view.value.phonesWork) tasks.stop(StopCause.SHUTDOWN)
+        if (holding) Tasks.of(this).stop(StopCause.SHUTDOWN)
         super.onDestroy()
     }
 

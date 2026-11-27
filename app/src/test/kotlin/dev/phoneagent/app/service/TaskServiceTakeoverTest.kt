@@ -156,8 +156,12 @@ class TaskServiceTakeoverTest {
         computerShown(Phase.Running(1, 1))
         server.working.value = true
         idle()
-        started(stopAction())
+        val service = started(stopAction())
         assertEquals("the computer's task not paused", 0, server.pauses)
+        assertTrue("its work is not the service's", shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+        idle()
+        assertEquals("nor paused as the service is destroyed", 0, server.pauses)
     }
 
     @Test

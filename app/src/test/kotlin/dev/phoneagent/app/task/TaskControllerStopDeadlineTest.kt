@@ -59,6 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 import org.robolectric.shadows.ShadowPowerManager
 
 /**
@@ -316,6 +317,42 @@ class TaskControllerStopDeadlineTest {
                 runCurrent()
             }
             assertEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
+        }
+
+    @Test
+    fun aServiceThatStoppedItselfDoesNotStopTheNextTasksFirstCommandWhenItIsDestroyed() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val tasks = controller()
+            Tasks.install(context, tasks)
+            val main = shadowOf(Looper.getMainLooper())
+            var old: ServiceController<TaskService>? = null
+            try {
+                stopGivenUp(tasks) {
+                    old =
+                        Robolectric
+                            .buildService(TaskService::class.java, Intent(context, TaskService::class.java))
+                            .create()
+                            .startCommand(0, 1)
+                    main.idle()
+                }
+                main.idle()
+                val service = checkNotNull(old)
+                assertTrue(shadowOf(service.get()).isStoppedBySelf)
+                tasks.newTask()
+                runCurrent()
+                assertNull(tasks.shownPhase)
+                tasks.send("something else")
+                assertTrue("the new task's command is work", tasks.view.value.busy)
+                service.destroy()
+                old = null
+                runCurrent()
+                assertEquals("the new task's command ran", Phase.Done, tasks.shownPhase)
+            } finally {
+                old?.destroy()
+                gate.complete(Unit)
+                runCurrent()
+            }
         }
 
     @Test
