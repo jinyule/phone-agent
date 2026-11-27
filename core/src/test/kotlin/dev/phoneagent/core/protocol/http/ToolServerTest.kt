@@ -25,9 +25,11 @@ import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tools.PhaseOneTools
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -42,6 +44,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -54,11 +57,14 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import dev.phoneagent.core.policy.rules.Refusal as PolicyRefusal
 
 /**
@@ -660,6 +666,15 @@ class ToolServerTest {
     }
 
     @Test
+    fun `the server runs on its own view of the IO it is given, limited to its configured threads`() {
+        val config = ToolServerConfig(maxConnections = 3, maxTurnedAway = 1)
+        val io = LimitRecorder()
+        val host = serverHost(config, TimeSource.Monotonic, {}, io = io)
+        assertEquals(listOf(config.threads), io.asked)
+        assertSame(io.view, host.io)
+    }
+
+    @Test
     @Timeout(PROBE_TIMEOUT_S)
     fun `the server accepts and answers while every IO thread of the app is taken`() {
         val running = serve()
@@ -786,6 +801,25 @@ private class FailingAccepts(
     override fun close() {
         real.close()
         super.close()
+    }
+}
+
+/** A dispatcher nothing runs on: it records each limited view asked of it, and hands out [view] for each. */
+private class LimitRecorder : CoroutineDispatcher() {
+    val asked = mutableListOf<Int>()
+    val view: CoroutineDispatcher = Executor { error("nothing runs on the recorded view") }.asCoroutineDispatcher()
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ): Unit = error("nothing runs on the recorder")
+
+    override fun limitedParallelism(
+        parallelism: Int,
+        name: String?,
+    ): CoroutineDispatcher {
+        asked += parallelism
+        return view
     }
 }
 
