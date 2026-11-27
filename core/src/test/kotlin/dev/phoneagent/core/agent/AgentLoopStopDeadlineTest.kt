@@ -49,7 +49,8 @@ import kotlin.time.Duration.Companion.seconds
  * record, a flush, the close, the reopening after a log failure. Then the log takes no more
  * writes and ends as a crash leaves it; `resume` repairs it so. A stop that ends in time is not
  * touched by the deadline. Bounded: a mutation that leaves a wait hanging fails the test instead
- * of the build.
+ * of the build, and each gate opens in a finally followed by a bounded join
+ * ([LoopHarness.releasing]), so a failed assertion reports itself.
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class AgentLoopStopDeadlineTest {
@@ -111,29 +112,31 @@ class AgentLoopStopDeadlineTest {
         runTest(timeout = TIMEOUT) {
             val gate = CompletableDeferred<Unit>()
             val (harness, loop) = stuckInTool(gate)
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
-            assertTrue(harness.events().only<TaskStopped>().isEmpty(), "no task/stopped")
-            val atDeadline = harness.bytes()
+            harness.releasing(gate) {
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
+                assertTrue(harness.events().only<TaskStopped>().isEmpty(), "no task/stopped")
+                val atDeadline = harness.bytes()
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
-            assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
-            assertEquals(0, harness.storage.openAppenders, "the log was closed")
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
+                assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
+                assertEquals(0, harness.storage.openAppenders, "the log was closed")
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
 
-            val seq = harness.records().last().seq
-            harness.resume()
-            advanceUntilIdle()
-            val repaired = harness.records().filter { it.seq > seq }.map { it.event }
-            val result = (repaired[0] as ToolResultRecorded).result
-            assertEquals(ToolStatus.OUTCOME_UNKNOWN, result.status, "the call started, so its outcome is unknown")
-            assertEquals(StepEnded(1, 1, StepOutcome.FAILED), repaired[1])
-            assertEquals(TurnEndReason.FAILED, (repaired[2] as TurnEnded).reason)
-            assertEquals(listOf(SessionResumed(0)), repaired.drop(3), "repaired as a crash, then resumed")
-            assertEquals(1, harness.events().only<ToolStarted>().size)
+                val seq = harness.records().last().seq
+                harness.resume()
+                advanceUntilIdle()
+                val repaired = harness.records().filter { it.seq > seq }.map { it.event }
+                val result = (repaired[0] as ToolResultRecorded).result
+                assertEquals(ToolStatus.OUTCOME_UNKNOWN, result.status, "the call started, so its outcome is unknown")
+                assertEquals(StepEnded(1, 1, StepOutcome.FAILED), repaired[1])
+                assertEquals(TurnEndReason.FAILED, (repaired[2] as TurnEnded).reason)
+                assertEquals(listOf(SessionResumed(0)), repaired.drop(3), "repaired as a crash, then resumed")
+                assertEquals(1, harness.events().only<ToolStarted>().size)
+            }
         }
 
     @Test
@@ -142,17 +145,19 @@ class AgentLoopStopDeadlineTest {
             val (harness, loop) = idle()
             val gate = CompletableDeferred<Unit>()
             harness.storage.beforeClose = { gate.await() }
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
-            assertEquals(TaskStopped(StopCause.USER), harness.events().last())
-            assertEquals(1, harness.storage.openAppenders, "the close still hangs")
+            harness.releasing(gate) {
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
+                assertEquals(TaskStopped(StopCause.USER), harness.events().last())
+                assertEquals(1, harness.storage.openAppenders, "the close still hangs")
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(0, harness.storage.openAppenders, "the close ended")
-            assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(0, harness.storage.openAppenders, "the close ended")
+                assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+            }
         }
 
     @Test
@@ -161,18 +166,20 @@ class AgentLoopStopDeadlineTest {
             val (harness, loop) = idle()
             val gate = CompletableDeferred<Unit>()
             harness.storage.beforeSync = { gate.await() }
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
-            assertEquals(TaskStopped(StopCause.USER), harness.events().last())
-            assertEquals(0, harness.storage.syncCount, "the flush still hangs")
+            harness.releasing(gate) {
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
+                assertEquals(TaskStopped(StopCause.USER), harness.events().last())
+                assertEquals(0, harness.storage.syncCount, "the flush still hangs")
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(1, harness.storage.syncCount, "the flush under way ended")
-            assertEquals(0, harness.storage.openAppenders, "then the log was closed")
-            assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(1, harness.storage.syncCount, "the flush under way ended")
+                assertEquals(0, harness.storage.openAppenders, "then the log was closed")
+                assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+            }
         }
 
     @Test
@@ -184,24 +191,26 @@ class AgentLoopStopDeadlineTest {
                 harness.storage.beforeAppend = {}
                 gate.await()
             }
-            loop.followup(text("a"))
-            runCurrent()
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
+            harness.releasing(gate) {
+                loop.followup(text("a"))
+                runCurrent()
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            val added =
-                InboxSpliced(
-                    InboxQueue.NEXT_TURN,
-                    removed = 0,
-                    added = listOf(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text("a")))),
-                )
-            assertEquals(listOf(LoopHarness.ATTENDED, added), harness.events(), "no clearing, no task/stopped")
-            assertEquals(0, harness.storage.openAppenders)
-            assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                val added =
+                    InboxSpliced(
+                        InboxQueue.NEXT_TURN,
+                        removed = 0,
+                        added = listOf(InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text("a")))),
+                    )
+                assertEquals(listOf(LoopHarness.ATTENDED, added), harness.events(), "no clearing, no task/stopped")
+                assertEquals(0, harness.storage.openAppenders)
+                assertEquals(Phase.Stopped(StopCause.USER), loop.phase.value)
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+            }
         }
 
     @Test
@@ -209,16 +218,19 @@ class AgentLoopStopDeadlineTest {
         runTest(timeout = TIMEOUT) {
             val gate = CompletableDeferred<Unit>()
             val (harness, loop) = stuckInTool(gate)
-            val cancelledAt = currentTime
-            harness.loopScope.cancel()
-            assertStoppedAtDeadline(loop, cancelledAt, StopCause.SHUTDOWN)
-            val atDeadline = harness.bytes()
+            harness.releasing(gate) {
+                val cancelledAt = currentTime
+                harness.loopScope.cancel()
+                assertStoppedAtDeadline(loop, cancelledAt, StopCause.SHUTDOWN)
+                val atDeadline = harness.bytes()
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
-            assertEquals(Phase.Stopped(StopCause.SHUTDOWN), loop.phase.value)
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
+                assertEquals(Phase.Stopped(StopCause.SHUTDOWN), loop.phase.value)
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+                assertEquals(emptyList<Job>(), harness.running(), "the runtime's coroutines ended")
+            }
         }
 
     @Test
@@ -237,18 +249,21 @@ class AgentLoopStopDeadlineTest {
                     gate.await()
                 }
             }
-            loop.followup(text("go"))
-            reopening.await()
-            val failedAt = currentTime
-            assertStoppedAtDeadline(loop, failedAt, StopCause.ERROR)
-            val atDeadline = harness.bytes()
+            harness.releasing(gate) {
+                loop.followup(text("go"))
+                reopening.await()
+                val failedAt = currentTime
+                assertStoppedAtDeadline(loop, failedAt, StopCause.ERROR)
+                val atDeadline = harness.bytes()
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
-            assertEquals(0, harness.storage.openAppenders, "the store opened after the deadline was closed")
-            assertEquals(Phase.Stopped(StopCause.ERROR), loop.phase.value)
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(atDeadline.decodeToString(), harness.bytes().decodeToString(), "nothing written after it")
+                assertEquals(0, harness.storage.openAppenders, "the store opened after the deadline was closed")
+                assertEquals(Phase.Stopped(StopCause.ERROR), loop.phase.value)
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+                assertEquals(emptyList<Job>(), harness.running(), "the runtime's coroutines ended")
+            }
         }
 
     @Test
@@ -285,13 +300,15 @@ class AgentLoopStopDeadlineTest {
         runTest(timeout = TIMEOUT) {
             val gate = CompletableDeferred<Unit>()
             val (harness, loop) = stuckInTool(gate, LoopConfig(stopDeadlineMs = CONFIGURED))
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER, CONFIGURED)
+            harness.releasing(gate) {
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER, CONFIGURED)
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+            }
         }
 
     @Test
@@ -299,17 +316,19 @@ class AgentLoopStopDeadlineTest {
         runTest(timeout = TIMEOUT) {
             val gate = CompletableDeferred<Unit>()
             val (harness, loop) = stuckInTool(gate)
-            val stoppedAt = currentTime
-            loop.stop(StopCause.USER)
-            runCurrent()
-            advanceTimeBy(deadline / 2)
-            runCurrent()
-            loop.stop(StopCause.ERROR)
-            assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
+            harness.releasing(gate) {
+                val stoppedAt = currentTime
+                loop.stop(StopCause.USER)
+                runCurrent()
+                advanceTimeBy(deadline / 2)
+                runCurrent()
+                loop.stop(StopCause.ERROR)
+                assertStoppedAtDeadline(loop, stoppedAt, StopCause.USER)
 
-            gate.complete(Unit)
-            advanceUntilIdle()
-            assertEquals(emptyList<Throwable>(), harness.uncaught)
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(emptyList<Throwable>(), harness.uncaught)
+            }
         }
 
     @Test
@@ -332,6 +351,22 @@ class AgentLoopStopDeadlineTest {
                     .toList(),
                 "the deadline's watch ended with the shutdown",
             )
+        }
+
+    @Test
+    fun `a scope cancelled before the loop first ran still shows Stopped SHUTDOWN at the deadline`() =
+        runTest(timeout = TIMEOUT) {
+            val harness = LoopHarness(this)
+            val gate = CompletableDeferred<Unit>()
+            harness.storage.beforeClose = { gate.await() }
+            val loop = harness.start()
+            harness.releasing(gate) {
+                val cancelledAt = currentTime
+                harness.loopScope.cancel()
+                assertStoppedAtDeadline(loop, cancelledAt, StopCause.SHUTDOWN)
+            }
+            assertEquals(Phase.Stopped(StopCause.SHUTDOWN), loop.phase.value)
+            assertEquals(emptyList<Throwable>(), harness.uncaught)
         }
 
     private companion object {

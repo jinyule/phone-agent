@@ -36,6 +36,13 @@ class LoopConfigTest {
         assertEquals(15_000L, LoopConfig().stopDeadlineMs)
         assertEquals(1L, LoopConfig(stopDeadlineMs = 1).stopDeadlineMs)
         assertEquals(300_000L, LoopConfig(stopDeadlineMs = 300_000).stopDeadlineMs)
+        assertThrows<IllegalArgumentException> { LoopConfig(stopDeadlineMs = 300_001) }
+        assertThrows<IllegalArgumentException> { LoopConfig(stopDeadlineMs = 0) }
+        assertThrows<IllegalArgumentException> { LoopConfig(stopDeadlineMs = -1) }
+    }
+
+    @Test
+    fun `a stop deadline out of range is refused naming its bounds`() {
         for (bad in listOf(0L, -1L, 300_001L)) {
             assertEquals(
                 "stopDeadlineMs must be > 0 and <= 300000, got $bad",
