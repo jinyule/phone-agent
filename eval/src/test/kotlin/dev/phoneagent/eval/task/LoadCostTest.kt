@@ -90,6 +90,28 @@ class LoadCostTest {
         assertTrue(allocated < PLACEHOLDER_BOUND, "allocated $allocated bytes")
     }
 
+    /**
+     * Placeholders that all run on to the same end, in a prompt with a character past U+FFFF, where
+     * counting code points means reading them: each problem shows the first 20 code points of its
+     * placeholder. That no more of the prompt is read for each is not checked here: it costs time, not
+     * memory.
+     */
+    @Test
+    fun placeholdersRunningOnToOneEndShowWhereTheyStart() {
+        val prompt = "{{".repeat(1_998) + "😀"
+        val cut = "{".repeat(20) + "…"
+        val shapes = mapOf("unclosed" to prompt, "unknown" to prompt + "x}}")
+        val problems = shapes.mapValues { (name, text) -> loaded(name, sampleTask(PROMPT, "prompt: '$text'")).first }
+        val shown =
+            mapOf("unclosed" to "'$cut' opens a placeholder it does not close", "unknown" to "unknown placeholder $cut")
+        assertEquals(
+            shown.mapValues { (name, problem) ->
+                (List(3) { problem } + "1995 more placeholder problems").map { "${file(name)}:5:9: prompt: $it" }
+            },
+            problems,
+        )
+    }
+
     @Test
     fun anUnclosedPlaceholderShowsAShortExcerpt() {
         val problems = loaded("unclosed", sampleTask(PROMPT, "prompt: '看 {{" + "x".repeat(3_000) + "'")).first
