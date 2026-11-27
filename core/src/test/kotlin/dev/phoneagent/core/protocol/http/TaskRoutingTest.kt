@@ -18,10 +18,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -203,10 +206,10 @@ class TaskRoutingTest {
     @Timeout(TEST_TIMEOUT_S)
     fun `closing the server cancels a task_run under way and ends a task_wait`() {
         val task = phone.task("t1", Phase.Running(1, 1))
-        val entered = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Job>()
         val cancelled = CompletableDeferred<Unit>()
         phone.gate = {
-            entered.complete(Unit)
+            entered.complete(currentCoroutineContext().job)
             try {
                 awaitCancellation()
             } finally {
@@ -214,27 +217,27 @@ class TaskRoutingTest {
             }
         }
         val port = serve()
-        val waiting = open(port, Http.call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":60000}"""))
-        val running = open(port, Http.call(TaskTools.RUN, """{"prompt":"a"}""", id = 2))
-        try {
-            runBlocking {
-                withTimeout(CLOSE_LIMIT_MS) {
-                    entered.await()
-                    task.phaseFlow.subscriptionCount.first { it == 1 }
+        open(port, Http.call(TaskTools.WAIT, """{"taskId":"t1","timeoutMs":60000}""")).use { _ ->
+            open(port, Http.call(TaskTools.RUN, """{"prompt":"a"}""", id = 2)).use { _ ->
+                val run =
+                    runBlocking {
+                        withTimeout(CLOSE_LIMIT_MS) {
+                            task.phaseFlow.subscriptionCount.first { it == 1 }
+                            entered.await()
+                        }
+                    }
+                servers.single().close()
+                assertTrue(run.isCancelled, "the run inside PhoneTasks.run is cancelled once close returns")
+                runBlocking {
+                    assertNotNull(withTimeoutOrNull(CLOSE_LIMIT_MS) { cancelled.await() }, "the run's cleanup ran")
+                    assertNotNull(
+                        withTimeoutOrNull(CLOSE_LIMIT_MS) { task.phaseFlow.subscriptionCount.first { it == 0 } },
+                        "the wait ended",
+                    )
+                    withTimeout(CLOSE_LIMIT_MS) { run.join() }
                 }
+                assertEquals(emptyList<TaskRunRequest>(), phone.runs)
             }
-            servers.single().close()
-            runBlocking {
-                assertNotNull(withTimeoutOrNull(CLOSE_LIMIT_MS) { cancelled.await() }, "the run was cancelled")
-                assertNotNull(
-                    withTimeoutOrNull(CLOSE_LIMIT_MS) { task.phaseFlow.subscriptionCount.first { it == 0 } },
-                    "the wait ended",
-                )
-            }
-            assertEquals(emptyList<TaskRunRequest>(), phone.runs)
-        } finally {
-            waiting.close()
-            running.close()
         }
     }
 
