@@ -175,7 +175,10 @@ internal class TaskCalls(
         }
     }
 
-    /** Waits until [handle] no longer runs, at most `timeoutMs`; whether that time passed first. */
+    /**
+     * Waits until [handle] no longer runs, at most `timeoutMs`; whether that time passed first.
+     * `timeoutMs` bounds only this wait: the find and the report after it ([followed]) are not in it.
+     */
     private suspend fun wait(
         handle: TaskHandle,
         args: JsonObject,
