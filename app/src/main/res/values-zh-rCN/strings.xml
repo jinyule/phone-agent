@@ -269,6 +269,7 @@
     <string name="toolserver_starting">正在打开电脑连接</string>
     <string name="toolserver_listening">电脑可以通过 MCP 操作手机 · 127.0.0.1:%1$d</string>
     <string name="toolserver_paused">已暂停电脑的操作 · 127.0.0.1:%1$d</string>
+    <string name="toolserver_working">电脑正在操作手机 · 127.0.0.1:%1$d</string>
     <string name="toolserver_port_taken">端口 %1$d 被占用，请在“电脑”页换一个端口。</string>
     <string name="toolserver_unpaired">还没有配对电脑</string>
     <string name="toolserver_settings_broken">电脑连接的设置无法读取，请在“电脑”页重置。</string>

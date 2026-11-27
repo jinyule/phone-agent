@@ -271,6 +271,7 @@
     <string name="toolserver_starting">Opening the computer connection</string>
     <string name="toolserver_listening">A computer can operate this phone over MCP · 127.0.0.1:%1$d</string>
     <string name="toolserver_paused">The computer is paused · 127.0.0.1:%1$d</string>
+    <string name="toolserver_working">The computer is operating the phone · 127.0.0.1:%1$d</string>
     <string name="toolserver_port_taken">Port %1$d is in use. Choose another port on the Computer page.</string>
     <string name="toolserver_unpaired">No computer is paired yet</string>
     <string name="toolserver_settings_broken">The computer settings cannot be read. Reset them on the Computer page.</string>

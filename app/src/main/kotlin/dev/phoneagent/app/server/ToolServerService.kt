@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationChannelCompat
@@ -17,11 +18,17 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.TaskOrigin
+import dev.phoneagent.app.task.TaskStatus
+import dev.phoneagent.app.task.TaskView
+import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.core.protocol.ClientConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -36,17 +43,25 @@ import java.io.IOException
  * the setting is off. When it goes away for any reason, the server closes: every connection is
  * dropped and the computer's task ends as a shutdown.
  *
+ * While the chat shows a computer's task that has work (a call queued or running, [TaskView.busy]),
+ * the service holds a partial wake lock, renewed on every change of the task for [WAKE_MS], and the
+ * notification says what the task waits for. A computer's task that waits for the computer's next
+ * call has no work, and the phone may sleep meanwhile.
+ *
  * The notification is posted again only when what it says changes.
  */
 class ToolServerService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var serving: Job? = null
+    private lateinit var wakeLock: PowerManager.WakeLock
 
     /** What the notification last posted says. */
     private var posted: Shown? = null
 
     override fun onCreate() {
         super.onCreate()
+        val power = checkNotNull(getSystemService(PowerManager::class.java)) { "no PowerManager" }
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_TAG).apply { setReferenceCounted(false) }
         NotificationManagerCompat.from(this).createNotificationChannel(
             NotificationChannelCompat
                 .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
@@ -63,31 +78,41 @@ class ToolServerService : Service() {
         startId: Int,
     ): Int {
         val hub = ToolServerHub.of(this)
+        val tasks = Tasks.of(this)
         when (intent?.action) {
             ACTION_TURN_OFF -> scope.launch { turnOff(hub) }
             ACTION_ALLOW -> hub.allow()
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
-        val shown = Shown.of(hub.state.value)
+        val shown = Shown.of(hub.state.value, tasks.view.value)
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(shown), FOREGROUND_TYPE)
         posted = shown
         if (serving == null) {
             serving =
                 scope.launch {
                     launch { hub.serve() }
-                    hub.state.collect(::shown)
+                    combine(hub.state, tasks.view, ::Pair).collect { (state, view) -> shown(state, view) }
                 }
         }
         return START_NOT_STICKY
     }
 
-    private fun shown(state: ServerState) {
+    private fun shown(
+        state: ServerState,
+        view: TaskView,
+    ) {
         if (state == ServerState.Off) {
+            if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
-        val next = Shown.of(state)
+        if (view.origin == TaskOrigin.COMPUTER && view.busy) {
+            wakeLock.acquire(WAKE_MS)
+        } else if (wakeLock.isHeld) {
+            wakeLock.release()
+        }
+        val next = Shown.of(state, view)
         if (next == posted) return
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
@@ -99,6 +124,7 @@ class ToolServerService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        if (wakeLock.isHeld) wakeLock.release()
         super.onDestroy()
     }
 
@@ -138,8 +164,8 @@ class ToolServerService : Service() {
         )
 
     /**
-     * What the notification says for a [ServerState]: [text], with [port] as its argument when
-     * not `null`, and whether it offers Allow again.
+     * What the notification says: [text], with [port] as its argument when not `null`, and whether
+     * it offers Allow again.
      */
     internal data class Shown(
         @param:StringRes val text: Int,
@@ -147,6 +173,33 @@ class ToolServerService : Service() {
         val allow: Boolean = false,
     ) {
         companion object {
+            /**
+             * What it says for [state] while the chat shows [view]: what a computer's task waits
+             * for, or that it works, while the server listens; else what the server does.
+             */
+            fun of(
+                state: ServerState,
+                view: TaskView,
+            ): Shown {
+                val listening = state as? ServerState.Listening
+                val text = if (view.origin == TaskOrigin.COMPUTER) taskText(view.status) else null
+                return when {
+                    listening == null || listening.paused || text == null -> of(state)
+                    text == R.string.toolserver_working -> Shown(text, listening.port)
+                    else -> Shown(text)
+                }
+            }
+
+            private fun taskText(status: TaskStatus): Int? =
+                when (status) {
+                    TaskStatus.WAITING_ANSWER -> R.string.task_waiting_user
+                    TaskStatus.WAITING_HANDOFF -> R.string.task_waiting_handoff
+                    TaskStatus.WAITING_UNLOCK -> R.string.task_waiting_lock
+                    TaskStatus.STARTING, TaskStatus.WORKING -> R.string.toolserver_working
+                    TaskStatus.IDLE -> null
+                }
+
+            /** What it says for [state]. */
             fun of(state: ServerState): Shown =
                 when (state) {
                     ServerState.Starting, ServerState.Off -> {
@@ -186,6 +239,14 @@ class ToolServerService : Service() {
         private const val TAG = "PhoneAgentServer"
         private const val CHANNEL = "toolserver"
         private const val NOTIFICATION_ID = 2
+        private const val WAKE_TAG = "PhoneAgent:computer"
+        private const val MARGIN_MS = 10 * 60_000L
+
+        /**
+         * How long the wake lock is held from the last change of the computer's task: longer than
+         * a computer's call waits for the user on the phone.
+         */
+        internal const val WAKE_MS: Long = ClientConfig.DEFAULT_WAIT_FOR_USER_MS + MARGIN_MS
 
         private val FOREGROUND_TYPE =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
