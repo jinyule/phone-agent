@@ -30,12 +30,12 @@ import org.junit.jupiter.params.provider.EnumSource
 
 /**
  * How a reply that goes past its limits ([AnthropicReplyLimits]) ends. The `data:` lines of one
- * event share the reply limit, with no limit of their own. The lines that end within the reply
- * limit are handed out before the reply fails, however the body is cut into reads, and no byte past
- * it is parsed: an event that ends within it is dispatched, a terminal one ends the reply, and
- * arguments it showed are checked for an echoed key before the reply fails as too long. A line past
- * the line limit fails the same way, after the lines before it, and a reply past both limits fails
- * on the one it passes first.
+ * event share the reply limit, with no limit of their own, and the bytes buffered before the first
+ * read for lines count toward it. The lines that end within the reply limit are handed out before
+ * the reply fails, however the body is cut into reads, and no byte past it is parsed: an event that
+ * ends within it is dispatched, a terminal one ends the reply, and arguments it showed are checked
+ * for an echoed key before the reply fails as too long. A line past the line limit fails the same
+ * way, after the lines before it, and a reply past both limits fails on the one it passes first.
  */
 class ReplyBudgetTest {
     /** A body that arrives in exactly these pieces, one per read, whatever the read asks for. */
@@ -326,6 +326,20 @@ class ReplyBudgetTest {
             assertEquals(REPLY_TOO_LONG, error.message)
         }
 
+    @Test
+    fun `bytes buffered before the first read for lines count toward the reply limit`() =
+        runTest {
+            val over = Feed(comments(LINE + PAST).chunked(PIECE)).buffer()
+            assertTrue(over.request(PREREAD), "the source reads ahead")
+            assertTrue(over.buffer.size > PREREAD, "more than asked for is buffered")
+            val error = assertThrows<ModelError.BadResponse> { reply(over, TIGHT).readEvents({ false }, {}) }
+            assertEquals(REPLY_TOO_LONG, error.message)
+            val exact = Feed(comments(LINE).chunked(PIECE)).buffer()
+            assertTrue(exact.request(PREREAD), "the source reads ahead")
+            val failure = failureOf { reply(exact, TIGHT).readEvents({ false }, { fail("not JSON") }) }
+            assertEquals(null, failure, "exactly the limit")
+        }
+
     private companion object {
         /** The shortest line limit; [TIGHT] makes it the reply limit too. */
         const val LINE = 64 * 1024
@@ -343,6 +357,10 @@ class ReplyBudgetTest {
         /** What OkHttp hands out per read of a body, at most. */
         const val SEGMENT = 8192
         const val PIECE = 4096
+
+        /** What is asked of the body before lines are read, and how far past the limit it goes. */
+        const val PREREAD = 512L
+        const val PAST = 128
 
         /** The event that shows the key ends this many bytes before the limit; [TAIL] bytes of comments follow it. */
         const val ECHO_END_BEFORE_LIMIT = 64

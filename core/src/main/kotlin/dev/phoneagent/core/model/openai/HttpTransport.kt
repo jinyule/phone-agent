@@ -125,8 +125,14 @@ internal class HttpReply(
     /** Bytes at the start of the buffer already looked at for a line end; none of them is one. */
     private var scanned = 0L
 
-    /** Body bytes received so far: what each read for lines added to the buffer. */
+    /**
+     * Body bytes received so far: what the buffer already held when lines were first read (read
+     * ahead by whoever read the body before), then what each read for lines added to it.
+     */
     private var received = 0L
+
+    /** Whether lines were read before, so the bytes buffered then are in [received]. */
+    private var counting = false
 
     /**
      * The next lines of the body without terminators: blocks for one, then takes every complete
@@ -150,6 +156,10 @@ internal class HttpReply(
     private fun readLines(source: BufferedSource): List<String>? {
         val lines = mutableListOf<String>()
         val buffer = source.buffer
+        if (!counting) {
+            counting = true
+            received = buffer.size
+        }
         while (true) {
             takeBuffered(buffer, lines)
             if (lines.isNotEmpty()) return lines
