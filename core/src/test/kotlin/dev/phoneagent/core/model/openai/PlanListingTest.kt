@@ -270,7 +270,7 @@ class PlanListingTest {
         runTest {
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_1")
             val error = assertThrows<ModelError.PlanNotEligible> { adapters().probe().listModels(profile()) }
-            assertEquals("plan not eligible: Not in this region.", error.message)
+            assertEquals("plan not eligible: ${PlanErrors.WORDS_LEFT_OUT}", error.message)
             assertEquals(ErrorDiagnostic(403, BodyShape.DETAIL, requestId = "req_list_1"), error.diagnostic)
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_list_2")
             val keyed = assertThrows<ModelError.Auth> { adapters().probe().listModels(profile(Kit.KEY)) }

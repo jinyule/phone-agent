@@ -5,7 +5,7 @@
   "expect": {
     "error": {
       "kind": "QUOTA_EXCEEDED",
-      "message": "quota exceeded: You have reached your usage limit."
+      "message": "quota exceeded: the reply's words are not kept for a ChatGPT plan; see the diagnostic"
     }
   }
 }

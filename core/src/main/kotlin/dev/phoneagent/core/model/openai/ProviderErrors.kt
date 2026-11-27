@@ -198,7 +198,8 @@ internal data class ProviderError(
  * ChatGPT plan sign-in (Sign in with ChatGPT, "Errors and recovery") reads no phrases at all: its
  * `detail` and messages are diagnostic text, not codes. Codes first, then the status alone
  * ([PlanErrors.status]); a wait comes from the headers only; and every plan error carries an
- * [ErrorDiagnostic].
+ * [ErrorDiagnostic]. A plan error quotes none of the reply ([PlanErrors.shown]): not its words, not
+ * a redirect's target.
  */
 internal object ProviderErrors {
     /**
@@ -214,13 +215,18 @@ internal object ProviderErrors {
         val error = ProviderError.parse(failure.body, redactor)
         val mapped =
             when {
+                failure.status in Status.REDIRECTS && plan -> {
+                    ModelError.InvalidRequest(null, "HTTP ${failure.status} redirect, not followed")
+                }
+
                 failure.status in Status.REDIRECTS -> {
                     redirect(failure, redactor)
                 }
 
                 plan -> {
                     val wait = retryAfterHeaders(failure.headers, nowMs)
-                    byCode(error, wait) ?: PlanErrors.status(failure.status, error, wait)
+                    val shown = PlanErrors.shown(error)
+                    byCode(shown, wait) ?: PlanErrors.status(failure.status, shown, wait)
                 }
 
                 else -> {
@@ -254,8 +260,9 @@ internal object ProviderErrors {
      * The error for a failure reported inside a 200 stream (`error` chunk, `response.failed`), as
      * read with the stream's redactor ([ProviderError.of]). There is no HTTP status, so numeric
      * codes in the 4xx/5xx range stand in for one and unrecognized failures count as a server
-     * error (500), which the caller may retry. A plan's ([plan]) reads no phrases and carries an
-     * [ErrorDiagnostic] with no status and the reply's [requestId].
+     * error (500), which the caller may retry. A plan's ([plan]) reads no phrases, quotes none of
+     * the reply ([PlanErrors.shown]) and carries an [ErrorDiagnostic] with no status and the
+     * reply's [requestId].
      */
     fun fromStream(
         error: ProviderError,
@@ -264,10 +271,11 @@ internal object ProviderErrors {
     ): ModelError {
         val status = error.code?.toIntOrNull()?.takeIf { it in Status.CLIENT_ERRORS || it in Status.SERVER_ERRORS }
         if (plan) {
+            val shown = PlanErrors.shown(error)
             val mapped =
-                byCode(error, null)
-                    ?: status?.let { PlanErrors.status(it, error, null) }
-                    ?: ModelError.Server(Status.INTERNAL_ERROR, error.detail)
+                byCode(shown, null)
+                    ?: status?.let { PlanErrors.status(it, shown, null) }
+                    ?: ModelError.Server(Status.INTERNAL_ERROR, shown.detail)
             return mapped.also { it.diagnostic = PlanErrors.diagnostic(null, error, requestId) }
         }
         val retryAfter = waitFromMessage(error.message)
@@ -409,6 +417,18 @@ internal object ProviderErrors {
 
 /** The ChatGPT plan's part of the mapping ([ProviderErrors]): status alone, token renewal, diagnostics. */
 internal object PlanErrors {
+    /** What a plan error says in place of the reply's words. */
+    const val WORDS_LEFT_OUT = "the reply's words are not kept for a ChatGPT plan; see the diagnostic"
+
+    /**
+     * [error] as a plan error may show it: [WORDS_LEFT_OUT] for its words, which OpenAI treats as
+     * diagnostic text and which may hold private text no mask recognizes, and its `param` only
+     * when that is an identifier ([isDiagnosticIdentifier]). Its code, type and body shape still
+     * decide the mapping; the diagnostic is made from [error] itself.
+     */
+    fun shown(error: ProviderError): ProviderError =
+        error.copy(message = WORDS_LEFT_OUT, param = error.param?.takeIf(::isDiagnosticIdentifier))
+
     /**
      * A plan failure without a code [ProviderErrors] knows: the status alone decides, never the
      * provider's words. The statuses the plan's docs name come first; the others keep what their

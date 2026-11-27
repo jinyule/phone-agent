@@ -115,7 +115,7 @@ class PlanErrorsTest {
     }
 
     @Test
-    fun `admission bodies without an error object classify by status and keep their words`() {
+    fun `admission bodies without an error object classify by status and quote none of their words`() {
         val mismatches = mutableListOf<String>()
         val expected =
             listOf(
@@ -130,10 +130,8 @@ class PlanErrorsTest {
             val error = http(status, """{"detail":"admission said no ($status)"}""")
             val seen = "${error.kind} retry=${error.kind.retryable}"
             if (seen != shown) mismatches += "$status: $seen, expected $shown"
-            // Overloaded carries no detail; the others quote the body's words.
-            if (status != 503 && "admission said no ($status)" !in error.message.orEmpty()) {
-                mismatches += "$status: the detail is not kept"
-            }
+            // The body's words are diagnostic text: no plan error quotes them.
+            if ("admission said no" in error.message.orEmpty()) mismatches += "$status: the detail is kept"
         }
         assertEquals(emptyList<String>(), mismatches)
     }
@@ -144,17 +142,19 @@ class PlanErrorsTest {
         val id = headersOf("x-request-id", "req_abc123")
         val plan = http(429, limit, id)
         assertEquals(ModelErrorKind.QUOTA_EXCEEDED, plan.kind)
-        assertEquals("quota exceeded: You have reached your usage limit.", plan.message)
+        assertEquals("quota exceeded: ${PlanErrors.WORDS_LEFT_OUT}", plan.message)
         assertEquals(
             ErrorDiagnostic(429, BodyShape.ERROR_OBJECT, "subscription_sharing_usage_limit_exceeded", "req_abc123"),
             plan.diagnostic,
         )
-        assertEquals(null, http(429, limit, id, plan = false).diagnostic)
+        val keyed = http(429, limit, id, plan = false)
+        assertEquals(null, keyed.diagnostic)
+        assertEquals("quota exceeded: You have reached your usage limit.", keyed.message)
         assertEquals(
             ErrorDiagnostic(429, BodyShape.ERROR_OBJECT, "subscription_sharing_usage_limit_exceeded"),
             http(429, limit).diagnostic,
         )
-        val cut = http(400, body("x".repeat(600)), headersOf("x-request-id", "r1")) as ModelError.InvalidRequest
+        val cut = http(400, body("x".repeat(600)), plan = false) as ModelError.InvalidRequest
         assertEquals("x".repeat(500), cut.detail)
     }
 
@@ -347,13 +347,13 @@ class PlanErrorsTest {
         runTest {
             server.enqueueError(403, """{"detail":"Not in this region."}""", "x-request-id" to "req_http_1")
             val refused = assertThrows<ModelError.PlanNotEligible> { model(Kit.PLAN).send(Kit.request()) }
-            assertEquals("plan not eligible: Not in this region.", refused.message)
+            assertEquals("plan not eligible: ${PlanErrors.WORDS_LEFT_OUT}", refused.message)
             assertEquals(ErrorDiagnostic(403, BodyShape.DETAIL, requestId = "req_http_1"), refused.diagnostic)
 
             val failed = Kit.wire("openai-responses/failed-plan-limit.sse")
             enqueueStream(failed)
             val limit = assertThrows<ModelError.QuotaExceeded> { model(Kit.PLAN).send(Kit.request()) }
-            assertEquals("quota exceeded: You have reached your usage limit.", limit.message)
+            assertEquals("quota exceeded: ${PlanErrors.WORDS_LEFT_OUT}", limit.message)
             assertEquals(
                 ErrorDiagnostic(
                     null,
@@ -380,6 +380,7 @@ class PlanErrorsTest {
             enqueueStream(failed)
             val keyed = assertThrows<ModelError.QuotaExceeded> { model(Kit.KEY).send(Kit.request()) }
             assertEquals(null, keyed.diagnostic, "API-key requests keep their errors as they were")
+            assertEquals("quota exceeded: You have reached your usage limit.", keyed.message)
         }
 
     /** A reply whose status line says [status], which HTTP does not define; OkHttp reads any three digits. */
