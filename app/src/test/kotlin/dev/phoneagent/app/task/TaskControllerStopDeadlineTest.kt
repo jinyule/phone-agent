@@ -23,6 +23,8 @@ import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.session.InboxQueue
+import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionResumed
 import dev.phoneagent.core.session.SessionStore
@@ -162,6 +164,32 @@ class TaskControllerStopDeadlineTest {
         }
 
     @Test
+    fun aCommandQueuedBeforeAGivenUpStopDoesNotRunInTheNextRun() =
+        runTest {
+            val tasks = controller()
+            stopGivenUp(tasks) {
+                tasks.send(QUEUED)
+                runCurrent()
+            }
+            tasks.send("go on")
+            runCurrent()
+            assertEquals(Phase.Done, tasks.shownPhase)
+            assertTrue(
+                "the command queued before the stop reached no request",
+                model.requests.none { QUEUED in it.toString() },
+            )
+            val events = SessionStore.read(files(1)).records.map { it.event }
+            val resumed = events.indexOfFirst { it is SessionResumed }
+            assertEquals(
+                "the next run clears it first",
+                InboxSpliced(InboxQueue.NEXT_TURN, removed = 1),
+                events[resumed + 1],
+            )
+            gate.complete(Unit)
+            runCurrent()
+        }
+
+    @Test
     fun aNewTaskCanBeStartedWhileTheGivenUpRunIsStillStuckAndItsLateWritesReachNoLog() =
         runTest {
             val tasks = controller()
@@ -231,4 +259,8 @@ class TaskControllerStopDeadlineTest {
             runCurrent()
             assertNull("a new task can be started", tasks.view.value.chat)
         }
+
+    private companion object {
+        const val QUEUED = "queued before the stop"
+    }
 }

@@ -126,7 +126,8 @@ internal class LoopHarness(
 
     suspend fun start(): AgentLoop = AgentLoop.start(setup, SESSION, settings, loopScope).also { loops += it }
 
-    suspend fun resume(): AgentLoop = AgentLoop.resume(setup, loopScope).also { loops += it }
+    suspend fun resume(afterStop: Boolean = false): AgentLoop =
+        AgentLoop.resume(setup, loopScope, afterStop).also { loops += it }
 
     /** The coroutines of the loops started here that still run. */
     fun running(): List<Job> =

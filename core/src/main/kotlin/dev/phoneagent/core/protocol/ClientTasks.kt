@@ -123,7 +123,8 @@ public interface ClientCall {
  *   with the client's name, so the first turn has the user input the loop needs.
  * - A call given up ([ClientCall.cancel]) is answered [ClientAnswer.GivenUp]: a queued one leaves
  *   the queue; a running one stops the run with [StopCause.USER], the task stays and the next call
- *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]).
+ *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]); input queued on the stopped run
+ *   is dropped, also when its stop was given up at the deadline.
  *   `session/resumed` makes the policy forget the screen, so a screen action needs an observe first.
  * - Ending: the driver idling ([ClientConfig.idleMs]), a turn ending otherwise (its step limit, a
  *   tool ending it, a failure), or any other stop. Calls still queued then are answered
@@ -280,11 +281,14 @@ public class ClientTasks(
         return queued
     }
 
-    /** Resumes [task] when its run was stopped for a call given up. */
+    /**
+     * Resumes [task] when its run was stopped for a call given up; that stop came in this process,
+     * so the input queued before it is dropped (`afterStop`).
+     */
     private suspend fun revive(task: ClientTask) {
         if (!task.stopped) return
         task.stopped = false
-        val runtime = AgentLoop.resume(task.launch.setup, scope)
+        val runtime = AgentLoop.resume(task.launch.setup, scope, afterStop = true)
         task.runtime = runtime
         watch(task, runtime)
         runtime.followup(input(texts.continued))

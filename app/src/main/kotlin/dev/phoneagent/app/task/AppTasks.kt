@@ -203,7 +203,8 @@ internal class AppTaskSession(
         scope: CoroutineScope,
     ): TaskRuntime = AgentLoop.start(setup, sessionId, settings, working(scope))
 
-    override suspend fun resume(scope: CoroutineScope): TaskRuntime = AgentLoop.resume(setup, working(scope))
+    override suspend fun resume(scope: CoroutineScope): TaskRuntime =
+        AgentLoop.resume(setup, working(scope), afterStop = true)
 
     override suspend fun log(): SessionLog = SessionStore.read(setup.files)
 

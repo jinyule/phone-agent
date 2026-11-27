@@ -32,7 +32,12 @@ import java.io.IOException
  * new runtime on the same log), and its log.
  */
 internal interface TaskSession {
-    /** Opens the next run of the task on its log, running in [scope]; it waits for the next command. */
+    /**
+     * Opens the next run of the task on its log, running in [scope]; it waits for the next command.
+     * Called only after the task's run stopped in this process (no task outlives it here): the
+     * input that run had queued before its stop is dropped, also when the stop was given up at its
+     * deadline (`AgentLoop.resume`'s `afterStop`).
+     */
     suspend fun resume(scope: CoroutineScope): TaskRuntime
 
     /** The task's log as written so far. Throws [IOException] when it cannot be read. */

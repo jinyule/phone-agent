@@ -325,28 +325,39 @@ public class AgentLoop private constructor(
          * turn end `FAILED`, an unfinished stop gets `task/stopped(ERROR)`; then `session/resumed`
          * and [AgentSetup.rules].
          * Nothing continues on its own: the task waits for the user's input, and queued input stays
-         * queued until the next followup or steer. Throws what `SessionStore.open` throws, and
-         * [IllegalArgumentException] when the log belongs to another task. When it throws or is
-         * cancelled after opening the log, it closes the log again.
+         * queued until the next followup or steer, unless [afterStop]. Throws what
+         * `SessionStore.open` throws, and [IllegalArgumentException] when the log belongs to another
+         * task. When it throws or is cancelled after opening the log, it closes the log again.
+         *
+         * [afterStop]: the run before this one on the log was stopped in this process. Only the
+         * caller knows that, and passes it only then: after the process ended, queued input stays
+         * queued. With it, the input queued before that stop is dropped from both queues and
+         * recorded so (`inbox/spliced`, after `session/resumed` and before any new input), as that
+         * stop's shutdown records it: a stop given up at its deadline may have recorded nothing.
          */
         public suspend fun resume(
             setup: AgentSetup,
             scope: CoroutineScope,
+            afterStop: Boolean = false,
         ): AgentLoop {
             val opened = SessionStore.open(setup.files, setup.clock)
             val handover = StoreHandover(opened.store)
             try {
-                return handover.to(adopt(setup, opened, scope))
+                return handover.to(adopt(setup, opened, scope, afterStop))
             } finally {
                 handover.release()
             }
         }
 
-        /** Repairs the reopened log of [opened] and hands its store to a new loop. */
+        /**
+         * Repairs the reopened log of [opened], drops the queued input when [afterStop], and hands
+         * its store to a new loop.
+         */
         private suspend fun adopt(
             setup: AgentSetup,
             opened: SessionStore.Opened,
             scope: CoroutineScope,
+            afterStop: Boolean,
         ): AgentLoop {
             val store = opened.store
             val owner = store.header.taskId
@@ -357,6 +368,7 @@ public class AgentLoop private constructor(
             for (repair in repairs) store.append(repair.event, sources = repair.sources)
             store.append(SessionResumed(opened.log.truncatedTail?.bytes ?: 0))
             setup.rules?.let { store.append(it) }
+            if (afterStop) Inbox.restore(store.records()) { store.append(it) }.clear()
             store.flush()
             return AgentLoop(setup, store, store.records(), scope)
         }
