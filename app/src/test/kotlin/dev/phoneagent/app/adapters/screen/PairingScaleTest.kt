@@ -9,9 +9,13 @@ import org.junit.Test
 /**
  * Pairing and explaining a stale ref over reads of [LEVELS] × ([WIDE] + 1) nodes, about 200,000,
  * built directly rather than walked: each level a layout holding [WIDE] buttons and the next layout.
- * Both take time in step with the nodes: the whole test takes a second or so. A pass over a copy of
- * the nodes for each node, which the counts of [LeftOutAncestorTest] do not see, makes some 4 × 10¹⁰
- * steps here; [LIMIT_MS] only ends such a pass, and is no measure of speed.
+ * Both take time in step with the nodes: the whole test takes a second or so.
+ *
+ * [LIMIT_MS] bounds the time the whole test takes by the wall clock: building the three reads, carrying
+ * the refs, both pairings, explaining the stale ref and the checks. It is there to flag a pass far out of
+ * step with the nodes, such as one over a copy of the nodes for each node (some 4 × 10¹⁰ steps here),
+ * which the counts of [LeftOutAncestorTest] do not see; how often each node is read is for those counts
+ * to judge, not this limit. A machine that stalls or collects garbage for long enough trips it too.
  */
 class PairingScaleTest {
     @Test(timeout = LIMIT_MS)
@@ -48,5 +52,5 @@ private const val LEVELS = ScreenReader.MAX_DEPTH
 private const val WIDE = 2_500
 private val BUTTON_BOUNDS = Bounds(0, 0, 500, 30)
 
-/** Only ends a pass that is not in step with the nodes. */
+/** How long the whole test may take: far past the second or so it takes. */
 private const val LIMIT_MS = 30_000L
