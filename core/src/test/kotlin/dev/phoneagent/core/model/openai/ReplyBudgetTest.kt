@@ -31,12 +31,13 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
 /**
- * How a reply that goes past its limits ([ReplyLimits]) ends. The lines that end within the reply
- * limit are handed out before the reply fails, however the body is cut into reads, and no byte past
- * it is parsed: an event that ends within it is dispatched, a terminal one ends the reply, and
- * arguments it showed are checked for an echoed key before the reply fails as too long. A line
- * past the line limit fails the same way, after the lines before it, and a reply past both limits
- * fails on the one it passes first.
+ * How a reply that goes past its limits ([ReplyLimits]) ends. The `data:` lines of one event share
+ * the reply limit, with no limit of their own. The lines that end within the reply limit are handed
+ * out before the reply fails, however the body is cut into reads, and no byte past it is parsed: an
+ * event that ends within it is dispatched, a terminal one ends the reply, and arguments it showed
+ * are checked for an echoed key before the reply fails as too long. A line past the line limit
+ * fails the same way, after the lines before it, and a reply past both limits fails on the one it
+ * passes first.
  */
 class ReplyBudgetTest {
     /** A body that arrives in exactly these pieces, one per read, whatever the read asks for. */
@@ -320,6 +321,22 @@ class ReplyBudgetTest {
         assertEquals(apart.deltas, together.deltas, "the same shown however the bytes past the limit arrive")
     }
 
+    @Test
+    fun `the data lines of one event share the reply limit`() =
+        runTest {
+            val half = "x".repeat(DATA_LINE)
+            val event = "data: $half\ndata: $half\n\n"
+            val events = mutableListOf<String>()
+            val failure = failureOf { reply(Feed(event.chunked(SEGMENT)), SMALL).readInto(events) }
+            assertEquals(null, failure, "within a reply limit of two lines")
+            assertEquals(listOf("$half\n$half"), events, "dispatched within a reply limit of two lines")
+            val error =
+                assertThrows<ModelError.BadResponse> {
+                    reply(Feed(event.chunked(SEGMENT)), TIGHT).readEvents({ fail("dispatched") }, { fail("not JSON") })
+                }
+            assertEquals(REPLY_TOO_LONG, error.message)
+        }
+
     private companion object {
         /** The shortest line limit; [TIGHT] makes it the reply limit too. */
         const val LINE = 64 * 1024
@@ -331,6 +348,11 @@ class ReplyBudgetTest {
         /** The bytes of `data: a` and its blank line. */
         const val EVENT = 9
 
+        /** One of two `data:` lines that together pass [LINE] but not [SMALL]'s reply limit. */
+        const val DATA_LINE = 40 * 1024
+
+        /** What OkHttp hands out per read of a body, at most. */
+        const val SEGMENT = 8192
         const val PIECE = 4096
 
         /** The event that shows the key ends this many bytes before the limit; [TAIL] bytes of comments follow it. */
