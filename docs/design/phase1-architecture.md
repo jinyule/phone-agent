@@ -499,7 +499,7 @@ interface TaskRuntime {
   2. 显示 `Stopped(cause)`。这之后驱动器即使被放行，也不再改 phase；
   3. 不写任何标记。日志停在卡住的地方，形状和进程崩溃时相同（打开的 turn，或 `turn/end(STOPPED)` 后面没有 `task/stopped`），下一个实例的 `AgentLoop.resume` 按崩溃修复。
 
-  卡住的那一方之后放行时，后面的写入都被围栏拒绝，最后照常关闭日志，不会有未捕获的异常。已知缺口：围栏挡不住到期时已经在系统调用里的那一次写入（`append` 的 write，或重新打开时截断坏尾行）；它如果在下一个实例读完日志以后才落盘，日志里会出现重复的 seq，再下一次打开就读不了（STORAGE）。进行中的 fsync 和 close 不写字节，不受影响。彻底的修法是存储层按会话加独占锁，另做。
+  收尾和到期各自声明一次"结束"，只有先声明的一方生效（收尾先完成就显示 `Stopped`、期限什么都不做；期限先到就先加围栏、再显示 `Stopped`，收尾之后完成也不再改 phase），两者在同一时刻相遇也一样。卡住的那一方之后放行时，后面的写入都被围栏拒绝，最后照常关闭日志，不会有未捕获的异常。已知缺口：围栏挡不住到期时已经在系统调用里的那一次写入（`append` 的 write，或重新打开时截断坏尾行）；它如果在下一个实例读完日志以后才落盘，日志里会出现重复的 seq，再下一次打开就读不了（STORAGE）。进行中的 fsync 和 close 不写字节，不受影响。彻底的修法是存储层按会话加独占锁，另做。
 - **不自动续跑**，等用户说"继续"，用不变量机械保证：任何 `task/stopped` 或 `session/resumed` 之后，任务进入"等待用户输入"状态，直到某个 turn 里记下一条 kind = USER 的 `user/message`。等待期间可以开 turn、记 inbox、改安全级别、再次停止或恢复，也可以先记下排着队的后台消息（INJECTED、RUNTIME_CONTEXT，它们不结束等待）；但不能有 step、模型请求、回复、工具调用、提示、旁路请求或上下文改动。所以第一个 step 之前一定有用户自己的输入。`AgentLoop` 这边：恢复以后驱动器先等一条 followup 或 steer（inject 不唤醒），turn 开头先记下取出的输入，再开 step。
 - **turn 和 step 配对**：同一时间最多一个打开的 turn，编号比之前所有 turn 都大；step 只在打开的 turn 里开始，同一时间最多一个，编号在这个 turn 里递增；`step/end` 只结束打开的那个 step，`turn/end` 只结束打开的那个 turn，而且要等它的 step 结束。所以 step 不跨 turn，"没有打开的 turn"不会因为 turn 嵌套或重复开始而失真。读写两端用同一份不变量检查。
 - **先恢复再继续**：每个 `task/stopped` 之后，下一条记录都必须是 `session/resumed`，四种 cause 一样。停下的 runtime 实例不再接受输入，继续任务的总是一个新实例（进程重建以后，或同一进程里由新实例接管，都是 `AgentLoop.resume`），它先写 `session/resumed`，再记新收到的用户命令（`inbox/spliced`）、开新 turn。所以 `task/stopped` 和 `session/resumed` 之间没有 inbox 或别的已知记录。

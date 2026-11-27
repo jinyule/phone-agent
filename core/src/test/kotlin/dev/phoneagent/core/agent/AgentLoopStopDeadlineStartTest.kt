@@ -1,21 +1,15 @@
-@file:OptIn(ExperimentalCoroutinesApi::class, InternalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -26,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -37,32 +30,6 @@ import kotlin.time.Duration.Companion.seconds
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class AgentLoopStopDeadlineStartTest {
-    /**
-     * Dispatches like the test dispatcher, in virtual time, except that once [holdNext] is set the
-     * next block it is given runs [lagMs] later.
-     */
-    private class LaggingDispatcher(
-        private val test: TestScope,
-        private val lagMs: Long,
-        private val inner: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler),
-    ) : CoroutineDispatcher(),
-        Delay by (inner as Delay) {
-        var holdNext = false
-
-        override fun dispatch(
-            context: CoroutineContext,
-            block: Runnable,
-        ) {
-            if (!holdNext) return inner.dispatch(context, block)
-            holdNext = false
-            test.launch {
-                // Qualified: inside a Delay, the bare name is the interface's own method.
-                kotlinx.coroutines.delay(lagMs)
-                inner.dispatch(context, block)
-            }
-        }
-    }
-
     /**
      * An idle loop whose closing log hangs; [stopping] stops it while the first dispatch after it
      * lags by [LAG_MS]; [expected] must show exactly at the deadline counted from that moment.

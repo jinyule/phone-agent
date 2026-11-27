@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -151,6 +152,15 @@ public class AgentLoop private constructor(
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val shutDownDone = CompletableDeferred<Unit>()
+
+    /**
+     * How this runtime ended, claimed once by whichever comes first: its shutdown or the stop
+     * deadline. Only the claimer shows [Phase.Stopped]; the other one does nothing.
+     */
+    private val ended = AtomicReference<StopEnding?>(null)
+
+    /** How this runtime ended: `null` while it runs or stops. */
+    internal val ending: StopEnding? get() = ended.get()
     private val intakeJob: Job
     private val driverJob: Job
 
@@ -211,7 +221,8 @@ public class AgentLoop private constructor(
      * order: the accepted input not recorded yet, the inbox cleared, the interrupted turn closed
      * (prefix, `prompt/withdrawn`, CANCELLED results, `step/end`, `turn/end(STOPPED)`), then
      * `task/stopped(cause)` and the log closed, so nothing can follow it. Shows [Phase.Stopped] even
-     * when that fails. After the deadline ([watchStop]) every write here is refused.
+     * when that fails, unless the deadline ended the runtime first ([watchStop]); after it every
+     * write here is refused.
      */
     private suspend fun shutDown() {
         val cause = stopping.finalCause()
@@ -224,7 +235,7 @@ public class AgentLoop private constructor(
             recordStop(cause)
             log.close()
         } finally {
-            phaseFlow.value = Phase.Stopped(cause)
+            if (ended.compareAndSet(null, StopEnding.CLOSED)) phaseFlow.value = Phase.Stopped(cause)
             shutDownDone.complete(Unit)
             job.complete()
         }
@@ -233,9 +244,12 @@ public class AgentLoop private constructor(
     /**
      * Waits for the first stop claimed, or for the scope's cancellation; then gives the shutdown
      * what is left of [deadlineMs] counted from that moment ([StopClaim.stoppingFor], not from when
-     * this runs again), and gives up when it has not ended: the log is fenced (the write under way
-     * ends, nothing later is written) and [Phase.Stopped] shown. A shutdown that ends later finds
-     * every write refused and shows the same phase again.
+     * this runs again). When the shutdown has not ended by then, this ends the runtime, unless the
+     * shutdown claimed the end first ([ended]; the two can meet at the same instant): the log is
+     * fenced (the write under way ends, nothing later is written), and only then [Phase.Stopped]
+     * shown. The order bears load: whoever sees Stopped may open the next run on this log at once,
+     * and must find this one fenced already. A shutdown that ends later finds every write refused
+     * and shows nothing.
      */
     private suspend fun watchStop(deadlineMs: Long) {
         try {
@@ -243,7 +257,8 @@ public class AgentLoop private constructor(
         } finally {
             withContext(NonCancellable) {
                 val left = deadlineMs.milliseconds - stopping.stoppingFor()
-                withTimeoutOrNull(left) { shutDownDone.await() } ?: run {
+                val closed = withTimeoutOrNull(left) { shutDownDone.await() } != null
+                if (!closed && ended.compareAndSet(null, StopEnding.GIVEN_UP)) {
                     log.abandon()
                     phaseFlow.value = Phase.Stopped(stopping.finalCause())
                 }
@@ -346,6 +361,15 @@ public class AgentLoop private constructor(
             return AgentLoop(setup, store, store.records(), scope)
         }
     }
+}
+
+/** How an [AgentLoop] ended. */
+internal enum class StopEnding {
+    /** Its shutdown ran to the end: the turn closed, `task/stopped` written (when the log took it), the log closed. */
+    CLOSED,
+
+    /** The stop deadline passed first: the log was fenced and left as a crash leaves it. */
+    GIVEN_UP,
 }
 
 /** Owns a store until it is handed [to] a loop; [release] closes it if it never was. */
