@@ -199,21 +199,29 @@ run() {
 
 ran() { grep -q "^$1 " "$dir/log/argv" || grep -qx "$1" "$dir/log/argv"; }
 
-# Where the nonce the helper read got out to: files of the case besides the helper's own copy,
-# and "output" for the script's output. Fails the case when the helper read no 64-hex nonce.
+# Where the nonce the helper read got out to, into $found: files of the case besides the helper's
+# own copy, and "output" for the script's output. Returns 2 when the helper read no 64-hex nonce
+# ($seen_nonce is what it read). Runs in this shell, not in a command substitution: what the
+# caller does on that return counts.
 leaks() {
-  local nonce
-  nonce="$(cat "$dir/state/nonce_seen" 2> /dev/null)"
-  [[ "$nonce" =~ ^[0-9a-f]{64}$ ]] || { fail "the helper read '$nonce', not a 64-hex nonce"; return 1; }
-  grep -rlF -- "$nonce" "$dir" | grep -v '/state/nonce_seen$' | sed "s|$dir/||"
-  if printf '%s' "$output" | grep -qF -- "$nonce"; then echo output; fi
+  found=""
+  seen_nonce="$(cat "$dir/state/nonce_seen" 2> /dev/null)"
+  [[ "$seen_nonce" =~ ^[0-9a-f]{64}$ ]] || return 2
+  found="$(grep -rlF -- "$seen_nonce" "$dir" | grep -v '/state/nonce_seen$' | sed "s|$dir/||" | tr '\n' ' ')"
+  if printf '%s' "$output" | grep -qF -- "$seen_nonce"; then found="${found}output"; fi
   return 0
 }
 
-nonce_kept() {
-  local found
-  found="$(leaks)" || return
-  [ -z "$found" ] || fail "the nonce got out into: $(echo "$found" | tr '\n' ' ')"
+# nonce_check kept|caught: fails the case when the helper read no 64-hex nonce, or when the nonce
+# got out (kept), or did not get out where this test sees it (caught, for a changed copy).
+nonce_check() {
+  if ! leaks; then
+    fail "the helper read '$seen_nonce', not a 64-hex nonce"
+  elif [ "$1" = kept ] && [ -n "$found" ]; then
+    fail "the nonce got out into: $found"
+  elif [ "$1" = caught ] && [ -z "$found" ]; then
+    fail "the nonce got out unseen"
+  fi
 }
 
 status_checks() { grep -c "^content .*\[--method\] \[status\]" "$dir/log/argv"; }
@@ -225,18 +233,18 @@ grep -qx "CLASSPATH=/data/app/~~Q==/$PKG-R==/base.apk args=/system/bin --nice-na
   "$dir/state/launch" || fail "launched as: $(cat "$dir/state/launch" 2> /dev/null)"
 [ "$(cat "$dir/state/armed")" = "$(printf '%s' "$(cat "$dir/state/nonce_seen")" | sha256)" ] ||
   fail "the app was not armed with the nonce's SHA-256"
-nonce_kept
+nonce_check kept
 
 setup="old_pid=$OLD_PID" run "a helper from before is connected; the new one is admitted" 0 "$script"
 [[ "$output" == *"helper pid $NEW_PID"* ]] || fail "unexpected output: $output"
-nonce_kept
+nonce_check kept
 
 # A refused helper exits; the script says so without waiting for all its checks.
 for setup in "old_pid=$OLD_PID reject_new" "reject_new"; do
   run "the new helper is refused ($setup)" 1 "$script"
   [[ "$output" == *"the helper exited without being admitted"* ]] || fail "unexpected output: $output"
   [ "$(status_checks)" -le 10 ] || fail "waited for $(status_checks) status checks"
-  nonce_kept
+  nonce_check kept
 done
 
 # Only a well-formed pid of a helper that did not run before the launch counts as this start's.
@@ -307,8 +315,23 @@ for entry in "${leaky[@]}"; do
   case_name="changed copy: $what"
   [ "$text" != "$script" ] || { fail "the change did not apply"; continue; }
   setup="" run "changed copy: $what" any "$text"
-  found="$(leaks)" || continue
-  [ -n "$found" ] || fail "the nonce got out unseen"
+  nonce_check caught
+done
+
+# The nonce check itself: a helper that read no nonce fails the case, for a normal copy and for a
+# changed one alike (the failure counts, as the check runs in this shell).
+text="${script/"echo \"\$nonce\" | CLASSPATH"/echo none | CLASSPATH}"
+case_name="changed copy: the helper gets no nonce"
+[ "$text" != "$script" ] || fail "the change did not apply"
+setup="" run "changed copy: the helper gets no nonce" any "$text"
+for want in kept caught; do
+  counted=$failures
+  nonce_check "$want" > /dev/null
+  if [ "$failures" -eq $((counted + 1)) ]; then
+    failures=$counted
+  else
+    fail "nonce_check $want passed a helper that read no nonce"
+  fi
 done
 
 if [ "$failures" -eq 0 ]; then
