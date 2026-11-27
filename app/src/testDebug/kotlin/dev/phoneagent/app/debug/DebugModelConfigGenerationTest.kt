@@ -81,21 +81,26 @@ class DebugModelConfigGenerationTest {
                 },
             )
         val saving = checkNotNull(racing.submit(app.request(NEW, ""","retries":$COUNT""")))
-        assertTrue("the count's write was reached", atWrite.await(WAIT_S, TimeUnit.SECONDS))
-        app.provider.trialStatus = RATE_LIMITED
         val task =
-            runBlocking {
-                supervisorScope {
-                    // A task that read the count now would see the mark and be refused: that ends it early too.
-                    val starting = async { app.start() }
-                    withTimeoutOrNull(EARLY) { starting.join() }
-                    val early = starting.isCompleted
-                    release.countDown()
-                    assertFalse("a task started, or was refused, before the count was written", early)
-                    withTimeout(WAIT) { starting.await() }
+            try {
+                assertTrue("the count's write was reached", atWrite.await(WAIT_S, TimeUnit.SECONDS))
+                app.provider.trialStatus = RATE_LIMITED
+                runBlocking {
+                    supervisorScope {
+                        // A task that read the count now would see the mark and be refused: that ends it early too.
+                        val starting = async { app.start() }
+                        withTimeoutOrNull(EARLY) { starting.join() }
+                        val early = starting.isCompleted
+                        release.countDown()
+                        assertFalse("a task started, or was refused, before the count was written", early)
+                        withTimeout(WAIT) { starting.await() }
+                    }
                 }
+            } finally {
+                // Whatever failed above, the request ends before the fake server closes.
+                release.countDown()
+                runBlocking { withTimeout(WAIT) { saving.join() } }
             }
-        runBlocking { withTimeout(WAIT) { saving.join() } }
         assertEquals(List(1 + COUNT) { NEW }, app.rateLimited(task))
     }
 
