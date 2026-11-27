@@ -125,8 +125,9 @@ internal object YamlTree {
     const val MAX_NODES: Int = 4096
 
     /**
-     * How long a key may be. Every node's path holds the keys above it, so this bounds what the
-     * paths hold: at most [MAX_NODES] paths of at most [MAX_DEPTH] keys.
+     * How long a key may be, in code points. Every node's path holds the keys above it, all names ([KEY],
+     * ASCII: a UTF-16 unit each), so this bounds what the paths hold: at most [MAX_NODES] paths of at
+     * most [MAX_DEPTH] keys of this many units.
      */
     const val MAX_KEY_LENGTH: Int = 64
 
@@ -288,7 +289,7 @@ private class EventRules(
         val name = plain?.value ?: fail(mark, parent.path, "keys must be plain names")
         if (name == MERGE_KEY) fail(mark, parent.path, "merge keys ($MERGE_KEY) are not allowed")
         // Before the key is part of a path: every node under it would hold a copy.
-        if (name.length > YamlTree.MAX_KEY_LENGTH) {
+        if (name.codePointCount(0, name.length) > YamlTree.MAX_KEY_LENGTH) {
             fail(
                 mark,
                 parent.path,
