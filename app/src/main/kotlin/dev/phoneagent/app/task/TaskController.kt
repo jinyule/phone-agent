@@ -495,9 +495,10 @@ internal class TaskController(
 
     /**
      * Opens the task's next run (its first one when there is no task) and shows it; a stop that
-     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start cancelled (by
-     * the user, or by a stop) opens nothing and shows no problem; the commands sent meanwhile are
-     * dropped, when a stop cancelled it only those sent before the stop.
+     * came meanwhile stops it, and this returns once it is [Phase.Stopped]. The run is taken as the
+     * current one, and given that stop, as soon as it is open: before the view reads its log. A
+     * start cancelled (by the user, or by a stop) opens nothing and shows no problem; the commands
+     * sent meanwhile are dropped, when a stop cancelled it only those sent before the stop.
      */
     private suspend fun opened(): TaskRuntime? {
         val known = session
@@ -566,10 +567,12 @@ internal class TaskController(
     }
 
     /**
-     * Shows [next], the current run of [task], in place of the run before; the task's follower
-     * ([ChatFollower]) also follows the loss of its agent display.
+     * Makes [next] the current run of [task] and shows it in place of the run before; the task's
+     * follower ([ChatFollower]) also follows the loss of its agent display. Returns without waiting
+     * for the view's read of the log (it runs in the follower, outside the command lock), so a stop
+     * reaches the run and shows while that read still hangs.
      */
-    private suspend fun watch(
+    private fun watch(
         task: TaskSession,
         next: TaskRuntime,
     ) {

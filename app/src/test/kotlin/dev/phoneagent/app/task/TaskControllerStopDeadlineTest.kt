@@ -26,6 +26,7 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
 import dev.phoneagent.core.session.SessionFiles
+import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionResumed
 import dev.phoneagent.core.session.SessionStore
 import dev.phoneagent.core.session.StopCause
@@ -84,10 +85,17 @@ class TaskControllerStopDeadlineTest {
     /** The log of the task opened [n]th (from 1). */
     private fun files(n: Int) = SessionFiles(storage, StoragePath("s$n"))
 
-    /** A controller whose tasks share [model] and [tool]; the task opened nth logs into [files] n. */
-    private fun TestScope.controller(): TaskController {
+    /**
+     * A controller whose tasks share [model] and [tool]; the task opened nth logs into [files] n.
+     * Each task is opened after [opening] returns, and handed to the controller as [wrap] makes it.
+     */
+    private fun TestScope.controller(
+        opening: suspend () -> Unit = {},
+        wrap: (StartedTask) -> StartedTask = { it },
+    ): TaskController {
         var opened = 0
         return TaskController(backgroundScope) { scope ->
+            opening()
             opened++
             val setup =
                 AgentSetup(
@@ -102,8 +110,23 @@ class TaskControllerStopDeadlineTest {
                 )
             val session = AppTaskSession(setup, StandardTestDispatcher(testScheduler), SurfacePlan.Main(reason = null))
             val settings = TaskStarted(SecurityLevel.STANDARD, unattended = false)
-            StartedTask(session, session.start(SessionId("s$opened"), settings, scope))
+            wrap(StartedTask(session, session.start(SessionId("s$opened"), settings, scope)))
         }
+    }
+
+    /** [started], whose log reads wait for [release]. */
+    private fun heldLog(
+        started: StartedTask,
+        release: CompletableDeferred<Unit>,
+    ): StartedTask {
+        val held =
+            object : TaskSession by started.session {
+                override suspend fun log(): SessionLog {
+                    release.await()
+                    return started.session.log()
+                }
+            }
+        return StartedTask(held, started.runtime)
     }
 
     /** The phase the view shows, or `null` while it shows no task. */
@@ -236,6 +259,63 @@ class TaskControllerStopDeadlineTest {
             assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
             gate.complete(Unit)
             runCurrent()
+        }
+
+    @Test
+    fun aStopThatCameWhileTheRunOpenedReachesItAndShowsWhileTheViewsFirstLogReadHangs() =
+        runTest {
+            val open = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var opened: StartedTask? = null
+            val tasks =
+                controller({ open.await() }) { started ->
+                    opened = started
+                    heldLog(started, release)
+                }
+            tasks.send("tap it")
+            runCurrent()
+            assertTrue("the run is being opened", tasks.view.value.starting)
+            tasks.stop()
+            try {
+                open.complete(Unit)
+                runCurrent()
+                val run = checkNotNull(opened).runtime
+                assertEquals("the stop reached the run", Phase.Stopped(StopCause.USER), run.phase.value)
+                assertEquals("and shows, the log read still hanging", Phase.Stopped(StopCause.USER), tasks.shownPhase)
+                assertFalse("the command sent before the stop was dropped", entered.isCompleted)
+                assertFalse(tasks.view.value.busy)
+            } finally {
+                release.complete(Unit)
+                runCurrent()
+            }
+            assertEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
+        }
+
+    @Test
+    fun aStopSentWhileTheViewsFirstLogReadHangsReachesTheRunWithinTheDeadline() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            var opened: StartedTask? = null
+            val tasks =
+                controller { started ->
+                    opened = started
+                    heldLog(started, release)
+                }
+            tasks.send("tap it")
+            try {
+                runCurrent()
+                val run = checkNotNull(opened).runtime
+                tasks.stop()
+                advanceTimeBy(LoopConfig.DEFAULT_STOP_DEADLINE_MS)
+                runCurrent()
+                assertEquals("the read does not hold the stop back", Phase.Stopped(StopCause.USER), run.phase.value)
+                assertEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
+            } finally {
+                release.complete(Unit)
+                gate.complete(Unit)
+                runCurrent()
+            }
+            assertEquals(Phase.Stopped(StopCause.USER), tasks.shownPhase)
         }
 
     @Test

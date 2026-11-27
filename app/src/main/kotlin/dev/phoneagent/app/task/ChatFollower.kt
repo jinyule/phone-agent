@@ -43,10 +43,11 @@ internal class ChatFollower(
     /**
      * Shows [next], the task's current run, in place of the run before: subscribes to its events
      * first, then reads the log, so every record reaches the view one way or the other (seq keeps
-     * one of each). Follows the loss of the task's agent display until the next run is shown or
-     * [close].
+     * one of each). Returns without waiting for the read: it runs in the watching job, and the
+     * run's phases are shown meanwhile, so a stop shows while the read still hangs. Follows the loss
+     * of the task's agent display until the next run is shown or [close].
      */
-    suspend fun follow(next: TaskRuntime) {
+    fun follow(next: TaskRuntime) {
         watching?.cancel()
         runtime = next
         view.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main, task = next.id) }
@@ -54,8 +55,8 @@ internal class ChatFollower(
         watching = job
         val shown = CoroutineScope(scope.coroutineContext + job)
         shown.launch(start = CoroutineStart.UNDISPATCHED) { next.events.collect { show(it) } }
-        rebuild()
-        shown.launch { next.phase.collect { phased(it) } }
+        shown.launch { rebuild() }
+        shown.launch { next.phase.collect { phased(it, shown) } }
         shown.launch { task.lost.collect { lost() } }
     }
 
@@ -65,11 +66,18 @@ internal class ChatFollower(
         watching = null
     }
 
-    private suspend fun phased(phase: Phase) {
+    /**
+     * Shows [phase] on the chat; a prompt the view does not know rebuilds it from the log instead,
+     * in [shown], so a later phase is not held behind that read.
+     */
+    private fun phased(
+        phase: Phase,
+        shown: CoroutineScope,
+    ) {
         val chat = view.value.chat ?: ChatState(cards = task.cards)
         val unknown = phase is Phase.Waiting && phase.promptId != null && phase.promptId !in chat.prompts
         if (unknown) {
-            rebuild()
+            shown.launch { rebuild() }
         } else {
             showChat(chat.phase(phase))
         }
