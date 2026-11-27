@@ -114,7 +114,10 @@ class UsbStartScriptTest {
     @Test
     fun nothingRunsBeforeTheLastLine() {
         val outside = rendered.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.first().isWhitespace() }
-        assertEquals(listOf("fail() {", "}", "new_pid() {", "}", "start_helper() {", "}", "start_helper"), outside)
+        assertEquals(
+            listOf("fail() {", "}", "new_pid() {", "}", "runs() {", "}", "start_helper() {", "}", "start_helper"),
+            outside,
+        )
         assertTrue(rendered.endsWith("\nstart_helper\n"))
     }
 
@@ -157,7 +160,7 @@ class UsbStartScriptTest {
 
         /** A function definition, `name() {` or `function name`; its name is in group 1 or 2. */
         val FUNCTION = Regex("""^(?:function\s+([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*\(\s*\))""")
-        val FUNCTIONS = setOf("fail", "new_pid", "start_helper")
+        val FUNCTIONS = setOf("fail", "new_pid", "runs", "start_helper")
 
         /** The script's commands: comment lines dropped, continued lines joined. */
         fun commands(script: String): List<String> =

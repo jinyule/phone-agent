@@ -20,7 +20,7 @@ fail() {
   exit 1
 }
 
-# Whether $1 is a pid (digits, no leading zero) that no helper had before the launch ($before).
+# Whether $1 is a pid (digits, no leading zero) none of $before, the pids from before the launch.
 new_pid() {
   case "$1" in
     '' | 0* | *[!0-9]*) return 1 ;;
@@ -29,6 +29,14 @@ new_pid() {
     *" $1 "*) return 1 ;;
   esac
   return 0
+}
+
+# Whether a helper process with pid $1 runs now.
+runs() {
+  case " $(pidof "$name") " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
 }
 
 start_helper() {
@@ -56,19 +64,23 @@ start_helper() {
     *) fail "the app refused to arm: $armed" ;;
   esac
 
-  # 4. Launch. setsid takes the helper out of this adb session, which ends with this script.
-  before=" $(pidof "$name") "
+  # 4. Launch. The pids from before: of the helpers running now, and the one the app reports (that
+  #    helper may have exited before the app heard of it). setsid takes the helper out of this adb
+  #    session, which ends with this script.
+  was=$(content call --uri "$authority" --method status | sed -n 's/.*[{ ]helperPid=\([^,}]*\)[,}].*/\1/p')
+  before=" $(pidof "$name") $was "
   echo "$nonce" | CLASSPATH="$apk" setsid app_process /system/bin --nice-name="$name" "$main" "$pkg" > /dev/null 2>&1 &
 
-  # 5. Wait until the app reports as connected a helper that was not running before step 4. A
-  #    helper the app refuses exits: once no new one runs, waiting longer is pointless.
+  # 5. Wait until the app reports as connected a helper that runs now, with none of the pids from
+  #    before step 4. A helper the app refuses exits: once no new one runs, waiting longer is
+  #    pointless.
   tries=0
   status=""
   while [ "$tries" -lt 40 ]; do
     status=$(content call --uri "$authority" --method status)
     state=$(echo "$status" | sed -n 's/.*[{ ]state=\([^,}]*\)[,}].*/\1/p')
     pid=$(echo "$status" | sed -n 's/.*[{ ]helperPid=\([^,}]*\)[,}].*/\1/p')
-    if [ "$state" = CONNECTED ] && new_pid "$pid"; then
+    if [ "$state" = CONNECTED ] && new_pid "$pid" && runs "$pid"; then
       echo "start-helper: the app admitted helper pid $pid"
       exit 0
     fi

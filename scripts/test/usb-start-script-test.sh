@@ -117,7 +117,9 @@ case "$method" in
       echo "Result: Bundle[{accepted=true}]"
     fi ;;
   status)
-    if [ -f "$FAKE_STATE/status_reply" ]; then
+    if [ -f "$FAKE_STATE/status_after_launch" ] && [ -f "$FAKE_STATE/nonce_seen" ]; then
+      '"$CAT"' "$FAKE_STATE/status_after_launch"
+    elif [ -f "$FAKE_STATE/status_reply" ]; then
       '"$CAT"' "$FAKE_STATE/status_reply"
     elif [ -f "$FAKE_STATE/admitted" ]; then
       echo "Result: Bundle[{helperPid=$('"$CAT"' "$FAKE_STATE/admitted"), state=CONNECTED}]"
@@ -134,7 +136,8 @@ pids="$('"$CAT"' "$FAKE_STATE/old_pid" "$FAKE_STATE/running" 2> /dev/null | '"$T
 echo $pids'
   fake "$bin" setsid 'exec "$@"'
   # The helper: shows in pidof while it runs, reads its nonce from stdin, and is admitted when its
-  # SHA-256 is the armed one (unless the case refuses it); a refused helper exits.
+  # SHA-256 is the armed one (unless the case refuses it); a refused helper exits (unless the case
+# keeps it running).
   fake "$bin" app_process 'echo "$FAKE_NEW_PID" > "$FAKE_STATE/running"
 IFS= read -r n
 printf "%s" "$n" > "$FAKE_STATE/nonce_seen"
@@ -143,7 +146,7 @@ hash_ok=no
 printf "CLASSPATH=%s args=%s hash_ok=%s\n" "$CLASSPATH" "$*" "$hash_ok" > "$FAKE_STATE/launch"
 if [ "$hash_ok" = yes ] && [ ! -f "$FAKE_STATE/reject_new" ]; then
   echo "$FAKE_NEW_PID" > "$FAKE_STATE/admitted"
-else
+elif [ ! -f "$FAKE_STATE/refused_stays" ]; then
   '"$(type -P rm)"' -f "$FAKE_STATE/running"
 fi
 : > "$FAKE_STATE/done"'
@@ -259,6 +262,17 @@ for reply in "{state=CONNECTED}" "{helperPid=, state=CONNECTED}" "{helperPid=0, 
   "{helperPid=$NEW_PID, state=CONNECTED_LATER}" "{helperPid=$NEW_PID, laststate=CONNECTED}" \
   "{xhelperPid=$NEW_PID, state=CONNECTED}"; do
   setup="old_pid=$OLD_PID reject_new status_reply=Result:~Bundle[${reply// /~}]" run "the app reports $reply" 1 "$script"
+  [[ "$output" == *"the helper exited without being admitted"* ]] || fail "unexpected output: $output"
+done
+setup=""
+
+# The app may report a helper that exited before it heard of it, from before the launch on or only
+# after it; and a new helper may get that pid. Only a pid the app reports that runs now, and that
+# neither ran before the launch nor was reported then, counts. (pidof and status are given apart.)
+reported="Result:~Bundle[{helperPid=$OLD_PID,~state=CONNECTED}]"
+for setup in "reject_new status_reply=$reported" "reject_new status_after_launch=$reported" \
+  "reject_new refused_stays status_reply=Result:~Bundle[{helperPid=$NEW_PID,~state=CONNECTED}]"; do
+  run "the app reports a helper that is not this start's ($setup)" 1 "$script"
   [[ "$output" == *"the helper exited without being admitted"* ]] || fail "unexpected output: $output"
 done
 setup=""
