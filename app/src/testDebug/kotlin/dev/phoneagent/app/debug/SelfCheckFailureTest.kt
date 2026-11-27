@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.debug.HelperSelfCheck.Request
 import dev.phoneagent.app.helper.FakeHelper
 import dev.phoneagent.app.helper.HelperState
+import dev.phoneagent.app.testing.threadsLeft
 import dev.phoneagent.privileged.ProbeKeys
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,21 +34,28 @@ class SelfCheckFailureTest {
         return finished.single()
     }
 
-    private fun displayThreads(): Int =
-        Thread.getAllStackTraces().keys.count {
-            it.name == "debug-agent-display" &&
-                it.isAlive
-        }
+    private fun displayThreads(): Set<Thread> =
+        Thread
+            .getAllStackTraces()
+            .keys
+            .filter { it.name == "debug-agent-display" && it.isAlive }
+            .toSet()
 
     /**
-     * True once no more display threads are alive than [before]; they stop shortly after close, and this
-     * returns as soon as they have.
+     * A createDisplay that keeps in [made] the display threads started since [before], then throws: a
+     * display starts its own thread right before it asks for a display, so [made] holds just that one.
      */
-    private fun displayThreadsBackTo(before: Int): Boolean {
-        val deadline = System.currentTimeMillis() + HANG_MS
-        while (displayThreads() > before && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
-        return displayThreads() <= before
-    }
+    private fun noDisplay(
+        before: Set<Thread>,
+        made: MutableSet<Thread>,
+    ): () -> Int =
+        {
+            made += displayThreads() - before
+            error("no display today")
+        }
+
+    /** The display's own thread, [made], and what of it is left once it had [HANG_SECONDS] to stop after close. */
+    private fun stopped(made: Set<Thread>): List<Any> = listOf(made.size, threadsLeft(HANG_SECONDS, made))
 
     private fun logged(block: () -> Unit): List<String> {
         ShadowLog.clear()
@@ -73,27 +81,27 @@ class SelfCheckFailureTest {
 
     @Test
     fun aCreateDisplayThatThrowsFailsTheDisplayCheckByNameAndStillReleases() {
+        val made = mutableSetOf<Thread>()
         val helper =
             FakeHelper().apply {
                 onProbe = { Bundle().apply { putBoolean(ProbeKeys.OK, true) } }
-                onCreateDisplay = { throw IllegalStateException("no display today") }
+                onCreateDisplay = noDisplay(displayThreads(), made)
             }
-        val threads = displayThreads()
         var verdict = ""
         val lines = logged { verdict = broadcast(helper, "display") }
         assertTrue(verdict, verdict.startsWith("FAIL") && verdict.contains("createDisplay"))
-        assertTrue("the display's thread is stopped", displayThreadsBackTo(threads))
+        assertEquals("the display's own thread, stopped", listOf(1, emptyList<String>()), stopped(made))
         assertTrue("$lines", lines.any { it.startsWith("createDisplay: FAILED") && it.contains("no display today") })
         assertEquals("releaseAll", helper.calls.last())
     }
 
     @Test
     fun aCreateDisplayThatThrowsFailsTheLaunchCheckByNameAndStillReleases() {
-        val helper = FakeHelper().apply { onCreateDisplay = { throw IllegalStateException("no display today") } }
-        val threads = displayThreads()
+        val made = mutableSetOf<Thread>()
+        val helper = FakeHelper().apply { onCreateDisplay = noDisplay(displayThreads(), made) }
         val verdict = broadcast(helper, "launch")
         assertTrue(verdict, verdict.startsWith("FAIL") && verdict.contains("createDisplay"))
-        assertTrue("the display's thread is stopped", displayThreadsBackTo(threads))
+        assertEquals("the display's own thread, stopped", listOf(1, emptyList<String>()), stopped(made))
         assertEquals("releaseAll", helper.calls.last())
     }
 
@@ -108,8 +116,7 @@ class SelfCheckFailureTest {
     }
 
     private companion object {
-        /** Only ends a run whose display thread never stops. */
-        const val HANG_MS = 120_000L
-        const val POLL_MS = 20L
+        /** Only ends a run whose display thread never stops: it stops shortly after close. */
+        const val HANG_SECONDS = 120L
     }
 }
