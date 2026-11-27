@@ -30,12 +30,14 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,8 +53,9 @@ import kotlin.time.Duration.Companion.seconds
  * A debug request publishes the model settings and the retry count as one generation: a task never
  * starts with the settings of one request and the count of another, whether it starts while a
  * request saves or after one failed halfway, nor with a count saved for settings other than its
- * own, which the settings screen saves without one. The app's own launcher starts the tasks; every
- * 429 says `Retry-After: 0`, so a task's requests are one plus its retries at once.
+ * own, which the settings screen saves without one. While a count is unsaved every status says so,
+ * a broken request's included. The app's own launcher starts the tasks; every 429 says
+ * `Retry-After: 0`, so a task's requests are one plus its retries at once.
  */
 @RunWith(AndroidJUnit4::class)
 class DebugModelConfigGenerationTest {
@@ -186,6 +189,41 @@ class DebugModelConfigGenerationTest {
         assertEquals("passed", app.submit(NEW, ""","retries":2"""))
         app.provider.trialStatus = RATE_LIMITED
         assertEquals(List(1 + 2) { NEW }, app.rateLimited(runBlocking { app.start() }))
+    }
+
+    @Test
+    fun aBrokenRequestAfterACountWentUnsavedSaysBothUntilARequestSaves() {
+        assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
+        var refusing = true
+        val config =
+            DebugModelConfig(
+                app.services,
+                app.countWritten { if (refusing) throw IOException("refused") },
+            )
+        assertEquals("error: $UNSAVED" to true, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
+        val restarted = DebugModelConfig(app.services, DebugRetries(app.saved))
+        assertEquals("error: $UNSAVED" to true, statusOf(restarted) to pending(restarted))
+        assertEquals("broken" to true, app.submit(NEW, ""","retries":"0"""", config) to pending(config))
+        app.refusedWith(IllegalStateException::class.java)
+        refusing = false
+        assertEquals("passed" to false, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
+    }
+
+    @Test
+    fun aBrokenRequestAfterACountWentUnsavedSaysBothUntilAResetEnds() {
+        assertEquals("passed", app.submit(MAIN, ""","retries":0"""))
+        var refusing = true
+        val config = DebugModelConfig(app.services, app.countWritten { if (refusing) throw IOException("refused") })
+        assertEquals("error: $UNSAVED" to true, app.submit(NEW, ""","retries":$COUNT""", config) to pending(config))
+        assertEquals("broken" to true, app.submit(NEW, ""","retry":0""", config) to pending(config))
+        assertNull(config.received(null))
+        assertEquals("broken: unreadable" to true, statusOf(config) to pending(config))
+        config.receiving()
+        assertEquals("receiving" to true, statusOf(config) to pending(config))
+        refusing = false
+        app.provider.listingStatus = UNAUTHORIZED
+        assertEquals("failed" to false, app.submit(NEW, ""","reset":true""", config) to pending(config))
+        app.refusedWith(TaskUnavailableException::class.java)
     }
 
     @Test
@@ -365,3 +403,11 @@ private fun statusOf(through: DebugModelConfig): String {
     val status = Json.parseToJsonElement(through.status()).jsonObject
     return listOfNotNull(status["state"], status["reason"]).joinToString(": ") { it.jsonPrimitive.content }
 }
+
+/** Whether the status [through] reports says the settings still wait for their count. */
+private fun pending(through: DebugModelConfig): Boolean =
+    Json
+        .parseToJsonElement(through.status())
+        .jsonObject["retriesUnsaved"]
+        ?.jsonPrimitive
+        ?.boolean == true

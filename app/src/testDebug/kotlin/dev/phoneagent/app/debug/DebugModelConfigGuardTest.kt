@@ -94,7 +94,12 @@ class DebugModelConfigGuardTest {
         val status = submit(request())
         // It failed halfway, so its retries are not saved either: a fixed reason, no message.
         assertEquals(
-            mapOf("state" to "error", "class" to "java.lang.IllegalStateException", "reason" to "retries_unsaved"),
+            mapOf(
+                "state" to "error",
+                "class" to "java.lang.IllegalStateException",
+                "reason" to "retries_unsaved",
+                "retriesUnsaved" to "true",
+            ),
             status.fields(),
         )
         cipher.sealFailure = null
