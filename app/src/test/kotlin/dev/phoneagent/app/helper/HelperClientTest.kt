@@ -2,6 +2,7 @@ package dev.phoneagent.app.helper
 
 import android.os.Bundle
 import android.os.RemoteException
+import dev.phoneagent.app.testing.releasing
 import dev.phoneagent.privileged.PrivilegedProtocol
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
@@ -409,10 +410,10 @@ class HelperClientTest {
         val nonce = armed()
 
         val admitting = thread { client.offer(extras(helper, nonce), shell, pid) }
-        inFirstListener.awaitBounded()
-        helper.die()
-        resume.countDown()
-        admitting.join()
+        releasing(resume, HANG_SECONDS, listOf(admitting)) {
+            inFirstListener.awaitBounded()
+            helper.die()
+        }
 
         val needs = HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, pid)
         assertEquals(needs, client.state)
@@ -434,11 +435,11 @@ class HelperClientTest {
         }
 
         val dying = thread { first.die() }
-        inListener.awaitBounded()
         val second = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 1))
-        client.offer(extras(second, armed()) { copy(reportedPid = pid + 1) }, shell, pid + 1).accepted()
-        resume.countDown()
-        dying.join()
+        releasing(resume, HANG_SECONDS, listOf(dying)) {
+            inListener.awaitBounded()
+            client.offer(extras(second, armed()) { copy(reportedPid = pid + 1) }, shell, pid + 1).accepted()
+        }
 
         assertEquals(HelperState.Connected(second, pid + 1), client.state)
         assertEquals("the helper is back before the launch request was delivered", emptyList<Any>(), launches)
@@ -468,13 +469,14 @@ class HelperClientTest {
         val new = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 1))
         val newNonce = armed()
         val offeringNew = thread { client.offer(extras(new, newNonce) { copy(reportedPid = pid + 1) }, shell, pid + 1) }
-        saved.awaitBounded()
+        val started = mutableListOf(offeringNew)
         var oldReply: Bundle? = null
-        val offeringOld = thread { oldReply = client.offer(extras(old, resume), shell, pid) }
-        awaitWaitingOrDone(offeringOld)
-        release.countDown()
-        offeringNew.join()
-        offeringOld.join()
+        releasing(release, HANG_SECONDS, started) {
+            saved.awaitBounded()
+            val offeringOld = thread { oldReply = client.offer(extras(old, resume), shell, pid) }
+            started += offeringOld
+            awaitWaitingOrDone(offeringOld)
+        }
 
         assertEquals(HandoffReject.BAD_NONCE, oldReply?.reject())
         assertEquals(HelperState.Connected(new, pid + 1), client.state)

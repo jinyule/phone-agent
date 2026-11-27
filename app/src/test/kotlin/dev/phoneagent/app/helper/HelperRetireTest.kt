@@ -1,6 +1,7 @@
 package dev.phoneagent.app.helper
 
 import android.os.Bundle
+import dev.phoneagent.app.testing.releasing
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
 import dev.phoneagent.privileged.handoff.HandoffContract
@@ -165,19 +166,20 @@ class HelperRetireTest {
             release.awaitBounded()
         }
         val offeringSecond = thread { offer(second, secondNonce, pid + 1).accepted() }
-        retiring.awaitBounded()
-        val before = store.slots
+        val started = mutableListOf(offeringSecond)
         val toldToStopBeforeSave = mutableListOf<Boolean>()
-        store.onSave = { toldToStopBeforeSave += "shutdown" in old.calls }
         var thirdReply: Bundle? = null
-        val offeringThird = thread { thirdReply = offer(third, thirdNonce, pid + 2) }
+        val (waited, unchanged) =
+            releasing(release, HANG_SECONDS, started) {
+                retiring.awaitBounded()
+                val before = store.slots
+                store.onSave = { toldToStopBeforeSave += "shutdown" in old.calls }
+                val offeringThird = thread { thirdReply = offer(third, thirdNonce, pid + 2) }
+                started += offeringThird
 
-        awaitWaitingOrDone(offeringThird)
-        val waited = offeringThird.isAlive
-        val unchanged = store.slots == before
-        release.countDown()
-        offeringSecond.join()
-        offeringThird.join()
+                awaitWaitingOrDone(offeringThird)
+                offeringThird.isAlive to (store.slots == before)
+            }
 
         assertTrue("the second handoff went ahead while the first was retiring the old helper", waited)
         assertTrue("the second handoff saved while the first was retiring the old helper", unchanged)

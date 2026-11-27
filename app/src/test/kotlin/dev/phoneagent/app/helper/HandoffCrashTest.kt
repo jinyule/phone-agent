@@ -1,6 +1,7 @@
 package dev.phoneagent.app.helper
 
 import android.os.Bundle
+import dev.phoneagent.app.testing.releasing
 import dev.phoneagent.privileged.handoff.AppBuild
 import dev.phoneagent.privileged.handoff.HandoffBundles
 import dev.phoneagent.privileged.handoff.HandoffContract
@@ -231,21 +232,22 @@ class HandoffCrashTest {
         val one = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 1))
         val oneNonce = first.armed()
         val offeringOne = thread { runCatching { first.offer(extras(one, oneNonce, pid + 1), shell, pid + 1) } }
-        firstSaved.awaitBounded()
-        val two = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 2))
-        val twoNonce = first.armed()
-        store.diesAfter = FIRST_SAVE
-        val offeringTwo = thread { runCatching { first.offer(extras(two, twoNonce, pid + 2), shell, pid + 2) } }
-        awaitWaitingOrDone(offeringTwo)
-        store.diesAfter = null // The app process is gone from here on.
+        val started = mutableListOf(offeringOne)
+        releasing(release, HANG_SECONDS, started) {
+            firstSaved.awaitBounded()
+            val two = FakeHelper(reportedIdentity = intArrayOf(shell, pid + 2))
+            val twoNonce = first.armed()
+            store.diesAfter = FIRST_SAVE
+            val offeringTwo = thread { runCatching { first.offer(extras(two, twoNonce, pid + 2), shell, pid + 2) } }
+            started += offeringTwo
+            awaitWaitingOrDone(offeringTwo)
+            store.diesAfter = null // The app process is gone from here on.
 
-        assertFalse("the old helper was not told to stop", "shutdown" in old.calls)
-        val restarted = process()
-        assertNull("the old helper hands off again", restarted.offer(extras(old, resume), shell, pid).reject())
-        assertEquals(HelperState.Connected(old, pid), restarted.state)
-
-        release.countDown()
-        listOf(offeringOne, offeringTwo).forEach { it.join(TimeUnit.SECONDS.toMillis(HANG_SECONDS)) }
+            assertFalse("the old helper was not told to stop", "shutdown" in old.calls)
+            val restarted = process()
+            assertNull("the old helper hands off again", restarted.offer(extras(old, resume), shell, pid).reject())
+            assertEquals(HelperState.Connected(old, pid), restarted.state)
+        }
     }
 
     /**
