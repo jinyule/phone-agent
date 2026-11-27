@@ -54,7 +54,10 @@ internal enum class TaskRefusal(
  *   [TaskHandle.cancel] returned, or the wait ended: the task no longer [Phase.Running] (done,
  *   idle, stopped, or waiting for the user), or `timeoutMs` passed (`timedOut`). [PhoneTasks.find]
  *   is asked again then, before the report is read: a task it no longer gives (the user opened a
- *   new task while the call waited) is answered as one it never gave ([TaskTexts.noTask]).
+ *   new task while the call waited) is answered as one it never gave ([TaskTexts.noTask]). A
+ *   handle it gives for another task than the one named, then or before (an implementation that
+ *   breaks its contract), is an internal error; the first time, nothing of either task is read or
+ *   stopped.
  * - A report is one JSON object, the call's structured content, and its text content serialized.
  *   Its phase is read before its log ([TaskReport.of]), and once more after it: a phase that changed
  *   meanwhile (the user's follow-up opened a turn, say) is reported with the log read again after
@@ -140,19 +143,36 @@ internal class TaskCalls(
      * The report of the task the call names once [act] is done, with the `timedOut` it gives; or
      * [TaskTexts.noTask] when the computer may not follow that task. [PhoneTasks.find] must give it
      * both before [act] and after, since [act] may take long (a wait, a stop), and the user may open
-     * a new task on the phone meanwhile.
+     * a new task on the phone meanwhile. A handle [PhoneTasks.find] gives for another task than the
+     * one named is an internal error: before [act], nothing of either task is read or stopped.
      */
     private suspend fun handled(
         call: McpOutcome.Call,
         args: JsonObject,
         act: suspend (TaskHandle) -> Boolean?,
     ): ClientAnswer {
-        val handle =
-            taskIdOf((args.getValue("taskId") as JsonPrimitive).content)?.let(phone::find)
-                ?: return refuse(call, TaskRefusal.NO_TASK, texts.noTask)
-        val timedOut = act(handle)
-        val current = phone.find(handle.id) != null
-        return if (current) report(handle, timedOut) else refuse(call, TaskRefusal.NO_TASK, texts.noTask)
+        val id = taskIdOf((args.getValue("taskId") as JsonPrimitive).content)
+        val handle = id?.let(phone::find)
+        return when {
+            id == null || handle == null -> refuse(call, TaskRefusal.NO_TASK, texts.noTask)
+            handle.id != id -> INTERNAL
+            else -> followed(call, id, handle, act(handle))
+        }
+    }
+
+    /** [handle]'s report, with [timedOut], when [PhoneTasks.find] still gives task [id]; asked again for [id]. */
+    private suspend fun followed(
+        call: McpOutcome.Call,
+        id: TaskId,
+        handle: TaskHandle,
+        timedOut: Boolean?,
+    ): ClientAnswer {
+        val again = phone.find(id)
+        return when {
+            again == null -> refuse(call, TaskRefusal.NO_TASK, texts.noTask)
+            again.id != id -> INTERNAL
+            else -> report(handle, timedOut)
+        }
     }
 
     /** Waits until [handle] no longer runs, at most `timeoutMs`; whether that time passed first. */
@@ -185,14 +205,6 @@ internal class TaskCalls(
         // Another task's log: the handle broke its contract, and nothing of that log is sent.
         val own = log.header.taskId == handle.id
         return if (own) reported(TaskReport.of(log, phase).copy(timedOut = timedOut)) else INTERNAL
-    }
-
-    /** [report] as the call's result: its JSON object, and that object as text. */
-    private fun reported(report: TaskReport): ClientAnswer {
-        val json = report.toJson()
-        return ClientAnswer.Result(
-            CallToolResult(listOf(ContentBlock.Text(json.toString())), isError = false, NO_META, json),
-        )
     }
 
     /** [text], refused as [key], once its line (naming [task]) is in the audit file; else an internal error. */
@@ -249,6 +261,14 @@ private class TaskCall(
         gaveUp.complete(Unit)
         if (readOnly) work.cancel()
     }
+}
+
+/** [report] as the call's result: its JSON object, and that object as text. */
+private fun reported(report: TaskReport): ClientAnswer {
+    val json = report.toJson()
+    return ClientAnswer.Result(
+        CallToolResult(listOf(ContentBlock.Text(json.toString())), isError = false, NO_META, json),
+    )
 }
 
 /** The task id [value] names, or `null` when it is no task id (blank, too long, control characters). */

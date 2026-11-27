@@ -24,8 +24,9 @@ public interface PhoneTasks {
 
     /**
      * The task [id] when the computer started it (`task_run`, or the task its phone tool calls run
-     * in) and it is still the phone's current task; else `null`, as for a task the user started on
-     * the phone, or one left behind when the user opened a new task. Throws only
+     * in) and it is still the phone's current task, as a handle whose [TaskHandle.id] is [id]; else
+     * `null`, as for a task the user started on the phone, or one left behind when the user opened a
+     * new task. Throws only
      * [java.io.IOException], when the phone cannot tell; the call then gets an internal error.
      */
     public fun find(id: TaskId): TaskHandle?

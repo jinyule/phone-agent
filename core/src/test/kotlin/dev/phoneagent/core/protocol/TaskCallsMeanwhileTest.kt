@@ -42,9 +42,10 @@ class TaskCallsMeanwhileTest {
     private fun TestScope.calls(
         config: ClientConfig = ClientConfig(),
         scope: CoroutineScope = backgroundScope,
+        tasks: PhoneTasks = phone,
     ): TaskCalls {
         val client = ClientTasks(ClientLauncher { error("no tool task opens here") }, backgroundScope, audit, config)
-        return TaskCalls(phone, client, scope)
+        return TaskCalls(tasks, client, scope)
     }
 
     /** [call]'s answer, which must come without virtual time passing. */
@@ -136,6 +137,43 @@ class TaskCallsMeanwhileTest {
                 val answer = answeredNow(calls, call)
                 assertEquals(ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error")), answer, call.tool)
             }
+        }
+
+    @Test
+    fun `a handle for another task than the one named is an internal error - that task is neither read nor stopped`() =
+        runTest {
+            val other = phone.task("other", Phase.Running(1, 1))
+            var reads = 0
+            other.onLog = { reads += 1 }
+            for (tool in listOf(TaskTools.STATUS, TaskTools.WAIT, TaskTools.CANCEL)) {
+                val misdirected = Misdirecting(phone, other, from = 1)
+                val answer = answeredNow(calls(tasks = misdirected), call(tool, """{"taskId":"t1"}"""))
+                assertEquals(ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error")), answer, tool)
+                assertEquals(listOf(TaskId("t1")), misdirected.asked, tool)
+            }
+            assertEquals(0, reads, "the other task's log")
+            assertEquals(0, other.cancels, "the other task stopped")
+            assertEquals(Phase.Running(1, 1), other.phaseFlow.value)
+            assertNull(storage.files[AUDIT_PATH.value], "nothing audited")
+        }
+
+    @Test
+    fun `a handle for another task on the second find is an internal error, with neither task's report`() =
+        runTest {
+            val task = phone.task("t1", Phase.Done)
+            val other = phone.task("other", Phase.Done)
+            var reads = 0
+            task.onLog = { reads += 1 }
+            other.onLog = { reads += 1 }
+            for (tool in listOf(TaskTools.STATUS, TaskTools.WAIT, TaskTools.CANCEL)) {
+                val misdirected = Misdirecting(phone, other, from = 2)
+                val answer = answeredNow(calls(tasks = misdirected), call(tool, """{"taskId":"t1"}"""))
+                assertEquals(ClientAnswer.Failed(JsonRpcError(INTERNAL_ERROR, "Internal error")), answer, tool)
+                assertEquals(listOf(TaskId("t1"), TaskId("t1")), misdirected.asked, "asked again for the task named")
+            }
+            assertEquals(0, reads)
+            assertEquals(1, task.cancels, "task_cancel stopped the task it named, before the second find")
+            assertEquals(0, other.cancels)
         }
 
     @Test
@@ -309,5 +347,19 @@ class TaskCallsMeanwhileTest {
         /** The text of [answer], a result. */
         fun text(answer: ClientAnswer): String =
             (answer as ClientAnswer.Result).result.content.joinToString("") { (it as ContentBlock.Text).text }
+    }
+}
+
+/** [phone], but [find] hands out [other] from its [from]-th call on (counting from 1); [asked]: the ids asked for. */
+private class Misdirecting(
+    private val phone: FakePhone,
+    private val other: TaskHandle,
+    private val from: Int,
+) : PhoneTasks by phone {
+    val asked = mutableListOf<TaskId>()
+
+    override fun find(id: TaskId): TaskHandle? {
+        asked += id
+        return if (asked.size >= from) other else phone.find(id)
     }
 }
