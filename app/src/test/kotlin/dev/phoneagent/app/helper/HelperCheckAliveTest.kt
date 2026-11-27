@@ -86,11 +86,12 @@ class HelperCheckAliveTest {
     }
 
     /**
-     * Handled as dead, the helper is told to stop before a launch is requested, and refused if it
-     * hands off again: should it run after all, it neither stays nor comes back.
+     * Handled as dead, the helper is told to stop before the checking thread delivers the launch
+     * request, and refused if it hands off again: should it run after all, it neither stays nor comes
+     * back.
      */
     @Test
-    fun aHelperHandledAsDeadIsToldToStopBeforeALaunchIsRequestedAndCannotComeBack() {
+    fun aHelperHandledAsDeadIsToldToStopBeforeTheCheckDeliversTheLaunchRequestAndCannotComeBack() {
         val helper = helper()
         val resume = connect(helper)
         val toldToStopBefore = CopyOnWriteArrayList<Boolean>()
@@ -108,6 +109,58 @@ class HelperCheckAliveTest {
         assertEquals(1, helper.calls.count { it == "shutdown" })
         assertEquals(HandoffBundles.Reply.Rejected(HandoffReject.BAD_NONCE.name), offer(helper, resume))
         assertEquals(died, client.state)
+    }
+
+    /**
+     * A thread already delivering changes delivers the launch request of a helper found dead while the
+     * check is still telling it to stop: the request is made once, the helper is told to stop, and it
+     * cannot come back.
+     */
+    @Test
+    fun aLaunchRequestDeliveredByAnotherThreadIsMadeOnceAndTheHelperFoundDeadCannotComeBack() {
+        val old = helper()
+        connect(old)
+        val newPid = pid + 1
+        val replacement = helper(newPid)
+        val replacementDied = HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, newPid)
+        val delivering = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val retiring = CountDownLatch(1)
+        val retire = CountDownLatch(1)
+        client.addListener { changed ->
+            if (changed == died) {
+                delivering.countDown()
+                goOn.awaitBounded()
+            }
+        }
+        // Where the check stops following the helper, before it tells it to stop.
+        replacement.onUnlink = {
+            retiring.countDown()
+            retire.awaitBounded()
+        }
+        val open = {
+            goOn.countDown()
+            retire.countDown()
+        }
+        val resume =
+            withWorkers(open) { workers ->
+                // Delivers the old helper's death, and waits in the listener.
+                val deliverer = workers.start("delivering") { old.die() }
+                delivering.awaitBounded()
+                val nonce = connect(replacement, newPid)
+                replacement.vanish()
+                // Stops in retire.
+                workers.start("checking") { client.checkAlive() }
+                retiring.awaitBounded()
+                goOn.countDown()
+                deliverer.joinBounded()
+                nonce
+            }
+
+        assertEquals(listOf(replacementDied), launches.toList())
+        assertEquals(1, replacement.calls.count { it == "shutdown" })
+        assertEquals(replacementDied, client.state)
+        assertEquals(HandoffBundles.Reply.Rejected(HandoffReject.BAD_NONCE.name), offer(replacement, resume, newPid))
     }
 
     /** A ping also fails while the helper runs (a full Binder buffer); that is not a death. */

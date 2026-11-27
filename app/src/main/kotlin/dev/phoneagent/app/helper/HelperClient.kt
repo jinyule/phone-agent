@@ -201,11 +201,13 @@ class HelperClient internal constructor(
     /**
      * Asks the connected helper whether it still answers, with one ping on its Binder. A helper
      * whose process is gone is handled as dead, as its death notice would: it is told to shut down
-     * (in case it runs after all) and, after that, [HelperState.NeedsLaunch] with
-     * [HelperState.LaunchReason.HelperDied] is delivered, once (the notice arriving later changes
-     * nothing). Nothing changes when no helper is connected, when it answers, when the ping failed
-     * but the Binder is not known to be dead (a full Binder buffer fails a ping too), or when another
-     * helper was admitted meanwhile.
+     * (in case it runs after all) and refused should it hand off again, and [HelperState.NeedsLaunch]
+     * with [HelperState.LaunchReason.HelperDied] is delivered, once (the notice arriving later changes
+     * nothing). Delivered by this thread, the change comes after the shutdown; a thread already
+     * delivering changes may deliver it before. The helper's Binder is dead either way. Nothing
+     * changes when no helper is connected, when it answers, when the ping failed but the Binder is not
+     * known to be dead (a full Binder buffer fails a ping too), or when another helper was admitted
+     * meanwhile.
      *
      * For an app process that may have missed the death notice (it was frozen): a ping asks the
      * helper process, and one that finds the process gone also makes `isBinderAlive` false, which
@@ -289,8 +291,10 @@ class HelperClient internal constructor(
     }
 
     /**
-     * [checkAlive] found [asked] dead. Unless another helper was admitted meanwhile, drops it, tells
-     * it to shut down, then delivers the change; inside [admitting], as a handoff.
+     * [checkAlive] found [asked] dead. Unless another helper was admitted meanwhile, drops it and
+     * queues the change, tells it to shut down, then delivers the changes; inside [admitting], as a
+     * handoff. A thread already delivering changes delivers the queued one too, and may do so before
+     * the shutdown.
      */
     private fun foundDead(asked: Connection) {
         synchronized(admitting) {
