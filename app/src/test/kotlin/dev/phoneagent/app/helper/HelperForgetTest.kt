@@ -165,17 +165,11 @@ class HelperForgetTest {
             paused.countDown()
             release.awaitBounded()
         }
-        val offering = Worker("offering") { offer(new, newNonce, pid + 1).accepted() }
-        val forgetting: Worker
-        try {
+        withWorkers(open = release::countDown) { workers ->
+            workers.start("offering") { offer(new, newNonce, pid + 1).accepted() }
             paused.awaitBounded()
-            forgetting = Worker("forgetting") { client.forgetHelpers() }
-            forgetting.awaitBlockedOrDone()
-        } finally {
-            release.countDown()
+            workers.start("forgetting") { client.forgetHelpers() }.awaitBlockedOrDone()
         }
-        offering.joinBounded()
-        forgetting.joinBounded()
 
         assertTrue("the handoff was not stopped between its save and taking the helper", pausedAfterTheSave)
         assertEquals(HelperState.NotConnected, client.state)
@@ -202,22 +196,16 @@ class HelperForgetTest {
                 release.awaitBounded()
             }
         }
-        val offering = Worker("offering") { offer(new, newNonce, pid + 1).accepted() }
         var oldToldToStop: Boolean? = null
-        val forgetting: Worker
-        try {
+        withWorkers(open = release::countDown) { workers ->
+            workers.start("offering") { offer(new, newNonce, pid + 1).accepted() }
             delivering.awaitBounded()
-            forgetting =
-                Worker("forgetting") {
+            workers
+                .start("forgetting") {
                     client.forgetHelpers()
                     oldToldToStop = "shutdown" in old.calls
-                }
-            forgetting.awaitBlockedOrDone()
-        } finally {
-            release.countDown()
+                }.awaitBlockedOrDone()
         }
-        offering.joinBounded()
-        forgetting.joinBounded()
 
         assertEquals(true, oldToldToStop)
         assertEquals(HelperState.NotConnected, client.state)

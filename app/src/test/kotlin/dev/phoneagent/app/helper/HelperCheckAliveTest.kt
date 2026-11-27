@@ -160,21 +160,15 @@ class HelperCheckAliveTest {
             }
         }
         var toldToStop: Boolean? = null
-        val checking = Worker("checking") { client.checkAlive() }
-        val forgetting: Worker
-        try {
+        withWorkers(open = release::countDown) { workers ->
+            workers.start("checking") { client.checkAlive() }
             handling.awaitBounded()
-            forgetting =
-                Worker("forgetting") {
+            workers
+                .start("forgetting") {
                     client.forgetHelpers()
                     toldToStop = "shutdown" in helper.calls
-                }
-            forgetting.awaitBlockedOrDone()
-        } finally {
-            release.countDown()
+                }.awaitBlockedOrDone()
         }
-        checking.joinBounded()
-        forgetting.joinBounded()
 
         assertEquals(true, toldToStop)
         assertEquals(HelperState.NotConnected, client.state)
@@ -250,19 +244,20 @@ class HelperCheckAliveTest {
         val old = connectedAndWatched()
         val new = helper(pid + 1)
         val admitted = CountDownLatch(1)
-        var handoff: Worker? = null
-        old.onPing = {
-            handoff =
-                Worker("handoff") {
+        var asked = false
+        withWorkers(open = {}) { workers ->
+            old.onPing = {
+                asked = true
+                workers.start("handoff") {
                     connect(new, pid + 1)
                     admitted.countDown()
                 }
-            assertTrue("the handoff waited for the ping", admitted.await(WORKER_WAIT_SECONDS, TimeUnit.SECONDS))
+                assertTrue("the handoff waited for the ping", admitted.await(WORKER_WAIT_SECONDS, TimeUnit.SECONDS))
+            }
+            client.checkAlive()
         }
 
-        client.checkAlive()
-
-        checkNotNull(handoff) { "not asked" }.joinBounded()
+        assertTrue("not asked", asked)
         assertEquals(HelperState.Connected(new, pid + 1), client.state)
         assertEquals("the replaced helper is not taken for dead", emptyList<Any>(), launches.toList())
     }
