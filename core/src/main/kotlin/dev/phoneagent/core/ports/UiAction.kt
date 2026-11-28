@@ -136,18 +136,19 @@ public enum class SystemKey {
 @Serializable
 public sealed interface LaunchTarget {
     /**
-     * An installed app by package name. [cold] opens it fresh: its task stack is cleared and it
-     * starts at its launcher activity. On the main display the process is not restarted (in-memory
-     * state may survive); on the agent display the privileged helper tries to restart it too, and
-     * when it does not confirm the restart (the app has tasks elsewhere, or the restart
-     * failed or could not be confirmed) the outcome carries [OutcomeNote.NOT_RESTARTED].
+     * An installed app by package name. [cold] asks to open it fresh, at its launcher activity in a
+     * cleared task (`FLAG_ACTIVITY_CLEAR_TASK`); it is a request, not a promise. On the main display
+     * the process is not restarted (in-memory state may survive). On the agent display the
+     * privileged helper tries to restart it too, but may downgrade the launch and leave the app's
+     * earlier state; when it does not confirm the restart the outcome carries
+     * [OutcomeNote.NOT_RESTARTED], which names no reason.
      */
     @Serializable
     @SerialName("app")
     public data class App(
         /** Android package name. */
         val packageName: String,
-        /** Clear the app's task stack and start at its launcher activity; see the class comment for the process. */
+        /** Ask to start it afresh at its launcher activity; see the class comment for what may be kept. */
         val cold: Boolean = false,
     ) : LaunchTarget {
         init {

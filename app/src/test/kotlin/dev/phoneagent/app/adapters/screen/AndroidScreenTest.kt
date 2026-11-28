@@ -611,7 +611,8 @@ class AndroidScreenTest {
             assertEquals(
                 ActionOutcome.Status.Failed(
                     "com.mail did not come to the front within 5000 ms; com.launcher is on top; " +
-                        "a cold launch only clears its task, the process was not restarted",
+                        "a cold launch here does not restart its process, " +
+                        "so the app's earlier state may still be there",
                 ),
                 outcome.status,
             )
@@ -652,9 +653,7 @@ class AndroidScreenTest {
             assertEquals(
                 ActionOutcome.Status.Failed(
                     "com.mail did not come to the front within 5000 ms; com.launcher is on top; " +
-                        "a restart of its process was not confirmed " +
-                        "(the app has tasks elsewhere, or the restart failed or could not be confirmed), " +
-                        "so the app's earlier state may still be there",
+                        "a restart of its process was not confirmed, so the app's earlier state may still be there",
                 ),
                 warm.status,
             )

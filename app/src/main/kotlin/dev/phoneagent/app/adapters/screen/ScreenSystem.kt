@@ -88,7 +88,8 @@ internal sealed interface StartResult {
 
     /**
      * Started, but a cold start was asked for and the helper did not confirm it restarted the
-     * process: the app has tasks elsewhere, or the restart failed or could not be confirmed.
+     * process: the app has, or may have, tasks elsewhere, or the restart failed or could not be
+     * confirmed. The helper does not say which.
      */
     data object StartedWarm : StartResult
 

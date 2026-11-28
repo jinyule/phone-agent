@@ -150,10 +150,10 @@ public data class ActionOutcome(
 @Serializable
 public enum class OutcomeNote {
     /**
-     * A cold launch ([LaunchTarget.App.cold]) on the agent display that cleared the app's task, its
-     * process restart not confirmed by the helper: the app has tasks elsewhere, or the restart failed
-     * or could not be confirmed (a force-stop that timed out may still have stopped it). What the
-     * app kept in memory may still be there.
+     * A cold launch ([LaunchTarget.App.cold]) on the agent display whose process restart the helper
+     * did not confirm: it kept the process because the app has, or may have, tasks elsewhere, or the
+     * restart failed or could not be confirmed (a force-stop that timed out may still have stopped
+     * it). The helper does not tell these apart. What the app kept in memory may still be there.
      */
     NOT_RESTARTED,
 }

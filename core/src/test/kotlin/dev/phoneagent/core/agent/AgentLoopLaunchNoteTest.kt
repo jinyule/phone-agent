@@ -68,7 +68,7 @@ class AgentLoopLaunchNoteTest {
                     .text
             assertEquals(
                 "已重新打开 com.tencent.mm，前台换成了另一个 App。" +
-                    "这次没有确认它的进程已经重启（App 在别处还有任务，或者重启没有成功、没有确认），App 里原来的状态可能还在。",
+                    "这次没有确认它的进程已经重启，App 里原来的状态可能还在。",
                 told,
             )
             assertEquals(2, harness.replay.checked)

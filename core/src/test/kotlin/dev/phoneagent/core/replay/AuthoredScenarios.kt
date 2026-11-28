@@ -251,9 +251,9 @@ object AuthoredScenarios {
         )
 
     /**
-     * Opens WeChat cold while the helper does not confirm it restarted it (it has tasks elsewhere,
-     * or the restart failed or could not be confirmed): the launch's outcome carries
-     * [OutcomeNote.NOT_RESTARTED], and the result tells the model the restart was not confirmed.
+     * Opens WeChat cold while the helper does not confirm it restarted it (for a reason the result
+     * does not name): the launch's outcome carries [OutcomeNote.NOT_RESTARTED], and the result
+     * tells the model the restart was not confirmed, so the model does not say it opened afresh.
      * Guards the note through the log, the replayed port and the requests rebuilt from the log.
      */
     val COLD_LAUNCH_NOT_RESTARTED: AuthoredScenario =
@@ -266,7 +266,7 @@ object AuthoredScenarios {
                 val launch = """{"app":"com.tencent.mm","cold":true,"reason":"从首页重新打开微信"}"""
                 model
                     .calls(call("c1", "phone_launch", launch))
-                    .answers("微信已经从首页重新打开，不过没有确认它的进程已经重启，里面原来的状态可能还在。")
+                    .answers("微信已经重新打开，不过没有确认它的进程已经重启，里面原来的状态可能还在。")
             },
             screens = {
                 val opened =
