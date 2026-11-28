@@ -17,7 +17,8 @@ parcelable TaskOnTop {
     String[] others;
 
     // Since protocol 12: whether the base and the top activity of every task on the display were
-    // read. When false, packages or others lack the packages of a task whose activity the system
-    // did not report, so together they are not every package the display's tasks use.
+    // read. When false, the package of an activity the system did not report may be missing from
+    // packages and others, so together they may not be every package the display's tasks use; the
+    // packages that were read are there all the same.
     boolean complete;
 }
