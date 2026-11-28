@@ -93,11 +93,13 @@ internal object ShellKeys {
  * The server's state as the shell is told it: [ShellKeys.STATE] (`starting`, `off`,
  * `settings_broken`, `unpaired`, `listening`, `paused`, `port_taken`), [ShellKeys.ENABLED],
  * [ShellKeys.PAIRED], [ShellKeys.SERVING] ([ToolServerHub.serving]) and [ShellKeys.PORT] when
- * known. Reads the settings first if they were not.
+ * known. The state is the hub's while it is served, and otherwise what the settings and the
+ * pairing say ([unservedState]), as the Computer page shows it. Reads the settings first if they
+ * were not.
  */
 internal fun status(hub: ToolServerHub): Bundle {
     val loaded = hub.store.state.value as? ToolServerState.Loaded ?: hub.store.load()
-    val state = hub.state.value
+    val state = if (hub.serving) hub.state.value else unservedState(loaded)
     val port =
         when (state) {
             is ServerState.Listening -> state.port

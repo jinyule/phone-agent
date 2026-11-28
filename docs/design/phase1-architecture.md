@@ -910,7 +910,7 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
   - 每次启动有自己的审计（`filesDir/mcp/audit.jsonl`）、任务和服务器；关的顺序是服务器、任务、审计。
   - 端口被占时状态是"端口被占"，提示到电脑页换一个。App 找无线调试端口时跳过服务器正在用的端口。
 - **配对**：令牌通常由电脑上的 `scripts/toolserver.sh` 生成，经 shell 专用的 provider `${applicationId}.toolserver`（只回答 uid 2000）交给手机的只有它的 SHA-256，存在 `noBackupFilesDir/toolserver/token.sha256`。provider 的方法：
-  - `status`：`state`、`enabled`、`paired`、`serving`（服务在不在跑，重启中也算）、`port`；
+  - `status`：`state`（服务没在跑时按设置和配对给出：`off`、`settings_broken`、`unpaired`，会监听的是 `starting`）、`enabled`、`paired`、`serving`（服务在不在跑，重启中也算）、`port`；
   - `pair`：参数是 64 位小写十六进制的摘要，回 `result`：`ok`、`invalid_digest` 或 `storage`；
   - `unpair`：回 `ok` 或 `storage`。
 

@@ -67,7 +67,51 @@ class ShellPairingTest {
     @Test
     fun beforeAnythingIsSavedTheStatusIsOffOnTheDefaultPortAndUnpaired() {
         assertEquals(
-            mapOf("state" to "starting", "enabled" to false, "paired" to false, "serving" to false, "port" to 29_470),
+            mapOf("state" to "off", "enabled" to false, "paired" to false, "serving" to false, "port" to 29_470),
+            shell("status").flat(),
+        )
+    }
+
+    @Test
+    fun whileNothingServesItAnUnpairedServerIsSaidToBeUnpaired() {
+        store.save(ToolServerSettings(enabled = true, port = port))
+        assertEquals(
+            mapOf("state" to "unpaired", "enabled" to true, "paired" to false, "serving" to false, "port" to port),
+            shell("status").flat(),
+        )
+    }
+
+    @Test
+    fun whileNothingServesItAPairedServerIsSaidToBeStarting() {
+        store.save(ToolServerSettings(enabled = true, port = port))
+        store.pair(digestOf(TOKEN))
+        assertEquals(
+            mapOf("state" to "starting", "enabled" to true, "paired" to true, "serving" to false, "port" to port),
+            shell("status").flat(),
+        )
+    }
+
+    @Test
+    fun whileNothingServesItSettingsThatCannotBeReadAreSaidToBe() {
+        File(context.filesDir, "toolserver/settings.json").apply { parentFile!!.mkdirs() }.writeText("{ not json")
+        store.load()
+        assertEquals(
+            mapOf("state" to "settings_broken", "enabled" to false, "paired" to false, "serving" to false),
+            shell("status").flat(),
+        )
+    }
+
+    @Test
+    fun aServerNoLongerServedWithItsSettingOffIsSaidToBeOff() {
+        store.save(ToolServerSettings(enabled = true, port = port))
+        store.pair(digestOf(TOKEN))
+        serve()
+        awaitUntil("listening") { hub.state.value is ServerState.Listening }
+        serving.close()
+        store.save(ToolServerSettings(enabled = false, port = port))
+        assertEquals("what the server was left in", ServerState.Starting, hub.state.value)
+        assertEquals(
+            mapOf("state" to "off", "enabled" to false, "paired" to true, "serving" to false, "port" to port),
             shell("status").flat(),
         )
     }

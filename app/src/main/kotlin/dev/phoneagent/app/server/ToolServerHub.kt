@@ -287,6 +287,16 @@ private sealed interface ServerPlan {
     ) : ServerPlan
 }
 
+/**
+ * The server's state while nothing serves it: what [state]'s settings and pairing say, and
+ * [ServerState.Starting] when they say it would listen.
+ */
+internal fun unservedState(state: ToolServerState): ServerState =
+    when (val plan = planOf(state)) {
+        is ServerPlan.Idle -> plan.state
+        is ServerPlan.Listen -> ServerState.Starting
+    }
+
 private fun planOf(state: ToolServerState): ServerPlan {
     val loaded = state as? ToolServerState.Loaded
     val settings = loaded?.settings

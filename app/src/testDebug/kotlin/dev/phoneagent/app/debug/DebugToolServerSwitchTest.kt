@@ -104,7 +104,7 @@ class DebugToolServerSwitchTest {
     fun settingsThatCannotBeReadAnswerOnlyTheStateAndThePairing() {
         File(context.filesDir, "toolserver").mkdirs()
         File(context.filesDir, "toolserver/settings.json").writeText("{ not json")
-        assertEquals(mapOf("state" to "starting", "paired" to false, "serving" to false), call("settings"))
+        assertEquals(mapOf("state" to "settings_broken", "paired" to false, "serving" to false), call("settings"))
         assertEquals("a change saves the defaults with it", mapOf("result" to "ok"), call("confirm", "refuse"))
         assertEquals(ToolServerSettings(confirm = Confirm.REFUSE), settings())
     }
