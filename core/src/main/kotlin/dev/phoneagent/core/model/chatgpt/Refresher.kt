@@ -65,7 +65,8 @@ internal class Refresher(
      * New tokens: lifetime from the device's clock at receipt (never the token's own claims), the
      * old scopes when the response named none, the old ID token when it brought none. An ID token
      * it brings is checked against the registration within [SessionLimits.verify]; failing that,
-     * the new tokens are not trusted and the sign-in ends (the old refresh token is spent).
+     * the new tokens are not trusted and the sign-in ends (the old refresh token is spent). So it
+     * ends too when the new tokens do not fit a record ([fits]): they cannot be kept.
      */
     private suspend fun granted(
         record: SessionRecord.SignedIn,
@@ -96,8 +97,9 @@ internal class Refresher(
                 issuedAtMs = now,
                 scopes = grant.scopes ?: record.tokens.scopes,
             )
-        return if (idToken == null || check is IdTokenCheck.Valid) {
-            Refreshed.Renewed(SessionRecord.SignedIn(registration, tokens))
+        val renewed = SessionRecord.SignedIn(registration, tokens)
+        return if ((idToken == null || check is IdTokenCheck.Valid) && renewed.fits()) {
+            Refreshed.Renewed(renewed)
         } else {
             ended(record, SignInReason.UNCERTAIN)
         }

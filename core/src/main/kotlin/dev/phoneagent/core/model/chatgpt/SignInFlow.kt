@@ -194,8 +194,8 @@ internal class SignInFlow(
 
     /**
      * The record of [grant] when it brought an ID token that checks out for the attempt (its
-     * nonce) within [SignInLimits.verify]; the lifetime counts from [now] on the device's clock,
-     * and a grant that names no scope has the ones asked for.
+     * nonce) within [SignInLimits.verify] and its tokens fit a record ([fits]); the lifetime counts
+     * from [now] on the device's clock, and a grant that names no scope has the ones asked for.
      */
     private suspend fun verified(
         callback: Callback,
@@ -209,29 +209,30 @@ internal class SignInFlow(
                 withTimeoutOrNull(limits.verify) { idTokens.verify(token, grant.accessToken, context, nowS) }
             }
         val claims = (check as? IdTokenCheck.Valid)?.claims
-        return claims?.let {
-            val registration =
-                Registration(
-                    issuer = endpoints.issuer,
-                    clientId = callback.clientId,
-                    subject = it.subject,
-                    email = it.email,
-                    emailVerified = it.emailVerified,
-                    nonce = context.nonce,
-                    authTime = it.authTime,
-                    createdAtMs = now,
-                )
-            val tokens =
-                TokenSet(
-                    accessToken = grant.accessToken,
-                    refreshToken = grant.refreshToken,
-                    idToken = grant.idToken,
-                    expiresAtMs = later(now, grant.expiresInS * MS_PER_S),
-                    issuedAtMs = now,
-                    scopes = grant.scopes ?: REQUESTED_SCOPES,
-                )
-            SessionRecord.SignedIn(registration, tokens)
-        }
+        return claims
+            ?.let {
+                val registration =
+                    Registration(
+                        issuer = endpoints.issuer,
+                        clientId = callback.clientId,
+                        subject = it.subject,
+                        email = it.email,
+                        emailVerified = it.emailVerified,
+                        nonce = context.nonce,
+                        authTime = it.authTime,
+                        createdAtMs = now,
+                    )
+                val tokens =
+                    TokenSet(
+                        accessToken = grant.accessToken,
+                        refreshToken = grant.refreshToken,
+                        idToken = grant.idToken,
+                        expiresAtMs = later(now, grant.expiresInS * MS_PER_S),
+                        issuedAtMs = now,
+                        scopes = grant.scopes ?: REQUESTED_SCOPES,
+                    )
+                SessionRecord.SignedIn(registration, tokens)
+            }?.takeIf { it.fits() }
     }
 }
 

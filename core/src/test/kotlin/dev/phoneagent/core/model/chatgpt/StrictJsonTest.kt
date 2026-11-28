@@ -57,6 +57,20 @@ class StrictJsonTest {
     }
 
     @Test
+    fun `an object may take 64 KiB, counted before decoding, no more`() {
+        val frame = "{\"k\":\"\"}"
+        val ascii = "{\"k\":\"" + "x".repeat(MAX_JSON_BYTES - frame.length) + "\"}"
+        assertEquals(MAX_JSON_BYTES, ascii.toByteArray(Charsets.UTF_8).size)
+        assertNotNull(read(ascii))
+        assertNull(read(ascii.replaceFirst("x", "xx")), "one byte more")
+        val twoByte = "{\"k\":\"" + "é".repeat((MAX_JSON_BYTES - frame.length) / 2) + "\"}"
+        assertEquals(MAX_JSON_BYTES, twoByte.toByteArray(Charsets.UTF_8).size)
+        assertNotNull(read(twoByte))
+        assertNull(read(twoByte.replaceFirst("é", "éx")), "bytes are counted, not characters")
+        assertTrue(listOf(MAX_AUTH_BODY, MAX_SESSION_RECORD_BYTES).all { it <= MAX_JSON_BYTES }, "bodies and records")
+    }
+
+    @Test
     fun `a name twice is refused at any depth, after unescaping`() {
         for (text in listOf(
             """{"a":1,"a":2}""",

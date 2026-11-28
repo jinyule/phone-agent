@@ -69,7 +69,16 @@ internal sealed class SessionRecord(
     class SignedIn(
         registration: Registration,
         val tokens: TokenSet,
-    ) : SessionRecord(registration)
+    ) : SessionRecord(registration) {
+        /**
+         * Whether this record fits the vault whichever state holds its tokens: as it is, and as the
+         * refresh marker ([Refreshing]) a renewal writes first, at most [MAX_SESSION_RECORD_BYTES]
+         * each.
+         */
+        fun fits(): Boolean =
+            encoded().size <= MAX_SESSION_RECORD_BYTES &&
+                Refreshing(registration, tokens).encoded().size <= MAX_SESSION_RECORD_BYTES
+    }
 
     /**
      * A refresh of [tokens] was about to be sent. Read back after a restart, what it did is not

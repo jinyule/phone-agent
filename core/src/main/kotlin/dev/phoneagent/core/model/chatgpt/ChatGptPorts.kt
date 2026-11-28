@@ -15,7 +15,10 @@ public interface ChatGptVault {
      */
     public suspend fun read(ref: SecretRef): ByteArray?
 
-    /** Replaces the record under [ref] whole, or leaves it as it was and throws [IOException]. */
+    /**
+     * Replaces the record under [ref] whole, or leaves it as it was and throws [IOException]. A
+     * record is never more than [MAX_SESSION_RECORD_BYTES]; a vault must take one that size.
+     */
     public suspend fun write(
         ref: SecretRef,
         record: ByteArray,
@@ -24,6 +27,9 @@ public interface ChatGptVault {
     /** Removes the record under [ref]; nothing when there is none. Throws [IOException] when it stays. */
     public suspend fun delete(ref: SecretRef)
 }
+
+/** The most bytes a sign-in record [ChatGptVault.write] is given may have. */
+public const val MAX_SESSION_RECORD_BYTES: Int = 64 * 1024
 
 /** A record that cannot be read now (the key store is busy or locked); the file stays. */
 public class VaultUnavailable(

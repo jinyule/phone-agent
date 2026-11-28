@@ -422,6 +422,17 @@ class SignInFlowTest {
         }
 
     @Test
+    fun `a sign-in whose tokens would not fit a record is not saved, and its refresh token is revoked`() =
+        runTest {
+            val long = "\"".repeat(MAX_TOKEN_LENGTH)
+            tokens.exchangeReplies += { TokenReply.Granted(Grant(long, long, "test-id-1", 3600, null)) }
+            tokens.revokeReplies += { Revoked.CONFIRMED }
+            assertEquals(SignInResult.FAILED, flow().signIn().result)
+            assertEquals(0, vault.written.size)
+            assertEquals(listOf(long), tokens.revoked)
+        }
+
+    @Test
     fun `the ID token check limit must be positive`() {
         assertThrows<IllegalArgumentException> { SignInLimits(verify = 0.seconds) }
         assertEquals(30.seconds, SignInLimits().verify)

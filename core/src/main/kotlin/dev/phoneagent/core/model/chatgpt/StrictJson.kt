@@ -10,15 +10,15 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
 /**
- * [bytes] as a JSON object, read strictly: UTF-8 without a byte-order mark or a malformed
- * sequence; RFC 8259 syntax, nothing before or after the object but blanks; no member name twice in
- * any object (after unescaping); no unpaired surrogate escape; at most [MAX_JSON_DEPTH] nested
- * objects and arrays. `null` when any of that fails. Neither kotlinx (keeps the last duplicate,
- * takes `NaN` and raw control characters) nor nimbus (keeps nested duplicates, skips a byte-order
- * mark) checks all of it.
+ * [bytes] as a JSON object, read strictly: at most [MAX_JSON_BYTES], counted before decoding; UTF-8
+ * without a byte-order mark or a malformed sequence; RFC 8259 syntax, nothing before or after the
+ * object but blanks; no member name twice in any object (after unescaping); no unpaired surrogate
+ * escape; at most [MAX_JSON_DEPTH] nested objects and arrays. `null` when any of that fails.
+ * Neither kotlinx (keeps the last duplicate, takes `NaN` and raw control characters) nor nimbus
+ * (keeps nested duplicates, skips a byte-order mark) checks all of it.
  */
 internal fun strictObject(bytes: ByteArray): JsonObject? {
-    val text = strictUtf8(bytes)
+    val text = if (bytes.size <= MAX_JSON_BYTES) strictUtf8(bytes) else null
     return if (text != null && StrictJson(text).valid()) parsed(text) else null
 }
 
@@ -64,6 +64,12 @@ private fun parsed(text: String): JsonObject? =
 
 /** The deepest nesting of objects and arrays [strictObject] reads. */
 internal const val MAX_JSON_DEPTH: Int = 16
+
+/**
+ * The most bytes [strictObject] reads: no fewer than a sign-in response body may have
+ * ([MAX_AUTH_BODY]) or a stored record ([MAX_SESSION_RECORD_BYTES]).
+ */
+internal const val MAX_JSON_BYTES: Int = 64 * 1024
 
 /** A recursive-descent check of one JSON text: [valid] tells whether it is an object and nothing else. */
 internal class StrictJson(

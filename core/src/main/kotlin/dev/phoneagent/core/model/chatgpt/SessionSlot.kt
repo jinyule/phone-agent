@@ -101,10 +101,18 @@ internal class SessionSlot(
         }
     }
 
-    /** Writes [record]; `true` when the vault took it. Remembers nothing. */
-    suspend fun persisted(record: SessionRecord): Boolean =
+    /**
+     * Writes [record]; `true` when the vault took it. A record over [MAX_SESSION_RECORD_BYTES] is
+     * not given to the vault at all. Remembers nothing.
+     */
+    suspend fun persisted(record: SessionRecord): Boolean {
+        val bytes = record.encoded()
+        return bytes.size <= MAX_SESSION_RECORD_BYTES && stored(bytes)
+    }
+
+    private suspend fun stored(bytes: ByteArray): Boolean =
         try {
-            vault.write(ref, record.encoded())
+            vault.write(ref, bytes)
             true
         } catch (ignoredFailure: IOException) {
             // The vault keeps what it had; the caller decides what that means.
