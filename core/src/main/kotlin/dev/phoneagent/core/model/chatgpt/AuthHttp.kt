@@ -22,16 +22,25 @@ import okio.BufferedSink
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** How long one sign-in HTTP call may take in all: connect, send, wait and read. */
+/**
+ * How long one sign-in HTTP call may take in all: connect, send, wait and read. OkHttp is given
+ * whole milliseconds, so [call] must come to 1 ms up to [MAX_AUTH_CALL] in them.
+ */
 internal class AuthLimits(
     val call: Duration = 30.seconds,
 ) {
     init {
-        require(call.isPositive()) { "the auth call limit must be positive" }
+        require(call.inWholeMilliseconds in 1..MAX_AUTH_CALL.inWholeMilliseconds) {
+            "the auth call limit must be 1 ms to $MAX_AUTH_CALL in whole milliseconds"
+        }
     }
 }
+
+/** The longest [AuthLimits.call]. */
+internal val MAX_AUTH_CALL: Duration = 10.minutes
 
 /** What a form POST came to. */
 internal sealed interface Posted {

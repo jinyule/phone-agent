@@ -11,6 +11,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import java.security.MessageDigest
 import java.text.ParseException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What an ID token is checked against. A code exchange binds it to the attempt's
@@ -109,15 +112,32 @@ internal fun interface IdTokenChecker {
     ): IdTokenCheck
 }
 
+/** The leeway of every time check of an ID token against the device's clock: whole seconds, 0 to [MAX_SKEW]. */
+internal class IdTokenLimits(
+    val skew: Duration = 5.seconds,
+) {
+    init {
+        require(skew.inWholeSeconds.seconds == skew && !skew.isNegative() && skew <= MAX_SKEW) {
+            "the ID token time leeway must be whole seconds, 0 to $MAX_SKEW"
+        }
+    }
+}
+
+/** The longest [IdTokenLimits.skew]. */
+internal val MAX_SKEW: Duration = 5.minutes
+
 /**
  * Checks ID tokens of [issuer]: the compact form, the header, the RS256 signature with a
- * key of [keys], and the claims against a [IdTokenContext] at [nowS] (Unix seconds), with
- * [SKEW_S] seconds of leeway. Nimbus only verifies the signature; every other check is here.
+ * key of [keys], and the claims against a [IdTokenContext] at [nowS] (Unix seconds), with the
+ * leeway of [limits]. Nimbus only verifies the signature; every other check is here.
  */
 internal class IdTokenVerifier(
     private val issuer: String,
+    limits: IdTokenLimits = IdTokenLimits(),
     private val keys: KeySource,
 ) : IdTokenChecker {
+    private val skewS = limits.skew.inWholeSeconds
+
     override suspend fun verify(
         token: String,
         accessToken: String,
@@ -158,7 +178,7 @@ internal class IdTokenVerifier(
         return when {
             jsonString(payload["iss"]) != issuer -> IdTokenCheck.Invalid(IdTokenProblem.ISSUER)
             !audienceFits(payload, context.clientId.value) -> IdTokenCheck.Invalid(IdTokenProblem.AUDIENCE)
-            !timesFit(payload, nowS, authTime, context) -> IdTokenCheck.Invalid(IdTokenProblem.TIME)
+            !timesFit(payload, nowS, skewS, authTime, context) -> IdTokenCheck.Invalid(IdTokenProblem.TIME)
             subject == null -> IdTokenCheck.Invalid(IdTokenProblem.SUBJECT)
             !nonceFits(payload["nonce"], context) -> IdTokenCheck.Invalid(IdTokenProblem.NONCE)
             !claimsFit(payload, accessToken) -> IdTokenCheck.Invalid(IdTokenProblem.CLAIM)
@@ -203,27 +223,28 @@ private fun audienceFits(
 }
 
 /**
- * `exp` after now and `iat` not after now (with [SKEW_S]), `iat` not after `exp`; `nbf` and
- * `auth_time` well-formed when present, `nbf` not after now; on a refresh, an `auth_time` equal to
- * the registration's when both have one.
+ * `exp` after now and `iat` not after now (with [skewS] seconds of leeway), `iat` not after `exp`;
+ * `nbf` and `auth_time` well-formed when present, `nbf` not after now; on a refresh, an
+ * `auth_time` equal to the registration's when both have one.
  */
 private fun timesFit(
     payload: JsonObject,
     nowS: Long,
+    skewS: Long,
     authTime: Long?,
     context: IdTokenContext,
 ): Boolean {
     val exp = time(payload["exp"])
     val iat = time(payload["iat"])
     val nbf = time(payload["nbf"])
-    val nbfFits = if (payload["nbf"] == null) true else nbf != null && nbf <= nowS + SKEW_S
+    val nbfFits = if (payload["nbf"] == null) true else nbf != null && nbf <= nowS + skewS
     val authFits =
         when {
             payload["auth_time"] == null -> true
             authTime == null -> false
             else -> context !is IdTokenContext.Refresh || context.authTime == null || authTime == context.authTime
         }
-    return exp != null && iat != null && nbfFits && authFits && exp > nowS - SKEW_S && iat <= nowS + SKEW_S &&
+    return exp != null && iat != null && nbfFits && authFits && exp > nowS - skewS && iat <= nowS + skewS &&
         iat <= exp
 }
 
@@ -281,9 +302,6 @@ private fun constantTimeEquals(
     a: String,
     b: String,
 ): Boolean = MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
-
-/** Leeway for clocks, in seconds, on every time check. */
-internal const val SKEW_S: Long = 5
 
 /** The longest `sub` taken. */
 internal const val MAX_SUBJECT: Int = 255

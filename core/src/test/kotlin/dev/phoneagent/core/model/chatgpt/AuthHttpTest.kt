@@ -22,7 +22,10 @@ import org.junit.jupiter.api.assertThrows
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -210,8 +213,16 @@ class AuthHttpTest {
         val started = TimeSource.Monotonic.markNow()
         assertSame(Posted.Unanswered, post(AuthHttp(Dispatchers.IO, AuthLimits(call = 300.milliseconds))))
         assertTrue(started.elapsedNow() < 4.seconds, "cut at the limit")
+    }
+
+    @Test
+    fun `the call limit is checked in the whole milliseconds OkHttp gets`() {
         assertEquals(30.seconds, AuthLimits().call)
-        assertThrows<IllegalArgumentException> { AuthLimits(call = 0.seconds) }
+        assertEquals(1.milliseconds, AuthLimits(call = 1.milliseconds).call)
+        assertEquals(10.minutes, AuthLimits(call = 10.minutes).call)
+        for (bad in listOf(0.seconds, 500.microseconds, (-1).seconds, 10.minutes + 1.milliseconds, Duration.INFINITE)) {
+            assertThrows<IllegalArgumentException>("$bad") { AuthLimits(call = bad) }
+        }
     }
 
     @Test

@@ -7,10 +7,15 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * [IdTokenVerifier]: each token differs from one that holds in one thing,
@@ -295,6 +300,47 @@ class IdTokenVerifierTest {
     }
 
     @Test
+    fun `the time leeway is the limits', from none to five minutes`() {
+        fun problem(
+            skew: Duration,
+            changes: Map<String, String?>,
+        ): IdTokenProblem? {
+            val limited = IdTokenVerifier(ISSUER, IdTokenLimits(skew)) { kid -> KEY.public.takeIf { kid == "key-1" } }
+            val check = runBlocking { limited.verify(token(changes), ACCESS, exchange, NOW) }
+            return (check as? IdTokenCheck.Invalid)?.problem
+        }
+        val most = MAX_SKEW.inWholeSeconds
+        val cases =
+            listOf(
+                Triple(0.seconds, mapOf("iat" to "$NOW"), null),
+                Triple(0.seconds, mapOf("iat" to "${NOW + 1}"), IdTokenProblem.TIME),
+                Triple(0.seconds, mapOf("exp" to "${NOW + 1}"), null),
+                Triple(0.seconds, mapOf("exp" to "$NOW", "iat" to "${NOW - 100}"), IdTokenProblem.TIME),
+                Triple(0.seconds, mapOf("nbf" to "$NOW"), null),
+                Triple(0.seconds, mapOf("nbf" to "${NOW + 1}"), IdTokenProblem.TIME),
+                Triple(MAX_SKEW, mapOf("iat" to "${NOW + most}"), null),
+                Triple(MAX_SKEW, mapOf("iat" to "${NOW + most + 1}"), IdTokenProblem.TIME),
+                Triple(MAX_SKEW, mapOf("exp" to "${NOW - most + 1}", "iat" to "${NOW - 2 * most}"), null),
+                Triple(MAX_SKEW, mapOf("exp" to "${NOW - most}", "iat" to "${NOW - 2 * most}"), IdTokenProblem.TIME),
+                Triple(MAX_SKEW, mapOf("nbf" to "${NOW + most}"), null),
+                Triple(MAX_SKEW, mapOf("nbf" to "${NOW + most + 1}"), IdTokenProblem.TIME),
+            )
+        val wrong = cases.filter { (skew, changes, expected) -> problem(skew, changes) != expected }
+        assertEquals(emptyList<Triple<Duration, Map<String, String?>, IdTokenProblem?>>(), wrong)
+    }
+
+    @Test
+    fun `the time leeway is whole seconds, from none to five minutes`() {
+        assertEquals(5.seconds, IdTokenLimits().skew)
+        assertEquals(5.minutes, MAX_SKEW)
+        assertEquals(0.seconds, IdTokenLimits(0.seconds).skew)
+        assertEquals(MAX_SKEW, IdTokenLimits(MAX_SKEW).skew)
+        for (bad in listOf((-1).seconds, 1500.milliseconds, MAX_SKEW + 1.seconds, Duration.INFINITE)) {
+            assertThrows<IllegalArgumentException>("$bad") { IdTokenLimits(bad) }
+        }
+    }
+
+    @Test
     fun `a sub missing, empty, too long or another is SUBJECT`() {
         val cases =
             mapOf(
@@ -408,6 +454,9 @@ class IdTokenVerifierTest {
 
     private companion object {
         const val NOW = 1_800_000_000L
+
+        /** The default leeway of time checks, in seconds. */
+        const val SKEW_S = 5L
         const val ISSUER = "https://auth.example.test"
         const val SUBJECT = "user-test-1"
         const val NONCE = "nonce-test-1"

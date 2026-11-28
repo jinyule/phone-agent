@@ -55,7 +55,8 @@ internal fun assembled(
     val random = SecureRandom()
     val http = AuthHttp(io, limits.http)
     val tokens = TokenClient(endpoints, http)
-    val idTokens = IdTokenVerifier(endpoints.issuer, JwksCache(http, endpoints.jwks, time, limits.jwks))
+    val idTokens =
+        IdTokenVerifier(endpoints.issuer, limits.idTokens, JwksCache(http, endpoints.jwks, time, limits.jwks))
     val revocation = Discovery(http, endpoints, time)
     val sessions = ChatGptSessions(vault, tokens, idTokens, revocation, clock, time, scope, limits.sessions)
     val flow =
@@ -83,6 +84,7 @@ internal val SYSTEM_CLOCK: WallClock = WallClock(System::currentTimeMillis)
 internal class Limits(
     val http: AuthLimits = AuthLimits(),
     val jwks: JwksLimits = JwksLimits(),
+    val idTokens: IdTokenLimits = IdTokenLimits(),
     val sessions: SessionLimits = SessionLimits(),
     val signIn: SignInLimits = SignInLimits(),
 )
