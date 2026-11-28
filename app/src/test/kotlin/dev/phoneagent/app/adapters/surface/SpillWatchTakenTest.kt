@@ -59,7 +59,7 @@ class SpillWatchTakenTest {
     @Test
     fun anAppTakenWithTheSamePagesIsUnmuted() =
         runTest(timeout = 30.seconds) {
-            // E's control: the dialog is still up.
+            // The control to the two cells above: the dialog is still up.
             rig.watch(this).spilledThenTaken(top = PERMISSIONS, base = CHAT, takenTop = PERMISSIONS)
 
             assertEquals(emptyList<String>(), rig.held.mutes())

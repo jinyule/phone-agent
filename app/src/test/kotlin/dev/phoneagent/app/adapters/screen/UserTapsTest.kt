@@ -173,9 +173,8 @@ class UserTapsTest {
 
     @Test
     fun aNewHelperWithTheOldPidIsNotVouchedForByTheOldMatch() {
-        // A new helper process that got the old one's pid numbers from
-        // 0 again. Its number alone does not make an arrival the one matched: the start's app and
-        // time must fit it too.
+        // A new helper process that got the old one's pid and numbers from 0 again. Its number
+        // alone does not make an arrival the one matched: the start's app and time must fit it too.
         taps.ownLaunch(1_000, SETTINGS)
         launched(arrival(0))
 
@@ -193,11 +192,11 @@ class UserTapsTest {
 
     @Test
     fun anAcceptedSeamANewHelperWithTheOldPidWithinTheTimeAStartIsGivenIsTakenForTheOldOne() {
-        // An accepted gap, pinned as it is: the old helper's arrival 0 of
-        // Chat is matched with the start at 1000. A new helper got the old one's pid and numbers
-        // from 0 again; its 0, of Chat at 1500, still fits that start, so it is taken for the old
-        // one, and the start at 1400 is left to vouch for the next task of Chat. Telling the two
-        // apart needs the helper connection's identity (a todo).
+        // An accepted gap, pinned as it is: the old helper's arrival 0 of Chat is matched with the
+        // start at 1000. A new helper got the old one's pid and numbers from 0 again; its 0, of
+        // Chat at 1500, still fits that start, so it is taken for the old one, and the start at
+        // 1400 is left to vouch for the next task of Chat. Telling the two apart needs the helper
+        // connection's identity (a todo).
         taps.ownLaunch(1_000, CHAT)
         val old = launched(arrival(0, at = 1_200, pkg = CHAT))
         taps.ownLaunch(1_400, CHAT)
@@ -238,9 +237,9 @@ class UserTapsTest {
 
     @Test
     fun aNewStartVouchesForTheArrivalOfANewHelperWhoseNumberAnOldMatchHolds() {
-        // The old helper's arrival 0 was matched with a start of
-        // Settings; an hour later a new helper got the same pid and numbers from 0. This app starts
-        // Chat for the user: Chat's first arrival is the new helper's 0, then another task of Chat.
+        // The old helper's arrival 0 was matched with a start of Settings; an hour later a new
+        // helper got the same pid and numbers from 0. This app starts Chat for the user: Chat's
+        // first arrival is the new helper's 0, then another task of Chat.
         taps.ownLaunch(1_000, SETTINGS)
         val old = launched(arrival(0))
         taps.ownLaunch(1_000 + HOUR_MS, CHAT)

@@ -234,7 +234,8 @@ class PairingFlowTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a reply sent while a code typed in the app pairs is not paired once that paired`() =
         runTest {
-            // Pairing the reply after that would search again, keep NO_SERVICE and ask for a code once more.
+            // Pairing the reply after the code typed in the app paired would search again, keep NO_SERVICE
+            // and ask for a code once more.
             val flow = started()
             val answered = CompletableDeferred<PairingOutcome>()
             answer = { answered.await() }

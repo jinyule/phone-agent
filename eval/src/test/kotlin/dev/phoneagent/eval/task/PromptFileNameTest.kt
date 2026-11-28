@@ -60,7 +60,7 @@ internal class PromptFileNameTest : TaskFileCells() {
             mapOf(
                 "between-han" to Cell("把notes.txt发给我", "notes.txt"),
                 "longer-pushed-first" to Cell("打开 a.txt.bak", "a.txt.bak", "a.txt"),
-                // MU7 of the review: masking the shorter name first left `.bak` behind.
+                // Masking the shorter name first would leave `.bak` behind.
                 "shorter-pushed-first" to Cell("打开 a.txt.bak", "a.txt", "a.txt.bak"),
                 "before-a-full-stop" to Cell("删掉 a.txt.", "a.txt"),
                 "before-a-colon" to Cell("看看 a.txt：", "a.txt"),

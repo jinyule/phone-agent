@@ -70,7 +70,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAppThisAppStartedJustAfterTheNextActionStartedIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // p3's control.
+            // The control to the cell above: the start is after the next watch's since.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
 
             watch().linkThenNextActionAt(link = SINCE + 3_150, next = SINCE + 3_100)
@@ -128,10 +128,10 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aStartWhoseFirstArrivalIsAPageInThisAppsOwnTaskVouchesForNoOtherTaskOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // This app opens a page of Settings without a new
-            // task (an app's details page), so it lands in this app's own task, on top of this app's
-            // page; then another task of Settings comes up. anotherTaskOfTheAppThisAppStartedIsMovedBack
-            // is its control, the first arrival in a task of its own.
+            // This app opens a page of Settings without a new task (an app's details page), so it
+            // lands in this app's own task, on top of this app's page; then another task of
+            // Settings comes up. anotherTaskOfTheAppThisAppStartedIsMovedBack is its control, the
+            // first arrival in a task of its own.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = OWN_TASK
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -184,9 +184,9 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aNextPageOfTheTaskThisAppStartedUsesUpAnotherStartOfItsAppItFits() =
         runTest(timeout = 30.seconds) {
-            // Two starts of Settings; the first one's task turns a page
-            // within the second one's time, the second start's first arrival (a start of an app
-            // with a task lands in it); then another task of Settings comes up, a spill.
+            // Two starts of Settings; the first one's task turns a page within the second one's
+            // time, the second start's first arrival (a start of an app with a task lands in it);
+            // then another task of Settings comes up, a spill.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -347,11 +347,11 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAStartWhoseAppCameUpBetweenTwoWatchesVouchesForTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // Pinned as it is (phase1 §3.8): this app starts
-            // Settings at SINCE + 7000, after the first window; it is on top at SINCE + 7300 with no
-            // watch open, so the helper records no arrival of it, and the app cannot see one. The
-            // next action makes another task of Settings come up, 800 ms after the start: the start
-            // vouches for it. Closing this needs the helper to record outside a window too.
+            // Pinned as it is (phase1 §3.8): this app starts Settings at SINCE + 7000, after the
+            // first window; it is on top at SINCE + 7300 with no watch open, so the helper records
+            // no arrival of it, and the app cannot see one. The next action makes another task of
+            // Settings come up, 800 ms after the start: the start vouches for it. Closing this
+            // needs the helper to record outside a window too.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)
@@ -369,11 +369,11 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAStartMadeInAWatchWhoseAppCameUpAfterItVouchesForTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // Pinned as it is: the gap goes by the arrival,
-            // not the start. This app starts Settings at SINCE + 5900, the first window still open;
-            // Settings comes up after the window and after the app's last read, so the helper records
-            // no arrival of it. The next watch opens at SINCE + 6200 and another task of Settings
-            // comes up at SINCE + 6400: the start vouches for it.
+            // Pinned as it is: the gap goes by the arrival, not the start. This app starts Settings
+            // at SINCE + 5900, the first window still open; Settings comes up after the window and
+            // after the app's last read, so the helper records no arrival of it. The next watch
+            // opens at SINCE + 6200 and another task of Settings comes up at SINCE + 6400: the
+            // start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)
@@ -391,12 +391,12 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAFirstArrivalRecordedButNeverReadLeavesTheStartToTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // Pinned as it is: the action's own read is
-            // at its end. This app starts Settings at SINCE + 5000; it comes up at SINCE + 5300 and
-            // the helper records it within the window (the fake records whatever is up), but no act
-            // or snapshot follows within the window, so this app never reads it. The next watch opens
-            // at SINCE + 6100, past the first window, and reads from there on; another task of
-            // Settings comes up at SINCE + 6300, 1300 ms after the start: the start vouches for it.
+            // Pinned as it is: the action's own read is at its end. This app starts Settings at
+            // SINCE + 5000; it comes up at SINCE + 5300 and the helper records it within the window
+            // (the fake records whatever is up), but no act or snapshot follows within the window,
+            // so this app never reads it. The next watch opens at SINCE + 6100, past the first
+            // window, and reads from there on; another task of Settings comes up at SINCE + 6300,
+            // 1300 ms after the start: the start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)

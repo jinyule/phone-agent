@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 /** A backslash, so the test data needs no escapes of its own. */
 private const val BS = "\\"
 
-/** A Scanner and a pattern from another file of the same package, as the review's probes have them. */
+/** A Scanner and a pattern from another file of the same package, as the cells below use them. */
 private val FACTORY =
     "Factory.kt" to
         "package dev.phoneagent.core.reviewprobe\n" +

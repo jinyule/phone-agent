@@ -67,7 +67,8 @@ class SpillWatchOwnAppTest {
     @Test
     fun anAppTheUserOpensByTappingAnotherAppIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // A2's control
+            // The control to the cell above: the user taps another app, not this app's link,
+            // and Settings comes up.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.userTap(SINCE + 100, OTHER)

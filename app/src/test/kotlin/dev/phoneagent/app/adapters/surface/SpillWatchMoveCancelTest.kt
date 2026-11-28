@@ -125,9 +125,9 @@ class SpillWatchMoveCancelTest {
     @Test
     fun anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // An accepted gap, pinned as it is (phase1 §3.8): by the first
-            // arrival rule the start is task 7's, moved before the start was seen; the read again
-            // before task 8 matches it with task 8, which is left with the user.
+            // An accepted gap, pinned as it is (phase1 §3.8): by the first arrival rule the start
+            // is task 7's, moved before the start was seen; the read again before task 8 matches it
+            // with task 8, which is left with the user.
             val run = startSeenDuringTheFirstMove(cancel = false)
 
             assertEquals(StartSeenLate(ActionOutcome.Effect.OPENED_FOR_USER, listOf(moveFirst), listOf(moveFirst)), run)
@@ -190,10 +190,9 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aVerdictsCutShortGivesBackItsOwnArrivalsNotOneAnEarlierLookLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // The act leaves task 7 of CHAT with the user,
-            // who tapped it. Task 8 of MAIL comes up, and the user taps another app until the tap on
-            // CHAT is no longer kept. The next look's verdicts read throws; the look after it judges
-            // task 8 again, not task 7.
+            // The act leaves task 7 of CHAT with the user, who tapped it. Task 8 of MAIL comes up,
+            // and the user taps another app until the tap on CHAT is no longer kept. The next
+            // look's verdicts read throws; the look after it judges task 8 again, not task 7.
             rig.inner.during = {
                 rig.up(rig.spill)
                 rig.userTap(SINCE + 350, CHAT)
@@ -338,10 +337,10 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledWhileTheFirstSpillMovesLeavesAStartSeenThenToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Cancelled as task 7 moves, the start seen then is not
-            // matched by a read again before task 8; the next look judges both again, oldest first,
-            // matches the start with task 7 and moves task 8 back. Not cancelled, it is the accepted
-            // gap (anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp).
+            // Cancelled as task 7 moves, the start seen then is not matched by a read again before
+            // task 8; the next look judges both again, oldest first, matches the start with task 7
+            // and moves task 8 back. Not cancelled, it is the accepted gap
+            // (anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp).
             val run = startSeenDuringTheFirstMove(cancel = true)
 
             assertEquals(StartSeenLate(null, listOf(moveFirst), listOf(moveFirst, moveSecond)), run)
@@ -640,8 +639,8 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aSpillNotTriedForAReadThatThrewIsMovedByTheNextLookInItsWindow() =
         runTest(timeout = 30.seconds) {
-            // The second local read throws: the fault goes on to the caller, and the second spill is no
-            // longer taken as judged.
+            // The read again before the second spill throws: the fault goes on to the caller, and the
+            // second spill is no longer taken as judged.
             val fault = LocalReadFault()
             var failing = false
             val watch =
