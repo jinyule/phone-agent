@@ -23,10 +23,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
+import mockwebserver3.SocketEffect
+import okhttp3.Call
+import okhttp3.EventListener
+import okio.BufferedSink
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -34,6 +40,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
 /** The HTTP side of one `complete()`: endpoint, headers, the one request, and what comes back. */
@@ -247,21 +255,47 @@ class MessagesModelTest {
     @Test
     fun `cancelling the caller aborts the exchange`() =
         runTest {
-            val opened = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val canceled = CountDownLatch(1)
+            val body = StallingBody(Kit.TEXT_REPLY.substringBefore("event: content_block_stop"), release)
             server.enqueue(
                 MockResponse
                     .Builder()
                     .addHeader("Content-Type", "text/event-stream")
-                    .body(Kit.TEXT_REPLY.substringBefore("event: content_block_stop"))
+                    .body(body)
+                    .onResponseEnd(SocketEffect.CloseSocket())
                     .build(),
             )
-            val call =
-                async(start = CoroutineStart.UNDISPATCHED) {
-                    Kit.model(server).complete(Kit.request()) { if (it is Delta.Text) opened.complete(Unit) }
+            val listener =
+                object : EventListener() {
+                    override fun canceled(call: Call) = canceled.countDown()
                 }
-            opened.await()
-            call.cancel()
-            assertThrows<CancellationException> { call.await() }
+            val client =
+                AnthropicTimeouts()
+                    .client()
+                    .newBuilder()
+                    .eventListener(listener)
+                    .build()
+            val model =
+                Kit
+                    .adapters(client = client)
+                    .model(Kit.profile(server.base(), Kit.KEY), Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
+            val opened = CompletableDeferred<Unit>()
+            try {
+                val call =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        model.complete(Kit.request()) { if (it is Delta.Text) opened.complete(Unit) }
+                    }
+                opened.await()
+                call.cancel()
+                // What the cancellation scheduled on this thread runs first.
+                yield()
+                assertEquals(0L, canceled.count, "the HTTP call was cancelled with the caller")
+                assertThrows<CancellationException> { call.await() }
+                assertEquals(1L, body.finished.count, "the read ended before the server finished the body")
+            } finally {
+                release.countDown()
+            }
         }
 
     /**
@@ -320,3 +354,29 @@ class MessagesModelTest {
         assertEquals(ReasoningLevel.HIGH, AnthropicPresets.defaultReasoning(dev.phoneagent.core.model.ModelRole.MAIN))
     }
 }
+
+/**
+ * Writes [head], then holds the response open until [release] (or [STALL_LIMIT_S]): the body does
+ * not end while the client reads it, so only the client can end the read. [finished] counts down
+ * when the body ends; the server then closes the connection ([SocketEffect.CloseSocket]).
+ */
+private class StallingBody(
+    private val head: String,
+    private val release: CountDownLatch,
+) : MockResponseBody {
+    val finished = CountDownLatch(1)
+
+    override val contentLength: Long = -1
+
+    override fun writeTo(sink: BufferedSink) {
+        try {
+            sink.writeUtf8(head)
+            sink.flush()
+            release.await(STALL_LIMIT_S, TimeUnit.SECONDS)
+        } finally {
+            finished.countDown()
+        }
+    }
+}
+
+private const val STALL_LIMIT_S = 30L
