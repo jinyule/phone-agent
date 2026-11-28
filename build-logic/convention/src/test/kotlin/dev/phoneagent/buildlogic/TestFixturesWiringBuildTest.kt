@@ -4,6 +4,7 @@ import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.gradle.testkit.runner.TaskOutcome.SUCCESS
+import org.gradle.testkit.runner.UnexpectedBuildFailure
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -63,26 +64,47 @@ class TestFixturesWiringBuildTest {
     private fun BuildResult.verified(): Boolean = "> Task :a:verifyTestFixturesWiring" in output
 
     /**
-     * Runs each of [tasks] with the configuration cache on and off, whatever the outcome: for each
-     * run, how the verify task of `:a` and of `:b` ended (null: not in the build), and the output.
+     * Runs each of [tasks] with the configuration cache on and off, each as a build that is to
+     * succeed; one that fails does not stop the others.
      */
-    private fun verifyRuns(vararg tasks: String): Map<String, Pair<List<TaskOutcome?>, String>> =
+    private fun verifyRuns(vararg tasks: String): Map<String, VerifyRun> =
         listOf(true, false)
             .flatMap { cache -> tasks.map { cache to it } }
-            .associate { (cache, task) ->
-                val result = runner(cache, task).run()
-                val outcomes = listOf(":a", ":b").map { result.task("$it:$VERIFY_TASK")?.outcome }
-                "cache $cache, $task" to (outcomes to result.output)
-            }
+            .associate { (cache, task) -> "cache $cache, $task" to verifyRun(runner(cache, task)) }
 
-    /** Asserts how each of [runs] ended as [expected] says, every run's output in the message. */
+    private fun verifyRun(runner: GradleRunner): VerifyRun =
+        try {
+            VerifyRun(built = true, result = runner.build())
+        } catch (failed: UnexpectedBuildFailure) {
+            // Asserted once every run has its result, so that the message has all the outputs.
+            VerifyRun(built = false, result = failed.buildResult)
+        }
+
+    /**
+     * Asserts that every one of [runs] built, then that each ended as [expected] says; every run's
+     * output is in the messages.
+     */
     private fun assertOutcomes(
         expected: Map<String, List<TaskOutcome?>>,
-        runs: Map<String, Pair<List<TaskOutcome?>, String>>,
+        runs: Map<String, VerifyRun>,
     ) {
-        assertEquals(expected, runs.mapValues { it.value.first }) {
-            runs.entries.joinToString("\n") { (run, result) -> "$run:\n${result.second}" }
+        val outputs = { runs.entries.joinToString("\n") { (run, result) -> "$run:\n${result.output}" } }
+        assertEquals(emptyList<String>(), runs.filterValues { !it.built }.keys.toList()) {
+            "runs whose build failed\n${outputs()}"
         }
+        assertEquals(expected, runs.mapValues { it.value.outcomes }) { outputs() }
+    }
+
+    /**
+     * One run: whether its build succeeded, how the verify task of `:a` and of `:b` ended (null:
+     * not in the build), and the output.
+     */
+    private class VerifyRun(
+        val built: Boolean,
+        result: BuildResult,
+    ) {
+        val outcomes: List<TaskOutcome?> = listOf(":a", ":b").map { result.task("$it:$VERIFY_TASK")?.outcome }
+        val output: String = result.output
     }
 
     @Test
