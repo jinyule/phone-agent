@@ -211,16 +211,21 @@ private class Present<T : Any>(
     val value: T?,
 )
 
-/** A token: a JSON string of visible ASCII without blanks, 1..[MAX_TOKEN_LENGTH] characters. */
-private fun token(element: JsonElement?): String? =
-    jsonString(element)?.takeIf { it.length in 1..MAX_TOKEN_LENGTH && it.all { c -> c in VISIBLE } }
+/** A token: a JSON string of [tokenShaped] text. */
+private fun token(element: JsonElement?): String? = jsonString(element)?.takeIf(::tokenShaped)
+
+/** Whether [text] has a token's shape: visible ASCII without blanks, 1..[MAX_TOKEN_LENGTH] characters. */
+internal fun tokenShaped(text: String): Boolean = text.length in 1..MAX_TOKEN_LENGTH && text.all { it in VISIBLE }
 
 /** `scope`: space-separated scope tokens (RFC 6749 §3.3), or `null` when it is not that. */
 private fun scopes(element: JsonElement): Set<String>? =
     jsonString(element)?.let { text ->
         val parts = text.split(' ')
-        if (parts.all { it.isNotEmpty() && it.all { c -> c in SCOPE_CHARS } }) parts.toSet() else null
+        if (parts.all(::scopeShaped)) parts.toSet() else null
     }
+
+/** Whether [text] is one scope token (RFC 6749 §3.3): visible ASCII but `"` and `\`, at least one. */
+internal fun scopeShaped(text: String): Boolean = text.isNotEmpty() && text.all { it in SCOPE_CHARS }
 
 /** The `error` of an OAuth error body, when it has the shape of a code. */
 private fun errorCode(json: JsonObject): String? = jsonString(json["error"])?.takeIf { ERROR_CODE.matches(it) }

@@ -163,6 +163,48 @@ class SessionRecordTest {
     }
 
     @Test
+    fun `tokens read back must have the shapes a token response gives them`() {
+        fun record(
+            access: String = "a",
+            refresh: String = "r",
+            id: String? = "i",
+            scopes: Set<String> = PLAN_SCOPES,
+        ) = SessionRecord.SignedIn(TEST_REGISTRATION, TokenSet(access, refresh, id, NOW_MS + 1, NOW_MS, scopes))
+        val longest = "t".repeat(MAX_TOKEN_LENGTH)
+        val held =
+            listOf(
+                record(),
+                record(access = longest, refresh = longest, id = longest),
+                record(access = "!~\"\\", refresh = "!~\"\\", id = "!~\"\\"),
+                record(id = null),
+                record(scopes = setOf("!~#")),
+            )
+        assertEquals(emptyList<SessionRecord>(), held.filter { decodedRecord(it.encoded())?.let(::text) != text(it) })
+        val misshapen =
+            mapOf(
+                "empty access" to record(access = ""),
+                "empty refresh" to record(refresh = ""),
+                "empty id" to record(id = ""),
+                "blank in access" to record(access = "a b"),
+                "blank in refresh" to record(refresh = "r b"),
+                "blank in id" to record(id = "i b"),
+                "non-ASCII access" to record(access = "é"),
+                "control in refresh" to record(refresh = "r" + Char(1)),
+                "long access" to record(access = longest + "t"),
+                "long refresh" to record(refresh = longest + "t"),
+                "long id" to record(id = longest + "t"),
+                "empty scope" to record(scopes = PLAN_SCOPES + ""),
+                "blank in scope" to record(scopes = PLAN_SCOPES + "a b"),
+                "quote in scope" to record(scopes = PLAN_SCOPES + "a\""),
+                "backslash in scope" to record(scopes = PLAN_SCOPES + "a\\"),
+            )
+        val taken = misshapen.filter { (_, written) -> decodedRecord(written.encoded()) != null }
+        assertEquals(emptyList<String>(), taken.keys.toList())
+        val refreshing = SessionRecord.Refreshing(TEST_REGISTRATION, record(access = "").tokens)
+        assertNull(decodedRecord(refreshing.encoded()), "a marker with misshapen tokens")
+    }
+
+    @Test
     fun `members a state does not use are not read`() {
         val signedOut = text(SessionRecord.SignedOut(TEST_REGISTRATION, revoked = true))
         val withReason = signedOut.replace("\"reason\":null", "\"reason\":\"EXPIRED\"")

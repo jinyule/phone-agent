@@ -108,7 +108,8 @@ internal fun SessionRecord.encoded(): ByteArray =
 /**
  * [bytes] read back as a record, or `null` when they are not one this version wrote: strict JSON
  * ([strictObject]), [RECORD_VERSION], every member there with its type, a valid client id and
- * subject, tokens that expire after they were issued, and what the state needs.
+ * subject, tokens shaped as a token response gives them that expire after they were issued, and
+ * what the state needs.
  */
 internal fun decodedRecord(bytes: ByteArray): SessionRecord? =
     strictObject(bytes)?.let(::storedOrNull)?.takeIf { it.version == RECORD_VERSION }?.let(::recordOrNull)
@@ -178,6 +179,11 @@ private fun typedPrimitive(
     }
 
 private fun recordOrNull(stored: Stored): SessionRecord? {
+    // The tokens must have the shapes a token response gives them.
+    val shaped = { tokens: StoredTokens ->
+        tokenShaped(tokens.access) && tokenShaped(tokens.refresh) &&
+            (tokens.id == null || tokenShaped(tokens.id)) && tokens.scopes.all(::scopeShaped)
+    }
     val registration =
         ClientId.parse(stored.clientId)?.takeIf { stored.subject.length in 1..MAX_SUBJECT }?.let {
             with(stored) {
@@ -185,7 +191,7 @@ private fun recordOrNull(stored: Stored): SessionRecord? {
             }
         }
     val tokens =
-        stored.tokens?.takeIf { it.expiresAtMs > it.issuedAtMs }?.let {
+        stored.tokens?.takeIf { it.expiresAtMs > it.issuedAtMs && shaped(it) }?.let {
             TokenSet(it.access, it.refresh, it.id, it.expiresAtMs, it.issuedAtMs, it.scopes.toSet())
         }
     return registration?.let { record(stored, it, tokens) }
