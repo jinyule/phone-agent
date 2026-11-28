@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.screen
 import android.graphics.Bitmap
 import android.util.Size
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.phoneagent.core.ports.TouchSurface
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -20,6 +21,16 @@ internal interface ScreenHost {
 
     /** Size of [displayId] in pixels in its current rotation, or `null` when the display does not exist. */
     fun displaySize(displayId: Int): Size?
+
+    /**
+     * How [displayId], [size] in pixels ([displaySize]), takes touches: the touch slop its views
+     * read and the long-press time. `null` when unknown; then the policy judges swipes on it by its
+     * own bounds. A blocking call like [displaySize].
+     */
+    fun touchOf(
+        displayId: Int,
+        size: Size,
+    ): TouchSurface? = null
 
     /** Accessibility events of this connection, already copied out of the recycled system objects. */
     val events: Flow<A11yEvent>

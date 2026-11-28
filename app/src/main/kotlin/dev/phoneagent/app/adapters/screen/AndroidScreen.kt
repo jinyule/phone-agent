@@ -190,7 +190,7 @@ internal class AndroidScreen(
 
     private fun geometry(host: ScreenHost): DisplayGeometry {
         val size = host.displaySize(displayId) ?: throw ScreenUnavailableException("display $displayId does not exist")
-        return DisplayGeometry(size.width, size.height)
+        return DisplayGeometry(size.width, size.height, host.touchOf(displayId, size))
     }
 
     private fun unavailableIfDisplayGone(code: Int): Frame? {

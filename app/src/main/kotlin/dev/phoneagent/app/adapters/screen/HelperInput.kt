@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.KeyEvent
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.core.ports.Strokes
 import dev.phoneagent.core.ports.SystemKey
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -13,10 +14,10 @@ import kotlin.math.roundToInt
  * [HelperCore.injectKey]), the only touch input there (WP14 D2). Only BACK is ever injected as a
  * key: HOME acts on the whole device, not the agent's display, and ENTER is the field's own action.
  *
- * A press in place becomes a down and an up at one pixel; a moving stroke, points [FRAME_MS] apart
- * along its path from the down at 0 to the up at its duration, at least one per segment and at
- * most [MAX_POINTS]. The helper replays them at that pace. A call the helper did not answer counts as
- * not injected: the display went with it, and the port's next call says so.
+ * A press in place becomes a down and an up at one pixel; a moving stroke, the points [Strokes]
+ * schedules along its path from the down at 0 to the up at its duration, the pace the policy judges
+ * swipes by. The helper replays them at that pace. A call the helper did not answer counts as not
+ * injected: the display went with it, and the port's next call says so.
  */
 internal class HelperInput(
     private val helper: HelperCore,
@@ -52,12 +53,6 @@ internal class HelperInput(
         }
 
     internal companion object {
-        /** Time between two points of a moving stroke, about one frame. */
-        const val FRAME_MS = 16L
-
-        /** Most points one stroke may carry (the helper's limit). */
-        const val MAX_POINTS = 1_024
-
         private const val TAG = "PhoneAgentHelperInput"
 
         /** [stroke]'s points as the helper takes them: x, y and ms after the down, in pixels rounded. */
@@ -65,7 +60,7 @@ internal class HelperInput(
             val press = stroke.points.size == 1
             val path = if (press) stroke.points + stroke.points else stroke.points
             val segments = path.size - 1
-            val steps = if (press) 1 else (stroke.durationMs / FRAME_MS).toInt().coerceIn(segments, MAX_POINTS - 1)
+            val steps = if (press) 1 else Strokes.steps(stroke.durationMs, segments)
             val xs = IntArray(steps + 1)
             val ys = IntArray(steps + 1)
             val times = LongArray(steps + 1)
@@ -78,7 +73,7 @@ internal class HelperInput(
                 val to = path[segment + 1]
                 xs[i] = (from.x + (to.x - from.x) * within).roundToInt()
                 ys[i] = (from.y + (to.y - from.y) * within).roundToInt()
-                times[i] = stroke.durationMs * i / steps
+                times[i] = Strokes.timeOf(i, steps, stroke.durationMs)
             }
             return Triple(xs, ys, times)
         }

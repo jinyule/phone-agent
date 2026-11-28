@@ -20,6 +20,7 @@ import android.os.Handler
 import android.util.Size
 import android.util.SparseArray
 import android.view.Display
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
@@ -32,6 +33,7 @@ import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
 import dev.phoneagent.app.adapters.screen.UserTaps
+import dev.phoneagent.core.ports.TouchSurface
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +48,7 @@ import kotlin.coroutines.resume
  * @param convert turns a screenshot into a software bitmap and closes its hardware buffer
  *   (`null` when it cannot); replaced in tests.
  */
+@Suppress("TooManyFunctions") // One override per ScreenHost member, plus the service's event and close hooks.
 internal class ServiceScreenHost(
     private val service: AccessibilityService,
     convert: (AccessibilityService.ScreenshotResult) -> Bitmap? = Screenshots::softwareCopy,
@@ -106,6 +109,17 @@ internal class ServiceScreenHost(
         @Suppress("DEPRECATION")
         display.getRealSize(size)
         return Size(size.x, size.y)
+    }
+
+    override fun touchOf(
+        displayId: Int,
+        size: Size,
+    ): TouchSurface? {
+        val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) ?: return null
+        // What views on that display read: its density and the device's own slop setting.
+        val slop = ViewConfiguration.get(service.createDisplayContext(display)).scaledTouchSlop
+        val longPress = ViewConfiguration.getLongPressTimeout()
+        return if (slop >= 0 && longPress > 0) TouchSurface(size.width, size.height, slop, longPress) else null
     }
 
     override fun recentWindowStates(displayId: Int): List<A11yEvent> =

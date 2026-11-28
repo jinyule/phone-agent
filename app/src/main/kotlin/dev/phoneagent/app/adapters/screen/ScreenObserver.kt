@@ -26,7 +26,8 @@ internal class ScreenObserver(
 
     /**
      * Reads the display at [detail] and registers the result as a new snapshot, which says it was
-     * read at [detail]; refs carry over from the latest one.
+     * read at [detail] and how the display takes touches ([DisplayGeometry.touch]); refs carry
+     * over from the latest one.
      */
     suspend fun observe(
         host: ScreenHost,
@@ -54,6 +55,7 @@ internal class ScreenObserver(
                 flags = flags,
                 fingerprint = analyzer.fingerprint(read.pkg, activity, elements, ocr = null),
                 detail = detail,
+                touch = geometry.touch,
             )
         history.put(Observed(snapshot, detail, carried.tree))
         return snapshot

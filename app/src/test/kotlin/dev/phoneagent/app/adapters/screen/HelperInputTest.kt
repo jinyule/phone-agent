@@ -5,6 +5,7 @@ package dev.phoneagent.app.adapters.screen
 import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.core.ports.Strokes
 import dev.phoneagent.core.ports.SystemKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.currentTime
@@ -56,7 +57,7 @@ class HelperInputTest {
     fun aLongStrokeIsCutToTheHelpersLimit() {
         val (xs, _, times) = HelperInput.pointsOf(Stroke(listOf(PixelPoint(0f, 0f), PixelPoint(999f, 0f)), 0, 60_000))
 
-        assertEquals(HelperInput.MAX_POINTS, xs.size)
+        assertEquals(Strokes.MAX_POINTS, xs.size)
         assertEquals(0L, times.first())
         assertEquals(60_000L, times.last())
         assertEquals(999, xs.last())

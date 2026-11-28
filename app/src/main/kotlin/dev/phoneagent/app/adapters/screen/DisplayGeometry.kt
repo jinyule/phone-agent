@@ -4,18 +4,24 @@ import android.graphics.Rect
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ScreenCoordinates
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchSurface
 
 /**
  * Maps between display pixels and the normalized 0–999 grid (`ScreenCoordinates`). Pixel rects are
  * half-open (`right`/`bottom` exclusive, as in [Rect]); normalized [Bounds] are inclusive, so a
- * full-width element spans 0–999.
+ * full-width element spans 0–999. [touch] says how the display takes touches, for the snapshots
+ * read from it: of a display of this size, or `null` when unknown.
  */
 internal class DisplayGeometry(
     val width: Int,
     val height: Int,
+    val touch: TouchSurface? = null,
 ) {
     init {
         require(width > 0 && height > 0) { "Display size must be positive, got ${width}x$height" }
+        require(touch == null || (touch.widthPx == width && touch.heightPx == height)) {
+            "Touch of ${touch?.widthPx}x${touch?.heightPx} for a display of ${width}x$height"
+        }
     }
 
     /** The whole display as a pixel rect. */
