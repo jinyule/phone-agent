@@ -256,6 +256,46 @@ class AppTaskPlanTest {
             job.cancelAndJoin()
         }
 
+    /**
+     * The user goes on at the last question and a stop comes before the start goes on to its
+     * session (the answer resumes the start in a later dispatch): no session, the display back.
+     */
+    @Test
+    fun aStopAfterTheLastAnswerAndBeforeTheSessionCancelsTheStart() =
+        runTest {
+            val surfaces = surfaces()
+            val questions = StartQuestions()
+            val check = AlwaysAsks()
+            val launcher =
+                AppTaskLauncher(
+                    context,
+                    services,
+                    steps =
+                        StartSteps(
+                            planner = DisplayPlanner(surfaces, io = StandardTestDispatcher(testScheduler)),
+                            questions = questions,
+                            checks = listOf(check),
+                        ),
+                )
+            val user =
+                backgroundScope.launch {
+                    questions.current.filterNotNull().collect { question ->
+                        questions.answer(question.id, StartOption.CONTINUE)
+                        questions.cancel()
+                    }
+                }
+
+            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+            user.cancel()
+
+            assertEquals("the user went on", listOf(StartOption.CONTINUE), check.answers)
+            assertTrue("$cancelled", cancelled is StartCancelledException)
+            assertEquals(emptyList<String>(), sessions())
+            assertEquals(emptySet<TaskId>(), surfaces.holders)
+            assertEquals(listOf(11, 12), helper.released)
+            job.cancelAndJoin()
+        }
+
     @Test
     fun theChecksAreAskedInTurnAndACheckMayAskAgain() =
         runTest {
