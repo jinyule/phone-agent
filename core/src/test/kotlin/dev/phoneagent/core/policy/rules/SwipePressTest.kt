@@ -256,10 +256,14 @@ class SwipePressTest {
         val quick = Swipe("", 25, 425, 85, 425, 299).call
         val held = Swipe("", 25, 425, 85, 425, 450).call
         val slow = Swipe("", 25, 425, 85, 425, 5000).call
+        // Move 18 of 312 (at 288 ms) is on the item, the last one far below both: only a long press.
+        val away = Swipe("", 25, 425, 25, 900, 5000).call
         assertAll(
             { assertEquals("hard.own_app", reason(quick, ownOuter), "quick, this app outside") },
             { assertEquals("hard.own_app", reason(held, ownOuter), "held, this app outside") },
             { assertEquals("hard.own_app", reason(slow, ownOuter), "slow, this app outside") },
+            { assertEquals("hard.own_app", reason(away, ownOuter), "only a long press, this app outside") },
+            { assertEquals("hard.own_app", reason(away, ownInner), "only a long press, this app inside") },
             { assertEquals(null, reason(quick, ownInner), "quick, this app inside") },
             { assertEquals("hard.own_app", reason(held, ownInner), "held, this app inside") },
         )
@@ -273,6 +277,22 @@ class SwipePressTest {
         assertAll(
             { assertEquals(IntentKind.OUTWARD, kind(held, screen)) },
             { assertEquals(IntentKind.OUTWARD, kind(quick, screen)) },
+            {
+                val card = assertInstanceOf(Verdict.Confirm::class.java, decide(held, STANDARD, screen)).card
+                assertEquals(ConfirmReason.OUTWARD, card.reason)
+            },
+        )
+    }
+
+    @Test
+    fun `each press of a held swipe is judged by what that press may reach`() {
+        // 62 steps: the last move, at (138.1, 479.1), is past the item's slop and on the button: a
+        // tap there sends. Move 18, sent at 290 ms at (58.4, 441), is still on the item: a long press
+        // there reaches the item alone.
+        val screen = overlaid("发送", "更多")
+        val held = Swipe("", 25, 425, 140, 480, 1000).call
+        assertAll(
+            { assertEquals(IntentKind.OUTWARD, kind(held, screen)) },
             {
                 val card = assertInstanceOf(Verdict.Confirm::class.java, decide(held, STANDARD, screen)).card
                 assertEquals(ConfirmReason.OUTWARD, card.reason)
