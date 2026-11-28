@@ -141,6 +141,20 @@ class ChatGptSessionsSignOutTest {
         }
 
     @Test
+    fun `a sign-out record whose token to revoke is out of shape is lost, and nothing is revoked`() =
+        runTest {
+            vault.put(ref, SessionRecord.SigningOut(TEST_REGISTRATION, "test not a token"))
+            tokens.revokeReplies += { Revoked.CONFIRMED }
+            val sessions = sessions()
+            assertEquals(SessionState.LOST, sessions.status(ref).state)
+            assertEquals(SignOutResult.NOT_SIGNED_OUT, sessions.signOut(ref))
+            assertEquals(emptyList<String>(), tokens.revoked)
+            val deletion = sessions.delete(ref)
+            assertEquals(SignOutResult.UNCONFIRMED to true, deletion.signOut to deletion.deleted, "deleted at once")
+            assertEquals(false, vault.has(ref))
+        }
+
+    @Test
     fun `revocation tries three times, 1 s then 2 s apart, and stops at a refusal or a confirmation`() =
         runTest {
             val times = mutableListOf<Long>()

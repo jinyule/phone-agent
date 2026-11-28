@@ -206,19 +206,41 @@ private fun recordOrNull(stored: Stored): SessionRecord? {
     return registration?.let { record(stored, it, tokens) }
 }
 
-/** What [stored] describes when it holds what its state needs; members its state does not use are not read. */
+/**
+ * What [stored] describes when it holds what its state needs; members its state does not use are
+ * not read. A sign-out's refresh token to revoke, when it names one, has a token's shape too.
+ */
 private fun record(
     stored: Stored,
     registration: Registration,
     tokens: TokenSet?,
 ): SessionRecord? =
     when (stored.state) {
-        STATE_SIGNED_IN -> tokens?.let { SessionRecord.SignedIn(registration, it) }
-        STATE_REFRESHING -> tokens?.let { SessionRecord.Refreshing(registration, it) }
-        STATE_NEEDS_SIGN_IN -> stored.reason?.let { SessionRecord.NeedsSignIn(registration, it) }
-        STATE_SIGNING_OUT -> SessionRecord.SigningOut(registration, stored.revocable)
-        STATE_SIGNED_OUT -> stored.revoked?.let { SessionRecord.SignedOut(registration, it) }
-        else -> null
+        STATE_SIGNED_IN -> {
+            tokens?.let { SessionRecord.SignedIn(registration, it) }
+        }
+
+        STATE_REFRESHING -> {
+            tokens?.let { SessionRecord.Refreshing(registration, it) }
+        }
+
+        STATE_NEEDS_SIGN_IN -> {
+            stored.reason?.let { SessionRecord.NeedsSignIn(registration, it) }
+        }
+
+        STATE_SIGNING_OUT -> {
+            SessionRecord.SigningOut(registration, stored.revocable).takeIf {
+                it.revocable == null || tokenShaped(it.revocable)
+            }
+        }
+
+        STATE_SIGNED_OUT -> {
+            stored.revoked?.let { SessionRecord.SignedOut(registration, it) }
+        }
+
+        else -> {
+            null
+        }
     }
 
 private fun SessionRecord.stored(): Stored {

@@ -205,6 +205,28 @@ class SessionRecordTest {
     }
 
     @Test
+    fun `a sign-out record's token to revoke must have the shape a token response gives it`() {
+        val longest = "t".repeat(MAX_TOKEN_LENGTH)
+        val held = listOf(longest, "!~\"\\", null).map { SessionRecord.SigningOut(TEST_REGISTRATION, it) }
+        assertEquals(emptyList<SessionRecord>(), held.filter { decodedRecord(it.encoded())?.let(::text) != text(it) })
+        val misshapen =
+            mapOf(
+                "empty" to "",
+                "blank" to "test-refresh 3",
+                "non-ASCII" to "test-é",
+                "control" to "test-refresh" + Char(1),
+                "long" to longest + "t",
+            )
+        val taken =
+            misshapen.filter { (_, revocable) ->
+                decodedRecord(SessionRecord.SigningOut(TEST_REGISTRATION, revocable).encoded()) != null
+            }
+        assertEquals(emptyList<String>(), taken.keys.toList())
+        val written = text(SessionRecord.SigningOut(TEST_REGISTRATION, "test-refresh-3"))
+        assertNull(read(written.replace("test-refresh-3", "test refresh 3")), "edited on disk")
+    }
+
+    @Test
     fun `members a state does not use are not read`() {
         val signedOut = text(SessionRecord.SignedOut(TEST_REGISTRATION, revoked = true))
         val withReason = signedOut.replace("\"reason\":null", "\"reason\":\"EXPIRED\"")
