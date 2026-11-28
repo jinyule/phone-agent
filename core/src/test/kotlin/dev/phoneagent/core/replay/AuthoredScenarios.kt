@@ -19,6 +19,10 @@ import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ActionOutcome.Effect
+import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.ActionOutcome.Status
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRole
@@ -150,6 +154,42 @@ object AuthoredScenarios {
                     ).answers("已经打开了和张三的聊天。")
             },
             screens = { ScriptedScreen(chats, Screens.CHAT) },
+        )
+
+    /**
+     * Three results that show no new screen, each read back into the next request: a tap at a
+     * point planned on a screen older than the current one is refused as stale
+     * (`call.stale_screen`) and a swipe that stays where it went down is refused as a tap
+     * (`call.swipe_in_place`), both before the device is touched; a tap by a ref of the current
+     * screen finds the row moved (`StaleRef`, MOVED) without touching it. One port action.
+     */
+    val REFUSED_AND_MOVED: AuthoredScenario =
+        AuthoredScenario(
+            name = "refused-and-moved",
+            description = "A stale tap and a swipe in place are refused; a tap by a current ref finds the row moved.",
+            info = model("test-anthropic", "claude-test", ModelProtocol.ANTHROPIC_MESSAGES),
+            stimuli = listOf(followup("打开和张三的聊天")),
+            replies = { model ->
+                model
+                    .calls(call("c1", "phone_observe", """{"reason":"看看现在的屏幕"}"""))
+                    .calls(call("c2", "phone_tap", """{"screen":"s6","x":500,"y":170,"reason":"打开张三的聊天"}"""))
+                    .calls(
+                        call(
+                            "c3",
+                            "phone_swipe",
+                            """{"x1":500,"y1":170,"x2":505,"y2":175,"durationMs":300,"reason":"打开张三的聊天"}""",
+                        ),
+                    ).calls(
+                        call(
+                            "c4",
+                            "phone_tap",
+                            """{"screen":"s7","ref":"{{fromRequest:@(e\\d+)[^\\n]*\"张三\"}}","reason":"打开张三的聊天"}""",
+                        ),
+                    ).answers("张三那一行刚才变了，没有点开。我先重新看一下屏幕。")
+            },
+            screens = {
+                ScriptedScreen(chats).answers(ActionOutcome(Status.StaleRef(StaleReason.MOVED), Effect.UNKNOWN))
+            },
         )
 
     /**
@@ -523,6 +563,7 @@ object AuthoredScenarios {
     val ALL: List<AuthoredScenario> =
         listOf(
             OBSERVE_TAP,
+            REFUSED_AND_MOVED,
             CONFIRM_SEND_APPROVED,
             REFUSED_FINANCE_APP,
             ANTHROPIC_THINKING,

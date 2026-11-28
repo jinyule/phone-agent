@@ -169,6 +169,7 @@ core/src/test/resources/sessions/<scenario>/
 
 **现有 fixture 守护的路径**（都是 authored，每个场景的 KDoc 写全它守护什么，见 `AuthoredScenarios`）：
 - `observe-tap`（Anthropic 协议）：读屏，用 `{{fromRequest:…}}` 从屏上取 ref，再点击。
+- `refused-and-moved`（Anthropic 协议）：三种不带新屏的结果各进一次下一个请求：按旧屏编号的坐标点按被拒绝（`call.stale_screen`），原地的滑动被当点按拒绝（`call.swipe_in_place`），这两次设备都没动；按最新一屏的 ref 点按时目标已经变了（`StaleRef` MOVED），设备也没动。
 - `confirm-send-approved`（OpenAI Responses）：外发要确认，用户批准，再复核重读的屏 S′。
 - `refused-finance-app`（Chat Completions）：打开金融 App 被硬拒绝，设备没动。
 - `anthropic-thinking`：Claude 路径，带 thinking 块和 compaction 块、服务端压缩设置、非默认的 maxOutputTokens 和档位。回复流到一半断网，同一步重试，断掉的前缀只给界面看；签名过期，默认恢复链写 `context/reasoning-dropped`，重试时去掉截止那条回复的 thinking。
