@@ -289,11 +289,14 @@ internal object ScreenReader {
     /**
      * Every window of [windows] a touch may land on, top-most first: all of them, those the read
      * leaves out included (the soft keyboard, accessibility overlays of any app, this one's too,
-     * the magnifier, the split-screen divider), as each of those takes the touches made on it;
-     * windows that take none are not given to accessibility services at all. Each one's
-     * [TouchWindow.area] is its region on the screen (API 30), the part of it that takes touches
-     * and is not under a window above, holes left open; when the system gives an empty region with
-     * non-empty bounds, its bounds. Each one's package is [packageOf] it.
+     * the magnifier, the split-screen divider), as each of those takes the touches made on it.
+     * The system gives accessibility services the windows that take touches, and some that may
+     * take none (the focused window, the split-screen divider); those count as taking them where
+     * their region says. Each one's [TouchWindow.area] is the region on the screen the system
+     * gives for it (`getRegionInScreen`, API 30), the part of it that takes touches and is not
+     * under a window above, holes left open; an empty region is a window whose place is not known
+     * (its bounds are the bounds of that region, so they are empty too). Each one's package is
+     * [packageOf] it.
      */
     fun touchWindows(
         windows: List<AccessibilityWindowInfo>,
@@ -301,14 +304,8 @@ internal object ScreenReader {
     ): List<TouchWindow> =
         windows.sortedByDescending { it.layer }.map { window ->
             val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-            TouchWindow(window.id, areaOf(window), keyboard, packageOf(window))
+            TouchWindow(window.id, Region().also(window::getRegionInScreen), keyboard, packageOf(window))
         }
-
-    private fun areaOf(window: AccessibilityWindowInfo): Region {
-        val area = Region().also(window::getRegionInScreen)
-        if (area.isEmpty) area.set(Rect().also(window::getBoundsInScreen))
-        return area
-    }
 
     /**
      * Whether [window] is a status or navigation bar: a system window spanning the display along
