@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 internal class PromptPageTest : TaskFileCells() {
     @Test
     fun aPageEndsWhereWithWebEndsItSoAFullWidthPathFails() {
-        // Codex's a-r4 S3: `{{web}}/ｓｈｏｐ/cart` loaded, yet withWeb replaces only `{{web}}/` before `ｓｈｏｐ`.
+        // Loaded, `{{web}}/ｓｈｏｐ/cart` would run with withWeb replacing only `{{web}}/` before `ｓｈｏｐ`.
         val ascii = loader.tasks(taskDir("ascii-page", Cell("打开 {{web}}/shop/cart"))).single()
         assertEquals(
             listOf(
@@ -25,9 +25,8 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun aPageStandsApartFromTheWordsAroundIt() {
-        // wp04's a-r6 N2 and Codex's a-r6 S1: what touches a page joins the link withWeb puts there.
-        // wp04's a-r8 S1 (WP11 A r9 Q13) and Codex's a-r10 N1 (WP11 r10 R4): every look-alike joiner after a page,
-        // written out here rather than taken from what PromptLinks reads them from.
+        // What touches a page joins the link withWeb puts there. `joiners` lists every look-alike joiner after a
+        // page, written out here rather than taken from what PromptLinks reads them from.
         val joiners =
             listOf(0xFF0D, 0xFE63, 0x2010, 0x2011, 0x2012, 0x2013, 0x2043, 0x2212) +
                 listOf(0xFF3F, 0xFE4D, 0xFE4E, 0xFE4F, 0xFE33, 0xFE34, 0x2017)
@@ -47,7 +46,7 @@ internal class PromptPageTest : TaskFileCells() {
                 "cyrillic-after" to Cell("打开 {{web}}/shopа"),
                 "fullwidth-digit-after" to Cell("打开 {{web}}/shop１"),
                 "fullwidth-tail" to Cell("打开 {{web}}/shop/ｃａｒｔ"),
-                // wp04's a-r8 S1 (WP11 A r9 Q13): letters and digits beyond the BMP.
+                // Letters and digits beyond the BMP.
                 "supplementary-letter-after" to Cell("打开 {{web}}/shop${codePoint(0x1D41A)}"),
                 "supplementary-digit-after" to Cell("打开 {{web}}/shop${codePoint(0x1D7CF)}"),
                 "supplementary-han-after" to Cell("打开 {{web}}/shop${codePoint(0x20000)}"),
@@ -86,8 +85,8 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun aPlusRightBeforeAPageTouchesIt() {
-        // fix05's a-r10 N3 (WP11 r10 R5): `git+{{web}}/shop` loaded, and withWeb made a link of the scheme
-        // `git+http`. A `+` right before a page touches it, whatever is before the `+`.
+        // Loaded, `git+{{web}}/shop` would have withWeb make a link of the scheme `git+http`. A `+` right
+        // before a page touches it, whatever is before the `+`.
         val touching =
             mapOf(
                 "scheme" to "打开 git+{{web}}/shop 看看",
@@ -130,7 +129,7 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun aSignALinkGoesOnWithAfterAPageTouchesItWhenAWordFollows() {
-        // Codex's a-r8 S1 and wp04's a-r8 N1 (WP11 A r9 Q12): `?mode` and `+x` loaded, and withWeb made a longer link.
+        // Loaded, `?mode` and `+x` after a page would have withWeb make a longer link.
         // Each cell: the prompt, then the signs and the character after them the problem names.
         val letter = codePoint(0x1D41A)
         val touching =
@@ -145,7 +144,7 @@ internal class PromptPageTest : TaskFileCells() {
                 "fullwidth-letter" to ("打开 {{web}}/shop?ｍｏｄｅ" to "'?' and 'ｍ'"),
                 "low-line" to ("打开 {{web}}/shop?_x" to "'?' and '_'"),
                 "hyphen" to ("打开 {{web}}/shop?-x" to "'?' and '-'"),
-                // fix05's a-r10 N2 (WP11 r10 R3): what follows the signs is read by code point.
+                // What follows the signs is read by code point.
                 "supplementary-letter" to ("打开 {{web}}/shop?$letter" to "'?' and '$letter'"),
             )
         val loading =
@@ -195,9 +194,8 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun theOtherAsciiSignsALinkGoesOnWithTouchAPageWhenAWordFollowsThem() {
-        // Codex's a-r10 S3 and fix05's N1 (WP11 r10 R2): `^`, `` ` ``, `{`, `|` and `}` loaded, and withWeb made a
-        // longer link; so did a page right after `?`. Each cell: the prompt, then the signs and the character
-        // after them.
+        // Loaded, `^`, `` ` ``, `{`, `|` and `}` after a page would have withWeb make a longer link, and so
+        // would a page right after `?`. Each cell: the prompt, then the signs and the character after them.
         val touching =
             mapOf(
                 "caret" to ("打开 {{web}}/shop^x 看看" to "'^' and 'x'"),
@@ -282,7 +280,7 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun theSameProblemOfManyPagesIsReportedOnce() {
-        // wp04's a-r8 N2 (WP11 A r9 Q14): 250 pages glued to an `x` gave 250 lines of one problem.
+        // Reported per page, 250 pages glued to an `x` would give 250 lines of one problem.
         val prompt = (List(250) { "x{{web}}/shop" } + List(2) { "{{web}}/Shop" }).joinToString(" ")
         assertEquals(
             listOf(
@@ -304,7 +302,7 @@ internal class PromptPageTest : TaskFileCells() {
 
     @Test
     fun aPathTooLongForALinkToTheFakeServerFailsWhenTheTaskLoads() {
-        // Codex's a-r6 S1: 2,040 letters loaded, and only withWeb failed, when the task ran.
+        // Loaded, a path of 2,040 letters would fail only in withWeb, when the task runs.
         val longest = "/" + "a".repeat(MAX_PAGE_PATH - 1)
         val task = loader.tasks(taskDir("longest", Cell("打开 {{web}}$longest"))).single()
         val shown = "{{web}}/" + "a".repeat(12) + "…"
