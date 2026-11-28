@@ -23,9 +23,12 @@ public object StartResult {
     public const val ERROR: Int = 3
 
     /**
-     * Started, but the requested cold start was downgraded: the app has tasks elsewhere, or
-     * (protocol 14) the task list was read at its limit, so it may have tasks the system left out;
-     * then nothing was force-stopped and the intent went without `FLAG_ACTIVITY_CLEAR_TASK`.
+     * Started, but the requested cold start was downgraded: nothing was force-stopped, because the
+     * app has tasks elsewhere, or (protocol 14) the task list was read at its limit, so it may have
+     * tasks the system left out. In protocol 14 the intent of the second case went without
+     * `FLAG_ACTIVITY_CLEAR_TASK`; from protocol 15 it goes as the app sent it, as in the first
+     * case: a start no longer reuses a task on another display (see [TASK_ELSEWHERE]), so the flag
+     * only clears a task of the app on this agent display, or a new one.
      */
     public const val COLD_IGNORED: Int = 4
 
@@ -49,6 +52,16 @@ public object StartResult {
      * [ProbeKeys.Step.LOCK].
      */
     public const val LOCKED: Int = 7
+
+    /**
+     * Not started (protocol 15): the activity always reuses its task (`launchMode` singleTask or
+     * singleInstance, or `documentLaunchMode` never), and the app has a task on another display, or
+     * may have (a task list read at its limit). The system would move that task, the user's, onto
+     * the agent display and clear what is above the activity; nothing was done, not even a
+     * force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`) when the
+     * app's task may be elsewhere.
+     */
+    public const val TASK_ELSEWHERE: Int = 8
 }
 
 /**

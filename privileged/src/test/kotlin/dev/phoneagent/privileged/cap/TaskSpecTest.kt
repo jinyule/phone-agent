@@ -96,15 +96,102 @@ class LaunchGateTest {
     }
 
     @Test
-    fun aColdStartFromACutReadKeepsTheProcessAndTheTasksWhateverTheRowsShow() {
+    fun aColdStartFromACutReadKeepsTheProcessWhateverTheRowsShow() {
         assertEquals(
             "no row, a row on this display, a row elsewhere",
-            listOf(LaunchGate.ColdStart.KEEP_TASKS, LaunchGate.ColdStart.KEEP_TASKS, LaunchGate.ColdStart.KEEP_TASKS),
+            List(3) { LaunchGate.ColdStart.KEEP_PROCESS },
             listOf(
                 coldStart(cut = true),
                 coldStart(task(1, agent), cut = true),
                 coldStart(task(1, agent), task(2, TaskRow.MAIN_DISPLAY), cut = true),
             ),
+        )
+    }
+
+    private val root = "$target/$target.Main"
+
+    /** A task of [pkg] on [displayId] started with [realActivity]. */
+    private fun rooted(
+        displayId: Int,
+        realActivity: String? = root,
+        pkg: String = target,
+        userId: Int = user,
+    ) = TaskRow(1, displayId, listOf(pkg), userId = userId, realActivity = realActivity)
+
+    /** [LaunchGate.placement] of the target as [kind] for [tasks]. */
+    private fun placement(
+        kind: TaskTarget.Kind,
+        vararg tasks: TaskRow,
+        cut: Boolean = false,
+    ) = LaunchGate.placement(TaskRead(tasks.toList(), cut), TaskTarget(target, root, kind), agent, user)
+
+    /** The placement of each kind for the same [tasks], STANDARD, DOCUMENT, REUSES. */
+    private fun placements(
+        vararg tasks: TaskRow,
+        cut: Boolean = false,
+    ) = TaskTarget.Kind.entries.map { placement(it, *tasks, cut = cut) }
+
+    @Test
+    fun withNoTaskOfTheAppAnywhereOnlyADocumentGetsANewTask() {
+        assertEquals(
+            listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS),
+            placements(rooted(TaskRow.MAIN_DISPLAY, "com.example.other/.Main", pkg = "com.example.other")),
+        )
+    }
+
+    @Test
+    fun aTaskOfTheAppElsewhereGetsANewTaskOrARefusal() {
+        val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
+        assertEquals("on the main display", expected, placements(rooted(TaskRow.MAIN_DISPLAY)))
+        assertEquals("on another agent display", expected, placements(rooted(otherAgent)))
+        assertEquals("of an unknown user", expected, placements(rooted(0, userId = TaskRow.UNKNOWN_USER)))
+    }
+
+    @Test
+    fun aTaskElsewhereCountsByItsPackageAndByTheActivityItWasStartedWith() {
+        val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
+        assertEquals("the package, started with another activity", expected, placements(rooted(0, "$target/.Other")))
+        assertEquals("the package, root unknown", expected, placements(rooted(0, realActivity = null)))
+        assertEquals(
+            "another package on top and at the base, started with the target's activity",
+            expected,
+            placements(rooted(0, pkg = "com.example.other")),
+        )
+    }
+
+    @Test
+    fun aCutReadCountsAsATaskElsewhere() {
+        assertEquals(
+            listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE),
+            placements(cut = true),
+        )
+    }
+
+    @Test
+    fun aTaskOfThisDisplayStartedWithTheActivityIsReusedWhateverIsElsewhere() {
+        val expected = listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS)
+        assertEquals("and one elsewhere", expected, placements(rooted(agent), rooted(TaskRow.MAIN_DISPLAY)))
+        assertEquals("and a cut read", expected, placements(rooted(agent), cut = true))
+    }
+
+    @Test
+    fun aTaskOfThisDisplayStartedWithAnotherActivityOrUnknownIsNotItsOwn() {
+        val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
+        assertEquals("another activity", expected, placements(rooted(agent, "$target/.Other"), rooted(0)))
+        assertEquals("unknown", expected, placements(rooted(agent, realActivity = null), rooted(0)))
+    }
+
+    @Test
+    fun anotherUsersCopyIsNeitherOwnNorElsewhere() {
+        assertEquals(
+            "another user's task elsewhere",
+            listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS),
+            placements(rooted(TaskRow.MAIN_DISPLAY, userId = 10)),
+        )
+        assertEquals(
+            "another user's task on this display, with the app's task elsewhere",
+            listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE),
+            placements(rooted(agent, userId = 10), rooted(TaskRow.MAIN_DISPLAY)),
         )
     }
 }

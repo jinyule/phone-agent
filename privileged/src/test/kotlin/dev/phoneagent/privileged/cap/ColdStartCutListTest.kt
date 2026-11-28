@@ -14,10 +14,10 @@ import org.robolectric.RobolectricTestRunner
 /**
  * A cold `startActivity` when the task list was read at its limit (protocol 14), through the
  * generated Proxy as the app calls it: a task of the app may be among those the system left out,
- * so nothing is force-stopped and the app's task is not cleared (the intent goes to the system
- * without [Intent.FLAG_ACTIVITY_CLEAR_TASK]); the answer is [StartResult.COLD_IGNORED]. What the
- * rows that were read refuse is still refused, and a list one short of the limit is answered as
- * before.
+ * so nothing is force-stopped and the answer is [StartResult.COLD_IGNORED]. From protocol 15 the
+ * intent keeps [Intent.FLAG_ACTIVITY_CLEAR_TASK] and gets [Intent.FLAG_ACTIVITY_MULTIPLE_TASK]:
+ * the system makes a new task for it, so the flag clears no task of the user's. What the rows that
+ * were read refuse is still refused, and a list one short of the limit is answered as before.
  */
 @RunWith(RobolectricTestRunner::class)
 class ColdStartCutListTest {
@@ -37,11 +37,15 @@ class ColdStartCutListTest {
 
     private fun forceStops(): List<List<String>> = helper.commands.of("am").filter { it.getOrNull(1) == "force-stop" }
 
-    /** For each intent handed to the system: whether it would clear the app's task, and start a new one. */
+    /**
+     * For each intent handed to the system: whether it asks to clear the task it lands in, for a
+     * task of its own, and for a new one even when the app already has a task.
+     */
     private fun startedFlags(): List<String> =
         helper.bridge.atm.started.map { (intent, _) ->
             "clear ${intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0}, " +
-                "new ${intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0}"
+                "new ${intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0}, " +
+                "multiple ${intent.flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0}"
         }
 
     /**
@@ -59,7 +63,7 @@ class ColdStartCutListTest {
     }
 
     @Test
-    fun aColdStartFromACutListStopsNothingAndClearsNoTaskWhetherAnOlderTaskOfTheAppWasReadOrLeftOut() {
+    fun aColdStartFromACutListStopsNothingAndGetsANewTaskWhetherAnOlderTaskOfTheAppWasReadOrLeftOut() {
         val display = helper.display()
         val target = helper.install(MAIL.packageName)
         others(display, MAX_TASKS - 2)
@@ -78,7 +82,7 @@ class ColdStartCutListTest {
                 "${StartResult.COLD_IGNORED}",
                 "${StartResult.COLD_IGNORED}",
                 "[]",
-                "[clear false, new true, clear false, new true]",
+                "[clear true, new true, multiple true, clear true, new true, multiple true]",
             ),
             listOf("$read", "$leftOut", "${forceStops()}", "${startedFlags()}"),
         )
@@ -123,7 +127,7 @@ class ColdStartCutListTest {
                 "${StartResult.OK}",
                 "${StartResult.COLD_IGNORED}",
                 "[[am, force-stop, --user, 0, ${MAIL.packageName}]]",
-                "[clear true, new true, clear true, new true]",
+                "[clear true, new true, multiple false, clear true, new true, multiple true]",
             ),
             listOf("$alone", "$elsewhere", "${forceStops()}", "${startedFlags()}"),
         )

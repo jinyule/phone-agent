@@ -110,6 +110,7 @@ private class TaskFields(
     private val userId = optional(taskInfo, "userId")
     private val isVisible = optional(taskInfo, "isVisible")
     private val topActivityType = optional(taskInfo, "topActivityType")
+    private val realActivity = optional(taskInfo, "realActivity")
 
     /** [index] is the position in the order the system returned, used when visibility is missing. */
     fun read(
@@ -128,6 +129,7 @@ private class TaskFields(
             visible = isVisible?.getBoolean(task) ?: (index == 0),
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
             basePackage = base?.packageName,
+            realActivity = (realActivity?.get(task) as? ComponentName)?.flattenToString(),
         )
     }
 

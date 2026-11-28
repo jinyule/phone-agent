@@ -8,6 +8,7 @@ launch com.mail cold; the helper answers ERROR: failed: opening it failed on thi
 launch com.mail cold; the helper answers IN_USE_BY_AGENT: failed: another task is using this app
 launch com.mail cold; the helper answers REFUSED: failed: the helper refused to open it (an internal page of the app, a permission the app lacks, or data that cannot be passed)
 launch com.mail cold; the helper answers LOCKED: failed: the phone is locked; nothing is opened while the user is away
+launch com.mail cold; the helper answers TASK_ELSEWHERE: failed: this app is already open, or may be, on the user's screen or in their recent apps, and it runs in one place only, so it cannot be opened in the background; ask the user (ask_user) to close it there first
 launch com.mail cold; the helper answers an unknown code (99): failed: opening it failed on this device
 launch com.mail cold; the helper answers OK; the app comes to the front only once the display is read again: ok
 launch com.mail cold; the helper answers OK; the app comes to the front, then another app's window covers it: failed: com.mail came to the front within 5000 ms but com.other is on top now

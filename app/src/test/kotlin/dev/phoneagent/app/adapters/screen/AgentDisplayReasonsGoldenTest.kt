@@ -110,6 +110,7 @@ class AgentDisplayReasonsGoldenTest {
                 "IN_USE_BY_AGENT" to HelperStart.IN_USE_BY_AGENT,
                 "REFUSED" to HelperStart.REFUSED,
                 "LOCKED" to HelperStart.LOCKED,
+                "TASK_ELSEWHERE" to HelperStart.TASK_ELSEWHERE,
                 "an unknown code (99)" to UNKNOWN_CODE,
             )
         for ((name, code) in answers) {

@@ -100,6 +100,10 @@ private val REFUSALS =
         HelperStart.IN_USE_ON_MAIN to
             "the user has this app open on their screen right now; it cannot be opened in the background",
         HelperStart.IN_USE_BY_AGENT to "another task is using this app",
+        HelperStart.TASK_ELSEWHERE to
+            "this app is already open, or may be, on the user's screen or in their recent apps, " +
+            "and it runs in one place only, so it cannot be opened in the background; " +
+            "ask the user (ask_user) to close it there first",
         HelperStart.LOCKED to "the phone is locked; nothing is opened while the user is away",
         HelperStart.REFUSED to
             "the helper refused to open it (an internal page of the app, a permission the app lacks, " +

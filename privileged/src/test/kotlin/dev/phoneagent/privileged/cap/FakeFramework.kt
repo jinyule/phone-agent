@@ -303,8 +303,10 @@ internal class CapabilityHarness(
      * [targetActivity] makes it an activity-alias of that activity. [permission] is the manifest's
      * `android:permission`, resolved as the package manager resolves it (`ParsedActivityUtils`):
      * an activity that does not declare one (null) gets its application's, an alias gets only its
-     * own, and an empty one (`android:permission=""`) is none. One parameter per manifest
-     * attribute the launch checks read, hence the LongParameterList.
+     * own, and an empty one (`android:permission=""`) is none. [launchMode] and
+     * [documentLaunchMode] are as the package manager reports them (an alias reports its
+     * activity's). One parameter per manifest attribute the launch checks read, hence the
+     * LongParameterList.
      */
     @Suppress("LongParameterList")
     fun install(
@@ -316,6 +318,8 @@ internal class CapabilityHarness(
         appPermission: String? = null,
         targetActivity: String? = null,
         uid: Int = if (packageName == APP) APP_UID else OTHER_UID,
+        launchMode: Int = ActivityInfo.LAUNCH_MULTIPLE,
+        documentLaunchMode: Int = ActivityInfo.DOCUMENT_LAUNCH_NONE,
     ): ComponentName {
         val app = installed(packageName, appPermission, uid)
         val component = ComponentName(packageName, activity)
@@ -328,6 +332,8 @@ internal class CapabilityHarness(
                 this.exported = exported
                 this.permission = declared?.ifEmpty { null }
                 this.targetActivity = targetActivity
+                this.launchMode = launchMode
+                this.documentLaunchMode = documentLaunchMode
             },
         )
         if (filter != null) packages.addIntentFilterForActivity(component, filter)
@@ -388,7 +394,7 @@ internal class CapabilityHarness(
                 if (scheme != null) addDataScheme(scheme)
             }
 
-        /** A task row as `getTasks` reports it. */
+        /** A task row as `getTasks` reports it, started with its [base] activity (see [startedWith]). */
         fun task(
             taskId: Int,
             displayId: Int,
@@ -401,14 +407,19 @@ internal class CapabilityHarness(
                 set("displayId", displayId)
                 set("topActivity", top)
                 set("baseActivity", base)
+                set("realActivity", base)
                 set("userId", 0)
                 set("isVisible", visible)
                 set("topActivityType", 1)
             }
 
+        /** This task, as started with [root] (`realActivity`); null when the system does not say. */
+        fun ActivityManager.RunningTaskInfo.startedWith(root: ComponentName?): ActivityManager.RunningTaskInfo =
+            apply { set("realActivity", root) }
+
         private fun TaskInfo.set(
             field: String,
-            value: Any,
+            value: Any?,
         ) {
             TaskInfo::class.java.getField(field).set(this, value)
         }
