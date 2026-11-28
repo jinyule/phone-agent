@@ -39,8 +39,12 @@ class LoopbackSocketsTest {
         time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
     ) = LoopbackServer(listener, CallbackExpectation(STATE, Authorization.NewRegistration), page, time)
 
+    /** A socket connected to [port] within 10 s, whose reads wait at most 10 s. */
     private fun connect(port: Int): Socket =
-        Socket(InetAddress.getByName("127.0.0.1"), port).apply { soTimeout = 10_000 }
+        Socket().apply {
+            connect(InetSocketAddress("127.0.0.1", port), 10_000)
+            soTimeout = 10_000
+        }
 
     private fun refused(port: Int) {
         assertThrows<ConnectException> { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 2_000) } }

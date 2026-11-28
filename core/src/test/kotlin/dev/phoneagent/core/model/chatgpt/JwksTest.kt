@@ -5,19 +5,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigInteger
 import java.net.InetAddress
 import java.security.interfaces.RSAPublicKey
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -187,28 +192,25 @@ class JwksTest {
                         "http://127.0.0.1:${server.port}/jwks".toHttpUrl(),
                         TestTimeSource(),
                     )
-                server.enqueue(
-                    MockResponse
-                        .Builder()
-                        .headersDelay(300, TimeUnit.MILLISECONDS)
-                        .body(jwks(A.jwk()))
-                        .build(),
-                )
-                server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
+                val callers = 4
+                val started = CountDownLatch(callers)
+                val overlapped = AtomicBoolean(false)
+                server.dispatcher =
+                    object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse {
+                            // Answers only once every caller has asked, so they all wait on this fetch.
+                            overlapped.set(started.await(10, TimeUnit.SECONDS))
+                            return MockResponse.Builder().body(jwks(A.jwk())).build()
+                        }
+                    }
                 val found =
-                    List(4) {
+                    List(callers) {
                         async(Dispatchers.Default) {
-                            cache.key(
-                                if (it ==
-                                    0
-                                ) {
-                                    "a"
-                                } else {
-                                    "missing"
-                                },
-                            )
+                            started.countDown()
+                            cache.key(if (it == 0) "a" else "missing")
                         }
                     }.awaitAll()
+                assertTrue(overlapped.get(), "every caller asked while the fetch was out")
                 assertEquals(1, server.requestCount)
                 assertNotNull(found[0])
                 found.drop(1).forEach { assertNull(it) }

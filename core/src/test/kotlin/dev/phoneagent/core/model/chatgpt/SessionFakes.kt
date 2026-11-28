@@ -107,7 +107,8 @@ internal class FakeTokens : TokenEndpoint {
     ): Revoked {
         revoked += refreshToken
         clientIds += clientId
-        return revokeReplies.removeFirst()()
+        // A call past the queue is recorded above and refused, for the test's assertions to catch.
+        return revokeReplies.removeFirstOrNull()?.invoke() ?: Revoked.REFUSED
     }
 }
 

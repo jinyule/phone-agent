@@ -185,20 +185,22 @@ class AuthHttpTest {
     @Test
     fun `cancelling the caller cancels the call`() =
         runBlocking {
-            server.enqueue(
-                MockResponse
-                    .Builder()
-                    .headersDelay(20, TimeUnit.SECONDS)
-                    .body("{}")
-                    .build(),
-            )
-            val started = TimeSource.Monotonic.markNow()
-            val call = async(Dispatchers.Default) { http.post(url, listOf("a" to "b")) }
-            checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-            call.cancel()
-            call.join()
-            assertTrue(call.isCancelled)
-            assertTrue(started.elapsedNow() < 10.seconds)
+            withTimeout(30.seconds) {
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .headersDelay(20, TimeUnit.SECONDS)
+                        .body("{}")
+                        .build(),
+                )
+                val started = TimeSource.Monotonic.markNow()
+                val call = async(Dispatchers.Default) { http.post(url, listOf("a" to "b")) }
+                checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                call.cancel()
+                withTimeout(10.seconds) { call.join() }
+                assertTrue(call.isCancelled)
+                assertTrue(started.elapsedNow() < 10.seconds)
+            }
         }
 
     @Test
