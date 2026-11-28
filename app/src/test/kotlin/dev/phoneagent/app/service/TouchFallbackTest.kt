@@ -117,11 +117,14 @@ class TouchFallbackTest {
         }
 
     @Test(timeout = 60_000)
-    fun whenTheLongPressTimeCannotBeReadAnyHeldSwipeMayBeALongPress() {
-        val unread = ServiceScreenHost(service, viewTouch = { ViewTouch(54, 0) })
+    fun whenTheLongPressTimeCannotBeReadAnyHeldSwipeMayBeALongPress() =
+        runTest {
+            val unread = ServiceScreenHost(service, viewTouch = { ViewTouch(54, 0) })
 
-        assertEquals(TouchSurface(1080, 2399, 54, 1), unread.touchOf(narrow, Size(1080, 2399)))
-    }
+            val snapshot = port(on(unread)).snapshot(SnapshotOptions())
+
+            assertEquals(TouchSurface(1080, 2399, 54, 1), snapshot.touch)
+        }
 
     /** What the policy makes of a swipe from the send button to 132 across on [screen], and the reason it asks. */
     private fun decide(screen: ScreenSnapshot): Pair<IntentKind, ConfirmReason?> {
