@@ -33,12 +33,12 @@ class WorkTest {
     fun `a touch looks at the screen once, and at nothing when asked again`() {
         val risks = Reading(PolicyTuning()).risks
         val point = Aim.Point(500, 425)
-        // Three elements looked at in five passes, and e1 marked once as the ancestor of e2; the
-        // two OCR lines at the point; e2 alone takes the touch, with one text of its own and one drawn.
+        // Three elements looked at in five passes; both OCR lines looked at for the cells the touch
+        // may go down in; e2 alone takes the touch, with one text of its own and one drawn.
         val touch =
             mapOf(
                 "touches" to 1L,
-                "under" to 16L,
+                "under" to 15L,
                 "points" to 1L,
                 "ocr" to 2L,
                 "owns" to 1L,

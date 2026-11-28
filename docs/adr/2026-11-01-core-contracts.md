@@ -280,6 +280,7 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - 判定用的就是日志里那张快照（初判是最新一屏，复核是 S′），所以屏幕参数和快照一起从 session 日志重建，`PolicyContext` 不变。屏幕格式不打印它，不进模型请求。
 - 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null，policy 退回 `PolicyTuning.pressSlop` 和 `longPressMs`。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里的一张快照带上 `touch`；它没有枚举和多态，`format-names.txt` 不变。
 - 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
+- 格和像素的换算也在 `core.ports`（`ScreenPixels`）：端口按它瞄准一格（`aim`）、把像素归到格（`cellOf`），policy 按它算一次按坐标的触摸按下点可能落进的格（`reach`，policy-rules §2）。宽高每边至少 64 px（`TouchSurface.MIN_SIDE_PX`，端口建的最小的屏）：轴越短，一个像素占的格越多，这个下限限住了每次触摸要看的格子数。
 
 ## Alternatives considered
 

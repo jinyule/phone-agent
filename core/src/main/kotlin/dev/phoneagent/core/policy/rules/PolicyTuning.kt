@@ -2,6 +2,8 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenCoordinates
+import dev.phoneagent.core.ports.ScreenPixels
+import dev.phoneagent.core.ports.TouchSurface
 
 /**
  * The heuristic thresholds of [PolicyRules] (policy-rules.md §8). Each one trades missed risks
@@ -53,6 +55,12 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  * @property gestureFrameMs on the main display, how much earlier again, since the system sends the
  *   moves of an accessibility gesture on a frame clock of its own: a frame at 30 Hz, in
  *   milliseconds; less than [longPressMs] less [longPressMarginMs] ([PressRules.gestureFrameMs]).
+ * @property unknownReachCells on a screen that does not say how its display takes touches, a
+ *   touch at a point is judged by what it may land on this many cells either way on each axis,
+ *   since the pixel it goes down on is not known: on an axis of 240 pixels or more it goes down
+ *   at most 4 cells before the point and 2 after it ([ScreenPixels.reach], which judges it on a
+ *   screen that says). At most 16, a pixel on the shortest display a snapshot may say
+ *   ([TouchSurface.MIN_SIDE_PX]).
  */
 public data class PolicyTuning(
     val labelMax: Int = 12,
@@ -73,6 +81,7 @@ public data class PolicyTuning(
     val longPressMs: Int = PressRules.DEFAULT_LONG_PRESS_MS,
     val longPressMarginMs: Int = PressRules.DEFAULT_LONG_PRESS_MARGIN_MS,
     val gestureFrameMs: Int = PressRules.DEFAULT_GESTURE_FRAME_MS,
+    val unknownReachCells: Int = 4,
 ) {
     init {
         for ((name, value) in lengths()) {
@@ -95,6 +104,9 @@ public data class PolicyTuning(
         require(gestureFrameMs in 0 until longPressMs - longPressMarginMs) {
             "PolicyTuning.gestureFrameMs must be in 0..${longPressMs - longPressMarginMs - 1}, got $gestureFrameMs"
         }
+        require(unknownReachCells in 0..MAX_REACH_CELLS) {
+            "PolicyTuning.unknownReachCells must be in 0..$MAX_REACH_CELLS, got $unknownReachCells"
+        }
     }
 
     /**
@@ -108,7 +120,8 @@ public data class PolicyTuning(
      * Every threshold by its field name, in declaration order: what a run records (`policy/rules`),
      * so a replay can tell the values its verdicts were judged with.
      */
-    public fun byName(): Map<String, Int> = (lengths() + distances() + limits() + durations() + margins()).toMap()
+    public fun byName(): Map<String, Int> =
+        (lengths() + distances() + limits() + durations() + margins() + reaches()).toMap()
 
     private fun lengths(): List<Pair<String, Int>> =
         listOf(
@@ -142,6 +155,8 @@ public data class PolicyTuning(
     private fun margins(): List<Pair<String, Int>> =
         listOf("longPressMarginMs" to longPressMarginMs, "gestureFrameMs" to gestureFrameMs)
 
+    private fun reaches(): List<Pair<String, Int>> = listOf("unknownReachCells" to unknownReachCells)
+
     /** Constants. */
     public companion object {
         /**
@@ -162,12 +177,17 @@ public data class PolicyTuning(
          * swipe that presses where it starts ([press]) is judged as every tap or long press it may
          * be, by the moves it sends and the touch slop and long-press time of the display it is on,
          * a long press on the main display a frame earlier ([gestureFrameMs]), unless the swipe
-         * itself asks more (§2).
+         * itself asks more (§2); a tap at a point, and the start of a swipe, are judged by every
+         * cell the down may be in, by the pixels the port sends it to on the display it is on, or
+         * [unknownReachCells] either way when the snapshot does not say the display (§2).
          */
         public const val RULES_VERSION: Int = 9
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000
         private const val MAX_DURATION_MS = 10_000
+
+        /** A pixel on the shortest display a snapshot may say, in cells: 1000 / 64, rounded up. */
+        private const val MAX_REACH_CELLS = 16
     }
 }

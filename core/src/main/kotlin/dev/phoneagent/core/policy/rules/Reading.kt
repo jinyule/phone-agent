@@ -20,7 +20,7 @@ internal class Reading(
     val settings: SettingsPages = SettingsPages(tuning, pages)
     val fields: Fields = Fields(tuning, lexicon, pages)
     val controls: Controls = Controls(lexicon, pages, settings, fields)
-    val risks: Risks = Risks(controls)
+    val risks: Risks = Risks(controls, tuning.unknownReachCells)
     val searches: Searches = Searches(lexicon, fields, risks)
 
     /**

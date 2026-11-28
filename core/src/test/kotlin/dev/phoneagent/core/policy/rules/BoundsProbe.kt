@@ -51,7 +51,7 @@ internal object BoundsProbe {
     /**
      * The bound on all steps counted reading a readable screen of `n` elements and OCR lines for
      * the 11 calls of [drive] (policy-rules.md §8): the bounds of [exceeded] add up to at most
-     * `11·E² + 26·E·M + 42·E + 17·M + 4`, which is at most `13·n² + 42·n + 4`, so at most `14·n²`
+     * `10·E² + 28·E·M + 41·E + 17·M + 4`, which is at most `13·n² + 42·n + 4`, so at most `14·n²`
      * once `n` ≥ 43.
      */
     private fun total(n: Long): Long = 13 * n * n + 42 * n + 4
@@ -101,8 +101,9 @@ internal object BoundsProbe {
      * (policy-rules.md §8), with `E` elements, `M` OCR lines, `F` fields and parents `D` deep:
      *
      * - `touches` ≤ `E + 2`: one per point and kind of touch, at the elements' centers and [TOUCHED];
-     * - `under` ≤ `6·E·touches`: five passes and each element marked at most once, per touch;
-     * - `points` ≤ `E + 2`: what is drawn at a point is collected once;
+     * - `under` ≤ `5·E·touches`: five passes, per touch;
+     * - `points` ≤ `2·E + 2`: what is drawn is collected once for each element's center cell and
+     *   once for the cells a touch at a point may go down in, at the centers and [TOUCHED];
      * - `owns` ≤ `E`: what an element shows itself is read once;
      * - `judged` ≤ `E·touches + E`: every control under a touch, and each control clicked by ref once;
      * - `ocr` ≤ `M·(owns + points)`: the OCR lines, once for each point and inside each drawn button;
@@ -134,8 +135,8 @@ internal object BoundsProbe {
         val bounds =
             mapOf(
                 "touches" to e + TOUCHED.size,
-                "under" to 6 * e * count("touches"),
-                "points" to e + TOUCHED.size,
+                "under" to 5 * e * count("touches"),
+                "points" to 2 * e + TOUCHED.size,
                 "owns" to e,
                 "judged" to e * count("touches") + e,
                 "ocr" to drawn,

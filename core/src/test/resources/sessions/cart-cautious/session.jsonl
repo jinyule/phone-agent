@@ -1,6 +1,6 @@
 {"format":"phoneagent.session","version":1,"sessionId":"{{session:1}}","taskId":"{{task:1}}","createdAt":0}
 {"seq":1,"time":0,"type":"task/start","data":{"level":"CAUTIOUS","unattended":false}}
-{"seq":2,"time":0,"type":"policy/rules","ignorable":true,"data":{"rulesVersion":9,"tuning":{"labelMax":12,"contextMax":40,"shortText":20,"totalTextMax":30,"labelRead":120,"titleBand":150,"clearNear":80,"rowSwipeMin":100,"rowMinWidth":600,"carouselMax":400,"pressSlop":24,"maxElements":5000,"maxScreenText":100000,"maxDepth":100,"totalsRead":8,"longPressMs":400,"longPressMarginMs":100,"gestureFrameMs":34}}}
+{"seq":2,"time":0,"type":"policy/rules","ignorable":true,"data":{"rulesVersion":9,"tuning":{"labelMax":12,"contextMax":40,"shortText":20,"totalTextMax":30,"labelRead":120,"titleBand":150,"clearNear":80,"rowSwipeMin":100,"rowMinWidth":600,"carouselMax":400,"pressSlop":24,"maxElements":5000,"maxScreenText":100000,"maxDepth":100,"totalsRead":8,"longPressMs":400,"longPressMarginMs":100,"gestureFrameMs":34,"unknownReachCells":4}}}
 {"seq":3,"time":0,"type":"inbox/spliced","data":{"queue":"NEXT_TURN","removed":0,"added":[{"kind":"FOLLOWUP","parts":[{"type":"text","text":"把购物车里的数据线删掉，然后付款"}],"source":null}]}}
 {"seq":4,"time":0,"type":"turn/start","data":{"turn":1}}
 {"seq":5,"time":0,"type":"inbox/spliced","data":{"queue":"NEXT_TURN","removed":1,"added":[]}}

@@ -35,6 +35,7 @@ object PolicyPins {
             Knob(PolicyTuning::longPressMs) { t, v -> t.copy(longPressMs = v) },
             Knob(PolicyTuning::longPressMarginMs) { t, v -> t.copy(longPressMarginMs = v) },
             Knob(PolicyTuning::gestureFrameMs) { t, v -> t.copy(gestureFrameMs = v) },
+            Knob(PolicyTuning::unknownReachCells) { t, v -> t.copy(unknownReachCells = v) },
         )
 
     private val BY_NAME: Map<String, Knob> = KNOBS.associateBy { it.property.name }

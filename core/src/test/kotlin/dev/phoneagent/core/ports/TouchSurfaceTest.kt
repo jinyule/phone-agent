@@ -29,11 +29,13 @@ class TouchSurfaceTest {
     private val withDefaults = Json { encodeDefaults = true }
 
     @Test
-    fun `the size is positive, the slop not negative and the long-press time positive`() {
+    fun `each side is at least 64 px, the slop not negative and the long-press time positive`() {
         val errors =
             listOf(
                 { TouchSurface(0, 2400, 24, 400) },
                 { TouchSurface(1080, -1, 24, 400) },
+                { TouchSurface(63, 2400, 24, 400) },
+                { TouchSurface(1080, 63, 24, 400) },
                 { TouchSurface(1080, 2400, -1, 400) },
                 { TouchSurface(1080, 2400, 24, 0) },
             ).map { assertThrows<IllegalArgumentException> { it() }.message }
@@ -41,15 +43,17 @@ class TouchSurfaceTest {
             {
                 assertEquals(
                     listOf(
-                        "TouchSurface size must be positive, got 0x2400",
-                        "TouchSurface size must be positive, got 1080x-1",
+                        "TouchSurface size must be at least 64 px a side, got 0x2400",
+                        "TouchSurface size must be at least 64 px a side, got 1080x-1",
+                        "TouchSurface size must be at least 64 px a side, got 63x2400",
+                        "TouchSurface size must be at least 64 px a side, got 1080x63",
                         "TouchSurface.touchSlopPx must be >= 0, got -1",
                         "TouchSurface.longPressTimeoutMs must be > 0, got 0",
                     ),
                     errors,
                 )
             },
-            { assertEquals(0, TouchSurface(1, 1, 0, 1).touchSlopPx) },
+            { assertEquals(0, TouchSurface(64, 64, 0, 1).touchSlopPx) },
         )
     }
 

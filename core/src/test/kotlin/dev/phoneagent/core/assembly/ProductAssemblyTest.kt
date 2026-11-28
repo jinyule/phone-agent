@@ -330,6 +330,7 @@ class ProductAssemblyTest {
                 "longPressMs",
                 "longPressMarginMs",
                 "gestureFrameMs",
+                "unknownReachCells",
             )
     }
 }

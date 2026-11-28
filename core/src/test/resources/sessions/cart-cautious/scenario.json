@@ -41,7 +41,8 @@
             "totalsRead": 8,
             "longPressMs": 400,
             "longPressMarginMs": 100,
-            "gestureFrameMs": 34
+            "gestureFrameMs": 34,
+            "unknownReachCells": 4
         }
     },
     "assembly": {

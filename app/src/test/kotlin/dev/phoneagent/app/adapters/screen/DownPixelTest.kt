@@ -1,0 +1,198 @@
+package dev.phoneagent.app.adapters.screen
+
+import android.graphics.Rect
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.policy.PolicyContext
+import dev.phoneagent.core.policy.SecurityLevel
+import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchSurface
+import dev.phoneagent.core.ports.TreeQuality
+import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
+import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ToolCall
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * A touch goes down on the pixel the production mapping gives ([DisplayGeometry.toPixel]): on a
+ * background display the helper's, rounded ([HelperInput.pointsOf]); on the main display the
+ * gesture's, which a view takes where its pixels start. On an axis of fewer pixels than cells,
+ * two cells give one pixel, so a point outside a control's bounds on the grid can go down on it.
+ * Taps and swipes from such a point are judged as touches of that control.
+ */
+@RunWith(AndroidJUnit4::class)
+class DownPixelTest {
+    private val policy = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
+
+    @Test
+    fun onA720PxWideBackgroundDisplayCells49And50GoDownOnTheSamePixelOfTheSendButton() {
+        val geometry = DisplayGeometry(720, 1600)
+        val send = Rect(36, 700, 200, 760)
+        val screen = screen(geometry, send, SurfaceRef(2, SurfaceKind.AGENT), TouchSurface(720, 1600, 16, 400))
+
+        assertEquals(
+            50,
+            screen.elements
+                .single()
+                .bounds.left,
+        )
+        assertEquals(listOf(36, 36), listOf(49, 50).map { helperDown(geometry, Target.Point(it, 450)).first })
+        assertTrue(send.contains(36, helperDown(geometry, Target.Point(49, 450)).second))
+        assertEquals(
+            listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
+            listOf(tap(49, 450), tap(50, 450), swipe(49, 450, 150, 450), swipe(50, 450, 150, 450)).map {
+                decide(it, screen)
+            },
+        )
+    }
+
+    @Test
+    fun onA320PxWideBackgroundDisplayCells139And140GoDownOnTheSamePixelOfTheSendButton() {
+        val geometry = DisplayGeometry(320, 711)
+        val send = Rect(45, 280, 80, 330)
+        val screen = screen(geometry, send, SurfaceRef(2, SurfaceKind.AGENT), TouchSurface(320, 711, 8, 400))
+
+        assertEquals(
+            140,
+            screen.elements
+                .single()
+                .bounds.left,
+        )
+        assertEquals(listOf(45, 45), listOf(139, 140).map { helperDown(geometry, Target.Point(it, 425)).first })
+        assertEquals(
+            listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
+            listOf(tap(139, 425), tap(140, 425), swipe(139, 425, 230, 425), swipe(140, 425, 230, 425)).map {
+                decide(it, screen)
+            },
+        )
+    }
+
+    @Test
+    fun onA1080PxWideMainDisplayAGestureAtCell401GoesDownInTheSendButtonThatEndsAt400() {
+        // Cell 401 is at 433.62 px; the button's pixels end before 434, whose cell is 401.
+        val geometry = DisplayGeometry(1080, 2400)
+        val send = Rect(300, 1000, 434, 1080)
+        val screen = screen(geometry, send, SurfaceRef(0, SurfaceKind.MAIN), TouchSurface(1080, 2400, 24, 400))
+        val down = geometry.toPixel(Target.Point(401, 430))
+
+        assertEquals(
+            400,
+            screen.elements
+                .single()
+                .bounds.right,
+        )
+        assertTrue(down.x >= send.left && down.x < send.right && down.y >= send.top && down.y < send.bottom)
+        assertEquals(
+            listOf(OUTWARD, OUTWARD, OUTWARD, OUTWARD),
+            listOf(tap(400, 430), tap(401, 430), swipe(400, 430, 330, 430), swipe(401, 430, 330, 430)).map {
+                decide(it, screen)
+            },
+        )
+    }
+
+    /** Where the helper puts the down of a touch at [point], in pixels. */
+    private fun helperDown(
+        geometry: DisplayGeometry,
+        point: Target.Point,
+    ): Pair<Int, Int> {
+        val (xs, ys, _) = HelperInput.pointsOf(Stroke(listOf(geometry.toPixel(point)), 0, 1))
+        return xs.first() to ys.first()
+    }
+
+    private fun tap(
+        x: Int,
+        y: Int,
+    ): Pair<String, Map<String, JsonElement>> =
+        "phone_tap" to mapOf("screen" to JsonPrimitive("s1"), "x" to JsonPrimitive(x), "y" to JsonPrimitive(y))
+
+    private fun swipe(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+    ): Pair<String, Map<String, JsonElement>> =
+        "phone_swipe" to
+            mapOf(
+                "x1" to JsonPrimitive(x1),
+                "y1" to JsonPrimitive(y1),
+                "x2" to JsonPrimitive(x2),
+                "y2" to JsonPrimitive(y2),
+                "durationMs" to JsonPrimitive(300),
+            )
+
+    /** A screen with one send button at [rect] in pixels. */
+    private fun screen(
+        geometry: DisplayGeometry,
+        rect: Rect,
+        surface: SurfaceRef,
+        touch: TouchSurface,
+    ) = ScreenSnapshot(
+        id = SnapshotId("s1"),
+        surface = surface,
+        pkg = APP,
+        activity = null,
+        elements =
+            listOf(
+                UiElement(
+                    ref = ElementRef("e1"),
+                    role = ElementRole.BUTTON,
+                    name = "发送",
+                    value = null,
+                    hint = null,
+                    bounds = requireNotNull(geometry.normalize(rect)),
+                    states = setOf(ElementState.CLICKABLE),
+                    secret = false,
+                    parent = null,
+                    window = null,
+                    resourceId = null,
+                ),
+            ),
+        ocr = null,
+        quality = TreeQuality.GOOD,
+        flags = emptySet(),
+        fingerprint = "synthetic",
+        touch = touch,
+    )
+
+    /** The intent and, when it asks, the reason the policy gives [call] on [screen]. */
+    private fun decide(
+        call: Pair<String, Map<String, JsonElement>>,
+        screen: ScreenSnapshot,
+    ): Pair<IntentKind, ConfirmReason?> {
+        val tool =
+            ToolCall(
+                id = ToolCallId("c1"),
+                taskId = TaskId("t1"),
+                sessionId = SessionId("s1"),
+                name = call.first,
+                args = JsonObject(call.second),
+                reason = "a synthetic chat",
+            )
+        val intent = policy.resolver.resolve(tool, RiskClass.WRITE, screen)
+        val context = PolicyContext(tool.taskId, SecurityLevel.STANDARD, false, screen, operatedPackages = setOf(APP))
+        val verdict = policy.engine.evaluate(tool, intent, context)
+        return intent.kind to (verdict as? Verdict.Confirm)?.card?.reason
+    }
+}
+
+private val OUTWARD = IntentKind.OUTWARD to ConfirmReason.OUTWARD

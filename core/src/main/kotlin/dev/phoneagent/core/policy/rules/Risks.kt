@@ -2,8 +2,11 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.ElementRisk
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.Press
+import dev.phoneagent.core.ports.ScreenCoordinates
+import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
 import java.util.concurrent.ConcurrentHashMap
@@ -43,12 +46,15 @@ internal class Assessment(
 /**
  * Where a touch lands and what it activates (policy-rules.md §2, §3). The screen format's ⚠
  * ([RulesLexicon]), the intent resolver and the hard rules all read it, so the mark and the verdict
- * agree; [Controls] turns the evidence on each control into its risk. What is drawn at a point is
- * collected once per point and snapshot, and each control there is judged from it and from what
- * the control shows itself, read once per snapshot (policy-rules.md §8).
+ * agree; [Controls] turns the evidence on each control into its risk. A touch at a point is judged
+ * by every cell it may go down in ([reach]), [unknownReachCells] either way on each axis on a
+ * screen that does not say how its display takes touches. What is drawn there is collected once
+ * per region and snapshot, and each control there is judged from it and from what the control
+ * shows itself, read once per snapshot (policy-rules.md §8).
  */
 internal class Risks(
     private val controls: Controls,
+    private val unknownReachCells: Int,
 ) {
     private val byRisk: Comparator<Reached> = compareBy { severity(it.risk?.kind) }
 
@@ -61,8 +67,8 @@ internal class Risks(
     /** Touches at a point that may be short or long; read once per snapshot. */
     private val either = PerScreen { ConcurrentHashMap<Aim.Point, Assessment>() }
 
-    /** What is drawn at a point; collected once per snapshot. */
-    private val drawn = PerScreen { ConcurrentHashMap<Aim.Point, Drawn>() }
+    /** What is drawn in a region; collected once per snapshot. */
+    private val drawn = PerScreen { ConcurrentHashMap<Bounds, Drawn>() }
 
     /** A tap aimed at [aim]; a long press when [long]. */
     fun tap(
@@ -93,8 +99,8 @@ internal class Risks(
     /**
      * A tap by ref on [element], as the actuator performs it: the click (the long click when
      * [long]) of the control that takes it ([Tree.clickTarget]), else a touch of the same kind at
-     * [element]'s center. The click depends on the point only through the OCR lines there, so
-     * every element of one control is read once.
+     * [element]'s center. The click depends on the point only through the OCR lines at its cell,
+     * so every element of one control is read once.
      */
     private fun press(
         element: UiElement,
@@ -106,14 +112,15 @@ internal class Risks(
         return if (control == null) {
             at(center, long, screen)
         } else {
-            val key = control to drawnAt(center, screen).texts
-            clicks.of(screen).computeIfAbsent(key) { assess(listOf(control), center, screen) }
+            val cell = Geometry.cell(center)
+            val key = control to drawnAt(cell, screen).texts
+            clicks.of(screen).computeIfAbsent(key) { assess(listOf(control), cell, screen) }
         }
     }
 
     /**
-     * A touch at [point], held when [long]: every control that may take it counts ([Tree.under]),
-     * and the riskiest decides.
+     * A touch at [point], held when [long]: every control that may take it at a cell it may go
+     * down in counts ([Tree.under] in its [reach]), and the riskiest decides.
      */
     fun at(
         point: Aim.Point,
@@ -121,13 +128,15 @@ internal class Risks(
         screen: ScreenSnapshot,
     ): Assessment =
         touches.of(screen).computeIfAbsent(point to long) {
-            assess(Tree.under(screen, point.x, point.y, long), point, screen)
+            val region = reach(point, screen)
+            assess(Tree.under(screen, region, long), region, screen)
         }
 
     /**
      * A touch at [point] that may be any of [presses] (a swipe that presses there,
-     * [Reading.presses]): every control that may take one of them counts ([Tree.under] for each),
-     * and the riskiest decides. Without [Press.LONG] it is a tap there.
+     * [Reading.presses]): every control that may take one of them at a cell it may go down in
+     * counts ([Tree.under] in its [reach] for each), and the riskiest decides. Without
+     * [Press.LONG] it is a tap there.
      */
     fun at(
         point: Aim.Point,
@@ -136,12 +145,32 @@ internal class Risks(
     ): Assessment =
         if (Press.SHORT in presses && Press.LONG in presses) {
             either.of(screen).computeIfAbsent(point) {
-                val short = Tree.under(screen, point.x, point.y, long = false)
-                assess((short + Tree.under(screen, point.x, point.y, long = true)).distinct(), point, screen)
+                val region = reach(point, screen)
+                val short = Tree.under(screen, region, long = false)
+                assess((short + Tree.under(screen, region, long = true)).distinct(), region, screen)
             }
         } else {
             at(point, Press.LONG in presses, screen)
         }
+
+    /**
+     * The cells a touch at [point] may go down in on [screen]'s display: on each axis
+     * [ScreenPixels.reach] when the screen says how its display takes touches, else
+     * [unknownReachCells] either way, within the screen.
+     */
+    private fun reach(
+        point: Aim.Point,
+        screen: ScreenSnapshot,
+    ): Bounds {
+        val touch = screen.touch
+        val (across, down) =
+            if (touch == null) {
+                around(point.x, unknownReachCells) to around(point.y, unknownReachCells)
+            } else {
+                ScreenPixels.reach(point.x, touch.widthPx) to ScreenPixels.reach(point.y, touch.heightPx)
+            }
+        return Bounds(across.first, down.first, across.last, down.last)
+    }
 
     /**
      * What Enter on [screen] presses: the focused control, as a tap by ref on it ([activation]);
@@ -157,14 +186,15 @@ internal class Risks(
         element: UiElement,
         screen: ScreenSnapshot,
     ): List<String> =
-        (controls.shown(element, screen) + drawnAt(Geometry.center(element.bounds), screen).texts).distinct()
+        (controls.shown(element, screen) + drawnAt(Geometry.cell(Geometry.center(element.bounds)), screen).texts)
+            .distinct()
 
-    /** The OCR lines at [point] ([Evidence.drawnAt]) and what they say, collected once per point. */
+    /** The OCR lines in [region] ([Evidence.drawnAt]) and what they say, collected once per region. */
     private fun drawnAt(
-        point: Aim.Point,
+        region: Bounds,
         screen: ScreenSnapshot,
     ): Drawn =
-        drawn.of(screen).computeIfAbsent(point) {
+        drawn.of(screen).computeIfAbsent(region) {
             Work.points.increment()
             val texts = Evidence.drawnAt(it, screen)
             Drawn(texts, controls.said(texts, screen))
@@ -172,10 +202,10 @@ internal class Risks(
 
     private fun assess(
         candidates: List<UiElement>,
-        point: Aim.Point?,
+        region: Bounds?,
         screen: ScreenSnapshot,
     ): Assessment {
-        val drawn = if (point == null) NOTHING_DRAWN else drawnAt(point, screen)
+        val drawn = if (region == null) NOTHING_DRAWN else drawnAt(region, screen)
         Work.judged.add(candidates.size.toLong())
         val judged = candidates.map { Reached(it, controls.risk(it, drawn.said, screen)) }
         val riskiest = judged.maxWithOrNull(byRisk)
@@ -201,10 +231,16 @@ internal data class Reached(
     val sends: Boolean = hit?.sends == true
 }
 
+/** The cells [cells] either way of [cell], within the screen. */
+private fun around(
+    cell: Int,
+    cells: Int,
+): IntRange = (cell - cells).coerceAtLeast(0)..(cell + cells).coerceAtMost(ScreenCoordinates.MAX)
+
 /** [hit] as the risk of activating an element. */
 private fun asRisk(hit: Hit): ElementRisk = ElementRisk(hit.kind, hit.matched)
 
-/** The OCR lines at a point and what they say. */
+/** The OCR lines in a region and what they say. */
 private class Drawn(
     val texts: List<String>,
     val said: Said,
@@ -216,14 +252,15 @@ private val NOTHING_DRAWN = Drawn(emptyList(), NOTHING_SAID)
 /** The text evidence on a control. */
 internal object Evidence {
     /**
-     * What [element] shows: what it shows itself ([shown]) and the OCR lines at [point]. Inside a
-     * container that takes no click, only the point counts.
+     * What [element] shows: what it shows itself ([shown]) and the OCR lines at [point]'s cell.
+     * Inside a container that takes no click, only the point counts.
      */
     fun of(
         element: UiElement,
         point: Aim.Point?,
         screen: ScreenSnapshot,
-    ): List<String> = (shown(element, screen) + if (point == null) emptyList() else drawnAt(point, screen)).distinct()
+    ): List<String> =
+        (shown(element, screen) + if (point == null) emptyList() else drawnAt(Geometry.cell(point), screen)).distinct()
 
     /**
      * What [element] shows itself: its name, the names in its content ([Elements.content]), and,
@@ -246,14 +283,14 @@ internal object Evidence {
         return (own + inside).distinct()
     }
 
-    /** The OCR lines at [point]. */
+    /** The OCR lines with a cell in [region]. */
     fun drawnAt(
-        point: Aim.Point,
+        region: Bounds,
         screen: ScreenSnapshot,
     ): List<String> {
         val lines = screen.ocr.orEmpty()
         Work.ocr.add(lines.size.toLong())
-        return lines.filter { Geometry.contains(it.bounds, point.x, point.y) }.map { it.text }
+        return lines.filter { Geometry.meet(it.bounds, region) }.map { it.text }
     }
 }
 

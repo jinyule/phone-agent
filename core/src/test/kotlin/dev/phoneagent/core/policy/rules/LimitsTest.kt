@@ -243,11 +243,11 @@ class LimitsTest {
         val a = el("e2", "甲", bounds = box(100, 100, 300, 300)).copy(parent = ElementRef("e1"))
         val b = el("e3", "乙", bounds = box(100, 100, 400, 400)).copy(parent = ElementRef("e1"))
         val inA = el("e4", "丙", bounds = box(150, 150, 250, 250)).copy(parent = ElementRef("e2"))
-        assertEquals(listOf(a, b), Tree.under(screen(card, a, b), 120, 120, long = false))
-        assertEquals(listOf(inA, b), Tree.under(screen(card, a, b, inA), 160, 160, long = false))
+        assertEquals(listOf(a, b), Tree.under(screen(card, a, b), box(120, 120, 120, 120), long = false))
+        assertEquals(listOf(inA, b), Tree.under(screen(card, a, b, inA), box(160, 160, 160, 160), long = false))
         // Elements that take no click: the smallest there.
         val plain = el("e5", role = ElementRole.IMAGE, bounds = box(0, 600, 100, 700), states = emptySet())
-        assertEquals(listOf(plain), Tree.under(screen(plain), 50, 650, long = false))
+        assertEquals(listOf(plain), Tree.under(screen(plain), box(50, 650, 50, 650), long = false))
     }
 
     @Test

@@ -116,6 +116,27 @@ class PolicyTuningTest {
         assertEquals(365, PolicyTuning(longPressMarginMs = 365).longPressMarginMs)
     }
 
+    @Test
+    fun `a touch on a screen that does not say its display is judged 4 cells either way, at most 16`() {
+        val errors =
+            listOf(-1, 17).map { v ->
+                assertThrows<IllegalArgumentException>("$v") { PolicyTuning(unknownReachCells = v) }.message
+            }
+        assertEquals(
+            listOf(
+                "PolicyTuning.unknownReachCells must be in 0..16, got -1",
+                "PolicyTuning.unknownReachCells must be in 0..16, got 17",
+            ),
+            errors,
+        )
+        assertEquals(
+            listOf(4, 0, 16),
+            listOf(PolicyTuning(), PolicyTuning(unknownReachCells = 0), PolicyTuning(unknownReachCells = 16)).map {
+                it.unknownReachCells
+            },
+        )
+    }
+
     @ParameterizedTest(name = "{0}")
     @ValueSource(ints = [0, -1, 1001])
     fun `a length outside 1 to 1000 fails, naming the field`(value: Int) {
@@ -193,6 +214,7 @@ class PolicyTuningTest {
             longPressMs = 401,
             longPressMarginMs = 101,
             gestureFrameMs = 35,
+            unknownReachCells = 5,
         )
 
     @Test
@@ -217,6 +239,7 @@ class PolicyTuningTest {
                 "longPressMs" to 401,
                 "longPressMarginMs" to 101,
                 "gestureFrameMs" to 35,
+                "unknownReachCells" to 5,
             ).toList(),
             changed.byName().toList(),
         )
@@ -225,7 +248,8 @@ class PolicyTuningTest {
         val declared = Regex("""(\w+)=""").findAll(changed.toString()).map { it.groupValues[1] }.toList()
         assertEquals(declared, changed.byName().keys.toList())
         assertEquals(
-            lengths.keys + distances.keys + limits.keys + durations.keys + "longPressMarginMs" + "gestureFrameMs",
+            lengths.keys + distances.keys + limits.keys + durations.keys + "longPressMarginMs" + "gestureFrameMs" +
+                "unknownReachCells",
             PolicyTuning().byName().keys,
         )
     }

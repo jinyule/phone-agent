@@ -8,8 +8,9 @@ import kotlinx.serialization.Serializable
  * display; metadata, not shown to the model. Construction (and decoding) fails with
  * [IllegalArgumentException] naming the value out of range.
  *
- * @property widthPx the display's width in pixels, in its rotation when read.
- * @property heightPx the display's height in pixels.
+ * @property widthPx the display's width in pixels, in its rotation when read; at least
+ *   [MIN_SIDE_PX], the smallest display a port drives.
+ * @property heightPx the display's height in pixels, at least [MIN_SIDE_PX].
  * @property touchSlopPx how far a touch may move and still press, in pixels: Android's
  *   `ViewConfiguration.getScaledTouchSlop` on that display (8 dp unless the device changes it).
  * @property longPressTimeoutMs how long a touch is held before it long-presses:
@@ -23,8 +24,20 @@ public data class TouchSurface(
     val longPressTimeoutMs: Int,
 ) {
     init {
-        require(widthPx > 0 && heightPx > 0) { "TouchSurface size must be positive, got ${widthPx}x$heightPx" }
+        require(widthPx >= MIN_SIDE_PX && heightPx >= MIN_SIDE_PX) {
+            "TouchSurface size must be at least $MIN_SIDE_PX px a side, got ${widthPx}x$heightPx"
+        }
         require(touchSlopPx >= 0) { "TouchSurface.touchSlopPx must be >= 0, got $touchSlopPx" }
         require(longPressTimeoutMs > 0) { "TouchSurface.longPressTimeoutMs must be > 0, got $longPressTimeoutMs" }
+    }
+
+    /** Constants. */
+    public companion object {
+        /**
+         * The fewest pixels on a side: the smallest display a port drives. On an axis this short a
+         * pixel is 16 cells, and the policy judges a touch by every cell the pixel it goes down
+         * on may be in ([ScreenPixels.reach]).
+         */
+        public const val MIN_SIDE_PX: Int = 64
     }
 }

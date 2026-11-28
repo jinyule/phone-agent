@@ -70,19 +70,25 @@ class ElementsTest {
         val big = el("e1", "卡片", bounds = box(0, 0, 999, 500))
         val small = el("e2", "按钮", bounds = box(100, 100, 200, 200))
         val tinyText = el("e3", "字", ElementRole.TEXT, box(110, 110, 150, 150), emptySet())
-        assertEquals(listOf(small, big), Tree.under(screen(big, small, tinyText), 120, 120, long = false))
-        assertEquals(listOf(small, big), Tree.under(screen(small, big), 120, 120, long = false))
+        assertEquals(
+            listOf(small, big),
+            Tree.under(screen(big, small, tinyText), box(120, 120, 120, 120), long = false),
+        )
+        assertEquals(listOf(small, big), Tree.under(screen(small, big), box(120, 120, 120, 120), long = false))
         // Inside the card in the tree: the inner one takes the touch.
         val inner = small.copy(parent = ElementRef("e1"))
-        assertEquals(listOf(inner), Tree.under(screen(big, inner), 120, 120, long = false))
+        assertEquals(listOf(inner), Tree.under(screen(big, inner), box(120, 120, 120, 120), long = false))
         // An overlapping control that is not its ancestor still may take the touch.
         val overlay = el("e6", "浮层", bounds = box(50, 50, 300, 300))
-        assertEquals(listOf(inner, overlay), Tree.under(screen(big, inner, overlay), 120, 120, long = false))
+        assertEquals(
+            listOf(inner, overlay),
+            Tree.under(screen(big, inner, overlay), box(120, 120, 120, 120), long = false),
+        )
         val image = el("e4", role = ElementRole.IMAGE, bounds = box(0, 600, 999, 999), states = emptySet())
         val badge = el("e5", role = ElementRole.IMAGE, bounds = box(0, 600, 100, 700), states = emptySet())
-        assertEquals(listOf(badge), Tree.under(screen(image, badge), 50, 650, long = false))
-        assertEquals(listOf(badge), Tree.under(screen(badge, image), 50, 650, long = false))
-        assertEquals(emptyList<Any>(), Tree.under(screen(big), 500, 800, long = false))
+        assertEquals(listOf(badge), Tree.under(screen(image, badge), box(50, 650, 50, 650), long = false))
+        assertEquals(listOf(badge), Tree.under(screen(badge, image), box(50, 650, 50, 650), long = false))
+        assertEquals(emptyList<Any>(), Tree.under(screen(big), box(500, 800, 500, 800), long = false))
     }
 
     @Test
@@ -119,12 +125,15 @@ class ElementsTest {
         val off = row.copy(states = long + ElementState.DISABLED)
         assertNull(Tree.clickTarget(button, long = true, screen(off, button)))
         // At a point: the innermost one that takes the touch; held, a clickable one clicks when let go.
-        assertEquals(listOf(button), Tree.under(s, 100, 350, long = true))
+        assertEquals(listOf(button), Tree.under(s, box(100, 350, 100, 350), long = true))
         val alone = el("e3", "图片", bounds = box(600, 300, 999, 400), states = long)
         val cancel = el("e4", "取消", bounds = box(650, 320, 750, 380))
-        assertEquals(listOf(cancel, alone), Tree.under(screen(alone, cancel), 700, 350, long = true))
-        assertEquals(listOf(cancel), Tree.under(screen(alone, cancel), 700, 350, long = false))
-        assertEquals(listOf(cancel), Tree.under(screen(alone.copy(states = off.states), cancel), 700, 350, long = true))
+        assertEquals(listOf(cancel, alone), Tree.under(screen(alone, cancel), box(700, 350, 700, 350), long = true))
+        assertEquals(listOf(cancel), Tree.under(screen(alone, cancel), box(700, 350, 700, 350), long = false))
+        assertEquals(
+            listOf(cancel),
+            Tree.under(screen(alone.copy(states = off.states), cancel), box(700, 350, 700, 350), long = true),
+        )
     }
 
     @Test
