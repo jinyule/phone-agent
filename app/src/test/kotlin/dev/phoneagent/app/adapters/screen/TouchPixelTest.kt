@@ -112,7 +112,7 @@ class TouchPixelTest {
                         key: SystemKey,
                     ): Boolean = false
                 }
-            host.acceptGestures = false
+            host.gestureAnswer = GestureAnswer.REFUSED
             val port = mainPort(host, injector = injector)
             host.show(welcome)
             val planned = port.snapshot()

@@ -133,7 +133,7 @@ internal class Actuator(
     /**
      * Taps (or long-presses) the pixel [point] with a gesture, after [look] found it still
      * reaches what was checked there, just before the touch and again before the helper makes it
-     * for a gesture the system did not complete.
+     * for a gesture the system refused.
      */
     suspend fun tapAt(
         point: PixelPoint,
@@ -237,11 +237,15 @@ internal class Actuator(
         }
 
     /**
-     * Makes [stroke] by the first level that takes it: an accessibility gesture, else the helper.
-     * A [look] is taken just before the first level, and again before the helper makes a stroke
-     * the system did not complete as a gesture: one that finds the touch would no longer reach
-     * what was checked makes no touch. A gesture the system cancelled made no tap, so the result
-     * is [Result.Stale]; one that did not end in time may have, so the result says so.
+     * Makes [stroke] by the first level that takes it: an accessibility gesture, else the helper;
+     * on the agent display, the helper only. A [look] is taken just before the first level. The
+     * gesture goes by the system's answer ([GestureAnswer]):
+     * - completed, it is done;
+     * - refused, nothing was sent: [look] is taken again, and one that finds the touch would no
+     *   longer reach what was checked makes no touch ([Result.Stale]); else the helper makes it;
+     * - cancelled after the system took it, or not answered within the stroke's time and
+     *   [ScreenTimings.gestureSlackMs], it may have happened: it is never made again, and the
+     *   result says so ([Result.NotDone]).
      */
     private suspend fun gesture(
         stroke: Stroke,
@@ -251,21 +255,40 @@ internal class Actuator(
         val start = stroke.points.first()
         val held = if (ownAt(start)) Result.Refused else look.at(start)?.let { stale(what, start, it) }
         if (held != null) return held
-        // The agent display takes no accessibility gesture, only the helper's injection.
-        val sent =
+        // The agent display takes no accessibility gesture, only the helper's injection: nothing
+        // is sent, as for a refused one.
+        val answer =
             if (agentDisplay) {
-                false
+                GestureAnswer.REFUSED
             } else {
                 withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
                     host.dispatchStrokes(displayId, listOf(stroke))
                 }
             }
-        val again = if (sent != true && !agentDisplay && injector != null) look.at(start) else null
+        // On the agent display nothing came in between since the look just taken.
+        val again = if (answer == GestureAnswer.REFUSED && !agentDisplay) look.at(start) else null
         return when {
-            sent == true -> Result.Done(Via.GESTURE)
-            again != null -> notMadeAgain(what, start, again, timedOut = sent == null)
-            injector?.stroke(displayId, stroke) == true -> Result.Done(Via.INJECTED)
-            else -> notInjected(what, agentDisplay, helper = injector != null)
+            answer == GestureAnswer.COMPLETED -> {
+                Result.Done(Via.GESTURE)
+            }
+
+            answer == GestureAnswer.CANCELLED -> {
+                mayHaveHappened(
+                    "the system cancelled the $what gesture after taking it",
+                )
+            }
+
+            answer == null -> {
+                mayHaveHappened("the $what gesture did not end in time")
+            }
+
+            again != null -> {
+                stale(what, start, again)
+            }
+
+            else -> {
+                injected(injector, displayId, stroke, what, agentDisplay)
+            }
         }
     }
 
@@ -289,24 +312,27 @@ internal class Actuator(
 }
 
 /**
- * A [what] the system did not complete as a gesture, not made by the helper since what lies at
- * [at] changed ([reason]): stale when the system cancelled it, as it made no touch; when it
- * [timedOut], it may have happened, and the result says so.
+ * [stroke] made on [displayId] by the [helper], when there is one; [what] it is, on the agent
+ * display when [agentDisplay].
  */
-private fun notMadeAgain(
+private suspend fun injected(
+    helper: InputInjector?,
+    displayId: Int,
+    stroke: Stroke,
     what: String,
-    at: PixelPoint,
-    reason: StaleReason,
-    timedOut: Boolean,
+    agentDisplay: Boolean,
 ): Actuator.Result =
-    if (timedOut) {
-        Actuator.Result.NotDone(
-            "the $what gesture did not end in time, so it may have happened; what lies at that " +
-                "point changed since, so it was not made again. Look at the screen before trying again",
-        )
+    if (helper?.stroke(displayId, stroke) == true) {
+        Actuator.Result.Done(Actuator.Via.INJECTED)
     } else {
-        stale(what, at, reason)
+        notInjected(what, agentDisplay, helper = helper != null)
     }
+
+/** A gesture that may have happened, for the reason [why] says: it is not made again. */
+private fun mayHaveHappened(why: String): Actuator.Result.NotDone =
+    Actuator.Result.NotDone(
+        "$why, so it may have happened; it was not made again. Look at the screen before trying again",
+    )
 
 /**
  * A [what] neither the system nor the helper made, on the agent display when [agentDisplay];

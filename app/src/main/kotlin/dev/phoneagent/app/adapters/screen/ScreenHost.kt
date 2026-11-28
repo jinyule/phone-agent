@@ -55,13 +55,14 @@ internal interface ScreenHost {
     val userTaps: UserTaps
 
     /**
-     * Dispatches one gesture made of [strokes] on [displayId]. Returns `true` when the system
-     * reports it completed, `false` when it was rejected or cancelled.
+     * Dispatches one gesture made of [strokes] on [displayId] and waits for the system's answer. A
+     * caller that stops waiting (a timeout) does not cancel a gesture the system took: it goes on,
+     * and its answer is dropped.
      */
     suspend fun dispatchStrokes(
         displayId: Int,
         strokes: List<Stroke>,
-    ): Boolean
+    ): GestureAnswer
 
     /** `AccessibilityService.performGlobalAction`; acts on the focused display. */
     fun performGlobalAction(action: Int): Boolean
@@ -93,6 +94,22 @@ internal interface ScreenHost {
      * the caller was cancelled is removed again.
      */
     suspend fun showProbeWindow(displayId: Int): ProbeOverlay
+}
+
+/** How the system answered a gesture ([ScreenHost.dispatchStrokes]). */
+internal enum class GestureAnswer {
+    /** It reports the gesture completed. */
+    COMPLETED,
+
+    /** It did not take the gesture (`dispatchGesture` answered `false`): nothing was sent. */
+    REFUSED,
+
+    /**
+     * It took the gesture, then reports it cancelled: what was sent before, the touch going down
+     * included, may have reached the app. A gesture the system took but never started is answered
+     * so too; the two are not told apart.
+     */
+    CANCELLED,
 }
 
 /** What [ScreenHost.showProbeWindow] did. */

@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.GestureAnswer
 import dev.phoneagent.app.adapters.screen.PixelPoint
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.Screenshot
@@ -19,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -166,20 +168,32 @@ class ServiceScreenHostTest {
             assertEquals(100, described.duration)
             assertTrue(described.path.let { !it.isEmpty && it !== Path() })
             dispatch.callback().onCompleted(dispatch.description())
-            assertEquals(true, result.await())
+            assertEquals(GestureAnswer.COMPLETED, result.await())
         }
 
     @Test
-    fun aRejectedOrCancelledGestureIsReported() =
+    fun aGestureTheSystemCancelsAfterTakingItIsToldFromOneItRefused() =
         runTest {
             val stroke = Stroke(listOf(PixelPoint(10f, 20f)), startMs = 0, durationMs = 50)
             val cancelled = async(start = CoroutineStart.UNDISPATCHED) { host.dispatchStrokes(0, listOf(stroke)) }
             val dispatch = shadowOf(service).gesturesDispatched.single()
             dispatch.callback().onCancelled(dispatch.description())
-            assertEquals(false, cancelled.await())
+            assertEquals(GestureAnswer.CANCELLED, cancelled.await())
 
             shadowOf(service).setCanDispatchGestures(false)
-            assertEquals(false, host.dispatchStrokes(0, listOf(stroke)))
+            assertEquals(GestureAnswer.REFUSED, host.dispatchStrokes(0, listOf(stroke)))
+        }
+
+    @Test
+    fun aGestureNobodyWaitsForAnyMoreGoesOn() =
+        runTest {
+            val stroke = Stroke(listOf(PixelPoint(10f, 20f)), startMs = 0, durationMs = 50)
+
+            assertNull(withTimeoutOrNull(1_000) { host.dispatchStrokes(0, listOf(stroke)) })
+            val dispatch = shadowOf(service).gesturesDispatched.single()
+            // Its answer comes after the wait: it is dropped, and no other gesture cancels this one.
+            dispatch.callback().onCompleted(dispatch.description())
+            assertEquals(1, shadowOf(service).gesturesDispatched.size)
         }
 
     @Test

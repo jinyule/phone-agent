@@ -19,7 +19,8 @@ import org.robolectric.Shadows.shadowOf
 /**
  * Just before a touch is made, after it was checked against the read the action began with, the
  * window it would go to is looked at once more, and again before the helper makes a touch the
- * system did not complete as a gesture: a window come up over the point in between gets no touch.
+ * system refused as a gesture: a window come up over the point in between gets no touch. How
+ * each answer of the system goes is pinned in [MainGestureAnswerTest].
  */
 @RunWith(AndroidJUnit4::class)
 class LastLookTest {
@@ -68,19 +69,20 @@ class LastLookTest {
 
     /**
      * Plans a tap on the label, then taps it at the point ([atPoint]) or by ref, with [setup] done
-     * on the port's host first.
+     * on the port's host first, on a port with the helper when [helper].
      */
     private suspend fun TestScope.tap(
         atPoint: Boolean,
+        helper: Boolean = true,
         setup: () -> Unit,
     ): Tapped {
         host.gestures.clear()
         injected.clear()
         host.onEvents = {}
         host.onGesture = {}
-        host.acceptGestures = true
+        host.gestureAnswer = GestureAnswer.COMPLETED
         host.gestureAnswerMs = 0
-        val port = mainPort(host, injector = injector)
+        val port = mainPort(host, injector = injector.takeIf { helper })
         host.show(node("android.widget.TextView", Rect(0, 100, 1000, 200)) { text = "Welcome" })
         port.snapshot()
         host.show(label())
@@ -104,19 +106,25 @@ class LastLookTest {
 
     private fun keyboardAfterTheCheck() = afterTheCheck(::keyboard)
 
-    /** The system cancels the gesture, after which another app's window lies over the point. */
-    private fun cancelledThenPopup() {
-        host.acceptGestures = false
+    /** The system refuses the gesture: nothing was sent. */
+    private fun refused() {
+        host.gestureAnswer = GestureAnswer.REFUSED
+    }
+
+    /** The system refuses the gesture, after which another app's window lies over the point. */
+    private fun refusedThenPopup() {
+        refused()
         host.onGesture = { host.show(label(), extra = listOf(popup())) }
     }
 
-    /**
-     * The gesture is not answered within its time, and another app's window lies over the point
-     * after it: the window may be its doing.
-     */
-    private fun lateThenPopup() {
+    /** The system takes the gesture, then cancels it. */
+    private fun cancelled() {
+        host.gestureAnswer = GestureAnswer.CANCELLED
+    }
+
+    /** The gesture is not answered within its time. */
+    private fun late() {
         host.gestureAnswerMs = 60_000
-        host.onGesture = { host.show(label(), extra = listOf(popup())) }
     }
 
     private fun describe(status: ActionOutcome.Status): String =
@@ -130,7 +138,7 @@ class LastLookTest {
     @Test
     fun aWindowComingUpAfterTheCheckGetsNoTouch() =
         runTest {
-            val seen = listOf(true, false).map { tap(it, ::popupAfterTheCheck) }
+            val seen = listOf(true, false).map { tap(it, setup = ::popupAfterTheCheck) }
 
             assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 0, 0, false) }, seen)
         }
@@ -138,38 +146,9 @@ class LastLookTest {
     @Test
     fun theKeyboardComingUpAfterTheCheckGetsNoTouch() =
         runTest {
-            val seen = listOf(true, false).map { tap(it, ::keyboardAfterTheCheck) }
+            val seen = listOf(true, false).map { tap(it, setup = ::keyboardAfterTheCheck) }
 
             assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD), 0, 0, false) }, seen)
-        }
-
-    @Test
-    fun theHelperMakesNoTouchAfterACancelledGestureWhenAWindowCameUp() =
-        runTest {
-            val seen = listOf(true, false).map { tap(it, ::cancelledThenPopup) }
-
-            assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 1, 0, false) }, seen)
-        }
-
-    @Test
-    fun theHelperMakesTheTouchAfterACancelledGestureWhenNothingCameUp() =
-        runTest {
-            val seen = listOf(true, false).map { tap(it) { host.acceptGestures = false } }
-
-            assertEquals(List(2) { Tapped(ActionOutcome.Status.Ok, 1, 1, true) }, seen)
-        }
-
-    @Test
-    fun aGestureNotAnsweredInTimeMayHaveHappenedAndIsNotMadeAgainWhenAWindowCameUp() =
-        runTest {
-            val seen = listOf(true, false).map { tap(it, ::lateThenPopup) }
-
-            val failed =
-                ActionOutcome.Status.Failed(
-                    "the tap gesture did not end in time, so it may have happened; what lies at that point " +
-                        "changed since, so it was not made again. Look at the screen before trying again",
-                )
-            assertEquals(List(2) { Tapped(failed, 1, 0, true) }, seen)
         }
 
     /**
@@ -181,13 +160,21 @@ class LastLookTest {
         runTest {
             val cases =
                 listOf(
-                    "another app's window comes up after the check" to ::popupAfterTheCheck,
-                    "the keyboard comes up after the check" to ::keyboardAfterTheCheck,
-                    "the system cancels the gesture and another app's window comes up" to ::cancelledThenPopup,
-                    "the gesture is not answered in time and another app's window comes up" to ::lateThenPopup,
+                    Triple("another app's window comes up after the check", true, ::popupAfterTheCheck),
+                    Triple("the keyboard comes up after the check", true, ::keyboardAfterTheCheck),
+                    Triple(
+                        "the system refuses the gesture and another app's window comes up",
+                        true,
+                        ::refusedThenPopup,
+                    ),
+                    Triple("the system refuses the gesture and there is no helper", false, ::refused),
+                    Triple("the system takes the gesture, then cancels it", true, ::cancelled),
+                    Triple("the gesture is not answered in time", true, ::late),
                 )
             val lines =
-                cases.map { (what, setup) -> "tap a point; $what: ${describe(tap(atPoint = true, setup).status)}" }
+                cases.map { (what, helper, setup) ->
+                    "tap a point; $what: ${describe(tap(atPoint = true, helper, setup).status)}"
+                }
 
             AppGolden.assertMatches("main-display/last-look.expected.txt", lines.joinToString("\n"))
         }

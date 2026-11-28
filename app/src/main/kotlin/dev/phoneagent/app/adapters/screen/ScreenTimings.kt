@@ -14,7 +14,8 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property tapMs how long a tap gesture holds.
  * @property longPressMs how long a long-press gesture holds.
  * @property scrollSwipeMs duration of the swipe that replaces a refused scroll action.
- * @property gestureSlackMs extra time after a gesture's duration before an unanswered dispatch counts as failed.
+ * @property gestureSlackMs extra time after a gesture's duration before an unanswered dispatch counts as not
+ *   answered in time: it may have happened, and it is not made again.
  * @property clickUncertainMs a node click answered `false` after at least this long is taken as the
  *   platform's timeout: the press is reported as one that may have run, not as one the app
  *   refused (neither is repeated with a gesture); below the platform's 5 s interaction timeout.

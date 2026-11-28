@@ -166,7 +166,7 @@ class ActuatorTest {
     @Test
     fun aRejectedGestureFallsBackToTheInjectorWhenThereIsOne() =
         runTest {
-            host.acceptGestures = false
+            host.gestureAnswer = GestureAnswer.REFUSED
             val injector = RecordingInjector(accept = true)
 
             assertEquals(

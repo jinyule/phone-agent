@@ -10,6 +10,7 @@ import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.APP
 import dev.phoneagent.app.adapters.screen.AndroidScreen
 import dev.phoneagent.app.adapters.screen.FakeHost
+import dev.phoneagent.app.adapters.screen.GestureAnswer
 import dev.phoneagent.app.adapters.screen.HelperInput
 import dev.phoneagent.app.adapters.screen.ImeConnection
 import dev.phoneagent.app.adapters.screen.InputInjector
@@ -262,7 +263,7 @@ class MainDisplaySampleTest {
             override suspend fun dispatchStrokes(
                 displayId: Int,
                 strokes: List<Stroke>,
-            ): Boolean = fake.dispatchStrokes(displayId, strokes)
+            ): GestureAnswer = fake.dispatchStrokes(displayId, strokes)
 
             override fun performGlobalAction(action: Int): Boolean = fake.performGlobalAction(action)
 

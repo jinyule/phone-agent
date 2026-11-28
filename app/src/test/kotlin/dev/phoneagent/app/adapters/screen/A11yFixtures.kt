@@ -92,7 +92,10 @@ internal class FakeHost(
     val flow = MutableSharedFlow<A11yEvent>(extraBufferCapacity = 64)
     val gestures = ArrayList<Pair<Int, List<Stroke>>>()
     val globalActions = ArrayList<Int>()
-    var acceptGestures = true
+
+    /** How the system answers a gesture, after [gestureAnswerMs]. */
+    var gestureAnswer = GestureAnswer.COMPLETED
+
     var acceptGlobal = true
     var shot: Screenshot = Screenshot.Failed(0)
 
@@ -129,11 +132,11 @@ internal class FakeHost(
     override suspend fun dispatchStrokes(
         displayId: Int,
         strokes: List<Stroke>,
-    ): Boolean {
+    ): GestureAnswer {
         gestures += displayId to strokes
         onGesture()
         delay(gestureAnswerMs)
-        return acceptGestures
+        return gestureAnswer
     }
 
     override fun performGlobalAction(action: Int): Boolean {
