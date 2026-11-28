@@ -77,6 +77,9 @@ public data class ActionOutcome(
     /**
      * Why a ref planned on an earlier snapshot was not found again ([Status.StaleRef]). [hint] is
      * what the model is told, in English, with the target as "it"; it quotes nothing of the screen.
+     * KEYBOARD is told otherwise: tool results tell of the keyboard in words of their own, at a
+     * point or at an element, so its hint only describes it (logs, tests) and never reaches the
+     * model.
      */
     @Serializable
     public enum class StaleReason(
@@ -122,7 +125,7 @@ public data class ActionOutcome(
          * screen it was planned on showed there: the policy judges what lies under the keyboard,
          * never its keys.
          */
-        KEYBOARD("the soft keyboard covers it, so a touch would press a key; type with phone_type instead"),
+        KEYBOARD("the soft keyboard covers it, so a touch would press a key"),
     }
 
     /** Observed effect of the action. */
