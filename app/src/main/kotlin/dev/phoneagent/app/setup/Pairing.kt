@@ -3,12 +3,10 @@ package dev.phoneagent.app.setup
 import android.util.Log
 import dev.phoneagent.app.adb.PairingOutcome
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -161,7 +159,9 @@ internal class Pairing(
      * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
      * finds within its wait. `null` when it paired, or when another submit paired after this one
      * was sent: then nothing is tried, searched for or changed. Else the problem, which [state]
-     * shows too.
+     * shows too. A try that is cancelled, or that throws an [Error] (one the client lets out, such
+     * as a class the ROM lacks), leaves the stage where the search stands, and that goes on to the
+     * caller; nothing is kept in [note] for it.
      */
     suspend fun submit(
         code: PairingDigits,
@@ -171,12 +171,13 @@ internal class Pairing(
         return oneAtATime.withLock {
             if (successes != sent) return@withLock null
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
+            var ended = false
             val problem =
                 try {
-                    tried(code, port)
+                    tried(code, port).also { ended = true }
                 } finally {
-                    // Cancelled: this try did not end, and none is under way any more.
-                    if (!currentCoroutineContext().isActive) endStage { copy(stage = it) }
+                    // Cancelled, or an Error went through: this try did not end, and none is under way any more.
+                    if (!ended) endStage { copy(stage = it) }
                 }
             if (problem == null) {
                 successes++
