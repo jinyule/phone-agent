@@ -47,33 +47,38 @@ style:
       - value: 'kotlin.io.println'
         reason: 'core has no stdout; record a session event or use the logger port.'
   # Once the app holds WRITE_SECURE_SETTINGS, any of its code could change secure settings: only
-  # the setup may (design §10.3). Its tests set the settings up as the system would. The settings
-  # provider's own ContentResolver.call is forbidden too. Known gap: ContentResolver.insert and
-  # update are not, as this rule cannot tell a settings URI from another provider's (ADR
-  # 2026-11-14-onboarding, decision 3). canary/expected-rules.txt lists each method on its own.
+  # the setup may (design §10.3), and only through SecureSettings.kt (AndroidSecureSettings), the
+  # one file exempt. Its tests set the settings up as the system would. The settings provider's
+  # own call is forbidden too, on a ContentResolver and on a ContentProviderClient, for any
+  # authority. Known gap: the generic provider methods (insert, update, delete, bulkInsert,
+  # applyBatch, on either) are not, as this rule matches a method's name and cannot tell a
+  # settings URI from another provider's (ADR 2026-11-14-onboarding, decision 3); nor is a call
+  # made by reflection. canary/expected-rules.txt lists each method on its own.
   ForbiddenMethodCall/secureSettings:
     active: true
     includes: ['**/app/src/main/**', '**/app/src/debug/**', '**/app/src/release/**', '**/config/detekt/canary/**']
-    excludes: ['**/app/src/main/kotlin/dev/phoneagent/app/setup/**']
+    excludes: ['**/app/src/main/kotlin/dev/phoneagent/app/setup/SecureSettings.kt']
     methods:
       - value: 'android.provider.Settings.Secure.putString'
-        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+        reason: 'Only SecureSettings.kt in app.setup writes secure settings.'
       - value: 'android.provider.Settings.Secure.putInt'
-        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+        reason: 'Only SecureSettings.kt in app.setup writes secure settings.'
       - value: 'android.provider.Settings.Secure.putLong'
-        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+        reason: 'Only SecureSettings.kt in app.setup writes secure settings.'
       - value: 'android.provider.Settings.Secure.putFloat'
-        reason: 'Only app.setup writes secure settings, through SecureSettings.'
+        reason: 'Only SecureSettings.kt in app.setup writes secure settings.'
       - value: 'android.provider.Settings.Global.putString'
-        reason: 'Only app.setup writes global settings.'
+        reason: 'Only SecureSettings.kt in app.setup writes global settings.'
       - value: 'android.provider.Settings.Global.putInt'
-        reason: 'Only app.setup writes global settings.'
+        reason: 'Only SecureSettings.kt in app.setup writes global settings.'
       - value: 'android.provider.Settings.Global.putLong'
-        reason: 'Only app.setup writes global settings.'
+        reason: 'Only SecureSettings.kt in app.setup writes global settings.'
       - value: 'android.provider.Settings.Global.putFloat'
-        reason: 'Only app.setup writes global settings.'
+        reason: 'Only SecureSettings.kt in app.setup writes global settings.'
       - value: 'android.content.ContentResolver.call'
-        reason: 'The settings provider is written through call; only app.setup writes settings.'
+        reason: 'The settings provider is written through call; only SecureSettings.kt writes settings.'
+      - value: 'android.content.ContentProviderClient.call'
+        reason: 'The settings provider is written through call, also on a client; only SecureSettings.kt writes settings.'
   MagicNumber:
     ignoreAnnotated: ['Composable', 'Preview']
   UnusedPrivateFunction:

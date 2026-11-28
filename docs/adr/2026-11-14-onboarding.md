@@ -58,7 +58,9 @@ WP15 分三段交付：
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里（D13）。**
-   - `Settings.Secure.put*` 和 `Settings.Global.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 的文件放开（B 段加，带 canary）。设置 provider 自己的 `ContentResolver.call` 也禁掉；canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。已知缺口：`ContentResolver.insert/update` 没禁，规则按方法名匹配，分不出写的是不是设置的 URI，这一类只能靠评审。
+   - `Settings.Secure.put*` 和 `Settings.Global.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。
+   - 已知缺口：通用的 provider 方法（`insert`、`update`、`delete`、`bulkInsert`、`applyBatch`，`ContentResolver` 和 `ContentProviderClient` 上的都算）没禁。规则按方法名匹配，分不出写的是不是设置的 URI。经反射的调用也拦不住。这两类只能靠评审。
    - `APP_CLASS_BOUNDARIES` 规定：
      - `app.setup` 可以引用 `app.adb`，但不直接引用 `core.adb`；
      - 来自 `app.setup` 及其子包以外的引用，只能是设置的界面（`ui.setup`）、`MainActivity`，以及之后登记的启动点；

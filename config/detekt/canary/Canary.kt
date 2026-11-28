@@ -52,16 +52,21 @@ internal fun elseBranch(light: Light): Int = when (light) {
     else -> 2
 }
 
-// Outside app.setup, no code writes a secure or global setting (design §10.3): each way to, one
-// finding each (expected-rules.txt names them one by one). The last is the settings provider's
-// own call, under Settings.*.put*.
-internal fun secureWrites(resolver: android.content.ContentResolver): List<Any?> =
+// Outside SecureSettings.kt, no code writes a secure or global setting (design §10.3): each way
+// to, one finding each (expected-rules.txt names them one by one). The last two are the settings
+// provider's own call, under Settings.*.put*: on the resolver, and on a client of the provider (as
+// acquireContentProviderClient gives one).
+internal fun secureWrites(
+    resolver: android.content.ContentResolver,
+    client: android.content.ContentProviderClient,
+): List<Any?> =
     listOf(
         android.provider.Settings.Secure.putString(resolver, "enabled_accessibility_services", "x"),
         android.provider.Settings.Secure.putInt(resolver, "accessibility_enabled", 1),
         android.provider.Settings.Secure.putLong(resolver, "accessibility_enabled", 1L),
         android.provider.Settings.Secure.putFloat(resolver, "accessibility_enabled", 1f),
         resolver.call("settings", "PUT_secure", "accessibility_enabled", null),
+        client.call("PUT_secure", "accessibility_enabled", null),
     )
 
 internal fun globalWrites(resolver: android.content.ContentResolver): List<Boolean> =
