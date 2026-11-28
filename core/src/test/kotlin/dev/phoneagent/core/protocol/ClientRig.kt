@@ -77,6 +77,9 @@ internal class ClientRig(
 
     /** While set, the phone's task slot is taken: the launcher opens nothing. */
     @Volatile var slotTaken = false
+
+    /** Run as the launcher is asked for each task, before it looks at the slot; it may hold the opening. */
+    @Volatile var onLaunch: suspend () -> Unit = {}
     val models = mutableListOf<ChatModel>()
     val uncaught = mutableListOf<Throwable>()
 
@@ -105,6 +108,7 @@ internal class ClientRig(
 
     private val launcher =
         ClientLauncher { model ->
+            onLaunch()
             if (slotTaken) return@ClientLauncher null
             models += model
             val n = launches.size + 1

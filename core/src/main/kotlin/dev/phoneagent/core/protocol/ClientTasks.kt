@@ -180,6 +180,12 @@ public class ClientTasks(
     private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null
+
+    /**
+     * The current task until it ends, `null` once it did: set as a task opens and cleared as it
+     * ends ([ClientTask.finish]), both under the lock; read without it as one reference ([openTask]).
+     */
+    private val opened = MutableStateFlow<ClientTask?>(null)
     private var closed = false
 
     /** Calls that may wait behind the running one ([ClientConfig.queueLimit]). */
@@ -221,7 +227,14 @@ public class ClientTasks(
         }
 
     /** The current task unless it ended. */
-    private val live: ClientTask? get() = current?.takeIf { !it.ended }
+    private val live: ClientTask? get() = opened.value
+
+    /**
+     * The current task unless it ended: the one the computer's next call goes to, `null` when that
+     * call opens a new task (none was opened, or the last one ended). Read without the tasks' lock,
+     * so the task may end right after; never one that had ended when this was read.
+     */
+    public val openTask: TaskId? get() = opened.value?.taskId
 
     /**
      * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
@@ -301,8 +314,9 @@ public class ClientTasks(
         val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
         val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
         val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
-        val task = ClientTask(this, driver, launch, runtime)
+        val task = ClientTask(this, driver, launch, runtime, opened)
         current = task
+        opened.value = task
         val queued = QueuedCall(call, task)
         driver.offer(queued)
         watch(task, runtime)
@@ -421,12 +435,11 @@ internal class ClientTask(
     val driver: ClientDriver,
     val launch: ClientLaunch,
     @Volatile var runtime: TaskRuntime,
+    /** Its owner's open task, which it clears as it ends. */
+    private val opened: MutableStateFlow<ClientTask?>,
 ) {
     /** Done once it is over ([finish]). */
     val finished = CompletableDeferred<Unit>()
-
-    /** Over: no more calls go to it. */
-    val ended: Boolean get() = finished.isCompleted
 
     /** The computer is ending it ([ClientTasks.end]): its stop neither keeps it nor pauses the server. */
     var ending = false
@@ -454,8 +467,12 @@ internal class ClientTask(
 
     val taskId: TaskId get() = launch.setup.taskId
 
-    /** Ends it: no more calls go to it. */
+    /**
+     * It is over: no more calls go to it (it is no longer its owner's open task), and whoever waits
+     * for that ([finished]) goes on.
+     */
     fun finish() {
+        opened.compareAndSet(this, null)
         finished.complete(Unit)
     }
 
