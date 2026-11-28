@@ -1,12 +1,15 @@
 package dev.phoneagent.app.service
 
+import android.os.StrictMode
+import android.os.strictmode.Violation
 import android.util.Size
 import android.view.ViewConfiguration
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.TouchSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -37,8 +40,33 @@ class ServiceTouchTest {
     }
 
     @Test(timeout = 60_000)
-    fun aDisplayThatIsNotThereHasNone() {
-        assertNull(host.touchOf(MISSING, Size(1080, 2400)))
+    fun theSlopIsReadThroughAContextOfTheDisplaysConfigurationAsViewConfigurationAsks() {
+        val threeX = ShadowDisplayManager.addDisplay("w360dp-h800dp-xxhdpi")
+        val seen = ArrayList<Violation>()
+        val old = StrictMode.getVmPolicy()
+        StrictMode.setVmPolicy(
+            StrictMode.VmPolicy
+                .Builder()
+                .detectIncorrectContextUse()
+                .penaltyListener(Runnable::run) { seen += it }
+                .build(),
+        )
+        val touch =
+            try {
+                host.touchOf(threeX, Size(1080, 2400))
+            } finally {
+                StrictMode.setVmPolicy(old)
+            }
+
+        assertEquals(emptyList<String>(), seen.map { it.javaClass.simpleName })
+        assertEquals(TouchSurface(1080, 2400, 48, 500), touch)
+    }
+
+    @Test(timeout = 60_000)
+    fun aDisplayThatIsNotThereIsUnavailable() {
+        val error = assertThrows(ScreenUnavailableException::class.java) { host.touchOf(MISSING, Size(1080, 2400)) }
+
+        assertEquals("display 42 does not exist", error.message)
     }
 
     private companion object {

@@ -24,8 +24,10 @@ internal interface ScreenHost {
 
     /**
      * How [displayId], [size] in pixels ([displaySize]), takes touches: the touch slop its views
-     * read and the long-press time. `null` when unknown; then the policy judges swipes on it by its
-     * own bounds. A blocking call like [displaySize].
+     * read and the long-press time, estimated where the system gives none (the service's host
+     * logs which). Fails with `ScreenUnavailableException` when the display is not there any more.
+     * `null` when this host cannot say (a test's); then the policy judges swipes on it by its own
+     * bounds. A blocking call like [displaySize].
      */
     fun touchOf(
         displayId: Int,

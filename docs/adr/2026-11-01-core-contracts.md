@@ -276,7 +276,7 @@ v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 f
 
 policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch slop 和长按时间：固定的 24 个归一化坐标在窄屏、高密度或调大了"显示大小"的屏上比 Android 的 8 dp 小。
 
-- `ScreenSnapshot` 加 `touch: TouchSurface? = null`（`core.ports`）：宽、高（像素）、`touchSlopPx`、`longPressTimeoutMs`，构造和解码时校验。由端口按读屏的那块屏填写（app 从无障碍服务取 `ViewConfiguration`，主屏、后台屏一样）。
+- `ScreenSnapshot` 加 `touch: TouchSurface? = null`（`core.ports`）：宽、高（像素）、`touchSlopPx`、`longPressTimeoutMs`，构造和解码时校验。由端口按读屏的那块屏填写（app 从无障碍服务取 `ViewConfiguration`，经那块屏的配置 context 读，主屏、后台屏一样）。系统给不出 slop 时按那块屏的 density 估 8 dp，给不出长按时间时取 1 ms（任何按住的滑动都可能是长按），都记日志；屏已经不在了，按端口的不可用处理。
 - 判定用的就是日志里那张快照（初判是最新一屏，复核是 S′），所以屏幕参数和快照一起从 session 日志重建，`PolicyContext` 不变。屏幕格式不打印它，不进模型请求。
 - 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null，policy 退回 `PolicyTuning.pressSlop` 和 `longPressMs`。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里的一张快照带上 `touch`；它没有枚举和多态，`format-names.txt` 不变。
 - 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
