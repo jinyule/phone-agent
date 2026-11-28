@@ -383,6 +383,27 @@ class HandOutDroppedTest {
         }
 
     @Test
+    fun aPackageOnlyATaskUnderTheTopOneUsesWhenTheHandOutIsDroppedStaysMuted() =
+        runTest {
+            // As 77 is moved out, com.video's 76 comes to the top of the agent display, and a task
+            // under it has a page of com.mail: only the display's other tasks in that read have it.
+            val got =
+                pickerDroppedThenNews { call, display ->
+                    if (call == "moveTask 77 0") {
+                        helper.top[display] = 76
+                        helper.packagesOf[76] = listOf("com.video")
+                        helper.othersOn[display] = setOf("com.mail")
+                    }
+                }
+
+            assertEquals(
+                "got null, moves [moveTask 77 0], muted for the task [com.mail]; " +
+                    "after com.news's handoff: helper {com.mail=true, com.picker=false, com.news=true}",
+                got,
+            )
+        }
+
+    @Test
     fun aDroppedHandOutAfterWhichTheHelperCannotTellTheDisplaysTasksForgetsNothing() =
         runTest {
             val got =
