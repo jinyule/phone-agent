@@ -35,12 +35,29 @@ internal class TokenIssuer(
             }
         return when (outcome) {
             is Outcome.Failed -> throw outcome.failure.error()
-            is Outcome.Issued -> if (slot.closing) throw Failure.Fixed.ENDED.error() else outcome.value
+            is Outcome.Issued -> issued(slot, outcome)
             is Outcome.Kept -> kept(slot, outcome, rejected)
         }
     }
 
-    /** The kept token, unless a sign-out began or it is the one the caller had [rejected]. */
+    /**
+     * The new token, unless a sign-out began or it expired by now ([Failure.Fixed.LATE]): a caller
+     * that resumed only after the token's expiry gets nothing, and the next one renews it.
+     */
+    private fun issued(
+        slot: SessionSlot,
+        outcome: Outcome.Issued,
+    ): SecretValue =
+        when {
+            slot.closing -> throw Failure.Fixed.ENDED.error()
+            clock.nowMs() >= outcome.expiresAtMs -> throw Failure.Fixed.LATE.error()
+            else -> outcome.value
+        }
+
+    /**
+     * The kept token, unless a sign-out began, it is the one the caller had [rejected], or it
+     * expired by now (the renewal's failure then).
+     */
     private fun kept(
         slot: SessionSlot,
         outcome: Outcome.Kept,
@@ -48,9 +65,17 @@ internal class TokenIssuer(
     ): SecretValue {
         val value = outcome.value
         return when {
-            slot.closing -> throw Failure.Fixed.ENDED.error()
-            value == null || value.value == rejected?.value -> throw outcome.failure.error()
-            else -> value
+            slot.closing -> {
+                throw Failure.Fixed.ENDED.error()
+            }
+
+            value == null || value.value == rejected?.value || clock.nowMs() >= outcome.expiresAtMs -> {
+                throw outcome.failure.error()
+            }
+
+            else -> {
+                value
+            }
         }
     }
 
@@ -113,7 +138,7 @@ internal class TokenIssuer(
         return when {
             !tokens.plan -> Step.Now(Outcome.Failed(Failure.Fixed.PLAN))
             pause != null && pause.failure == Failure.Fixed.CLIENT -> Step.Now(kept(slot, tokens, pause.failure))
-            !due -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken)))
+            !due -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken), tokens.expiresAtMs))
             pause == null -> Step.Wait(renew(slot, record))
             else -> Step.Now(kept(slot, tokens, pause.failure))
         }
@@ -131,7 +156,7 @@ internal class TokenIssuer(
     ): Outcome.Kept {
         val usable =
             failure != Failure.Fixed.CLIENT && tokens.accessToken != slot.refused && tokens.usableAt(clock.nowMs())
-        return Outcome.Kept(if (usable) SecretValue(tokens.accessToken) else null, failure)
+        return Outcome.Kept(if (usable) SecretValue(tokens.accessToken) else null, tokens.expiresAtMs, failure)
     }
 
     /**
@@ -205,7 +230,7 @@ internal class TokenIssuer(
             !slot.saved(record, limits.saveAttempts) -> Outcome.Failed(Failure.Fixed.STORAGE)
             !record.tokens.plan -> Outcome.Failed(Failure.Fixed.PLAN)
             !record.tokens.usableAt(clock.nowMs()) -> Outcome.Failed(Failure.Fixed.LATE)
-            else -> Outcome.Issued(SecretValue(record.tokens.accessToken))
+            else -> Outcome.Issued(SecretValue(record.tokens.accessToken), record.tokens.expiresAtMs)
         }
     }
 

@@ -5,11 +5,17 @@ package dev.phoneagent.core.model.chatgpt
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.SecretValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -36,13 +42,13 @@ class ChatGptSessionsHandOutTest {
             }
         }
 
-    private fun TestScope.sessions() =
+    private fun TestScope.sessions(clock: WallClock = WallClock { NOW_MS + testScheduler.currentTime }) =
         ChatGptSessions(
             vault = vault,
             tokens = tokens,
             idTokens = { _, _, _, _ -> error("these grants bring no ID token") },
             revocation = { REVOKE_URL },
-            clock = { NOW_MS + testScheduler.currentTime },
+            clock = clock,
             time = testScheduler.timeSource,
             scope = backgroundScope,
         )
@@ -114,7 +120,80 @@ class ChatGptSessionsHandOutTest {
             assertEquals(LATE, error.message)
         }
 
+    @Test
+    fun `a waiter that resumes once the renewed token has expired gets nothing, and the next caller renews`() =
+        runTest(timeout = 10.seconds) {
+            var now = NOW_MS
+            disk.put(ref, signedIn(1))
+            tokens.refreshReplies += { granted(2, lifetimeS = 60) }
+            tokens.refreshReplies += { granted(3) }
+            val sessions = sessions { now }
+            assertEquals(LATE, lateWaiter(sessions, "test-access-1") { now += 60_000 })
+            val kept = assertInstanceOf(SessionRecord.SignedIn::class.java, disk.record(ref))
+            assertEquals("test-refresh-2", kept.tokens.refreshToken, "the new refresh token is kept")
+            assertEquals("test-access-3", sessions.secret(ref, null).value)
+            assertEquals(listOf("test-refresh-1", "test-refresh-2"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a waiter that resumes late while the renewed token is still usable gets it`() =
+        runTest(timeout = 10.seconds) {
+            var now = NOW_MS
+            disk.put(ref, signedIn(1))
+            tokens.refreshReplies += { granted(2, lifetimeS = 60) }
+            val sessions = sessions { now }
+            assertEquals("test-access-2", lateWaiter(sessions, "test-access-1") { now += 59_999 })
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a waiter that resumes once a kept token has expired gets the renewal's failure`() =
+        runTest(timeout = 10.seconds) {
+            var now = NOW_MS
+            // Issued 58 minutes ago for an hour: due, and usable for 2 more minutes.
+            disk.put(ref, signedIn(1, issuedAtMs = NOW_MS - 58 * 60_000L))
+            tokens.refreshReplies += { TokenReply.NotSent }
+            tokens.refreshReplies += { TokenReply.NotSent }
+            assertEquals("test-access-1", lateWaiter(sessions { now }) { now += 119_999 })
+            now = NOW_MS
+            assertEquals(NOT_SENT, lateWaiter(sessions { now }) { now += 120_000 }, "expired before it resumed")
+            assertEquals(listOf("test-refresh-1", "test-refresh-1"), tokens.refreshed)
+        }
+
+    /**
+     * What a caller that had [rejected] gets when its dispatcher runs again only after the renewal
+     * it waits on, if any, settled and [meanwhile] ran: the token, or the message of what it threw.
+     */
+    private suspend fun TestScope.lateWaiter(
+        sessions: ChatGptSessions,
+        rejected: String? = null,
+        meanwhile: () -> Unit,
+    ): String {
+        val callerScheduler = TestCoroutineScheduler()
+        val callerJob = SupervisorJob()
+        val waiter =
+            CoroutineScope(callerJob + StandardTestDispatcher(callerScheduler)).async {
+                try {
+                    sessions.secret(ref, rejected?.let { SecretValue(it) }).value
+                } catch (expected: ModelError) {
+                    expected.message.orEmpty()
+                }
+            }
+        try {
+            callerScheduler.runCurrent()
+            runCurrent()
+            meanwhile()
+            callerScheduler.runCurrent()
+            return withTimeout(5.seconds) { waiter.await() }
+        } finally {
+            callerJob.cancel()
+            callerScheduler.runCurrent()
+            withTimeout(5.seconds) { callerJob.join() }
+        }
+    }
+
     private companion object {
         const val LATE = "network: ChatGPT sign-in was renewed too late to use; try again"
+        const val NOT_SENT = "network: ChatGPT sign-in could not be renewed: the request did not go out"
     }
 }

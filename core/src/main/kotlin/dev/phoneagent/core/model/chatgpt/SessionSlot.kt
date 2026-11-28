@@ -18,10 +18,14 @@ internal sealed interface View {
     ) : View
 }
 
-/** What one renewal came to, shared by everyone waiting on it. */
+/**
+ * What one renewal came to, shared by everyone waiting on it. A token in it expires at
+ * `expiresAtMs` on the wall clock, which a waiter that resumes late checks again.
+ */
 internal sealed interface Outcome {
     class Issued(
         val value: SecretValue,
+        val expiresAtMs: Long,
     ) : Outcome
 
     class Failed(
@@ -34,6 +38,7 @@ internal sealed interface Outcome {
      */
     class Kept(
         val value: SecretValue?,
+        val expiresAtMs: Long,
         val failure: Failure,
     ) : Outcome
 }
