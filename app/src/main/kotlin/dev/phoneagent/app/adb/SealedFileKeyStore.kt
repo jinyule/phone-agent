@@ -73,15 +73,14 @@ internal interface KeyWrap {
  * restores in its place is there. Only a file that can never be opened reads as unusable bytes: the
  * sealing key is gone ([WrapKeyLost]), the sealed key does not authenticate (`AEADBadTagException`),
  * or the file is empty or has another format byte. A launch (`AdbIdentity.loadStoredOrCreate`) then
- * leaves the file as it is and asks for pairing again (decisions 11-21 02:4x); pairing sets it aside
- * ([setAside]) for a new identity. Any other failure to open, a file that is there but cannot be
- * opened (no permission, not a file) or a checked or Keystore-internal failure to unseal it, fails
- * [read] with [IOException] and leaves the file, so a later read may open it. A key that cannot be
- * sealed fails [write] with [IOException] and leaves the file as it was. A key that did not reach
- * the disk fails [write] with [IOException] too, and leaves the file as it was: the new file is
- * synced before `AtomicFile.finishWrite`, which only logs a failed sync, and a failed sync undoes
- * the write; the file is read back afterwards, since `finishWrite` only logs a failed close or
- * rename as well.
+ * leaves the file as it is and asks for pairing again; pairing sets it aside ([setAside]) for a new
+ * identity. Any other failure to open, a file that is there but cannot be opened (no permission,
+ * not a file) or a checked or Keystore-internal failure to unseal it, fails [read] with
+ * [IOException] and leaves the file, so a later read may open it. A key that cannot be sealed fails
+ * [write] with [IOException] and leaves the file as it was. A key that did not reach the disk fails
+ * [write] with [IOException] too, and leaves the file as it was: the new file is synced before
+ * `AtomicFile.finishWrite`, which only logs a failed sync, and a failed sync undoes the write; the
+ * file is read back afterwards, since `finishWrite` only logs a failed close or rename as well.
  *
  * [setAside] renames the file to `<name>.unreadable-<ms since the epoch>` and deletes earlier ones:
  * pairing again sets an identity that cannot be read now aside instead of waiting for it.

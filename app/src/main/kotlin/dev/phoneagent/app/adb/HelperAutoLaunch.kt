@@ -115,8 +115,7 @@ internal data class LaunchConfig(
  * Every round of runs that ends, however it ended (a request that found one running joins its
  * round), counts in [rounds]: the setup's retry waits for one, since not every end reports.
  * [paired] takes back a report of [LaunchKind.IDENTITY_UNUSABLE], and one from a launch that
- * started before it is not published: the pairing replaced the identity that launch could not use
- * (decisions 11-21 03:1x).
+ * started before it is not published: the pairing replaced the identity that launch could not use.
  */
 @Suppress("LongParameterList") // The parts the companion wires; the two flows are what the setup reads.
 internal class HelperAutoLaunch(

@@ -33,8 +33,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property pairingChannelOff that channel was turned off (importance none): the notification does
  *   not show at all, as with [notificationsOn] `false` (design §3.3); `false` before it exists.
  * @property notificationsAsked the setup page had the system ask for the notification permission
- *   before, in this app's data ([PrefsNotificationsAsked], decisions 11-21 04:0x): with no
- *   rationale to show, the user denied it for good.
+ *   before, in this app's data ([PrefsNotificationsAsked]): with no rationale to show, the user
+ *   denied it for good.
  * @property refusals how many searches in a row adbd refused our key, with no launch connecting and
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.

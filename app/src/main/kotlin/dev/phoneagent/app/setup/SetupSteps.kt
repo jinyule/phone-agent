@@ -62,8 +62,8 @@ internal enum class SetupIssue {
 
     /**
      * The pairing notification cannot show, as this app's notifications are off or its channel was
-     * turned off, and the code is typed in it (design §3.3, decisions 11-21 02:2x): on the pairing
-     * step once the user went to pair, with what turns it on; else on the pairing panel.
+     * turned off, and the code is typed in it (design §3.3): on the pairing step once the user went
+     * to pair, with what turns it on; else on the pairing panel.
      */
     PAIRING_NOTIFICATIONS_OFF,
     PAIRING_CHANNEL_OFF,
@@ -204,8 +204,8 @@ internal enum class SetupAction {
     REOPEN_ACCESSIBILITY,
 
     /**
-     * "Probe again" (decisions 11-20 02:4x): the helper is asked for the permission anew, and after
-     * a write of this process that failed, accessibility is written on again.
+     * "Probe again": the helper is asked for the permission anew, and after a write of this process
+     * that failed, accessibility is written on again.
      */
     REPROBE,
 }
@@ -251,10 +251,10 @@ internal data class PairingView(
  * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
  * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
  * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
- * page's own, at its foot beside "copy diagnostics" (decisions 11-20 08:4x): from Android 14,
- * [SetupAction.REPROBE] always and [SetupAction.RE_PAIR] while the pairing record says paired; none
- * below 14. [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the
- * page says what the app changes itself once the user agrees.
+ * page's own, at its foot beside "copy diagnostics": from Android 14, [SetupAction.REPROBE] always
+ * and [SetupAction.RE_PAIR] while the pairing record says paired; none below 14. [automatic]: this
+ * phone has the pairing and the automatic steps (Android 14 on), so the page says what the app
+ * changes itself once the user agrees.
  */
 internal data class SetupView(
     val steps: List<StepView>,
@@ -302,8 +302,8 @@ internal data class SetupView(
  *   it is repaired, from the watch's start or the last change of the settings or of the binding
  *   (design §4.3). 1..[MAX_WAIT_MS].
  * @property a11yRepairLimit how many repairs may start within [a11yRepairWindowMs], counted across
- *   processes ([RepairBudget]); past that the service keeps stopping and the user handles it
- *   (decisions 11-21 02:3x). 1..[MAX_REPAIR_LIMIT].
+ *   processes ([RepairBudget]); past that the service keeps stopping and the user handles it.
+ *   1..[MAX_REPAIR_LIMIT].
  * @property a11yRepairWindowMs the while [a11yRepairLimit] counts over. 1..[MAX_REPAIR_WINDOW_MS].
  */
 internal data class SetupConfig(
@@ -481,13 +481,13 @@ internal class SetupSteps(
      * Pairing, a step on the way to a helper: under way while a code is paired with
      * ([PairingStage.PAIRING]); else the last try's problem, or why there is no pairing.
      *
-     * Paired, or with a helper running, it holds the setup up only while the user pairs again
-     * (decisions 11-20 08:5x): while the dialog is searched for, it is to do, with this search's
-     * problem if any, so the panel shows. Once that ends it is as before, whatever problem the
-     * last try left; the helper step says when the old pairing no longer works, except for an
-     * identity a launch cannot use ([identityUnusable]): pairing again is the way on, so this step
-     * says so. Whether paired or not, while it asks to turn the notification on first
-     * ([notificationsFirst]) it is to do with that.
+     * Paired, or with a helper running, it holds the setup up only while the user pairs again:
+     * while the dialog is searched for, it is to do, with this search's problem if any, so the
+     * panel shows. Once that ends it is as before, whatever problem the last try left; the helper
+     * step says when the old pairing no longer works, except for an identity a launch cannot use
+     * ([identityUnusable]): pairing again is the way on, so this step says so. Whether paired or
+     * not, while it asks to turn the notification on first ([notificationsFirst]) it is to do with
+     * that.
      */
     private fun pairing(facts: SetupFacts): StepView {
         val step = SetupStep.PAIRING
@@ -665,11 +665,10 @@ private fun view(
  * Accessibility. On the [whole] setup (Android 14 on), a service that is off offers to start the
  * automatic steps too, until the user agreed; below, it is turned on by hand only. Once the user
  * agreed and the app holds the permission, a service that is not listed is a write that failed,
- * when this process has one, or else one the user turned off (decisions 11-20 02:4x); one that is
- * listed is the user's choice still, whatever `accessibility_enabled` says (decisions 11-21
- * 02:3x). While the helper is asked for the permission again after a refused write, or a repair
- * runs (when ours is out of the list for a moment too), the app is at it; a repair that got stuck,
- * or none left to start, says so.
+ * when this process has one, or else one the user turned off; one that is listed is the user's
+ * choice still, whatever `accessibility_enabled` says. While the helper is asked for the permission
+ * again after a refused write, or a repair runs (when ours is out of the list for a moment too),
+ * the app is at it; a repair that got stuck, or none left to start, says so.
  */
 private fun accessibility(
     facts: SetupFacts,
@@ -744,9 +743,9 @@ private val NOT_BOUND: Map<RepairStage, SetupIssue> =
 
 /**
  * The last launch found the stored identity unusable (its sealing key gone, damaged, or no usable
- * key), which a launch does not replace (decisions 11-21 02:4x, 03:1x): with a pairing on record
- * and no helper, the user is to pair again. The record is left as it was, so only the launch says
- * so; the next launch reads the identity again.
+ * key), which a launch does not replace: with a pairing on record and no helper, the user is to
+ * pair again. The record is left as it was, so only the launch says so; the next launch reads the
+ * identity again.
  */
 private fun identityUnusable(facts: SetupFacts): Boolean =
     facts.notPaired == null && !facts.helperConnected && facts.launch?.kind == LaunchKind.IDENTITY_UNUSABLE
@@ -760,10 +759,9 @@ private fun notificationsBlocked(facts: SetupFacts): SetupIssue? =
     }
 
 /**
- * What the pairing step asks to turn on first (decisions 11-21 02:4x): the notification cannot
- * show ([notificationsBlocked]) and the user went to pair without it, or a pairing is under way;
- * `null` otherwise. The code is typed in the notification, as leaving the settings closes the
- * dialog.
+ * What the pairing step asks to turn on first: the notification cannot show
+ * ([notificationsBlocked]) and the user went to pair without it, or a pairing is under way; `null`
+ * otherwise. The code is typed in the notification, as leaving the settings closes the dialog.
  */
 private fun notificationsFirst(facts: SetupFacts): SetupIssue? =
     notificationsBlocked(facts)?.takeIf {
@@ -850,7 +848,7 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         }
 
         // Shown the first time already, which may be the key store failing for a moment: the
-        // cheap way first; pairing again sets the key aside for a new one (decisions 11-20 09:0x).
+        // cheap way first; pairing again sets the key aside for a new one.
         SetupIssue.IDENTITY_UNREADABLE -> {
             listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR)
         }

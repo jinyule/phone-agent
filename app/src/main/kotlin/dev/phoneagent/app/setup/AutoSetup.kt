@@ -132,7 +132,7 @@ internal interface AgreementNote {
  *   permission again, once per helper: granted, it is turned on once more. [reprobe] turns it on
  *   again only after a write of this process failed (not kept, or refused). Never at any other
  *   time: once the permission is held, a service that is off was turned off by the user (design
- *   §4.2, decisions 11-20 02:4x), and stays so.
+ *   §4.2), and stays so.
  * - The repair (design §4.3): a service that is listed but not bound is [repair]ed, once the user
  *   agreed, with the permission held and the user [unlocked]: when turning it on found it not
  *   bound in time, and when the watch of the settings says so ([repairStuck], [StuckWatch]). One

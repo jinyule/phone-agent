@@ -14,9 +14,9 @@ import dev.phoneagent.core.ExcludeFromCoverage
  * The capability probe's window: 1x1, transparent, no focus, an overlay of the accessibility
  * service, on the probe display only. It takes touches: the system reports to accessibility only
  * the windows that can be touched (WindowsForAccessibility), so an untouchable window would never
- * show among the service's windows and the probe could never pass (WP14 B, device run3 and
- * experiment-touchable-overlay). Nothing touches it: the probe display is not the user's screen,
- * the probe injects nothing, and the window goes within the probe's wait.
+ * show among the service's windows and the probe could never pass (WP14 B, checked on the device).
+ * Nothing touches it: the probe display is not the user's screen, the probe injects nothing, and
+ * the window goes within the probe's wait.
  */
 @ExcludeFromCoverage(
     reason =
