@@ -180,7 +180,10 @@ private fun millis(timeout: Duration): Int = timeout.inWholeMilliseconds.coerceI
 
 private const val END = -1
 
-/** Pending connections the system may queue while one is served. */
+/**
+ * The listen backlog hinted to the system, for connections not accepted yet: while every slot is
+ * taken the server stops accepting, and the system may still queue them.
+ */
 private const val BACKLOG = 8
 
 private val LOOPBACK_BYTES = byteArrayOf(127, 0, 0, 1)
