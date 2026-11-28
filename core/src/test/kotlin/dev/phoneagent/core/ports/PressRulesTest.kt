@@ -350,6 +350,8 @@ class PressRulesTest {
         assertAll(
             { assertEquals(HELD, rules.on(swipe(500, 500, 900, 500), touch = quick)) },
             { assertEquals(NONE, rules.on(swipe(500, 500, 900, 500))) },
+            // The first move of this one is 44.4 along, past the slop of 26 across.
+            { assertEquals(HELD, rules.on(swipe(100, 500, 900, 500), touch = quick)) },
         )
     }
 
@@ -381,6 +383,21 @@ class PressRulesTest {
             // Down, the touch slop is 14 cells, less than 24: the least counts.
             { assertEquals(TAP, rules.on(swipe(50, 425, 50, 476), button, touch = narrow)) },
             { assertEquals(NONE, rules.on(swipe(50, 425, 50, 477), button, touch = narrow)) },
+        )
+    }
+
+    @Test
+    fun `on a display the slop around where it went down is its own on each axis`() {
+        // 1080 x 2400 at 4x: 32 px are 33 cells across and 16 down, so 24 down. The last move of a
+        // swipe 32 across or 32 down is 30.2 along.
+        val dense = TouchSurface(1080, 2400, 32, 400)
+        // Turned sideways, across and down change places.
+        val sideways = TouchSurface(2400, 1080, 32, 400)
+        assertAll(
+            { assertEquals(TAP, rules.on(swipe(500, 500, 532, 500), touch = dense)) },
+            { assertEquals(NONE, rules.on(swipe(500, 500, 500, 532), touch = dense)) },
+            { assertEquals(NONE, rules.on(swipe(500, 500, 532, 500), touch = sideways)) },
+            { assertEquals(TAP, rules.on(swipe(500, 500, 500, 532), touch = sideways)) },
         )
     }
 
