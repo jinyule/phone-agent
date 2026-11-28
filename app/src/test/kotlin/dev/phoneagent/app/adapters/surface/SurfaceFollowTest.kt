@@ -214,7 +214,8 @@ class SurfaceFollowTest {
     @Test
     fun aProbeWhoseHelperOrServiceChangedMeanwhileIsNotPublished() =
         runTest {
-            // Review probe P5, and the helper's own change: nothing of the old pair is ever published.
+            // The service replaced or gone, or the helper replaced, during the probe: nothing of the old pair
+            // is ever published.
             val next = FakeHelperCore(pid = 101)
             val got =
                 listOf(
@@ -239,7 +240,7 @@ class SurfaceFollowTest {
     @Test
     fun aHelperThatChangesWhileTheDisplayIsMadeGivesNoDisplayAndNoLostTask() =
         runTest {
-            // Review probe P4: the helper changes while agentDisplay waits for the display to appear.
+            // The helper changes while agentDisplay waits for the display to appear.
             val surfaces = surfaces()
             val lost = ArrayList<TaskId>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { surfaces.lost.collect { lost += it } }

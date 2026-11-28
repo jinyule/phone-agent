@@ -334,7 +334,7 @@ class SetupDestinationTest {
         assertAsksFirst(SetupAction.OPEN_NOTIFICATION_SETTINGS)
     }
 
-    /** The setup's preferences note that the system asked for notifications (decisions 11-21 04:0x). */
+    /** The setup's preferences note that the system asked for notifications. */
     private fun noted(): Boolean = setupPrefs(app).getBoolean("notifications_asked", false)
 
     @Test

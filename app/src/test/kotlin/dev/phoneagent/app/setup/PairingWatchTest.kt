@@ -29,9 +29,9 @@ import org.robolectric.RobolectricTestRunner
 import java.lang.ref.WeakReference
 
 /**
- * The setup watches the pairing record as it watches the system (design §2.4; Codex S1). The
- * preferences tell their listeners on the main thread, which here is the test's own: no Timeout
- * rule, which would run the test on another thread; runTest's own limit bounds each test.
+ * The setup watches the pairing record as it watches the system (design §2.4). The preferences tell
+ * their listeners on the main thread, which here is the test's own: no Timeout rule, which would
+ * run the test on another thread; runTest's own limit bounds each test.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)

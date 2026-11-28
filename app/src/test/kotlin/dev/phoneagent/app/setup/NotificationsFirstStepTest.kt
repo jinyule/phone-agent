@@ -4,9 +4,9 @@ import dev.phoneagent.app.adb.NotPairedReason
 import org.junit.Test
 
 /**
- * Step 3 where the pairing notification cannot show (decisions 11-21 02:2x, 02:4x): the code is
- * typed in it, as leaving the settings closes the dialog, so once the user went to pair the step
- * asks to turn it on first, and the panel is the way left.
+ * Step 3 where the pairing notification cannot show: the code is typed in it, as leaving the
+ * settings closes the dialog, so once the user went to pair the step asks to turn it on first, and
+ * the panel is the way left.
  */
 class NotificationsFirstStepTest {
     private val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)

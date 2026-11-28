@@ -330,7 +330,7 @@ class SurfaceCapabilityTest {
             device.host = null
             runCurrent()
             val disconnected = surfaces.capability.value
-            // Like a service the system restarted after the app was killed (WP14 B, finding 1): no token.
+            // Like a service the system restarted after the app was killed (WP14 B): no token.
             device.host = FakeHost().apply { showWindow = { ProbeOverlay.Refused("BadTokenException: token null") } }
             runCurrent()
             testScheduler.advanceTimeBy(SurfaceConfig().probeWindowWaitMs + 1)
@@ -452,7 +452,7 @@ class SurfaceCapabilityTest {
     @Test
     fun agentDisplayAskedWhileTheProbeIsUnderWayWaitsForItsResultButNoLongerThanTheBound() =
         runTest {
-            // Review probe P8: the window shows 120 ms after it is added, seen at the look at 150 ms.
+            // The window shows 120 ms after it is added, seen at the look at 150 ms.
             val got = listOf(askedDuringTheProbe(windowShownLate()), askedWhileTheHelperDoesNotAnswer())
 
             val ready = SurfaceAllocation.Ready(SurfaceRef(12, SurfaceKind.AGENT))

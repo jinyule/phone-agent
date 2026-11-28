@@ -6,8 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Step 3 while paired and pairing again (decisions 11-20 08:5x): it holds the setup up only while
- * the pairing the user started runs; once that ends it is done again, whatever its last try left.
+ * Step 3 while paired and pairing again: it holds the setup up only while the pairing the user
+ * started runs; once that ends it is done again, whatever its last try left.
  */
 class RePairingStepTest {
     private val idle = PairingState.IDLE
@@ -119,7 +119,7 @@ class RePairingStepTest {
 
     @Test
     fun `an identity a launch cannot use asks on step 3 to pair again, while step 4 waits without a hint`() {
-        // Decisions 11-21 03:1x: the record still holds the pairing; only the launch says so.
+        // The record still holds the pairing; only the launch says so.
         val unusable = NO_HELPER.copy(launch = report(LaunchKind.IDENTITY_UNUSABLE))
         val again =
             StepView(
