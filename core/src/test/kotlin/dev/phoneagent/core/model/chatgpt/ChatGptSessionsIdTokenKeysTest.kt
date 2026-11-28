@@ -10,7 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -140,7 +141,7 @@ class ChatGptSessionsIdTokenKeysTest {
                     )
                 withTimeout(30.seconds) { block(sessions) }
             } finally {
-                scope.cancel()
+                withTimeout(5.seconds) { scope.coroutineContext.job.cancelAndJoin() }
             }
         }
 

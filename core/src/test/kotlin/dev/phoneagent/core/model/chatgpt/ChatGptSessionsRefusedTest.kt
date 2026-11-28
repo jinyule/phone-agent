@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -38,6 +39,14 @@ class ChatGptSessionsRefusedTest {
         )
 
     private suspend fun ChatGptSessions.token(): String = secret(ref, null).value
+
+    /** The token handed out, or the class and message of what was thrown, for the assertion on it to fail. */
+    private suspend fun ChatGptSessions.handOut(rejected: String? = null): String =
+        try {
+            secret(ref, rejected?.let { SecretValue(it) }).value
+        } catch (expected: ModelError) {
+            "${expected::class.simpleName}: ${expected.message}"
+        }
 
     @Test
     fun `the refused token is renewed before anything goes out, once, with nothing written and nothing ended`() =
@@ -111,14 +120,14 @@ class ChatGptSessionsRefusedTest {
         runTest {
             vault.put(ref, signedIn(1))
             val gate = CompletableDeferred<TokenReply>()
-            tokens.refreshReplies += { gate.await() }
+            tokens.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
             tokens.refreshReplies += { granted(3) }
             val sessions = sessions()
             val renewing = async { sessions.secret(ref, SecretValue("test-access-1")).value }
             runCurrent()
             sessions.refused(ref, SecretValue("test-access-1"))
             gate.complete(granted(2))
-            assertEquals("test-access-2", renewing.await())
+            assertEquals("test-access-2", withTimeout(5.seconds) { renewing.await() })
             assertEquals("test-access-2", sessions.token())
             assertEquals(listOf("test-refresh-1"), tokens.refreshed)
         }
@@ -140,7 +149,7 @@ class ChatGptSessionsRefusedTest {
             )
             assertEquals(listOf("test-refresh-1"), tokens.refreshed)
             delay(30.seconds)
-            assertEquals("test-access-2", sessions.token())
+            assertEquals("test-access-2", sessions.handOut())
             assertEquals(listOf("test-refresh-1", "test-refresh-1"), tokens.refreshed)
         }
 

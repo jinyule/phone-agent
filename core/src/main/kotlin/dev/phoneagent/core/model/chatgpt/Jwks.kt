@@ -112,15 +112,16 @@ internal class JwksLimits(
  * not among them fetches the document again, once for every caller waiting meanwhile, and not
  * within [JwksLimits.fetchGap] of the last fetch: then, and when a fetch fails or its document is
  * refused, the keys are [KeyLookup.Unavailable]; a document fetched for the lookup without that
- * `kid` makes it [KeyLookup.Missing]. A failed fetch drops nothing that is still fresh.
+ * `kid` makes it [KeyLookup.Missing]. A failed fetch drops nothing that is still fresh. Every
+ * lookup holds [lock], so callers wait on it while one of them fetches.
  */
 internal class JwksCache(
     private val http: AuthHttp,
     private val url: HttpUrl,
     private val time: TimeSource.WithComparableMarks,
     private val limits: JwksLimits = JwksLimits(),
+    private val lock: Mutex = Mutex(),
 ) : KeySource {
-    private val lock = Mutex()
     private var keys: Map<String, RSAPublicKey> = emptyMap()
     private var fetchedAt: ComparableTimeMark? = null
     private var triedAt: ComparableTimeMark? = null

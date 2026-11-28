@@ -1,9 +1,11 @@
 package dev.phoneagent.core.model.chatgpt
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -22,7 +24,7 @@ import java.net.InetAddress
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -206,31 +208,33 @@ class JwksTest {
     fun `callers waiting on one unknown kid share one fetch`() =
         runBlocking {
             withTimeout(30.seconds) {
+                val lock = WatchedMutex()
                 val cache =
                     JwksCache(
                         AuthHttp(Dispatchers.IO),
                         "http://127.0.0.1:${server.port}/jwks".toHttpUrl(),
                         TestTimeSource(),
+                        lock = lock,
                     )
-                val callers = 4
-                val started = CountDownLatch(callers)
-                val overlapped = AtomicBoolean(false)
+                val answer = CountDownLatch(1)
                 server.dispatcher =
                     object : Dispatcher() {
                         override fun dispatch(request: RecordedRequest): MockResponse {
-                            // Answers only once every caller has asked, so they all wait on this fetch.
-                            overlapped.set(started.await(10, TimeUnit.SECONDS))
+                            answer.await(10, TimeUnit.SECONDS)
                             return MockResponse.Builder().body(jwks(A.jwk())).build()
                         }
                     }
-                val found =
-                    List(callers) {
-                        async(Dispatchers.Default) {
-                            started.countDown()
-                            cache.key(if (it == 0) "a" else "missing")
-                        }
-                    }.awaitAll()
-                assertTrue(overlapped.get(), "every caller asked while the fetch was out")
+                // Each caller runs here till it waits: the first on its fetch, the others on the lock it holds.
+                val callers =
+                    List(4) { caller ->
+                        async(start = CoroutineStart.UNDISPATCHED) { cache.key(if (caller == 0) "a" else "missing") }
+                    }
+                try {
+                    assertEquals(3, lock.waited.get(), "three callers wait inside the cache while the fetch is out")
+                } finally {
+                    answer.countDown()
+                }
+                val found = callers.awaitAll()
                 assertEquals(1, server.requestCount)
                 assertInstanceOf(KeyLookup.Found::class.java, found[0])
                 assertEquals(emptyList<KeyLookup>(), found.drop(1).filterIsInstance<KeyLookup.Found>())
@@ -287,4 +291,18 @@ private class PlainRsaKey(
     override fun getFormat(): String? = null
 
     override fun getEncoded(): ByteArray? = null
+}
+
+/** A mutex that counts the lockers that found it held and waited. */
+private class WatchedMutex(
+    private val inner: Mutex = Mutex(),
+) : Mutex by inner {
+    val waited = AtomicInteger()
+
+    override suspend fun lock(owner: Any?) {
+        if (!inner.tryLock(owner)) {
+            waited.incrementAndGet()
+            inner.lock(owner)
+        }
+    }
 }

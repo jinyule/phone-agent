@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
@@ -150,7 +151,7 @@ class ChatGptSessionsRenewPauseTest {
             // Not due by its expiry: renewed for the rejection only.
             disk.put(ref, signedIn(1))
             val gate = CompletableDeferred<TokenReply>()
-            endpoint.refreshReplies += { gate.await() }
+            endpoint.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
             val sessions = sessions()
             val rejecting = async { failure { sessions.secret(ref, SecretValue("test-access-1")) } }
             runCurrent()
@@ -158,9 +159,9 @@ class ChatGptSessionsRenewPauseTest {
             val older = async { handOut(sessions, "test-access-0") }
             runCurrent()
             gate.complete(TokenReply.Refused("slow_down", 429, 45_000))
-            assertInstanceOf(ModelError.RateLimited::class.java, rejecting.await())
-            assertEquals("test-access-1", other.await())
-            assertEquals("test-access-1", older.await())
+            assertInstanceOf(ModelError.RateLimited::class.java, withTimeout(5.seconds) { rejecting.await() })
+            assertEquals("test-access-1", withTimeout(5.seconds) { other.await() })
+            assertEquals("test-access-1", withTimeout(5.seconds) { older.await() })
             val again =
                 assertInstanceOf(
                     ModelError.RateLimited::class.java,
@@ -206,7 +207,7 @@ class ChatGptSessionsRenewPauseTest {
         runTest {
             disk.put(ref, due(1))
             val gate = CompletableDeferred<TokenReply>()
-            endpoint.refreshReplies += { gate.await() }
+            endpoint.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
             endpoint.revokeReplies += { Revoked.CONFIRMED }
             val sessions = sessions()
             val waiter = async { failure { sessions.secret(ref, null) } }
@@ -214,8 +215,8 @@ class ChatGptSessionsRenewPauseTest {
             val signOut = async { sessions.signOut(ref) }
             runCurrent()
             gate.complete(TokenReply.NotSent)
-            assertInstanceOf(ModelError.SignInExpired::class.java, waiter.await())
-            assertEquals(SignOutResult.CONFIRMED, signOut.await())
+            assertInstanceOf(ModelError.SignInExpired::class.java, withTimeout(5.seconds) { waiter.await() })
+            assertEquals(SignOutResult.CONFIRMED, withTimeout(5.seconds) { signOut.await() })
             assertEquals(listOf("test-refresh-1"), endpoint.revoked)
         }
 

@@ -97,7 +97,8 @@ internal class FakeTokens : TokenEndpoint {
     ): TokenReply {
         refreshed += refreshToken
         clientIds += clientId
-        return refreshReplies.removeFirst()()
+        // A call past the queue is recorded above and fails the test where it was made.
+        return refreshReplies.removeFirstOrNull()?.invoke() ?: fail("no refresh reply queued")
     }
 
     override suspend fun revoke(
