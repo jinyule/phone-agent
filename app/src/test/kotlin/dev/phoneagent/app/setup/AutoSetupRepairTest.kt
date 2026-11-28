@@ -346,7 +346,7 @@ class AutoSetupRepairTest {
         }
 
     @Test
-    fun `the repairs of earlier processes count, those from before a restart of the phone do not`() =
+    fun `the repairs of earlier processes count, those kept later than the time since boot do not`() =
         runTest {
             held = true
             budget = RepairBudget(log, { now }, limit = 2, windowMs = WINDOW_MS)
@@ -355,7 +355,8 @@ class AutoSetupRepairTest {
             spent.repairStuck()
             runCurrent()
             val earlier = repairs to spent.state.value.repair
-            // Kept ahead of the clock: from before the phone restarted, when the clock began anew.
+            // Kept ahead of the clock: from before the phone restarted, when the clock began anew; ones it
+            // has reached count (RepairBudgetTest).
             log.times = listOf(now + MINUTE_MS, now + 2 * MINUTE_MS)
             val restarted = autoSetup()
             restarted.repairStuck()

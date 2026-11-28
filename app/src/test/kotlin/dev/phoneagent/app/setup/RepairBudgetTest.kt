@@ -50,6 +50,20 @@ class RepairBudgetTest {
         assertEquals(listOf(100L), log.times)
     }
 
+    @Test
+    fun `times from before a restart that the clock has reached count, until a whole window after them`() {
+        // Kept before the phone restarted, yet no later than the time since boot now: they read as this boot's.
+        log.times = listOf(100, 150)
+        assertRows(
+            listOf(
+                Triple("at the later one", takeAt(150), false),
+                Triple("a moment before the first leaves", takeAt(100 + WINDOW_MS - 1), false),
+                Triple("as the first leaves", takeAt(100 + WINDOW_MS), true),
+                Triple("kept", log.times, listOf(150L, 100L + WINDOW_MS)),
+            ),
+        )
+    }
+
     private companion object {
         const val WINDOW_MS = 600_000L
     }
