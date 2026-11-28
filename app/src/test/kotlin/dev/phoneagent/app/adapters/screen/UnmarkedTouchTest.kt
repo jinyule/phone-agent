@@ -104,6 +104,25 @@ class UnmarkedTouchTest {
         }
 
     @Test
+    fun aTapIsStaleWhenANameInAListInsideTheBoxThereChanged() =
+        runTest {
+            // As above, with the text in a row of a list in the box, away from the box's center:
+            // its name is its row's and not the window's, so the box keeps its ref, and the policy
+            // still reads the name as the box's.
+            val below = Rect(300, 560, 700, 590)
+
+            fun list(said: String): AccessibilityNodeInfo =
+                node("androidx.recyclerview.widget.RecyclerView", Rect(300, 555, 700, 595)) {
+                    viewIdResourceName = "$APP:id/list"
+                }.with(text(said, below))
+            val seen =
+                listOf(SnapshotDetail.FULL, SnapshotDetail.BRIEF).map { detail ->
+                    tap({ box(list("Cancel")) }, { box(list("Pay now")) }, detail)
+                }
+            assertEquals(listOf(moved, made), seen)
+        }
+
+    @Test
     fun aTapGoesAheadWhenOnlyAControlInsideTheBoxAwayFromItsCenterChanged() =
         runTest {
             // A control inside the box not over its center is not read as the box's: the policy
