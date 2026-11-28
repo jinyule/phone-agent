@@ -38,7 +38,7 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
      - 拒绝原因有类型（`LaunchRefusal`），不靠异常文字。对 App 仍然只是 `REFUSED` 或 `NOT_FOUND`，原因写进 logcat。
    - 可能夹带 intent 的请求一律拒绝（`REFUSED`，`NestedIntents`）。嵌套的 intent 会被接收方再启动一次，助手没检查过它启动什么、用谁的权限。
      - `ACTION_CHOOSER`、selector、带 intent 的 ClipData 条目拒绝；ClipData 里的普通 URI 照旧允许。
-     - extras 用**允许清单**（协议 4 起），不再去找 intent：r1a 复审实测了 6 种藏 intent 的形状（SparseArray、Map 的值、作为 extra 的 ClipData、`RunningTaskInfo.baseIntent`、`ShortcutInfo` 的 intent、`ChooserTarget` 的 Bundle 里的 `EXTRA_INTENT`），逐个补分支封不完。
+     - extras 用**允许清单**（协议 4 起），不再去找 intent：实测了 6 种藏 intent 的形状（SparseArray、Map 的值、作为 extra 的 ClipData、`RunningTaskInfo.baseIntent`、`ShortcutInfo` 的 intent、`ChooserTarget` 的 Bundle 里的 `EXTRA_INTENT`），逐个补分支封不完。
      - 允许：null、primitive 及其数组；String、CharSequence、Uri 及其数组和 ArrayList（ArrayList 也可以是装箱整数，`putIntegerArrayListExtra`）；值也在清单内的 Bundle；ContentValues 组成的 ArrayList，每个值只能是前两类叶子（联系人插入的 `ContactsContract.Intents.Insert.DATA`）。
      - 其余一律拒绝：任意其他 Parcelable 和 Parcelable 数组、SparseArray、Map、Serializable、ClipData、IBinder。要放行别的类型，必须连同"检查它里面装了什么"一起加进清单；其他纯数据 Parcelable 等有实际需要时再加。
      - Bundle、数组、列表、ContentValues 共用一个嵌套深度上限；extras 读不出来也拒绝。
@@ -78,7 +78,7 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
 
 - **助手不做任何把关，全交给 PolicyEngine**（接近 Mika 的 `phone_system_command` 思路）。一个参数写错就能打扰用户；而且助手是 uid 2000，错误代价比 App 大。现在这几条都是"不越界"而不是"判断内容"，不会和 PolicyEngine 的职责重叠。
 - **从 `phone_key` 的 schema 里去掉 `home`**（B 段最初的做法）。工具清单要保持稳定；主屏模式下 `home` 由无障碍实现，是能用的。所以 schema 保留 `home`，后台屏上由 ScreenPort 给出带原因的失败，助手照样拒绝注入 HOME。
-- **启动边界只查"已导出"和"Activity 自己声明的权限"**（r1a 的 `LaunchTargets`）。application 级权限、app op、action 绑定的运行时权限都会漏掉，"属于本 App"按包名判断也和系统不一致；am 回退和冷启动是否过了同一个检查，也只能靠评审确认。r1d 改成按系统的检查逐条复刻，并让所有启动路径只接受检查的结果（`Allowed`）。
+- **启动边界只查"已导出"和"Activity 自己声明的权限"**（最初的 `LaunchTargets`）。application 级权限、app op、action 绑定的运行时权限都会漏掉，"属于本 App"按包名判断也和系统不一致；am 回退和冷启动是否过了同一个检查，也只能靠评审确认。后来改成按系统的检查逐条复刻，并让所有启动路径只接受检查的结果（`Allowed`）。
 - **由 App 自己启动，让系统做检查**（App 进程调用 `startActivity` 带 `setLaunchDisplayId`，或交给助手一个 App 创建的 `PendingIntent`）。启动方就是 App，系统的检查原样生效，也不存在"启动方是 shell"的差别（见"后果"）。但 App 往 shell 建的虚拟屏上启动，要过系统对显示屏访问的检查，这一点没有验证；而且要改协议和 App 侧的启动流程。现在先在助手里复刻系统检查，并用矩阵钉住。
 - **助手也做 intent 白名单**（Mika 的 `ShellLinks` / `SystemIntents`）。那会出现两份规则，而设计明确要求判定点只有一个（D8）。助手只处理与身份有关的东西：启动边界（只启动 App 自己也能启动的 Activity，清掉 URI 授权标志），拒绝嵌套 intent。
 - **`moveTask` 不做归属检查**（Mika 的做法）。那样 App 一个错误的 taskId 就能把用户正在用的 App 拉进后台屏。代价是跳出回收需要 `watchMainScreen` 的窗口配合，见"后果"。

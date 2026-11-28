@@ -99,7 +99,7 @@ phase1-architecture §2.2 / §3.5 和 engineering-baseline §6 定了特权助�
 
 8. **AIDL 变更检查**。
    - `privileged/protocol-history.txt` 是只追加的 `<版本号> <指纹>` 列表。指纹是所有 `.aidl` 文件按相对路径、按 AIDL 词元（`AidlTokens`：去掉注释和词元之间的空白，字符串和字符常量原样保留）算出的 SHA-256。`int f()=1;` 和 `int f ( ) = 1 ;` 指纹相同，常量 `"https://one"` 改成 `"https://two"` 指纹不同。
-   - 第一版按"去注释、压缩空白"算指纹，会把 `f()=1` 和 `f() = 1` 当成不同协议，也会把字符串里的 `//` 当成注释。评审修复（2026-11-01）改成按词元算，history 第 1 行按新算法重算了一次：当时还没有发布过带旧指纹的 APK，AIDL 本身也没改。以后再改算法，就要按改协议处理（升版本、追加一行），不能重算旧行。
+   - 第一版按"去注释、压缩空白"算指纹，会把 `f()=1` 和 `f() = 1` 当成不同协议，也会把字符串里的 `//` 当成注释。2026-11-01 改成按词元算，history 第 1 行按新算法重算了一次：当时还没有发布过带旧指纹的 APK，AIDL 本身也没改。以后再改算法，就要按改协议处理（升版本、追加一行），不能重算旧行。
    - `:privileged:verifyPrivilegedProtocol` 要求列表最后一行等于当前 `VERSION` 和当前指纹，失败时直接给出该追加的那一行。
    - 1–4 号事务的完整声明写死在检查器里（`PrivilegedProtocolCheck.FROZEN`，按词元比较），少了或改了任何一条都失败，不管版本号是多少。去掉 `shutdown` 的 `oneway` 再正常升版本、追加一行，照样失败。
    - 接口描述符也冻结为 `dev.phoneagent.privileged.IPrivilegedCore`（`FROZEN_DESCRIPTOR`）。每个事务开头都用它做 `enforceInterface`，描述符一变，连 1–4 号事务也调不通。描述符由 package 和接口名决定，`@Descriptor` 之类的注解可以改掉它，所以检查器要求文件以 `package dev.phoneagent.privileged;` 开头、之后只有 import、`interface IPrivilegedCore` 前面什么都没有。加 `@Descriptor` 再正常升版本、追加一行，照样失败；`PrivilegedCoreTest` 另外固定了 `DESCRIPTOR` 的字面值。
