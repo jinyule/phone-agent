@@ -63,7 +63,7 @@ internal enum class IdTokenProblem {
     /** A header that is not exactly RS256 with a `kid`, or that names a trust source or extension. */
     HEADER,
 
-    /** No usable key with the token's `kid` could be had ([JwksCache]). */
+    /** The keys fetched to look for the token's `kid` have no usable key of it ([KeyLookup.Missing]). */
     KEY,
 
     /** The signature does not verify. */
@@ -99,6 +99,12 @@ internal sealed interface IdTokenCheck {
     class Invalid(
         val problem: IdTokenProblem,
     ) : IdTokenCheck
+
+    /**
+     * The token could not be checked now: its keys could not be had ([KeyLookup.Unavailable]), or
+     * the check ran out of time. It neither holds nor is refused.
+     */
+    data object Unchecked : IdTokenCheck
 }
 
 /** Checks an ID token ([IdTokenVerifier]); a port so the session coordinator can be tested alone. */
@@ -129,7 +135,8 @@ internal val MAX_SKEW: Duration = 5.minutes
 /**
  * Checks ID tokens of [issuer]: the compact form, the header, the RS256 signature with a
  * key of [keys], and the claims against a [IdTokenContext] at [nowS] (Unix seconds), with the
- * leeway of [limits]. Nimbus only verifies the signature; every other check is here.
+ * leeway of [limits]; a token whose keys cannot be had now is [IdTokenCheck.Unchecked]. Nimbus
+ * only verifies the signature; every other check is here.
  */
 internal class IdTokenVerifier(
     private val issuer: String,
@@ -154,12 +161,12 @@ internal class IdTokenVerifier(
         context: IdTokenContext,
         nowS: Long,
     ): IdTokenCheck {
-        val kid = kid(parts.header)
-        val key = kid?.let { keys.key(it) }
+        val kid = kid(parts.header) ?: return IdTokenCheck.Invalid(IdTokenProblem.HEADER)
+        val found = keys.key(kid)
         return when {
-            kid == null -> IdTokenCheck.Invalid(IdTokenProblem.HEADER)
-            key == null -> IdTokenCheck.Invalid(IdTokenProblem.KEY)
-            !signed(parts, key) -> IdTokenCheck.Invalid(IdTokenProblem.SIGNATURE)
+            found == KeyLookup.Unavailable -> IdTokenCheck.Unchecked
+            found !is KeyLookup.Found -> IdTokenCheck.Invalid(IdTokenProblem.KEY)
+            !signed(parts, found.key) -> IdTokenCheck.Invalid(IdTokenProblem.SIGNATURE)
             else -> claimsCheck(parts.payload, accessToken, context, nowS)
         }
     }

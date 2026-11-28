@@ -11,7 +11,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -373,7 +372,7 @@ class ChatGptSessionsRefreshTest {
         }
 
     @Test
-    fun `an ID token that fails its check, or takes too long, ends the sign-in`() =
+    fun `an ID token that fails its check ends the sign-in`() =
         runTest {
             vault.put(ref, signedIn(1))
             tokens.refreshReplies += { granted(2, idToken = "test-id-2") }
@@ -383,27 +382,13 @@ class ChatGptSessionsRefreshTest {
                 failure { sessions().token(rejected = "test-access-1") },
             )
             assertEquals(SignInReason.UNCERTAIN, (vault.record(ref) as SessionRecord.NeedsSignIn).reason)
-
-            val slow = SecretRef("chatgpt-test-2")
-            vault.put(slow, signedIn(1))
-            tokens.refreshReplies += { granted(2, idToken = "test-id-2") }
-            idCheck = { awaitCancellation() }
-            val started = testScheduler.currentTime
-            assertInstanceOf(
-                ModelError.SignInExpired::class.java,
-                failure {
-                    sessions().secret(slow, SecretValue("test-access-1"))
-                },
-            )
-            assertEquals(30_000L, testScheduler.currentTime - started, "cut at the verification limit")
-            assertEquals(SignInReason.UNCERTAIN, (vault.record(slow) as SessionRecord.NeedsSignIn).reason)
         }
 
     @Test
     fun `after a restart, a refresh whose ID token has no nonce holds`() =
         runTest {
             val key = TestKey("key-1")
-            val verifier = IdTokenVerifier(TEST_REGISTRATION.issuer) { if (it == "key-1") key.public else null }
+            val verifier = IdTokenVerifier(TEST_REGISTRATION.issuer) { KeyLookup.Found(key.public) }
             val claims =
                 """{"iss":"${TEST_REGISTRATION.issuer}","aud":"${TEST_CLIENT.value}","sub":"user-test-1",""" +
                     """"exp":${now / 1000 + 3600},"iat":${now / 1000}}"""

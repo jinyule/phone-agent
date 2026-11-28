@@ -12,8 +12,8 @@ import mockwebserver3.RecordedRequest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -139,22 +139,22 @@ class JwksTest {
                         time,
                     )
                 server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
-                assertEquals(A.public.modulus, cache.key("a")?.modulus)
+                assertEquals(A.public.modulus, cache.found("a")?.modulus)
                 assertEquals("/.well-known/jwks.json", server.takeRequest(5, TimeUnit.SECONDS)?.url?.encodedPath)
                 time += 59.seconds
-                assertNotNull(cache.key("a"))
-                assertNull(cache.key("b"), "not within a minute of the last fetch")
+                assertNotNull(cache.found("a"))
+                assertEquals(KeyLookup.Unavailable, cache.key("b"), "not within a minute of the last fetch")
                 assertEquals(1, server.requestCount)
                 time += 1.seconds
                 server.enqueue(MockResponse.Builder().body(jwks(A.jwk(), B.jwk())).build())
-                assertEquals(B.public.modulus, cache.key("b")?.modulus, "a rotated key is fetched")
+                assertEquals(B.public.modulus, cache.found("b")?.modulus, "a rotated key is fetched")
                 assertEquals(2, server.requestCount)
                 time += 59.minutes
-                assertNotNull(cache.key("a"), "kept")
+                assertNotNull(cache.found("a"), "kept")
                 assertEquals(2, server.requestCount)
                 time += 1.minutes
                 server.enqueue(MockResponse.Builder().body(jwks(B.jwk())).build())
-                assertNull(cache.key("a"), "an hour on, the keys are fetched again and a is gone")
+                assertEquals(KeyLookup.Missing, cache.key("a"), "an hour on, the keys are fetched again and a is gone")
                 assertEquals(3, server.requestCount)
             }
         }
@@ -167,17 +167,17 @@ class JwksTest {
                 val cache =
                     JwksCache(AuthHttp(Dispatchers.IO), "http://127.0.0.1:${server.port}/jwks".toHttpUrl(), time)
                 server.enqueue(MockResponse.Builder().code(500).build())
-                assertNull(cache.key("a"))
+                assertEquals(KeyLookup.Unavailable, cache.key("a"))
                 time += 1.minutes
                 server.enqueue(MockResponse.Builder().body(jwks(A.jwk(), A.jwk())).build())
-                assertNull(cache.key("a"), "a refused document")
+                assertEquals(KeyLookup.Unavailable, cache.key("a"), "a refused document")
                 time += 1.minutes
                 server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
-                assertNotNull(cache.key("a"))
+                assertNotNull(cache.found("a"))
                 time += 1.minutes
                 server.enqueue(MockResponse.Builder().code(500).build())
-                assertNull(cache.key("b"))
-                assertNotNull(cache.key("a"), "still fresh")
+                assertEquals(KeyLookup.Unavailable, cache.key("b"))
+                assertNotNull(cache.found("a"), "still fresh")
                 assertEquals(4, server.requestCount)
             }
         }
@@ -190,14 +190,14 @@ class JwksTest {
                 val cache =
                     JwksCache(AuthHttp(Dispatchers.IO), "http://127.0.0.1:${server.port}/jwks".toHttpUrl(), time)
                 server.enqueue(MockResponse.Builder().code(503).build())
-                assertNull(cache.key("a"))
+                assertEquals(KeyLookup.Unavailable, cache.key("a"))
                 assertEquals(1, server.requestCount)
                 time += 59.seconds
                 server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
-                assertNull(cache.key("a"), "not within a minute of the failed fetch")
+                assertEquals(KeyLookup.Unavailable, cache.key("a"), "not within a minute of the failed fetch")
                 assertEquals(1, server.requestCount)
                 time += 1.seconds
-                assertNotNull(cache.key("a"))
+                assertNotNull(cache.found("a"))
                 assertEquals(2, server.requestCount)
             }
         }
@@ -232,8 +232,26 @@ class JwksTest {
                     }.awaitAll()
                 assertTrue(overlapped.get(), "every caller asked while the fetch was out")
                 assertEquals(1, server.requestCount)
-                assertNotNull(found[0])
-                found.drop(1).forEach { assertNull(it) }
+                assertInstanceOf(KeyLookup.Found::class.java, found[0])
+                assertEquals(emptyList<KeyLookup>(), found.drop(1).filterIsInstance<KeyLookup.Found>())
+            }
+        }
+
+    @Test
+    fun `a kid the keys fetched for it lack is missing, keys that cannot be had are unavailable`() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val time = TestTimeSource()
+                val cache =
+                    JwksCache(AuthHttp(Dispatchers.IO), "http://127.0.0.1:${server.port}/jwks".toHttpUrl(), time)
+                server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
+                assertEquals(KeyLookup.Missing, cache.key("b"), "fetched for this lookup, without b")
+                assertEquals(KeyLookup.Unavailable, cache.key("b"), "within a minute of that fetch")
+                assertEquals(1, server.requestCount)
+                time += 1.hours
+                server.enqueue(MockResponse.Builder().code(500).build())
+                assertEquals(KeyLookup.Unavailable, cache.key("a"), "keys past their hour are not used")
+                assertEquals(2, server.requestCount)
             }
         }
 
@@ -244,6 +262,9 @@ class JwksTest {
         assertThrows<IllegalArgumentException> { JwksLimits(maxAge = 0.seconds) }
         assertThrows<IllegalArgumentException> { JwksLimits(fetchGap = (-1).seconds) }
     }
+
+    /** The key [key] found for [kid], or `null` when it found none. */
+    private suspend fun JwksCache.found(kid: String): RSAPublicKey? = (key(kid) as? KeyLookup.Found)?.key
 
     private companion object {
         val A = TestKey("a")

@@ -13,10 +13,10 @@ import kotlin.time.TimeSource
  * expires, or half its lifetime before when that is shorter (a 60 s token is not renewed on every
  * request). After a renewal that kept the tokens (not sent, refused, rate limited), none starts
  * again for [renewRetry], or for as long as a 429 asked, kept within [renewRetry] to
- * [renewRetryMax]. An ID token a refresh brings is checked within [verify]. A renewed or signed-in
- * record is written up to [saveAttempts] times. Revocation: up to [revokeAttempts] POSTs with
- * [revokePauses] between them, each at most [revokeCall], all of it (discovery included) within
- * [revokeTotal]; the last POST gets what is left.
+ * [renewRetryMax]. An ID token a refresh brings is checked within [verify], or counts as not
+ * checked. A renewed or signed-in record is written up to [saveAttempts] times. Revocation: up to
+ * [revokeAttempts] POSTs with [revokePauses] between them, each at most [revokeCall], all of it
+ * (discovery included) within [revokeTotal]; the last POST gets what is left.
  */
 @Suppress("LongParameterList") // Every limit has a default and is named where it is changed.
 internal class SessionLimits(

@@ -77,10 +77,24 @@ internal fun sized(key: RSAPublicKey): Boolean {
         exponent <= MAX_EXPONENT
 }
 
+/** What [KeySource.key] found for a `kid`. */
+internal sealed interface KeyLookup {
+    /** The usable [key] of that `kid`. */
+    class Found(
+        val key: RSAPublicKey,
+    ) : KeyLookup
+
+    /** No keys can be had now to look in: the token cannot be checked, which is not a refusal. */
+    data object Unavailable : KeyLookup
+
+    /** The keys fetched for this lookup have no usable key of that `kid`. */
+    data object Missing : KeyLookup
+}
+
 /** Where ID token signing keys come from, by `kid`. */
 internal fun interface KeySource {
-    /** The usable key named [kid], or `null` when there is none to be had now. */
-    suspend fun key(kid: String): RSAPublicKey?
+    /** The usable key named [kid], or why there is none. */
+    suspend fun key(kid: String): KeyLookup
 }
 
 /** How long fetched keys are used, and the least time between two fetches. */
@@ -94,10 +108,11 @@ internal class JwksLimits(
 }
 
 /**
- * The signing keys of [url], kept in memory for [JwksLimits.maxAge]. A `kid` not among them
- * fetches the document again, once for every caller waiting meanwhile, and not within
- * [JwksLimits.fetchGap] of the last fetch: then, and when a fetch fails or is refused, there is no
- * key. A failed fetch drops nothing that is still fresh.
+ * The signing keys of [url], kept in memory for [JwksLimits.maxAge] and never used past it. A `kid`
+ * not among them fetches the document again, once for every caller waiting meanwhile, and not
+ * within [JwksLimits.fetchGap] of the last fetch: then, and when a fetch fails or its document is
+ * refused, the keys are [KeyLookup.Unavailable]; a document fetched for the lookup without that
+ * `kid` makes it [KeyLookup.Missing]. A failed fetch drops nothing that is still fresh.
  */
 internal class JwksCache(
     private val http: AuthHttp,
@@ -110,10 +125,15 @@ internal class JwksCache(
     private var fetchedAt: ComparableTimeMark? = null
     private var triedAt: ComparableTimeMark? = null
 
-    override suspend fun key(kid: String): RSAPublicKey? =
+    override suspend fun key(kid: String): KeyLookup =
         lock.withLock {
-            fresh()[kid] ?: fetched()?.get(kid)
+            fresh()[kid]?.let { KeyLookup.Found(it) } ?: lookedUp(kid)
         }
+
+    private suspend fun lookedUp(kid: String): KeyLookup {
+        val got = fetched() ?: return KeyLookup.Unavailable
+        return got[kid]?.let { KeyLookup.Found(it) } ?: KeyLookup.Missing
+    }
 
     private fun fresh(): Map<String, RSAPublicKey> =
         if (fetchedAt?.let { it.elapsedNow() < limits.maxAge } == true) keys else emptyMap()

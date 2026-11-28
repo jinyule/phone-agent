@@ -26,7 +26,12 @@ class IdTokenVerifierTest {
     private val verifier =
         IdTokenVerifier(ISSUER) { kid ->
             asked += kid
-            mapOf("key-1" to KEY.public, "key-2" to OTHER.public)[kid]
+            val key = mapOf("key-1" to KEY.public, "key-2" to OTHER.public)[kid]
+            when {
+                key != null -> KeyLookup.Found(key)
+                kid == UNAVAILABLE -> KeyLookup.Unavailable
+                else -> KeyLookup.Missing
+            }
         }
     private val exchange = IdTokenContext.Exchange(CLIENT, NONCE)
     private val refresh = IdTokenContext.Refresh(CLIENT, SUBJECT, NONCE, AUTH_TIME)
@@ -203,9 +208,15 @@ class IdTokenVerifierTest {
     }
 
     @Test
-    fun `a kid with no key to be had is KEY`() {
+    fun `a kid the keys fetched for it lack is KEY`() {
         assertEquals(IdTokenProblem.KEY, problem(token(header = """{"alg":"RS256","kid":"key-3"}""")))
         assertEquals(listOf("key-3"), asked)
+    }
+
+    @Test
+    fun `a token whose keys cannot be had now is unchecked, neither held nor refused`() {
+        assertEquals(IdTokenCheck.Unchecked, check(token(header = """{"alg":"RS256","kid":"$UNAVAILABLE"}""")))
+        assertEquals(listOf(UNAVAILABLE), asked)
     }
 
     @Test
@@ -239,7 +250,8 @@ class IdTokenVerifierTest {
 
                 override fun getEncoded(): ByteArray? = null
             }
-        val result = runBlocking { IdTokenVerifier(ISSUER) { unusable }.verify(token(), ACCESS, exchange, NOW) }
+        val withUnusable = IdTokenVerifier(ISSUER) { KeyLookup.Found(unusable) }
+        val result = runBlocking { withUnusable.verify(token(), ACCESS, exchange, NOW) }
         assertEquals(IdTokenProblem.SIGNATURE, (result as? IdTokenCheck.Invalid)?.problem)
     }
 
@@ -305,7 +317,7 @@ class IdTokenVerifierTest {
             skew: Duration,
             changes: Map<String, String?>,
         ): IdTokenProblem? {
-            val limited = IdTokenVerifier(ISSUER, IdTokenLimits(skew)) { kid -> KEY.public.takeIf { kid == "key-1" } }
+            val limited = IdTokenVerifier(ISSUER, IdTokenLimits(skew)) { KeyLookup.Found(KEY.public) }
             val check = runBlocking { limited.verify(token(changes), ACCESS, exchange, NOW) }
             return (check as? IdTokenCheck.Invalid)?.problem
         }
@@ -463,6 +475,9 @@ class IdTokenVerifierTest {
         const val AUTH_TIME = NOW - 600
         const val ACCESS = "test-access-1"
         const val HEADER = """{"alg":"RS256","kid":"key-1","typ":"JWT"}"""
+
+        /** The `kid` whose keys cannot be had. */
+        const val UNAVAILABLE = "key-down"
         const val BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
         val CLIENT = ClientId.parse("oaiapp_test-client")!!

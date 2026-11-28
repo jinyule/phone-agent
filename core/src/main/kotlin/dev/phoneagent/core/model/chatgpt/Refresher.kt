@@ -29,7 +29,8 @@ internal sealed interface Refreshed {
  * is written first, else nothing is sent; one POST; then only a reply proven not sent keeps the
  * old tokens without an answer. An answer the server may have acted on in an unknown way (no
  * answer, a 5xx, a body or ID token that fails a check) ends the sign-in: the tokens are set aside
- * and the user signs in again with the same client.
+ * and the user signs in again with the same client. An ID token that could not be checked is not
+ * a failed check ([granted]).
  */
 internal class Refresher(
     private val tokens: TokenEndpoint,
@@ -64,9 +65,11 @@ internal class Refresher(
     /**
      * New tokens: lifetime from the device's clock at receipt (never the token's own claims), the
      * old scopes when the response named none, the old ID token when it brought none. An ID token
-     * it brings is checked against the registration within [SessionLimits.verify]; failing that,
-     * the new tokens are not trusted and the sign-in ends (the old refresh token is spent). So it
-     * ends too when the new tokens do not fit a record ([fits]): they cannot be kept.
+     * it brings is checked against the registration within [SessionLimits.verify]. When it fails
+     * the check, the new tokens are not trusted and the sign-in ends (the old refresh token is
+     * spent). When it could not be checked (no keys to be had, or out of time), the new tokens are
+     * kept with the old ID token, the one last checked, and the next refresh checks again. It ends
+     * too when the new tokens do not fit a record ([fits]): they cannot be kept.
      */
     private suspend fun granted(
         record: SessionRecord.SignedIn,
@@ -87,18 +90,19 @@ internal class Refresher(
                 withTimeoutOrNull(
                     limits.verify,
                 ) { idTokens.verify(it, grant.accessToken, context, Math.floorDiv(now, MS_PER_S)) }
+                    ?: IdTokenCheck.Unchecked
             }
         val tokens =
             TokenSet(
                 accessToken = grant.accessToken,
                 refreshToken = grant.refreshToken,
-                idToken = idToken ?: record.tokens.idToken,
+                idToken = if (check is IdTokenCheck.Valid) idToken else record.tokens.idToken,
                 expiresAtMs = later(now, grant.expiresInS * MS_PER_S),
                 issuedAtMs = now,
                 scopes = grant.scopes ?: record.tokens.scopes,
             )
         val renewed = SessionRecord.SignedIn(registration, tokens)
-        return if ((idToken == null || check is IdTokenCheck.Valid) && renewed.fits()) {
+        return if (check !is IdTokenCheck.Invalid && renewed.fits()) {
             Refreshed.Renewed(renewed)
         } else {
             ended(record, SignInReason.UNCERTAIN)
