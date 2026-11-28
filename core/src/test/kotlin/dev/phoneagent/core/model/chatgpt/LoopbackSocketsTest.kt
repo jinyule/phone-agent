@@ -3,6 +3,7 @@ package dev.phoneagent.core.model.chatgpt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -114,6 +115,33 @@ class LoopbackSocketsTest {
                 val text = reply.await()
                 assertTrue(text.startsWith("HTTP/1.1 200 OK\r\n"), text)
                 assertTrue(text.endsWith("<p>Received</p></body></html>"), text)
+                refused(listener.port)
+            }
+        }
+
+    @Test
+    fun `a served connection is no longer kept by the listener`() =
+        runBlocking {
+            withTimeout(60.seconds) {
+                val listener = SocketListener.bind(Dispatchers.IO)
+                val waiting = async(Dispatchers.Default) { server(listener).await() }
+                try {
+                    repeat(20) {
+                        withContext(Dispatchers.IO) {
+                            connect(listener.port).use {
+                                val reply =
+                                    it.exchange(
+                                        "GET /other HTTP/1.1\r\nHost: 127.0.0.1:${listener.port}\r\n\r\n",
+                                    )
+                                assertTrue(reply.startsWith("HTTP/1.1 404 "), reply)
+                            }
+                        }
+                    }
+                    assertEquals(0, listener.held, "served connections are let go once closed")
+                } finally {
+                    waiting.cancel()
+                    waiting.join()
+                }
                 refused(listener.port)
             }
         }

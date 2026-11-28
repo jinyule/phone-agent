@@ -14,14 +14,14 @@ import kotlin.time.Duration
 /**
  * A [CallbackListener] on a server socket bound to the literal 127.0.0.1 (never all addresses or
  * IPv6), on a port the system picks. Blocking calls run on [io]; cancelling one closes the socket
- * it blocks on. It keeps every socket it accepted, so [close] ends them all, also one accepted
- * as a cancelled wait gave up on it.
+ * it blocks on. It keeps every socket it accepted until that connection is closed, so [close]
+ * ends all that are still open, also one accepted as a cancelled wait gave up on it.
  */
 internal class SocketListener private constructor(
     private val server: ServerSocket,
     private val io: CoroutineDispatcher,
 ) : CallbackListener {
-    /** Accepted sockets; guarded by itself, as is [closed]. */
+    /** Accepted sockets whose connection is not closed yet; guarded by itself, as is [closed]. */
     private val accepted = mutableListOf<Socket>()
     private var closed = false
 
@@ -30,7 +30,7 @@ internal class SocketListener private constructor(
     /** The next connection, `null` when none came in time; [IOException] once the listener is closed. */
     override suspend fun accept(timeout: Duration): CallbackConnection? =
         when (val got = blocking(io, ::close) { acceptWithin(timeout) }) {
-            is Accept.Connected -> SocketConnection(got.socket, io)
+            is Accept.Connected -> SocketConnection(got.socket, io, ::released)
             is Accept.TimedOut -> null
             is Accept.Closed -> throw IOException("the callback listener is closed")
         }
@@ -59,6 +59,14 @@ internal class SocketListener private constructor(
         if (!kept) socket.close()
         return if (kept) Accept.Connected(socket) else Accept.Closed
     }
+
+    /** [socket] is closed by its connection: no longer kept. */
+    private fun released(socket: Socket) {
+        synchronized(accepted) { accepted.remove(socket) }
+    }
+
+    /** How many accepted sockets are kept, for [close]. */
+    internal val held: Int get() = synchronized(accepted) { accepted.size }
 
     /** The address the listener is bound to. */
     internal val address: InetAddress get() = server.inetAddress
@@ -91,10 +99,14 @@ internal class SocketListener private constructor(
     }
 }
 
-/** A [CallbackConnection] over an accepted [socket]; reads wait at most their timeout (`SO_TIMEOUT`). */
+/**
+ * A [CallbackConnection] over an accepted [socket]; reads wait at most their timeout (`SO_TIMEOUT`).
+ * Closing it tells [onClose] first, so the listener no longer keeps the socket once it is closed.
+ */
 internal class SocketConnection(
     private val socket: Socket,
     private val io: CoroutineDispatcher,
+    private val onClose: (Socket) -> Unit,
 ) : CallbackConnection {
     override suspend fun read(
         into: ByteArray,
@@ -106,6 +118,7 @@ internal class SocketConnection(
     override suspend fun write(bytes: ByteArray): Boolean = blocking(io, ::close) { written(bytes) }
 
     override fun close() {
+        onClose(socket)
         socket.close()
     }
 
