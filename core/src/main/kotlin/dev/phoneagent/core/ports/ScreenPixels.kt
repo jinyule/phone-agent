@@ -26,11 +26,11 @@ public object ScreenPixels {
     ): Int = (px.toLong() * CELLS / sizePx).toInt().coerceIn(0, ScreenCoordinates.MAX)
 
     /**
-     * The cells the touch at [cell] may go down in: [cell] itself, and the cells of the pixels a
-     * view may take the down at. The down is at the pixel the aim ([aim]) rounds to when the touch
-     * is injected in whole pixels, and at the pixel it lies in when a gesture keeps the fraction,
-     * since a view tells whether a touch is inside it by the pixel. A port keeps the aim on the
-     * display, at the last pixel at most, before rounding it; an aim is never before the first.
+     * The cells the touch at [cell] may go down in: [cell] itself, and the cell of the pixel the
+     * aim ([aim]) rounds to, where the down is: the helper injects whole pixels, and the system
+     * rounds each point of an accessibility gesture to one. To spare, also the cell of the pixel
+     * the aim lies in; a cell more only asks more. A port keeps the aim on the display, at the
+     * last pixel at most, before rounding it; an aim is never before the first.
      */
     public fun reach(
         cell: Int,

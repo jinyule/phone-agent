@@ -25,11 +25,13 @@ internal fun viewTouchOf(context: Context): ViewTouch =
 
 /**
  * How display [displayId], [width] x [height] pixels at [densityDpi], takes touches, from what its
- * views read ([read]). A slop the system does not give is Android's default, 8 dp, at the
- * display's density, rounded as Android rounds it; at the highest common density (640 dpi) when the
- * density is not one either, since a wider slop only counts more swipes as presses. A long-press
- * time it does not give is 1 ms, so that any held swipe may be a long press. Each estimate is
- * logged with the display and what was read.
+ * views read ([read]). A slop the system gives, a device's own included, is used as it is. One it
+ * does not give (a negative one) is Android's default, 8 dp, at the display's density, rounded as
+ * Android rounds it, at the highest common density (640 dpi) when the density is not one either:
+ * the views on that display read the same negative slop, which takes a touch out of them sooner
+ * than any slop of zero or more, so the estimate only counts more swipes as presses than they make.
+ * A long-press time it does not give is 1 ms, so that any held swipe may be a long press. Each
+ * estimate is logged with the display and what was read.
  */
 internal fun touchSurfaceOf(
     displayId: Int,
