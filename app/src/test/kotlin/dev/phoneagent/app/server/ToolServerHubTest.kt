@@ -3,6 +3,8 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.protocol.ClientConfig
+import dev.phoneagent.core.protocol.http.ToolServerConfig
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -272,6 +274,21 @@ class ToolServerHubTest {
         assertTrue(unattendedIn(ToolServerState.Loaded(refused, Pairing.None)))
         assertTrue("settings that cannot be read", unattendedIn(ToolServerState.Loaded(null, Pairing.None)))
         assertTrue("settings not read yet", unattendedIn(ToolServerState.Loading))
+    }
+
+    @Test
+    fun aPlanToListenHasTheSavedPortAndScreenshotsOnly() {
+        val paired = Pairing.Paired(digestOf(TOKEN), generation = 1)
+        for (screenshots in listOf(true, false)) {
+            val saved =
+                ToolServerSettings(enabled = true, port = 29_500, confirm = Confirm.REFUSE, screenshots = screenshots)
+            val plan = planOf(ToolServerState.Loaded(saved, paired))
+            val expected = ToolServerSettings(port = 29_500, screenshots = screenshots)
+            assertEquals("screenshots $screenshots", ServerPlan.Listen(expected, paired), plan)
+            val settings = (plan as ServerPlan.Listen).settings
+            assertEquals(ToolServerConfig(port = 29_500), settings.server())
+            assertEquals(ClientConfig(vision = screenshots), settings.client())
+        }
     }
 }
 

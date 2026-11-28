@@ -144,7 +144,7 @@ internal class ToolServerHub(
 
     /** Listens as [plan] says until cancelled, then closes the server, the tasks and the audit. */
     private suspend fun listen(plan: ServerPlan.Listen) {
-        val settings = ToolServerSettings(port = plan.port, screenshots = plan.screenshots)
+        val settings = plan.settings
         val work = CoroutineScope(SupervisorJob() + io + FAILURES)
         val audit = McpAudit(FileStoragePort(context.filesDir.toPath()))
         val launcher =
@@ -156,7 +156,7 @@ internal class ToolServerHub(
         try {
             val address = bound(server, work)
             if (address == null) {
-                shown.value = ServerState.PortTaken(plan.port)
+                shown.value = ServerState.PortTaken(settings.port)
                 awaitCancellation()
             }
             bound = address.port
@@ -273,16 +273,19 @@ internal data class ServerCounts(
 )
 
 /** What the settings ask of the server. */
-private sealed interface ServerPlan {
+internal sealed interface ServerPlan {
     /** Not to listen, for the reason [state] tells. */
     data class Idle(
         val state: ServerState,
     ) : ServerPlan
 
-    /** To listen on [port] for [pairing], screenshots as [screenshots] says. */
+    /**
+     * To listen for [pairing] with [settings]: the saved port and screenshots, the rest the
+     * defaults. The confirmation setting is read as each task opens, so a change of it alone
+     * leaves a listening server as it is.
+     */
     data class Listen(
-        val port: Int,
-        val screenshots: Boolean,
+        val settings: ToolServerSettings,
         val pairing: Pairing.Paired,
     ) : ServerPlan
 }
@@ -297,7 +300,8 @@ internal fun unservedState(state: ToolServerState): ServerState =
         is ServerPlan.Listen -> ServerState.Starting
     }
 
-private fun planOf(state: ToolServerState): ServerPlan {
+/** What [state]'s settings and pairing ask of the server. */
+internal fun planOf(state: ToolServerState): ServerPlan {
     val loaded = state as? ToolServerState.Loaded
     val settings = loaded?.settings
     val paired = loaded?.pairing as? Pairing.Paired
@@ -306,7 +310,7 @@ private fun planOf(state: ToolServerState): ServerPlan {
         settings == null -> ServerPlan.Idle(ServerState.SettingsBroken)
         !settings.enabled -> ServerPlan.Idle(ServerState.Off)
         paired == null -> ServerPlan.Idle(ServerState.Unpaired)
-        else -> ServerPlan.Listen(settings.port, settings.screenshots, paired)
+        else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
     }
 }
 
