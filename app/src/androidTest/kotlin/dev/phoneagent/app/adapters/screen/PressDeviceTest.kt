@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.screen
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.graphics.Region
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -31,6 +32,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Presses by ref on [PressActivity] on the main display (fix list fwd S1): which element a press
@@ -41,7 +43,9 @@ import org.junit.runner.RunWith
  * nothing came over the point since the plan, stale (MOVED) and not made when a popup window did,
  * whether it holds a button or a view that takes no click; and a tap at a point on the soft
  * keyboard, never made. Every count of the page is read back once the page is at rest, so a click
- * or touch made late would show.
+ * or touch made late would show; the gestures asked of the accessibility service are counted too,
+ * at the boundary they are dispatched through, so a touch that changes nothing on the page (a key
+ * that types nothing, a lone DOWN) shows there.
  *
  * Run as [AndroidScreenDeviceTest] says, with `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`;
  * it connects and restores the accessibility service the same way. Results are logged under tag
@@ -51,10 +55,13 @@ import org.junit.runner.RunWith
 class PressDeviceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val testPackage = InstrumentationRegistry.getInstrumentation().context.packageName
+
+    /** Gestures the port asked of the accessibility service: what reached the dispatch boundary. */
+    private val gestureRequests = AtomicInteger()
     private val screen =
         AndroidScreen(
             surface = SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN),
-            connection = { AgentAccessibility.host.value },
+            connection = { AgentAccessibility.host.value?.let { CountedGestures(it, gestureRequests) } },
             system = AndroidScreenSystem(context),
             analyzer = selfCheckAnalyzer(context),
         )
@@ -189,11 +196,14 @@ class PressDeviceTest {
      * Where the soft keyboard lies on the main display, from the windows the service is given;
      * `null` when there is none.
      */
-    private fun keyboard(): Rect? =
+    private fun keyboard(): Rect? = keyboardRegion()?.bounds
+
+    /** The part of the main display the soft keyboard takes touches on, or `null` when there is none. */
+    private fun keyboardRegion(): Region? =
         checkNotNull(AgentAccessibility.host.value)
             .windowsOn(Display.DEFAULT_DISPLAY)
             .firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-            ?.let { window -> Rect().also(window::getBoundsInScreen) }
+            ?.let { window -> Region().also(window::getRegionInScreen) }
 
     /** Whether the soft keyboard comes ([shown]) or goes (not [shown]) within [CHANGE_TIMEOUT_MS]. */
     private suspend fun keyboardTurns(shown: Boolean): Boolean =
@@ -226,17 +236,29 @@ class PressDeviceTest {
         return screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL)).counts()
     }
 
-    /** Taps the label planned on [planned] in [cell]; logs and returns the outcome and the counts at rest. */
+    /** How a press went: its outcome, the counts at rest and the gestures asked of the service. */
+    private data class Pressed(
+        val outcome: ActionOutcome,
+        val counts: Counts,
+        val gestures: Int,
+    )
+
+    /** Taps the label planned on [planned] in [cell]; logs and returns how it went. */
     private suspend fun press(
         cell: Cell,
         planned: ScreenSnapshot,
         what: String,
-    ): Pair<ActionOutcome, Counts> {
+    ): Pressed {
         val label = planned.label()
+        val before = gestureRequests.get()
         val outcome = screen.act(UiAction.Tap(Target.Ref(label.ref), cell.long), planned.id, judged = null)
+        val gestures = gestureRequests.get() - before
         val counts = countsAtRest()
-        log("$what $cell: tap @${label.ref} on ${planned.id}: ${outcome.status} ${outcome.effect} $counts")
-        return outcome to counts
+        log(
+            "$what $cell: tap @${label.ref} on ${planned.id}: ${outcome.status} ${outcome.effect} $counts " +
+                "gestures=$gestures",
+        )
+        return Pressed(outcome, counts, gestures)
     }
 
     @Test
@@ -246,7 +268,7 @@ class PressDeviceTest {
             for (childEnabled in listOf(true, false)) {
                 for (cell in cells) {
                     val planned = open(cell.detail, PressActivity.CHILD_ENABLED to childEnabled)
-                    val (outcome, counts) = press(cell, planned, "child enabled=$childEnabled")
+                    val (outcome, counts, gestures) = press(cell, planned, "child enabled=$childEnabled")
                     val expected = Counts.one(child = childEnabled, long = cell.long)
                     if (outcome.status !=
                         ActionOutcome.Status.Ok
@@ -254,6 +276,7 @@ class PressDeviceTest {
                         failures += "$cell child=$childEnabled: ${outcome.status}"
                     }
                     if (counts != expected) failures += "$cell child=$childEnabled: $counts, expected $expected"
+                    if (gestures != 0) failures += "$cell child=$childEnabled: $gestures gestures"
                 }
             }
 
@@ -273,13 +296,14 @@ class PressDeviceTest {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 )
                 childEnables()
-                val (outcome, counts) = press(cell, planned, "child enabled since the plan")
+                val (outcome, counts, gestures) = press(cell, planned, "child enabled since the plan")
                 if (outcome.status !=
                     ActionOutcome.Status.StaleRef(StaleReason.MOVED)
                 ) {
                     failures += "$cell: ${outcome.status}"
                 }
                 if (counts != Counts.NONE) failures += "$cell: $counts"
+                if (gestures != 0) failures += "$cell: $gestures gestures"
             }
 
             assertEquals(emptyList<String>(), failures)
@@ -291,10 +315,11 @@ class PressDeviceTest {
             val failures = ArrayList<String>()
             for (cell in cells) {
                 val planned = open(cell.detail, PressActivity.CHILD_REFUSES to true)
-                val (outcome, counts) = press(cell, planned, "child refuses")
+                val (outcome, counts, gestures) = press(cell, planned, "child refuses")
                 val reason = (outcome.status as? ActionOutcome.Status.Failed)?.reason
                 if (reason?.startsWith("the app refused the") != true) failures += "$cell: ${outcome.status}"
                 if (counts != Counts.NONE) failures += "$cell: $counts"
+                if (gestures != 0) failures += "$cell: $gestures gestures"
             }
 
             assertEquals(emptyList<String>(), failures)
@@ -320,11 +345,16 @@ class PressDeviceTest {
                         }
                         val label = planned.label()
                         val target = if (atPoint) label.bounds.center() else Target.Ref(label.ref)
+                        val before = gestureRequests.get()
                         val outcome = screen.act(UiAction.Tap(target), planned.id, judged = null)
+                        val gestures = gestureRequests.get() - before
                         rest()
                         val after = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
                         val seen = after.counts() to after.touches()
-                        log("$cell: tap $target on ${planned.id}: ${outcome.status} ${outcome.effect} $seen")
+                        log(
+                            "$cell: tap $target on ${planned.id}: ${outcome.status} ${outcome.effect} $seen " +
+                                "gestures=$gestures",
+                        )
                         val made = popup == NO_POPUP
                         val status =
                             if (made) ActionOutcome.Status.Ok else ActionOutcome.Status.StaleRef(StaleReason.MOVED)
@@ -332,6 +362,7 @@ class PressDeviceTest {
                             Touches(label = if (made) 1 else 0, popupClicks = 0, popupDowns = 0, popupTouches = 0)
                         if (outcome.status != status) failures += "$cell: ${outcome.status}"
                         if (seen != (Counts.NONE to touches)) failures += "$cell: $seen"
+                        if (gestures != (if (made) 1 else 0)) failures += "$cell: $gestures gestures"
                     }
                 }
             }
@@ -356,14 +387,23 @@ class PressDeviceTest {
             val size = checkNotNull(checkNotNull(AgentAccessibility.host.value).displaySize(Display.DEFAULT_DISPLAY))
             val at = checkNotNull(keys)
             val point = Target.Point(at.centerX() * CELLS / size.width, at.centerY() * CELLS / size.height)
+            // The pixel the port touches for that point: it must lie where the keyboard takes touches.
+            val pixel = DisplayGeometry(size.width, size.height).toPixel(point)
+            val onKeys = keyboardRegion()?.contains(pixel.x.toInt(), pixel.y.toInt()) == true
+            log("tap $point at pixel (${pixel.x.toInt()},${pixel.y.toInt()}), in the keyboard's region: $onKeys")
             val typed = { shot: ScreenSnapshot ->
                 shot.elements.single { it.resourceId == "press_field" }.let { it.name to it.value }
             }
 
+            val before = gestureRequests.get()
             val outcome = screen.act(UiAction.Tap(point), planned.id, judged = null)
+            val gestures = gestureRequests.get() - before
             rest()
             val after = screen.snapshot(SnapshotOptions(detail = SnapshotDetail.FULL))
-            log("tap $point on the keyboard on ${planned.id}: ${outcome.status} ${outcome.effect} ${typed(after)}")
+            log(
+                "tap $point on the keyboard on ${planned.id}: ${outcome.status} ${outcome.effect} ${typed(after)} " +
+                    "gestures=$gestures",
+            )
 
             askKeyboard(PressActivity.HIDE_KEYBOARD)
             val hidden = keyboardTurns(shown = false)
@@ -375,19 +415,32 @@ class PressDeviceTest {
                     window.root?.findAccessibilityNodeInfosByViewId(field)?.any { it.isFocused } == true
                 }
             log("after: keyboard hidden=$hidden, field focused=$focused")
-            // The status, what the field holds, the page's counts, the touches of the text, and the clean-up.
-            assertEquals(
-                listOf(
-                    ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD),
-                    typed(planned),
-                    Counts.NONE,
-                    0,
-                    true,
-                    false,
-                ),
-                listOf(outcome.status, typed(after), after.counts(), after.touches().label, hidden, focused),
-            )
+            // What the page shows (the status, what the field holds, the page's counts, the touches
+            // of the text, and the clean-up), then the dispatch boundary: the pixel lies on the keys,
+            // and no gesture was asked for. Each is logged alone, to tell which one a touch would turn.
+            val page = listOf(outcome.status, typed(after), after.counts(), after.touches().label, hidden, focused)
+            val boundary = listOf(onKeys, gestures)
+            val expectedPage =
+                listOf(ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD), typed(planned), Counts.NONE, 0, true, false)
+            val expectedBoundary = listOf(true, 0)
+            log("keyboard cell: page checks ${if (page == expectedPage) "hold" else "fail: $page"}")
+            log("keyboard cell: boundary checks ${if (boundary == expectedBoundary) "hold" else "fail: $boundary"}")
+            assertEquals(expectedPage + expectedBoundary, page + boundary)
         }
+
+    /** [inner], counting each gesture asked of it in [count] before it is made. */
+    private class CountedGestures(
+        private val inner: ScreenHost,
+        private val count: AtomicInteger,
+    ) : ScreenHost by inner {
+        override suspend fun dispatchStrokes(
+            displayId: Int,
+            strokes: List<Stroke>,
+        ): GestureAnswer {
+            count.incrementAndGet()
+            return inner.dispatchStrokes(displayId, strokes)
+        }
+    }
 
     companion object {
         private const val TAG = "WP07"
