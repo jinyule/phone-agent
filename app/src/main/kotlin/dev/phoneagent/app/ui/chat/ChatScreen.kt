@@ -43,8 +43,10 @@ import dev.phoneagent.core.ports.ConfirmCard
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
  * runs or waits; "new task" once the task has no work. A question before a task starts shows
  * above the status; a task on the main display says so at the top; a command whose start the user
- * cancelled comes back to an empty composer. Once the task's agent display is lost, its stops say
- * only why: the problem shown says that the next message starts a new task.
+ * cancelled comes back to an empty composer. Once the task's agent display is lost
+ * ([TaskView.displayLost]), its stops say only why, also after another problem is shown or while
+ * the next message is on its way: the problem of the loss says that the next message starts a new
+ * task.
  */
 @Composable
 internal fun ChatScreen(
@@ -57,7 +59,7 @@ internal fun ChatScreen(
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         view.mainDisplay?.let { MainBanner(it) }
         val entries = chat?.entries.orEmpty()
-        val continues = view.problem != TaskProblem.DISPLAY_LOST
+        val continues = !view.displayLost
         val list = rememberLazyListState()
         LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
         LazyColumn(

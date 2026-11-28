@@ -117,6 +117,8 @@ internal enum class TaskProblem {
  *   until the next command.
  * @property task the current task's id, `null` without a task; its prompts' ids count anew in each
  *   task, so a prompt is named by both.
+ * @property displayLost whether the current task's agent display was lost, so that the next
+ *   command starts a new task; it stays so while [problem] changes, until the task is forgotten.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -128,6 +130,7 @@ internal data class TaskView(
     val mainDisplay: SurfacePlan.Main? = null,
     val returned: String? = null,
     val task: TaskId? = null,
+    val displayLost: Boolean = false,
 ) {
     /** Whether the task has work: a command on its way, a turn open, or a run that runs or waits. */
     val busy: Boolean
@@ -348,7 +351,7 @@ internal class TaskController(
     private fun lost() {
         if (displayLost) return
         displayLost = true
-        current.update { it.copy(problem = TaskProblem.DISPLAY_LOST) }
+        current.update { it.copy(problem = TaskProblem.DISPLAY_LOST, displayLost = true) }
         val running = runtime?.phase?.value?.let { it !is Phase.Stopped } == true
         if (opening || running) stop(StopCause.ERROR)
     }
