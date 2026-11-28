@@ -245,6 +245,29 @@ class TaskCallsMeanwhileTest {
         }
 
     @Test
+    fun `a task_cancel given up whose stop then fails leaves the task running`() =
+        runTest {
+            val task = phone.task("t1", Phase.Running(1, 1))
+            val go = CompletableDeferred<Unit>()
+            var tried = false
+            task.cancelGate = {
+                go.await()
+                tried = true
+                throw IOException("stop not recorded")
+            }
+            val call = calls().submit(call(TaskTools.CANCEL, """{"taskId":"t1"}"""))
+            runCurrent()
+            call.cancel()
+            runCurrent()
+            assertEquals(ClientAnswer.GivenUp, call.answer())
+            go.complete(Unit)
+            runCurrent()
+            assertTrue(tried, "the stop was still tried once the client gave up")
+            assertEquals(0, task.cancels)
+            assertEquals(Phase.Running(1, 1), task.phaseFlow.value, "the task still runs")
+        }
+
+    @Test
     fun `a phone that cannot find or stop the task answers an internal error, with nothing of the failure`() =
         runTest {
             val task = phone.task("t1", Phase.Running(1, 1))
