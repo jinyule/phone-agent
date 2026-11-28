@@ -6,8 +6,10 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -109,6 +111,28 @@ class TouchWindowTest {
 
             assertEquals(List(2) { ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0 }, seen)
         }
+
+    @Test
+    fun theCheckDoesNotTakeAPointNoWindowTakesForTheSameWindow() {
+        // The check alone, without the look just before the touch: the label's window takes
+        // touches on the top fifth of the display only, on the screen and on the read, so no window
+        // takes the touch at the label's center. Over the whole display, it takes it there.
+        val seen =
+            listOf(Rect(0, 0, 1000, 400), GEOMETRY.pixels).map { area ->
+                host.show(label())
+                host.windows
+                    .getValue(0)
+                    .single()
+                    .let { shadowOf(it).setBoundsInScreen(area) }
+                val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
+                val elements = read.elements.map(ReadElement::element)
+                val screen = Seen(elements, read.touchWindows, elements.map(UiElement::ref), SnapshotDetail.BRIEF)
+
+                PointCheck.check(listOf(screen), read, Touch(center, GEOMETRY.toPixel(center), long = false))
+            }
+
+        assertEquals(listOf(StaleReason.MOVED, null), seen)
+    }
 
     @Test
     fun aTouchThatMayReachThisAppsOwnOverlayIsNotMade() =
