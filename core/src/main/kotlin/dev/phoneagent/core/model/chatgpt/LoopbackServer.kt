@@ -1,6 +1,11 @@
 package dev.phoneagent.core.model.chatgpt
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -66,13 +71,20 @@ internal interface CallbackListener {
     fun close()
 }
 
-/** How long an attempt and each of its connections may take, from when each starts. */
+/**
+ * How long an attempt and each of its connections may take, from when each starts, and how many
+ * connections are served at a time (1..[MAX_LOOPBACK_CONNECTIONS]).
+ */
 internal class LoopbackLimits(
     val attempt: Duration = 10.minutes,
     val connection: Duration = 10.seconds,
+    val connections: Int = 4,
 ) {
     init {
         require(attempt.isPositive() && connection.isPositive()) { "loopback limits must be positive" }
+        require(connections in 1..MAX_LOOPBACK_CONNECTIONS) {
+            "1..$MAX_LOOPBACK_CONNECTIONS connections may be served at a time"
+        }
     }
 }
 
@@ -88,10 +100,12 @@ internal sealed interface CallbackOutcome {
 }
 
 /**
- * The loopback callback server of one attempt (RFC 8252 §7.3): serves the connections of
- * [listener] one at a time until one brings a well-formed callback that [expected] takes (the
- * attempt's state, a fitting client id), and answers it with [page]. That callback, a code or an
- * OAuth error, is the outcome; it ends the attempt once. Every other request is answered 400 or
+ * The loopback callback server of one attempt (RFC 8252 §7.3): serves up to
+ * [LoopbackLimits.connections] connections of [listener] at a time, so idle ones (a browser's
+ * preconnects) do not hold up the callback, until one brings a well-formed callback that
+ * [expected] takes (the attempt's state, a fitting client id). The first such callback, a code or
+ * an OAuth error, is the outcome and the only request answered with [page]; the attempt ends once
+ * that answer is written or its connection's time is up. Every other request is answered 400 or
  * 404 ([CallbackRequest]) and the server goes on waiting; a request it cannot read within its
  * deadline is closed unanswered.
  *
@@ -111,6 +125,12 @@ internal class LoopbackServer(
 ) {
     private val end: ComparableTimeMark = time.markNow() + limits.attempt
 
+    /** The callback that ends the attempt, taken by the first connection that brings one. */
+    private val callback = AtomicReference<CallbackOutcome.Answered?>(null)
+
+    /** Completed once the callback's answer is written, or its connection's time is up. */
+    private val delivered = CompletableDeferred<Unit>()
+
     /** The exact redirect URI of this attempt, for the authorization request and the code exchange. */
     val redirectUri: String = "http://$LOOPBACK:${listener.port}${ChatGptEndpoints.CALLBACK_PATH}"
 
@@ -126,63 +146,80 @@ internal class LoopbackServer(
         }
 
     private suspend fun answered(): CallbackOutcome {
-        var outcome: CallbackOutcome? = null
-        while (outcome == null) {
-            val left = left()
-            outcome =
-                if (left.isPositive()) {
-                    listener.accept(left)?.let { served(it) }
-                } else {
-                    CallbackOutcome.Expired
-                }
+        coroutineScope {
+            val serving = launch { serveAll() }
+            withTimeoutOrNull(left()) { delivered.await() }
+            serving.cancel()
         }
-        return outcome
+        return callback.get() ?: CallbackOutcome.Expired
     }
 
-    /** Serves [connection] and closes it: the attempt's outcome, or `null` to go on waiting. */
-    private suspend fun served(connection: CallbackConnection): CallbackOutcome? =
+    /**
+     * Accepts connections while the attempt has time and serves up to [LoopbackLimits.connections]
+     * at a time; returns once those it accepted are served, unless cancelled first.
+     */
+    private suspend fun serveAll() {
+        coroutineScope {
+            val slots = Semaphore(limits.connections)
+            while (left().isPositive()) {
+                slots.acquire()
+                val connection = listener.accept(left())
+                if (connection == null) {
+                    slots.release()
+                } else {
+                    launch {
+                        try {
+                            served(connection)
+                        } finally {
+                            slots.release()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Serves [connection] and closes it. */
+    private suspend fun served(connection: CallbackConnection) {
         try {
             serve(connection, minOf(time.markNow() + limits.connection, end))
         } finally {
             connection.close()
         }
+    }
 
     private suspend fun serve(
         connection: CallbackConnection,
         until: ComparableTimeMark,
-    ): CallbackOutcome? {
+    ) {
         val head = HeadReader(connection, time).read(until)
-        val answer =
+        val status =
             when (head) {
                 is HeadRead.Head -> answer(CallbackRequest.parse(head.bytes, listener.port))
-                is HeadRead.Refused -> Answer(BAD_REQUEST, null)
+                is HeadRead.Refused -> BAD_REQUEST
                 is HeadRead.Gone -> null
             }
-        if (answer != null) {
-            val bytes = response(answer.status, page)
+        if (status != null) {
+            val bytes = response(status, page)
             // Within the connection's deadline too; the outcome does not depend on it.
             withTimeoutOrNull(until - time.markNow()) { connection.write(bytes) }
         }
-        return answer?.outcome
+        if (status == OK) delivered.complete(Unit)
     }
 
-    private fun answer(request: CallbackRequest): Answer =
+    /** The status [request] is answered with: [OK] only for the first callback, which it takes. */
+    private fun answer(request: CallbackRequest): Int =
         when (request) {
             is CallbackRequest.Refused -> {
-                Answer(request.status, null)
+                request.status
             }
 
             is CallbackRequest.Query -> {
                 val result = CallbackParams.parse(request.query)?.let(expected::check)
-                if (result != null) Answer(OK, CallbackOutcome.Answered(result)) else Answer(BAD_REQUEST, null)
+                val taken = result != null && callback.compareAndSet(null, CallbackOutcome.Answered(result))
+                if (taken) OK else BAD_REQUEST
             }
         }
-
-    /** The status a request is answered with, and the attempt's outcome when it is the callback. */
-    private class Answer(
-        val status: Int,
-        val outcome: CallbackOutcome?,
-    )
 }
 
 /** What reading a request head gave. */
@@ -330,6 +367,9 @@ private fun escaped(text: String): String =
     }
 
 internal const val OK = 200
+
+/** The most connections [LoopbackServer] may serve at a time. */
+internal const val MAX_LOOPBACK_CONNECTIONS = 16
 
 /** The most bytes a request head may take, its final empty line included. */
 internal const val MAX_HEAD_BYTES = 8 * 1024

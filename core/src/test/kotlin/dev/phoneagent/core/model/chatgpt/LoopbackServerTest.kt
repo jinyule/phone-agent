@@ -74,13 +74,14 @@ class LoopbackServerTest {
         }
 
     @Test
-    fun `the first callback ends the attempt, and one queued behind it is never served`() =
+    fun `the first callback ends the attempt, and one served alongside it is not answered with the page`() =
         runTest {
             listener.connect().send(request("code=first&state=$STATE&client_id=oaiapp_issued"))
             val second = listener.connect()
             second.send(request("code=second&state=$STATE&client_id=oaiapp_issued"))
             assertEquals("first", authorized(server().await()).code)
-            assertEquals("", second.written)
+            assertTrue(status(second) in setOf("", "HTTP/1.1 400 Bad Request"), second.written)
+            assertTrue(second.closed)
             assertTrue(listener.closed)
         }
 
@@ -183,15 +184,44 @@ class LoopbackServerTest {
         }
 
     @Test
-    fun `a silent connection is closed at its deadline and the next one served`() =
+    fun `a silent connection does not hold up the callback, and is closed when the attempt ends`() =
         runTest {
             val silent = listener.connect()
             val next = listener.connect()
             next.send(good)
             val server = server()
             assertEquals("the-code", authorized(server.await()).code)
+            assertEquals(0L, currentTime, "served alongside the silent one")
             assertTrue(silent.closed)
-            assertEquals(10.seconds.inWholeMilliseconds, currentTime)
+            assertEquals("", silent.written)
+        }
+
+    @Test
+    fun `at most four connections are served at a time`() =
+        runTest {
+            val silent = List(4) { listener.connect() }
+            listener.connect().send(good)
+            assertEquals("the-code", authorized(server().await()).code)
+            assertEquals(10.seconds.inWholeMilliseconds, currentTime, "the fifth waits for one of the four")
+            assertTrue(silent.all { it.closed })
+        }
+
+    @Test
+    fun `the number of connections served at a time is the configured one`() =
+        runTest {
+            val silent = listener.connect()
+            listener.connect().send(good)
+            val server =
+                LoopbackServer(
+                    listener,
+                    CallbackExpectation(STATE, Authorization.NewRegistration),
+                    page,
+                    testScheduler.timeSource,
+                    LoopbackLimits(connections = 1),
+                )
+            assertEquals("the-code", authorized(server.await()).code)
+            assertEquals(10.seconds.inWholeMilliseconds, currentTime, "one at a time: after the silent one")
+            assertTrue(silent.closed)
         }
 
     @Test
@@ -339,6 +369,10 @@ class LoopbackServerTest {
         CallbackPage("t".repeat(CallbackPage.MAX_TEXT), "m".repeat(CallbackPage.MAX_TEXT))
         assertThrows<IllegalArgumentException> { LoopbackLimits(attempt = 0.milliseconds) }
         assertThrows<IllegalArgumentException> { LoopbackLimits(connection = (-1).seconds) }
+        assertThrows<IllegalArgumentException> { LoopbackLimits(connections = 0) }
+        assertThrows<IllegalArgumentException> { LoopbackLimits(connections = MAX_LOOPBACK_CONNECTIONS + 1) }
+        assertEquals(MAX_LOOPBACK_CONNECTIONS, LoopbackLimits(connections = MAX_LOOPBACK_CONNECTIONS).connections)
+        assertEquals(1, LoopbackLimits(connections = 1).connections)
     }
 
     private companion object {
