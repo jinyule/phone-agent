@@ -196,10 +196,11 @@ internal class AndroidCapabilities(
 
     override val system: SystemCaps =
         object : SystemCaps {
+            // True only when the mode was read back as written: dropped, failed and unread writes are all false.
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean = ops.setAudioMuted(pkg, muted)
+            ): Boolean = ops.setAudioMuted(pkg, muted) == MuteOutcome.DONE
 
             override fun grantSelf(permission: String?): Int = ops.grantSelf(permission)
         }

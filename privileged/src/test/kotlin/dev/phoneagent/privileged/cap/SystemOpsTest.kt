@@ -14,12 +14,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 
-/** Muting, through the Proxy, PrivilegedCore and SystemOps, with `appops` recorded instead of run. */
+/**
+ * Muting, through the Proxy, PrivilegedCore and SystemOps, with `appops` recorded instead of run
+ * and answered by [AppOps]; and SystemOps on its own for what each write did ([MuteOutcome]).
+ */
 @RunWith(RobolectricTestRunner::class)
 class SystemOpsTest {
     @get:Rule
     val folder = TemporaryFolder()
     private lateinit var helper: CapabilityHarness
+    private val appOps = AppOps()
 
     @Before
     fun setUp() {
@@ -44,12 +48,13 @@ class SystemOpsTest {
     }
 
     @Test
-    fun anInstalledPackageIsMuted() {
+    fun anInstalledPackageIsMutedAndReadBack() {
         assertTrue(helper.core.setAudioMuted(MUSIC, true))
         assertEquals(
             listOf(
                 listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
                 listOf("appops", "set", "--user", "0", MUSIC, "PLAY_AUDIO", "ignore"),
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
             ),
             helper.commands.of("appops"),
         )
@@ -70,10 +75,146 @@ class SystemOpsTest {
             listOf(
                 listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
                 listOf("appops", "set", "--user", "0", MUSIC, "PLAY_AUDIO", "ignore"),
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
                 listOf("appops", "set", "--user", "0", MUSIC, "PLAY_AUDIO", "allow"),
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
             ),
             helper.commands.of("appops"),
         )
+    }
+
+    @Test
+    fun eachMuteIsJudgedByTheModeReadBackAfterIt() {
+        val observed =
+            mapOf(
+                "taken" to muted {},
+                "dropped by the system" to muted { drops = true },
+                "failed, nothing changed" to muted { setExit = 1 },
+                "failed, but taken" to
+                    muted {
+                        setExit = 1
+                        takenOnFailure = true
+                    },
+                "not read back" to muted { getExits += listOf(0, 1) },
+                "read back as another mode" to muted { overwrite = "deny" },
+            )
+        val recorded = "[$MUSIC default]"
+        val expected =
+            mapOf(
+                "taken" to "DONE, ledger $recorded",
+                "dropped by the system" to "IGNORED, ledger []",
+                "failed, nothing changed" to "NOT_DONE, ledger []",
+                "failed, but taken" to "DONE, ledger $recorded",
+                "not read back" to "UNCERTAIN, ledger $recorded",
+                "read back as another mode" to "UNCERTAIN, ledger $recorded",
+            )
+        assertEquals(expected, observed)
+    }
+
+    @Test
+    fun eachUnmuteIsJudgedByTheModeReadBackAfterIt() {
+        val observed =
+            mapOf(
+                "restored" to unmuted {},
+                "dropped by the system" to unmuted { drops = true },
+                "failed, nothing changed" to unmuted { setExit = 1 },
+                "not read back" to unmuted { getExits += 1 },
+                "read back as another mode" to unmuted { overwrite = "deny" },
+                "read back as an explicit default" to unmuted { overwrite = "default" },
+            )
+        val kept = "[$MUSIC default]"
+        val expected =
+            mapOf(
+                "restored" to "DONE, ledger []",
+                "dropped by the system" to "IGNORED, ledger $kept",
+                "failed, nothing changed" to "NOT_DONE, ledger $kept",
+                "not read back" to "UNCERTAIN, ledger $kept",
+                "read back as another mode" to "UNCERTAIN, ledger $kept",
+                "read back as an explicit default" to "UNCERTAIN, ledger $kept",
+            )
+        assertEquals(expected, observed)
+    }
+
+    @Test
+    fun aRestoreWritesAllowAndNeverDefaultWhetherTheModeWasUnsetOrAnExplicitDefault() {
+        helper.install(RADIO)
+        appOps.modes[RADIO] = "default"
+        val dir = folder.newFolder()
+        val ops = ops(dir)
+        val muted = listOf(MUSIC, RADIO).map { ops.setAudioMuted(it, true) }
+        val unmuted = ops.setAudioMuted(MUSIC, false)
+        val restored = ops.unmuteAll()
+        val restores =
+            appOps.sets
+                .filter { it.second != "ignore" }
+                .map { "${it.first} ${it.second}" }
+        assertEquals(
+            "muted, unmuted, restored by unmuteAll, the restores written, the modes after, the ledger",
+            listOf(
+                "[DONE, DONE]",
+                "DONE",
+                "1",
+                "[$MUSIC allow, $RADIO allow]",
+                "{$MUSIC=allow, $RADIO=allow}",
+                "[]",
+            ),
+            listOf("$muted", "$unmuted", "$restored", "$restores", "${appOps.modes.toSortedMap()}", ledgerIn(dir)),
+        )
+    }
+
+    @Test
+    fun onlyAMuteReadBackAsWrittenIsAnsweredTrue() {
+        val answers =
+            mapOf(
+                "taken" to answered(MUSIC) {},
+                "dropped by the system" to answered(RADIO) { drops = true },
+                "failed" to answered(VIDEO) { setExit = 1 },
+                "not read back" to answered(BOOKS) { getExits += listOf(0, 1) },
+            )
+        assertEquals(
+            mapOf("taken" to true, "dropped by the system" to false, "failed" to false, "not read back" to false),
+            answers,
+        )
+    }
+
+    /** What the Proxy answers to muting [pkg] (installed first), with [appOps] set up by [setUp]. */
+    private fun answered(
+        pkg: String,
+        setUp: AppOps.() -> Unit,
+    ): Boolean {
+        if (pkg != MUSIC) helper.install(pkg)
+        appOps.reset()
+        appOps.setUp()
+        return helper.core.setAudioMuted(pkg, true)
+    }
+
+    @Test
+    fun aMuteTheSystemDroppedLeavesNothingForReleaseAllToRestore() {
+        appOps.drops = true
+        assertFalse(helper.core.setAudioMuted(MUSIC, true))
+        helper.core.releaseAll()
+        assertEquals(
+            "one write, read back, and nothing restored",
+            listOf(
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
+                listOf("appops", "set", "--user", "0", MUSIC, "PLAY_AUDIO", "ignore"),
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
+            ),
+            helper.commands.of("appops"),
+        )
+    }
+
+    @Test
+    fun unmuteAllCountsOnlyTheRestoresReadBack() {
+        val dir = folder.newFolder()
+        val ops = ops(dir)
+        assertEquals(MuteOutcome.DONE, ops.setAudioMuted(MUSIC, true))
+        appOps.drops = true
+        assertEquals("a restore the system dropped", 0, ops.unmuteAll())
+        assertEquals("still to restore", "[$MUSIC default]", ledgerIn(dir))
+        appOps.drops = false
+        assertEquals("restored once taken", 1, ops.unmuteAll())
+        assertEquals("[]", ledgerIn(dir))
     }
 
     @Test
@@ -121,7 +262,9 @@ class SystemOpsTest {
         assertEquals(
             listOf(
                 listOf("appops", "set", "--user", "0", MUSIC, "PLAY_AUDIO", "ignore"),
+                listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
                 listOf("appops", "set", "--user", "0", "com.example.video", "PLAY_AUDIO", "foreground"),
+                listOf("appops", "get", "--user", "0", "com.example.video", "PLAY_AUDIO"),
             ),
             helper.commands.of("appops"),
         )
@@ -158,12 +301,98 @@ class SystemOpsTest {
             overflow.toString()
         }
 
-    private fun appops(): RecordingCommands =
-        RecordingCommands().apply {
-            answer = { command ->
-                if (command.getOrNull(1) == "get") CommandResult(0, "PLAY_AUDIO: allow") else CommandResult(0, "")
+    private fun appops(): RecordingCommands = RecordingCommands().apply { answer = appOps::answer }
+
+    /** A SystemOps of its own, on [appOps], with its ledger in [dir]. */
+    private fun ops(dir: File): SystemOps =
+        SystemOps(
+            helper.context,
+            ServedApp(CapabilityHarness.APP, CapabilityHarness.APP_UID),
+            CommandRunner { appOps.answer(it) },
+            dir,
+        )
+
+    /** The ledger lines in [dir]. */
+    private fun ledgerIn(dir: File): String =
+        File(dir, "phoneagent_audio_mute_0")
+            .takeIf { it.isFile }
+            ?.readLines()
+            .orEmpty()
+            .toString()
+
+    /** What muting [MUSIC] did, on a new SystemOps, with [appOps] set up by [setUp] first. */
+    private fun muted(setUp: AppOps.() -> Unit): String {
+        appOps.reset()
+        appOps.setUp()
+        val dir = folder.newFolder()
+        return "${ops(dir).setAudioMuted(MUSIC, true)}, ledger ${ledgerIn(dir)}"
+    }
+
+    /** What unmuting [MUSIC] did after a mute that was taken, with [appOps] set up by [setUp] in between. */
+    private fun unmuted(setUp: AppOps.() -> Unit): String {
+        appOps.reset()
+        val dir = folder.newFolder()
+        val ops = ops(dir)
+        assertEquals("the mute before the unmute", MuteOutcome.DONE, ops.setAudioMuted(MUSIC, true))
+        appOps.setUp()
+        return "${ops.setAudioMuted(MUSIC, false)}, ledger ${ledgerIn(dir)}"
+    }
+
+    /**
+     * `PLAY_AUDIO` per package as the system keeps it: `get` prints it, or "No operations." when it
+     * was never set; `set` changes it and exits [setExit]. [drops] makes `set` change nothing and
+     * still exit [setExit], as on a vivo; a failing `set` changes it only with [takenOnFailure];
+     * [overwrite] is what a `set` leaves instead of its mode. [getExits] are the exits of the next
+     * `get`s, in turn; then they exit 0.
+     */
+    private class AppOps {
+        val modes = mutableMapOf<String, String>()
+        var drops = false
+        var setExit = 0
+        var takenOnFailure = false
+        var overwrite: String? = null
+        val getExits = ArrayDeque<Int>()
+
+        /** Every `set`, package to mode, in order, whether it changed anything or not. */
+        val sets = mutableListOf<Pair<String, String>>()
+
+        fun reset() {
+            modes.clear()
+            drops = false
+            setExit = 0
+            takenOnFailure = false
+            overwrite = null
+            getExits.clear()
+            sets.clear()
+        }
+
+        fun answer(command: List<String>): CommandResult {
+            val pkg = command[PACKAGE]
+            return when (command[1]) {
+                "get" -> {
+                    CommandResult(getExits.removeFirstOrNull() ?: 0, modes[pkg]?.let { "PLAY_AUDIO: $it" } ?: NONE)
+                }
+
+                "set" -> {
+                    sets += pkg to command[MODE]
+                    if (!drops && (setExit == 0 || takenOnFailure)) modes[pkg] = overwrite ?: command[MODE]
+                    CommandResult(setExit, "")
+                }
+
+                else -> {
+                    error("unexpected appops command $command")
+                }
             }
         }
+
+        private companion object {
+            const val PACKAGE = 4
+            const val MODE = 6
+
+            /** What `appops get` prints for a package with no PLAY_AUDIO mode set. */
+            const val NONE = "No operations."
+        }
+    }
 
     @Test
     fun aColdStartNeverForceStopsAnInvalidPackageName() {
@@ -177,6 +406,9 @@ class SystemOpsTest {
 
     private companion object {
         const val MUSIC = "com.example.music"
+        const val RADIO = "com.example.radio"
+        const val VIDEO = "com.example.video"
+        const val BOOKS = "com.example.books"
 
         /** 64 KiB, in characters (the names are ASCII). */
         const val KIB_64 = 65_536
