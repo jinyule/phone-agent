@@ -85,15 +85,10 @@ class CallbackParamsTest {
                 "error=%5C&state=s",
                 "error=%1F&state=s",
                 "error=%C3%A9&state=s",
-                "error=e&error_description=%22&state=s",
-                "error=e&error_description=%5C&state=s",
-                "error=e&error_description=%7F&state=s",
-                "error=e&error_uri=https%3A%2F%2Fa.test%2F+x&state=s",
-                "error=e&error_uri=https%3A%2F%2Fa.test%2F%22&state=s",
-                "error=e&error_uri=https%3A%2F%2Fa.test%2F%5C&state=s",
-                "error=e&error_uri=https%3A%2F%2Fa.test%2F%C3%A9&state=s",
-                "error=e&error_uri=https%3A%2F%2Fa.test%2F%7Bx%7D&state=s",
-                "error=e&error_uri=a%25zz&state=s",
+                "code=c&state=s&error_description=%22",
+                "code=c&state=s&error_description=%7F",
+                "code=c&state=s&error_uri=https%3A%2F%2Fa.test%2F+x",
+                "code=c&state=s&error_uri=a%25zz",
             )
         assertEquals(emptyList<String>(), outOfRange.filter { CallbackParams.parse(it) != null })
         val inRange =
@@ -104,6 +99,37 @@ class CallbackParamsTest {
                 "error=e&error_uri=%2Fhelp%23e&state=s",
             )
         assertEquals(emptyList<String>(), inRange.filter { CallbackParams.parse(it) == null })
+    }
+
+    @Test
+    fun `an error callback drops an error description or URI out of range, and is refused for anything else`() {
+        val dropped =
+            listOf(
+                "error=e&error_description=%22&state=s",
+                "error=e&error_description=%5C&state=s",
+                "error=e&error_description=%7F&state=s",
+                "error=e&error_description=test-%C3%A9&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F+x&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%22&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%5C&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%C3%A9&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%7Bx%7D&state=s",
+                "error=e&error_uri=a%25zz&state=s",
+                "error=e&error_uri=test-%5B&error_description=test-%22&state=s",
+            )
+        val errors = dropped.map { query -> (CallbackParams.parse(query) as? CallbackParams.Error)?.error }
+        assertEquals(List(dropped.size) { "e" }, errors)
+        val refused =
+            listOf(
+                "error=e&error_description=%zz&state=s",
+                "error=e&error_description=%FF&state=s",
+                "error=e&error_description=&state=s",
+                "error=e&error_description=a&error_description=b&state=s",
+                "error=e&error_description=%22&state=%7F",
+                "error=%22&error_description=%22&state=s",
+                "error=e&code=c&error_description=%22&state=s",
+            )
+        assertEquals(emptyList<String>(), refused.filter { CallbackParams.parse(it) != null })
     }
 
     @Test

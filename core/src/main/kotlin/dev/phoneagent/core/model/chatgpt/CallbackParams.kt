@@ -15,7 +15,10 @@ import java.security.MessageDigest
  * `state`, both `code` and `error`, or neither. The fields RFC 6749 gives a range (Appendix A)
  * must be in it once decoded: `code` and `state` printable ASCII (`VSCHAR`); `error` and
  * `error_description` printable ASCII but `"` and `\` (`NQSCHAR`); `error_uri` a URI reference
- * in those characters but the space. Other names are allowed and ignored.
+ * in those characters but the space. Other names are allowed and ignored. An [Error] reads neither
+ * `error_description` nor `error_uri`: there, one out of its range is dropped rather than
+ * refusing the callback, so that a refusal with a description in other characters still ends
+ * the attempt.
  *
  * Only a [Code] or an [Error] whose [state] is the attempt's ([answers]) ends the attempt.
  * `toString` shows no value.
@@ -56,15 +59,11 @@ internal sealed class CallbackParams(
                     pair.split('=', limit = 2).takeIf { it.size == 2 }?.let { (name, value) -> decoded(name, value) }
                 }
             val fields = decoded.filterNotNull().toMap()
-            val wellFormed =
-                decoded.none { it == null || it.first.isEmpty() || it.second.isEmpty() } &&
-                    fields.size == decoded.size &&
-                    fields.all { (name, value) -> inRange(name, value) }
             val state = fields[STATE]
             val code = fields[CODE]
             val error = fields[ERROR]
             return when {
-                !wellFormed || state == null -> null
+                !wellFormed(decoded, fields, denial = error != null && code == null) || state == null -> null
                 code != null && error == null -> Code(state, code, fields[CLIENT_ID])
                 error != null && code == null -> Error(state, error)
                 else -> null
@@ -78,6 +77,22 @@ private fun decoded(
     name: String,
     value: String,
 ): Pair<String, String>? = decode(name)?.let { decodedName -> decode(value)?.let { decodedName to it } }
+
+/**
+ * Whether the [decoded] pairs make a callback: each one decoded, with a name and a value, no name twice (so that
+ * [fields] holds them all), and each field in its range ([inRange]), but that in a [denial] the fields an
+ * [CallbackParams.Error] does not read, `error_description` and `error_uri`, may be out of it.
+ */
+private fun wellFormed(
+    decoded: List<Pair<String, String>?>,
+    fields: Map<String, String>,
+    denial: Boolean,
+): Boolean =
+    decoded.none { it == null || it.first.isEmpty() || it.second.isEmpty() } &&
+        fields.size == decoded.size &&
+        fields.all { (name, value) ->
+            inRange(name, value) || (denial && (name == ERROR_DESCRIPTION || name == ERROR_URI))
+        }
 
 /** Whether [value] is in the range RFC 6749 Appendix A gives the field [name]; any value of another field is. */
 private fun inRange(

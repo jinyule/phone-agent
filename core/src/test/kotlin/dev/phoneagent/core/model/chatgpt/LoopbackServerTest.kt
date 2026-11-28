@@ -101,6 +101,25 @@ class LoopbackServerTest {
         }
 
     @Test
+    fun `an OAuth error ends it even when its description or URI is out of range`() =
+        runTest {
+            val extras =
+                listOf("&error_description=test-quoted%22", "&error_description=test-%C3%A9", "&error_uri=test-%5B")
+            val seen =
+                extras.map { extra ->
+                    val listener = FakeCallbackListener(PORT)
+                    val connection = listener.connect()
+                    connection.send(request("error=access_denied&state=$STATE$extra"))
+                    val start = currentTime
+                    val expected = CallbackExpectation(STATE, Authorization.NewRegistration)
+                    val outcome = LoopbackServer(listener, expected, page, testScheduler.timeSource).await()
+                    val denied = ((outcome as? CallbackOutcome.Answered)?.result as? CallbackResult.Denied)?.error
+                    "$extra: $denied in ${currentTime - start} ms, ${status(connection)}"
+                }
+            assertEquals(extras.map { "$it: access_denied in 0 ms, HTTP/1.1 200 OK" }, seen)
+        }
+
+    @Test
     fun `requests that do not end the attempt are answered and it goes on`() =
         runTest {
             val line = "GET /auth/callback?code=c&state=$STATE&client_id=oaiapp_issued HTTP/1.1\r\n"
@@ -113,7 +132,7 @@ class LoopbackServerTest {
                     request("code=c&error=e&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
                     request("code=c%zz&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
                     request("code=c%01&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
-                    request("error=access_denied&error_description=%22&state=$STATE") to "400 Bad Request",
+                    request("code=c&state=$STATE&client_id=oaiapp_issued&error_description=%22") to "400 Bad Request",
                     "$line\r\n" to "400 Bad Request",
                     "${line}Host: localhost:$PORT\r\n\r\n" to "400 Bad Request",
                     "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:$PORT\r\n\r\n" to "404 Not Found",
