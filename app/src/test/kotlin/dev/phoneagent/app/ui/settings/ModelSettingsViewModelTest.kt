@@ -57,9 +57,16 @@ class ModelSettingsViewModelTest {
     private fun run(form: ProviderForm): Pair<RunState, ModelSettingsViewModel> {
         val model = ModelSettingsViewModel(services)
         model.edit(form)
+        return runToEnd(model) to model
+    }
+
+    /**
+     * Starts "test and save" on [model] and waits for the run to end, however it ends: the state it ends
+     * in. A check of that state then fails at once with it, an error included.
+     */
+    private fun runToEnd(model: ModelSettingsViewModel): RunState {
         model.testAndSave()
-        val end = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
-        return end to model
+        return runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it !is RunState.Testing } } }
     }
 
     /** The end state of [form]'s run, or the class of what kept it from ending. */
@@ -93,9 +100,8 @@ class ModelSettingsViewModelTest {
         val (end, model) = run(form)
         assertEquals(RunState.Error, end)
         cipher.sealFailure = null
-        model.testAndSave()
-        val again = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it is RunState.Done } } }
-        assertTrue(again.toString(), (again as RunState.Done).outcome is SetupOutcome.Saved)
+        val again = runToEnd(model)
+        assertTrue(again.toString(), (again as? RunState.Done)?.outcome is SetupOutcome.Saved)
     }
 
     /** Waits until [model]'s trial waits in [hold]; fails with what its run ended in if that comes first. */
@@ -206,15 +212,16 @@ class ModelSettingsViewModelTest {
         fun saved(main: String): List<Int?> {
             val model = ModelSettingsViewModel(services)
             model.edit(model.form.value.copy(mainModel = main))
-            model.testAndSave()
-            val done = runBlocking { withTimeout(HANG_MILLIS) { model.run.first { it is RunState.Done } } }
-            val settings = ((done as RunState.Done).outcome as? SetupOutcome.Saved)?.settings
+            val done = runToEnd(model)
+            val outcome = (done as? RunState.Done)?.outcome
+            assertTrue(done.toString(), outcome is SetupOutcome.Saved)
             val stored =
-                settings
-                    ?.providers
-                    ?.single()
-                    ?.models
-                    ?.firstOrNull { it.id.value == main }
+                (outcome as SetupOutcome.Saved)
+                    .settings
+                    .providers
+                    .single()
+                    .models
+                    .firstOrNull { it.id.value == main }
                     ?.capabilities
                     ?.contextTokens
             return listOf(
