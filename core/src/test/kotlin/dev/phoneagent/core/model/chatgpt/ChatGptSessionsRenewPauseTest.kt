@@ -203,6 +203,44 @@ class ChatGptSessionsRenewPauseTest {
         }
 
     @Test
+    fun `a client refusal holds during the pause for every caller, whether its token is due or not`() =
+        runTest(timeout = 10.seconds) {
+            // Not due by its expiry: renewed for the rejection only.
+            disk.put(ref, signedIn(1))
+            endpoint.refreshReplies += { TokenReply.Refused("invalid_client", 401, null) }
+            endpoint.refreshReplies += { granted(2) }
+            val sessions = sessions()
+            assertEquals(CLIENT, handOut(sessions, "test-access-1"))
+            assertEquals(CLIENT, handOut(sessions), "not due by its expiry")
+            assertEquals(CLIENT, handOut(sessions, "test-access-0"), "an earlier token rejected")
+            assertEquals(listOf("test-refresh-1"), endpoint.refreshed)
+            delay(30.seconds)
+            assertEquals("test-access-1", handOut(sessions), "after the pause a token not due goes out")
+            assertEquals("test-access-2", handOut(sessions, "test-access-1"))
+            assertEquals(listOf("test-refresh-1", "test-refresh-1"), endpoint.refreshed)
+        }
+
+    @Test
+    fun `a client refusal reaches callers waiting on its renewal and callers after it alike`() =
+        runTest(timeout = 10.seconds) {
+            disk.put(ref, signedIn(1))
+            val gate = CompletableDeferred<TokenReply>()
+            endpoint.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
+            val sessions = sessions()
+            val rejecting = async { handOut(sessions, "test-access-1") }
+            runCurrent()
+            val during = async { handOut(sessions) }
+            runCurrent()
+            gate.complete(TokenReply.Refused("invalid_client", 401, null))
+            assertEquals(CLIENT, withTimeout(5.seconds) { rejecting.await() })
+            assertEquals(CLIENT, withTimeout(5.seconds) { during.await() }, "a waiter of that renewal")
+            assertEquals(CLIENT, handOut(sessions), "a caller after it, in the pause")
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals(CLIENT, handOut(sessions), "and once the token was refused")
+            assertEquals(listOf("test-refresh-1"), endpoint.refreshed)
+        }
+
+    @Test
     fun `a sign-out begun during a renewal that keeps the tokens hands out nothing`() =
         runTest {
             disk.put(ref, due(1))
@@ -222,6 +260,7 @@ class ChatGptSessionsRenewPauseTest {
 
     private companion object {
         const val NOT_SENT = "network: ChatGPT sign-in could not be renewed: the request did not go out"
+        const val CLIENT = "Auth: authentication failed: ChatGPT did not accept this app's sign-in client"
     }
 }
 

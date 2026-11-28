@@ -96,7 +96,8 @@ internal class TokenIssuer(
     /**
      * Due: [rejected] or the token the API refused ([SessionSlot.refused]) is the current token,
      * the clock is before its issue, or it expires within the margin ([SessionLimits]). A due token
-     * is renewed unless the slot's [Pause] for it holds.
+     * is renewed unless the slot's [Pause] for it holds. While a pause after a client refusal
+     * ([Failure.Fixed.CLIENT]) holds, the token goes out to no one, due or not.
      */
     private fun signedIn(
         slot: SessionSlot,
@@ -111,6 +112,7 @@ internal class TokenIssuer(
         val pause = slot.pause?.takeIf { it.token == tokens.accessToken && it.until.hasNotPassedNow() }
         return when {
             !tokens.plan -> Step.Now(Outcome.Failed(Failure.Fixed.PLAN))
+            pause != null && pause.failure == Failure.Fixed.CLIENT -> Step.Now(kept(slot, tokens, pause.failure))
             !due -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken)))
             pause == null -> Step.Wait(renew(slot, record))
             else -> Step.Now(kept(slot, tokens, pause.failure))
