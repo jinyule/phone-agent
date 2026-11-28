@@ -363,7 +363,7 @@ interface IPrivilegedCore {
 - 还没实现的方法抛 `UnsupportedOperationException`，消息以 `NOT_IMPLEMENTED` 开头（`PrivilegedError.isNotImplemented` 判定），不占用各方法自己的返回值或错误码。Binder 原生就能跨进程传这个异常；`ServiceSpecificException` 不在公开 SDK 里，所以不用它。
 - 意外失败不会被读成 0（协议 3 起）。`Parcel.writeException` 写不了的异常（`ClassCastException`、受检异常……）会让事务以 `UNKNOWN_TRANSACTION` 结束，回复是空的，Proxy 读到的是"没有异常、结果 0"，也就是 displayId 0、`StartResult.OK`、`GrantResult.GRANTED`。所以 `PrivilegedCore` 在 uid 守卫之后兜底：这类异常先记日志，再换成带原异常名的 `IllegalStateException`；Binder 能传的异常原样传。能力层里，隐藏 API 的查找、读字段、类型转换失败统一包成 `CapabilityUnavailable`，由各方法换成自己的失败值；调用已经执行、只是答复类型不对时按失败处理，不再走降级路径重试。主屏监视线程上的扫描失败只记日志，下一次信号或轮询照常读。
 - 返回值是常量，不是裸数字（`dev.phoneagent.privileged.CapabilityContract.kt`）：
-  - `startActivity` → `StartResult`：0 已启动、1 用户正在主屏用它、2 没有页面能接、3 出错、4 冷启动被降级（它在别处还有任务）、5 被 agent 的另一块屏占用、6 助手拒绝（不是它的屏、别的用户、intent 不合规、App 自己启动不了的目标）、7 锁屏中（读不到锁屏状态也算，协议 2 起）；
+  - `startActivity` → `StartResult`：0 已启动、1 用户正在主屏用它、2 没有页面能接、3 出错、4 冷启动被降级（它在别处还有任务，或者任务列表读满了，协议 14 起）、5 被 agent 的另一块屏占用、6 助手拒绝（不是它的屏、别的用户、intent 不合规、App 自己启动不了的目标）、7 锁屏中（读不到锁屏状态也算，协议 2 起）；
   - `createDisplay` → 非负是 displayId，`DisplayResult.REFUSED`(-2) 是参数不合规或 API 34 以下，`DisplayResult.FAILED`(-1) 是系统拒绝，或者 IME 策略设不成 LOCAL、回读不是 LOCAL、回读不了（屏已被释放，释放失败时进待清理集合；后几条协议 3 起，"回读不了"协议 4 起）；
   - `grantSelf` → `GrantResult`：0 已授予、1 不在白名单、2 失败；
   - `probe` → `ProbeKeys`：`steps`/`results` 两个平行数组，每项是 `ok` 或失败原因，外加 `ok` 总判定；协议 4 起多一步 `lock`，锁屏状态读得到就是 `ok`（锁没锁都算），读不到写原因、`ok` 为 false；协议 5 起 `release` 一步如实报告释放失败；
@@ -378,7 +378,7 @@ interface IPrivilegedCore {
 - 进命令行的包名（`setAudioMuted` 的 `appops`、冷启动的 `am force-stop`）先校验：Java 包名格式（至少两段、每段以字母开头），并且已经安装；UID、`u0aNN`、`--` 开头的选项一律拒绝。格式逐字检查，名字多长都只是拒绝，不会让助手栈溢出；静音账本的行和助手的启动参数 `<package>` 也按同一个检查（协议 7 起，之前过长的名字会让助手栈溢出）。
 - 解除静音只恢复本助手账本里记过的包；没记过的包什么都不做，也不执行 `appops`。静音前的原模式写不进账本文件就不静音；启动时恢复账本只认格式合法的行。
 - 锁屏时什么都不启动（`StartResult.LOCKED`）。锁屏状态读自 `IWindowManager.isKeyguardLocked()`，读不到就当作锁屏，`probe()` 的 lock 一项报出原因（协议 4 起）；不用 `KeyguardManager`，它在调用失败时会回答"没锁"。
-- 冷启动只在"这个 App 的任务全在这块屏上"时才 force-stop，否则降级为普通启动并返回 `COLD_IGNORED`。
+- 冷启动只在"这个 App 的任务全在这块屏上"时才 force-stop，否则降级为普通启动并返回 `COLD_IGNORED`。任务列表读满时（协议 14 起），没读到的任务里可能有这个 App 的，冷启动一律降级：不 force-stop，发给系统的 intent 去掉 `FLAG_ACTIVITY_CLEAR_TASK`（App 给冷启动带上的清栈标记），不清这个 App 已有的任务，返回 `COLD_IGNORED`；读到的任务给出的拒绝（主屏上可见、别的后台屏在用）照旧生效。没读满时和以前一样，降级时清栈标记照样交给系统。
 - `moveTask` 只认 agent 自己启动的任务，以及盯主屏期间冒上来的任务（跳出回收；协议 8 起含窗口结束后 2 s 内 `mainArrivals` 最后一眼看到的）；用户自己的任务不会被拉进后台屏。
 - `injectKey` 只放行导航和编辑键；音量、电源、Home、最近任务、助手、相机、媒体键作用于整机，一律拒绝。
 - `injectStroke` 校验点数、时间单调、总时长和坐标是否在本屏内。

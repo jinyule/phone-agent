@@ -58,19 +58,26 @@ internal object LaunchGate {
         }
     }
 
-    /** What a cold start should really do for [target] on [agentDisplay]. */
+    /** What a cold start should really do for [target] on [agentDisplay], from one [read] of the task list. */
     fun coldStart(
-        tasks: List<TaskRow>,
+        read: TaskRead,
         target: String,
         agentDisplay: Int,
         userId: Int,
     ): ColdStart {
         val elsewhere =
-            tasks.any { task ->
+            read.rows.any { task ->
                 target in task.packages && sameUser(task, userId) && task.displayId != agentDisplay
             }
-        // Killing the process would throw away state the user or another task still has on screen.
-        return if (elsewhere) ColdStart.KEEP_PROCESS else ColdStart.RESTART
+        return when {
+            // A task of the app may be among those the system left out, anywhere.
+            read.cut -> ColdStart.KEEP_TASKS
+
+            // Killing the process would throw away state the user or another task still has on screen.
+            elsewhere -> ColdStart.KEEP_PROCESS
+
+            else -> ColdStart.RESTART
+        }
     }
 
     /** Whether [task] belongs to the copy of the app installed for [userId]. */
@@ -86,6 +93,13 @@ internal object LaunchGate {
 
         /** Start it warm and report [StartResult.COLD_IGNORED]: it has tasks elsewhere. */
         KEEP_PROCESS,
+
+        /**
+         * Start it warm without clearing its task ([android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK]
+         * off) and report [StartResult.COLD_IGNORED]: the read was cut, so whether it has tasks
+         * elsewhere is not known.
+         */
+        KEEP_TASKS,
     }
 }
 

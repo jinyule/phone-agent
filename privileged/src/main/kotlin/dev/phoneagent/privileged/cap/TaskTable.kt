@@ -37,7 +37,8 @@ internal class TaskTable(
         return TaskRead(read.rows.filter { it.displayId == displayId }, read.cut)
     }
 
-    private fun read(): TaskRead {
+    /** Every task on every display ([rows]) from one read, and whether that read was cut. */
+    fun read(): TaskRead {
         val atm = bridge.activityTaskManager
         val withDisplay = atm.javaClass.methods.firstOrNull { it.name == "getTasks" && it.parameterTypes.size == 4 }
         val tasks =

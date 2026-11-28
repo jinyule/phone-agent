@@ -22,7 +22,11 @@ public object StartResult {
      */
     public const val ERROR: Int = 3
 
-    /** Started, but the requested cold start was downgraded: the app has tasks elsewhere. */
+    /**
+     * Started, but the requested cold start was downgraded: the app has tasks elsewhere, or
+     * (protocol 14) the task list was read at its limit, so it may have tasks the system left out;
+     * then nothing was force-stopped and the intent went without `FLAG_ACTIVITY_CLEAR_TASK`.
+     */
     public const val COLD_IGNORED: Int = 4
 
     /** Another agent display already runs this app (a parallel task owns it). */

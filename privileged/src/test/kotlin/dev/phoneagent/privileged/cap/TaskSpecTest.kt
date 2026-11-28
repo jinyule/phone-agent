@@ -71,29 +71,41 @@ class LaunchGateTest {
         assertEquals(StartResult.IN_USE_ON_MAIN, LaunchGate.refuse(tasks, candidates, agent, agentDisplays, user))
     }
 
+    private fun coldStart(
+        vararg tasks: TaskRow,
+        cut: Boolean = false,
+    ) = LaunchGate.coldStart(TaskRead(tasks.toList(), cut), target, agent, user)
+
     @Test
     fun aColdStartRestartsWhenEveryTaskIsOnThisDisplay() {
-        assertEquals(LaunchGate.ColdStart.RESTART, LaunchGate.coldStart(emptyList(), target, agent, user))
-        val here = listOf(task(1, agent))
-        assertEquals(LaunchGate.ColdStart.RESTART, LaunchGate.coldStart(here, target, agent, user))
+        assertEquals(LaunchGate.ColdStart.RESTART, coldStart())
+        assertEquals(LaunchGate.ColdStart.RESTART, coldStart(task(1, agent)))
     }
 
     @Test
     fun aColdStartKeepsTheProcessWhenTheAppHasTasksElsewhere() {
         listOf(TaskRow.MAIN_DISPLAY, otherAgent).forEach { display ->
-            val tasks = listOf(task(1, agent), task(2, display))
-            assertEquals(
-                "display $display",
-                LaunchGate.ColdStart.KEEP_PROCESS,
-                LaunchGate.coldStart(tasks, target, agent, user),
-            )
+            val decision = coldStart(task(1, agent), task(2, display))
+            assertEquals("display $display", LaunchGate.ColdStart.KEEP_PROCESS, decision)
         }
     }
 
     @Test
     fun aColdStartIgnoresAnotherUsersCopy() {
-        val tasks = listOf(task(1, TaskRow.MAIN_DISPLAY, userId = 10))
-        assertEquals(LaunchGate.ColdStart.RESTART, LaunchGate.coldStart(tasks, target, agent, user))
+        assertEquals(LaunchGate.ColdStart.RESTART, coldStart(task(1, TaskRow.MAIN_DISPLAY, userId = 10)))
+    }
+
+    @Test
+    fun aColdStartFromACutReadKeepsTheProcessAndTheTasksWhateverTheRowsShow() {
+        assertEquals(
+            "no row, a row on this display, a row elsewhere",
+            listOf(LaunchGate.ColdStart.KEEP_TASKS, LaunchGate.ColdStart.KEEP_TASKS, LaunchGate.ColdStart.KEEP_TASKS),
+            listOf(
+                coldStart(cut = true),
+                coldStart(task(1, agent), cut = true),
+                coldStart(task(1, agent), task(2, TaskRow.MAIN_DISPLAY), cut = true),
+            ),
+        )
     }
 }
 

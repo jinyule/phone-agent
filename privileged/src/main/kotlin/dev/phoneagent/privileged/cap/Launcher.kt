@@ -11,6 +11,7 @@
 package dev.phoneagent.privileged.cap
 
 import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -22,8 +23,9 @@ import java.lang.reflect.Method
  *
  * What the helper guarantees, whatever the app asks for: the target display is one of its own, the
  * app is the copy installed for the helper's user, an app the user has visible on the main screen
- * is never started, a cold start never kills a process whose tasks live elsewhere, and the intent
- * cannot carry another intent ([NestedIntents]). Above all, it starts only the activity the app
+ * is never started, a cold start never kills a process whose tasks live elsewhere (nor, from a
+ * task list read at its limit, kills anything or clears the app's task), and the intent cannot
+ * carry another intent ([NestedIntents]). Above all, it starts only the activity the app
  * could start with `startActivity` itself, and lends it nothing of the shell's: every path (the
  * direct start, the `am start` fallback, and the force-stop of a cold start) acts on the one
  * [LaunchTargets.Target.Allowed] that [LaunchTargets.check] returned, in the helper's user.
@@ -133,8 +135,8 @@ internal class Launcher(
         cold: Boolean,
     ): Int {
         val pkg = target.activity.packageName
-        val snapshot = tasks.rows()
-        val gate = LaunchGate.refuse(snapshot, listOf(pkg), displayId, displays.ids(), myUser)
+        val snapshot = tasks.read()
+        val gate = LaunchGate.refuse(snapshot.rows, listOf(pkg), displayId, displays.ids(), myUser)
         if (gate != null) {
             Log.i(TAG, "not starting $pkg on display $displayId: StartResult $gate")
             return gate
@@ -146,7 +148,7 @@ internal class Launcher(
         displayId: Int,
         target: LaunchTargets.Target.Allowed,
         cold: Boolean,
-        snapshot: List<TaskRow>,
+        snapshot: TaskRead,
     ): Int {
         // Decided before the force-stop: a start that cannot happen must not cost the app its process.
         val unstartable = starter.unstartable(target)
@@ -161,31 +163,43 @@ internal class Launcher(
         displayId: Int,
         target: LaunchTargets.Target.Allowed,
         cold: Boolean,
-        snapshot: List<TaskRow>,
+        snapshot: TaskRead,
     ): Int {
-        val coldDone = cold && restart(snapshot, target.activity.packageName, displayId)
-        if (!starter.start(displayId, target, myUser)) return StartResult.ERROR
+        val pkg = target.activity.packageName
+        val decision = if (cold) LaunchGate.coldStart(snapshot, pkg, displayId, myUser) else null
+        val coldDone = decision != null && restart(decision, pkg, displayId)
+        val keepTasks = decision == LaunchGate.ColdStart.KEEP_TASKS
+        if (!starter.start(displayId, target, myUser, keepTasks)) return StartResult.ERROR
         ownership.remember(tasks.topTask(displayId))
         return if (cold && !coldDone) StartResult.COLD_IGNORED else StartResult.OK
     }
 
     /**
-     * Force-stops [target] so it starts from its first screen. Only when every task of the app is
-     * on this display: elsewhere it is state the user or another agent task still needs.
-     * Returns whether the process was actually stopped.
+     * Force-stops [target] so it starts from its first screen, when [decision] says so: only when
+     * every task of the app is on this display, as far as a read that was not cut shows; elsewhere
+     * it is state the user or another agent task still needs. Returns whether the process was
+     * actually stopped.
      */
     private fun restart(
-        snapshot: List<TaskRow>,
+        decision: LaunchGate.ColdStart,
         target: String,
         displayId: Int,
-    ): Boolean {
-        val decision = LaunchGate.coldStart(snapshot, target, displayId, myUser)
-        if (decision == LaunchGate.ColdStart.KEEP_PROCESS) {
-            Log.i(TAG, "cold start of $target downgraded: it has tasks outside display $displayId")
-            return false
+    ): Boolean =
+        when (decision) {
+            LaunchGate.ColdStart.KEEP_PROCESS -> {
+                Log.i(TAG, "cold start of $target downgraded: it has tasks outside display $displayId")
+                false
+            }
+
+            LaunchGate.ColdStart.KEEP_TASKS -> {
+                Log.i(TAG, "cold start of $target downgraded: the task list was cut, its task is not cleared")
+                false
+            }
+
+            LaunchGate.ColdStart.RESTART -> {
+                commands.run("am", "force-stop", "--user", "$myUser", target).ok
+            }
         }
-        return commands.run("am", "force-stop", "--user", "$myUser", target).ok
-    }
 
     private companion object {
         const val TAG = "PhoneAgentHelper"
@@ -199,7 +213,8 @@ internal class Launcher(
  * The two ways to put an activity on a display, in order of preference: the hidden
  * `startActivityAsUser` with `ActivityOptions.setLaunchDisplayId`, then `am start --display` with
  * the intent spelled out as arguments. Both start [LaunchTargets.Target.Allowed.intent], a copy of
- * the intent that was checked, in the helper's user; neither looks at the request again.
+ * the intent that was checked (less [Intent.FLAG_ACTIVITY_CLEAR_TASK] when the app's tasks are to
+ * be kept), in the helper's user; neither looks at the request again.
  */
 private class ActivityStarter(
     private val bridge: SystemBridge,
@@ -225,25 +240,36 @@ private class ActivityStarter(
             e.message
         }
 
-    /** Starts [target] on [displayId] in [userId]; false when every path failed. */
+    /**
+     * Starts [target] on [displayId] in [userId]; false when every path failed. With [keepTasks]
+     * the intent goes without [Intent.FLAG_ACTIVITY_CLEAR_TASK], so the start clears no task of
+     * the app.
+     */
     fun start(
         displayId: Int,
         target: LaunchTargets.Target.Allowed,
         userId: Int,
+        keepTasks: Boolean,
     ): Boolean {
         val atm = bridge.activityTaskManager
         val answer =
             try {
-                startDirectly(atm, displayId, target.intent, userId)
+                startDirectly(atm, displayId, intent(target, keepTasks), userId)
             } catch (e: CapabilityUnavailable) {
                 Log.w(TAG, "startActivityAsUser unavailable, falling back to am start", e)
-                return amStart(displayId, target, userId)
+                return amStart(displayId, target.activity, intent(target, keepTasks), userId)
             }
         // It ran: an answer that is not a start result is a failure, never a reason to start again.
         val started = answer as? Int
         if (started == null || started < 0) Log.w(TAG, "startActivityAsUser(${target.intent}) -> $answer")
         return started != null && started >= 0
     }
+
+    /** A new copy of [target]'s intent for one start path; without [Intent.FLAG_ACTIVITY_CLEAR_TASK] if [keepTasks]. */
+    private fun intent(
+        target: LaunchTargets.Target.Allowed,
+        keepTasks: Boolean,
+    ): Intent = target.intent.apply { if (keepTasks) flags = flags and Intent.FLAG_ACTIVITY_CLEAR_TASK.inv() }
 
     /** [atm]'s `startActivityAsUser`; throws [CapabilityUnavailable] when it has none. */
     private fun startMethod(atm: Any): Method = bridge.method(atm, "startActivityAsUser", START_PARAMETERS)
@@ -271,15 +297,16 @@ private class ActivityStarter(
      */
     private fun amStart(
         displayId: Int,
-        target: LaunchTargets.Target.Allowed,
+        activity: ComponentName,
+        intent: Intent,
         userId: Int,
     ): Boolean {
-        val problem = amProblem(target.intent)
+        val problem = amProblem(intent)
         if (problem != null) {
-            Log.w(TAG, "not falling back to am start for ${target.intent}: $problem")
+            Log.w(TAG, "not falling back to am start for $intent: $problem")
             return false
         }
-        return commands.run(amArguments(displayId, target, userId)).ok
+        return commands.run(amArguments(displayId, activity, intent, userId)).ok
     }
 
     /** What of [intent] `am start` has no faithful spelling for, or null. */
@@ -290,16 +317,16 @@ private class ActivityStarter(
             else -> null
         }
 
-    /** `am start` arguments for [target]. */
+    /** `am start` arguments for [intent], which starts [activity]. */
     private fun amArguments(
         displayId: Int,
-        target: LaunchTargets.Target.Allowed,
+        activity: ComponentName,
+        intent: Intent,
         userId: Int,
     ): List<String> =
         buildList {
-            val intent = target.intent
             addAll(listOf("am", "start", "--user", "$userId", "--display", "$displayId"))
-            addAll(listOf("-n", target.activity.flattenToShortString()))
+            addAll(listOf("-n", activity.flattenToShortString()))
             intent.action?.let { addAll(listOf("-a", it)) }
             intent.dataString?.let { addAll(listOf("-d", it)) }
             intent.type?.let { addAll(listOf("-t", it)) }
