@@ -20,7 +20,8 @@ import kotlin.system.exitProcess
  * public part of the policy: the formatter's lexicon on every element, and the resolver and the
  * engine on taps by ref and by point, typing, Enter, swipes, scrolls and observing, at every
  * level, with the re-check of every card. Screens are sized at the default limits of
- * [PolicyTuning] or far beyond them ([Case.readable]). Run as `main(case)` in a JVM of its own,
+ * [PolicyTuning] or far beyond them ([Case.readable]), but for two whose shape alone tests a
+ * bound: the empty screen and nested candidates. Run as `main(case)` in a JVM of its own,
  * so a case that does not finish can be killed; exits 0 when the case is done, and 1 as soon as
  * the steps counted reading one readable screen ([Work]) exceed their bounds ([exceeded]).
  */
@@ -45,16 +46,30 @@ internal object BoundsProbe {
     /** Controls of each kind in the full screen of such a case: three kinds, within [MAX_ELEMENTS]. */
     private const val FULL = 1_600
 
+    /** Boxes below the outermost one in [candidatesSharingContent], and texts inside the innermost. */
+    private const val NESTED = 16
+    private const val SHARED = 200
+
     /** Points [drive] touches besides the elements' centers: a tap and the start of a swipe. */
     private val TOUCHED = listOf(Aim.Point(500, 425), Aim.Point(100, 425))
 
     /**
-     * The bound on all steps counted reading a readable screen of `n` elements and OCR lines for
-     * the 11 calls of [drive] (policy-rules.md §8): the bounds of [exceeded] add up to at most
-     * `10·E² + 31·E·M + 42·E + 19·M + 4`, which is at most `13·n² + 42·n + 4`, so at most `14·n²`
-     * once `n` ≥ 43.
+     * Touches at [TOUCHED], at most: a short one for the tap, and for the swipe a short one and a
+     * long one ([Reading.presses]), and the two of a touch that may be either.
      */
-    private fun total(n: Long): Long = 13 * n * n + 42 * n + 4
+    private const val POINT_TOUCHES = 5
+
+    /** The bound on all steps counted reading the empty screen: [POINT_TOUCHES] and the two points. */
+    private const val EMPTY_TOTAL = 7L
+
+    /**
+     * The bound on all steps counted reading a readable screen of `n` elements and OCR lines in
+     * [drive] (policy-rules.md §8): with at most six touches whose texts are gathered and
+     * `P` ≤ `E·(E − 1)/2`, the bounds of [exceeded] add up to at most
+     * `12·E² + 22·E·M + 40·E + 14·M + 7`. Once `n` ≥ 1 that is at most `13·n² + 42·n + 4`, so at
+     * most `14·n²` once `n` ≥ 43; on the empty screen, [EMPTY_TOTAL].
+     */
+    private fun total(n: Long): Long = if (n == 0L) EMPTY_TOTAL else 13 * n * n + 42 * n + 4
 
     /** One case: texts read alone, and screens that are all within the limits or all beyond them. */
     class Case(
@@ -75,6 +90,8 @@ internal object BoundsProbe {
             "deep labels" to ::deepLabels,
             "touches over candidates" to ::touchesOverCandidates,
             "drawn over everything" to ::drawnOverEverything,
+            "candidates sharing content" to ::candidatesSharingContent,
+            "empty screen" to ::emptyScreen,
             "beyond the limits" to ::beyondTheLimits,
         )
 
@@ -84,9 +101,9 @@ internal object BoundsProbe {
         texts(case.texts)
         for (s in case.screens) {
             Work.reset()
-            val steps = drive(s)
+            val gathering = drive(s)
             val counts = Work.counts()
-            val over = if (case.readable) exceeded(s, steps, counts) else emptyList()
+            val over = if (case.readable) exceeded(s, gathering, counts) else emptyList()
             println("${s.elements.size} elements, ${s.ocr.orEmpty().size} OCR lines: $counts")
             if (over.isNotEmpty()) {
                 println("over the bounds: $over")
@@ -97,30 +114,35 @@ internal object BoundsProbe {
     }
 
     /**
-     * The counts of [Work] after reading [s] for [steps] calls ([drive]) that exceed their bounds
-     * (policy-rules.md §8), with `E` elements, `M` OCR lines, `F` fields and parents `D` deep:
+     * The counts of [Work] after reading [s] in [drive], whose hard rules gather the texts of
+     * [gathering] touches, that exceed their bounds (policy-rules.md §8), with `E` elements, `M`
+     * OCR lines, `F` fields and `P` pairs of an element and one of its ancestors:
      *
-     * - `touches` ≤ `E + 2`: one per point and kind of touch, at the elements' centers and [TOUCHED];
+     * - `touches` ≤ `E + 5`: one per point and kind of touch, a short one at each element's center
+     *   and [POINT_TOUCHES] at [TOUCHED];
      * - `under` ≤ `5·E·touches`: five passes, per touch;
      * - `points` ≤ `2·E + 2`: what is drawn is collected once for each element's center cell and
      *   once for the cells a touch at a point may go down in, at the centers and [TOUCHED];
      * - `owns` ≤ `E`: what an element shows itself is read once;
-     * - `judged` ≤ `E·touches + 2·E + E·M`: every control under a touch, each control clicked by
-     *   ref once, and each control read without text once and with each OCR text alone once;
+     * - `judged` ≤ `E·touches + E + 2·E·M`: every control under a touch, each control clicked by
+     *   ref once, and each control read without text once (only where a line is drawn) and with
+     *   each OCR text alone once;
      * - `ocr` ≤ `M·(owns + points)`: the OCR lines, once for each point and inside each drawn button;
      * - `groups` ≤ `M·points`: each OCR line over a point's cells splits them once;
-     * - `texts` ≤ `E·(D + 1) + M·(owns + points)`: each element's name, its content (every element
-     *   is in the content of at most `D` ancestors) and the OCR inside it, and what is drawn at each point;
-     * - `content` ≤ `E·D`: each element is looked at from each of its ancestors at most once;
+     * - `texts` ≤ `E + P + M·(owns + points)`: each element's name, its content (the names of its
+     *   descendants) and the OCR inside it, and what is drawn at each point;
+     * - `content` ≤ `P`: each element is looked at from each of its ancestors at most once;
      * - `dialog` ≤ `2·(E + M)`: every text, once for generic buttons and once for app management;
      * - `row`, `fields` ≤ `E·F`: each field's row and each element's place among the fields, once;
-     * - `gathered` ≤ `steps·(2·E + (2·E + 1)·M)`: what each step's touch shows, whose candidates'
-     *   contents do not overlap, each with the OCR at the point;
-     * - and their sum ≤ `13·n² + 42·n + 4` with `n = E + M` ([total]).
+     * - `gathered` ≤ `gathering·(E + P + (2·E + 1)·M)`: what each touch shows: the names of its
+     *   candidates and their contents, which overlap only where one is inside another, so at most
+     *   once for each element and each pair of it and an ancestor; the OCR inside each and at
+     *   the point with each, and at the point once more;
+     * - and their sum ≤ [total] with `n = E + M`.
      */
     fun exceeded(
         s: ScreenSnapshot,
-        steps: Int,
+        gathering: Int,
         counts: Map<String, Long>,
     ): List<String> {
         val e = s.elements.size.toLong()
@@ -130,25 +152,26 @@ internal object BoundsProbe {
                 .size
                 .toLong()
         val f = s.elements.count(Elements::editable).toLong()
-        val d = ScreenIndex.of(s).depth.toLong()
+        val index = ScreenIndex.of(s)
+        val p = s.elements.sumOf { index.ancestors(it).count().toLong() }
         val n = e + m
         val count = { name: String -> counts.getValue(name) }
         val drawn = m * (count("owns") + count("points"))
         val bounds =
             mapOf(
-                "touches" to e + TOUCHED.size,
+                "touches" to e + POINT_TOUCHES,
                 "under" to 5 * e * count("touches"),
                 "points" to 2 * e + TOUCHED.size,
                 "owns" to e,
-                "judged" to e * count("touches") + 2 * e + e * m,
+                "judged" to e * count("touches") + e + 2 * e * m,
                 "ocr" to drawn,
                 "groups" to m * count("points"),
-                "texts" to e * (d + 1) + drawn,
-                "content" to e * d,
+                "texts" to e + p + drawn,
+                "content" to p,
                 "dialog" to 2 * n,
                 "row" to e * f,
                 "fields" to e * f,
-                "gathered" to steps * (2 * e + (2 * e + 1) * m),
+                "gathered" to gathering * (e + p + (2 * e + 1) * m),
             )
         val sum = counts.values.sum()
         return bounds
@@ -282,6 +305,31 @@ internal object BoundsProbe {
             readable = true,
         )
 
+    /**
+     * Clickable boxes nested in each other around [TOUCHED]'s tap, each a cell short of its parent
+     * on one side, so a touch there may land on every one of them; many texts inside the innermost,
+     * so the content of every box repeats them. An element that takes no touch on either side of
+     * the point, each tapped by ref, so a touch at its center goes down among the boxes too.
+     */
+    private fun candidatesSharingContent(): Case {
+        val boxes =
+            (0..NESTED).map { i ->
+                val bounds = box(496 + (i + 3) / 4, 421 + (i + 2) / 4, 504 - (i + 1) / 4, 429 - i / 4)
+                el("b${i + 1}", "Box $i", bounds = bounds).copy(parent = if (i == 0) null else ElementRef("b$i"))
+            }
+        val texts = (1..SHARED).map { text("t$it", "Content $it", box(500, 425, 500, 425), parent = "b${NESTED + 1}") }
+        val above = el("a1", bounds = box(500, 424, 500, 424), states = emptySet())
+        val below = el("a2", bounds = box(500, 426, 500, 426), states = emptySet())
+        return Case(
+            emptyList(),
+            listOf(screen(*(listOf(above) + boxes + texts + below).toTypedArray())),
+            readable = true,
+        )
+    }
+
+    /** A screen without any element or OCR line: only the points of the calls are touched. */
+    private fun emptyScreen(): Case = Case(emptyList(), listOf(screen()), readable = true)
+
     /** [n] images that take no touch, each at a point of its own on a grid over the screen. */
     private fun images(n: Int): List<UiElement> {
         val side = generateSequence(1) { it + 1 }.first { it * it >= n }
@@ -343,7 +391,8 @@ internal object BoundsProbe {
 
     /**
      * Every public read of [s]: the lexicon on every element and every kind of call at every
-     * level. Returns how many different calls it makes.
+     * level. Returns how many touches the hard rules may gather the texts of: a tap on each ref,
+     * the tap and the swipe at [TOUCHED], and Enter (typing with submit presses the same control).
      */
     private fun drive(s: ScreenSnapshot): Int {
         val policy = Fx.rules()
@@ -379,7 +428,7 @@ internal object BoundsProbe {
                 if (verdict is Verdict.Confirm) policy.engine.evaluate(c, intent, ctx.copy(approved = verdict.card))
             }
         }
-        return calls.size
+        return refs.size + TOUCHED.size + 1
     }
 
     /**
