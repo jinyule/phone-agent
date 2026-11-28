@@ -1,8 +1,8 @@
 package dev.phoneagent.core.model.chatgpt
 
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicReference
 
 /** What committing a sign-in came to ([ChatGptSessions.commit]). */
 internal enum class Commit {
@@ -23,22 +23,15 @@ internal enum class Commit {
 }
 
 /**
- * Whether a sign-in attempt still wants its commit. The caller's [cancel] and the commit's [begin],
- * just before its first write, race once; the first wins.
+ * Whether a sign-in attempt still wants its commit: not once the job of its [caller] is cancelled.
+ * That counts from the cancel itself, whether or not the caller has run since.
  */
-internal class CommitClaim {
-    private val state = AtomicReference(ClaimState.WANTED)
-
-    /** `true` when the commit may start writing; from then on [cancel] changes nothing. */
-    fun begin(): Boolean = state.compareAndSet(ClaimState.WANTED, ClaimState.COMMITTING)
-
-    /** The caller stopped waiting: a commit that has not begun writing writes nothing. */
-    fun cancel() {
-        state.compareAndSet(ClaimState.WANTED, ClaimState.CANCELLED)
-    }
+internal class CommitClaim(
+    private val caller: Job,
+) {
+    /** `true` when the commit may start writing, just before its first write; a cancel after that changes nothing. */
+    fun begin(): Boolean = !caller.isCancelled
 }
-
-private enum class ClaimState { WANTED, COMMITTING, CANCELLED }
 
 /**
  * Commits a verified sign-in into a slot, and saves that the plan notice was shown; callers hold

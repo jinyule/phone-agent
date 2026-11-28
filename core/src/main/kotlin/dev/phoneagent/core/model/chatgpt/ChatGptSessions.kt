@@ -125,14 +125,14 @@ public class ChatGptSessions internal constructor(
     }
 
     /**
-     * Saves a verified sign-in [record] under [ref] ([Commits]), in [work], unless [claim] is
-     * cancelled before the first write; a claim nobody cancels by default.
+     * Saves a verified sign-in [record] under [ref] ([Commits]), in [work], unless the caller of
+     * [claim] is cancelled before the first write; by default, the claim of a job nobody cancels.
      */
     internal suspend fun commit(
         ref: SecretRef,
         record: SessionRecord.SignedIn,
         returning: Boolean,
-        claim: CommitClaim = CommitClaim(),
+        claim: CommitClaim = CommitClaim(Job()),
     ): Commit {
         val slot = slot(ref)
         return work.async { slot.operations.withLock { commits.committed(slot, record, returning, claim) } }.await()

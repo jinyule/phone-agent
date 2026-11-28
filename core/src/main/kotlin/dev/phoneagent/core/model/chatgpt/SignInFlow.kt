@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.security.SecureRandom
@@ -58,8 +60,8 @@ internal class SignInLimits(
  * One authorization attempt (registration and sign-in, steps 1 to 5): host id, fresh attempt
  * secrets, the loopback listener first, then the browser; on a code, the exchange, the ID token
  * check (the attempt's nonce) and the commit run in [scope], so a caller that stops waiting stops
- * them only before the commit's first write ([CommitClaim]): tokens a stopped attempt got are
- * revoked as best it can.
+ * them only before the commit's first write ([CommitClaim]), from the moment it is cancelled:
+ * tokens a stopped attempt got are revoked as best it can.
  */
 @Suppress("LongParameterList") // Its ports, clocks, scope and limits, named at the one call site that builds it.
 internal class SignInFlow(
@@ -141,19 +143,13 @@ internal class SignInFlow(
         }
     }
 
-    /** Exchange, check and commit in [work]; the caller only waits. */
+    /** Exchange, check and commit in [work]; the caller only waits, and its cancel stops the commit ([CommitClaim]). */
     private suspend fun exchanged(
         attempt: Attempt,
         callback: Callback,
     ): Attempted {
-        val claim = CommitClaim()
-        val finishing = work.async { finished(attempt, callback, claim) }
-        val result =
-            try {
-                finishing.await()
-            } finally {
-                claim.cancel()
-            }
+        val claim = CommitClaim(currentCoroutineContext().job)
+        val result = work.async { finished(attempt, callback, claim) }.await()
         return Attempted(result, callback.clientId.takeIf { attempt.mode !is SignInMode.Again && !result.signedIn })
     }
 

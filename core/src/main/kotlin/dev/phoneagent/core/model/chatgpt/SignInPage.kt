@@ -97,8 +97,9 @@ public class SignInPage internal constructor(
     /**
      * Runs one attempt: opens the authorization in [browser], answers the callback with [page], and
      * on a code saves the sign-in. [consent] asks for the consent screen again, for turning plan use
-     * on; only signing in again uses it. Cancelling the caller ends the wait; an exchange already
-     * under way finishes, and its tokens are revoked rather than saved.
+     * on; only signing in again uses it. Cancelling the caller ends the wait, and counts from the
+     * cancel itself: an exchange already under way finishes, and its tokens are revoked rather than
+     * saved unless their first write had begun by then.
      */
     public suspend fun signIn(
         browser: BrowserOpener,

@@ -8,10 +8,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -452,6 +455,73 @@ class SignInFlowTest {
                 assertEquals("test-access-2", withTimeout(5.seconds) { renewing.await() })
                 val record = assertInstanceOf(SessionRecord.SignedIn::class.java, vault.record(ref))
                 assertEquals("test-access-2", record.tokens.accessToken)
+                assertEquals(listOf("test-refresh-3"), tokens.revoked)
+            } finally {
+                gate.complete(granted(2))
+                withTimeout(5.seconds) { attempt.cancelAndJoin() }
+                withTimeout(5.seconds) { renewing.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun `a cancel takes effect at once, before the cancelled caller runs again`() =
+        runTest(timeout = 10.seconds) {
+            // The caller's dispatcher runs only when the test says so: not between the cancel and the commit.
+            val callerScheduler = TestCoroutineScheduler()
+            val callerJob = SupervisorJob()
+            val callerScope = CoroutineScope(callerJob + StandardTestDispatcher(callerScheduler))
+            vault.put(ref, signedIn(1))
+            val gate = CompletableDeferred<TokenReply>()
+            tokens.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
+            tokens.exchangeReplies += { grant(3) }
+            tokens.revokeReplies += { Revoked.CONFIRMED }
+            answer = { state -> "code=test-code&state=$state" }
+            val sessions = sessions()
+            val flow = flow(sessions = sessions)
+            val renewing = async { sessions.secret(ref, SecretValue("test-access-1")).value }
+            val attempt = callerScope.async { flow.signIn(SignInMode.Again(consent = false)) }
+            try {
+                callerScheduler.runCurrent()
+                runCurrent()
+                assertEquals(1, checks.size)
+                assertEquals(1, vault.written.size, "only the refresh marker has reached storage")
+                attempt.cancel()
+                gate.complete(granted(2))
+                runCurrent()
+                assertEquals("test-access-2", withTimeout(5.seconds) { renewing.await() })
+                assertEquals("test-access-2", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
+                assertEquals(listOf("test-refresh-3"), tokens.revoked)
+            } finally {
+                gate.complete(granted(2))
+                callerJob.cancel()
+                callerScheduler.runCurrent()
+                withTimeout(5.seconds) { callerJob.join() }
+                withTimeout(5.seconds) { renewing.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun `on one dispatcher a cancel after the renewal's reply still stops the queued commit`() =
+        runTest(timeout = 10.seconds) {
+            vault.put(ref, signedIn(1))
+            val gate = CompletableDeferred<TokenReply>()
+            tokens.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
+            tokens.exchangeReplies += { grant(3) }
+            tokens.revokeReplies += { Revoked.CONFIRMED }
+            answer = { state -> "code=test-code&state=$state" }
+            val sessions = sessions()
+            val flow = flow(sessions = sessions)
+            val renewing = async { sessions.secret(ref, SecretValue("test-access-1")).value }
+            val attempt = async { flow.signIn(SignInMode.Again(consent = false)) }
+            try {
+                runCurrent()
+                assertEquals(1, vault.written.size, "only the refresh marker has reached storage")
+                gate.complete(granted(2))
+                attempt.cancel()
+                runCurrent()
+                assertEquals("test-access-2", withTimeout(5.seconds) { renewing.await() })
+                withTimeout(5.seconds) { attempt.join() }
+                assertEquals("test-access-2", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
                 assertEquals(listOf("test-refresh-3"), tokens.revoked)
             } finally {
                 gate.complete(granted(2))
