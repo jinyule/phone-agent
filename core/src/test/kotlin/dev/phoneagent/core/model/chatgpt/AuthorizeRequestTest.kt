@@ -165,7 +165,7 @@ class AuthorizeRequestTest {
 
     @Test
     fun `a client id is an issued one in the URL-safe set`() {
-        assertEquals("oaiapp_EHBV7pzdMtehZ7j6Ypgyje-F", ClientId.parse("oaiapp_EHBV7pzdMtehZ7j6Ypgyje-F")?.value)
+        assertEquals("oaiapp_test-Sample7Client-X", ClientId.parse("oaiapp_test-Sample7Client-X")?.value)
         assertEquals("a.b~c", ClientId.parse("a.b~c").toString())
         for (bad in listOf(
             "",
