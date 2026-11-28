@@ -112,9 +112,9 @@ internal sealed interface CallbackOutcome {
  * Deadlines are absolute on [time]: the attempt has [LoopbackLimits.attempt] from construction
  * (opening the browser takes from it too: [left]), each connection [LoopbackLimits.connection]
  * from its accept (however its bytes trickle in, and its answer is written), and never past the
- * attempt's end. A callback counts once it is read and checked, whether or not its answer gets
- * through in time. Whether [await] returns, fails or is cancelled, the listener and every
- * connection it accepted are closed.
+ * attempt's end; a head read only as its connection's time is up is not answered. A callback
+ * counts once it is read and checked, whether or not its answer gets through in time. Whether
+ * [await] returns, fails or is cancelled, the listener and every connection it accepted are closed.
  */
 internal class LoopbackServer(
     private val listener: CallbackListener,
@@ -167,9 +167,11 @@ internal class LoopbackServer(
                 if (connection == null) {
                     slots.release()
                 } else {
+                    // Taken here: its time runs from the accept, not from when it is served.
+                    val until = minOf(time.markNow() + limits.connection, end)
                     launch {
                         try {
-                            served(connection)
+                            served(connection, until)
                         } finally {
                             slots.release()
                         }
@@ -179,10 +181,13 @@ internal class LoopbackServer(
         }
     }
 
-    /** Serves [connection] and closes it. */
-    private suspend fun served(connection: CallbackConnection) {
+    /** Serves [connection] by [until] and closes it. */
+    private suspend fun served(
+        connection: CallbackConnection,
+        until: ComparableTimeMark,
+    ) {
         try {
-            serve(connection, minOf(time.markNow() + limits.connection, end))
+            serve(connection, until)
         } finally {
             connection.close()
         }
@@ -192,7 +197,9 @@ internal class LoopbackServer(
         connection: CallbackConnection,
         until: ComparableTimeMark,
     ) {
-        val head = HeadReader(connection, time).read(until)
+        val read = HeadReader(connection, time).read(until)
+        // A head read only as the deadline passed came too late: nobody is answered, nothing taken.
+        val head = if (until.hasPassedNow()) HeadRead.Gone else read
         val status =
             when (head) {
                 is HeadRead.Head -> answer(CallbackRequest.parse(head.bytes, listener.port))

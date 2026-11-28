@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -22,6 +23,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /** [LoopbackServer] with a fake listener, in coroutine time: what ends an attempt, deadlines, answers. */
 class LoopbackServerTest {
@@ -34,6 +36,9 @@ class LoopbackServerTest {
     private fun request(query: String) = "GET /auth/callback?$query HTTP/1.1\r\nHost: 127.0.0.1:$PORT\r\n\r\n"
 
     private val good = request("code=the-code&state=$STATE&client_id=oaiapp_issued")
+
+    /** A callback with [code] for a new registration. */
+    private fun issued(code: String) = request("code=$code&state=$STATE&client_id=oaiapp_test-issued")
 
     private fun authorized(outcome: CallbackOutcome) =
         assertInstanceOf(
@@ -181,6 +186,72 @@ class LoopbackServerTest {
             assertTrue(slow.timeouts.last() <= 1.seconds, "the last read waits for what is left")
             listener.connect().send(good)
             assertEquals("the-code", authorized(waiting.await()).code, "the next connection is served")
+        }
+
+    @Test
+    fun `a head read as its connection's deadline passes does not take the callback`() =
+        runTest {
+            val time = TestTimeSource()
+            val first = listener.connect()
+            first.send(issued("test-late"))
+            // The second connection opens only once the clock has passed the first one's deadline.
+            val jumping = jumpingOnRead(first, time) { listener.connect().send(issued("test-in-time")) }
+            val server = LoopbackServer(jumping, CallbackExpectation(STATE, Authorization.NewRegistration), page, time)
+            assertEquals("test-in-time", authorized(withTimeout(5.seconds) { server.await() }).code)
+            assertEquals("", first.written, "unanswered")
+            assertTrue(first.closed)
+        }
+
+    @Test
+    fun `a connection's deadline counts from its accept, not from when it is served`() =
+        runTest {
+            val time = TestTimeSource()
+            val first = listener.connect()
+            first.send(issued("test-late"))
+            val second = listener.connect()
+            second.send(issued("test-second"))
+            // Both are accepted before the first one's read moves the clock past their deadline; a third opens after.
+            val jumping = jumpingOnRead(first, time) { listener.connect().send(issued("test-third")) }
+            val server = LoopbackServer(jumping, CallbackExpectation(STATE, Authorization.NewRegistration), page, time)
+            assertEquals("test-third", authorized(withTimeout(5.seconds) { server.await() }).code)
+            assertEquals("", first.written, "unanswered")
+            assertEquals("", second.written, "its time was up before it was served")
+            assertTrue(second.closed)
+        }
+
+    /**
+     * [listener], but each read of [first] moves [time] on by that read's whole timeout, up to the
+     * connection's deadline, and then runs [after], before it returns what it read.
+     */
+    private fun jumpingOnRead(
+        first: FakeCallbackConnection,
+        time: TestTimeSource,
+        after: () -> Unit,
+    ): CallbackListener =
+        object : CallbackListener by listener {
+            override suspend fun accept(timeout: Duration): CallbackConnection? =
+                listener.accept(timeout)?.let { accepted ->
+                    if (accepted === first) jumping(first, time, after) else accepted
+                }
+        }
+
+    private fun jumping(
+        connection: CallbackConnection,
+        time: TestTimeSource,
+        after: () -> Unit,
+    ): CallbackConnection =
+        object : CallbackConnection by connection {
+            override suspend fun read(
+                into: ByteArray,
+                offset: Int,
+                length: Int,
+                timeout: Duration,
+            ): Int {
+                val n = connection.read(into, offset, length, timeout)
+                time += timeout
+                after()
+                return n
+            }
         }
 
     @Test
@@ -341,6 +412,42 @@ class LoopbackServerTest {
             assertEquals("the-code", authorized(server.await()).code)
             assertEquals(10.seconds.inWholeMilliseconds, currentTime)
             assertEquals("", connection.written, "cut before it was written")
+            assertTrue(connection.closed)
+            assertTrue(listener.closed)
+        }
+
+    @Test
+    fun `an answer begun 9 s after the accept is cut 10 s after the accept, and the callback still counts`() =
+        runTest {
+            val connection = listener.connect()
+            var writeFrom = -1L
+            val slow =
+                object : CallbackListener by listener {
+                    override suspend fun accept(timeout: Duration): CallbackConnection? =
+                        listener.accept(timeout)?.let { accepted ->
+                            object : CallbackConnection by accepted {
+                                override suspend fun write(bytes: ByteArray): Boolean {
+                                    writeFrom = currentTime
+                                    delay(25.seconds)
+                                    return accepted.write(bytes)
+                                }
+                            }
+                        }
+                }
+            val server =
+                LoopbackServer(
+                    slow,
+                    CallbackExpectation(STATE, Authorization.NewRegistration),
+                    page,
+                    testScheduler.timeSource,
+                )
+            val waiting = async { server.await() }
+            advanceTimeBy(9.seconds)
+            connection.send(good)
+            assertEquals("the-code", authorized(withTimeout(20.seconds) { waiting.await() }).code)
+            assertEquals(9_000L, writeFrom, "the head came in 9 s after the accept")
+            assertEquals(10_000L, currentTime, "cut at the accept's deadline, not 10 s after the write began")
+            assertEquals("", connection.written)
             assertTrue(connection.closed)
             assertTrue(listener.closed)
         }
