@@ -6,7 +6,8 @@ import kotlin.random.Random
 /**
  * The default `requestError` interceptor (model-layer §2): retries errors whose kind is
  * retryable, at most [maxRetries] times per step, waiting the server's retry-after when it gave
- * one and otherwise an exponential backoff from [baseDelayMs] up to [maxDelayMs], half fixed and
+ * one (for a network error, the wait it names: how long a retry cannot get through yet) and
+ * otherwise an exponential backoff from [baseDelayMs] up to [maxDelayMs], half fixed and
  * half random so that tasks failing together do not retry together. Anything it does not retry
  * goes down the chain (whose end fails the step).
  *
@@ -71,6 +72,11 @@ public class RetryInterceptor(
     }
 }
 
-/** The wait the server asked for, or `null` when it stated none. */
+/**
+ * The wait [ModelError.RateLimited] or [ModelError.Overloaded] says the server asked for, or a
+ * [ModelError.Network] names; `null` when it states none.
+ */
 internal fun ModelError.retryAfterMs(): Long? =
-    (this as? ModelError.RateLimited)?.retryAfterMs ?: (this as? ModelError.Overloaded)?.retryAfterMs
+    (this as? ModelError.RateLimited)?.retryAfterMs
+        ?: (this as? ModelError.Overloaded)?.retryAfterMs
+        ?: (this as? ModelError.Network)?.retryAfterMs

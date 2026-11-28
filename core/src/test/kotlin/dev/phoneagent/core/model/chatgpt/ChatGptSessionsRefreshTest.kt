@@ -329,7 +329,7 @@ class ChatGptSessionsRefreshTest {
                     ModelError.RateLimited::class.java,
                     failure { sessions.token(rejected = "test-access-1") },
                 )
-            assertEquals(7000L, limited.retryAfterMs)
+            assertEquals(30_000L, limited.retryAfterMs, "the pause it set, never shorter than 30 s")
             delay(30.seconds)
             val refused =
                 assertInstanceOf(ModelError.Server::class.java, failure { sessions.token(rejected = "test-access-1") })

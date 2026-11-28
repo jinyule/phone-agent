@@ -174,6 +174,9 @@ class ModelContractsTest {
         assertEquals(503, (errors[11] as ModelError.Server).status)
         assertEquals(listOf(1500L, null, null), listOf(errors[4], errors[5], errors[11]).map { it.retryAfterMs })
         assertEquals(2000L, ModelError.Server(503, "busy", retryAfterMs = 2000).retryAfterMs, "Retry-After on a 5xx")
+        val waiting = ModelError.Network("paused", retryAfterMs = 30_000)
+        assertEquals(listOf(30_000L, null), listOf(waiting, errors[10]).map { it.retryAfterMs }, "a network wait")
+        assertEquals("network: paused", waiting.message, "the wait is not in the text")
         assertEquals(
             emptyList<ModelError>(),
             errors.filter { it.retryAfterMs != null && it !is ModelError.RateLimited },
@@ -218,11 +221,13 @@ class ModelContractsTest {
                 "RateLimited" to { ModelError.RateLimited(-1) },
                 "Overloaded" to { ModelError.Overloaded(-1) },
                 "Server" to { ModelError.Server(503, "busy", retryAfterMs = -1) },
+                "Network" to { ModelError.Network("paused", retryAfterMs = -1) },
             )
         negative.forEach { (name, build) -> assertThrows<IllegalArgumentException>(name) { build() } }
         assertEquals(0L, ModelError.RateLimited(0).retryAfterMs)
         assertEquals(0L, ModelError.Overloaded(0).retryAfterMs)
         assertEquals(0L, ModelError.Server(503, "busy", retryAfterMs = 0).retryAfterMs)
+        assertEquals(0L, ModelError.Network("paused", retryAfterMs = 0).retryAfterMs)
     }
 
     @Test

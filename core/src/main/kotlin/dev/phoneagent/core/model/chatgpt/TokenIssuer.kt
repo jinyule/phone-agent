@@ -15,7 +15,8 @@ import kotlin.time.TimeSource
  * Hands out access tokens of one process's sign-ins ([ChatGptSessions.secret]): the current one
  * when it is neither rejected nor due, else the outcome of the slot's one renewal, run in [scope].
  * A renewal that keeps the tokens pauses the next ([Pause], on [time]); till then a due token
- * still goes out while it is usable, was not refused and the client was not refused.
+ * still goes out while it is usable, was not refused and the client was not refused, and a caller
+ * that gets none is told what is left of the pause ([waitMs]).
  */
 internal class TokenIssuer(
     private val refresher: Refresher,
@@ -56,7 +57,7 @@ internal class TokenIssuer(
 
     /**
      * The kept token, unless a sign-out began, it is the one the caller had [rejected], or it
-     * expired by now (the renewal's failure then).
+     * expired by now: the renewal's failure then, naming what is left of the pause.
      */
     private fun kept(
         slot: SessionSlot,
@@ -70,7 +71,7 @@ internal class TokenIssuer(
             }
 
             value == null || value.value == rejected?.value || clock.nowMs() >= outcome.expiresAtMs -> {
-                throw outcome.failure.error()
+                throw outcome.failure.error(waitMs(outcome.until - time.markNow()))
             }
 
             else -> {
@@ -137,26 +138,29 @@ internal class TokenIssuer(
         val pause = slot.pause?.takeIf { it.token == tokens.accessToken && it.until.hasNotPassedNow() }
         return when {
             !tokens.plan -> Step.Now(Outcome.Failed(Failure.Fixed.PLAN))
-            pause != null && pause.failure == Failure.Fixed.CLIENT -> Step.Now(kept(slot, tokens, pause.failure))
+            pause != null && pause.failure == Failure.Fixed.CLIENT -> Step.Now(kept(slot, tokens, pause))
             !due -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken), tokens.expiresAtMs))
             pause == null -> Step.Wait(renew(slot, record))
-            else -> Step.Now(kept(slot, tokens, pause.failure))
+            else -> Step.Now(kept(slot, tokens, pause))
         }
     }
 
     /**
-     * What keeping [tokens] after [failure] comes to: the current token may still go out while it
+     * What keeping [tokens] during [pause] comes to: the current token may still go out while it
      * is usable, unless the API refused it ([SessionSlot.refused]) or the token endpoint refused
      * the client ([Failure.Fixed.CLIENT]: its tokens are not used until a renewal goes through).
      */
     private fun kept(
         slot: SessionSlot,
         tokens: TokenSet,
-        failure: Failure,
+        pause: Pause,
     ): Outcome.Kept {
         val usable =
-            failure != Failure.Fixed.CLIENT && tokens.accessToken != slot.refused && tokens.usableAt(clock.nowMs())
-        return Outcome.Kept(if (usable) SecretValue(tokens.accessToken) else null, tokens.expiresAtMs, failure)
+            pause.failure != Failure.Fixed.CLIENT &&
+                tokens.accessToken != slot.refused &&
+                tokens.usableAt(clock.nowMs())
+        val value = if (usable) SecretValue(tokens.accessToken) else null
+        return Outcome.Kept(value, tokens.expiresAtMs, pause.failure, pause.until)
     }
 
     /**
@@ -200,11 +204,13 @@ internal class TokenIssuer(
 
             is Refreshed.Kept -> {
                 val tokens = refreshed.record.tokens
-                slot.pause = Pause(tokens.accessToken, time.markNow() + paused(refreshed.failure), refreshed.failure)
+                val pause = Pause(tokens.accessToken, time.markNow() + paused(refreshed.failure), refreshed.failure)
+                slot.pause = pause
                 if (slot.saved(refreshed.record, attempts = 1)) {
-                    kept(slot, tokens, refreshed.failure)
+                    kept(slot, tokens, pause)
                 } else {
-                    Outcome.Failed(refreshed.failure)
+                    // Not on disk yet: nothing goes out, but the pause holds all the same.
+                    Outcome.Kept(null, tokens.expiresAtMs, pause.failure, pause.until)
                 }
             }
 
@@ -246,6 +252,19 @@ internal class TokenIssuer(
         } else {
             asked.milliseconds.coerceIn(limits.renewRetry, limits.renewRetryMax)
         }
+    }
+}
+
+/**
+ * [left] in whole milliseconds, rounded up, so that a retry after it finds the pause over; none
+ * left is 0.
+ */
+internal fun waitMs(left: Duration): Long {
+    val whole = left.inWholeMilliseconds
+    return when {
+        !left.isPositive() -> 0
+        whole.milliseconds < left -> whole + 1
+        else -> whole
     }
 }
 

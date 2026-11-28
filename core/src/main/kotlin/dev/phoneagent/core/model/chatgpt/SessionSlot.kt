@@ -34,12 +34,15 @@ internal sealed interface Outcome {
 
     /**
      * The tokens were kept and the renewal came to [failure]: [value] is the current token when it
-     * may still go out, to any caller but one that had it [rejected][TokenIssuer.issued].
+     * may still go out, to any caller but one that had it [rejected][TokenIssuer.issued]. No
+     * renewal starts before [until] (the [Pause]); a caller that gets no token is told what is
+     * left till then.
      */
     class Kept(
         val value: SecretValue?,
         val expiresAtMs: Long,
         val failure: Failure,
+        val until: ComparableTimeMark,
     ) : Outcome
 }
 

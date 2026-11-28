@@ -20,9 +20,10 @@ public sealed class ModelError(
 
     /**
      * Delay the server asked for before a retry (`Retry-After`), in milliseconds, or `null` when it
-     * named none; never negative (construction rejects it). Only [RateLimited], [Overloaded] and
-     * [Server] carry one. Adapters turn a value they cannot parse, or a negative one, into `null`:
-     * a bad header is not left to fail construction.
+     * named none; never negative (construction rejects it). Only [RateLimited], [Overloaded],
+     * [Server] and [Network] carry one; a [Network] one is the client's own, how long a retry
+     * cannot get through yet. Adapters turn a value they cannot parse, or a negative one, into
+     * `null`: a bad header is not left to fail construction.
      */
     public open val retryAfterMs: Long? get() = null
 
@@ -126,11 +127,20 @@ public sealed class ModelError(
         override val kind: ModelErrorKind get() = ModelErrorKind.PREFIX_BINDING_MISMATCH
     }
 
-    /** Transport failure: DNS, connect, TLS, timeout, or the stream was cut before completion. */
+    /**
+     * Transport failure: DNS, connect, TLS, timeout, or the stream was cut before completion; or
+     * no request could go out, such as while a ChatGPT sign-in waits to be renewed.
+     */
     public class Network(
         detail: String,
         cause: Throwable? = null,
+        /** How long a retry cannot get through yet, or `null` when that is not known. */
+        override val retryAfterMs: Long? = null,
     ) : ModelError("network: $detail", cause) {
+        init {
+            requireDelay(retryAfterMs)
+        }
+
         override val kind: ModelErrorKind get() = ModelErrorKind.NETWORK
     }
 

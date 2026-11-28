@@ -83,9 +83,13 @@ public class Deletion internal constructor(
     override fun toString(): String = "Deletion($signOut, deleted=$deleted)"
 }
 
-/** Why [ChatGptSessions] handed out no token; [error] is what the caller sees, with fixed text only. */
+/**
+ * Why [ChatGptSessions] handed out no token; [error] is what the caller sees, with fixed text only.
+ * `waitMs` is what is left of the pause that keeps the token back ([Pause]), when one does: a
+ * failure a retry may get past names it as its error's wait, and the others leave it out.
+ */
 internal sealed interface Failure {
-    fun error(): ModelError
+    fun error(waitMs: Long? = null): ModelError
 
     /** Failures that carry nothing. */
     enum class Fixed : Failure {
@@ -120,7 +124,7 @@ internal sealed interface Failure {
         LATE,
         ;
 
-        override fun error(): ModelError =
+        override fun error(waitMs: Long?): ModelError =
             when (this) {
                 MISSING -> ModelError.Auth("ChatGPT sign-in not found; sign in again")
                 UNREADABLE -> ModelError.Auth("ChatGPT sign-in cannot be read right now; try again later")
@@ -129,26 +133,30 @@ internal sealed interface Failure {
                 CLIENT -> ModelError.Auth("ChatGPT did not accept this app's sign-in client")
                 PLAN -> ModelError.PlanNotEligible("this sign-in does not include ChatGPT plan use")
                 ENDED -> ModelError.SignInExpired()
-                NOT_SENT -> ModelError.Network("ChatGPT sign-in could not be renewed: the request did not go out")
+                NOT_SENT -> ModelError.Network(NOT_SENT_DETAIL, retryAfterMs = waitMs)
                 LATE -> ModelError.Network("ChatGPT sign-in was renewed too late to use; try again")
             }
     }
 
-    /** The token endpoint asked to wait ([retryAfterMs] when it said how long); the tokens are kept. */
+    /**
+     * The token endpoint asked to wait ([retryAfterMs] when it said how long); the tokens are kept.
+     * Its error names what is left of the pause it set ([Pause]), not what was asked.
+     */
     class RateLimited(
         val retryAfterMs: Long?,
     ) : Failure {
-        override fun error(): ModelError = ModelError.RateLimited(retryAfterMs)
+        override fun error(waitMs: Long?): ModelError = ModelError.RateLimited(waitMs)
     }
 
     /**
      * The token endpoint turned the refresh down with HTTP [status] and a code that ends nothing;
-     * the tokens are kept.
+     * the tokens are kept. Its error names no wait: a refusal does not pass in seconds.
      */
     class Refused(
         val status: Int,
     ) : Failure {
-        override fun error(): ModelError = ModelError.Server(status, "ChatGPT refused to renew the sign-in")
+        override fun error(waitMs: Long?): ModelError =
+            ModelError.Server(status, "ChatGPT refused to renew the sign-in")
     }
 }
 
@@ -192,3 +200,5 @@ private fun failedState(failure: Failure.Fixed): SessionState =
         failure == Failure.Fixed.LOST -> SessionState.LOST
         else -> SessionState.UNREADABLE
     }
+
+private const val NOT_SENT_DETAIL = "ChatGPT sign-in could not be renewed: the request did not go out"
