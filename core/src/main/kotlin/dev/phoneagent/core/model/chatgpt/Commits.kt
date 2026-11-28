@@ -2,6 +2,7 @@ package dev.phoneagent.core.model.chatgpt
 
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
 
 /** What committing a sign-in came to ([ChatGptSessions.commit]). */
 internal enum class Commit {
@@ -16,7 +17,28 @@ internal enum class Commit {
 
     /** The record could not be written: nothing changed. */
     SAVE_FAILED,
+
+    /** The attempt was cancelled before anything was written ([CommitClaim]): nothing changed. */
+    CANCELLED,
 }
+
+/**
+ * Whether a sign-in attempt still wants its commit. The caller's [cancel] and the commit's [begin],
+ * just before its first write, race once; the first wins.
+ */
+internal class CommitClaim {
+    private val state = AtomicReference(ClaimState.WANTED)
+
+    /** `true` when the commit may start writing; from then on [cancel] changes nothing. */
+    fun begin(): Boolean = state.compareAndSet(ClaimState.WANTED, ClaimState.COMMITTING)
+
+    /** The caller stopped waiting: a commit that has not begun writing writes nothing. */
+    fun cancel() {
+        state.compareAndSet(ClaimState.WANTED, ClaimState.CANCELLED)
+    }
+}
+
+private enum class ClaimState { WANTED, COMMITTING, CANCELLED }
 
 /**
  * Commits a verified sign-in into a slot, and saves that the plan notice was shown; callers hold
@@ -24,6 +46,11 @@ internal enum class Commit {
  * record of the same account that is not signing out, and keeps its creation time and plan notice.
  * Both wait for a running renewal, so a late renewal never overwrites them. A commit ends a
  * sign-out's stop on handing out.
+ *
+ * A commit decides under [SessionSlot.state], once no renewal runs and just before its first
+ * write, whether it goes ahead ([CommitClaim.begin]): one cancelled by then writes nothing
+ * ([Commit.CANCELLED]). One that began writes up to [SessionLimits.saveAttempts] times, and what it
+ * comes to stands even when its caller is gone by then.
  */
 internal class Commits(
     private val limits: SessionLimits,
@@ -32,7 +59,8 @@ internal class Commits(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
         returning: Boolean,
-    ): Commit = afterRenewal(slot) { written(slot, record, returning) }
+        claim: CommitClaim,
+    ): Commit = afterRenewal(slot) { written(slot, record, returning, claim) }
 
     /** Saves that the plan notice was shown: `true` once on disk, `false` without a readable record or a write. */
     suspend fun noticed(slot: SessionSlot): Boolean =
@@ -67,24 +95,34 @@ internal class Commits(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
         returning: Boolean,
+        claim: CommitClaim,
     ): Commit {
         val view = slot.latest()
         val current = (view as? View.Present)?.record
-        val refused =
-            when {
-                !returning -> Commit.NOT_NOW.takeIf { (view as? View.Failed)?.failure != Failure.Fixed.MISSING }
-                current == null || current is SessionRecord.SigningOut -> Commit.NOT_NOW
-                !current.registration.sameAccount(record.registration) -> Commit.OTHER_ACCOUNT
-                else -> null
-            }
         val kept =
             current?.let {
                 SessionRecord.SignedIn(record.registration.keeping(it.registration), record.tokens)
             }
+        val stopped = refusal(view, record, returning) ?: if (claim.begin()) null else Commit.CANCELLED
         // On failure nothing is remembered: the new tokens are dropped, the record stays as it was.
-        val saved = refused == null && slot.written(kept ?: record, limits.saveAttempts)
+        val saved = stopped == null && slot.written(kept ?: record, limits.saveAttempts)
         if (saved) slot.closing = false
-        return refused ?: if (saved) Commit.DONE else Commit.SAVE_FAILED
+        return stopped ?: if (saved) Commit.DONE else Commit.SAVE_FAILED
+    }
+}
+
+/** Why [record] cannot be committed over [view] (the latest record or why there is none), or `null`. */
+private fun refusal(
+    view: View,
+    record: SessionRecord.SignedIn,
+    returning: Boolean,
+): Commit? {
+    val current = (view as? View.Present)?.record
+    return when {
+        !returning -> Commit.NOT_NOW.takeIf { (view as? View.Failed)?.failure != Failure.Fixed.MISSING }
+        current == null || current is SessionRecord.SigningOut -> Commit.NOT_NOW
+        !current.registration.sameAccount(record.registration) -> Commit.OTHER_ACCOUNT
+        else -> null
     }
 }
 

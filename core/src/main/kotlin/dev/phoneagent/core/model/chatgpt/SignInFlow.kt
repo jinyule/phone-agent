@@ -8,7 +8,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -59,7 +58,8 @@ internal class SignInLimits(
  * One authorization attempt (registration and sign-in, steps 1 to 5): host id, fresh attempt
  * secrets, the loopback listener first, then the browser; on a code, the exchange, the ID token
  * check (the attempt's nonce) and the commit run in [scope], so a caller that stops waiting stops
- * them before the commit only: tokens a stopped attempt got are revoked as best it can.
+ * them only before the commit's first write ([CommitClaim]): tokens a stopped attempt got are
+ * revoked as best it can.
  */
 @Suppress("LongParameterList") // Its ports, clocks, scope and limits, named at the one call site that builds it.
 internal class SignInFlow(
@@ -141,13 +141,13 @@ internal class SignInFlow(
         attempt: Attempt,
         callback: Callback,
     ): Attempted {
-        val wanted = AtomicBoolean(true)
-        val finishing = work.async { finished(attempt, callback, wanted) }
+        val claim = CommitClaim()
+        val finishing = work.async { finished(attempt, callback, claim) }
         val result =
             try {
                 finishing.await()
             } finally {
-                wanted.set(false)
+                claim.cancel()
             }
         return Attempted(result, callback.clientId.takeIf { attempt.mode !is SignInMode.Again && !result.signedIn })
     }
@@ -155,33 +155,30 @@ internal class SignInFlow(
     private suspend fun finished(
         attempt: Attempt,
         callback: Callback,
-        wanted: AtomicBoolean,
+        claim: CommitClaim,
     ): SignInResult {
         val reply = tokens.exchange(callback.code, callback.clientId, callback.redirectUri, callback.secrets.verifier)
         return when (reply) {
             TokenReply.NotSent -> SignInResult.NETWORK
             TokenReply.Unknown -> SignInResult.FAILED
             is TokenReply.Refused -> refused(reply.code)
-            is TokenReply.Granted -> granted(attempt, callback, reply.grant, wanted)
+            is TokenReply.Granted -> granted(attempt, callback, reply.grant, claim)
         }
     }
 
     /**
-     * Saves the sign-in [grant] brought, when its ID token checks out and the caller still waits;
-     * otherwise its refresh token is revoked as best it can.
+     * Saves the sign-in [grant] brought, when its ID token checks out and the caller still waits as
+     * the first write begins ([CommitClaim]); otherwise its refresh token is revoked as best it can.
      */
     private suspend fun granted(
         attempt: Attempt,
         callback: Callback,
         grant: Grant,
-        wanted: AtomicBoolean,
+        claim: CommitClaim,
     ): SignInResult {
         val record = verified(callback, grant, clock.nowMs())
-        val commit =
-            when {
-                record == null || !wanted.get() -> null
-                else -> sessions.commit(attempt.ref, record, returning = attempt.mode is SignInMode.Again)
-            }
+        val returning = attempt.mode is SignInMode.Again
+        val commit = record?.let { sessions.commit(attempt.ref, it, returning, claim) }
         if (commit != Commit.DONE) revoker.revoked(callback.clientId, grant.refreshToken)
         return when {
             record == null -> SignInResult.FAILED

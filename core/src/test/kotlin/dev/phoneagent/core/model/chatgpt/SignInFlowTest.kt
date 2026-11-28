@@ -3,15 +3,18 @@
 package dev.phoneagent.core.model.chatgpt
 
 import dev.phoneagent.core.model.SecretRef
+import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -59,18 +62,22 @@ class SignInFlowTest {
         name: String,
     ) = checkNotNull(url.toHttpUrl().queryParameter(name)) { "no $name" }
 
-    private fun TestScope.flow(scope: CoroutineScope = backgroundScope): SignInFlow {
-        val sessions =
-            ChatGptSessions(
-                vault = vault,
-                tokens = tokens,
-                idTokens = { _, _, _, _ -> error("a sign-in does not refresh") },
-                revocation = { REVOKE_URL },
-                clock = { NOW_MS },
-                time = testScheduler.timeSource,
-                scope = scope,
-            )
-        return SignInFlow(
+    private fun TestScope.sessions(scope: CoroutineScope = backgroundScope) =
+        ChatGptSessions(
+            vault = vault,
+            tokens = tokens,
+            idTokens = { _, _, _, _ -> error("this refresh has no ID token") },
+            revocation = { REVOKE_URL },
+            clock = { NOW_MS },
+            time = testScheduler.timeSource,
+            scope = scope,
+        )
+
+    private fun TestScope.flow(
+        scope: CoroutineScope = backgroundScope,
+        sessions: ChatGptSessions = sessions(scope),
+    ): SignInFlow =
+        SignInFlow(
             endpoints = endpoints,
             sessions = sessions,
             tokens = tokens,
@@ -89,7 +96,6 @@ class SignInFlowTest {
             },
             scope = scope,
         )
-    }
 
     private fun grant(
         n: Int = 1,
@@ -419,6 +425,79 @@ class SignInFlowTest {
             runCurrent()
             assertEquals(listOf("test-refresh-1"), tokens.revoked)
             assertEquals(0, vault.written.size)
+        }
+
+    @Test
+    fun `cancellation before the first write discards a sign-in queued behind a renewal`() =
+        runTest(timeout = 10.seconds) {
+            vault.put(ref, signedIn(1))
+            val gate = CompletableDeferred<TokenReply>()
+            tokens.refreshReplies += { withTimeout(5.seconds) { gate.await() } }
+            tokens.exchangeReplies += { grant(3) }
+            tokens.revokeReplies += { Revoked.CONFIRMED }
+            answer = { state -> "code=test-code&state=$state" }
+            val sessions = sessions()
+            val flow = flow(sessions = sessions)
+            val renewing = async { sessions.secret(ref, SecretValue("test-access-1")).value }
+            val attempt = async { flow.signIn(SignInMode.Again(consent = false)) }
+            try {
+                runCurrent()
+                assertEquals(1, tokens.refreshed.size)
+                assertEquals(1, checks.size)
+                assertEquals(1, vault.written.size, "only the refresh marker has reached storage")
+                withTimeout(5.seconds) { attempt.cancelAndJoin() }
+                gate.complete(granted(2))
+                runCurrent()
+                assertEquals("test-access-2", withTimeout(5.seconds) { renewing.await() })
+                val record = assertInstanceOf(SessionRecord.SignedIn::class.java, vault.record(ref))
+                assertEquals("test-access-2", record.tokens.accessToken)
+                assertEquals(listOf("test-refresh-3"), tokens.revoked)
+            } finally {
+                gate.complete(granted(2))
+                withTimeout(5.seconds) { attempt.cancelAndJoin() }
+                withTimeout(5.seconds) { renewing.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun `a commit whose write began stands once its caller stops waiting, and nothing is revoked`() =
+        runTest {
+            val writing = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val slow =
+                object : ChatGptVault by vault {
+                    override suspend fun write(
+                        ref: SecretRef,
+                        record: ByteArray,
+                    ) {
+                        writing.complete(Unit)
+                        gate.await()
+                        vault.write(ref, record)
+                    }
+                }
+            tokens.exchangeReplies += { grant() }
+            val sessions =
+                ChatGptSessions(
+                    vault = slow,
+                    tokens = tokens,
+                    idTokens = { _, _, _, _ -> error("a sign-in does not refresh") },
+                    revocation = { REVOKE_URL },
+                    clock = { NOW_MS },
+                    time = testScheduler.timeSource,
+                    scope = backgroundScope,
+                )
+            val flow = flow(sessions = sessions)
+            val attempt = async { flow.signIn() }
+            runCurrent()
+            assertTrue(writing.isCompleted, "the commit's write has begun")
+            attempt.cancel()
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(attempt.isCancelled)
+            assertEquals("test-access-1", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
+            assertEquals(emptyList<String>(), tokens.revoked)
+            assertEquals("test-access-1", sessions.secret(ref, null).value)
         }
 
     @Test
