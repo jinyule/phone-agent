@@ -49,8 +49,8 @@ internal class SessionSlot(
 
     /**
      * The access token a plan request last sent before it ended with a 401
-     * ([ChatGptSessions.refused]): while it is the current one, the next hand-out renews first. The
-     * next renewal to start clears it.
+     * ([ChatGptSessions.refused]), set only while it was the [cached] one: while it is the current
+     * one, the next hand-out renews first. The next renewal to start clears it.
      */
     var refused: String? = null
 

@@ -69,10 +69,37 @@ class ChatGptSessionsRefusedTest {
             tokens.refreshReplies += { TokenReply.Granted(Grant("test-access-1", "test-refresh-2", null, 3600, null)) }
             tokens.refreshReplies += { granted(3) }
             val sessions = sessions()
+            assertEquals("test-access-1", sessions.token())
             sessions.refused(ref, SecretValue("test-access-1"))
             assertEquals("test-access-1", sessions.token())
             assertEquals("test-access-1", sessions.token())
             assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a late refusal for an old token cannot hide a refusal for the current token`() =
+        runTest {
+            vault.put(ref, signedIn(2))
+            tokens.refreshReplies += { granted(3) }
+            val sessions = sessions()
+            assertEquals("test-access-2", sessions.token())
+            sessions.refused(ref, SecretValue("test-access-2"))
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals("test-access-3", sessions.token())
+            assertEquals(listOf("test-refresh-2"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal counts only for the token this process holds as current`() =
+        runTest {
+            vault.put(ref, signedIn(1))
+            val sessions = sessions()
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals("test-access-1", sessions.token(), "not read yet: no current token to refuse")
+            sessions.refused(ref, SecretValue("test-access-9"))
+            assertEquals("test-access-1", sessions.token(), "never handed out")
+            assertEquals(emptyList<String>(), tokens.refreshed)
+            assertEquals(1, vault.reads, "a refusal reads nothing")
         }
 
     @Test
