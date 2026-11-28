@@ -20,8 +20,9 @@ public enum class Press {
  * scrolls instead, never the other way round.
  *
  * One rule for everyone who needs it: `phone_swipe` and the policy refuse a swipe that stays within
- * [slop] (it is a tap: `phone_tap`), the policy judges a swipe that presses as that tap or long
- * press (policy-rules.md §2), and an executor checks the same slop in pixels ([withinSlopInPixels]).
+ * [slop] (it is a tap: `phone_tap`), the policy judges a swipe that presses as every tap or long
+ * press it may be ([presses], policy-rules.md §2), and an executor checks the same slop in pixels
+ * ([withinSlopInPixels]).
  *
  * [slop] is in screen coordinates, not pixels: the 0–999 grid of phase1 §4, a thousandth of the
  * display's width across and of its height down, compared on each axis. On a 1080 × 2400 display
@@ -73,21 +74,31 @@ public data class PressRules(
     ): Boolean = abs(deltaPx) * GRID_CELLS <= slop.toLong() * sizePx
 
     /**
-     * How [swipe] presses where it starts, or `null` when it does not. [takers] gives the bounds of
-     * what may take a touch at the start held as long as the press it is asked for: what the touch
-     * went down on. Shorter than [longPressMs], the swipe is a [Press.SHORT] press when it ends
-     * within [slop] of where it started or of one of them; otherwise it is a [Press.LONG] press
-     * when it is still there after [longPressMs], wherever it ends.
+     * Every press [swipe] may make where it starts; empty when it can only be a swipe. [takers]
+     * gives the bounds of what may take a touch at the start held as long as the press it is asked
+     * for: what the touch went down on. However long it lasts, the swipe may be a [Press.SHORT]
+     * press, when it ends within [slop] of where it started or of one of them: a device may wait
+     * longer than [longPressMs] before a long press, and a control that takes no long press clicks
+     * when let go however long it was held. Lasting [longPressMs] or longer, it may be a
+     * [Press.LONG] press too, when it is still there after [longPressMs], wherever it ends.
      */
-    public fun press(
+    public fun presses(
         swipe: UiAction.Swipe,
         takers: (Press) -> List<Bounds>,
-    ): Press? {
-        val press = if (swipe.durationMs >= longPressMs) Press.LONG else Press.SHORT
-        val at = if (press == Press.LONG) heldAt(swipe) else swipe.to
-        val pressed = withinSlop(swipe.from, at) || takers(press).any { near(it, at) }
-        return press.takeIf { pressed }
-    }
+    ): Set<Press> =
+        buildSet {
+            if (staysOn(swipe.from, swipe.to, takers(Press.SHORT))) add(Press.SHORT)
+            if (swipe.durationMs >= longPressMs && staysOn(swipe.from, heldAt(swipe), takers(Press.LONG))) {
+                add(Press.LONG)
+            }
+        }
+
+    /** A touch down at [from] still presses at [at]: within [slop] of [from] or of one of [takers]. */
+    private fun staysOn(
+        from: Target.Point,
+        at: Target.Point,
+        takers: List<Bounds>,
+    ): Boolean = withinSlop(from, at) || takers.any { near(it, at) }
 
     /**
      * Where the touch of [swipe], moving at an even speed, is [longPressMs] after it went down,

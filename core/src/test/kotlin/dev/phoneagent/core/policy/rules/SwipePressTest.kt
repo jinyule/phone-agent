@@ -11,6 +11,7 @@ import dev.phoneagent.core.policy.rules.Fx.ctx
 import dev.phoneagent.core.policy.rules.Fx.el
 import dev.phoneagent.core.policy.rules.Fx.screen
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.tool.RiskClass
@@ -219,6 +220,60 @@ class SwipePressTest {
             { assertEquals(Verdict.Allow, decide(tap(50, 425), SecurityLevel.AUTONOMOUS, home)) },
             { assertEquals("hard.own_app", refused(held)) },
             { assertEquals(Verdict.Allow, decide(quick, SecurityLevel.AUTONOMOUS, home)) },
+        )
+    }
+
+    /**
+     * An item over [outer] that only takes a long press: a tap there reaches [outer]. Inside it
+     * ([child]), the item holds [outer] out of a long press's controls (policy-rules.md §2), so a
+     * long press reaches the item alone; laid over it, both.
+     */
+    private fun overlaid(
+        outer: String,
+        inner: String,
+        pkg: String = APP,
+        child: Boolean = true,
+    ): ScreenSnapshot =
+        screen(
+            el("e1", outer, bounds = box(0, 400, 150, 490)),
+            el("e2", inner, bounds = box(20, 400, 100, 455), states = setOf(ElementState.LONG_CLICKABLE))
+                .copy(parent = ElementRef("e1").takeIf { child }),
+            pkg = pkg,
+        )
+
+    @Test
+    fun `the hard rules check what a tap under a held swipe reaches as well as what a long press does`() {
+        val launcher = "com.android.launcher3"
+        val ownOuter = overlaid(Fx.OWN_LABEL, "更多", launcher)
+        // Laid over, not inside: inside, the item's name is part of what a tap on the outer one says.
+        val ownInner = overlaid("文件夹", Fx.OWN_LABEL, launcher, child = false)
+        val reason = { call: ToolCall, on: ScreenSnapshot ->
+            (decide(call, SecurityLevel.AUTONOMOUS, on) as? Verdict.Refuse)?.reason
+        }
+        val quick = Swipe("", 25, 425, 85, 425, 399).call
+        val held = Swipe("", 25, 425, 85, 425, 450).call
+        val slow = Swipe("", 25, 425, 85, 425, 5000).call
+        assertAll(
+            { assertEquals("hard.own_app", reason(quick, ownOuter), "quick, this app outside") },
+            { assertEquals("hard.own_app", reason(held, ownOuter), "held, this app outside") },
+            { assertEquals("hard.own_app", reason(slow, ownOuter), "slow, this app outside") },
+            { assertEquals(null, reason(quick, ownInner), "quick, this app inside") },
+            { assertEquals("hard.own_app", reason(held, ownInner), "held, this app inside") },
+        )
+    }
+
+    @Test
+    fun `a held swipe is judged as the tap it may still be, as well as the long press`() {
+        val screen = overlaid("发送", "更多")
+        val held = Swipe("", 25, 425, 85, 425, 450).call
+        val quick = Swipe("", 25, 425, 85, 425, 399).call
+        assertAll(
+            { assertEquals(IntentKind.OUTWARD, kind(held, screen)) },
+            { assertEquals(IntentKind.OUTWARD, kind(quick, screen)) },
+            {
+                val card = assertInstanceOf(Verdict.Confirm::class.java, decide(held, STANDARD, screen)).card
+                assertEquals(ConfirmReason.OUTWARD, card.reason)
+            },
         )
     }
 

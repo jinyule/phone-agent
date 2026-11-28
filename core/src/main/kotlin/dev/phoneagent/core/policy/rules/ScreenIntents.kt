@@ -5,7 +5,6 @@ import dev.phoneagent.core.policy.FieldClass
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
-import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.UiElement
@@ -44,8 +43,8 @@ internal class ScreenIntents(
     ): Boolean = resolve(step, screen).kind == IntentKind.OUTWARD || activated(step, screen)?.sends == true
 
     /**
-     * What a tap, Enter on a focused control, or a swipe that presses where it starts
-     * ([Reading.press]) activates; `null` for other steps.
+     * What a tap, Enter on a focused control, or a swipe that presses where it starts activates
+     * (for the swipe every press it may be, [Reading.presses]); `null` for other steps.
      */
     private fun activated(
         step: ScreenStep,
@@ -54,7 +53,7 @@ internal class ScreenIntents(
         when (step) {
             is Step.Tap -> risks.tap(step.aim, step.long, screen)
             is Step.Key -> if (step.key == SystemKey.ENTER) risks.pressed(screen) else null
-            is Step.Swipe -> reading.press(step, screen)?.let { risks.at(step.from, it == Press.LONG, screen) }
+            is Step.Swipe -> reading.presses(step, screen).ifEmpty { null }?.let { risks.at(step.from, it, screen) }
             is Step.Type, is Step.Scroll -> null
         }
 
@@ -102,8 +101,8 @@ internal class ScreenIntents(
     /**
      * A swipe from a pay slider pays, also one only drawn (OCR, canvas); from a slider, picker or
      * toggle in the settings app it sets a value; sideways along a list row it may delete the row
-     * (mail and chat lists swipe to delete). One that presses where it starts ([Reading.press]) is
-     * that tap or long press, unless what it does as a swipe is more severe.
+     * (mail and chat lists swipe to delete). One that presses where it starts ([Reading.presses]) is
+     * the riskiest tap or long press it may be, unless what it does as a swipe is more severe.
      */
     private fun swipe(
         step: Step.Swipe,

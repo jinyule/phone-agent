@@ -137,8 +137,8 @@ public data class PolicyTuning(
          * than the current one or naming none, are refused as stale like a ref from it
          * (policy-rules.md §6.1); a link with any control character, or with a scheme outside
          * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a
-         * swipe that presses where it starts ([press]) is judged as that tap or long press, unless
-         * the swipe itself asks more (§2).
+         * swipe that presses where it starts ([press]) is judged as every tap or long press it may
+         * be, unless the swipe itself asks more (§2).
          */
         public const val RULES_VERSION: Int = 9
 

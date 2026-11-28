@@ -63,17 +63,18 @@ internal class Reading(
     fun inPlace(swipe: Step.Swipe): Boolean = swipe.gesture().let { tuning.press.withinSlop(it.from, it.to) }
 
     /**
-     * How the device takes [swipe] on [screen] ([PressRules.press] by [PolicyTuning.press]), or
-     * `null` when it is a swipe. It went down on what a touch of that kind at its start may reach,
-     * as a tap there is judged ([Risks.at]): the controls there, or the smallest element there when
-     * none is one, since views that take touches without saying so (a touch listener, a WebView)
-     * are not told apart from text. Where nothing is, only staying within the slop makes a press.
+     * Every press the device may make of [swipe] on [screen] ([PressRules.presses] by
+     * [PolicyTuning.press]); empty when it can only be a swipe. Each went down on what a touch of
+     * that kind at its start may reach, as a tap there is judged ([Risks.at]): the controls there,
+     * or the smallest element there when none is one, since views that take touches without saying
+     * so (a touch listener, a WebView) are not told apart from text. Where nothing is, only staying
+     * within the slop makes a press.
      */
-    fun press(
+    fun presses(
         swipe: Step.Swipe,
         screen: ScreenSnapshot,
-    ): Press? =
-        tuning.press.press(swipe.gesture()) { press ->
+    ): Set<Press> =
+        tuning.press.presses(swipe.gesture()) { press ->
             risks.at(swipe.from, press == Press.LONG, screen).candidates.map(UiElement::bounds)
         }
 

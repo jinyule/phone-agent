@@ -3,6 +3,7 @@ package dev.phoneagent.core.policy.rules
 import dev.phoneagent.core.policy.ElementRisk
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
 import java.util.concurrent.ConcurrentHashMap
@@ -56,6 +57,9 @@ internal class Risks(
 
     /** Touches at a point, short and long; read once per snapshot. */
     private val touches = PerScreen { ConcurrentHashMap<Pair<Aim.Point, Boolean>, Assessment>() }
+
+    /** Touches at a point that may be short or long; read once per snapshot. */
+    private val either = PerScreen { ConcurrentHashMap<Aim.Point, Assessment>() }
 
     /** What is drawn at a point; collected once per snapshot. */
     private val drawn = PerScreen { ConcurrentHashMap<Aim.Point, Drawn>() }
@@ -118,6 +122,25 @@ internal class Risks(
     ): Assessment =
         touches.of(screen).computeIfAbsent(point to long) {
             assess(Tree.under(screen, point.x, point.y, long), point, screen)
+        }
+
+    /**
+     * A touch at [point] that may be any of [presses] (a swipe that presses there,
+     * [Reading.presses]): every control that may take one of them counts ([Tree.under] for each),
+     * and the riskiest decides. Without [Press.LONG] it is a tap there.
+     */
+    fun at(
+        point: Aim.Point,
+        presses: Set<Press>,
+        screen: ScreenSnapshot,
+    ): Assessment =
+        if (Press.SHORT in presses && Press.LONG in presses) {
+            either.of(screen).computeIfAbsent(point) {
+                val short = Tree.under(screen, point.x, point.y, long = false)
+                assess((short + Tree.under(screen, point.x, point.y, long = true)).distinct(), point, screen)
+            }
+        } else {
+            at(point, Press.LONG in presses, screen)
         }
 
     /**

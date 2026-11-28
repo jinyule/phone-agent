@@ -2,7 +2,6 @@ package dev.phoneagent.core.ports
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
@@ -28,7 +27,7 @@ class PressRulesTest {
     private fun PressRules.on(
         swipe: UiAction.Swipe,
         vararg takers: Bounds,
-    ): Press? = press(swipe) { takers.toList() }
+    ): Set<Press> = presses(swipe) { takers.toList() }
 
     @Test
     fun `the defaults are Android's touch slop and long-press time`() {
@@ -102,10 +101,10 @@ class PressRulesTest {
     @Test
     fun `a quick swipe that stays within the slop is a tap, even with nothing under it`() {
         assertAll(
-            { assertEquals(Press.SHORT, rules.on(swipe(500, 500, 524, 476))) },
-            { assertEquals(Press.SHORT, rules.on(swipe(500, 500, 476, 524))) },
-            { assertNull(rules.on(swipe(500, 500, 525, 500))) },
-            { assertNull(rules.on(swipe(500, 500, 500, 475))) },
+            { assertEquals(TAP, rules.on(swipe(500, 500, 524, 476))) },
+            { assertEquals(TAP, rules.on(swipe(500, 500, 476, 524))) },
+            { assertEquals(NONE, rules.on(swipe(500, 500, 525, 500))) },
+            { assertEquals(NONE, rules.on(swipe(500, 500, 500, 475))) },
         )
     }
 
@@ -113,12 +112,12 @@ class PressRulesTest {
     fun `a quick swipe that ends on what it went down on, or within the slop of its edges, is a tap`() {
         val ends =
             mapOf(
-                Target.Point(95, 445) to Press.SHORT,
-                Target.Point(124, 474) to Press.SHORT,
-                Target.Point(125, 425) to null,
-                Target.Point(50, 475) to null,
-                Target.Point(50, 376) to Press.SHORT,
-                Target.Point(50, 375) to null,
+                Target.Point(95, 445) to TAP,
+                Target.Point(124, 474) to TAP,
+                Target.Point(125, 425) to NONE,
+                Target.Point(50, 475) to NONE,
+                Target.Point(50, 376) to TAP,
+                Target.Point(50, 375) to NONE,
             )
         val right = Bounds(200, 400, 300, 450)
         assertAll(
@@ -126,8 +125,8 @@ class PressRulesTest {
                 { assertEquals(press, rules.on(swipe(50, 425, end.x, end.y), button), "$end") }
             } +
                 listOf(
-                    { assertEquals(Press.SHORT, rules.on(swipe(250, 425, 176, 425), right), "left edge") },
-                    { assertNull(rules.on(swipe(250, 425, 175, 425), right), "past the left edge") },
+                    { assertEquals(TAP, rules.on(swipe(250, 425, 176, 425), right), "left edge") },
+                    { assertEquals(NONE, rules.on(swipe(250, 425, 175, 425), right), "past the left edge") },
                 ),
         )
     }
@@ -136,44 +135,74 @@ class PressRulesTest {
     fun `any of the controls under the start counts`() {
         val wide = Bounds(0, 400, 999, 500)
         assertAll(
-            { assertEquals(Press.SHORT, rules.on(swipe(50, 425, 900, 425), button, wide)) },
-            { assertNull(rules.on(swipe(50, 425, 900, 425), button)) },
+            { assertEquals(TAP, rules.on(swipe(50, 425, 900, 425), button, wide)) },
+            { assertEquals(NONE, rules.on(swipe(50, 425, 900, 425), button)) },
         )
     }
 
     @Test
-    fun `held for the long-press time it is a long press, let go before it a tap`() {
+    fun `held for the long-press time it may be a long press as well as a tap, let go before it only a tap`() {
+        val later = PressRules(longPressMs = 500)
         assertAll(
-            { assertEquals(Press.SHORT, rules.on(swipe(50, 425, 50, 425, durationMs = 399))) },
-            { assertEquals(Press.LONG, rules.on(swipe(50, 425, 50, 425, durationMs = 400))) },
-            { assertEquals(Press.LONG, rules.on(swipe(50, 425, 50, 425, durationMs = 5000))) },
-            { assertEquals(Press.SHORT, PressRules(longPressMs = 500).on(swipe(50, 425, 50, 425, durationMs = 499))) },
-            { assertEquals(Press.LONG, PressRules(longPressMs = 500).on(swipe(50, 425, 50, 425, durationMs = 500))) },
+            { assertEquals(TAP, rules.on(swipe(50, 425, 50, 425, durationMs = 399))) },
+            { assertEquals(BOTH, rules.on(swipe(50, 425, 50, 425, durationMs = 400))) },
+            { assertEquals(BOTH, rules.on(swipe(50, 425, 50, 425, durationMs = 5000))) },
+            { assertEquals(TAP, later.on(swipe(50, 425, 50, 425, durationMs = 499))) },
+            { assertEquals(BOTH, later.on(swipe(50, 425, 50, 425, durationMs = 500))) },
         )
     }
 
     @Test
-    fun `the takers asked for are those of the press the swipe makes`() {
+    fun `a swipe held for the long-press time may still be a tap where it ends`() {
+        assertAll(
+            { assertEquals(BOTH, rules.on(swipe(50, 425, 95, 445, durationMs = 5000), button)) },
+            { assertEquals(BOTH, rules.on(swipe(50, 425, 124, 474, durationMs = 400), button)) },
+            { assertEquals(NONE, rules.on(swipe(50, 425, 125, 425, durationMs = 400), button)) },
+        )
+    }
+
+    @Test
+    fun `each press is judged by its own takers`() {
+        val parent = Bounds(0, 400, 300, 450)
+        val child = Bounds(0, 400, 60, 450)
+        val held = swipe(50, 425, 250, 425, durationMs = 1000)
+        val onChild = swipe(50, 425, 400, 425, durationMs = 5000)
+        assertAll(
+            // At 400 of 1000 ms the touch is at 130: past the child and its slop, still on the parent.
+            { assertEquals(TAP, rules.presses(held) { if (it == Press.SHORT) listOf(parent) else listOf(child) }) },
+            { assertEquals(HELD, rules.presses(held) { if (it == Press.SHORT) listOf(child) else listOf(parent) }) },
+            // At 400 of 5000 ms the touch is at 78, within the slop of the child; it ends past the parent.
+            { assertEquals(HELD, rules.presses(onChild) { if (it == Press.SHORT) listOf(parent) else listOf(child) }) },
+        )
+    }
+
+    @Test
+    fun `the takers asked for are those of each press the swipe may make`() {
         val asked = mutableListOf<Press>()
-        rules.press(swipe(50, 425, 50, 900, durationMs = 399)) { press -> listOf<Bounds>().also { asked += press } }
-        rules.press(swipe(50, 425, 50, 900, durationMs = 400)) { press -> listOf<Bounds>().also { asked += press } }
-        assertEquals(listOf(Press.SHORT, Press.LONG), asked)
+        rules.presses(swipe(50, 425, 50, 900, durationMs = 399)) { press -> listOf<Bounds>().also { asked += press } }
+        rules.presses(swipe(50, 425, 50, 900, durationMs = 400)) { press -> listOf<Bounds>().also { asked += press } }
+        assertEquals(listOf(Press.SHORT, Press.SHORT, Press.LONG), asked)
     }
 
     @Test
     fun `a long press is judged where the touch is when the long-press time is up, wherever it ends`() {
         assertAll(
             // 38 of 475 after 400 of 5000 ms: at y = 463, within the slop of the button.
-            { assertEquals(Press.LONG, rules.on(swipe(50, 425, 50, 900, durationMs = 5000), button)) },
+            { assertEquals(HELD, rules.on(swipe(50, 425, 50, 900, durationMs = 5000), button)) },
             // 190 of 475 after 400 of 1000 ms: at y = 615.
-            { assertNull(rules.on(swipe(50, 425, 50, 900, durationMs = 1000), button)) },
+            { assertEquals(NONE, rules.on(swipe(50, 425, 50, 900, durationMs = 1000), button)) },
             // 9 of 100 after 400 of 4444 ms: still within the slop of the start.
-            { assertEquals(Press.LONG, rules.on(swipe(500, 500, 600, 500, durationMs = 4444))) },
-            { assertNull(rules.on(swipe(500, 500, 900, 500, durationMs = 400))) },
+            { assertEquals(HELD, rules.on(swipe(500, 500, 600, 500, durationMs = 4444))) },
+            { assertEquals(NONE, rules.on(swipe(500, 500, 900, 500, durationMs = 400))) },
             // 13.3 of 100 back up after 400 of 3000 ms: 87, rounded toward the start.
-            { assertEquals(Press.LONG, exact.on(swipe(500, 100, 500, 0, durationMs = 3000), Bounds(0, 87, 999, 999))) },
-            { assertEquals(Press.LONG, exact.on(swipe(500, 0, 500, 100, durationMs = 3000), Bounds(0, 0, 999, 13))) },
-            { assertNull(exact.on(swipe(500, 0, 500, 100, durationMs = 3000), Bounds(0, 0, 999, 12))) },
+            { assertEquals(HELD, exact.on(swipe(500, 100, 500, 0, durationMs = 3000), Bounds(0, 87, 999, 999))) },
+            { assertEquals(HELD, exact.on(swipe(500, 0, 500, 100, durationMs = 3000), Bounds(0, 0, 999, 13))) },
+            { assertEquals(NONE, exact.on(swipe(500, 0, 500, 100, durationMs = 3000), Bounds(0, 0, 999, 12))) },
         )
     }
 }
+
+private val NONE: Set<Press> = emptySet()
+private val TAP: Set<Press> = setOf(Press.SHORT)
+private val HELD: Set<Press> = setOf(Press.LONG)
+private val BOTH: Set<Press> = setOf(Press.SHORT, Press.LONG)

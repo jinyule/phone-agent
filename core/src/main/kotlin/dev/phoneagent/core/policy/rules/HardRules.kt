@@ -123,9 +123,10 @@ internal class HardRules(
 
     /**
      * Everything [step] may activate (policy-rules.md §6): for a tap every control it may reach,
-     * for a swipe every one where it starts (held, when it is a long press: [Reading.press]), for a
-     * key (Enter: the engine lets the others through before the hard rules) every one the focused
-     * control may be; `null` for a step that acts on its target alone.
+     * for a swipe every one a tap where it starts may reach, and every one a long press there may
+     * when it may be one ([Reading.presses]), for a key (Enter: the engine lets the others through
+     * before the hard rules) every one the focused control may be; `null` for a step that acts on
+     * its target alone.
      */
     private fun reached(
         step: Step,
@@ -133,7 +134,7 @@ internal class HardRules(
     ): Assessment? =
         when {
             step is Step.Tap -> reading.risks.tap(step.aim, step.long, screen)
-            step is Step.Swipe -> reading.risks.at(step.from, reading.press(step, screen) == Press.LONG, screen)
+            step is Step.Swipe -> reading.risks.at(step.from, reading.presses(step, screen) + Press.SHORT, screen)
             step is Step.Key -> reading.risks.pressed(screen)
             else -> null
         }
