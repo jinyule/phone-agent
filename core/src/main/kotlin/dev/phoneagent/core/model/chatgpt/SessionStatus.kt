@@ -112,6 +112,12 @@ internal sealed interface Failure {
 
         /** The refresh went nowhere ([TokenReply.NotSent]); the tokens are kept. */
         NOT_SENT,
+
+        /**
+         * The renewed token was no longer usable once saved (expired, or the clock is before its
+         * issue); the new tokens are kept, and the next hand-out renews them.
+         */
+        LATE,
         ;
 
         override fun error(): ModelError =
@@ -124,6 +130,7 @@ internal sealed interface Failure {
                 PLAN -> ModelError.PlanNotEligible("this sign-in does not include ChatGPT plan use")
                 ENDED -> ModelError.SignInExpired()
                 NOT_SENT -> ModelError.Network("ChatGPT sign-in could not be renewed: the request did not go out")
+                LATE -> ModelError.Network("ChatGPT sign-in was renewed too late to use; try again")
             }
     }
 

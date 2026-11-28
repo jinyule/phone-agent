@@ -147,17 +147,24 @@ internal class TokenIssuer(
             }
         }
 
-    /** New tokens go out only once they are on disk, and only with plan use. */
+    /**
+     * New tokens go out only once they are on disk, only with plan use, and only while still
+     * usable on the clock once saved: a write that took past their expiry hands out nothing.
+     */
     private suspend fun renewed(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
     ): Outcome =
         when {
             !slot.saved(record, limits.saveAttempts) -> Outcome.Failed(Failure.Fixed.STORAGE)
-            record.tokens.plan -> Outcome.Issued(SecretValue(record.tokens.accessToken))
-            else -> Outcome.Failed(Failure.Fixed.PLAN)
+            !record.tokens.plan -> Outcome.Failed(Failure.Fixed.PLAN)
+            !record.tokens.usableAt(clock.nowMs()) -> Outcome.Failed(Failure.Fixed.LATE)
+            else -> Outcome.Issued(SecretValue(record.tokens.accessToken))
         }
 }
+
+/** Whether these tokens may be used at [nowMs]: not before their issue, and before they expire. */
+private fun TokenSet.usableAt(nowMs: Long): Boolean = nowMs >= issuedAtMs && nowMs < expiresAtMs
 
 /** What [TokenIssuer.issued] does next: hand out or fail [Now], or [Wait] on the renewal. */
 private sealed interface Step {
