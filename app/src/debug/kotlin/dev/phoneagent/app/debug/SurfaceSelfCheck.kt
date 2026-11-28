@@ -49,8 +49,8 @@ internal object SurfaceSelfCheck {
     private const val WAIT_MS = 15_000L
     private const val POLL_MS = 100L
     private const val SETTLE_MS = 2_000L
-    internal val task = TaskId("wp14b-device")
-    private val second = TaskId("wp14b-device-second")
+    internal val task = TaskId("surface-self-check")
+    private val second = TaskId("surface-self-check-second")
     private val own = setOf(task, second, SurfaceDiagnosis.task)
     private val makesDisplays = setOf("open", "p3", "diag")
     private var screen: AndroidScreen? = null
