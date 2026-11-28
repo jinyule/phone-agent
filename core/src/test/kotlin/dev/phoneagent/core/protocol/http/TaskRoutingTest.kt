@@ -69,11 +69,13 @@ class TaskRoutingTest {
     private val read = FakeTool("phone_read")
     private val client = ClientRig(scope, listOf(read))
 
+    /** Closes what the test opened, then waits, bounded, for everything left in [scope] to end. */
     @AfterEach
     fun stop() {
         servers.forEach(ToolServer::close)
         sockets.forEach(ServerSocket::close)
         scope.cancel()
+        runBlocking { withTimeout(CLOSE_LIMIT_MS) { scope.coroutineContext.job.join() } }
     }
 
     /**
@@ -234,7 +236,6 @@ class TaskRoutingTest {
                         withTimeoutOrNull(CLOSE_LIMIT_MS) { task.phaseFlow.subscriptionCount.first { it == 0 } },
                         "the wait ended",
                     )
-                    withTimeout(CLOSE_LIMIT_MS) { run.join() }
                 }
                 assertEquals(emptyList<TaskRunRequest>(), phone.runs)
             }
