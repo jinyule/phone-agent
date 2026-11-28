@@ -3,12 +3,15 @@ package dev.phoneagent.core.ports
 import kotlin.math.abs
 import kotlin.math.min
 
-/** How long a press is held. */
+/** What a press may do where it went down. */
 public enum class Press {
-    /** Let go before the long-press time: a tap. */
+    /**
+     * The click that letting go may make, however long the touch was held: a control that takes
+     * only clicks clicks when let go after a long hold too.
+     */
     SHORT,
 
-    /** Held for the long-press time: a long press. */
+    /** A long press, made when the touch is held until the long-press time. */
     LONG,
 }
 
