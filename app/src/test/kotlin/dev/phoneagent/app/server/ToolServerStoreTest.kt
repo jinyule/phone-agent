@@ -124,6 +124,16 @@ class ToolServerStoreTest {
     }
 
     @Test
+    fun aPortTypedOnThePageIsTakenOnlyWhenTheServerTakesIt() {
+        for (text in listOf("1024", " 1024 ", "29470", "65535")) {
+            assertEquals(text, text.trim().toInt(), serverPort(text))
+        }
+        for (text in listOf("1023", "65536", "0", "-1", "-29500", "", "port", "29500x", "2147483648")) {
+            assertEquals(text, null, serverPort(text))
+        }
+    }
+
+    @Test
     fun theComputersTasksGetScreenshotsAndConfirmationsAsSet() {
         assertEquals(ClientConfig(vision = true), ToolServerSettings(screenshots = true).client())
         assertEquals(ClientConfig(vision = false), ToolServerSettings(screenshots = false).client())

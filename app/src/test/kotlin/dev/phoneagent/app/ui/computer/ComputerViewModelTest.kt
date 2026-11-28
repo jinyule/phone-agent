@@ -123,8 +123,13 @@ class ComputerViewModelTest {
     fun anythingElseIsAPortProblemAndSavesNothing() {
         read()
         for (text in listOf("", "port", "1023", "65536", "-29500", "29500x", "2147483648")) {
-            model.choosePort(text)
-            assertEquals(text, ComputerProblem.PORT, page().problem)
+            // A page of its own for each, so the problem an earlier text showed cannot stand for this one's.
+            val fresh = ComputerViewModel(hub) { started++ }
+            awaitUntil("the page read the files") { fresh.page.value.stored != null }
+            assertNull(text, fresh.page.value.problem)
+            fresh.choosePort(text)
+            waitUntil { fresh.page.value.problem != null }
+            assertEquals(text, ComputerProblem.PORT, fresh.page.value.problem)
         }
         // Nothing was started: a port problem is found before any write.
         assertEquals(ToolServerSettings(), settings())
