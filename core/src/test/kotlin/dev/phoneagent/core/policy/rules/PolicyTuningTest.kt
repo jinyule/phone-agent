@@ -41,7 +41,7 @@ class PolicyTuningTest {
 
     private val durations: Map<String, (Int) -> PolicyTuning> =
         mapOf(
-            "longPressMs" to { v -> PolicyTuning(longPressMs = v, longPressMarginMs = 0) },
+            "longPressMs" to { v -> PolicyTuning(longPressMs = v, longPressMarginMs = 0, gestureFrameMs = 0) },
         )
 
     @Test
@@ -67,10 +67,10 @@ class PolicyTuningTest {
     }
 
     @Test
-    fun `the press rules are the slop, long-press time and margin configured`() {
+    fun `the press rules are the slop, long-press time, margin and frame configured`() {
         assertEquals(
-            PressRules(slop = 30, longPressMs = 500, longPressMarginMs = 50),
-            PolicyTuning(pressSlop = 30, longPressMs = 500, longPressMarginMs = 50).press,
+            PressRules(slop = 30, longPressMs = 500, longPressMarginMs = 50, gestureFrameMs = 17),
+            PolicyTuning(pressSlop = 30, longPressMs = 500, longPressMarginMs = 50, gestureFrameMs = 17).press,
         )
     }
 
@@ -88,8 +88,32 @@ class PolicyTuningTest {
             errors,
         )
         assertEquals(0, PolicyTuning(longPressMarginMs = 0).longPressMarginMs)
-        assertEquals(399, PolicyTuning(longPressMarginMs = 399).longPressMarginMs)
-        assertEquals(499, PolicyTuning(longPressMs = 500, longPressMarginMs = 499).longPressMarginMs)
+        assertEquals(399, PolicyTuning(longPressMarginMs = 399, gestureFrameMs = 0).longPressMarginMs)
+        assertEquals(
+            499,
+            PolicyTuning(longPressMs = 500, longPressMarginMs = 499, gestureFrameMs = 0).longPressMarginMs,
+        )
+    }
+
+    @Test
+    fun `the main display's frame is shorter than the long-press time less the margin, and may be none`() {
+        val errors =
+            listOf(-1, 300).map { v ->
+                assertThrows<IllegalArgumentException>("$v") { PolicyTuning(gestureFrameMs = v) }.message
+            }
+        val held = assertThrows<IllegalArgumentException> { PolicyTuning(longPressMarginMs = 366) }.message
+        assertEquals(
+            listOf(
+                "PolicyTuning.gestureFrameMs must be in 0..299, got -1",
+                "PolicyTuning.gestureFrameMs must be in 0..299, got 300",
+                "PolicyTuning.gestureFrameMs must be in 0..33, got 34",
+            ),
+            errors + held,
+        )
+        assertEquals(34, PolicyTuning().gestureFrameMs)
+        assertEquals(0, PolicyTuning(gestureFrameMs = 0).gestureFrameMs)
+        assertEquals(299, PolicyTuning(gestureFrameMs = 299).gestureFrameMs)
+        assertEquals(365, PolicyTuning(longPressMarginMs = 365).longPressMarginMs)
     }
 
     @ParameterizedTest(name = "{0}")
@@ -168,6 +192,7 @@ class PolicyTuningTest {
             totalsRead = 9,
             longPressMs = 401,
             longPressMarginMs = 101,
+            gestureFrameMs = 35,
         )
 
     @Test
@@ -191,6 +216,7 @@ class PolicyTuningTest {
                 "totalsRead" to 9,
                 "longPressMs" to 401,
                 "longPressMarginMs" to 101,
+                "gestureFrameMs" to 35,
             ).toList(),
             changed.byName().toList(),
         )
@@ -199,7 +225,7 @@ class PolicyTuningTest {
         val declared = Regex("""(\w+)=""").findAll(changed.toString()).map { it.groupValues[1] }.toList()
         assertEquals(declared, changed.byName().keys.toList())
         assertEquals(
-            lengths.keys + distances.keys + limits.keys + durations.keys + "longPressMarginMs",
+            lengths.keys + distances.keys + limits.keys + durations.keys + "longPressMarginMs" + "gestureFrameMs",
             PolicyTuning().byName().keys,
         )
     }

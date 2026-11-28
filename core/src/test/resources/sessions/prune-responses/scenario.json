@@ -40,7 +40,8 @@
             "maxDepth": 100,
             "totalsRead": 8,
             "longPressMs": 400,
-            "longPressMarginMs": 100
+            "longPressMarginMs": 100,
+            "gestureFrameMs": 34
         }
     },
     "assembly": {

@@ -50,6 +50,9 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  * @property longPressMarginMs how much earlier than the long-press time a move must be sent to
  *   count against a long press, since a busy view takes moves late, in milliseconds; less than
  *   [longPressMs] ([PressRules.longPressMarginMs]).
+ * @property gestureFrameMs on the main display, how much earlier again, since the system sends the
+ *   moves of an accessibility gesture on a frame clock of its own: a frame at 30 Hz, in
+ *   milliseconds; less than [longPressMs] less [longPressMarginMs] ([PressRules.gestureFrameMs]).
  */
 public data class PolicyTuning(
     val labelMax: Int = 12,
@@ -69,6 +72,7 @@ public data class PolicyTuning(
     val totalsRead: Int = 8,
     val longPressMs: Int = PressRules.DEFAULT_LONG_PRESS_MS,
     val longPressMarginMs: Int = PressRules.DEFAULT_LONG_PRESS_MARGIN_MS,
+    val gestureFrameMs: Int = PressRules.DEFAULT_GESTURE_FRAME_MS,
 ) {
     init {
         for ((name, value) in lengths()) {
@@ -88,21 +92,23 @@ public data class PolicyTuning(
         require(longPressMarginMs in 0 until longPressMs) {
             "PolicyTuning.longPressMarginMs must be in 0..${longPressMs - 1}, got $longPressMarginMs"
         }
+        require(gestureFrameMs in 0 until longPressMs - longPressMarginMs) {
+            "PolicyTuning.gestureFrameMs must be in 0..${longPressMs - longPressMarginMs - 1}, got $gestureFrameMs"
+        }
     }
 
     /**
-     * When a swipe is a press, by [pressSlop], [longPressMs] and [longPressMarginMs]; `phone_swipe`
-     * uses the same rules.
+     * When a swipe is a press, by [pressSlop], [longPressMs], [longPressMarginMs] and
+     * [gestureFrameMs]; `phone_swipe` uses the same rules.
      */
     public val press: PressRules
-        get() = PressRules(pressSlop, longPressMs, longPressMarginMs)
+        get() = PressRules(pressSlop, longPressMs, longPressMarginMs, gestureFrameMs)
 
     /**
      * Every threshold by its field name, in declaration order: what a run records (`policy/rules`),
      * so a replay can tell the values its verdicts were judged with.
      */
-    public fun byName(): Map<String, Int> =
-        (lengths() + distances() + limits() + durations() + listOf("longPressMarginMs" to longPressMarginMs)).toMap()
+    public fun byName(): Map<String, Int> = (lengths() + distances() + limits() + durations() + margins()).toMap()
 
     private fun lengths(): List<Pair<String, Int>> =
         listOf(
@@ -133,6 +139,9 @@ public data class PolicyTuning(
 
     private fun durations(): List<Pair<String, Int>> = listOf("longPressMs" to longPressMs)
 
+    private fun margins(): List<Pair<String, Int>> =
+        listOf("longPressMarginMs" to longPressMarginMs, "gestureFrameMs" to gestureFrameMs)
+
     /** Constants. */
     public companion object {
         /**
@@ -152,7 +161,8 @@ public data class PolicyTuning(
          * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a
          * swipe that presses where it starts ([press]) is judged as every tap or long press it may
          * be, by the moves it sends and the touch slop and long-press time of the display it is on,
-         * unless the swipe itself asks more (§2).
+         * a long press on the main display a frame earlier ([gestureFrameMs]), unless the swipe
+         * itself asks more (§2).
          */
         public const val RULES_VERSION: Int = 9
 

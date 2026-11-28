@@ -29,7 +29,9 @@ public enum class Press {
  * is [slop] on both. With one, it is the display's touch slop on each axis, widened for where on
  * the grid a pixel lands, and never less than [slop] ([withinSlop]). The long-press time is the
  * shorter of the display's and [longPressMs], and a move counts against a long press only when it
- * is sent [longPressMarginMs] before that, since a busy view takes moves late.
+ * is sent [longPressMarginMs] before that, since a busy view takes moves late; on the main display
+ * ([SurfaceKind.MAIN]) [gestureFrameMs] before that again, since the system sends the moves of an
+ * accessibility gesture on a frame clock of its own, up to a frame later than these.
  *
  * It may call a swipe a press that the device does not make: a scrolling parent may take a moving
  * touch away from the view, and the touch slop of some views is wider. It leaves out views that
@@ -43,17 +45,24 @@ public enum class Press {
  * @property longPressMs how long a touch is held before it long-presses, in milliseconds, at most.
  * @property longPressMarginMs how late a view may take a move before the long-press time, in
  *   milliseconds; less than [longPressMs].
+ * @property gestureFrameMs how much later than the move read here the system may send one of a
+ *   gesture on the main display, in milliseconds: a frame at the lowest refresh rate it samples
+ *   at; less than [longPressMs] less [longPressMarginMs].
  */
 public data class PressRules(
     val slop: Int = DEFAULT_SLOP,
     val longPressMs: Int = DEFAULT_LONG_PRESS_MS,
     val longPressMarginMs: Int = DEFAULT_LONG_PRESS_MARGIN_MS,
+    val gestureFrameMs: Int = DEFAULT_GESTURE_FRAME_MS,
 ) {
     init {
         require(ScreenCoordinates.isValid(slop)) { "PressRules.slop must be in 0..${ScreenCoordinates.MAX}, got $slop" }
         require(longPressMs > 0) { "PressRules.longPressMs must be > 0, got $longPressMs" }
         require(longPressMarginMs in 0 until longPressMs) {
             "PressRules.longPressMarginMs must be in 0..${longPressMs - 1}, got $longPressMarginMs"
+        }
+        require(gestureFrameMs in 0 until longPressMs - longPressMarginMs) {
+            "PressRules.gestureFrameMs must be in 0..${longPressMs - longPressMarginMs - 1}, got $gestureFrameMs"
         }
     }
 
@@ -97,24 +106,27 @@ public data class PressRules(
     }
 
     /**
-     * Every press [swipe] may make where it starts on a display that takes touches as [touch] says
-     * (`null` when unknown); empty when it can only be a swipe. [takers] gives the bounds of what
-     * may take a touch at the start held as long as the press it is asked for: what the touch went
-     * down on. A move counts as pressing when it is within the slop ([withinSlop]) of where the
-     * touch went down or of one of them.
+     * Every press [swipe] may make where it starts on a display of [kind] that takes touches as
+     * [touch] says (`null` when unknown); empty when it can only be a swipe. [takers] gives the
+     * bounds of what may take a touch at the start held as long as the press it is asked for: what
+     * the touch went down on. A move counts as pressing when it is within the slop ([withinSlop])
+     * of where the touch went down or of one of them.
      * - However long it lasts, the swipe may be a [Press.SHORT] press, when its last move presses:
      *   a device may wait longer before a long press, and a control that takes no long press clicks
      *   when let go however long it was held. With no move (a stroke of one step), it is one.
-     * - Lasting at least the long-press time less [longPressMarginMs], it may be a [Press.LONG]
-     *   press too, when its last move sent before then presses, or no move is sent before then.
+     * - Lasting at least the long-press time less [longPressMarginMs] (and less [gestureFrameMs] on
+     *   [SurfaceKind.MAIN]), it may be a [Press.LONG] press too, when its last move sent before then
+     *   presses, or no move is sent before then.
      */
     public fun presses(
         swipe: UiAction.Swipe,
         touch: TouchSurface?,
+        kind: SurfaceKind,
         takers: (Press) -> List<Bounds>,
     ): Set<Press> {
         val stroke = Moves(swipe, slopOn(touch))
-        val heldMs = min(touch?.longPressTimeoutMs ?: longPressMs, longPressMs).toLong() - longPressMarginMs
+        val frameMs = if (kind == SurfaceKind.MAIN) gestureFrameMs else 0
+        val heldMs = min(touch?.longPressTimeoutMs ?: longPressMs, longPressMs).toLong() - longPressMarginMs - frameMs
         return buildSet {
             if (stroke.presses(stroke.last, takers(Press.SHORT))) add(Press.SHORT)
             if (swipe.durationMs >= heldMs && stroke.presses(stroke.lastBefore(heldMs), takers(Press.LONG))) {
@@ -150,6 +162,9 @@ public data class PressRules(
 
         /** A view busy for most of a frame or two still takes a move before the long-press time. */
         public const val DEFAULT_LONG_PRESS_MARGIN_MS: Int = 100
+
+        /** A frame at 30 Hz, rounded up: the lowest refresh rate the system samples a gesture at. */
+        public const val DEFAULT_GESTURE_FRAME_MS: Int = 34
     }
 }
 

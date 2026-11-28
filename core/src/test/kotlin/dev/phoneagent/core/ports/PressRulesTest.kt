@@ -33,22 +33,26 @@ class PressRulesTest {
         swipe: UiAction.Swipe,
         vararg takers: Bounds,
         touch: TouchSurface? = null,
-    ): Set<Press> = presses(swipe, touch) { takers.toList() }
+        kind: SurfaceKind = SurfaceKind.AGENT,
+    ): Set<Press> = presses(swipe, touch, kind) { takers.toList() }
 
     @Test
-    fun `the defaults are Android's touch slop and long-press time, and a tenth of a second of margin`() {
-        assertEquals(PressRules(slop = 24, longPressMs = 400, longPressMarginMs = 100), rules)
+    fun `the defaults are Android's touch slop and long-press time, a tenth of a second of margin and a 30 Hz frame`() {
+        assertEquals(PressRules(slop = 24, longPressMs = 400, longPressMarginMs = 100, gestureFrameMs = 34), rules)
         assertEquals(24, PressRules.DEFAULT_SLOP)
         assertEquals(400, PressRules.DEFAULT_LONG_PRESS_MS)
         assertEquals(100, PressRules.DEFAULT_LONG_PRESS_MARGIN_MS)
+        assertEquals(34, PressRules.DEFAULT_GESTURE_FRAME_MS)
     }
 
     @Test
-    fun `the slop is a screen distance, the long-press time is positive and the margin is shorter`() {
+    fun `the slop is a screen distance, the long-press time is positive and the margin and the frame are shorter`() {
         val slops = listOf(-1, 1000).map { assertThrows<IllegalArgumentException>("$it") { PressRules(slop = it) } }
         val times = listOf(0, -1).map { assertThrows<IllegalArgumentException>("$it") { PressRules(longPressMs = it) } }
         val margins =
             listOf(-1, 400).map { assertThrows<IllegalArgumentException>("$it") { PressRules(longPressMarginMs = it) } }
+        val frames =
+            listOf(-1, 300).map { assertThrows<IllegalArgumentException>("$it") { PressRules(gestureFrameMs = it) } }
         assertAll(
             { assertEquals("PressRules.slop must be in 0..999, got -1", slops[0].message) },
             { assertEquals("PressRules.slop must be in 0..999, got 1000", slops[1].message) },
@@ -58,9 +62,14 @@ class PressRulesTest {
             { assertEquals("PressRules.longPressMarginMs must be in 0..399, got 400", margins[1].message) },
             { assertEquals(0, PressRules(slop = 0).slop) },
             { assertEquals(999, PressRules(slop = 999).slop) },
-            { assertEquals(1, PressRules(longPressMs = 1, longPressMarginMs = 0).longPressMs) },
+            { assertEquals(1, PressRules(longPressMs = 1, longPressMarginMs = 0, gestureFrameMs = 0).longPressMs) },
             { assertEquals(0, PressRules(longPressMarginMs = 0).longPressMarginMs) },
-            { assertEquals(399, PressRules(longPressMarginMs = 399).longPressMarginMs) },
+            { assertEquals(399, PressRules(longPressMarginMs = 399, gestureFrameMs = 0).longPressMarginMs) },
+            { assertEquals("PressRules.gestureFrameMs must be in 0..299, got -1", frames[0].message) },
+            { assertEquals("PressRules.gestureFrameMs must be in 0..299, got 300", frames[1].message) },
+            { assertEquals(0, PressRules(gestureFrameMs = 0).gestureFrameMs) },
+            { assertEquals(299, PressRules(gestureFrameMs = 299).gestureFrameMs) },
+            { assertEquals(0, PressRules(longPressMs = 1, longPressMarginMs = 0, gestureFrameMs = 0).gestureFrameMs) },
         )
     }
 
@@ -256,7 +265,7 @@ class PressRulesTest {
             {
                 assertEquals(
                     TAP,
-                    rules.presses(held, null) {
+                    rules.presses(held, null, SurfaceKind.AGENT) {
                         if (it ==
                             Press.SHORT
                         ) {
@@ -270,7 +279,7 @@ class PressRulesTest {
             {
                 assertEquals(
                     HELD,
-                    rules.presses(held, null) {
+                    rules.presses(held, null, SurfaceKind.AGENT) {
                         if (it ==
                             Press.SHORT
                         ) {
@@ -285,7 +294,7 @@ class PressRulesTest {
             {
                 assertEquals(
                     HELD,
-                    rules.presses(onChild, null) {
+                    rules.presses(onChild, null, SurfaceKind.AGENT) {
                         if (it ==
                             Press.SHORT
                         ) {
@@ -305,10 +314,12 @@ class PressRulesTest {
         rules.presses(
             swipe(50, 425, 50, 900, durationMs = 299),
             null,
+            SurfaceKind.AGENT,
         ) { press -> listOf<Bounds>().also { asked += press } }
         rules.presses(
             swipe(50, 425, 50, 900, durationMs = 300),
             null,
+            SurfaceKind.AGENT,
         ) { press -> listOf<Bounds>().also { asked += press } }
         assertEquals(listOf(Press.SHORT, Press.SHORT, Press.LONG), asked)
     }

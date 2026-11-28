@@ -329,6 +329,7 @@ class ProductAssemblyTest {
                 "totalsRead",
                 "longPressMs",
                 "longPressMarginMs",
+                "gestureFrameMs",
             )
     }
 }

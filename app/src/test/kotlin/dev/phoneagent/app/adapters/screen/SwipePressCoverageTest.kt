@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.PressRules
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
@@ -19,7 +20,7 @@ import org.junit.runner.RunWith
  * and the element through [DisplayGeometry.normalize]; the device is modelled as an Android view
  * takes a touch: it clicks when every move is within its touch slop of its bounds (right and bottom
  * excluded, as `View.pointInView` checks them), and may long-press when every move sent before the
- * long-press time less the margin is.
+ * long-press time less the margin is. The moves are the helper's, as on a background display.
  */
 @RunWith(AndroidJUnit4::class)
 class SwipePressCoverageTest {
@@ -100,7 +101,7 @@ class SwipePressCoverageTest {
             while (end in 0..MAX && quiet < QUIET_ENDS) {
                 val swipe = UiAction.Swipe(point(start, cross), point(end, cross), durationMs)
                 val device = devicePresses(swipe)
-                val policy = rules.presses(swipe, touch) { listOf(bounds) }
+                val policy = rules.presses(swipe, touch, SurfaceKind.AGENT) { listOf(bounds) }
                 if (!policy.containsAll(device)) {
                     misses.add { "$touch $rect $bounds $swipe: device $device, policy $policy" }
                 }
