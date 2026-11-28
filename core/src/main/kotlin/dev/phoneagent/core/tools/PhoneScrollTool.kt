@@ -17,7 +17,7 @@ internal class PhoneScrollTool(
         presenter = presenter,
         timeoutMs = timeoutMs,
         declare = {
-            string("screen", "最近一屏的编号（最近一次结果里 screen 后面的 sN），如 s12。不是最新一屏会被拒绝。", required = true)
+            string("screen", "最近一次带屏的工具结果里的 sN，如 s12。不是最新一屏会被拒绝；没有可用的屏或者被拒绝时，先 phone_observe。", required = true)
             string("direction", "想看哪个方向的内容。", required = true, enum = DIRECTIONS.keys.toList())
             string("ref", "要滚动的列表编号，写 @e5 或 e5。不填就滚动主列表。")
         },

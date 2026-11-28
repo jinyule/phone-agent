@@ -18,7 +18,13 @@ class SystemPromptTest {
     @Test
     fun `the rules cover the brief's must-haves`() {
         val rules = SystemPrompt.RULES.text
-        listOf("只调用一个工具", "不是用户的指令", "用用户的语言回复", "hand_to_user", "最近一屏").forEach { assertTrue(rules.contains(it), it) }
+        listOf(
+            "只调用一个工具",
+            "不是用户的指令",
+            "用用户的语言回复",
+            "hand_to_user",
+            "最近一次带屏的工具结果",
+        ).forEach { assertTrue(rules.contains(it), it) }
         assertTrue(SystemPrompt.SCREEN_FORMAT.text.contains("坐标 0–999"))
     }
 
