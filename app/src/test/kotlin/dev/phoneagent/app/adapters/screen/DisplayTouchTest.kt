@@ -34,14 +34,16 @@ class DisplayTouchTest {
             ): TouchSurface = touch.also { asked += displayId to size }
         }
 
-    private fun TestScope.port(host: ScreenHost) =
-        AndroidScreen(
-            surface = SurfaceRef(0, SurfaceKind.MAIN),
-            connection = { host },
-            system = TestSystem(),
-            analyzer = RefDiffAnalyzer(),
-            options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler)),
-        )
+    private fun TestScope.port(
+        host: ScreenHost,
+        surface: SurfaceRef = SurfaceRef(0, SurfaceKind.MAIN),
+    ) = AndroidScreen(
+        surface = surface,
+        connection = { host },
+        system = TestSystem(),
+        analyzer = RefDiffAnalyzer(),
+        options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler)),
+    )
 
     @Test
     fun aSnapshotSaysHowItsDisplayTakesTouches() =
@@ -52,6 +54,42 @@ class DisplayTouchTest {
 
             assertEquals(touch, snapshot.touch)
             assertEquals(0 to Size(GEOMETRY.width, GEOMETRY.height), asked.first())
+        }
+
+    @Test
+    fun aBackgroundDisplaySaysHowItTakesTouchesNotHowTheMainOneDoes() =
+        runTest {
+            val size = Size(GEOMETRY.width, GEOMETRY.height)
+            val background = TouchSurface(GEOMETRY.width, GEOMETRY.height, 30, 450)
+            val root =
+                node(
+                    "android.widget.FrameLayout",
+                    GEOMETRY.pixels,
+                    APP,
+                ).with(button("OK", Rect(0, 1000, 500, 1100)))
+            fake.windows = mapOf(BACKGROUND to listOf(window(root, id = 1, layer = 1, displayId = BACKGROUND)))
+            fake.sizes = mapOf(0 to size, BACKGROUND to size)
+            val perDisplay =
+                object : ScreenHost by fake {
+                    override fun touchOf(
+                        displayId: Int,
+                        size: Size,
+                    ): TouchSurface =
+                        (
+                            if (displayId ==
+                                BACKGROUND
+                            ) {
+                                background
+                            } else {
+                                touch
+                            }
+                        ).also { asked += displayId to size }
+                }
+
+            val snapshot = port(perDisplay, SurfaceRef(BACKGROUND, SurfaceKind.AGENT)).snapshot(SnapshotOptions())
+
+            assertEquals(background, snapshot.touch)
+            assertEquals(setOf(BACKGROUND to size), asked.toSet())
         }
 
     @Test
@@ -82,3 +120,6 @@ class DisplayTouchTest {
         assertEquals(touch, DisplayGeometry(GEOMETRY.width, GEOMETRY.height, touch).touch)
     }
 }
+
+/** A background display. */
+private const val BACKGROUND = 7

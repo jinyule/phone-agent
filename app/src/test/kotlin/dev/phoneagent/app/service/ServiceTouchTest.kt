@@ -3,9 +3,10 @@ package dev.phoneagent.app.service
 import android.util.Size
 import android.view.ViewConfiguration
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.ports.TouchSurface
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -25,14 +26,14 @@ class ServiceTouchTest {
         val threeX = ShadowDisplayManager.addDisplay("w360dp-h800dp-xxhdpi")
         val fourX = ShadowDisplayManager.addDisplay("w360dp-h800dp-xxxhdpi")
 
-        val three = checkNotNull(host.touchOf(threeX, Size(1080, 2400)))
-        val four = checkNotNull(host.touchOf(fourX, Size(1440, 3200)))
+        val three = host.touchOf(threeX, Size(1080, 2400))
+        val four = host.touchOf(fourX, Size(1440, 3200))
 
-        assertEquals(listOf(1080, 2400, 1440, 3200), listOf(three.widthPx, three.heightPx, four.widthPx, four.heightPx))
-        assertTrue("a slop at all: $three", three.touchSlopPx > 0)
-        assertEquals("4x is 4/3 of 3x: $three, $four", three.touchSlopPx * 4, four.touchSlopPx * 3)
-        val longPress = ViewConfiguration.getLongPressTimeout()
-        assertEquals(listOf(longPress, longPress), listOf(three.longPressTimeoutMs, four.longPressTimeoutMs))
+        assertNotNull("the 3x display says how it takes touches", three)
+        assertNotNull("the 4x display says how it takes touches", four)
+        assertEquals(500, ViewConfiguration.getLongPressTimeout())
+        assertEquals("16 dp at 3x", TouchSurface(1080, 2400, 48, 500), three)
+        assertEquals("16 dp at 4x", TouchSurface(1440, 3200, 64, 500), four)
     }
 
     @Test(timeout = 60_000)
