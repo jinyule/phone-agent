@@ -14,10 +14,10 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * `taskOnTop` (protocol 11), reached through the generated Proxy as the app reaches it: only the
- * agent's own displays are answered, the main one is not; a list it cannot read is UNKNOWN; the
- * task, its packages and those of the display's other tasks come from one read of the list, and a
- * task whose base or top activity the system did not report makes that answer incomplete
- * (protocol 12).
+ * agent's own displays are answered, the main one is not; a list it cannot read is UNKNOWN, and
+ * one torn while it is read fails that call; the task, its packages and those of the display's
+ * other tasks come from one read of the list, and a task whose base or top activity the system did
+ * not report makes that answer incomplete (protocol 12).
  */
 @RunWith(RobolectricTestRunner::class)
 class TaskOnTopTest {
@@ -141,6 +141,25 @@ class TaskOnTopTest {
                 "$on [com.picker], others [com.video], complete false",
             ),
             answers,
+        )
+    }
+
+    @Test
+    fun aListTornWhileItIsReadFailsThatCallAndTheNextOneAnswers() {
+        val display = helper.display()
+        helper.bridge.atm.tasks += CapabilityHarness.task(77, display, MAIL)
+        helper.bridge.atm.tornReads = 1
+
+        val torn = runCatching { helper.core.taskOnTop(display) }
+        val next = helper.core.taskOnTop(display).shown()
+
+        assertEquals(
+            "torn: IllegalStateException: the task list changed while it was read; " +
+                "next: state ${TopTaskState.ON_TOP}, task 77, packages [com.mail], others [], complete true",
+            "torn: ${torn.fold(
+                { "answered ${it.shown()}" },
+                { "${it.javaClass.simpleName}: ${it.message}" },
+            )}; next: $next",
         )
     }
 
