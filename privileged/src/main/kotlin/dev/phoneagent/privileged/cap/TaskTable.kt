@@ -24,10 +24,13 @@ internal class TaskTable(
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
     /**
-     * Every task on every display, at most [MAX_TASKS], in the order the system returns them: the
-     * visible tasks first (the focused one first of all), then the rest, and the list cut after
-     * that many. Throws [CapabilityUnavailable] when the task list cannot be read: callers must
-     * refuse to act rather than guess.
+     * Every task on every display, at most [MAX_TASKS], in the order the system returns them
+     * (`RunningTasks.getTasks`): each display's focused visible task first, then the other visible
+     * ones, then the rest by display, and the list cut after that many. The system orders by
+     * requested visibility (`Task.isVisibleRequested` from Android 15), while [TaskRow.visible] is
+     * `TaskInfo.isVisible`, the actual one; the two differ only during a transition. Throws
+     * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
+     * than guess.
      */
     fun rows(): List<TaskRow> = read().rows
 

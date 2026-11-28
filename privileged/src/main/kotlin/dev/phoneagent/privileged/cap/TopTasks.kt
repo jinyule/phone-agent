@@ -14,8 +14,10 @@ internal object TopTasks {
      * complete, or [TopTaskState.EMPTY]. It is complete when the read was not cut and both
      * activities of every task were reported. A cut read may have left out tasks of the display,
      * though not its top one unless [MAX_TASKS] tasks or more are visible: the system lists the
-     * visible tasks first, and a display's top task is visible. Without any of the display's
-     * tasks, which one is on top is not known ([unknown]).
+     * visible tasks first, and a display's top task is visible. That takes as given that the
+     * display's first row is its top task and that the task is requested visible, which the order
+     * does not promise for a top task that is hidden or in a transition. Without any of the
+     * display's tasks, which one is on top is not known ([unknown]).
      */
     fun of(read: TaskRead): TaskOnTop {
         val tasks = read.rows

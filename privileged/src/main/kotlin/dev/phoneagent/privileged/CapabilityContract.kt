@@ -114,7 +114,9 @@ public object TopTaskState {
      * system did not report may then be missing from both, and the packages that were read are
      * given all the same. It is false too when the read was cut at its limit (protocol 13): tasks
      * of the display after the limit may be missing, though not the one on top, as the system
-     * lists visible tasks first (unless 100 or more are visible).
+     * lists visible tasks first (unless 100 or more are visible). That holds as long as the
+     * display's first task listed is its top one and is requested visible, which the system's
+     * order does not promise for a top task that is hidden or in a transition.
      */
     public const val ON_TOP: Int = 1
 
