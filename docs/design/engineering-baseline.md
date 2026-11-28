@@ -112,6 +112,7 @@ phone-agent/
   - Kover 不统计它们；
   - 上面两条接线由 `verifyTestFixturesWiring` 核对：`check` 直接或经别的任务（`verifyTestFixturesWiring` 自己的依赖也算）都跑不到本模块的 `detektTestFixtures`（按任务的完整路径认，别的模块的同名任务不算），或者 Kover 没有排除 testFixtures 源集，它就失败。它在 `check` 里，CI 的 static 也单独跑它。
   - `check` 跑哪些任务，由 `readTestFixturesWiring` 的依赖在建任务图时读出来，交给 `verifyTestFixturesWiring`。读的时候哪个模块的 `readTestFixturesWiring` 都不进：两个模块的 `check` 各自经过对方的核对任务时，一边的读取不会套进另一边的读取里。
+  - 读取任务按类型认。同一份约定如果被两个模块各自从自己的 buildscript 类路径加载，两边就认不出对方的读取任务、会跟进去；两边的 `check` 又各自经过对方的核对任务时，两个读取互相求值，构建报 Gradle 的 `Circular evaluation detected` 失败，不会悄悄通过。本仓库只经根 settings 的 `pluginManagement { includeBuild("build-logic") }` 加载它一次，碰不到这种情况。
 
 ### 3.2 会话回放测试（P0，最重要）
 

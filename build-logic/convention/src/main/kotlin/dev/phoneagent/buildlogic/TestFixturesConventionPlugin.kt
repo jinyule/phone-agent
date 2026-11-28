@@ -69,6 +69,12 @@ class TestFixturesConventionPlugin : Plugin<Project> {
  * Paths of the tasks this one depends on, directly or through other tasks. No module's
  * [ReadTestFixturesWiringTask] is followed: its dependency is a reading like this one, which
  * another module's may be in the middle of; the verify task's other dependencies are.
+ *
+ * A reading is known by its class. Should two modules load the convention from buildscript
+ * classpaths of their own, each would follow the other's reading; when their checks each reach
+ * the other's verify task, the two readings then start each other and the build fails with
+ * Gradle's "Circular evaluation detected" instead of passing. This build loads the convention
+ * once, from the included build-logic.
  */
 internal fun Task.runsThrough(): Set<String> {
     val seen = mutableSetOf<String>()
