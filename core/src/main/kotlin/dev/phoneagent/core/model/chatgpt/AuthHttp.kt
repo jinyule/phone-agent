@@ -53,12 +53,13 @@ internal sealed interface Posted {
 }
 
 /**
- * The HTTP client of sign-in: token, revocation, JWKS and discovery calls. Each call
- * sends its request at most once: OkHttp's resends are off (connection-failure retries, redirects,
- * the 503 `Retry-After: 0` follow-up) and form bodies are one-shot, which OkHttp never sends
- * twice. No connection is reused, so a stale pooled one cannot fail a request after its bytes went
- * out. Each call is bounded by [AuthLimits.call]. Blocking I/O runs on [io]; cancelling the caller
- * cancels the call.
+ * The HTTP client of sign-in: token, revocation, JWKS and discovery calls. A form POST goes out
+ * at most once: connection-failure retries (a 408 among them) and redirects are off, and form
+ * bodies are one-shot, which OkHttp never sends twice, also not for the follow-up it makes on a
+ * 503 with `Retry-After: 0`. A GET (discovery, JWKS: public reads that change nothing) gets that
+ * follow-up, once. No connection is reused, so a stale pooled one cannot fail a request after its
+ * bytes went out. Each call is bounded by [AuthLimits.call]. Blocking I/O runs on [io]; cancelling
+ * the caller cancels the call.
  */
 internal class AuthHttp(
     private val io: CoroutineDispatcher,

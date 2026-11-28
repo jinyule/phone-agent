@@ -28,8 +28,8 @@ import kotlin.time.TimeSource
 
 /**
  * [AuthHttp] against a local server: each form goes out at most once (no follow-up, redirect or
- * retry resends it), "not sent" only when nothing went out, every call on its own connection, and
- * bodies are bounded.
+ * retry resends it), a GET follows a 503 `Retry-After: 0` once and nothing else, "not sent" only
+ * when nothing went out, every call on its own connection, and bodies are bounded.
  */
 @Suppress("InjectDispatcher") // Real sockets: blocking OkHttp calls need the I/O dispatcher production uses.
 class AuthHttpTest {
@@ -99,6 +99,48 @@ class AuthHttpTest {
         assertEquals(503, answer.status)
         assertEquals("0", answer.retryAfter)
         assertEquals(1, server.requestCount, "exactly one POST")
+    }
+
+    @Test
+    fun `a form is not resent after a 408`() {
+        server.enqueue(MockResponse.Builder().code(408).build())
+        server.enqueue(MockResponse.Builder().body("{}").build())
+        assertEquals(408, answered(post()).status)
+        assertEquals(1, server.requestCount, "exactly one POST")
+    }
+
+    @Test
+    fun `a GET is not resent after a 408`() {
+        server.enqueue(MockResponse.Builder().code(408).build())
+        server.enqueue(MockResponse.Builder().body("{}").build())
+        assertNull(runBlocking { withTimeout(30.seconds) { http.get(url) } })
+        assertEquals(1, server.requestCount, "exactly one GET")
+    }
+
+    @Test
+    fun `a GET follows a 503 asking for an immediate retry, once`() {
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .code(503)
+                .addHeader("Retry-After", "0")
+                .build(),
+        )
+        server.enqueue(MockResponse.Builder().body("{}").build())
+        assertEquals("{}", runBlocking { withTimeout(30.seconds) { http.get(url) } }?.toString(Charsets.UTF_8))
+        assertEquals(2, server.requestCount)
+        repeat(2) {
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .code(503)
+                    .addHeader("Retry-After", "0")
+                    .build(),
+            )
+        }
+        server.enqueue(MockResponse.Builder().body("{}").build())
+        assertNull(runBlocking { withTimeout(30.seconds) { http.get(url) } }, "not followed a second time")
+        assertEquals(4, server.requestCount)
     }
 
     @Test
