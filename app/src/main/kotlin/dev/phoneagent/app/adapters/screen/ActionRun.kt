@@ -85,7 +85,8 @@ internal class ActionRun(
     ): ActionOutcome {
         val tap = action as? UiAction.Tap
         val point = (aim as? Aim.AtPixel)?.takeIf { tap != null }
-        val stale = point?.let { PointCheck.check(it.screens, before, Touch(it.point, it.pixel, tap?.long == true)) }
+        val long = tap?.long == true
+        val stale = point?.let { PointCheck.check(it.screens, before, Touch(it.point, it.pixel, long), ownPackage) }
         return when {
             Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
@@ -186,7 +187,8 @@ internal class ActionRun(
             val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
             return moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
         }
-        return when (val press = NodeActions.press(aim, before, baseline.detail, action.long, geometry)) {
+        val center = PointCheck.center(aim.element, action.long, geometry)
+        return when (val press = NodeActions.press(aim, before, baseline.detail, center, ownPackage)) {
             is Press.Elsewhere -> {
                 // Only the ref, the screen id and the reason: nothing of what the screen shows.
                 val allowed = AndroidScreen.allowedOn(aim.planned.on, aim.judged?.on)

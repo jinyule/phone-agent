@@ -47,9 +47,16 @@ internal class Touch(
 
 /**
  * Whether a touch would reach now what the screens it was planned and judged on show at its point
- * (phase1 §3.3 "和 PolicyEngine 对齐"). A touch that would land on the soft keyboard is never
- * made (KEYBOARD), whatever those screens showed: the policy judges what lies under the keyboard,
- * never its keys. Else these are compared with each screen (MOVED when one differs):
+ * (phase1 §3.3 "和 PolicyEngine 对齐"). A touch that may reach one of this app's own windows is
+ * not judged here: it is refused as one on this app's screens ([Aims.ownAt]), before anything
+ * else. A touch that would land on the soft keyboard is never made (KEYBOARD), whatever those
+ * screens showed: the policy judges what lies under the keyboard, never its keys. Nor is one that
+ * may reach a window the policy never saw into (COVERED), on the fresh read or on any of those
+ * screens: among the windows the touch may go to ([TouchWindows.at]), one whose tree the read did
+ * not walk ([TouchWindow.tree]: an accessibility overlay, the magnifier, the split-screen
+ * divider, a status or navigation bar, a window whose root cannot be read; on the fresh read, the
+ * keyboard and this app's windows are told apart first, as above). Else these are compared with
+ * each screen (MOVED when one differs):
  * - the innermost elements at the touch that take it: the elements containing it that take a
  *   click (a long press: a click or a long click) and are not disabled, with no other such element
  *   below them. On each screen they are found at [Touch.point] as the policy finds them there (its
@@ -71,19 +78,27 @@ internal class Touch(
  *   window it goes to is not known, on the fresh read or on a screen (no window takes touches
  *   there, or one above lies nobody knows where), it is not the same: neither read tells what the
  *   touch reaches.
+ *
+ * Last, what the policy judged there must come from the window the touch goes to: at least one of
+ * the elements that take the touch there, else, with none, the element judged in their stead, as
+ * each screen's detail shows it, when it shows one there. Else the touch would reach a window
+ * that holds nothing the policy judged there, only windows below it do (COVERED). Not all of
+ * them need to: over an app's screen, a dialog's button and the screen's button below it at the
+ * same point are both judged, the strictest verdict holding.
  */
 internal object PointCheck {
     /**
      * Why [touch] would not reach on [read] what each of [screens] shows at its point: KEYBOARD,
-     * MOVED; `null` when it would.
+     * COVERED, MOVED; `null` when it would, or when it may reach a window of [ownPackage], this
+     * app, which is refused before ([Aims.ownAt]).
      */
     fun check(
         screens: List<Seen>,
         read: TreeRead,
         touch: Touch,
+        ownPackage: String,
     ): StaleReason? {
         val window = TouchWindows.hit(read.touchWindows, touch.pixel)
-        if (window?.keyboard == true) return StaleReason.KEYBOARD
         val x = touch.pixel.x.toInt()
         val y = touch.pixel.y.toInt()
         val now = innermost(read.elements.map { it.element }, touch.long) { read.elements[it].pixels.contains(x, y) }
@@ -94,28 +109,55 @@ internal object PointCheck {
                 val sameWindow = window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
                 same && sameWindow && (then.isNotEmpty() || sameFallback(screen, read, touch))
             }
-        return if (holds) null else StaleReason.MOVED
+        // What the policy judged there, on the fresh read, comes from the window the touch goes to:
+        // one of the elements taking the touch, else, on each screen, the one judged in their
+        // stead, when there is one.
+        val inWindow = { i: Int -> read.elements[i].place.windowId == window?.id }
+        val fromWindow =
+            if (now.isNotEmpty()) {
+                now.any(inWindow)
+            } else {
+                screens.all { fallbackOn(read, it.detail, touch)?.let(inWindow) != false }
+            }
+        val windows = listOf(read.touchWindows) + screens.map(Seen::windows)
+        return when {
+            Aims.ownAt(read, touch.pixel, ownPackage) -> null
+            window?.keyboard == true -> StaleReason.KEYBOARD
+            windows.any { covered(it, touch.pixel) } -> StaleReason.COVERED
+            !holds -> StaleReason.MOVED
+            !fromWindow -> StaleReason.COVERED
+            else -> null
+        }
     }
 
     /**
      * Why a touch at [pixel] must not be made now, looked at just before it is made: the window it
-     * would go to among [windows], the display's windows now, is not the one it goes to on [read]
-     * (MOVED), or is the soft keyboard (KEYBOARD); `null` when it is the same. Only the windows are
-     * looked at, not what they hold, so the look is quick; what changed inside the same window
-     * since [read] is not seen.
+     * would go to among [windows], the display's windows now, is the soft keyboard (KEYBOARD), or
+     * is not the one it goes to on [read] (MOVED), or is, but its root can no longer be read
+     * (COVERED); `null` when it is the same. Only the windows are looked at, and the root of that
+     * one, not what they hold, so the look is quick; what changed inside the same window since
+     * [read] is not seen. A window the read had no tree of was refused by [check] already.
      */
     fun lastLook(
         read: TreeRead,
         windows: List<AccessibilityWindowInfo>,
         pixel: PixelPoint,
     ): StaleReason? {
-        val now = TouchWindows.hit(ScreenReader.touchWindows(windows) { null }, pixel)
+        // No tree is walked here.
+        val now = TouchWindows.hit(ScreenReader.touchWindows(windows, packageOf = { null }, walked = { false }), pixel)
         return when {
             now?.keyboard == true -> StaleReason.KEYBOARD
             now == null || now.id != TouchWindows.hit(read.touchWindows, pixel)?.id -> StaleReason.MOVED
+            windows.first { it.id == now.id }.root == null -> StaleReason.COVERED
             else -> null
         }
     }
+
+    /** Whether a touch at [pixel] may go to a window of [windows] whose tree the read did not walk. */
+    private fun covered(
+        windows: List<TouchWindow>,
+        pixel: PixelPoint,
+    ): Boolean = TouchWindows.at(windows, pixel).any { !it.tree }
 
     /**
      * The touch [Actuator.tap] makes at the center of [element] when no element takes the press,
@@ -179,16 +221,41 @@ internal object PointCheck {
     }
 
     /**
-     * What the policy reads of the smallest of [elements] holding the touch ([contains]), the first
-     * in reading order of equal ones: who it is ([refOf]), its name and value, and the names inside
-     * it ([namesInside]); `null` when none holds it.
+     * The element of [read] the policy judges at [touch] when none there takes it, on a screen of
+     * [detail]: of the elements that detail shows, the one [fallback] gives at the touch's pixel;
+     * `null` when none holds it.
+     */
+    private fun fallbackOn(
+        read: TreeRead,
+        detail: SnapshotDetail,
+        touch: Touch,
+    ): Int? {
+        val shown = read.elements.indices.filter { detail == SnapshotDetail.FULL || read.elements[it].brief }
+        val x = touch.pixel.x.toInt()
+        val y = touch.pixel.y.toInt()
+        return fallback(read.provisional(detail)) { read.elements[shown[it]].pixels.contains(x, y) }?.let(shown::get)
+    }
+
+    /**
+     * The smallest of [elements] holding the touch ([contains]), the first in reading order of
+     * equal ones; `null` when none holds it.
+     */
+    private fun fallback(
+        elements: List<UiElement>,
+        contains: (Int) -> Boolean,
+    ): Int? = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) }
+
+    /**
+     * What the policy reads of the element [fallback] gives among [elements] ([contains]): who it
+     * is ([refOf]), its name and value, and the names inside it ([namesInside]); `null` when none
+     * holds the touch.
      */
     private fun said(
         elements: List<UiElement>,
         refOf: (Int) -> ElementRef?,
         contains: (Int) -> Boolean,
     ): List<Any?>? {
-        val at = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) } ?: return null
+        val at = fallback(elements, contains) ?: return null
         val element = elements[at]
         return listOf(refOf(at), element.name, element.value) + namesInside(elements, at)
     }
@@ -217,13 +284,12 @@ internal object PointCheck {
         }
         return inside.sorted().mapNotNull { elements[it].name?.takeIf(String::isNotBlank) }
     }
-
-    private fun area(bounds: Bounds): Long =
-        (bounds.right - bounds.left + 1).toLong() * (bounds.bottom - bounds.top + 1)
-
-    /** Whether these 0–999 bounds hold [point], edges included. */
-    private fun Bounds.holds(point: Target.Point): Boolean = point.x in left..right && point.y in top..bottom
 }
+
+private fun area(bounds: Bounds): Long = (bounds.right - bounds.left + 1).toLong() * (bounds.bottom - bounds.top + 1)
+
+/** Whether these 0–999 bounds hold [point], edges included. */
+private fun Bounds.holds(point: Target.Point): Boolean = point.x in left..right && point.y in top..bottom
 
 /** Which of the windows a touch may land on ([TreeRead.touchWindows], top-most first) a touch reaches. */
 internal object TouchWindows {

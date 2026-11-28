@@ -114,6 +114,14 @@ class LastLookTest {
 
     private fun popupAfterTheCheck() = afterTheCheck(::popup)
 
+    /** After the check, the label's window is the same one, its root no longer readable. */
+    private fun unreadableAfterTheCheck() {
+        host.onEvents = {
+            host.onEvents = {}
+            host.windows = mapOf(0 to listOf(window(null, id = 1, layer = 1)))
+        }
+    }
+
     private fun keyboardAfterTheCheck() = afterTheCheck(::keyboard)
 
     /** The system refuses the gesture: nothing was sent. */
@@ -170,6 +178,14 @@ class LastLookTest {
         }
 
     @Test
+    fun theSameWindowWhoseRootCanNoLongerBeReadAfterTheCheckGetsNoTouch() =
+        runTest {
+            val seen = listOf(true, false).map { tap(it, setup = ::unreadableAfterTheCheck) }
+
+            assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.COVERED), 0, 0, false) }, seen)
+        }
+
+    @Test
     fun aPointNoWindowTakesAnyMoreAfterTheCheckGetsNoTouch() =
         runTest {
             val seen =
@@ -210,6 +226,7 @@ class LastLookTest {
                 listOf(
                     Triple("another app's window comes up after the check", true, ::popupAfterTheCheck),
                     Triple("the keyboard comes up after the check", true, ::keyboardAfterTheCheck),
+                    Triple("the window's root can no longer be read after the check", true, ::unreadableAfterTheCheck),
                     Triple(
                         "the system refuses the gesture and another app's window comes up",
                         true,

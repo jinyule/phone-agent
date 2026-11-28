@@ -74,14 +74,23 @@ class TouchWindowTest {
     @Test
     fun aWindowWhosePlaceIsNotKnownMayBeOverThePoint() =
         runTest {
-            // Another app's window, its root unreadable and no place given for it, comes up over
-            // the label's window.
+            // Another app's window with no place given for it comes up over the label's window. Its
+            // tree is read: which window the touch goes to is not known (MOVED). Its root cannot be
+            // read: the touch may go to a window the policy never saw into (COVERED).
             val seen =
-                tapBothWays {
-                    listOf(window(null, id = 2, layer = 5).also { shadowOf(it).setBoundsInScreen(Rect()) })
+                listOf(true, false).map { readable ->
+                    tapBothWays {
+                        val root = node("android.widget.FrameLayout", GEOMETRY.pixels, "com.example.other")
+                        listOf(
+                            window(root.takeIf { readable }, id = 2, layer = 5).also {
+                                shadowOf(it).setBoundsInScreen(Rect())
+                            },
+                        )
+                    }
                 }
 
-            assertEquals(List(2) { ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0 }, seen)
+            val stale = { reason: StaleReason -> List(2) { ActionOutcome.Status.StaleRef(reason) to 0 } }
+            assertEquals(listOf(stale(StaleReason.MOVED), stale(StaleReason.COVERED)), seen)
         }
 
     @Test
@@ -128,7 +137,7 @@ class TouchWindowTest {
                 val elements = read.elements.map(ReadElement::element)
                 val screen = Seen(elements, read.touchWindows, elements.map(UiElement::ref), SnapshotDetail.BRIEF)
 
-                PointCheck.check(listOf(screen), read, Touch(center, GEOMETRY.toPixel(center), long = false))
+                PointCheck.check(listOf(screen), read, Touch(center, GEOMETRY.toPixel(center), long = false), OWN)
             }
 
         assertEquals(listOf(StaleReason.MOVED, null), seen)
@@ -138,8 +147,8 @@ class TouchWindowTest {
     fun aTouchThatMayReachThisAppsOwnOverlayIsNotMade() =
         runTest {
             // This app's accessibility overlay lies over the label, there since the plan: the tap
-            // there, and a swipe starting there, would touch this app. One whose place is not known
-            // may lie there too.
+            // there, a press by ref at the label's center, and a swipe starting there, would touch
+            // this app. One whose place is not known may lie there too.
             fun overlay(bounds: Rect): AccessibilityWindowInfo =
                 window(
                     node("android.view.View", Rect(450, 480, 550, 560), OWN),
@@ -156,6 +165,9 @@ class TouchWindowTest {
                     host.show(label(), extra = windows)
                     val shot = port.snapshot()
                     val tap = port.act(UiAction.Tap(center), shot.id, shot.id).status
+                    // By ref, at the center of the label, which takes no click.
+                    val ref = Target.Ref(shot.elements.single { it.name == "Delete" }.ref)
+                    val press = port.act(UiAction.Tap(ref), shot.id, shot.id).status
                     val swipe =
                         port
                             .act(
@@ -163,10 +175,10 @@ class TouchWindowTest {
                                 shot.id,
                                 judged = null,
                             ).status
-                    listOf(tap, swipe) to host.gestures.size
+                    listOf(tap, press, swipe) to host.gestures.size
                 }
 
-            assertEquals(List(2) { listOf(refused, refused) to 0 }, seen)
+            assertEquals(List(2) { listOf(refused, refused, refused) to 0 }, seen)
         }
 
     @Test

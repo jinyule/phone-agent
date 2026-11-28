@@ -409,7 +409,8 @@ internal sealed interface Press {
     /**
      * Not made, for [reason]: MOVED, the action's read gives it to another element than the
      * planned snapshot does, or a touch at the center would reach something else there now;
-     * KEYBOARD, that touch would land on the soft keyboard.
+     * KEYBOARD, that touch would land on the soft keyboard; COVERED, on a window the policy never
+     * saw into there ([PointCheck]).
      */
     data class Elsewhere(
         val reason: StaleReason,
@@ -478,18 +479,20 @@ internal object NodeActions {
      * Where a press by ref on [aim] goes in [read], the action's read at [detail]: [Press.To] the
      * element [pressTarget] gives it to in [read] when that is the element the same rule gives it
      * to on the planned snapshot, and on the one the policy judged when that is another
-     * ([Aim.AtElement.plans]; both none: a touch at the center, when it would reach there what
-     * each of those screens shows, [PointCheck]), else [Press.Elsewhere]. The fresh element is told
-     * for an element of each by that screen's [Planned.carried], the pairing the ref was found by
-     * there.
+     * ([Aim.AtElement.plans]; both none: [center], the touch at the center of the element, a long
+     * press or not ([PointCheck.center]), when it would reach there what each of those screens
+     * shows, [PointCheck]; [ownPackage] is this app's), else [Press.Elsewhere]. The fresh element
+     * is told for an element of each by that screen's [Planned.carried], the pairing the ref was
+     * found by there.
      */
     fun press(
         aim: Aim.AtElement,
         read: TreeRead,
         detail: SnapshotDetail,
-        long: Boolean,
-        geometry: DisplayGeometry,
+        center: Touch,
+        ownPackage: String,
     ): Press {
+        val long = center.long
         val actual = pressTarget(aim.element, read, detail, long)
         val at = read.elements.indexOfFirst { it === actual }
         val agrees =
@@ -497,8 +500,8 @@ internal object NodeActions {
                 val expected = pressTarget(planned.element, planned.elements, long)
                 if (actual == null) expected == null else expected != null && planned.carried[at] == expected.ref
             }
-        val center = PointCheck.center(aim.element, long, geometry)
-        val atCenter = if (actual == null) PointCheck.check(aim.plans.map(Planned::seen), read, center) else null
+        val screens = aim.plans.map(Planned::seen)
+        val atCenter = if (actual == null) PointCheck.check(screens, read, center, ownPackage) else null
         return when {
             !agrees -> Press.Elsewhere(StaleReason.MOVED)
             atCenter != null -> Press.Elsewhere(atCenter)

@@ -113,13 +113,17 @@ internal class WindowFacts(
 /**
  * A window a touch may land on: its [id], the part of the display where it takes the touches
  * ([area], in pixels; empty when where it lies is not known, [located]), the package of its root
- * ([pkg], `null` when unreadable), and whether it is the soft [keyboard].
+ * ([pkg], `null` when unreadable), whether it is the soft [keyboard], and whether the read walked
+ * its [tree], so that what it holds is on the screen the policy judges: not for the windows the
+ * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
+ * divider, the status and navigation bars) nor for one whose root could not be read.
  */
 internal class TouchWindow(
     val id: Int,
     val area: Region,
     val keyboard: Boolean,
     val pkg: String?,
+    val tree: Boolean,
 ) {
     /** Whether where it takes touches is known: a window with no area could be anywhere. */
     val located: Boolean get() = !area.isEmpty
@@ -296,15 +300,17 @@ internal object ScreenReader {
      * gives for it (`getRegionInScreen`, API 30), the part of it that takes touches and is not
      * under a window above, holes left open; an empty region is a window whose place is not known
      * (its bounds are the bounds of that region, so they are empty too). Each one's package is
-     * [packageOf] it.
+     * [packageOf] it, and whether its tree was walked is [walked] it.
      */
     fun touchWindows(
         windows: List<AccessibilityWindowInfo>,
         packageOf: (AccessibilityWindowInfo) -> String?,
+        walked: (AccessibilityWindowInfo) -> Boolean,
     ): List<TouchWindow> =
         windows.sortedByDescending { it.layer }.map { window ->
             val keyboard = window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-            TouchWindow(window.id, Region().also(window::getRegionInScreen), keyboard, packageOf(window))
+            val area = Region().also(window::getRegionInScreen)
+            TouchWindow(window.id, area, keyboard, packageOf(window), walked(window))
         }
 
     /**
@@ -344,6 +350,7 @@ internal object ScreenReader {
         val content = all.filter { it.id !in bars }
         var pkg: String? = null
         var topWindow: Int? = null
+        val walked = HashSet<Int>()
         for (window in content) {
             val root = window.root
             val windowPackage = packages[window.id]
@@ -353,6 +360,7 @@ internal object ScreenReader {
             }
             if (root != null) {
                 walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0), above = null)
+                walked += window.id
             }
         }
         val (elements, nodes) = walker.finish()
@@ -369,9 +377,13 @@ internal object ScreenReader {
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
                     touch =
-                        touchWindows(windows) {
-                            if (it.id in packages) packages[it.id] else it.root?.packageName?.toString()
-                        },
+                        touchWindows(
+                            windows,
+                            packageOf = {
+                                if (it.id in packages) packages[it.id] else it.root?.packageName?.toString()
+                            },
+                            walked = { it.id in walked },
+                        ),
                 ),
         )
     }

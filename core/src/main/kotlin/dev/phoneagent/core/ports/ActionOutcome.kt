@@ -77,9 +77,9 @@ public data class ActionOutcome(
     /**
      * Why a ref planned on an earlier snapshot was not found again ([Status.StaleRef]). [hint] is
      * what the model is told, in English, with the target as "it"; it quotes nothing of the screen.
-     * KEYBOARD is told otherwise: tool results tell of the keyboard in words of their own, at a
-     * point or at an element, so its hint only describes it (logs, tests) and never reaches the
-     * model.
+     * KEYBOARD and COVERED are told otherwise: tool results tell of them in words of their own, at
+     * a point or at an element, so their hints only describe them (logs, tests) and never reach
+     * the model.
      */
     @Serializable
     public enum class StaleReason(
@@ -126,6 +126,16 @@ public data class ActionOutcome(
          * never its keys.
          */
         KEYBOARD("the soft keyboard covers it, so a touch would press a key"),
+
+        /**
+         * The touch, at a point or at its center, may land on a window the policy never saw into
+         * there, whatever the screen it was planned on showed: one the screen read leaves out or
+         * cannot read (another app's accessibility overlay, a status or navigation bar, the
+         * split-screen divider), or one holding nothing the policy judged at that point.
+         */
+        COVERED(
+            "a window whose content there the screen read cannot see covers it, so a touch would land on that window",
+        ),
     }
 
     /** Observed effect of the action. */
