@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.anthropic
 
+import dev.phoneagent.core.model.CallerGone
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.anthropic.Kit.base
 import dev.phoneagent.core.model.anthropic.Kit.enqueueSse
@@ -8,10 +9,14 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import kotlin.coroutines.cancellation.CancellationException
 
-/** A reply that ends before message_stop, read to its end, with and without the caller cancelled there. */
+/**
+ * A reply that ends before message_stop, read to its end, with and without the caller cancelled there:
+ * cut after a text event, ending in a malformed event, or a malformed whole JSON reply.
+ */
 class MessagesCutReplyEndTest {
     private val server = Kit.loopbackServer()
 
@@ -21,21 +26,63 @@ class MessagesCutReplyEndTest {
     @Test
     fun `a caller cancelled as the read of a cut reply ends is cancelled, not failed`() =
         runTest {
-            assertInstanceOf(CancellationException::class.java, end(cancel = true))
+            val gone = CallerGone()
+            assertSame(gone, end(CUT, gone))
         }
 
     @Test
     fun `a cut reply nobody cancelled still fails as a network error`() =
         runTest {
-            val ended = end(cancel = false)
+            val ended = end(CUT, cancelWith = null)
             assertInstanceOf(ModelError.Network::class.java, ended)
             assertEquals("network: stream ended before message_stop", ended.message)
         }
 
-    private suspend fun end(cancel: Boolean): Throwable {
-        server.enqueueSse(Kit.TEXT_REPLY.substringBefore("event: content_block_stop"))
+    @Test
+    fun `a caller cancelled as the read of a reply ending in a malformed event ends is cancelled, not failed`() =
+        runTest {
+            val gone = CallerGone()
+            assertSame(gone, end(MALFORMED_LAST, gone))
+        }
+
+    @Test
+    fun `a reply ending in a malformed event nobody cancelled still fails as a bad response`() =
+        runTest {
+            val ended = end(MALFORMED_LAST, cancelWith = null)
+            assertInstanceOf(ModelError.BadResponse::class.java, ended)
+            assertEquals(
+                "bad response: event is not JSON: Unexpected JSON token at offset 1: " +
+                    "Expected quotation mark '\"', but had 'b' instead at path: \$",
+                ended.message,
+            )
+        }
+
+    @Test
+    fun `a caller cancelled as the read of a malformed whole JSON reply ends is cancelled, not failed`() =
+        runTest {
+            val gone = CallerGone()
+            assertSame(gone, end(MALFORMED_JSON, gone))
+        }
+
+    @Test
+    fun `a malformed whole JSON reply nobody cancelled still fails as a bad response`() =
+        runTest {
+            val ended = end(MALFORMED_JSON, cancelWith = null)
+            assertInstanceOf(ModelError.BadResponse::class.java, ended)
+            assertEquals(
+                "bad response: reply is not JSON: Unexpected JSON token at offset 1: " +
+                    "Expected quotation mark '\"', but had 'b' instead at path: \$",
+                ended.message,
+            )
+        }
+
+    private suspend fun end(
+        body: String,
+        cancelWith: CancellationException?,
+    ): Throwable {
+        server.enqueueSse(body)
         return cutReplyEnd(
-            cancel,
+            cancelWith,
             make = { io, watch ->
                 val client =
                     AnthropicTimeouts()
@@ -50,3 +97,10 @@ class MessagesCutReplyEndTest {
         )
     }
 }
+
+private val CUT = Kit.TEXT_REPLY.substringBefore("event: content_block_stop")
+
+/** A data line no blank line ends: the body's end dispatches it. */
+private val MALFORMED_LAST = CUT + "data: {broken\n"
+
+private const val MALFORMED_JSON = "{broken\n"
