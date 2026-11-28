@@ -40,6 +40,16 @@ class LastLookTest {
             shadowOf(it).setBoundsInScreen(Rect(0, 400, 1000, 2000))
         }
 
+    /** A window whose place is not known, over everything. */
+    private fun unknown(): AccessibilityWindowInfo =
+        window(null, id = 5, layer = 9).also { shadowOf(it).setBoundsInScreen(Rect()) }
+
+    /** The label's window, taking touches only above the point. */
+    private fun shrunk(): AccessibilityWindowInfo =
+        window(node("android.widget.FrameLayout", GEOMETRY.pixels, APP).with(label()), id = 1, layer = 1).also {
+            shadowOf(it).setBoundsInScreen(Rect(0, 0, 1000, 400))
+        }
+
     /**
      * How a tap went: its status, the gestures asked of the system, the strokes asked of the
      * helper, and whether the outcome brings a read of the screen after it.
@@ -149,6 +159,44 @@ class LastLookTest {
             val seen = listOf(true, false).map { tap(it, setup = ::keyboardAfterTheCheck) }
 
             assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.KEYBOARD), 0, 0, false) }, seen)
+        }
+
+    @Test
+    fun aWindowWhosePlaceIsNotKnownComingUpAfterTheCheckGetsNoTouch() =
+        runTest {
+            val seen = listOf(true, false).map { tap(it, setup = { afterTheCheck(::unknown) }) }
+
+            assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 0, 0, false) }, seen)
+        }
+
+    @Test
+    fun aPointNoWindowTakesAnyMoreAfterTheCheckGetsNoTouch() =
+        runTest {
+            val seen =
+                listOf(true, false).map {
+                    tap(it) {
+                        host.onEvents = {
+                            host.onEvents = {}
+                            host.windows = mapOf(0 to listOf(shrunk()))
+                        }
+                    }
+                }
+
+            assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 0, 0, false) }, seen)
+        }
+
+    @Test
+    fun theHelperMakesNoTouchAfterARefusedGestureWhenAWindowWhosePlaceIsNotKnownCameUp() =
+        runTest {
+            val seen =
+                listOf(true, false).map {
+                    tap(it) {
+                        refused()
+                        host.onGesture = { host.show(label(), extra = listOf(unknown())) }
+                    }
+                }
+
+            assertEquals(List(2) { Tapped(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 1, 0, false) }, seen)
         }
 
     /**
