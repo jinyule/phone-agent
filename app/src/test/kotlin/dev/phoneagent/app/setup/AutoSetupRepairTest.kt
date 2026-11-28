@@ -62,6 +62,9 @@ class AutoSetupRepairTest {
     private val stateRead = Hold()
     private val heldCheck = Hold()
 
+    /** The repairs kept, read through a hold the test may arm. */
+    private val budgetRead = Hold()
+
     /** Runs on each read of the helper's state, after [stateRead]. */
     private var onStateRead: () -> Unit = {}
 
@@ -452,20 +455,27 @@ class AutoSetupRepairTest {
     fun `a bind as a spent budget is read clears its keeps stopping, and the next crash is repaired`() =
         onThreads { scope ->
             held = true
-            budget = RepairBudget(log, { now }, limit = 1, windowMs = WINDOW_MS)
+            val heldLog =
+                object : RepairLog by log {
+                    override fun read(): List<Long> {
+                        budgetRead.pass()
+                        return log.read()
+                    }
+                }
+            budget = RepairBudget(heldLog, { now }, limit = 1, windowMs = WINDOW_MS)
             val watched = Watched(service)
             val auto = autoSetup(scope, watched)
             bounded { auto.start().join() }
             bounded { service.subscriptionCount.first { it >= 1 } }
             bounded { auto.repairStuck().join() }
-            // The budget is spent: the next repair has read the service, and is held at the permission.
-            heldCheck.arm()
+            // The budget is spent: the next repair has read the service twice, and is held at the budget.
+            budgetRead.arm()
             val spent = auto.repairStuck()
-            assertTrue("the repair reached the hold", heldCheck.reached.await(TIMEOUT_S, TimeUnit.SECONDS))
+            assertTrue("the repair reached the hold", budgetRead.reached.await(TIMEOUT_S, TimeUnit.SECONDS))
             watched.handled.drainPermits()
             service.value = Any()
             assertTrue("the watch handled the bind", watched.handled.tryAcquire(TIMEOUT_S, TimeUnit.SECONDS))
-            heldCheck.letGo()
+            budgetRead.letGo()
             bounded { spent.join() }
             val bound = auto.state.value.repair
             service.value = null

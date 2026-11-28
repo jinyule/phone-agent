@@ -32,7 +32,8 @@ internal enum class RepairResult {
  * [switch] (back at the end, and `accessibility_enabled`, which the system may have cleared while
  * no service was listed), and gives the system [SetupConfig.a11yConnectTimeoutMs] to bind it, as
  * [service] tells. At most [SetupConfig.a11yRepairAttempts] tries, [SetupConfig.a11yRepairBackoffMs]
- * apart.
+ * apart. Bound already when a try would take ours out (the first, or one after a backoff), it is
+ * [RepairResult.REPAIRED], and nothing is written for it.
  *
  * It only ever writes our own entry, and the list as it is then: every other entry is kept as it
  * is, also one changed during the repair. Whatever way it ends, ours is put back when it is out by
@@ -109,7 +110,9 @@ internal class AccessibilityRepair(
         private suspend fun repaired(): RepairResult {
             for (attempt in 1..config.a11yRepairAttempts) {
                 if (attempt > 1) delay(config.a11yRepairBackoffMs)
-                once().ended?.let { return it }
+                // Bound by now, as late as before ours is taken out: nothing to repair.
+                val tried = if (service.value != null) Tried.BOUND else once()
+                tried.ended?.let { return it }
             }
             return stuck()
         }
