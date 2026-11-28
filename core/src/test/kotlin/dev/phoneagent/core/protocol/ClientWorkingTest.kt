@@ -109,6 +109,25 @@ class ClientWorkingTest {
         }
 
     @Test
+    fun `a call given up before it runs is no work from then on`() =
+        runTest {
+            val rig = ClientRig(this, listOf(taps()))
+            val first = async { rig.tasks.submit(tap(1)).answer() }
+            runCurrent()
+            assertTrue(first.isCompleted, "the task is open and waits for the computer")
+            val second = rig.tasks.submit(tap(2))
+            assertTrue(rig.tasks.working.value, "submitted, before it runs")
+            second.cancel()
+            assertFalse(rig.tasks.working.value, "out of the queue, and nothing runs")
+            runCurrent()
+            assertFalse(rig.tasks.working.value, "the task waits for the computer again")
+            val third = async { rig.tasks.submit(tap(3)).answer() }
+            runCurrent()
+            assertTrue(third.isCompleted, "and takes the next call")
+            assertEquals(1, rig.launches.size)
+        }
+
+    @Test
     fun `pausing and closing end the work`() =
         runTest {
             for (end in listOf<suspend (ClientTasks) -> Unit>({ it.pause() }, { it.close() })) {
