@@ -20,7 +20,7 @@ class CallbackParamsTest {
         assertEquals("s-1", params.state)
         assertEquals("oaiapp_x", params.clientId)
         assertNull(code("code=c&state=s").clientId)
-        assertEquals("é", code("code=%C3%A9&state=s").code, "UTF-8")
+        assertEquals("c", code("code=c&state=s&x=%C3%A9").code, "another field may hold any UTF-8")
         assertEquals("aB", code("code=%61%42&state=s").code, "hex digits in either case")
     }
 
@@ -69,6 +69,41 @@ class CallbackParamsTest {
         )) {
             assertNull(CallbackParams.parse(query), query)
         }
+    }
+
+    @Test
+    fun `the fields RFC 6749 gives a range must be in it`() {
+        val outOfRange =
+            listOf(
+                "code=%01x&state=s",
+                "code=%7F&state=s",
+                "code=%C3%A9&state=s",
+                "code=c&state=%00",
+                "code=c&state=%7F",
+                "code=c&state=%C3%A9",
+                "error=%22&state=s",
+                "error=%5C&state=s",
+                "error=%1F&state=s",
+                "error=%C3%A9&state=s",
+                "error=e&error_description=%22&state=s",
+                "error=e&error_description=%5C&state=s",
+                "error=e&error_description=%7F&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F+x&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%22&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%5C&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%C3%A9&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2F%7Bx%7D&state=s",
+                "error=e&error_uri=a%25zz&state=s",
+            )
+        assertEquals(emptyList<String>(), outOfRange.filter { CallbackParams.parse(it) != null })
+        val inRange =
+            listOf(
+                "code=+a~%22%5C&state=s+%5C~",
+                "error=a+%21%23%5B%5D%7E&error_description=+x+%7E&state=s",
+                "error=e&error_uri=https%3A%2F%2Fa.test%2Fe%3Fx%3D1%23f&state=s",
+                "error=e&error_uri=%2Fhelp%23e&state=s",
+            )
+        assertEquals(emptyList<String>(), inRange.filter { CallbackParams.parse(it) == null })
     }
 
     @Test

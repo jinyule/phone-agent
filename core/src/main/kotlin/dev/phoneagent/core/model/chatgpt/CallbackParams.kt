@@ -1,5 +1,7 @@
 package dev.phoneagent.core.model.chatgpt
 
+import java.net.URI
+import java.net.URISyntaxException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -10,7 +12,10 @@ import java.security.MessageDigest
  * the raw query: `name=value` pairs joined by `&`, form-encoded (`+` is a space, `%XX` a byte, the
  * bytes UTF-8). Refused ([parse] gives `null`): an empty pair, a pair without `=`, an empty name
  * or value, a name given twice, a `%` not followed by two hex digits, bytes that are not UTF-8, no
- * `state`, both `code` and `error`, or neither. Other names are allowed and ignored.
+ * `state`, both `code` and `error`, or neither. The fields RFC 6749 gives a range (Appendix A)
+ * must be in it once decoded: `code` and `state` printable ASCII (`VSCHAR`); `error` and
+ * `error_description` printable ASCII but `"` and `\` (`NQSCHAR`); `error_uri` a URI reference
+ * in those characters but the space. Other names are allowed and ignored.
  *
  * Only a [Code] or an [Error] whose [state] is the attempt's ([answers]) ends the attempt.
  * `toString` shows no value.
@@ -52,7 +57,9 @@ internal sealed class CallbackParams(
                 }
             val fields = decoded.filterNotNull().toMap()
             val wellFormed =
-                decoded.none { it == null || it.first.isEmpty() || it.second.isEmpty() } && fields.size == decoded.size
+                decoded.none { it == null || it.first.isEmpty() || it.second.isEmpty() } &&
+                    fields.size == decoded.size &&
+                    fields.all { (name, value) -> inRange(name, value) }
             val state = fields[STATE]
             val code = fields[CODE]
             val error = fields[ERROR]
@@ -71,6 +78,32 @@ private fun decoded(
     name: String,
     value: String,
 ): Pair<String, String>? = decode(name)?.let { decodedName -> decode(value)?.let { decodedName to it } }
+
+/** Whether [value] is in the range RFC 6749 Appendix A gives the field [name]; any value of another field is. */
+private fun inRange(
+    name: String,
+    value: String,
+): Boolean =
+    when (name) {
+        CODE, STATE -> value.all { it in VSCHAR }
+        ERROR, ERROR_DESCRIPTION -> value.all { it in NQSCHAR }
+        ERROR_URI -> value.all { it in URI_CHARS } && uriReference(value)
+        else -> true
+    }
+
+/** Whether [text] parses as a URI reference. */
+private fun uriReference(text: String): Boolean {
+    val uri =
+        try {
+            URI(text)
+        } catch (
+            @Suppress("SwallowedException") malformed: URISyntaxException,
+        ) {
+            // Not a URI reference: the callback is refused, its text is not quoted anywhere.
+            null
+        }
+    return uri != null
+}
 
 /**
  * What a callback must carry to end an attempt for [authorization]: the attempt's [state]; for a
@@ -190,7 +223,18 @@ private const val STATE = "state"
 private const val CODE = "code"
 private const val ERROR = "error"
 private const val CLIENT_ID = "client_id"
+private const val ERROR_DESCRIPTION = "error_description"
+private const val ERROR_URI = "error_uri"
 private const val SPACE = ' '.code.toByte()
 private const val ESCAPE_LENGTH = 3
 private const val NIBBLE_BITS = 4
 private val VISIBLE_ASCII = 0x21..0x7e
+
+/** RFC 6749 `VSCHAR`: printable ASCII, the space included. */
+private val VSCHAR = ' '..'~'
+
+/** RFC 6749 `NQSCHAR`: [VSCHAR] without `"` and `\`. */
+private val NQSCHAR: Set<Char> = VSCHAR.toSet() - setOf('"', '\\')
+
+/** The characters RFC 6749 §4.1.2.1 allows in `error_uri`: [NQSCHAR] without the space. */
+private val URI_CHARS: Set<Char> = NQSCHAR - ' '

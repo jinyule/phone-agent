@@ -105,6 +105,8 @@ class LoopbackServerTest {
                     request("code=c&state=$STATE&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
                     request("code=c&error=e&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
                     request("code=c%zz&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
+                    request("code=c%01&state=$STATE&client_id=oaiapp_issued") to "400 Bad Request",
+                    request("error=access_denied&error_description=%22&state=$STATE") to "400 Bad Request",
                     "$line\r\n" to "400 Bad Request",
                     "${line}Host: localhost:$PORT\r\n\r\n" to "400 Bad Request",
                     "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:$PORT\r\n\r\n" to "404 Not Found",
