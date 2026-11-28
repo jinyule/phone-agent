@@ -119,18 +119,19 @@ internal class ScreenIndex private constructor(
     }
 
     /**
-     * As [Tree.under]: what a touch at some cell of [region] may land on, smallest first. At each
+     * As [Tree.landings]: where a touch at some cell of [region] may land, smallest first. At each
      * cell, the elements there that take the touch (clickable, or also long-clickable when [long])
      * and have none below them there that does; at a cell where none does, the smallest element
-     * there. Makes [PASSES] passes over the snapshot, each looking at an element once, so it looks
-     * at most `PASSES · n` times at an element of a snapshot of `n` ([Work.under]); each look
-     * handles the element's cells of [region] at once, in time in proportion to the region's
-     * cells, which [Cells] bounds (meaningful when [depth] is finite).
+     * there; at a cell without any element, nothing. Makes [PASSES] passes over the snapshot, each
+     * looking at an element once, so it looks at most `PASSES · n` times at an element of a
+     * snapshot of `n` ([Work.under]); each look handles the element's cells of [region] at once, in
+     * time in proportion to the region's cells, which [Cells] bounds (meaningful when [depth] is
+     * finite).
      */
     fun under(
         region: Bounds,
         long: Boolean,
-    ): List<UiElement> {
+    ): Under {
         val cells = Cells(region)
         val there = Array(elements.size) { cells.of(elements[it].bounds) }
         val takers =
@@ -149,20 +150,18 @@ internal class ScreenIndex private constructor(
         for (taken in takers) {
             taken?.let(free::andNot)
         }
-        val reached = mutableListOf<UiElement>()
+        val landings = mutableListOf<Landing>()
         for (at in byArea) {
             val own = takers[at]
-            val landed =
-                if (own != null) {
-                    below[at].let { it == null || !coveredBy(own, it) }
-                } else {
-                    there[at]?.takeIf { it.intersects(free) }?.also(free::andNot) != null
-                }
-            if (landed) reached += elements[at]
+            val landed = if (own == null) there[at]?.let { both(it, free) } else minus(own, below[at])
+            if (landed != null && !landed.isEmpty) {
+                landings += Landing(elements[at], landed)
+                if (own == null) free.andNot(landed)
+            }
         }
         Work.touches.increment()
         Work.under.add(PASSES * elements.size)
-        return reached
+        return Under(landings, free)
     }
 
     private fun position(ref: ElementRef?): Int = ref?.let(positions::get) ?: -1
@@ -233,13 +232,21 @@ private fun union(
         }
     }
 
-/** Every cell of [cells] is one of [others]. */
-private fun coveredBy(
-    cells: BitSet,
-    others: BitSet,
-): Boolean =
-    BitSet()
-        .apply {
-            or(cells)
-            andNot(others)
-        }.isEmpty
+/**
+ * Where a touch at some cell of a region may land ([ScreenIndex.under]), each set of cells a bit
+ * per cell of the region as [Cells] numbers them.
+ *
+ * @property landings each element the touch may land on with the cells where it does, smallest
+ *   first; unrelated elements that take the touch may share a cell.
+ * @property bare the cells without any element, where the touch lands on nothing.
+ */
+internal class Under(
+    val landings: List<Landing>,
+    val bare: BitSet,
+)
+
+/** An element a touch may land on, and the cells of the region where it does ([Under]). */
+internal class Landing(
+    val element: UiElement,
+    val cells: BitSet,
+)

@@ -20,10 +20,19 @@ internal object Work {
     /** OCR lines looked at to collect what is drawn at a point or inside a control. */
     val ocr: LongAdder = LongAdder()
 
+    /**
+     * OCR lines over a region a touch is judged by, each splitting the region's cells by what is
+     * drawn there: once per line and region of a snapshot.
+     */
+    val groups: LongAdder = LongAdder()
+
     /** Elements whose own evidence is read ([Controls]): once per element and snapshot. */
     val owns: LongAdder = LongAdder()
 
-    /** Controls judged at a touch: one for each control and point. */
+    /**
+     * Controls judged at a touch: one for each control and point, and once per snapshot for each
+     * control read without text and for each control and one text drawn on it alone.
+     */
     val judged: LongAdder = LongAdder()
 
     /** Texts read into what a control or a point says ([Said]). */
@@ -57,6 +66,7 @@ internal object Work {
             "under" to under,
             "points" to points,
             "ocr" to ocr,
+            "groups" to groups,
             "owns" to owns,
             "judged" to judged,
             "texts" to texts,
@@ -74,6 +84,7 @@ internal object Work {
             under,
             points,
             ocr,
+            groups,
             owns,
             judged,
             texts,

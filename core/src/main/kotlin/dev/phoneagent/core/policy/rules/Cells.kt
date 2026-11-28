@@ -19,12 +19,14 @@ internal class Cells(
     fun all(): BitSet = BitSet(count).apply { set(0, count) }
 
     /** The cells of the region inside [bounds], or `null` when none is. */
-    fun of(bounds: Bounds): BitSet? {
+    fun of(bounds: Bounds): BitSet? = if (Geometry.meet(bounds, region)) cover(bounds) else null
+
+    /** The cells of the region inside [bounds], which has a cell in the region ([Geometry.meet]). */
+    fun cover(bounds: Bounds): BitSet {
         val left = maxOf(bounds.left, region.left)
         val right = minOf(bounds.right, region.right)
         val top = maxOf(bounds.top, region.top)
         val bottom = minOf(bounds.bottom, region.bottom)
-        if (left > right || top > bottom) return null
         val inside = BitSet(count)
         var y = top
         do {
@@ -35,3 +37,27 @@ internal class Cells(
         return inside
     }
 }
+
+/** The cells of [cells] that are not in [others]; all of them when [others] is `null`. */
+internal fun minus(
+    cells: BitSet,
+    others: BitSet?,
+): BitSet =
+    if (others == null) {
+        cells
+    } else {
+        BitSet().apply {
+            or(cells)
+            andNot(others)
+        }
+    }
+
+/** The cells in both [a] and [b]. */
+internal fun both(
+    a: BitSet,
+    b: BitSet,
+): BitSet =
+    BitSet().apply {
+        or(a)
+        and(b)
+    }

@@ -105,7 +105,17 @@ internal object Tree {
         screen: ScreenSnapshot,
         region: Bounds,
         long: Boolean,
-    ): List<UiElement> = ScreenIndex.of(screen).under(region, long)
+    ): List<UiElement> = landings(screen, region, long).landings.map(Landing::element)
+
+    /**
+     * As [under], with the cells of [region] where the touch lands on each element, and those
+     * where there is no element ([Under]).
+     */
+    fun landings(
+        screen: ScreenSnapshot,
+        region: Bounds,
+        long: Boolean,
+    ): Under = ScreenIndex.of(screen).under(region, long)
 
     /** Whether some ancestor of [element] takes clicks: it is part of a control. */
     fun inControl(

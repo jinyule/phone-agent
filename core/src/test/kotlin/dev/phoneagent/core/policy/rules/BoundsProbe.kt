@@ -51,7 +51,7 @@ internal object BoundsProbe {
     /**
      * The bound on all steps counted reading a readable screen of `n` elements and OCR lines for
      * the 11 calls of [drive] (policy-rules.md §8): the bounds of [exceeded] add up to at most
-     * `10·E² + 28·E·M + 41·E + 17·M + 4`, which is at most `13·n² + 42·n + 4`, so at most `14·n²`
+     * `10·E² + 31·E·M + 42·E + 19·M + 4`, which is at most `13·n² + 42·n + 4`, so at most `14·n²`
      * once `n` ≥ 43.
      */
     private fun total(n: Long): Long = 13 * n * n + 42 * n + 4
@@ -105,8 +105,10 @@ internal object BoundsProbe {
      * - `points` ≤ `2·E + 2`: what is drawn is collected once for each element's center cell and
      *   once for the cells a touch at a point may go down in, at the centers and [TOUCHED];
      * - `owns` ≤ `E`: what an element shows itself is read once;
-     * - `judged` ≤ `E·touches + E`: every control under a touch, and each control clicked by ref once;
+     * - `judged` ≤ `E·touches + 2·E + E·M`: every control under a touch, each control clicked by
+     *   ref once, and each control read without text once and with each OCR text alone once;
      * - `ocr` ≤ `M·(owns + points)`: the OCR lines, once for each point and inside each drawn button;
+     * - `groups` ≤ `M·points`: each OCR line over a point's cells splits them once;
      * - `texts` ≤ `E·(D + 1) + M·(owns + points)`: each element's name, its content (every element
      *   is in the content of at most `D` ancestors) and the OCR inside it, and what is drawn at each point;
      * - `content` ≤ `E·D`: each element is looked at from each of its ancestors at most once;
@@ -138,8 +140,9 @@ internal object BoundsProbe {
                 "under" to 5 * e * count("touches"),
                 "points" to 2 * e + TOUCHED.size,
                 "owns" to e,
-                "judged" to e * count("touches") + e,
+                "judged" to e * count("touches") + 2 * e + e * m,
                 "ocr" to drawn,
+                "groups" to m * count("points"),
                 "texts" to e * (d + 1) + drawn,
                 "content" to e * d,
                 "dialog" to 2 * n,
