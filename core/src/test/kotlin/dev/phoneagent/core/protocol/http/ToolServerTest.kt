@@ -36,7 +36,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -252,12 +252,20 @@ class ToolServerTest {
 
     private fun JsonObject.isError(): Boolean = getValue("isError").jsonPrimitive.content == "true"
 
+    /**
+     * Waits up to 10 s for [check] to hold, then asserts the result of its last run; [check] is not
+     * run again once it holds.
+     */
     private suspend fun eventually(
         what: String,
         check: suspend () -> Boolean,
     ) {
-        withTimeout(10.seconds) { while (!check()) delay(20) }
-        assertTrue(check(), what)
+        val held =
+            withTimeoutOrNull(10.seconds) {
+                while (!check()) delay(20)
+                true
+            }
+        assertTrue(held == true, what)
     }
 
     private fun tap(
