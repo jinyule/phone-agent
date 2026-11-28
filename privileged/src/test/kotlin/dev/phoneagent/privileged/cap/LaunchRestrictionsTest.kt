@@ -139,8 +139,8 @@ class LaunchRestrictionsTest {
         )
     }
 
-    // The shapes below each hid an intent from a check that looked for intents (r1a review); the
-    // check now passes only the extras on its list, so whatever else carries one is refused too.
+    // The shapes below each hid an intent from a check that looked for intents; the check now
+    // passes only the extras on its list, so whatever else carries one is refused too.
 
     @Test
     fun anIntentInASparseArrayIsRefused() {

@@ -36,8 +36,8 @@ import kotlinx.coroutines.test.TestScope
  * scenario's own packages, labels and tuning and every other config at its default, the main
  * model's vision. Over the product's request plan go the scenario's output cap and reasoning level
  * (`Assembly.maxOutputTokens`, `Assembly.reasoning`), which the product does not set yet. The rest
- * is the task's and the device's: the scenario's app catalog, no SurfaceManager yet
- * (design-review 7). It runs in [scope]'s virtual time on an in-memory session directory.
+ * is the task's and the device's: the scenario's app catalog, no SurfaceManager yet. It runs in
+ * [scope]'s virtual time on an in-memory session directory.
  *
  * Every request goes through a strict [ReplayChecker] (phase1 §3.9 rule 1) and then [tape], which
  * keeps it for `requests.expected.jsonl`; recording and replay wrap their models the same way.

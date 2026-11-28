@@ -283,8 +283,8 @@ class PlatformTextTest {
 
 /**
  * A label with amounts or counts in ASCII digits ([arabic] writes them otherwise), the paths where
- * a tap on it asks (where the review found the Android reading of RULES_VERSION 8 before its fix
- * passing), and whether it is read in an app that has had no send confirmed yet.
+ * a tap on it asks (where reading the digits on Android otherwise than on the JVM would let the tap
+ * pass), and whether it is read in an app that has had no send confirmed yet.
  */
 private data class Numbered(
     val said: String,
