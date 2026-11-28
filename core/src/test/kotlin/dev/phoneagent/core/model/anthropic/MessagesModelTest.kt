@@ -14,6 +14,7 @@ import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.Role
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.VerifiedCapability
+import dev.phoneagent.core.model.WatchedBodies
 import dev.phoneagent.core.model.anthropic.Kit.assertKey
 import dev.phoneagent.core.model.anthropic.Kit.base
 import dev.phoneagent.core.model.anthropic.Kit.enqueueSse
@@ -21,8 +22,14 @@ import dev.phoneagent.core.model.anthropic.Kit.json
 import dev.phoneagent.core.model.anthropic.Kit.next
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -43,6 +50,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
 
 /** The HTTP side of one `complete()`: endpoint, headers, the one request, and what comes back. */
 class MessagesModelTest {
@@ -255,9 +263,10 @@ class MessagesModelTest {
     @Test
     fun `cancelling the caller aborts the exchange`() =
         runTest {
+            val head = Kit.TEXT_REPLY.substringBefore("event: content_block_stop")
             val release = CountDownLatch(1)
             val canceled = CountDownLatch(1)
-            val body = StallingBody(Kit.TEXT_REPLY.substringBefore("event: content_block_stop"), release)
+            val body = StallingBody(head, release)
             server.enqueue(
                 MockResponse
                     .Builder()
@@ -270,32 +279,37 @@ class MessagesModelTest {
                 object : EventListener() {
                     override fun canceled(call: Call) = canceled.countDown()
                 }
+            // A read that starts once the client has every byte the server sent blocks until the body ends.
+            val sent = head.encodeToByteArray().size.toLong()
+            val blocked = CompletableDeferred<Unit>()
             val client =
                 AnthropicTimeouts()
                     .client()
                     .newBuilder()
                     .eventListener(listener)
+                    .addInterceptor(WatchedBodies { consumed -> if (consumed == sent) blocked.complete(Unit) })
                     .build()
             val model =
                 Kit
                     .adapters(client = client)
                     .model(Kit.profile(server.base(), Kit.KEY), Kit.MODEL, Kit.CAPABILITIES, Kit.blobs())
-            val opened = CompletableDeferred<Unit>()
-            try {
-                val call =
-                    async(start = CoroutineStart.UNDISPATCHED) {
-                        model.complete(Kit.request()) { if (it is Delta.Text) opened.complete(Unit) }
-                    }
-                opened.await()
-                call.cancel()
-                // What the cancellation scheduled on this thread runs first.
-                yield()
-                assertEquals(0L, canceled.count, "the HTTP call was cancelled with the caller")
-                assertThrows<CancellationException> { call.await() }
-                assertEquals(1L, body.finished.count, "the read ended before the server finished the body")
-            } finally {
-                release.countDown()
+            // A failure of the call reaches only its await(), where its type is checked.
+            supervisorScope {
+                val call = async(start = CoroutineStart.UNDISPATCHED) { model.complete(Kit.request()) {} }
+                try {
+                    blocked.await()
+                    call.cancel()
+                    // What the cancellation scheduled on this thread runs first.
+                    yield()
+                    assertEquals(0L, canceled.count, "the HTTP call was cancelled with the caller")
+                    assertThrows<CancellationException> { call.await() }
+                    assertEquals(1L, body.finished.count, "the read ended before the server finished the body")
+                } finally {
+                    release.countDown()
+                    settle(call)
+                }
             }
+            assertEquals(0, client.connectionPool.connectionCount(), "the cancelled call released its connection")
         }
 
     /**
@@ -379,4 +393,17 @@ private class StallingBody(
     }
 }
 
+/**
+ * Waits for [call] to end, in real time and at most [SETTLE_LIMIT_S]: its read runs on an I/O
+ * thread, which runTest's virtual clock does not wait for. Never fails, so the failure a test is
+ * already ending with stays the one reported; a call still running after the limit is left to
+ * runTest, which then fails with it.
+ */
+@Suppress("InjectDispatcher") // A real-time bound: runTest's clock is virtual.
+private suspend fun settle(call: Job) {
+    withContext(NonCancellable + Dispatchers.Default) { withTimeoutOrNull(SETTLE_LIMIT_S.seconds) { call.join() } }
+}
+
 private const val STALL_LIMIT_S = 30L
+
+private const val SETTLE_LIMIT_S = 10L
