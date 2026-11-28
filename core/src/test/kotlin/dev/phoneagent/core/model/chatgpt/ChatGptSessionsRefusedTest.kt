@@ -154,6 +154,36 @@ class ChatGptSessionsRefusedTest {
         }
 
     @Test
+    fun `a renewal whose marker could not be written leaves the last token known, so its refusal counts`() =
+        runTest(timeout = 10.seconds) {
+            vault.put(ref, signedIn(1))
+            val sessions = sessions()
+            assertEquals("test-access-1", sessions.handOut())
+            vault.failWrites = 1
+            assertEquals(STORAGE, sessions.handOut(rejected = "test-access-1"))
+            val reads = vault.reads
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertEquals(reads, vault.reads, "a refusal reads nothing")
+            assertEquals(emptyList<String>(), tokens.refreshed, "nothing was sent")
+            tokens.refreshReplies += { granted(2) }
+            assertEquals("test-access-2", sessions.handOut(), "the refused token does not go out")
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal taken before a marker write that failed still counts`() =
+        runTest(timeout = 10.seconds) {
+            vault.put(ref, signedIn(1))
+            val sessions = sessions()
+            assertEquals("test-access-1", sessions.handOut())
+            sessions.refused(ref, SecretValue("test-access-1"))
+            vault.failWrites = 1
+            assertEquals(STORAGE, sessions.handOut())
+            tokens.refreshReplies += { granted(2) }
+            assertEquals("test-access-2", sessions.handOut(), "the refused token does not go out")
+        }
+
+    @Test
     fun `a refusal for a ref with no record changes nothing`() =
         runTest {
             val sessions = sessions()
@@ -161,4 +191,8 @@ class ChatGptSessionsRefusedTest {
             assertEquals(0, vault.reads, "a refusal reads nothing")
             assertEquals(SessionState.MISSING, sessions.status(ref).state)
         }
+
+    private companion object {
+        const val STORAGE = "Auth: authentication failed: ChatGPT sign-in could not be saved; try again"
+    }
 }

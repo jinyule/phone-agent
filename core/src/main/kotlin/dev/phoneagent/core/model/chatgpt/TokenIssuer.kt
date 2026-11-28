@@ -193,7 +193,8 @@ internal class TokenIssuer(
     ): Outcome =
         when (refreshed) {
             is Refreshed.NotStarted -> {
-                slot.cached = null
+                // A write that fails leaves the vault as it was: the cached record still is what is on
+                // disk, so a refusal of its token still counts.
                 Outcome.Failed(Failure.Fixed.STORAGE)
             }
 
