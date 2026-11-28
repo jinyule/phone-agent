@@ -121,9 +121,14 @@ internal class SignInFlow(
         val expectation = CallbackExpectation(secrets.state, authorization)
         val server = LoopbackServer(listener, expectation, page, time, limits.loopback)
         val url = AuthorizeRequest(endpoints, authorization, attempt.hostId, server.redirectUri, secrets).url
+        // Opening the browser takes from the attempt's time, as waiting for the callback does.
         val outcome =
             try {
-                if (browser.open(url)) server.await() else null
+                when (withTimeoutOrNull(server.left()) { browser.open(url) }) {
+                    true -> server.await()
+                    false -> null
+                    null -> CallbackOutcome.Expired
+                }
             } finally {
                 listener.close()
             }

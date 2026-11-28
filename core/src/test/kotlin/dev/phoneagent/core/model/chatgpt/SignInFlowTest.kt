@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -498,6 +499,20 @@ class SignInFlowTest {
             assertEquals("test-access-1", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
             assertEquals(emptyList<String>(), tokens.revoked)
             assertEquals("test-access-1", sessions.secret(ref, null).value)
+        }
+
+    @Test
+    fun `a slow browser open shares the callback deadline`() =
+        runTest(timeout = 10.seconds) {
+            val slowBrowser =
+                BrowserOpener {
+                    delay(601.seconds)
+                    true
+                }
+            val attempt = flow().attempt(ref, SignInMode.New, slowBrowser, page)
+            assertEquals(SignInResult.TIMED_OUT, attempt.result)
+            assertTrue(listeners.single().closed)
+            assertEquals(600_000L, testScheduler.currentTime)
         }
 
     @Test

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -281,6 +282,37 @@ class LoopbackServerTest {
             connection.failWrites = true
             connection.send(good)
             assertEquals("the-code", authorized(server().await()).code)
+        }
+
+    @Test
+    fun `an answer slow to write is cut at its connection's deadline, and the callback still counts`() =
+        runTest {
+            val connection = listener.connect()
+            connection.send(good)
+            val slow =
+                object : CallbackListener by listener {
+                    override suspend fun accept(timeout: Duration): CallbackConnection? =
+                        listener.accept(timeout)?.let { accepted ->
+                            object : CallbackConnection by accepted {
+                                override suspend fun write(bytes: ByteArray): Boolean {
+                                    delay(11.seconds)
+                                    return accepted.write(bytes)
+                                }
+                            }
+                        }
+                }
+            val server =
+                LoopbackServer(
+                    slow,
+                    CallbackExpectation(STATE, Authorization.NewRegistration),
+                    page,
+                    testScheduler.timeSource,
+                )
+            assertEquals("the-code", authorized(server.await()).code)
+            assertEquals(10.seconds.inWholeMilliseconds, currentTime)
+            assertEquals("", connection.written, "cut before it was written")
+            assertTrue(connection.closed)
+            assertTrue(listener.closed)
         }
 
     @Test

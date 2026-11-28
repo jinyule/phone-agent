@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.chatgpt
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -94,10 +95,12 @@ internal sealed interface CallbackOutcome {
  * 404 ([CallbackRequest]) and the server goes on waiting; a request it cannot read within its
  * deadline is closed unanswered.
  *
- * Deadlines are absolute on [time]: the attempt has [LoopbackLimits.attempt] from construction,
- * each connection [LoopbackLimits.connection] from its accept (however its bytes trickle in), and
- * never past the attempt's end. Whether [await] returns, fails or is cancelled, the listener and
- * every connection it accepted are closed.
+ * Deadlines are absolute on [time]: the attempt has [LoopbackLimits.attempt] from construction
+ * (opening the browser takes from it too: [left]), each connection [LoopbackLimits.connection]
+ * from its accept (however its bytes trickle in, and its answer is written), and never past the
+ * attempt's end. A callback counts once it is read and checked, whether or not its answer gets
+ * through in time. Whether [await] returns, fails or is cancelled, the listener and every
+ * connection it accepted are closed.
  */
 internal class LoopbackServer(
     private val listener: CallbackListener,
@@ -111,6 +114,9 @@ internal class LoopbackServer(
     /** The exact redirect URI of this attempt, for the authorization request and the code exchange. */
     val redirectUri: String = "http://$LOOPBACK:${listener.port}${ChatGptEndpoints.CALLBACK_PATH}"
 
+    /** What is left of the attempt's time; not positive once it is up. */
+    fun left(): Duration = end - time.markNow()
+
     /** Waits for the callback ([LoopbackServer]); closes everything before it returns. */
     suspend fun await(): CallbackOutcome =
         try {
@@ -122,7 +128,7 @@ internal class LoopbackServer(
     private suspend fun answered(): CallbackOutcome {
         var outcome: CallbackOutcome? = null
         while (outcome == null) {
-            val left = end - time.markNow()
+            val left = left()
             outcome =
                 if (left.isPositive()) {
                     listener.accept(left)?.let { served(it) }
@@ -152,7 +158,11 @@ internal class LoopbackServer(
                 is HeadRead.Refused -> Answer(BAD_REQUEST, null)
                 is HeadRead.Gone -> null
             }
-        if (answer != null) connection.write(response(answer.status, page))
+        if (answer != null) {
+            val bytes = response(answer.status, page)
+            // Within the connection's deadline too; the outcome does not depend on it.
+            withTimeoutOrNull(until - time.markNow()) { connection.write(bytes) }
+        }
         return answer?.outcome
     }
 

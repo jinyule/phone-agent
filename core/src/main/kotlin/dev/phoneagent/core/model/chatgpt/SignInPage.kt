@@ -8,7 +8,8 @@ import kotlinx.coroutines.sync.withLock
 public fun interface BrowserOpener {
     /**
      * Opens [url]; `false` when no browser could take it. The URL carries the attempt's secrets
-     * and possibly an ID token: it is never logged or kept.
+     * and possibly an ID token: it is never logged or kept. It takes from the attempt's time: when
+     * that is up first, it is cancelled and the attempt has [SignInResult.TIMED_OUT].
      */
     public suspend fun open(url: String): Boolean
 }
@@ -24,7 +25,7 @@ public enum class SignInResult {
     /** The user, or the server, refused the authorization. */
     DENIED,
 
-    /** No callback came before the attempt's time ran out. */
+    /** The browser did not open, or no callback came, before the attempt's time ran out. */
     TIMED_OUT,
 
     /** No browser took the authorization URL. */
