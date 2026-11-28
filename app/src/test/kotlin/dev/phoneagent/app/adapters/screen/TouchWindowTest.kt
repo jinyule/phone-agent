@@ -135,7 +135,8 @@ class TouchWindowTest {
                     .let { shadowOf(it).setBoundsInScreen(area) }
                 val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
                 val elements = read.elements.map(ReadElement::element)
-                val screen = Seen(elements, read.touchWindows, elements.map(UiElement::ref), SnapshotDetail.BRIEF)
+                val pairing = RefCarrier.Pairing(elements.map(UiElement::ref), emptySet(), emptySet())
+                val screen = Seen(elements, read.touchWindows, pairing, SnapshotDetail.BRIEF, emptyMap())
 
                 PointCheck.check(listOf(screen), read, Touch(center, GEOMETRY.toPixel(center), long = false), OWN)
             }

@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.screen
 
+import android.graphics.Rect
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ScreenFlag
@@ -93,7 +94,8 @@ internal class ScreenObserver(
                 detail = detail,
                 touch = geometry.touch,
             )
-        history.put(Observed(snapshot, detail, carried.tree, read.touchWindows))
+        val pixels = read.elements.indices.associate { carried.refs[it] to Rect(read.elements[it].pixels) }
+        history.put(Observed(snapshot, detail, carried.tree, read.touchWindows, pixels))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
     }
 

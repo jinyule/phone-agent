@@ -234,7 +234,13 @@ class AgentDisplayInputTest {
                 Planned(
                     SnapshotId("s1"),
                     element.ref,
-                    Seen(listOf(element), emptyList(), listOf(element.ref), SnapshotDetail.BRIEF),
+                    Seen(
+                        listOf(element),
+                        emptyList(),
+                        RefCarrier.Pairing(listOf(element.ref), emptySet(), emptySet()),
+                        SnapshotDetail.BRIEF,
+                        emptyMap(),
+                    ),
                 ),
             )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
