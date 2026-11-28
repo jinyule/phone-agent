@@ -183,6 +183,26 @@ class JwksTest {
         }
 
     @Test
+    fun `a failed fetch also counts for the least time between fetches`() =
+        runBlocking {
+            withTimeout(30.seconds) {
+                val time = TestTimeSource()
+                val cache =
+                    JwksCache(AuthHttp(Dispatchers.IO), "http://127.0.0.1:${server.port}/jwks".toHttpUrl(), time)
+                server.enqueue(MockResponse.Builder().code(503).build())
+                assertNull(cache.key("a"))
+                assertEquals(1, server.requestCount)
+                time += 59.seconds
+                server.enqueue(MockResponse.Builder().body(jwks(A.jwk())).build())
+                assertNull(cache.key("a"), "not within a minute of the failed fetch")
+                assertEquals(1, server.requestCount)
+                time += 1.seconds
+                assertNotNull(cache.key("a"))
+                assertEquals(2, server.requestCount)
+            }
+        }
+
+    @Test
     fun `callers waiting on one unknown kid share one fetch`() =
         runBlocking {
             withTimeout(30.seconds) {

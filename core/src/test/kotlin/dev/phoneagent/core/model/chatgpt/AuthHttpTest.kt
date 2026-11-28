@@ -28,7 +28,8 @@ import kotlin.time.TimeSource
 
 /**
  * [AuthHttp] against a local server: each form goes out at most once (no follow-up, redirect or
- * retry resends it), "not sent" only when nothing went out, and bodies are bounded.
+ * retry resends it), "not sent" only when nothing went out, every call on its own connection, and
+ * bodies are bounded.
  */
 @Suppress("InjectDispatcher") // Real sockets: blocking OkHttp calls need the I/O dispatcher production uses.
 class AuthHttpTest {
@@ -180,6 +181,16 @@ class AuthHttpTest {
         val over = answered(post())
         assertEquals(200, over.status)
         assertNull(over.body)
+    }
+
+    @Test
+    fun `every call opens its own connection`() {
+        repeat(4) { server.enqueue(MockResponse.Builder().body("{}").build()) }
+        answered(post())
+        answered(post())
+        runBlocking { withTimeout(30.seconds) { repeat(2) { http.get(url) } } }
+        val connections = List(4) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)).connectionIndex }
+        assertEquals(listOf(0, 1, 2, 3), connections, "no pooled connection is used again")
     }
 
     @Test
