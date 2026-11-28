@@ -119,6 +119,7 @@
     <string name="chat_empty">告诉 PhoneAgent 要在这台手机上做什么。</string>
     <string name="chat_input_hint">要做什么？</string>
     <string name="chat_answer_hint">输入你的回答</string>
+    <string name="chat_computer_hint">发命令会停止电脑的操作，开始新任务</string>
     <string name="chat_send">发送</string>
     <string name="chat_stop">停止</string>
     <string name="chat_new_task">新任务</string>

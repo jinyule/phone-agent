@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.PendingPrompt
+import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.core.agent.UserReply
@@ -278,6 +279,14 @@ private fun Composer(
         val back = view.returned
         if (back != null && text.isBlank()) text = back
     }
+    // What is sent never reaches a computer's task, an answer neither: it pauses the computer and
+    // starts a task of the phone's.
+    val hint =
+        when {
+            view.origin == TaskOrigin.COMPUTER -> R.string.chat_computer_hint
+            answering -> R.string.chat_answer_hint
+            else -> R.string.chat_input_hint
+        }
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -286,11 +295,7 @@ private fun Composer(
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            placeholder = {
-                Text(
-                    stringResource(if (answering) R.string.chat_answer_hint else R.string.chat_input_hint),
-                )
-            },
+            placeholder = { Text(stringResource(hint)) },
             modifier = Modifier.weight(1f).testTag(ChatTags.INPUT),
         )
         Button(

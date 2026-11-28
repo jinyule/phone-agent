@@ -121,6 +121,7 @@
     <string name="chat_empty">Tell PhoneAgent what to do on this phone.</string>
     <string name="chat_input_hint">What should I do?</string>
     <string name="chat_answer_hint">Type your answer</string>
+    <string name="chat_computer_hint">A command stops the computer\'s work and starts a new task</string>
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_new_task">New task</string>
