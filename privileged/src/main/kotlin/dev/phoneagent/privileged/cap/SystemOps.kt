@@ -35,10 +35,13 @@ internal class SystemOps(
     private val lock = Any()
     private val ledger = AudioMuteLedger(MuteFile(File(stateDir, "phoneagent_audio_mute_$appUser")))
 
+    /** Set by [refuseMutes]; read and written under [lock]. */
+    private var refusing = false
+
     /**
      * Mutes or unmutes [pkg] through the `PLAY_AUDIO` app-op, and says what that did as read back
      * afterwards ([MuteOutcome]). A [pkg] that is not an installed package ([PackageNames]) is
-     * [MuteOutcome.NOT_DONE] without any command.
+     * [MuteOutcome.NOT_DONE] without any command, and so is a mute after [refuseMutes].
      */
     fun setAudioMuted(
         pkg: String?,
@@ -49,7 +52,32 @@ internal class SystemOps(
             Log.w(TAG, "setAudioMuted refused: $problem")
             return MuteOutcome.NOT_DONE
         }
-        return synchronized(lock) { if (muted) mute(checkNotNull(pkg)) else unmute(checkNotNull(pkg)) }
+        return synchronized(lock) {
+            when {
+                !muted -> {
+                    unmute(checkNotNull(pkg))
+                }
+
+                refusing -> {
+                    Log.w(TAG, "setAudioMuted refused: the helper is shutting down")
+                    MuteOutcome.NOT_DONE
+                }
+
+                else -> {
+                    mute(checkNotNull(pkg))
+                }
+            }
+        }
+    }
+
+    /**
+     * From now on every mute is [MuteOutcome.NOT_DONE] without any command and the ledger stays as
+     * it is; unmutes and [unmuteAll] go on. The helper calls this once it has begun to exit, before
+     * its last [unmuteAll], so no app is muted after that: a mute waiting for the lock while the
+     * last restore runs is refused once it gets it.
+     */
+    fun refuseMutes() {
+        synchronized(lock) { refusing = true }
     }
 
     /**
@@ -155,10 +183,10 @@ internal class SystemOps(
         }
 
     private fun grant(permission: String): Int {
-        if (!holds(permission)) {
+        if (!context.holds(permission, appPackage)) {
             commands.run("pm", "grant", "--user", "$appUser", appPackage, permission)
         }
-        return if (holds(permission)) {
+        return if (context.holds(permission, appPackage)) {
             Log.i(TAG, "$appPackage holds $permission")
             GrantResult.GRANTED
         } else {
@@ -166,9 +194,6 @@ internal class SystemOps(
             GrantResult.FAILED
         }
     }
-
-    private fun holds(permission: String): Boolean =
-        context.packageManager.checkPermission(permission, appPackage) == PackageManager.PERMISSION_GRANTED
 
     private companion object {
         const val TAG = "PhoneAgentHelper"
@@ -178,6 +203,11 @@ internal class SystemOps(
         const val MUTED = "ignore"
     }
 }
+
+private fun Context.holds(
+    permission: String,
+    pkg: String,
+): Boolean = packageManager.checkPermission(permission, pkg) == PackageManager.PERMISSION_GRANTED
 
 /** What one mute or unmute did to the `PLAY_AUDIO` app-op, as read back after the command. */
 internal enum class MuteOutcome {

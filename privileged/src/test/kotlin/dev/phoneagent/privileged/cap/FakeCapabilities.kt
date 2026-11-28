@@ -132,6 +132,10 @@ internal class FakeCapabilities : Capabilities {
         return probeResult
     }
 
+    override fun beginShutdown() {
+        calls += "beginShutdown()"
+    }
+
     override fun releaseAll(): String {
         releases++
         calls += "releaseAll()"

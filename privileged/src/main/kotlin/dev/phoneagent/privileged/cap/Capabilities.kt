@@ -93,6 +93,13 @@ internal interface Capabilities {
      * resource that failed is kept for the next call. Returns what was released. Never throws.
      */
     fun releaseAll(): String
+
+    /**
+     * The helper has begun to exit (the app asked it to shut down, or the lifecycle is leaving):
+     * from now on nothing is taken that [releaseAll] would have to undo, so a mute is refused;
+     * unmutes and [releaseAll] go on. Called before the last [releaseAll]. Never throws.
+     */
+    fun beginShutdown()
 }
 
 /** The app the helper serves: its package and uid. */
@@ -268,6 +275,10 @@ internal class AndroidCapabilities(
             "tasks forgotten" to ownership::clear,
         )
 
+    override fun beginShutdown() {
+        ops.refuseMutes()
+    }
+
     companion object {
         private const val TAG = "PhoneAgentHelper"
 
@@ -364,6 +375,9 @@ internal class NoCapabilities(
     override fun probe(): Bundle = throw PrivilegedError.notImplemented("probe ($reason)")
 
     override fun releaseAll(): String = "nothing (capabilities unavailable: $reason)"
+
+    /** Nothing can be muted here, so there is nothing to refuse. */
+    override fun beginShutdown(): Unit = Unit
 
     private companion object {
         const val TAG = "PhoneAgentHelper"

@@ -33,7 +33,7 @@ class HelperLifecycleTest {
             handle(Event.GraceExpired(1, appRunning = false, appGenuine = true))
         }
 
-    private val exitOk = listOf(Effect.ReleaseAll, Effect.Exit(HelperLifecycle.EXIT_OK, ""))
+    private val exitOk = listOf(Effect.BeginShutdown, Effect.ReleaseAll, Effect.Exit(HelperLifecycle.EXIT_OK, ""))
 
     private fun List<Effect>.withoutWhy() = map { if (it is Effect.Exit) it.copy(why = "") else it }
 
@@ -91,7 +91,7 @@ class HelperLifecycleTest {
         assertEquals(listOf(Effect.ScheduleRetry(2, 3_000)), l.handle(Event.Delivered(Outcome.Failed("busy"))))
         assertEquals(listOf(Effect.Deliver(launch)), l.handle(Event.RetryDue(2)))
         assertEquals(
-            listOf(Effect.ReleaseAll, Effect.Exit(HelperLifecycle.EXIT_UNDELIVERED, "")),
+            listOf(Effect.BeginShutdown, Effect.ReleaseAll, Effect.Exit(HelperLifecycle.EXIT_UNDELIVERED, "")),
             l.handle(Event.Delivered(Outcome.Failed("busy"))).withoutWhy(),
         )
         assertEquals(State.Exited, l.state)

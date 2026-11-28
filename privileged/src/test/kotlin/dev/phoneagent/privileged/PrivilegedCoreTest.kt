@@ -25,7 +25,11 @@ class PrivilegedCoreTest {
     private val writeSecureSettings = GrantSpec.WRITE_SECURE_SETTINGS
     private var shutdowns = 0
     private val caps = FakeCapabilities()
-    private val core = PrivilegedCore(appUid, caps) { shutdowns++ }
+    private val core =
+        PrivilegedCore(appUid, caps) {
+            shutdowns++
+            caps.calls += "lifecycle told"
+        }
 
     @After
     fun resetCaller() {
@@ -131,9 +135,10 @@ class PrivilegedCoreTest {
     }
 
     @Test
-    fun shutdownIsHandedToTheLifecycle() {
+    fun shutdownRefusesMutesBeforeItIsHandedToTheLifecycle() {
         core.shutdown()
         assertEquals(1, shutdowns)
+        assertEquals(listOf("beginShutdown()", "lifecycle told"), caps.calls)
     }
 
     @Test

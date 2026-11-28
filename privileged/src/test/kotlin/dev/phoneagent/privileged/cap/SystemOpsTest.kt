@@ -13,6 +13,9 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * Muting, through the Proxy, PrivilegedCore and SystemOps, with `appops` recorded instead of run
@@ -218,6 +221,62 @@ class SystemOpsTest {
     }
 
     @Test
+    fun aMuteAfterReleaseAllIsTakenAsBefore() {
+        assertTrue(helper.core.setAudioMuted(MUSIC, true))
+        helper.core.releaseAll()
+        assertEquals("restored by releaseAll", "allow", appOps.modes[MUSIC])
+        assertTrue("releaseAll on its own refuses nothing", helper.core.setAudioMuted(MUSIC, true))
+        assertEquals("ignore", appOps.modes[MUSIC])
+    }
+
+    @Test
+    fun onceShutdownHasBegunAMuteIsRefusedAndAnUnmuteStillRestores() {
+        helper.install(RADIO)
+        assertTrue(helper.core.setAudioMuted(MUSIC, true))
+        helper.core.shutdown()
+        val commands = helper.commands.of("appops").size
+        assertFalse("a mute after shutdown()", helper.core.setAudioMuted(RADIO, true))
+        assertEquals("no command for a refused mute", commands, helper.commands.of("appops").size)
+        assertEquals("the ledger is left as it was", "[$MUSIC default]", ledgerIn(helper.stateDir))
+        assertTrue("an unmute still restores", helper.core.setAudioMuted(MUSIC, false))
+        assertEquals("allow", appOps.modes[MUSIC])
+        assertEquals("[]", ledgerIn(helper.stateDir))
+    }
+
+    @Test
+    fun aMuteWaitingWhileTheLastRestoreRunsIsRefusedOnceItGetsIn() {
+        helper.install(RADIO)
+        val restoring = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val dir = folder.newFolder()
+        val ops =
+            ops(dir) { command ->
+                if (command[1] == "set" && command.last() == "allow") {
+                    restoring.countDown()
+                    go.await(WAIT_S, TimeUnit.SECONDS)
+                }
+                appOps.answer(command)
+            }
+        assertEquals(MuteOutcome.DONE, ops.setAudioMuted(MUSIC, true))
+        ops.refuseMutes()
+        var restored = -1
+        val release = thread { restored = ops.unmuteAll() }
+        assertTrue("the restore is under way", restoring.await(WAIT_S, TimeUnit.SECONDS))
+        var answer: MuteOutcome? = null
+        val mute = thread { answer = ops.setAudioMuted(RADIO, true) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S)
+        while (mute.state != Thread.State.BLOCKED && mute.isAlive && System.nanoTime() < deadline) Thread.sleep(1)
+        assertEquals("the mute waits for the restore", Thread.State.BLOCKED, mute.state)
+        go.countDown()
+        release.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        mute.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        assertEquals(1, restored)
+        assertEquals(MuteOutcome.NOT_DONE, answer)
+        assertEquals("$RADIO was never set", listOf(MUSIC to "ignore", MUSIC to "allow"), appOps.sets)
+        assertEquals("[]", ledgerIn(dir))
+    }
+
+    @Test
     fun nothingIsMutedWhenTheLedgerCannotBeSaved() {
         helper.close()
         val unwritable = folder.newFile("not-a-directory")
@@ -303,12 +362,15 @@ class SystemOpsTest {
 
     private fun appops(): RecordingCommands = RecordingCommands().apply { answer = appOps::answer }
 
-    /** A SystemOps of its own, on [appOps], with its ledger in [dir]. */
-    private fun ops(dir: File): SystemOps =
+    /** A SystemOps of its own, on [appOps] (or [commands]), with its ledger in [dir]. */
+    private fun ops(
+        dir: File,
+        commands: CommandRunner = CommandRunner { appOps.answer(it) },
+    ): SystemOps =
         SystemOps(
             helper.context,
             ServedApp(CapabilityHarness.APP, CapabilityHarness.APP_UID),
-            CommandRunner { appOps.answer(it) },
+            commands,
             dir,
         )
 
@@ -412,5 +474,8 @@ class SystemOpsTest {
 
         /** 64 KiB, in characters (the names are ASCII). */
         const val KIB_64 = 65_536
+
+        /** How long a step of the concurrent cell may take before it counts as stuck. */
+        const val WAIT_S = 10L
     }
 }

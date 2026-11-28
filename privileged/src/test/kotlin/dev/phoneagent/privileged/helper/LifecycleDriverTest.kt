@@ -37,6 +37,10 @@ class LifecycleDriverTest {
             return genuine
         }
 
+        override fun beginShutdown() {
+            log += "beginShutdown"
+        }
+
         override fun releaseAll() {
             log += "releaseAll"
             failRelease?.let { throw it }
@@ -78,7 +82,7 @@ class LifecycleDriverTest {
         host.failRelease = IllegalStateException("display busy")
         driver.post(Event.ShutdownRequested)
         advance(0)
-        assertEquals(listOf("releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
+        assertEquals(listOf("beginShutdown", "releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
     }
 
     @Test
@@ -88,7 +92,7 @@ class LifecycleDriverTest {
         advance(9_999)
         assertNull(host.exitCode)
         advance(1)
-        assertEquals(listOf("releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
+        assertEquals(listOf("beginShutdown", "releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
     }
 
     @Test
@@ -100,7 +104,7 @@ class LifecycleDriverTest {
         advance(19_999)
         assertNull("the first check is 30 s after the death", host.exitCode)
         advance(1)
-        assertEquals(listOf("releaseAll", "releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
+        assertEquals(listOf("releaseAll", "beginShutdown", "releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
     }
 
     @Test
@@ -110,7 +114,7 @@ class LifecycleDriverTest {
         advance(4_999)
         assertNull(host.exitCode)
         advance(1)
-        assertEquals(listOf("releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
+        assertEquals(listOf("beginShutdown", "releaseAll", "exit ${HelperLifecycle.EXIT_OK}"), host.log)
     }
 
     @Test
