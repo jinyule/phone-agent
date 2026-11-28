@@ -58,6 +58,8 @@ class CallbackParamsTest {
             "code=c%zz&state=s",
             "x%zz=1&code=c&state=s",
             "code=c%2g&state=s",
+            "code=c%" + Char(0x0660) + Char(0x0661) + "&state=s",
+            "code=c%6" + Char(0xFF21) + "&state=s",
             "code=%FF&state=s",
             "code=%C3&state=s",
             "code=a" + Char(0) + "b&state=s",

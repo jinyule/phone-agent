@@ -5,8 +5,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** [strictObject]: what it reads, and each way a text is refused. */
@@ -65,6 +67,28 @@ class StrictJsonTest {
             assertNull(read(text), text)
         }
         assertNotNull(read("""{"a":{"a":{"a":1}},"b":[{"a":1},{"a":2}]}"""), "the same name in different objects")
+    }
+
+    @Test
+    fun `an escape takes ASCII hex digits only`() {
+        val bs = '\\'
+        val arabicIndic = String(charArrayOf(Char(0x0660), Char(0x0660), Char(0x0666), Char(0x0661)))
+        val fullwidthA = "006" + Char(0xFF21)
+        for (digits in listOf(arabicIndic, fullwidthA)) {
+            assertFalse(StrictJson("{\"k\":\"" + bs + "u" + digits + "\"}").valid(), digits)
+            assertFalse(StrictJson("{\"" + bs + "u" + digits + "\":1,\"a\":2}").valid(), "$digits as a name")
+        }
+        assertTrue(StrictJson("{\"k\":\"" + bs + "u004a" + bs + "u004B\"}").valid(), "either case")
+    }
+
+    @Test
+    fun `a hex digit is ASCII 0-9, a-f or A-F`() {
+        val wrong =
+            (0..0xFFFF).map { Char(it) }.filter { c ->
+                val expected = if (c.code < 0x80) "0123456789abcdef".indexOf(c.lowercaseChar()) else -1
+                asciiHexDigit(c) != expected
+            }
+        assertEquals(emptyList<Char>(), wrong)
     }
 
     @Test

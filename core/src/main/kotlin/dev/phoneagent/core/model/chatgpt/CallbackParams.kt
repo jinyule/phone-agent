@@ -162,8 +162,8 @@ private fun hexByte(
     text: String,
     at: Int,
 ): Byte? {
-    val high = Character.digit(text[at], HEX_RADIX)
-    val low = Character.digit(text[at + 1], HEX_RADIX)
+    val high = asciiHexDigit(text[at])
+    val low = asciiHexDigit(text[at + 1])
     return if (high < 0 || low < 0) null else ((high shl NIBBLE_BITS) or low).toByte()
 }
 
@@ -192,6 +192,5 @@ private const val ERROR = "error"
 private const val CLIENT_ID = "client_id"
 private const val SPACE = ' '.code.toByte()
 private const val ESCAPE_LENGTH = 3
-private const val HEX_RADIX = 16
 private const val NIBBLE_BITS = 4
 private val VISIBLE_ASCII = 0x21..0x7e

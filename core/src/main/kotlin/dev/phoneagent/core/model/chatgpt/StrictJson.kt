@@ -66,7 +66,7 @@ private fun parsed(text: String): JsonObject? =
 internal const val MAX_JSON_DEPTH: Int = 16
 
 /** A recursive-descent check of one JSON text: [valid] tells whether it is an object and nothing else. */
-private class StrictJson(
+internal class StrictJson(
     text: String,
 ) {
     private val cursor = Cursor(text)
@@ -187,7 +187,7 @@ private class Cursor(
     private fun hex(): Char {
         var unit = 0
         repeat(HEX_DIGITS) {
-            val digit = Character.digit(next(), HEX_RADIX)
+            val digit = asciiHexDigit(next())
             expect(digit >= 0)
             unit = unit * HEX_RADIX + digit
         }
@@ -240,6 +240,18 @@ private fun expect(condition: Boolean) {
 
 private fun Char.isAsciiDigit(): Boolean = this in '0'..'9'
 
+/**
+ * The value of [c] as a hex digit, or -1: only ASCII `0-9`, `a-f` and `A-F` are digits (other
+ * scripts' digits and fullwidth letters, which [Character.digit] takes, are not).
+ */
+internal fun asciiHexDigit(c: Char): Int =
+    when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + DECIMAL_DIGITS
+        in 'A'..'F' -> c - 'A' + DECIMAL_DIGITS
+        else -> -1
+    }
+
 /** Thrown inside [StrictJson] and [Cursor] at the first thing that is not strict JSON. */
 private class Malformed : Exception()
 
@@ -247,6 +259,7 @@ private val INTEGER = Regex("-?(0|[1-9][0-9]*)")
 private const val BLANKS = " \t\n\r"
 private const val HEX_DIGITS = 4
 private const val HEX_RADIX = 16
+private const val DECIMAL_DIGITS = 10
 
 private val SIMPLE_ESCAPES =
     mapOf('"' to '"', '\\' to '\\', '/' to '/', 'b' to '\b', 'f' to '\u000C', 'n' to '\n', 'r' to '\r', 't' to '\t')
