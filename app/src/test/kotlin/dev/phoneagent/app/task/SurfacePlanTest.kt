@@ -212,6 +212,36 @@ class SurfacePlanTest {
             assertEquals(emptyList<Unit>(), SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED).lost.toList())
         }
 
+    /**
+     * Two displays lost with their helper at once: each plan hears of its own loss, whichever is
+     * sent first (the app's limit is one display today; the plans must not rely on it).
+     */
+    @Test
+    fun eachPlanHearsOfItsOwnLossAlsoWhenAnotherTasksLossComesFirst() =
+        runTest {
+            val source = FakeSource()
+            val surfaces =
+                helperSurfaces(
+                    source,
+                    FakeDevice(),
+                    SurfaceConfig(maxDisplays = 2),
+                    StandardTestDispatcher(testScheduler),
+                )
+            source.connect(FakeHelperCore(pid = 100))
+            runCurrent()
+            val mine = planner(surfaces).plan(task)
+            val theirs = planner(surfaces).plan(TaskId("task-b"))
+            val heard = mutableListOf<String>()
+            val collect = UnconfinedTestDispatcher(testScheduler)
+            backgroundScope.launch(collect) { mine.lost.collect { heard += "mine" } }
+            backgroundScope.launch(collect) { theirs.lost.collect { heard += "theirs" } }
+
+            source.connect(null)
+            runCurrent()
+
+            assertEquals(listOf("mine", "theirs"), heard.sorted())
+        }
+
     @Test
     fun aPlannerCancelledOnceTheDisplayIsMadeGivesItBackAndTheNextTaskGetsOne() =
         runTest(timeout = 10.seconds) {
