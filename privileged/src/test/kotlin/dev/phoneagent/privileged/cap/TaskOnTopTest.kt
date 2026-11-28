@@ -1,5 +1,6 @@
 package dev.phoneagent.privileged.cap
 
+import android.app.ActivityManager.RunningTaskInfo
 import android.app.TaskInfo
 import android.content.ComponentName
 import dev.phoneagent.privileged.TaskOnTop
@@ -17,7 +18,8 @@ import org.robolectric.RobolectricTestRunner
  * agent's own displays are answered, the main one is not; a list it cannot read is UNKNOWN, and
  * one torn while it is read fails that call; the task, its packages and those of the display's
  * other tasks come from one read of the list, and a task whose base or top activity the system did
- * not report makes that answer incomplete (protocol 12).
+ * not report makes that answer incomplete (protocol 12). So does a read cut at the list's limit,
+ * which without any task of the display is UNKNOWN (protocol 13).
  */
 @RunWith(RobolectricTestRunner::class)
 class TaskOnTopTest {
@@ -161,6 +163,55 @@ class TaskOnTopTest {
                 { "${it.javaClass.simpleName}: ${it.message}" },
             )}; next: $next",
         )
+    }
+
+    @Test
+    fun aListCutAtTheLimitIsIncompleteThoughEveryTaskOfTheDisplayInItWasRead() {
+        val display = helper.display()
+        // com.video's 77 on top of the display; com.mail's 76 under it is the 101st task of the
+        // list, after 99 on another display, so the read leaves it out.
+        tasks(CapabilityHarness.task(77, display, VIDEO), MAX_TASKS - 1, CapabilityHarness.task(76, display, MAIL))
+
+        assertEquals(
+            "state ${TopTaskState.ON_TOP}, task 77, packages [com.video], others [], complete false",
+            helper.core.taskOnTop(display).shown(),
+        )
+    }
+
+    @Test
+    fun aListCutAtTheLimitWithNoTaskOfTheDisplayInItIsUnknown() {
+        val display = helper.display()
+        // com.mail's 76 is the 101st task of the list, so the read finds none on the display.
+        tasks(null, MAX_TASKS, CapabilityHarness.task(76, display, MAIL))
+
+        assertEquals(
+            "state ${TopTaskState.UNKNOWN}, task -1, packages null, others null, complete false",
+            helper.core.taskOnTop(display).shown(),
+        )
+    }
+
+    @Test
+    fun aListOneShortOfTheLimitIsAnsweredInFull() {
+        val display = helper.display()
+        tasks(CapabilityHarness.task(77, display, VIDEO), MAX_TASKS - 3, CapabilityHarness.task(76, display, MAIL))
+
+        assertEquals(
+            "state ${TopTaskState.ON_TOP}, task 77, packages [com.video], others [com.mail], complete true; " +
+                "${MAX_TASKS - 1} tasks",
+            "${helper.core.taskOnTop(display).shown()}; ${helper.bridge.atm.tasks.size} tasks",
+        )
+    }
+
+    /** The list: [first] when there is one, then [foreign] tasks of com.picker on another display, then [last]. */
+    private fun tasks(
+        first: RunningTaskInfo?,
+        foreign: Int,
+        last: RunningTaskInfo,
+    ) {
+        val tasks = helper.bridge.atm.tasks
+        if (first != null) tasks += first
+        repeat(foreign) { tasks += CapabilityHarness.task(100 + it, FOREIGN, PICKER) }
+        tasks += last
     }
 
     private companion object {

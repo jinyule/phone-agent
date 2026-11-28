@@ -75,7 +75,8 @@ interface IPrivilegedCore {
     // The task on top of one of the app's agent displays and its packages, with those of the
     // display's other tasks, from one read of the task list; UNKNOWN for any other display, the
     // main one included, and when the list cannot be read (protocol 11). Whether every task's
-    // packages were read is in complete (protocol 12). A list that changes while it is read fails
-    // the call (IllegalStateException).
+    // packages were read is in complete (protocol 12). A read cut at the list's limit is not
+    // complete, and UNKNOWN when none of the display's tasks is in it (protocol 13). A list that
+    // changes while it is read fails the call (IllegalStateException).
     TaskOnTop taskOnTop(int displayId) = 22;
 }

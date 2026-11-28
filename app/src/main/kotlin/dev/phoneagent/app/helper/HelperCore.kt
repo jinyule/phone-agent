@@ -49,8 +49,9 @@ internal interface HelperCore {
     /**
      * `taskOnTop` (protocol 11): the task on top of one of the helper's displays and its packages,
      * with those of the display's other tasks, and whether all of them were read (protocol 12),
-     * from one read of the task list; [TopTask.Unknown] for a display not the app's and when the
-     * list cannot be read. A reply not as the helper gives it ([TopTask.of]), or none, is a call
+     * from one read of the task list; [TopTask.Unknown] for a display not the app's, when the
+     * list cannot be read, and when a read cut at its limit has none of the display's tasks
+     * (protocol 13). A reply not as the helper gives it ([TopTask.of]), or none, is a call
      * not answered ([HelperCallException]).
      */
     fun taskOnTop(displayId: Int): TopTask

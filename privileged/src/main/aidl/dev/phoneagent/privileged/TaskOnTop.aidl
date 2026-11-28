@@ -19,6 +19,7 @@ parcelable TaskOnTop {
     // Since protocol 12: whether the base and the top activity of every task on the display were
     // read. When false, the package of an activity the system did not report may be missing from
     // packages and others, so together they may not be every package the display's tasks use; the
-    // packages that were read are there all the same.
+    // packages that were read are there all the same. Since protocol 13 it is false too when the
+    // read was cut at the list's limit, which may leave out tasks of the display under the top one.
     boolean complete;
 }

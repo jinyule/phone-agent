@@ -56,6 +56,7 @@ internal class FakeActivityTaskManager {
     /** Runs after each `getTasks` answer is taken, as the list goes on changing. */
     var afterRead: () -> Unit = {}
 
+    /** Answers at most [maxNum] of [tasks], the first ones, as the system cuts its list. */
     @Suppress("UNUSED_PARAMETER", "unused") // Signature of IActivityTaskManager.getTasks.
     fun getTasks(
         maxNum: Int,
@@ -64,7 +65,7 @@ internal class FakeActivityTaskManager {
         displayId: Int,
     ): List<ActivityManager.RunningTaskInfo> {
         reads++
-        if (tornReads == 0) return tasks.toList().also { afterRead() }
+        if (tornReads == 0) return tasks.take(maxNum).also { afterRead() }
         tornReads--
         return object : AbstractList<ActivityManager.RunningTaskInfo>() {
             override val size = 1

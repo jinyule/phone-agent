@@ -84,7 +84,8 @@ public object GrantResult {
 public object TopTaskState {
     /**
      * Not known: the display is not one of the app's agent displays (the main display neither),
-     * or the task list could not be read. The default of a `TaskOnTop`.
+     * the task list could not be read, or the read was cut at its limit with none of the display's
+     * tasks in it (protocol 13). The default of a `TaskOnTop`.
      */
     public const val UNKNOWN: Int = 0
 
@@ -94,7 +95,8 @@ public object TopTaskState {
      * other tasks, all from the same read. `complete` is false when the base or the top activity
      * of a task on the display was not reported (protocol 12): the package of an activity the
      * system did not report may then be missing from both, and the packages that were read are
-     * given all the same.
+     * given all the same. It is false too when the read was cut at its limit (protocol 13): tasks
+     * of the display after the limit may be missing, though not the one on top.
      */
     public const val ON_TOP: Int = 1
 

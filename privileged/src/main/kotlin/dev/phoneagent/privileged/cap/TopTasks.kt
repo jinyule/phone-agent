@@ -9,12 +9,18 @@ internal object TopTasks {
     fun unknown(): TaskOnTop = TaskOnTop()
 
     /**
-     * What [tasks], one display's tasks from one read of the list with the top one first, show:
-     * the top one with its packages and the packages of the rest, and whether both activities of
-     * every one were reported, or [TopTaskState.EMPTY].
+     * What [read], one display's tasks from one read of the list with the top one first, shows:
+     * the top one with its packages and the packages of the rest, and whether the answer is
+     * complete, or [TopTaskState.EMPTY]. It is complete when the read was not cut and both
+     * activities of every task were reported. A cut read may have left out tasks of the display,
+     * though not its top one, which is used more recently than they are: without any of the
+     * display's tasks, which one is on top is not known ([unknown]).
      */
-    fun of(tasks: List<TaskRow>): TaskOnTop {
-        val top = tasks.firstOrNull() ?: return TaskOnTop().apply { state = TopTaskState.EMPTY }
+    fun of(read: TaskRead): TaskOnTop {
+        val tasks = read.rows
+        val top =
+            tasks.firstOrNull()
+                ?: return if (read.cut) unknown() else TaskOnTop().apply { state = TopTaskState.EMPTY }
         return TaskOnTop().apply {
             state = TopTaskState.ON_TOP
             taskId = top.taskId
@@ -25,7 +31,7 @@ internal object TopTasks {
                     .flatMap { it.packages }
                     .distinct()
                     .toTypedArray()
-            complete = tasks.all(::bothRead)
+            complete = !read.cut && tasks.all(::bothRead)
         }
     }
 

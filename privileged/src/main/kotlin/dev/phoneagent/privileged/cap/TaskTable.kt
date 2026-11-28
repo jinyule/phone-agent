@@ -24,10 +24,19 @@ internal class TaskTable(
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
     /**
-     * Every task on every display, most recently used first. Throws [CapabilityUnavailable] when
-     * the task list cannot be read: callers must refuse to act rather than guess.
+     * Every task on every display, most recently used first, at most [MAX_TASKS]. Throws
+     * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
+     * than guess.
      */
-    fun rows(): List<TaskRow> {
+    fun rows(): List<TaskRow> = read().rows
+
+    /** The tasks on [displayId], top first, from one read of the list ([rows]), cut if that read was. */
+    fun on(displayId: Int): TaskRead {
+        val read = read()
+        return TaskRead(read.rows.filter { it.displayId == displayId }, read.cut)
+    }
+
+    private fun read(): TaskRead {
         val atm = bridge.activityTaskManager
         val withDisplay = atm.javaClass.methods.firstOrNull { it.name == "getTasks" && it.parameterTypes.size == 4 }
         val tasks =
@@ -38,14 +47,12 @@ internal class TaskTable(
                     bridge.method(atm, "getTasks", 3).invoke(atm, MAX_TASKS, false, false)
                 }
             } as? List<*> ?: throw CapabilityUnavailable("getTasks returned no list")
-        return reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        val rows = reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        return TaskRead(rows, cut = tasks.size >= MAX_TASKS)
     }
 
     /** The task on top of [displayId], or -1. */
     fun topTask(displayId: Int): Int = rows().firstOrNull { it.displayId == displayId }?.taskId ?: -1
-
-    /** The tasks on [displayId], top first, from one read of the list ([rows]). */
-    fun on(displayId: Int): List<TaskRow> = rows().filter { it.displayId == displayId }
 
     /**
      * `IActivityTaskManager.moveRootTaskToDisplay`, the call behind `am display move-stack`.
@@ -69,12 +76,23 @@ internal class TaskTable(
 
     private companion object {
         const val TAG = "PhoneAgentHelper"
-        const val MAX_TASKS = 100
 
         /** `Display.INVALID_DISPLAY`: getTasks does not filter by display. */
         const val INVALID_DISPLAY = -1
     }
 }
+
+/** How many tasks one read of the list asks for; the system leaves out the ones after that. */
+internal const val MAX_TASKS = 100
+
+/**
+ * [rows] from one read of the task list, and whether the read was [cut]: it returned [MAX_TASKS],
+ * so tasks after those may have been left out.
+ */
+internal class TaskRead(
+    val rows: List<TaskRow>,
+    val cut: Boolean,
+)
 
 /** The `TaskInfo` fields a [TaskRow] is built from; optional ones are missing on some builds. */
 private class TaskFields(
