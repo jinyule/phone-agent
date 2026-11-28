@@ -13,8 +13,9 @@ internal object TopTasks {
      * the top one with its packages and the packages of the rest, and whether the answer is
      * complete, or [TopTaskState.EMPTY]. It is complete when the read was not cut and both
      * activities of every task were reported. A cut read may have left out tasks of the display,
-     * though not its top one, which is used more recently than they are: without any of the
-     * display's tasks, which one is on top is not known ([unknown]).
+     * though not its top one unless [MAX_TASKS] tasks or more are visible: the system lists the
+     * visible tasks first, and a display's top task is visible. Without any of the display's
+     * tasks, which one is on top is not known ([unknown]).
      */
     fun of(read: TaskRead): TaskOnTop {
         val tasks = read.rows

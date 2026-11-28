@@ -96,7 +96,8 @@ public object TopTaskState {
      * of a task on the display was not reported (protocol 12): the package of an activity the
      * system did not report may then be missing from both, and the packages that were read are
      * given all the same. It is false too when the read was cut at its limit (protocol 13): tasks
-     * of the display after the limit may be missing, though not the one on top.
+     * of the display after the limit may be missing, though not the one on top, as the system
+     * lists visible tasks first (unless 100 or more are visible).
      */
     public const val ON_TOP: Int = 1
 

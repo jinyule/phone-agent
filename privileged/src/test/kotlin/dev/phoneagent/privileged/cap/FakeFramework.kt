@@ -26,7 +26,7 @@ import java.io.File
  * so these have the platform's names and arities.
  */
 internal class FakeActivityTaskManager {
-    /** What `getTasks` reports, most recently used first. */
+    /** What `getTasks` reports, in the order the system would. */
     val tasks = mutableListOf<ActivityManager.RunningTaskInfo>()
 
     /** Every intent `startActivityAsUser` was asked to start, with the user it was asked for. */

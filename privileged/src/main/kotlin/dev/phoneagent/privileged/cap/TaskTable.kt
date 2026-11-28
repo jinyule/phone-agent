@@ -24,9 +24,10 @@ internal class TaskTable(
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
     /**
-     * Every task on every display, most recently used first, at most [MAX_TASKS]. Throws
-     * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
-     * than guess.
+     * Every task on every display, at most [MAX_TASKS], in the order the system returns them: the
+     * visible tasks first (the focused one first of all), then the rest, and the list cut after
+     * that many. Throws [CapabilityUnavailable] when the task list cannot be read: callers must
+     * refuse to act rather than guess.
      */
     fun rows(): List<TaskRow> = read().rows
 
@@ -86,8 +87,11 @@ internal class TaskTable(
 internal const val MAX_TASKS = 100
 
 /**
- * [rows] from one read of the task list, and whether the read was [cut]: it returned [MAX_TASKS],
- * so tasks after those may have been left out.
+ * [rows] from one read of the task list, in the system's order, and whether the read was [cut]:
+ * it returned [MAX_TASKS] rows, so there may be more tasks, which the system left out (a system
+ * with exactly that many is cut too). A cut is seen only because the system returns exactly as
+ * many as asked for when it has more; a system that cut its list shorter on its own would look
+ * complete.
  */
 internal class TaskRead(
     val rows: List<TaskRow>,
@@ -106,7 +110,7 @@ private class TaskFields(
     private val isVisible = optional(taskInfo, "isVisible")
     private val topActivityType = optional(taskInfo, "topActivityType")
 
-    /** [index] is the position in the most-recently-used order, used when visibility is missing. */
+    /** [index] is the position in the order the system returned, used when visibility is missing. */
     fun read(
         index: Int,
         task: Any,
@@ -119,7 +123,7 @@ private class TaskFields(
             packages = listOfNotNull(top?.packageName, base?.packageName).distinct(),
             topActivity = top?.className,
             userId = userId?.getInt(task) ?: TaskRow.UNKNOWN_USER,
-            // Without the field, only the most recently used task counts as visible (as in Mika).
+            // Without the field, only the first task the system returned counts as visible (as in Mika).
             visible = isVisible?.getBoolean(task) ?: (index == 0),
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
             basePackage = base?.packageName,
