@@ -33,6 +33,7 @@ object PolicyPins {
             Knob(PolicyTuning::maxDepth) { t, v -> t.copy(maxDepth = v) },
             Knob(PolicyTuning::totalsRead) { t, v -> t.copy(totalsRead = v) },
             Knob(PolicyTuning::longPressMs) { t, v -> t.copy(longPressMs = v) },
+            Knob(PolicyTuning::longPressMarginMs) { t, v -> t.copy(longPressMarginMs = v) },
         )
 
     private val BY_NAME: Map<String, Knob> = KNOBS.associateBy { it.property.name }

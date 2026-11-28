@@ -328,6 +328,7 @@ class ProductAssemblyTest {
                 "maxDepth",
                 "totalsRead",
                 "longPressMs",
+                "longPressMarginMs",
             )
     }
 }

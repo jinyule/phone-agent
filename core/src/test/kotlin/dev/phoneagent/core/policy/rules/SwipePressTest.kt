@@ -22,10 +22,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
 
 /**
- * A swipe that stays within the touch slop (24 by default) is a tap and refused (policy-rules.md
- * §6.1). One that moves farther but ends on what it went down on, or within the slop of its edges,
- * is a press there on the device and judged as that tap or long press (§2). Held for the long-press
- * time (400 ms by default) and still there, it is a long press.
+ * A swipe that stays within the touch slop (24 by default, on screens that do not say how their
+ * display takes touches) is a tap and refused (policy-rules.md §6.1). One that moves farther but
+ * whose last move is still on what it went down on, or within the slop of its edges, is a press
+ * there on the device and judged as that tap or long press (§2). Held for the long-press time less
+ * the margin (300 ms by default) with its moves until then still there, it may be a long press.
+ * A swipe of 300 ms takes 18 steps: its last move is 17/18 of the way.
  */
 class SwipePressTest {
     private val policy = Fx.rules()
@@ -150,10 +152,11 @@ class SwipePressTest {
 
     @Test
     fun `a swipe that leaves the send button is still a swipe`() {
+        // The last move of the first two is at 125.6 across and at 474.3 down: past the button's slop.
         val swipes =
             listOf(
-                Swipe("past the slop beyond its right edge", 50, 425, 125, 425, 300),
-                Swipe("past the slop below it", 50, 425, 50, 475, 300),
+                Swipe("past the slop beyond its right edge", 50, 425, 130, 425, 300),
+                Swipe("past the slop below it", 50, 425, 50, 477, 300),
                 Swipe("down the screen", 50, 425, 50, 900, 300),
             )
         val cells =
@@ -193,7 +196,7 @@ class SwipePressTest {
                     assertEquals(ConfirmReason.OUTWARD, card.reason)
                 },
                 {
-                    val leaving = Swipe("", 50, 425, 125, 425, 300).call
+                    val leaving = Swipe("", 50, 425, 130, 425, 300).call
                     assertEquals(IntentKind.NAVIGATE, kind(leaving, plain), "leaving it")
                 },
             ) + cells,
@@ -213,8 +216,8 @@ class SwipePressTest {
         val refused = { call: ToolCall ->
             assertInstanceOf(Verdict.Refuse::class.java, decide(call, SecurityLevel.AUTONOMOUS, home)).reason
         }
-        val held = Swipe("", 5, 410, 95, 445, 400).call
-        val quick = Swipe("", 5, 410, 95, 445, 399).call
+        val held = Swipe("", 5, 410, 95, 445, 300).call
+        val quick = Swipe("", 5, 410, 95, 445, 299).call
         assertAll(
             { assertEquals("hard.own_app", refused(tap(50, 425, long = true))) },
             { assertEquals(Verdict.Allow, decide(tap(50, 425), SecurityLevel.AUTONOMOUS, home)) },
@@ -250,7 +253,7 @@ class SwipePressTest {
         val reason = { call: ToolCall, on: ScreenSnapshot ->
             (decide(call, SecurityLevel.AUTONOMOUS, on) as? Verdict.Refuse)?.reason
         }
-        val quick = Swipe("", 25, 425, 85, 425, 399).call
+        val quick = Swipe("", 25, 425, 85, 425, 299).call
         val held = Swipe("", 25, 425, 85, 425, 450).call
         val slow = Swipe("", 25, 425, 85, 425, 5000).call
         assertAll(
@@ -266,7 +269,7 @@ class SwipePressTest {
     fun `a held swipe is judged as the tap it may still be, as well as the long press`() {
         val screen = overlaid("发送", "更多")
         val held = Swipe("", 25, 425, 85, 425, 450).call
-        val quick = Swipe("", 25, 425, 85, 425, 399).call
+        val quick = Swipe("", 25, 425, 85, 425, 299).call
         assertAll(
             { assertEquals(IntentKind.OUTWARD, kind(held, screen)) },
             { assertEquals(IntentKind.OUTWARD, kind(quick, screen)) },
@@ -288,7 +291,7 @@ class SwipePressTest {
     }
 
     @Test
-    fun `a swipe held for the long-press time is a long press, one let go before it a tap`() {
+    fun `a swipe held for the long-press time less the margin may be a long press, one let go before it a tap`() {
         val short = decide(tap(5, 410), SecurityLevel.STANDARD, list)
         val long = decide(tap(5, 410, long = true), SecurityLevel.STANDARD, list)
         assertAll(
@@ -297,17 +300,18 @@ class SwipePressTest {
                 val card = assertInstanceOf(Verdict.Confirm::class.java, long).card
                 assertEquals(ConfirmReason.DELETE, card.reason, "a long press deletes")
             },
-            { assertEquals(short, decide(Swipe("", 5, 410, 95, 445, 399).call, STANDARD, list), "399 ms") },
-            { assertEquals(long, decide(Swipe("", 5, 410, 95, 445, 400).call, STANDARD, list), "400 ms") },
+            { assertEquals(short, decide(Swipe("", 5, 410, 95, 445, 299).call, STANDARD, list), "299 ms") },
+            { assertEquals(long, decide(Swipe("", 5, 410, 95, 445, 300).call, STANDARD, list), "300 ms") },
         )
     }
 
     @Test
-    fun `a slow swipe still on the item when the long-press time is up is a long press`() {
+    fun `a slow swipe whose moves until the long-press time are still on the item is a long press`() {
         val long = decide(tap(50, 425, long = true), SecurityLevel.STANDARD, list)
-        // After 400 of 5000 ms the touch has moved 38 of 475: at y = 463, within the slop of the item.
+        // 312 steps: the last move before 300 ms, move 18 at 288 ms, is at y = 452.4, within the
+        // slop of the item.
         val slow = Swipe("", 50, 425, 50, 900, 5000).call
-        // After 400 of 1000 ms it is at y = 615, off the item: a swipe down the row.
+        // 62 steps: move 18 at 290 ms is at y = 562.9, off the item: a swipe down the row.
         val quicker = Swipe("", 50, 425, 50, 900, 1000).call
         assertAll(
             { assertEquals(long, decide(slow, SecurityLevel.STANDARD, list), "5000 ms") },

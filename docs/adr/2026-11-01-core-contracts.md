@@ -272,6 +272,15 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 
 v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 fixture 原地重新生成，样本里的 `phone_tap` 结果带上这两个键。
 
+### 21. 快照带上屏幕怎么接触摸（协调者决定）
+
+policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch slop 和长按时间：固定的 24 个归一化坐标在窄屏、高密度或调大了"显示大小"的屏上比 Android 的 8 dp 小。
+
+- `ScreenSnapshot` 加 `touch: TouchSurface? = null`（`core.ports`）：宽、高（像素）、`touchSlopPx`、`longPressTimeoutMs`，构造和解码时校验。由端口按读屏的那块屏填写（app 从无障碍服务取 `ViewConfiguration`，主屏、后台屏一样）。
+- 判定用的就是日志里那张快照（初判是最新一屏，复核是 S′），所以屏幕参数和快照一起从 session 日志重建，`PolicyContext` 不变。屏幕格式不打印它，不进模型请求。
+- 字段带 `@EncodeDefault(NEVER)`：null 时不写进日志，没有它的日志读出来是 null，policy 退回 `PolicyTuning.pressSlop` 和 `longPressMs`。v1 未发布，不升版本：v1 fixture 原地重新生成，样本里的一张快照带上 `touch`；它没有枚举和多态，`format-names.txt` 不变。
+- 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。
@@ -315,6 +324,7 @@ v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 f
 - **详细度记在 `screen/snapshot` 事件上，而不是快照里**（第 14 节的另一个选项）：动作和启动之后回读的屏不经过这条记录，它们的详细度由端口决定，runtime 只能猜，"在 FULL 屏上点一下、再在回读屏上按 ref 点要确认的控件"这条路径照样两边详细度不同。
 - **收回失败时 `handOff` 抛 `ScreenUnavailableException`**（第 15 节的方案 B，不加枚举值）：和交出没有落定时一样走 runtime 的 ERROR。要改 `ToolInteraction.handOff` 的语义；模型拿到的从"App 还留在用户屏幕上"变成一个异常类名；PolicyEngine 判的转交也从 REFUSED 变成 ERROR。
 - **只改 `details.handoff` 的值**（第 15 节）：工具只拿到 `HandoffResult`，FAILED 分不出交出失败和收回失败，写不出两个值；要分就得解析 `handoff/end` 的 detail 文字，或者让工具去读日志。
+- **屏幕的触摸参数单独记一种事件**（第 21 节的另一个选项）：新加一种 surface 事件，由 `PolicyContexts` 跟踪、并进 `PolicyContext`。要动 `core.agent`、端口和 `RecordingScreen`，复核时还得说清用哪一次的参数；放在快照上，判哪张屏就用哪张屏的参数。
 - **runtime 在内存里记每个快照的详细度**（第 14 节的另一个选项）：不进日志，要在 runtime 里复刻端口"回读按计划屏的详细度"的规则，进程重建后也没有了。
 - **在 `toolPostExecute` 拦截器里判新屏、剥结果**（第 16 节的另一个选项）：拦截器只看得到成品 `ToolResult`，要反向解析屏幕格式；截图那时已经进了 blob；拦截器还可能漏装或被重排。
 - **扣下时给工具一个不带标记的空快照，或者让 `snapshot()` 抛异常**（第 16 节）：空快照和真的空屏分不出来，工具和 wait 会据此下结论；抛异常时动作的结果连状态都丢了，模型也不知道屏幕被扣下。

@@ -55,7 +55,7 @@ internal class RulesEngine(
             step == Step.Unknown && intent.kind != IntentKind.READ -> Refusal.UNKNOWN_TOOL.verdict()
             step is Step.Confirmation -> confirm(cards.requested(call, step, intent), step, intent, ctx)
             step is Step.Key && step.key != SystemKey.ENTER -> Verdict.Allow
-            step is Step.Swipe && reading.inPlace(step) -> Refusal.SWIPE_IN_PLACE.verdict()
+            step is Step.Swipe && reading.inPlace(step, ctx.screen) -> Refusal.SWIPE_IN_PLACE.verdict()
             step is ScreenStep -> screenGate(step, ctx)?.verdict()
             step is Step.Launch -> launchGate(step)?.verdict()
             else -> null

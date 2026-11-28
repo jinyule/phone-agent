@@ -30,10 +30,12 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  * @property rowSwipeMin a sideways swipe at least this long on a list row may delete the row.
  * @property rowMinWidth list rows are at least this wide.
  * @property carouselMax scrollable areas lower than this are carousels: swiping them pages.
- * @property pressSlop a swipe that moves no farther than this, on each axis, is a tap and refused;
- *   one that ends within this of what it went down on is a press there ([PressRules.slop]). In
- *   screen coordinates like the other distances, not pixels: Android's 8 dp touch slop is 24 px at
- *   3× density, 22 across and 10 down on a 1080 × 2400 display; 24 is a little more.
+ * @property pressSlop the least slop of a swipe: one that moves no farther than the slop, on each
+ *   axis, is a tap and refused; one whose moves stay within it of what it went down on is a press
+ *   there ([PressRules.slop]). In screen coordinates like the other distances, not pixels. On a
+ *   screen that says how its display takes touches the slop is that display's touch slop on each
+ *   axis, widened for rounding, when that is more; without one it is this. Android's 8 dp touch
+ *   slop is 24 px at 3× density, 22 across and 10 down on a 1080 × 2400 display.
  * @property maxElements a screen with more elements and OCR lines than this is not read: actions on
  *   it and reading it are refused, since checking it would take too long.
  * @property maxScreenText a screen with more characters of text than this (names, values, hints,
@@ -43,8 +45,11 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  *   read.
  * @property totalsRead at most this many total labels ("合计", "实付" …) are read on a screen, best
  *   first; when more are shown and none of those has an amount after it, the amount is unclear.
- * @property longPressMs a swipe that presses is a long press when it lasts this long, in
- *   milliseconds ([PressRules.longPressMs]).
+ * @property longPressMs a swipe that presses may be a long press when it lasts this long, in
+ *   milliseconds, or the display's long-press time when that is shorter ([PressRules.longPressMs]).
+ * @property longPressMarginMs how much earlier than the long-press time a move must be sent to
+ *   count against a long press, since a busy view takes moves late, in milliseconds; less than
+ *   [longPressMs] ([PressRules.longPressMarginMs]).
  */
 public data class PolicyTuning(
     val labelMax: Int = 12,
@@ -63,6 +68,7 @@ public data class PolicyTuning(
     val maxDepth: Int = 100,
     val totalsRead: Int = 8,
     val longPressMs: Int = PressRules.DEFAULT_LONG_PRESS_MS,
+    val longPressMarginMs: Int = PressRules.DEFAULT_LONG_PRESS_MARGIN_MS,
 ) {
     init {
         for ((name, value) in lengths()) {
@@ -79,17 +85,24 @@ public data class PolicyTuning(
         for ((name, value) in durations()) {
             require(value in 1..MAX_DURATION_MS) { "PolicyTuning.$name must be in 1..$MAX_DURATION_MS, got $value" }
         }
+        require(longPressMarginMs in 0 until longPressMs) {
+            "PolicyTuning.longPressMarginMs must be in 0..${longPressMs - 1}, got $longPressMarginMs"
+        }
     }
 
-    /** When a swipe is a press, by [pressSlop] and [longPressMs]; `phone_swipe` uses the same rules. */
+    /**
+     * When a swipe is a press, by [pressSlop], [longPressMs] and [longPressMarginMs]; `phone_swipe`
+     * uses the same rules.
+     */
     public val press: PressRules
-        get() = PressRules(pressSlop, longPressMs)
+        get() = PressRules(pressSlop, longPressMs, longPressMarginMs)
 
     /**
      * Every threshold by its field name, in declaration order: what a run records (`policy/rules`),
      * so a replay can tell the values its verdicts were judged with.
      */
-    public fun byName(): Map<String, Int> = (lengths() + distances() + limits() + durations()).toMap()
+    public fun byName(): Map<String, Int> =
+        (lengths() + distances() + limits() + durations() + listOf("longPressMarginMs" to longPressMarginMs)).toMap()
 
     private fun lengths(): List<Pair<String, Int>> =
         listOf(
@@ -138,7 +151,8 @@ public data class PolicyTuning(
          * (policy-rules.md §6.1); a link with any control character, or with a scheme outside
          * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a
          * swipe that presses where it starts ([press]) is judged as every tap or long press it may
-         * be, unless the swipe itself asks more (§2).
+         * be, by the moves it sends and the touch slop and long-press time of the display it is on,
+         * unless the swipe itself asks more (§2).
          */
         public const val RULES_VERSION: Int = 9
 

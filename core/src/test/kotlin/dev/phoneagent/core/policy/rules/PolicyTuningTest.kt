@@ -41,7 +41,7 @@ class PolicyTuningTest {
 
     private val durations: Map<String, (Int) -> PolicyTuning> =
         mapOf(
-            "longPressMs" to { v -> PolicyTuning(longPressMs = v) },
+            "longPressMs" to { v -> PolicyTuning(longPressMs = v, longPressMarginMs = 0) },
         )
 
     @Test
@@ -67,8 +67,29 @@ class PolicyTuningTest {
     }
 
     @Test
-    fun `the press rules are the slop and long-press time configured`() {
-        assertEquals(PressRules(slop = 30, longPressMs = 500), PolicyTuning(pressSlop = 30, longPressMs = 500).press)
+    fun `the press rules are the slop, long-press time and margin configured`() {
+        assertEquals(
+            PressRules(slop = 30, longPressMs = 500, longPressMarginMs = 50),
+            PolicyTuning(pressSlop = 30, longPressMs = 500, longPressMarginMs = 50).press,
+        )
+    }
+
+    @Test
+    fun `the long-press margin is shorter than the long-press time, and may be none`() {
+        val errors =
+            listOf(-1, 400).map { v ->
+                assertThrows<IllegalArgumentException>("$v") { PolicyTuning(longPressMarginMs = v) }.message
+            }
+        assertEquals(
+            listOf(
+                "PolicyTuning.longPressMarginMs must be in 0..399, got -1",
+                "PolicyTuning.longPressMarginMs must be in 0..399, got 400",
+            ),
+            errors,
+        )
+        assertEquals(0, PolicyTuning(longPressMarginMs = 0).longPressMarginMs)
+        assertEquals(399, PolicyTuning(longPressMarginMs = 399).longPressMarginMs)
+        assertEquals(499, PolicyTuning(longPressMs = 500, longPressMarginMs = 499).longPressMarginMs)
     }
 
     @ParameterizedTest(name = "{0}")
@@ -146,6 +167,7 @@ class PolicyTuningTest {
             maxDepth = 101,
             totalsRead = 9,
             longPressMs = 401,
+            longPressMarginMs = 101,
         )
 
     @Test
@@ -168,6 +190,7 @@ class PolicyTuningTest {
                 "maxDepth" to 101,
                 "totalsRead" to 9,
                 "longPressMs" to 401,
+                "longPressMarginMs" to 101,
             ).toList(),
             changed.byName().toList(),
         )
@@ -175,6 +198,9 @@ class PolicyTuningTest {
         // data class's own text lists every field in declaration order.
         val declared = Regex("""(\w+)=""").findAll(changed.toString()).map { it.groupValues[1] }.toList()
         assertEquals(declared, changed.byName().keys.toList())
-        assertEquals(lengths.keys + distances.keys + limits.keys + durations.keys, PolicyTuning().byName().keys)
+        assertEquals(
+            lengths.keys + distances.keys + limits.keys + durations.keys + "longPressMarginMs",
+            PolicyTuning().byName().keys,
+        )
     }
 }

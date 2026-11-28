@@ -43,7 +43,8 @@
             "maxScreenText": 100000,
             "maxDepth": 100,
             "totalsRead": 8,
-            "longPressMs": 400
+            "longPressMs": 400,
+            "longPressMarginMs": 100
         }
     },
     "assembly": {

@@ -53,6 +53,10 @@ public enum class SurfaceKind {
  *   port read it at. Metadata for the runtime (a re-check reads its fresh screen at the detail of
  *   the screen the call was planned on); the screen format does not print it. Left out of the
  *   encoding when [SnapshotDetail.BRIEF], so a log without it reads as BRIEF.
+ * @property touch how the display takes touches when it was read ([TouchSurface]), filled in by
+ *   the port; `null` when the port does not know, and then the policy judges swipes by its own
+ *   bounds ([PressRules]). Metadata the screen format does not print; left out of the encoding
+ *   when `null`, so a log without it reads as `null`.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -67,6 +71,7 @@ public data class ScreenSnapshot(
     val flags: Set<ScreenFlag>,
     val fingerprint: String,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val detail: SnapshotDetail = SnapshotDetail.BRIEF,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val touch: TouchSurface? = null,
 ) {
     init {
         val duplicate =

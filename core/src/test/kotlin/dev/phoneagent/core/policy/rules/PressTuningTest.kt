@@ -54,8 +54,9 @@ class PressTuningTest {
 
     @Test
     fun `a wider slop makes a swipe that ends farther past the button a tap on it`() {
-        // 25 past the right edge: past the default slop of 24, within one of 32.
-        val past = swipe(50, 425, 125, 425, 300)
+        // Its last move (17 of 18 steps) is 25.6 past the right edge: past the default slop of 24,
+        // within one of 32.
+        val past = swipe(50, 425, 130, 425, 300)
         assertAll(
             { assertEquals(Verdict.Allow, defaults.decide(past, chat)) },
             { assertEquals(ConfirmReason.OUTWARD, rules(PolicyTuning(pressSlop = 32)).decide(past, chat).reason()) },
@@ -75,11 +76,27 @@ class PressTuningTest {
 
     @Test
     fun `a longer long-press time leaves a swipe held for 600 ms a tap`() {
-        // Still on the item at 400 ms: a long press by default, which may delete.
+        // Still on the item at 300 ms: a long press by default, which may delete.
         val held = swipe(50, 425, 95, 445, 600)
         assertAll(
             { assertEquals(ConfirmReason.DELETE, defaults.decide(held, list).reason()) },
             { assertEquals(Verdict.Allow, rules(PolicyTuning(longPressMs = 1000)).decide(held, list)) },
+        )
+    }
+
+    @Test
+    fun `a longer long-press margin makes a swipe held for 200 ms a long press`() {
+        // 400 less 300 is 100 ms: the swipe is still on the item then. By default it is let go
+        // before 300 ms, a tap on the row.
+        val held = swipe(50, 425, 95, 445, 200)
+        assertAll(
+            { assertEquals(Verdict.Allow, defaults.decide(held, list)) },
+            {
+                assertEquals(
+                    ConfirmReason.DELETE,
+                    rules(PolicyTuning(longPressMarginMs = 300)).decide(held, list).reason(),
+                )
+            },
         )
     }
 }

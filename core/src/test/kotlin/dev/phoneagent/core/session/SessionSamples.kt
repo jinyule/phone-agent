@@ -57,6 +57,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
@@ -302,7 +303,10 @@ object SessionSamples {
             HandoffEnded(prompt, HandoffResult.FAILED, detail = "moveTaskToDisplay failed"),
             PromptWithdrawn(prompt),
             ScreenObserved(call, snapshot),
-            ScreenObserved(null, snapshot.copy(ocr = null, pkg = null, activity = null)),
+            ScreenObserved(
+                null,
+                snapshot.copy(ocr = null, pkg = null, activity = null, touch = TouchSurface(1080, 2400, 24, 400)),
+            ),
             ScreenActed(
                 call,
                 SnapshotId("s1"),

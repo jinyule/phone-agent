@@ -8,7 +8,8 @@ import dev.phoneagent.core.tool.ScreenPresenter
 /**
  * `phone_swipe(x1, y1, x2, y2, durationMs)` (phase1 §5): a raw swipe between two points. One that
  * ends within [press]'s slop of where it starts is a tap or a long press ([PressRules.withinSlop]),
- * refused for `phone_tap`.
+ * refused for `phone_tap`. The tool has no screen, so its slop is [PressRules.slop]; the policy,
+ * which knows the display, refuses as many swipes or more.
  */
 internal class PhoneSwipeTool(
     presenter: ScreenPresenter,
@@ -36,7 +37,7 @@ internal class PhoneSwipeTool(
         val duration = args.integer("durationMs", DURATIONS, required = true)
         if (coordinates.size < POINT_ARGS.size || duration == null) return null
         val (from, to) = coordinates.chunked(2) { (x, y) -> Target.Point(x, y) }
-        val inPlace = press.withinSlop(from, to)
+        val inPlace = press.withinSlop(from, to, touch = null)
         if (inPlace) args.problem(IN_PLACE)
         return ScreenPlan(UiAction.Swipe(from, to, duration), on = null, done = "已从 ${from.shown()} 滑到 ${to.shown()}")
             .takeUnless { inPlace }
