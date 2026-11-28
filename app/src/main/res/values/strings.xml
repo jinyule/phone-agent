@@ -418,7 +418,7 @@
     <string name="setup_issue_accessibility_not_saved">The accessibility setting was not saved. Tap Probe again to try once more, or turn the service on by hand in the accessibility settings.</string>
     <string name="setup_issue_accessibility_off_by_user">The accessibility service was turned off. Turn it on again when you need it.</string>
     <string name="setup_agreement_title">Set up automatically</string>
-    <string name="setup_agreement_text">Tap Start and PhoneAgent sets itself up: once paired, it starts its enhanced service over wireless debugging; the enhanced service gives the app the permission to change secure settings; with it, the app turns on its own accessibility service, and turns it off and on again when the system leaves it stuck. If you turn the accessibility service off yourself, the app does not turn it back on.</string>
+    <string name="setup_agreement_text">Tap Start and PhoneAgent sets itself up: once paired, it starts its enhanced service over wireless debugging; the enhanced service gives the app the permission to change secure settings; with it, the app turns on its own accessibility service, and turns it off and on again when the system leaves it stuck. Doing so writes the whole list of accessibility services again, changing only the entry of PhoneAgent: a change another app makes to that list at that very moment may be lost. If you turn the accessibility service off yourself, the app does not turn it back on.</string>
     <string name="setup_retrying">Retrying…</string>
     <string name="setup_settings_unavailable">The system settings cannot be opened from here. Please open Settings yourself.</string>
     <string name="setup_mode_background_screen">Tasks run on a background screen, out of your way.</string>

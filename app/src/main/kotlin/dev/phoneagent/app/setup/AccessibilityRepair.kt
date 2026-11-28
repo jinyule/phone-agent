@@ -36,7 +36,9 @@ internal enum class RepairResult {
  * [RepairResult.REPAIRED], and nothing is written for it.
  *
  * It only ever writes our own entry, and the list as it is then: every other entry is kept as it
- * is, also one changed during the repair. Whatever way it ends, ours is put back when it is out by
+ * is, also one changed during the repair. The list is one setting, which the platform only lets
+ * be written whole: read, changed and written back, an edit another app makes between that read
+ * and that write is lost. Whatever way it ends, ours is put back when it is out by
  * the repair's doing (taken out, or put back and that was not kept): when no try binds it, and when
  * the repair is cut short (cancelled, or a read that throws). Put back and read back, then gone, it
  * was taken out by someone else (the user): it stays out ([RepairResult.LEFT_OUT]). A refused write

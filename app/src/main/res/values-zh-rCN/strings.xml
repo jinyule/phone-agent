@@ -416,7 +416,7 @@
     <string name="setup_issue_accessibility_not_saved">无障碍设置没有保存下来。点“重新探测”再试一次，或者在无障碍设置里手动打开。</string>
     <string name="setup_issue_accessibility_off_by_user">无障碍服务已被关闭，需要时可以重新打开。</string>
     <string name="setup_agreement_title">自动设置</string>
-    <string name="setup_agreement_text">点“开始”以后，PhoneAgent 会自己完成设置：配对以后，经无线调试启动增强服务；增强服务给本 App 授予“修改安全设置”的权限；本 App 用这个权限打开自己的无障碍服务，系统让它卡住时，会把它关掉再打开。你自己关掉无障碍服务以后，App 不会再把它打开。</string>
+    <string name="setup_agreement_text">点“开始”以后，PhoneAgent 会自己完成设置：配对以后，经无线调试启动增强服务；增强服务给本 App 授予“修改安全设置”的权限；本 App 用这个权限打开自己的无障碍服务，系统让它卡住时，会把它关掉再打开。关掉再打开时，会把整个无障碍服务列表重写一遍，只改 PhoneAgent 这一项；如果别的 App 恰好在同一时刻改了这个列表，那次改动可能被覆盖。你自己关掉无障碍服务以后，App 不会再把它打开。</string>
     <string name="setup_retrying">正在重试…</string>
     <string name="setup_settings_unavailable">打不开系统设置，请自己打开设置。</string>
     <string name="setup_mode_background_screen">任务在后台屏上执行，不占用你眼前的屏幕。</string>
