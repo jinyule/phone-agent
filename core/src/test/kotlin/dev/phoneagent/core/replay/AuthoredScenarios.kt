@@ -253,9 +253,8 @@ object AuthoredScenarios {
     /**
      * Opens WeChat cold while the helper does not confirm it restarted it (it has tasks elsewhere,
      * or the restart failed or could not be confirmed): the launch's outcome carries
-     * [OutcomeNote.NOT_RESTARTED], and the result tells the model the restart was not confirmed
-     * (WP14 D PR1 r1 S4, r2 M4). Guards the note through the log, the replayed port and the
-     * requests rebuilt from the log.
+     * [OutcomeNote.NOT_RESTARTED], and the result tells the model the restart was not confirmed.
+     * Guards the note through the log, the replayed port and the requests rebuilt from the log.
      */
     val COLD_LAUNCH_NOT_RESTARTED: AuthoredScenario =
         AuthoredScenario(

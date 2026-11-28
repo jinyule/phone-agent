@@ -17,7 +17,7 @@ import kotlin.math.min
  * windows found to show FLAG_SECURE content, whose snapshots say so for as long as a capture of
  * the window says so (each read captures a marked top window again).
  *
- * On the agent display a read that finds no window is not the screen yet (WP14 D7): it is made
+ * On the agent display a read that finds no window is not the screen yet: it is made
  * again every [ScreenTimings.noWindowPollMs] until a window shows, for [ScreenTimings.noWindowWaitMs]
  * in all, the reads' own time on [ScreenSystem.uptimeMs] included; still none then, the snapshot
  * carries [ScreenFlag.NO_WINDOW]. The main display is read once.

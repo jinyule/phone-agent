@@ -11,7 +11,7 @@ import dev.phoneagent.core.ports.SurfaceKind
  * (`ScreenSystem.start` passes the launch display id and whether a cold start is asked for), wait
  * for the expected app to reach the front, settle and read back at the detail of [base] (the latest
  * screen, `null` before any), and diff [base] with the screen after. An app is opened when the
- * top-most app window of the read back is its (WP14 D PR1 r3 T1): the wait only decides how long
+ * top-most app window of the read back is its: the wait only decides how long
  * to wait, and one whose top-most app window cannot be read is not confirmed; a failure names the
  * app on top of the read back. A start the helper did warm although a cold one was asked for
  * carries [OutcomeNote.NOT_RESTARTED], opened or not.
@@ -79,7 +79,7 @@ internal class LaunchRun(
         watch.awaitSettled(timings.settleCapMs)
         val readBack = parts.observer.readBack(host, geometry, before.detail)
         val after = readBack.snapshot
-        // The read after may have been made again while the display showed no window (WP14 D7):
+        // The read after may have been made again while the display showed no window:
         // its top-most app window is what counts, the one the wait above looked at too.
         val status =
             if (target is LaunchTarget.App && readBack.topApplication != target.packageName) {
@@ -122,7 +122,7 @@ internal class LaunchRun(
     /**
      * Whether [target] reached the front, [top] the package of the top-most app window now
      * ([ScreenReader.topPackage]). One with no package to wait for did once another app is known to
-     * be on top (WP14 D PR1 r3 T4): not a window whose package cannot be read, nor one under it.
+     * be on top: not a window whose package cannot be read, nor one under it.
      */
     private fun reached(
         target: LaunchTarget,
@@ -145,9 +145,9 @@ internal class LaunchRun(
         const val COLD_NOT_RESTARTED = "; a cold launch only clears its task, the process was not restarted"
 
         /**
-         * Added to a failed launch the helper started without confirming the cold restart asked for
-         * (WP14 §3.6): it does not tell the reasons apart, and the app's state may have outlived
-         * the launch, as the note of a done one says (WP14 D PR1 r3 T7).
+         * Added to a failed launch the helper started without confirming the cold restart asked for:
+         * it does not tell the reasons apart, and the app's state may have outlived the launch, as
+         * the note of a done one says.
          */
         const val STARTED_WARM =
             "; a restart of its process was not confirmed " +

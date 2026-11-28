@@ -172,7 +172,7 @@ core/src/test/resources/sessions/<scenario>/
 - `refused-and-moved`（Anthropic 协议）：三种不带新屏的结果各进一次下一个请求：按旧屏编号的坐标点按被拒绝（`call.stale_screen`），原地的滑动被当点按拒绝（`call.swipe_in_place`），这两次设备都没动；按最新一屏的 ref 点按时目标已经变了（`StaleRef` MOVED），设备也没动。
 - `confirm-send-approved`（OpenAI Responses）：外发要确认，用户批准，再复核重读的屏 S′。
 - `refused-finance-app`（Chat Completions）：打开金融 App 被硬拒绝，设备没动。
-- `cold-launch-not-restarted`（OpenAI Responses）：cold 启动没有确认进程已经重启，结果带 `OutcomeNote.NOT_RESTARTED`，状态行告诉模型没有确认重启、原来的状态可能还在（WP14 D PR1 r1 S4，r2 M4）；守护这条说明经过日志、回放的端口和从日志重建的请求。
+- `cold-launch-not-restarted`（OpenAI Responses）：cold 启动没有确认进程已经重启，结果带 `OutcomeNote.NOT_RESTARTED`，状态行告诉模型没有确认重启、原来的状态可能还在；守护这条说明经过日志、回放的端口和从日志重建的请求。
 - `anthropic-thinking`：Claude 路径，带 thinking 块和 compaction 块、服务端压缩设置、非默认的 maxOutputTokens 和档位。回复流到一半断网，同一步重试，断掉的前缀只给界面看；签名过期，默认恢复链写 `context/reasoning-dropped`，重试时去掉截止那条回复的 thinking。
 - `cart-cautious`、`cart-autonomous`：谨慎和自主两档下的 DELETE 和 SPEND（带金额）；自主档删除不问。
 - `steer-mid-reply`：回复流到一半被 steer 打断，前缀和 steer 进入下一个请求。authored 刺激带 `after`，就在回复流出的时候给出。

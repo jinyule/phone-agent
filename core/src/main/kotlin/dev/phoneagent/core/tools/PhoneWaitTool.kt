@@ -268,5 +268,5 @@ private fun normalize(text: String): String = text.filterNot(Char::isWhitespace)
 /** Whether the runtime withheld [snapshot] (policy-rules §6.4). */
 private fun withheld(snapshot: ScreenSnapshot): Boolean = ScreenFlag.WITHHELD in snapshot.flags
 
-/** Whether [snapshot] is of a display with no window to read (WP14 D7). */
+/** Whether [snapshot] is of a display with no window to read. */
 private fun noWindow(snapshot: ScreenSnapshot): Boolean = ScreenFlag.NO_WINDOW in snapshot.flags

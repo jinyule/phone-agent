@@ -22,7 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * are kept here (D13), with those muted for each Android task moved back here, and for each package
  * muted or unmuted through this display, what the helper last confirmed of its sound ([MuteState]).
  * A change of them and the helper calls it makes are one step under one lock, so what is recorded
- * follows the order the helper was asked in, whichever threads ask (WP14 r2 N-3); the calls are
+ * follows the order the helper was asked in, whichever threads ask; the calls are
  * made with the lock held. A helper call about them that fails is logged, not thrown: sound is not
  * worth failing a task for, and the helper restores every mute it set when it goes (its ledger).
  */

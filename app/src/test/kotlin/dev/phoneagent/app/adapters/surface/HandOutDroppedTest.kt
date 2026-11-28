@@ -27,8 +27,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A hand-out dropped by a caller off io cancelled while the helper moves the app (WP14 D PR1 r2
- * M7, wp04 N3): the app stays with the user, so the packages it took along are forgotten, as if
+ * A hand-out dropped by a caller off io cancelled while the helper moves the app: the app stays
+ * with the user, so the packages it took along are forgotten, as if
  * the user had opened it on the main display, and a later take-back does not mute them there. The
  * task moved and its packages are one answer of the helper, from one read of the task list: the
  * windows shown are not read, a package another task on the display had in that answer

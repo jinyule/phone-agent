@@ -634,7 +634,7 @@ class AndroidScreenTest {
     fun onTheAgentDisplayAColdLaunchThatFailsSaysOnlyWhatTheHelperDid() =
         runTest {
             // The helper tries to restart the process there; a start it did warm says the restart
-            // was not confirmed and the app's earlier state may still be there (WP14 D PR1 r3 T7).
+            // was not confirmed and the app's earlier state may still be there.
             show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher", displayId = 5)
             host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
             val screen = screen(displayId = 5)
@@ -676,7 +676,7 @@ class AndroidScreenTest {
             val refused = screen.launch(LaunchTarget.App("com.mail"))
 
             assertEquals(ActionOutcome.Status.Ok, warm.status)
-            // The model is told from the note that the restart was not confirmed (WP14 D PR1 r1 S4).
+            // The model is told from the note that the restart was not confirmed.
             assertEquals(setOf(OutcomeNote.NOT_RESTARTED), warm.notes)
             assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
             assertEquals(emptySet<OutcomeNote>(), refused.notes)

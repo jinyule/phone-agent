@@ -213,8 +213,8 @@ class AppsAndLaunchTest {
             assertTrue(text("app").startsWith("包名"), text("app"))
             for (cold in listOf(def.description, text("cold"))) {
                 assertTrue(cold.contains("清掉这个 App 的任务栈"), cold)
-                // Both displays (WP14 D9; wp04 r2 N7): no restart on the main display; the helper tries
-                // one on the agent display, and the result says when it is not confirmed (WP14 D PR1 r2 M4).
+                // Both displays: no restart on the main display; the helper tries
+                // one on the agent display, and the result says when it is not confirmed.
                 assertTrue(
                     cold.contains("主屏上不重启它的进程，后台屏上还会尝试重启（没有确认重启时，结果里会说明）"),
                     cold,

@@ -44,7 +44,7 @@ import java.io.IOException
  * judged in the move's block, so it counts for a caller cancelled meanwhile too; that caller still
  * gets its cancellation, not the refusal, nor a look at the main display that went unanswered.
  * An app that
- * stays with the user has its packages forgotten as for a dropped hand-out (WP14 D PR1 r2 M7b); one
+ * stays with the user has its packages forgotten as for a dropped hand-out; one
  * whose place is unknown keeps them. Once the helper moved it back, the app's packages are muted
  * again however the take-back ends, a cancellation included, even one that comes while the helper
  * moves it, unless that helper is no longer the connected one: the display, and the app on it, went

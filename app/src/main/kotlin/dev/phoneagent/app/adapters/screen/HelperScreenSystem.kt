@@ -9,7 +9,7 @@ import dev.phoneagent.privileged.StartResult as HelperStart
 
 /**
  * [ScreenSystem] for the agent display: [start] goes through the helper, which can start on a
- * display this app does not own and try to restart a process for a cold launch (WP14 §3.6); everything
+ * display this app does not own and try to restart a process for a cold launch; everything
  * else is [base]'s.
  *
  * The helper starts an app by name only, so an intent without one is first resolved to its default

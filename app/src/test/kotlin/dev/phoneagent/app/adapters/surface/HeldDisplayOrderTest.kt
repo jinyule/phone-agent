@@ -14,8 +14,7 @@ import kotlin.concurrent.thread
 
 /**
  * Two changes of one package's sound on a [HeldDisplay] from two threads, the second made while
- * the helper is still setting the first: what the display records is what the helper did last
- * (WP14 r2 N-3).
+ * the helper is still setting the first: what the display records is what the helper did last.
  */
 @RunWith(AndroidJUnit4::class)
 class HeldDisplayOrderTest {

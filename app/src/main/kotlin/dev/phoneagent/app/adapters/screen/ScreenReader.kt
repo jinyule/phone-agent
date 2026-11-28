@@ -227,7 +227,7 @@ internal object ScreenReader {
     /**
      * Package of the top-most application window on the display, or `null` when there is none or
      * its package cannot be read. An app under that window is not taken for the one on top: a
-     * launch is confirmed by this (WP14 D PR1 r2 M1), as by [TreeRead.topApplication].
+     * launch is confirmed by this, as by [TreeRead.topApplication].
      */
     fun topPackage(windows: List<AccessibilityWindowInfo>): String? =
         topApplicationWindow(contentWindows(windows))?.root?.packageName?.toString()

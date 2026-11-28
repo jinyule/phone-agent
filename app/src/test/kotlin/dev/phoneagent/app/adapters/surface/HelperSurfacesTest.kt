@@ -34,7 +34,7 @@ import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * The app's SurfaceManager over the helper (WP14 design §1, C2–C16; D11–D13): release, mutes,
+ * The app's SurfaceManager over the helper: release, mutes,
  * handoffs. How a task gets a display is in [HelperSurfacesDisplaysTest], the capability in
  * [SurfaceCapabilityTest].
  */
@@ -155,7 +155,7 @@ class HelperSurfacesTest {
     @Test
     fun releasingOneDisplayLeavesAPackageAnotherDisplayMutedSinceMuted() =
         runTest {
-            // WP14 r4 N2: com.mail runs on both tasks' displays (maxDisplays 2); t1's handoff lifted
+            // com.mail runs on both tasks' displays (maxDisplays 2); t1's handoff lifted
             // its mute and t2 muted it since. Released, t1 unmutes only what may still be off for it.
             val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
             connected()
@@ -367,7 +367,7 @@ class HelperSurfacesTest {
     @Test
     fun aMuteTheHelperAnsweredFalseIsReportedOnceTheDisplayIsLost() =
         runTest {
-            // WP14 D PR1 r1 B2: a false does not say the helper did not write (its appops command
+            // A false does not say the helper did not write (its appops command
             // may time out after the write), so the mute is reported whether it was written or not.
             val got =
                 listOf(false, true).map { written ->
@@ -520,8 +520,8 @@ class HelperSurfacesTest {
 
     /**
      * [task]'s app 77, com.mail muted, handed over by a caller on [io] or on another dispatcher
-     * that is cancelled while the helper reads which app is on top, before anything moves (WP14
-     * r4 N1). What the caller got, the moves asked for, and what is left.
+     * that is cancelled while the helper reads which app is on top, before anything moves. What
+     * the caller got, the moves asked for, and what is left.
      */
     private suspend fun TestScope.cancelledBeforeTheMove(callerOnIo: Boolean): String {
         val io = StandardTestDispatcher(testScheduler)

@@ -40,8 +40,8 @@ import dev.phoneagent.privileged.StartResult as HelperStart
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
  * launch for each answer of the helper, one covered by another app after it came and one under an
  * app window that cannot be read, links, HOME, touches without the helper or refused by it, a
- * refused click, typing no level could do; the effects of an app coming up on the main display
- * (WP14 C); the page of a display that shows no window (WP14 D7). Produced by the real port, in
+ * refused click, typing no level could do; the effects of an app coming up on the main display;
+ * the page of a display that shows no window. Produced by the real port, in
  * its [SpillWatch], over a fake helper; core's goldens pin how a tool result frames a reason and
  * an effect.
  */
@@ -94,7 +94,7 @@ class AgentDisplayReasonsGoldenTest {
             is ActionOutcome.Status.StaleRef -> "stale: ${status.reason.hint}"
         }
 
-    /** [outcome]'s status, then its notes when it has any (WP14 D PR1 r1 S4). */
+    /** [outcome]'s status, then its notes when it has any. */
     private fun describe(outcome: ActionOutcome): String =
         describe(outcome.status) + if (outcome.notes.isEmpty()) "" else "; notes ${outcome.notes}"
 
@@ -149,7 +149,7 @@ class AgentDisplayReasonsGoldenTest {
 
     /**
      * A launch whose app shows no window, and no event, until the read after the wait for it and
-     * the settle has been made again once (WP14 D PR1 r1 B3).
+     * the settle has been made again once.
      */
     private suspend fun TestScope.launchShownOnTheReadAgain(): ActionOutcome {
         val timings = ScreenTimings()

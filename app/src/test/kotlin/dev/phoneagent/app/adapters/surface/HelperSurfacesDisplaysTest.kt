@@ -23,9 +23,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * How a task gets an agent display from the app's SurfaceManager over the helper (WP14 design §1,
- * C2, C7): one per task up to the limit, and a reason when there is none. Release, mutes and
- * handoffs are in [HelperSurfacesTest].
+ * How a task gets an agent display from the app's SurfaceManager over the helper: one per task up
+ * to the limit, and a reason when there is none. Release, mutes and handoffs are in
+ * [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HelperSurfacesDisplaysTest {

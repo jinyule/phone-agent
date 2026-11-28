@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * A helper that comes while a mute is in flight on a display of the one before (WP14 D PR1 r2 M6,
- * wp04 N2): following it does not wait for the old helper's answer. What the displays lost with a
+ * A helper that comes while a mute is in flight on a display of the one before: following it
+ * does not wait for the old helper's answer. What the displays lost with a
  * helper that went leave muted is in [HelperSurfacesTest].
  */
 @RunWith(AndroidJUnit4::class)

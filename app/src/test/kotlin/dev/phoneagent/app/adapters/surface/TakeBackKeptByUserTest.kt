@@ -26,9 +26,9 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * A take-back that moves nothing and leaves the app with the user (WP14 D PR1 r2 M7b): cancelled
+ * A take-back that moves nothing and leaves the app with the user: cancelled
  * while its move waits for io, or refused by the helper while the app is still on top of the main
- * display, its caller cancelled meanwhile or not (r3 T2). As for a dropped hand-out
+ * display, its caller cancelled meanwhile or not. As for a dropped hand-out
  * ([HandOutDroppedTest]), the packages the hand-out took along are forgotten, and a later take-back
  * does not mute them on the main display. One after which it is unknown where the app is keeps
  * them, and the later take-back mutes them again.
@@ -165,7 +165,7 @@ class TakeBackKeptByUserTest {
     @Test
     fun aTakeBackTheHelperRefusedAsItsCallerWasCancelledForgetsTheAppsPackages() =
         runTest {
-            // WP14 D PR1 r3 T2 (Codex B2): the refusal comes back on io after the caller, off io,
+            // The refusal comes back on io after the caller, off io,
             // was cancelled, so the block's result is dropped as it ends.
             val got =
                 keptAfter { surfaces, ticket, _ ->
@@ -191,7 +191,7 @@ class TakeBackKeptByUserTest {
     @Test
     fun aTakeBackRefusedAfterWhichTheAppLeftTheMainDisplaysTopKeepsItsPackages() =
         runTest {
-            // WP14 D PR1 r3 T2 (wp04 U1): where the app is is unknown.
+            // Where the app is is unknown.
             val got =
                 keptAfter { surfaces, ticket, _ ->
                     val moves = helper.move
@@ -214,7 +214,7 @@ class TakeBackKeptByUserTest {
     @Test
     fun aTakeBackWhoseMoveTheHelperDoesNotAnswerKeepsItsPackages() =
         runTest {
-            // WP14 D PR1 r3 T2 (wp04 U2): the helper may have moved the app back.
+            // The helper may have moved the app back.
             val got =
                 keptAfter { surfaces, ticket, _ ->
                     helper.onCall = { call ->

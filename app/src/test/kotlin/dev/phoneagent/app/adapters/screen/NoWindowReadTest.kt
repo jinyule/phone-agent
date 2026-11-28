@@ -28,7 +28,7 @@ import org.robolectric.Shadows.shadowOf
 
 /**
  * A read of the agent display that finds no window is made again for a while, and the screen says
- * so when none shows (WP14 D7); the main display is read once. In virtual time.
+ * so when none shows; the main display is read once. In virtual time.
  */
 @RunWith(AndroidJUnit4::class)
 class NoWindowReadTest {
@@ -138,7 +138,7 @@ class NoWindowReadTest {
     @Test
     fun theTimeTheReadsTakeCountsTowardsTheWait() =
         runTest {
-            // WP14 D PR1 r1 S2: each read takes 400 ms on the uptime clock, and no virtual time.
+            // Each read takes 400 ms on the uptime clock, and no virtual time.
             var spent = 0L
             onRead = { spent += 400 }
             val system =
@@ -170,7 +170,7 @@ class NoWindowReadTest {
     @Test
     fun onlyBarsAreNoWindowWhileAWindowWithoutATreeIsOne() =
         runTest {
-            // Nit of WP14 D PR1 r1: a window that is no bar is a window even when its tree cannot be
+            // A window that is no bar is a window even when its tree cannot be
             // read (root null): its page has no element, and no NO_WINDOW.
             val strip = Rect(0, 0, GEOMETRY.width, 60)
             val barRoot = node("android.widget.FrameLayout", strip, "com.android.systemui")
@@ -227,7 +227,7 @@ class NoWindowReadTest {
     @Test
     fun aLaunchIsOpenedWhenTheReadAgainFindsItsAppOnTop() =
         runTest {
-            // WP14 D PR1 r1 B3: no event while the app comes up, so the wait for it ends without it;
+            // No event while the app comes up, so the wait for it ends without it;
             // the read after the settle finds no window, the next one finds what [shows] has.
             val timings = TIMINGS.copy(launchWaitMs = 1_000)
             val firstReadAfter = timings.launchWaitMs + timings.settleCapMs
@@ -260,9 +260,9 @@ class NoWindowReadTest {
     @Test
     fun aLaunchIsNotConfirmedByItsAppUnderAnAppWindowWhosePackageCannotBeRead() =
         runTest {
-            // WP14 D PR1 r2 M1: the window on top is an app's without a tree, over the launched app's;
+            // The window on top is an app's without a tree, over the launched app's;
             // it is there from the start (the wait for the app sees it), or only once the read after
-            // the settle is made again (Codex B3).
+            // the settle is made again.
             val timings = TIMINGS.copy(launchWaitMs = 1_000)
             val readAgain = timings.launchWaitMs + timings.settleCapMs + POLL_MS
             val ended =
@@ -289,9 +289,9 @@ class NoWindowReadTest {
     @Test
     fun aLaunchIsConfirmedOnlyByTheTopMostAppWindowOfTheReadAfter() =
         runTest {
-            // WP14 D PR1 r3 T1: the wait for the app sees it on top, then the read after finds an
-            // app window without a tree over it (Codex B1) or another app's window over it; or the
-            // only app window on top has no tree from the start (wp04 L1).
+            // The wait for the app sees it on top, then the read after finds an
+            // app window without a tree over it or another app's window over it; or the
+            // only app window on top has no tree from the start.
             val timings = TIMINGS.copy(launchWaitMs = 1_000)
             val cells = listOf("covered by an unreadable window", "covered by another app", "only an unreadable window")
             val ended =
@@ -449,7 +449,7 @@ class NoWindowReadTest {
                 "a poll as long as the wait" to { ScreenTimings(noWindowWaitMs = 100, noWindowPollMs = 100) },
                 "no poll" to { ScreenTimings(noWindowPollMs = 0) },
                 "no wait" to { ScreenTimings(noWindowWaitMs = 0) },
-                // WP14 D PR1 r1 S2: the default read deadline is the runtime's default re-check, 5 s.
+                // The default read deadline is the runtime's default re-check, 5 s.
                 "leaving the margin of the read deadline" to { ScreenTimings(noWindowWaitMs = 3_500) },
                 "into the margin of the read deadline" to { ScreenTimings(noWindowWaitMs = 3_501) },
                 "a read deadline the default wait does not fit" to { ScreenTimings(readDeadlineMs = 3_000) },

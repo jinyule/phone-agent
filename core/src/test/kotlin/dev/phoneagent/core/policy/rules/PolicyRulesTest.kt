@@ -142,7 +142,7 @@ class PolicyRulesTest {
             assertTrue(hint.any { it in '\u4e00'..'\u9fff' }, "${r.name} is not written in Chinese")
             // "主屏" is the user's display in the page header and the system prompt.
             assertFalse("主屏" in hint, "${r.name} says 主屏")
-            // Home fails on the agent display (WP14 D8): a way off a screen must work on either display.
+            // Home fails on the agent display: a way off a screen must work on either display.
             for (word in listOf("home", "桌面")) {
                 assertFalse(hint.contains(word, ignoreCase = true), "${r.name} says $word")
             }
@@ -154,7 +154,7 @@ class PolicyRulesTest {
 
     @Test
     fun `the own app's refusal offers no key, which its screen refuses, and an unreadable screen's keeps back`() {
-        // WP14 D PR1 r1 S3: the port refuses every key while the app's own window is on top.
+        // The port refuses every key while the app's own window is on top.
         val own = Refusal.OWN_APP.verdict().hintForModel
         val unreadable = Refusal.UNREADABLE_SCREEN.verdict().hintForModel
 

@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 /**
- * phone_wait on a display with no window to read ([ScreenFlag.NO_WINDOW], WP14 D PR1 r1 S1): a
+ * phone_wait on a display with no window to read ([ScreenFlag.NO_WINDOW]): a
  * text is not gone because nothing can be read, and a stable result says the page is still
  * unreadable.
  */
@@ -77,8 +77,7 @@ class WaitNoWindowTest {
     @Test
     fun `stable not met on a display with no window says it cannot be checked, not that the screen kept changing`() =
         runTest {
-            // WP14 D PR1 r2 M3: changes all along (wp04 N1, C1), or none before reads that take
-            // longer than the wait (Codex S1).
+            // Changes all along, or none before reads that take longer than the wait.
             val changing =
                 FakeScreen(noWindow).apply {
                     onAwaitChange = {
@@ -125,7 +124,7 @@ class WaitNoWindowTest {
     @Test
     fun `a hand-off that fails after a stable wait on a display with no window says when to end`() =
         runTest {
-            // WP14 D PR1 r3 T5 (Codex S2): the wait says not to wait again and to follow the page,
+            // The wait says not to wait again and to follow the page,
             // whose hand-off fails; its result does not only send the model back to observe.
             val screen = FakeScreen(noWindow)
             val context = FakeContext(screen, interaction = FakeInteraction(handoffResult = HandoffResult.FAILED))
@@ -182,7 +181,7 @@ class WaitNoWindowTest {
     @Test
     fun `a text that appears in the OCR of a display with no window is waited for, not a stable screen`() =
         runTest {
-            // WP14 D PR1 r3 T6 (Codex S3, wp04 N4): only stable says the screen settled there.
+            // Only stable says the screen settled there.
             val read = noWindow.copy(ocr = listOf(OcrLine("订单已完成", Bounds(100, 100, 600, 160))))
 
             val appeared = wait("""{"condition":"appear","text":"已完成","timeoutMs":1000}""", FakeScreen(read))

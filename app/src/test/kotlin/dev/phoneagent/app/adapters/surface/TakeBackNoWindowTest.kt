@@ -61,7 +61,7 @@ import org.junit.runner.RunWith
 
 /**
  * The runtime's look at the agent display after a take-back that succeeded, while the display
- * shows no window for a while (WP14 D PR1 r1 S2): its re-reads end within the runtime's re-check,
+ * shows no window for a while: its re-reads end within the runtime's re-check,
  * so the look is recorded, with the window when it came back in time and as a display with no
  * window when it did not.
  */

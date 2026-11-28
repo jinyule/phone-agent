@@ -161,7 +161,7 @@ class TakeBackTest {
             val surfaces = surfaces()
             val (_, ticket) = handedOver(surfaces)
             // Its window shows on the main display while the helper moves it back: still the
-            // handoff's, not opened there by the user (WP14 r2 N-3).
+            // handoff's, not opened there by the user.
             helper.onCall = { if (it == "moveTask 77 12") surfaces.shownOnMain("com.mail") }
 
             surfaces.takeBack(ticket)

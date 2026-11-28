@@ -70,7 +70,7 @@ class HeldDisplayMuteTest {
 
     @Test
     fun aMuteAnsweredFalseMayHaveMuted() {
-        // WP14 D PR1 r1 B2: the helper may have written before its command failed, whatever the
+        // The helper may have written before its command failed, whatever the
         // helper last confirmed.
         held.mute(CHAT)
         held.forget(CHAT)
@@ -85,7 +85,7 @@ class HeldDisplayMuteTest {
 
     @Test
     fun anUnmuteAnsweredFalseLeavesWhatTheHelperLastConfirmed() {
-        // WP14 r2 N-2: one confirmed muted may still be muted, one confirmed unmuted stays unmuted.
+        // One confirmed muted may still be muted, one confirmed unmuted stays unmuted.
         held.mute(CHAT)
         held.setAll(muted = false)
         held.mute(MAIL)

@@ -22,7 +22,7 @@ import dev.phoneagent.core.agent.LoopConfig
  *   then the frame is reported as unavailable.
  * @property snapshotsKept how many recent snapshots act(on = …) can still resolve refs against.
  * @property noWindowWaitMs how long a read of the agent display that finds no window is made again
- *   before the screen is given as one without a window (`ScreenFlag.NO_WINDOW`, WP14 D7): an app
+ *   before the screen is given as one without a window (`ScreenFlag.NO_WINDOW`): an app
  *   coming up, or a window list that lags a task's move; the reads' own time counts. At most
  *   [MAX_NO_WINDOW_WAIT_MS], so an action still ends within its tool's timeout, and at most
  *   [readDeadlineMs] less [NO_WINDOW_READ_MARGIN_MS].
@@ -30,7 +30,7 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property readDeadlineMs the shortest time a caller gives one snapshot of the display: the
  *   runtime's own look after an approval or a handoff (`LoopConfig.recheckScreenTimeoutMs`, whose
  *   default this is; a task with another one passes it here). A snapshot still reading the display
- *   again then is cancelled, and the runtime gets no screen (WP14 D PR1 r1 S2).
+ *   again then is cancelled, and the runtime gets no screen.
  */
 internal data class ScreenTimings(
     val quietMs: Long = 300,

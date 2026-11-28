@@ -20,9 +20,8 @@ import org.junit.runner.RunWith
 
 /**
  * A hand-out whose caller is cancelled after the helper said which app is on top, while the move's
- * block waits for io (WP14 D PR1 r1 B1), and a take-back cancelled while its move waits for io
- * (r2 M5): nothing moves. The cancellations before and during the moves are in
- * [HelperSurfacesTest] and [TakeBackTest].
+ * block waits for io, and a take-back cancelled while its move waits for io: nothing moves. The
+ * cancellations before and during the moves are in [HelperSurfacesTest] and [TakeBackTest].
  */
 @RunWith(AndroidJUnit4::class)
 class HandOutQueuedTest {

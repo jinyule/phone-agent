@@ -21,8 +21,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 /**
- * A cold launch that did not restart the app's process ([OutcomeNote.NOT_RESTARTED], WP14 D PR1
- * r1 S4) is told to the model from the log: the note is written with `screen/launch` and read
+ * A cold launch that did not restart the app's process ([OutcomeNote.NOT_RESTARTED]) is told to
+ * the model from the log: the note is written with `screen/launch` and read
  * back, and the request rebuilt from the log has the sentence that says so.
  */
 class AgentLoopLaunchNoteTest {

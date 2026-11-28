@@ -114,8 +114,8 @@ internal class HelperSurfaces(
      * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
      * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
      * again, which restores them from its ledger. A package is in it while the helper last
-     * confirmed it muted, did not answer the last call about it (WP14 r2 S4), or answered a mute
-     * of it with false (it may have written; WP14 D PR1 r1 B2), also after it was forgotten; one
+     * confirmed it muted, did not answer the last call about it, or answered a mute
+     * of it with false (it may have written), also after it was forgotten; one
      * confirmed unmuted is not, nor is one whose unmute was then answered false. Empty while a
      * helper is connected. For the UI to tell the user (D segment).
      */
@@ -342,7 +342,7 @@ internal class HelperSurfaces(
             val gone = held.goneUnless(helper?.pid, lostTasks)
             // A helper that starts restores whatever an earlier one left muted. Asked only while
             // none is connected: a mute in flight on another thread holds its display's lock until
-            // the old helper answers, and a new helper is not to wait for that (WP14 D PR1 r2 M6).
+            // the old helper answers, and a new helper is not to wait for that.
             leftMuted.value = if (helper == null) leftMuted.value + gone.flatMap { it.maybeMuted() } else emptySet()
             if (probeAgain && held.values.none { !it.gone }) {
                 probeAgain = false
