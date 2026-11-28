@@ -34,6 +34,17 @@ internal data class ToolServerSettings(
     val unattended: Boolean get() = confirm == Confirm.REFUSE
 }
 
+/** The port [text] names, when it is one the server listens on; `null` otherwise. */
+internal fun serverPort(text: String): Int? {
+    val port = text.trim().toIntOrNull() ?: return null
+    return try {
+        ToolServerConfig(port = port).port
+    } catch (ignoredOutOfRange: IllegalArgumentException) {
+        // Below 1024 or above 65535: the server refuses it.
+        null
+    }
+}
+
 /** What a computer's action that needs confirming gets. */
 @Serializable
 internal enum class Confirm {

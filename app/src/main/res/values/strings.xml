@@ -10,6 +10,7 @@
     <string name="nav_chat">Chat</string>
     <string name="nav_models">Models</string>
     <string name="nav_setup">Phone setup</string>
+    <string name="nav_computer">Computer</string>
 
     <!-- Model settings: state -->
     <string name="settings_loading">Loading the model settings…</string>
@@ -278,6 +279,31 @@
     <string name="toolserver_settings_broken">The computer settings cannot be read. Reset them on the Computer page.</string>
     <string name="toolserver_turn_off">Turn off</string>
     <string name="toolserver_allow">Allow again</string>
+    <string name="computer_title">Let a computer operate this phone</string>
+    <string name="computer_risk">While this is on and a computer is paired, an MCP client on that computer can run tasks on this phone: open apps, tap, type and read the screen, as the chat does. It reaches the phone over USB debugging (adb forward) and needs the paired token. Pair only a computer you control, and turn this off when you are done.</string>
+    <string name="computer_loading">Reading the computer settings…</string>
+    <string name="computer_reset">Reset the computer settings</string>
+    <string name="computer_switch">Computer connection</string>
+    <string name="computer_off">Off</string>
+    <string name="computer_port">Port on 127.0.0.1</string>
+    <string name="computer_port_hint">1024–65535. The computer forwards the same port with adb.</string>
+    <string name="computer_port_use">Use this port</string>
+    <string name="computer_port_invalid">The port must be a number from 1024 to 65535.</string>
+    <string name="computer_confirm">When the computer\'s task needs your confirmation</string>
+    <string name="computer_confirm_wait">Wait for me on the phone</string>
+    <string name="computer_confirm_refuse">Refuse at once</string>
+    <string name="computer_screenshots">Send screenshots to the computer</string>
+    <string name="computer_paired">A computer is paired.</string>
+    <string name="computer_unpaired_how">No computer is paired. Pair one from the computer over adb, or make a token here.</string>
+    <string name="computer_new_token">Make a new token</string>
+    <string name="computer_new_token_replaces">A new token replaces the paired one: the computer that uses it is disconnected.</string>
+    <string name="computer_cancel">Cancel</string>
+    <string name="computer_unpair">Unpair</string>
+    <string name="computer_token_title">The computer\'s token</string>
+    <string name="computer_token_once">Put it into the computer\'s MCP client now. It is shown only this once and is not kept on the phone.</string>
+    <string name="computer_token_done">Done</string>
+    <string name="computer_counts">Not served since the app started. Turned away: %1$d · dropped: %2$d · accepts failed: %3$d</string>
+    <string name="computer_storage">The change could not be saved. Try again.</string>
 
     <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">Phone setup is not finished: %1$s</string>

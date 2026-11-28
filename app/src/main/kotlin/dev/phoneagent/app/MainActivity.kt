@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,8 @@ import dev.phoneagent.app.ui.chat.ChatActions
 import dev.phoneagent.app.ui.chat.ChatScreen
 import dev.phoneagent.app.ui.chat.ChatViewModel
 import dev.phoneagent.app.ui.chat.MutedApps
+import dev.phoneagent.app.ui.computer.ComputerScreen
+import dev.phoneagent.app.ui.computer.ComputerViewModel
 import dev.phoneagent.app.ui.settings.ModelSettingsScreen
 import dev.phoneagent.app.ui.settings.ModelSettingsViewModel
 import dev.phoneagent.app.ui.setup.SetupBanner
@@ -54,19 +57,28 @@ class MainActivity : ComponentActivity() {
     private val settings: ModelSettingsViewModel by viewModels { ModelSettingsViewModel.Factory }
     private val chat: ChatViewModel by viewModels { ChatViewModel.Factory }
     private val setup: SetupViewModel by viewModels { SetupViewModel.Factory }
+    private val computer: ComputerViewModel by viewModels { ComputerViewModel.Factory }
 
-    /** Set by an intent that asks for the setup page ([EXTRA_OPEN_SETUP]); read by [AppRoot]. */
-    private val openSetup = mutableStateOf(false)
+    /** The page an intent asked for ([EXTRA_PAGE], [EXTRA_OPEN_SETUP]), until the tabs have opened it. */
+    private val asked = mutableStateOf<Destination?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) opened(intent)
+        // A recreated activity stays on the page the user was on.
+        if (savedInstanceState == null) asked.value = pageOf(intent)
         setContent {
             MaterialTheme {
-                AppRoot(chat, settings, setup, openSetup)
+                AppRoot(chat, settings, setup, computer, asked)
             }
         }
+    }
+
+    /** An intent asking for a page ([EXTRA_PAGE], [EXTRA_OPEN_SETUP]) opens it, also while the app is open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        asked.value = pageOf(intent)
     }
 
     /**
@@ -87,48 +99,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        opened(intent)
-    }
-
-    private fun opened(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true) openSetup.value = true
-    }
-
     companion object {
         /** An extra: `true` opens the setup page (the pairing notification's tap). */
         const val EXTRA_OPEN_SETUP: String = "dev.phoneagent.extra.OPEN_SETUP"
     }
 }
 
-/** The app's destinations, as tabs. */
-internal enum class Destination {
-    CHAT,
-    MODELS,
-    SETUP,
+/**
+ * The extra of an intent for [MainActivity] that names the page it opens: [PAGE_COMPUTER], or
+ * none (the page the app was on, the chat when it starts). [MainActivity.EXTRA_OPEN_SETUP] asks
+ * for the setup.
+ */
+internal const val EXTRA_PAGE = "dev.phoneagent.extra.PAGE"
+
+/** [EXTRA_PAGE] for the computer page. */
+internal const val PAGE_COMPUTER = "computer"
+
+private fun pageOf(intent: Intent?): Destination? =
+    when {
+        intent?.getStringExtra(EXTRA_PAGE) == PAGE_COMPUTER -> Destination.COMPUTER
+        intent?.getBooleanExtra(MainActivity.EXTRA_OPEN_SETUP, false) == true -> Destination.SETUP
+        else -> null
+    }
+
+/** The app's destinations, as tabs in this order, with their [label]s. */
+internal enum class Destination(
+    @param:StringRes val label: Int,
+) {
+    CHAT(R.string.nav_chat),
+    MODELS(R.string.nav_models),
+    SETUP(R.string.nav_setup),
+    COMPUTER(R.string.nav_computer),
 }
 
 /**
- * The shell: the chat with the task (where it opens), the model settings and the phone setup.
- * While the setup is not done, a banner on the chat says so and opens it. Back from the model
- * settings or the setup returns to the chat; back from the chat leaves the app. The keyboard
+ * The shell: the chat with the task (where it opens), the model settings, the phone setup and the
+ * computer page. While the setup is not done, a banner on the chat says so and opens it. A page
+ * [asked] for is opened, and [asked] cleared. Back from any page but the chat returns to the chat;
+ * back from the chat leaves the app. The keyboard
  * shrinks the page from below (the activity is `adjustResize`, the page pads for the IME), so the
- * composer rides on the keyboard while the tabs stay under the status bar. [openSetup] set to
- * `true` (an intent with [MainActivity.EXTRA_OPEN_SETUP]) goes to the setup once.
+ * composer rides on the keyboard while the tabs stay under the status bar.
  */
 @Composable
 private fun AppRoot(
     chat: ChatViewModel,
     settings: ModelSettingsViewModel,
     setup: SetupViewModel,
-    openSetup: MutableState<Boolean> = remember { mutableStateOf(false) },
+    computer: ComputerViewModel,
+    asked: MutableState<Destination?>,
 ) {
     var destination by rememberSaveable { mutableStateOf(Destination.CHAT) }
-    LaunchedEffect(openSetup.value) {
-        if (openSetup.value) {
-            destination = Destination.SETUP
-            openSetup.value = false
+    val page = asked.value
+    LaunchedEffect(page) {
+        if (page != null) {
+            destination = page
+            asked.value = null
         }
     }
     BackHandler(enabled = destination != Destination.CHAT) { destination = Destination.CHAT }
@@ -142,21 +167,13 @@ private fun AppRoot(
                     .imePadding(),
         ) {
             PrimaryTabRow(selectedTabIndex = destination.ordinal) {
-                Tab(
-                    selected = destination == Destination.CHAT,
-                    onClick = { destination = Destination.CHAT },
-                    text = { Text(stringResource(R.string.nav_chat)) },
-                )
-                Tab(
-                    selected = destination == Destination.MODELS,
-                    onClick = { destination = Destination.MODELS },
-                    text = { Text(stringResource(R.string.nav_models)) },
-                )
-                Tab(
-                    selected = destination == Destination.SETUP,
-                    onClick = { destination = Destination.SETUP },
-                    text = { Text(stringResource(R.string.nav_setup)) },
-                )
+                Destination.entries.forEach { tab ->
+                    Tab(
+                        selected = destination == tab,
+                        onClick = { destination = tab },
+                        text = { Text(stringResource(tab.label)) },
+                    )
+                }
             }
             when (destination) {
                 Destination.CHAT -> {
@@ -170,6 +187,10 @@ private fun AppRoot(
 
                 Destination.SETUP -> {
                     SetupDestination(setup)
+                }
+
+                Destination.COMPUTER -> {
+                    ComputerDestination(computer)
                 }
             }
         }
@@ -217,6 +238,12 @@ private fun ChatDestination(
         }
     MutedApps(muted)
     ChatScreen(view, actions, onModels)
+}
+
+@Composable
+private fun ComputerDestination(viewModel: ComputerViewModel) {
+    val page by viewModel.page.collectAsStateWithLifecycle()
+    ComputerScreen(page, viewModel)
 }
 
 @Composable

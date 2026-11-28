@@ -109,6 +109,12 @@ internal class ToolServerHub(
     suspend fun update(change: (ToolServerSettings) -> ToolServerSettings): Unit =
         withContext(io) { store.update(change) }
 
+    /** Pairs a new token made on the phone ([ToolServerStore.newToken]) on the IO dispatcher, and returns it. */
+    suspend fun newToken(): String = withContext(io) { store.newToken() }
+
+    /** Forgets the paired computer ([ToolServerStore.unpair]), on the IO dispatcher. */
+    suspend fun unpair(): Unit = withContext(io) { store.unpair() }
+
     /** Whether the server's setting is on; reads [store] first if it was not. */
     suspend fun settingOn(): Boolean = (loaded() as? ToolServerState.Loaded)?.settings?.enabled == true
 
