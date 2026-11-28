@@ -128,7 +128,7 @@ class ToolServerTest {
         return try {
             port to server.start(scope)
         } catch (taken: BindException) {
-            // The port was taken after freePort let it go: another port, unless this was the last try.
+            // The port may have been taken after freePort let it go: another port, unless this was the last try.
             if (tries == 1) throw taken
             startOwnBinding(rig, tries - 1)
         }
