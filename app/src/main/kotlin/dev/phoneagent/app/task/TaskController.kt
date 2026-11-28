@@ -228,7 +228,12 @@ internal class TaskController(
     private var runtime: TaskRuntime? = null
     private var stopping: TaskRuntime? = null
 
-    /** Counts the stops; a command sent before the latest one is dropped. */
+    /**
+     * Counts the stops; a command sent before the latest one is dropped. Each [stop] counts once,
+     * and so does a start the user cancels at its question (the commands sent while it was asked
+     * are dropped); a start cancelled by a stop is not counted again, so the commands sent after
+     * that stop start the task anew.
+     */
     private var stops = 0
 
     /** Whether the task's agent display was lost: the next command starts a new task. */
@@ -295,7 +300,8 @@ internal class TaskController(
      * the first cause it is stopped for). A new task's start is cancelled instead
      * ([StartQuestions.cancel]), as when the user cancels it, unless its session is being made
      * already: its question, if one is asked, is answered [StartOption.CANCEL], and none is asked
-     * after the stop. The next command continues the task.
+     * after the stop, and a command sent after the stop starts the task anew. Otherwise the next
+     * command continues the task.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
@@ -374,7 +380,7 @@ internal class TaskController(
      * Opens the task's next run (its first one when there is no task) and shows it; a stop that
      * came meanwhile stops it, and this returns once it is [Phase.Stopped]. A start cancelled (by
      * the user, or by a stop) opens nothing and shows no problem; the commands sent meanwhile are
-     * dropped.
+     * dropped, when a stop cancelled it only those sent before the stop.
      */
     private suspend fun opened(): TaskRuntime? {
         val known = session
@@ -415,8 +421,8 @@ internal class TaskController(
         } catch (
             @Suppress("SwallowedException") cancelled: StartCancelledException,
         ) {
-            // The user's answer, not a failure: no problem is shown.
-            stops++
+            // Not a failure: no problem is shown. The user's cancel counts as a stop; a stop counted itself.
+            if (pendingStop == null) stops++
             startCancelled = true
             return null
         } finally {

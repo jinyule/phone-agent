@@ -29,8 +29,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The chat's side of a question before a task starts: shown while it waits, answered from the chat
- * or cancelled by Stop; a cancelled start makes no task, drops the commands sent meanwhile and
- * gives the first one back. Where a task runs is shown while it runs on the main display.
+ * or cancelled by Stop; a cancelled start makes no task, drops the commands sent meanwhile (when
+ * Stop cancelled it, those sent before the stop only) and gives the first one back. Where a task
+ * runs is shown while it runs on the main display.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @RunWith(AndroidJUnit4::class)
@@ -136,6 +137,35 @@ class TaskStartQuestionTest {
             assertEquals("no question left to answer; the command comes back", TaskView(returned = "a"), afterStop)
             assertEquals("the next start asks", ask, next?.ask)
             assertEquals("and goes on", listOf(listOf("b")), made.map { it.run.followups })
+        }
+
+    /**
+     * A start that asks nothing (the app's today) and is stopped while it prepares; "b", sent after
+     * the stop and before the start ends, starts the next task. The launcher checks the start goes
+     * on before its session, as the app's does.
+     */
+    @Test
+    fun aCommandSentAfterAStopThatCancelsTheStartStartsTheNextTask() =
+        runTest(timeout = 10.seconds) {
+            val prepared = CompletableDeferred<Unit>()
+            var starts = 0
+            val tasks =
+                TaskController(backgroundScope, questions) {
+                    if (++starts == 1) prepared.await()
+                    questions.ensureGoing()
+                    FakeTask(plan = SurfacePlan.Main(reason = null)).also(made::add).started
+                }
+            tasks.send("a")
+            runCurrent()
+            tasks.stop()
+            tasks.send("b")
+            runCurrent()
+
+            prepared.complete(Unit)
+            runCurrent()
+
+            assertEquals("b goes to the next task", listOf(listOf("b")), made.map { it.run.followups })
+            assertEquals("a, whose start the stop cancelled, comes back", "a", tasks.view.value.returned)
         }
 
     @Test
