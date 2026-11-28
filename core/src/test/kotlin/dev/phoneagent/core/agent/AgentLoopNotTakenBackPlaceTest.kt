@@ -100,6 +100,7 @@ class AgentLoopNotTakenBackPlaceTest {
         surfaces: Surfaces,
         storage: InMemoryStoragePort = InMemoryStoragePort(),
         model: FakeChatModel = FakeChatModel(),
+        screen: ScriptedScreen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"), ScriptedScreen.snapshotOf("s2")),
     ): LoopHarness {
         val tool: Tool =
             when (path) {
@@ -111,7 +112,7 @@ class AgentLoopNotTakenBackPlaceTest {
             model,
             tools = listOf(tool),
             policy = if (path == Path.GATE) ScriptedPolicy(handOff) else ScriptedPolicy(),
-            screen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"), ScriptedScreen.snapshotOf("s2")),
+            screen = screen,
             surfaces = surfaces,
             storage = storage,
         )
@@ -126,8 +127,9 @@ class AgentLoopNotTakenBackPlaceTest {
     private suspend fun TestScope.played(
         path: Path,
         surfaces: Surfaces,
+        screen: ScriptedScreen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"), ScriptedScreen.snapshotOf("s2")),
     ): LoopHarness {
-        val harness = harness(path, surfaces, model = model(path))
+        val harness = harness(path, surfaces, model = model(path), screen = screen)
         val loop = harness.start()
         loop.followup(text("登录"))
         loop.answer(loop.awaitPrompt().promptId!!, UserReply.HandoffDone)
@@ -167,6 +169,29 @@ class AgentLoopNotTakenBackPlaceTest {
             val result = harness.resultOf(c1)
             assertEquals(ToolStatus.REFUSED, result.status)
             assertEquals(listOf(texts.handoffFailed, place.note(texts)), result.textParts())
+        }
+
+    @Test
+    fun `where the app is comes before the screen note when no screen can be read after the take-back`() =
+        runTest {
+            val parts =
+                Path.entries.associateWith { path ->
+                    val screen = ScriptedScreen(ScriptedScreen.snapshotOf("s1"))
+                    val surfaces =
+                        Surfaces {
+                            screen.unavailable = "display 7 gone"
+                            throw ScreenUnavailableException("display 7 gone")
+                        }
+                    played(path, surfaces, screen).resultOf(c1).textParts()
+                }
+
+            assertEquals(
+                mapOf(
+                    Path.TOOL to listOf(TOOL_NOT_TAKEN_BACK, texts.leftWithUser, texts.screenUnknown),
+                    Path.GATE to listOf(texts.handoffFailed, texts.leftWithUser, texts.screenUnknown),
+                ),
+                parts,
+            )
         }
 
     @Test
