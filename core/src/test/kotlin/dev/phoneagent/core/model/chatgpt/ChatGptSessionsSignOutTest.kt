@@ -544,6 +544,8 @@ class ChatGptSessionsSignOutTest {
         val wrong =
             listOf(
                 { SessionLimits(renewBefore = 0.seconds) },
+                { SessionLimits(renewRetry = 0.seconds) },
+                { SessionLimits(renewRetry = 2.seconds, renewRetryMax = 1.seconds) },
                 { SessionLimits(verify = 0.seconds) },
                 { SessionLimits(saveAttempts = 0) },
                 { SessionLimits(revokeAttempts = 0, revokePauses = emptyList()) },
@@ -554,6 +556,7 @@ class ChatGptSessionsSignOutTest {
             )
         wrong.forEach { assertThrows<IllegalArgumentException> { it() } }
         assertEquals(listOf(1.seconds, 2.seconds), SessionLimits().revokePauses)
+        assertEquals(1.seconds, SessionLimits(renewRetry = 1.seconds, renewRetryMax = 1.seconds).renewRetryMax)
     }
 }
 

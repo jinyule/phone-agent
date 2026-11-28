@@ -7,14 +7,20 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * Hands out access tokens of one process's sign-ins ([ChatGptSessions.secret]): the current one
  * when it is neither rejected nor due, else the outcome of the slot's one renewal, run in [scope].
+ * A renewal that keeps the tokens pauses the next ([Pause], on [time]); till then a due token
+ * still goes out while it is usable, was not refused and the client was not refused.
  */
 internal class TokenIssuer(
     private val refresher: Refresher,
     private val clock: WallClock,
+    private val time: TimeSource.WithComparableMarks,
     private val scope: CoroutineScope,
     private val limits: SessionLimits,
 ) {
@@ -30,6 +36,21 @@ internal class TokenIssuer(
         return when (outcome) {
             is Outcome.Failed -> throw outcome.failure.error()
             is Outcome.Issued -> if (slot.closing) throw Failure.Fixed.ENDED.error() else outcome.value
+            is Outcome.Kept -> kept(slot, outcome, rejected)
+        }
+    }
+
+    /** The kept token, unless a sign-out began or it is the one the caller had [rejected]. */
+    private fun kept(
+        slot: SessionSlot,
+        outcome: Outcome.Kept,
+        rejected: SecretValue?,
+    ): SecretValue {
+        val value = outcome.value
+        return when {
+            slot.closing -> throw Failure.Fixed.ENDED.error()
+            value == null || value.value == rejected?.value -> throw outcome.failure.error()
+            else -> value
         }
     }
 
@@ -74,7 +95,8 @@ internal class TokenIssuer(
 
     /**
      * Due: [rejected] or the token the API refused ([SessionSlot.refused]) is the current token,
-     * the clock is before its issue, or it expires within the margin ([SessionLimits]).
+     * the clock is before its issue, or it expires within the margin ([SessionLimits]). A due token
+     * is renewed unless the slot's [Pause] for it holds.
      */
     private fun signedIn(
         slot: SessionSlot,
@@ -86,22 +108,38 @@ internal class TokenIssuer(
         val margin = minOf(limits.renewBefore.inWholeMilliseconds, (tokens.expiresAtMs - tokens.issuedAtMs) / 2)
         val refusedNow = tokens.accessToken == rejected?.value || tokens.accessToken == slot.refused
         val due = refusedNow || now < tokens.issuedAtMs || now >= tokens.expiresAtMs - margin
+        val pause = slot.pause?.takeIf { it.token == tokens.accessToken && it.until.hasNotPassedNow() }
         return when {
             !tokens.plan -> Step.Now(Outcome.Failed(Failure.Fixed.PLAN))
-            due -> Step.Wait(renew(slot, record))
-            else -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken)))
+            !due -> Step.Now(Outcome.Issued(SecretValue(tokens.accessToken)))
+            pause == null -> Step.Wait(renew(slot, record))
+            else -> Step.Now(kept(slot, tokens, pause.failure))
         }
     }
 
     /**
-     * Starts the slot's one renewal, which spends a refusal ([SessionSlot.refused]); called holding
-     * [SessionSlot.state], which also orders its settling after this.
+     * What keeping [tokens] after [failure] comes to: the current token may still go out while it
+     * is usable, unless the API refused it ([SessionSlot.refused]) or the token endpoint refused
+     * the client ([Failure.Fixed.CLIENT]: its tokens are not used until a renewal goes through).
+     */
+    private fun kept(
+        slot: SessionSlot,
+        tokens: TokenSet,
+        failure: Failure,
+    ): Outcome.Kept {
+        val usable =
+            failure != Failure.Fixed.CLIENT && tokens.accessToken != slot.refused && tokens.usableAt(clock.nowMs())
+        return Outcome.Kept(if (usable) SecretValue(tokens.accessToken) else null, failure)
+    }
+
+    /**
+     * Starts the slot's one renewal; called holding [SessionSlot.state], which also orders its
+     * settling after this.
      */
     private fun renew(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
     ): Deferred<Outcome> {
-        slot.refused = null
         val renewal =
             scope.async {
                 var settled = false
@@ -133,8 +171,13 @@ internal class TokenIssuer(
             }
 
             is Refreshed.Kept -> {
-                slot.saved(refreshed.record, attempts = 1)
-                Outcome.Failed(refreshed.failure)
+                val tokens = refreshed.record.tokens
+                slot.pause = Pause(tokens.accessToken, time.markNow() + paused(refreshed.failure), refreshed.failure)
+                if (slot.saved(refreshed.record, attempts = 1)) {
+                    kept(slot, tokens, refreshed.failure)
+                } else {
+                    Outcome.Failed(refreshed.failure)
+                }
             }
 
             is Refreshed.Ended -> {
@@ -154,13 +197,28 @@ internal class TokenIssuer(
     private suspend fun renewed(
         slot: SessionSlot,
         record: SessionRecord.SignedIn,
-    ): Outcome =
-        when {
+    ): Outcome {
+        slot.refused = null
+        return when {
             !slot.saved(record, limits.saveAttempts) -> Outcome.Failed(Failure.Fixed.STORAGE)
             !record.tokens.plan -> Outcome.Failed(Failure.Fixed.PLAN)
             !record.tokens.usableAt(clock.nowMs()) -> Outcome.Failed(Failure.Fixed.LATE)
             else -> Outcome.Issued(SecretValue(record.tokens.accessToken))
         }
+    }
+
+    /**
+     * How long no renewal starts after one that kept the tokens: [SessionLimits.renewRetry], or what
+     * a 429 asked, kept within [SessionLimits.renewRetry] to [SessionLimits.renewRetryMax].
+     */
+    private fun paused(failure: Failure): Duration {
+        val asked = if (failure is Failure.RateLimited) failure.retryAfterMs else null
+        return if (asked == null) {
+            limits.renewRetry
+        } else {
+            asked.milliseconds.coerceIn(limits.renewRetry, limits.renewRetryMax)
+        }
+    }
 }
 
 /** Whether these tokens may be used at [nowMs]: not before their issue, and before they expire. */

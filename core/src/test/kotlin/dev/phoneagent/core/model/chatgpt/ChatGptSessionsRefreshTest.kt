@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * [ChatGptSessions.secret] and renewal: when a token goes out, when
@@ -321,12 +323,15 @@ class ChatGptSessionsRefreshTest {
                     sessions.token(rejected = "test-access-1")
                 }.detail(),
             )
+            // Each renewal that keeps the tokens pauses the next for 30 s.
+            delay(30.seconds)
             val limited =
                 assertInstanceOf(
                     ModelError.RateLimited::class.java,
                     failure { sessions.token(rejected = "test-access-1") },
                 )
             assertEquals(7000L, limited.retryAfterMs)
+            delay(30.seconds)
             val refused =
                 assertInstanceOf(ModelError.Server::class.java, failure { sessions.token(rejected = "test-access-1") })
             assertEquals(400, refused.status)

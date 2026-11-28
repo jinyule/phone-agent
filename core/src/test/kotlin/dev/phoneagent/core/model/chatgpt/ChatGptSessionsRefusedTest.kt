@@ -2,16 +2,20 @@
 
 package dev.phoneagent.core.model.chatgpt
 
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * [ChatGptSessions.refused]: the token a plan request last sent before it ended with a 401 is
@@ -117,6 +121,27 @@ class ChatGptSessionsRefusedTest {
             assertEquals("test-access-2", renewing.await())
             assertEquals("test-access-2", sessions.token())
             assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+        }
+
+    @Test
+    fun `a refusal holds through a renewal that kept the tokens, and the token is renewed after the pause`() =
+        runTest {
+            vault.put(ref, signedIn(1))
+            tokens.refreshReplies += { TokenReply.Refused("slow_down", 429, null) }
+            tokens.refreshReplies += { granted(2) }
+            val sessions = sessions()
+            assertEquals("test-access-1", sessions.token())
+            sessions.refused(ref, SecretValue("test-access-1"))
+            assertInstanceOf(ModelError.RateLimited::class.java, failure { sessions.token() })
+            assertInstanceOf(
+                ModelError.RateLimited::class.java,
+                failure { sessions.token() },
+                "not handed out during the pause",
+            )
+            assertEquals(listOf("test-refresh-1"), tokens.refreshed)
+            delay(30.seconds)
+            assertEquals("test-access-2", sessions.token())
+            assertEquals(listOf("test-refresh-1", "test-refresh-1"), tokens.refreshed)
         }
 
     @Test

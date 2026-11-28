@@ -5,6 +5,7 @@ import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.sync.Mutex
 import java.io.IOException
+import kotlin.time.ComparableTimeMark
 
 /** A record as [SessionSlot] sees it: [Present], or [Failed] to be had. */
 internal sealed interface View {
@@ -26,7 +27,26 @@ internal sealed interface Outcome {
     class Failed(
         val failure: Failure,
     ) : Outcome
+
+    /**
+     * The tokens were kept and the renewal came to [failure]: [value] is the current token when it
+     * may still go out, to any caller but one that had it [rejected][TokenIssuer.issued].
+     */
+    class Kept(
+        val value: SecretValue?,
+        val failure: Failure,
+    ) : Outcome
 }
+
+/**
+ * After a renewal of [token] that kept the tokens: no renewal of it starts before [until], and
+ * what is due meanwhile comes to [failure] (or the token itself, as [Outcome.Kept]).
+ */
+internal class Pause(
+    val token: String,
+    val until: ComparableTimeMark,
+    val failure: Failure,
+)
 
 /**
  * The in-process state of one session ref. [state] guards everything here and every vault
@@ -50,9 +70,13 @@ internal class SessionSlot(
     /**
      * The access token a plan request last sent before it ended with a 401
      * ([ChatGptSessions.refused]), set only while it was the [cached] one: while it is the current
-     * one, the next hand-out renews first. The next renewal to start clears it.
+     * one, it does not go out, and the next hand-out renews first. A renewal that brings new
+     * tokens clears it; one that keeps them does not.
      */
     var refused: String? = null
+
+    /** Set by the last renewal that kept the tokens; holds only while its token is the current one. */
+    var pause: Pause? = null
 
     /** Set from the start of a sign-out until a sign-in commits or the sign-out fails: no token goes out. */
     @Volatile
