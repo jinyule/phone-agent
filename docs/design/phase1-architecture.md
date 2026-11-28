@@ -902,6 +902,26 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 
   所以断线以后会停止这次运行、撤回确认卡，调用记 CANCELLED。
 
+**手机上的服务**（`app.server`）
+- **电脑页**（"电脑"标签）：开关和它的风险说明；端口（1024–65535，默认 29470）；需要确认的动作"在手机上等我确认"还是"直接拒绝"；给电脑发截图（默认开）；服务器的状态；配对（生成新令牌、取消配对）；应用启动以来没处理的连接数。设置在 `filesDir/toolserver/settings.json`，读不了时页面只给"重置"，服务器不监听。
+- **前台服务** `ToolServerService`（specialUse）：前台服务不能从后台启动，所以只从可见的页面拉起，也就是打开开关时，或 App 打开时设置是开的；不开机自启。通知写着服务器在做什么，带"关闭"，暂停时多一个"允许继续"。设置一关，服务就停。
+- **ToolServerHub**（一个进程一个）按设置和配对运行服务器：设置开着、读得了、配了对才监听。
+  - 改端口、改截图、配对、取消配对都会重启：所有连接断开，电脑任务以 SHUTDOWN 结束。确认方式不用重启，每个电脑任务打开时读一次。
+  - 每次启动有自己的审计（`filesDir/mcp/audit.jsonl`）、任务和服务器；关的顺序是服务器、任务、审计。
+  - 端口被占时状态是"端口被占"，提示到电脑页换一个。App 找无线调试端口时跳过服务器正在用的端口。
+- **配对**：令牌通常由电脑上的 `scripts/toolserver.sh` 生成，经 shell 专用的 provider `${applicationId}.toolserver`（只回答 uid 2000）交给手机的只有它的 SHA-256，存在 `noBackupFilesDir/toolserver/token.sha256`。provider 的方法：
+  - `status`：`state`、`enabled`、`paired`、`serving`（服务在不在跑，重启中也算）、`port`；
+  - `pair`：参数是 64 位小写十六进制的摘要，回 `result`：`ok`、`invalid_digest` 或 `storage`；
+  - `unpair`：回 `ok` 或 `storage`。
+
+  provider 是在后台被调起的，只改摘要，不开服务。设置开着、`serving` 是 false 时，脚本用 `am start` 打开 App 的电脑页（extra `dev.phoneagent.extra.PAGE=computer`），App 打开时把服务拉起来。电脑页也能生成令牌：只显示一次，对话框禁止截屏。日志只记方法名、结果和 uid，令牌和摘要都不进 logcat。
+- **debug 构建**另有 `${applicationId}.debug.toolserver`（DUMP 权限，也只回答 uid 2000）：`enable`、`disable`、`confirm`（`wait` 或 `refuse`）、`settings`；`enable` 写成功、服务没在跑时多回一个 `needs_ui`。release 里没有。
+- **任务槽**：手机只有一个任务槽，App 的任务和电脑任务共用（`TaskController`）。
+  - 电脑的调用来时槽空着，电脑任务就拿到槽，出现在对话页：轨迹卡、确认卡、停止按钮都和 App 的任务一样。槽被 App 的任务占着时，这个调用回"手机上正在进行另一个任务"。
+  - 在对话页或通知里停止电脑任务，就是暂停服务器：之后的调用都回"已暂停"，直到用户点"允许继续"。
+  - 用户在手机上发命令时，先暂停电脑任务、等它结束，再开 App 的任务；命令不进电脑任务。
+  - 电脑任务有调用在排队或在跑时，服务拿 partial wake lock，任务每变一次就续期，时长是等手机上的用户的上限（默认 5 分钟）再加 10 分钟；等电脑的下一个调用时不拿，手机可以睡。
+
 用途：
 - PC 上的 coding agent 可以直接驱动手机；
 - `eval/` 的 PC harness 通过它批量跑任务；
