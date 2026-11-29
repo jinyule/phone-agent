@@ -19,8 +19,11 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class UsbStartScriptTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val template =
-        context.resources.openRawResource(R.raw.start_helper).use { it.readBytes().toString(Charsets.UTF_8) }
+    private val template = raw(R.raw.start_helper)
+    private val commandTemplate = raw(R.raw.start_helper_command)
+
+    private fun raw(id: Int): String =
+        context.resources.openRawResource(id).use { it.readBytes().toString(Charsets.UTF_8) }
 
     /** The template filled in for another package, so every name the app fills in can be told apart. */
     private val rendered = UsbStartScript.render(template, OTHER_PACKAGE)
@@ -110,29 +113,51 @@ class UsbStartScriptTest {
         }
     }
 
-    /** Every command is in a function the last line calls: a copy cut short runs nothing. */
+    /**
+     * The script is one group that ends on the last line, which calls the function holding every
+     * command: a copy cut short anywhere runs nothing. Only the last line is [LAST_LINE].
+     */
     @Test
     fun nothingRunsBeforeTheLastLine() {
         val outside = rendered.lines().filter { it.isNotBlank() && !it.startsWith("#") && !it.first().isWhitespace() }
         assertEquals(
-            listOf("fail() {", "}", "new_pid() {", "}", "runs() {", "}", "start_helper() {", "}", "start_helper"),
+            listOf("{", "fail() {", "}", "new_pid() {", "}", "runs() {", "}", "start_helper() {", "}", LAST_LINE),
             outside,
         )
-        assertTrue(rendered.endsWith("\nstart_helper\n"))
+        assertTrue(rendered.endsWith("\n$LAST_LINE\n"))
+        assertEquals(1, rendered.lines().count { it == LAST_LINE })
     }
 
     @Test
-    fun theCommandCopiesTheScriptFromTheAppToTheShellAndRunsIt() {
+    fun theCommandCopiesTheScriptFromTheAppAndRunsTheCopyOnlyWhenItIsWhole() {
+        val copy = "/data/local/tmp/pa-start.sh"
         assertEquals(
-            "adb shell \"content read --uri content://$OTHER_PACKAGE.helper/start-helper.sh" +
-                " > /data/local/tmp/pa-start.sh && sh /data/local/tmp/pa-start.sh\"",
-            UsbStartScript.command(OTHER_PACKAGE),
+            "adb shell \"content read --uri content://$OTHER_PACKAGE.helper/${UsbStartScript.SCRIPT_PATH} > $copy; " +
+                "if grep -qxF '$LAST_LINE' $copy; then sh $copy; " +
+                "else echo 'start-helper: copying the script failed' >&2; exit 1; fi\"",
+            UsbStartScript.command(commandTemplate, OTHER_PACKAGE),
         )
+        assertEquals(
+            UsbStartScript.command(commandTemplate, context.packageName),
+            UsbStartScript(context).command(),
+        )
+    }
+
+    /** Within its double quotes, cmd.exe, PowerShell, bash and zsh change nothing. */
+    @Test
+    fun theCommandReadsTheSameInEveryComputerShell() {
+        val command = UsbStartScript.command(commandTemplate, OTHER_PACKAGE)
+        val quoted = command.removePrefix("adb shell \"").removeSuffix("\"")
+        assertEquals("", quoted.filter { it in "\"$`%!^\\" })
+        assertTrue("ASCII only", commandTemplate.all { it.code < ASCII_END })
     }
 
     private companion object {
         const val OTHER_PACKAGE = "org.example.agent"
         const val ASCII_END = 128
+
+        /** The script's last line, which the command looks for in the copy. */
+        const val LAST_LINE = "start_helper; }"
 
         val HEX_64 = Regex("[0-9a-fA-F]{64}")
 

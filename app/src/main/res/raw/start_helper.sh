@@ -1,8 +1,8 @@
 # Starts the enhanced service of PhoneAgent (its shell-uid helper) on this phone, for phones
 # without wireless debugging. The app gives this script to the shell only. With the phone on USB
 # and USB debugging allowed, run on a computer the command the app shows: it copies this script
-# from the app into a directory of the shell and runs it there. Run it again after every restart
-# of the phone.
+# from the app into a directory of the shell and runs the copy there, if it ends in this script's
+# last line. Run it again after every restart of the phone.
 #
 # This script holds no secret. The one-time nonce is made here, on the phone, when the script
 # runs, and reaches the helper only through a pipe. Every shell process on the phone can read the
@@ -10,11 +10,13 @@
 # ever an argument of the shell's builtin echo, never of another program. Arming the app (step 3)
 # passes only its SHA-256; the helper hands the nonce itself to the app.
 #
-# Everything is in functions that the last line calls, so a copy cut short runs nothing.
+# The whole script is one group, from the { below to the last line: the shell runs a group only
+# once it has read all of it, so a copy cut short anywhere is a syntax error and runs nothing.
 #
 # Exit status: 0 the app admitted the helper this script started; 1 it did not (the reason is
 # printed).
 
+{
 fail() {
   echo "start-helper: $*" >&2
   exit 1
@@ -97,4 +99,4 @@ start_helper() {
   fail "the app did not admit the helper after 40 checks ($status); its log: $log"
 }
 
-start_helper
+start_helper; }

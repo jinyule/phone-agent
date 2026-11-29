@@ -23,17 +23,18 @@
 
    `HelperHandoffProviderTest` 钉住：非 shell、写模式、别的路径各一格，shell 读到的就是渲染结果。
 
-2. **界面给的命令**（`UsbStartScript.command`）：
+2. **界面给的命令**（`UsbStartScript.command`，手机上那部分在 `res/raw/start_helper_command.txt`）：
 
    ```
-   adb shell "content read --uri content://dev.phoneagent.helper/start-helper.sh > /data/local/tmp/pa-start.sh && sh /data/local/tmp/pa-start.sh"
+   adb shell "content read --uri content://dev.phoneagent.helper/start-helper.sh > /data/local/tmp/pa-start.sh; if grep -qxF 'start_helper; }' /data/local/tmp/pa-start.sh; then sh /data/local/tmp/pa-start.sh; else echo 'start-helper: copying the script failed' >&2; exit 1; fi"
    ```
 
    - `/data/local/tmp` 只有 shell 和 root 能写。从复制到执行这段时间，能改这份副本的只有本来就是 shell 的进程，不构成提权；
-   - 双引号在 cmd.exe、PowerShell、bash/zsh 里都能用；
+   - 副本里有脚本的最后一行才执行。AOSP 的 `Content.java` 失败时（比如找不到 provider）接住异常、打印 "Error while accessing provider" 后照样以 0 退出【读源码推理】，重定向已经把副本建成了空文件或半截，所以不能靠 `&&`；这时命令说明复制失败，以 1 退出；
+   - 双引号在 cmd.exe、PowerShell、bash/zsh 里都能用：引号里没有 `"`、`$`、反引号、`%`、`!`、`^`、`\`（`UsbStartScriptTest` 钉住）；
    - 副本留在 `/data/local/tmp`，里面没有秘密，下次执行时覆盖。
 
-3. **复制断在半截时一条命令也不跑**：模板里的命令都在函数里，最后一行才调用。副本不完整时，shell 要么遇到语法错误，要么缺了最后那行调用（`UsbStartScriptTest` 钉住这种布局；主机测试 `scripts/test/usb-start-script-test.sh` 在每一行末尾和每一行中间截断副本，在假命令上跑，确认一条命令也没执行）。
+3. **复制断在半截时一条命令也不跑**：命令不执行缺了最后一行的副本；副本被直接拿去跑也一样：整个脚本是一个 `{ … }` 命令组，从模板开头的 `{` 到最后一行 `start_helper; }`，shell 读完整个组才执行，断在任何地方都是语法错误。命令都在函数里，最后一行才调用（`UsbStartScriptTest` 钉住这种布局，以及只有最后一行是 `start_helper; }`）。主机测试 `scripts/test/usb-start-script-test.sh` 在假命令上跑：在每一行末尾、每一行中间、最后一行的每个字节截断副本，经命令跑时只执行了 `content` 和 `grep`、以 1 退出并说明复制失败，直接跑时一条命令也没执行（假命令里有每个函数名和最后一行的每个前缀）；`content` 失败但以 0 退出（空副本）时同样以 1 退出。
 
    **只认这一次拉起的助手**：App 报的状态要正好是 `CONNECTED`，pid 要是不以 0 开头的数字；拉起前正在运行的同名进程的 pid、拉起前 App 报的 pid（那个助手可能已经退出、App 还没收到死亡通知）都不算；查状态时这个 pid 的同名进程要正在运行。否则接着等。认的是 pid，不是本次预约：拉起的助手恰好分到拉起前 App 报的那个 pid 时，脚本会报失败而不会误报成功。拉起的助手被 App 拒绝后会退出，第 6 次查状态起，已经没有新的助手进程就不再等。手机上缺 `sha256sum` 或 `pidof` 时，在预约之前就说明缺什么。主机测试覆盖这些情形，CI 上用 mksh（Android 的 shell）跑。
 
@@ -42,7 +43,7 @@
 5. **还没在设备上确认的**（接上界面时在模拟器上实测）：
    - 目标系统的 `content` 命令有 `read`，能把管道里的字节原样写到 stdout（读 AOSP 源码得出，没在设备上跑过）；
    - `/data/local/tmp` 对 shell 可写，`sh <文件>` 能执行；
-   - `content read` 失败时的退出码。AOSP 的 `Content.java` 接住异常、打印 "Error while accessing provider" 后正常退出【读源码推理】，那样 `&&` 拦不住，`sh` 跑的是一个空文件：什么都不做，用户看到的是 `content` 打印的错误。
+   - `content read` 失败时的退出码和输出（第 2 条按"以 0 退出、副本为空或半截"处理；退出码非 0 时结果一样）。
 
 ## Alternatives considered
 
@@ -54,6 +55,6 @@
 ## 后果
 
 - 多了一个给 shell 的 IPC 入口（`openFile`），属于安全边界：只读、只一个路径、只给 uid 2000，测试钉住。
-- 命令比 `adb shell sh <路径>` 长（140 个字符左右），用户要在电脑上手打。界面要把它显示成一整行等宽文字，并说明每次重启后要再执行一次。
+- 命令比 `adb shell sh <路径>` 长得多（280 个字符左右），用户要在电脑上手打。界面要把它显示成一整行等宽文字，并说明每次重启后要再执行一次。
 - 手机上留一份没有秘密的 `/data/local/tmp/pa-start.sh`。
 - 重新评估的时机：设备实测 `content read` 不可用或行为不同；Android 收紧 shell 对 provider 的访问。

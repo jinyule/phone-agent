@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests the USB start script (app/src/main/res/raw/start_helper.sh) on fake phone commands; no
-# device is touched.
+# Tests the USB start script (app/src/main/res/raw/start_helper.sh) and the command that copies it
+# from the app and runs it (start_helper_command.txt there) on fake phone commands; no device is
+# touched.
 #
-#   bash scripts/test/usb-start-script-test.sh [template]
+#   bash scripts/test/usb-start-script-test.sh [template [command]]
 #
 # Android runs the script in mksh. So does this test when mksh is installed (CI installs it), else
 # in dash, else in sh; it prints which. USB_START_SHELL names another shell. macOS's /bin/sh is a
@@ -17,7 +18,9 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 template="${1:-$here/../../app/src/main/res/raw/start_helper.sh}"
+command_template="${2:-$here/../../app/src/main/res/raw/start_helper_command.txt}"
 [ -f "$template" ] || { echo "usb-start-script-test: no template at $template" >&2; exit 1; }
+[ -f "$command_template" ] || { echo "usb-start-script-test: no command at $command_template" >&2; exit 1; }
 
 shell="${USB_START_SHELL:-}"
 if [ -z "$shell" ]; then
@@ -38,10 +41,19 @@ OLD_PID=111
 NEW_PID=4321
 script="$(sed -e "s/@PACKAGE@/$PKG/g" -e "s/@AUTHORITY@/$AUTHORITY/g" -e "s/@PROCESS@/$PROCESS/g" \
   -e "s/@HELPER_MAIN@/$MAIN/g" "$template")"$'\n'
-if [[ "$script" == *@[A-Z_]*@* ]]; then
-  echo "usb-start-script-test: the template has a placeholder this test does not fill" >&2
+# The command, with the copy in each case's directory instead of the phone's.
+PHONE_COPY=/data/local/tmp/pa-start.sh
+command="$(sed -e "s/@AUTHORITY@/$AUTHORITY/g" "$command_template")"
+if [[ "$script$command" == *@[A-Z_]*@* ]]; then
+  echo "usb-start-script-test: the template or the command has a placeholder this test does not fill" >&2
   exit 1
 fi
+[[ "$command" == *"$PHONE_COPY"* ]] || { echo "usb-start-script-test: the command does not copy to $PHONE_COPY" >&2; exit 1; }
+# The script's last line, and the names its lines start with (its functions'): a copy cut short
+# within one of those must not run what a prefix names.
+last_line="${script%$'\n'}"
+last_line="${last_line##*$'\n'}"
+names="$(printf '%s' "$script" | grep -o '^[A-Za-z_][A-Za-z0-9_]*') ${last_line//[^A-Za-z0-9_]/ }"
 
 # The computer's own programs, for the fakes (type -P: not the builtins); the script sees only
 # the fakes.
@@ -94,11 +106,20 @@ done
 [ -f "$FAKE_STATE/done" ] || : > "$FAKE_STATE/no_helper"
 exec '"$(type -P sleep)"' 0.01'
   fake "$bin" toybox 'tool="$1"; shift; exec "$FAKE_BIN/$tool" "$@"'
+  fake "$bin" sh 'exec "$FAKE_SHELL" "$@"'
+  local word cut
+  for word in $names; do
+    for ((cut = 1; cut <= ${#word}; cut++)); do
+      [ -e "$bin/${word:0:cut}" ] || fake "$bin" "${word:0:cut}" ''
+    done
+  done
   fake "$bin" pm '[ "$1" = path ] && [ "$2" = "$FAKE_PKG" ] || exit 2
 [ ! -f "$FAKE_STATE/not_installed" ] || exit 1
 echo "package:/data/app/~~Q==/$2-R==/base.apk"
 echo "package:/data/app/~~Q==/$2-R==/split_config.arm64_v8a.apk"'
-  fake "$bin" content 'method=""; arg=""; uri=""
+  # content: call arm and status as the app answers them; read the script, which may fail as
+  # AOSP's content does (the error printed, the exit status 0).
+  fake "$bin" content 'sub="$1"; method=""; arg=""; uri=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --method) method="$2"; shift 2 ;;
@@ -107,6 +128,14 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
+if [ "$sub" = read ]; then
+  if [ "$uri" != "content://$FAKE_AUTHORITY/start-helper.sh" ] || [ -f "$FAKE_STATE/copy_fails" ]; then
+    echo "Error while accessing provider:$uri" >&2
+    echo "java.lang.IllegalArgumentException: Unknown authority" >&2
+    exit 0
+  fi
+  exec '"$CAT"' "$FAKE_STATE/script"
+fi
 [ "$uri" = "content://$FAKE_AUTHORITY" ] || { echo "Error while accessing provider:$uri"; exit 0; }
 case "$method" in
   arm)
@@ -163,8 +192,9 @@ fail() {
   failures=$((failures + 1))
 }
 
-# run <case> <expected exit status|any> <script text> [bin dir]: runs the script on a fresh fake
-# phone. $setup lists its state files: a name, or name=content with ~ for a space.
+# run <case> <expected exit status|any> <script text> [bin dir]: runs the command the app shows on
+# a fresh fake phone, the app giving it the script; with via=direct, runs the script itself. $setup
+# lists its state files: a name, or name=content with ~ for a space.
 case_index=0
 run() {
   case_name="$1"
@@ -180,10 +210,16 @@ run() {
     esac
   done
   set +f
-  printf '%s' "$text" > "$dir/pa-start.sh"
+  if [ "${via:-command}" = direct ]; then
+    printf '%s' "$text" > "$dir/pa-start.sh"
+    set -- "$dir/pa-start.sh"
+  else
+    printf '%s' "$text" > "$dir/state/script"
+    set -- -c "${command//"$PHONE_COPY"/$dir/pa-start.sh}"
+  fi
   output="$(cd "$dir/home" && "$ENV_PATH" -i PATH="$bin" HOME="$dir/home" FAKE_BIN="$bin" FAKE_LOG="$dir/log" \
     FAKE_STATE="$dir/state" FAKE_PKG="$PKG" FAKE_AUTHORITY="$AUTHORITY" FAKE_PROCESS="$PROCESS" \
-    FAKE_NEW_PID="$NEW_PID" ${timeout_cmd[@]+"${timeout_cmd[@]}"} "$shell" "$dir/pa-start.sh" 2>&1)"
+    FAKE_NEW_PID="$NEW_PID" FAKE_SHELL="$shell" ${timeout_cmd[@]+"${timeout_cmd[@]}"} "$shell" "$@" 2>&1)"
   status=$?
   touch "$dir/log/argv"
   # The launched helper runs in the background; wait until it is done with its files.
@@ -201,6 +237,7 @@ run() {
 }
 
 ran() { grep -q "^$1 " "$dir/log/argv" || grep -qx "$1" "$dir/log/argv"; }
+called_app() { grep -q '^content \[call\]' "$dir/log/argv"; }
 
 # Where the nonce the helper read got out to, into $found: files of the case besides the helper's
 # own copy, and "output" for the script's output. Returns 2 when the helper read no 64-hex nonce
@@ -232,6 +269,7 @@ status_checks() { grep -c "^content .*\[--method\] \[status\]" "$dir/log/argv"; 
 # A normal start: the app gets only the nonce's SHA-256, the helper the nonce on stdin.
 setup="" run "starts the helper" 0 "$script"
 [[ "$output" == *"the app admitted helper pid $NEW_PID"* ]] || fail "unexpected output: $output"
+ran sh || fail "the copy did not run"
 grep -qx "CLASSPATH=/data/app/~~Q==/$PKG-R==/base.apk args=/system/bin --nice-name=$PROCESS $MAIN $PKG hash_ok=yes" \
   "$dir/state/launch" || fail "launched as: $(cat "$dir/state/launch" 2> /dev/null)"
 [ "$(cat "$dir/state/armed")" = "$(printf '%s' "$(cat "$dir/state/nonce_seen")" | sha256)" ] ||
@@ -283,27 +321,44 @@ ran app_process && fail "launched although the app refused to arm"
 
 setup="not_installed" run "the app is not installed" 1 "$script"
 [[ "$output" == *"$PKG is not installed"* ]] || fail "unexpected output: $output"
-ran content && fail "called the app although it is not installed"
+called_app && fail "called the app although it is not installed"
 
 for tool in sha256sum pidof; do
   make_bin "$work/bin-without-$tool" "$tool" || exit 1
   setup="" run "$tool is missing" 1 "$script" "$work/bin-without-$tool"
   [[ "$output" == *"$tool"*"missing on this phone"* ]] || fail "unexpected output: $output"
-  ran content && fail "called the app without $tool"
+  called_app && fail "called the app without $tool"
 done
 
-# A copy cut short (the copy from the app failed) runs nothing: not at a line end, nor within.
+# A copy cut short, or empty (content prints its error yet exits 0), runs nothing: the command
+# stops at the missing last line; and the script by itself, cut at a line end, within a line, or at
+# any byte of its last line, runs no command.
+copy_refused() {
+  [[ "$output" == *"start-helper: copying the script failed"* ]] || fail "unexpected output: $output"
+  [ "$(commands_run)" = "content grep " ] || fail "ran $(commands_run)"
+}
+commands_run() { cut -d ' ' -f 1 "$dir/log/argv" | sort -u | tr '\n' ' '; }
+cut_copies=("")
 lines="$(printf '%s' "$script" | wc -l | tr -d ' ')"
 cut=1
 while [ "$cut" -lt "$lines" ]; do
-  whole="$(printf '%s' "$script" | head -n "$cut")"$'\n'
-  next="$(printf '%s' "$script" | sed -n "$((cut + 1))p")"
-  for text in "$whole" "$whole${next:0:$(((${#next} + 1) / 2))}"; do
-    setup="" run "the first $cut lines" any "$text"
-    [ ! -s "$dir/log/argv" ] || fail "ran $(cut -d ' ' -f 1 "$dir/log/argv" | sort -u | tr '\n' ' ')"
-  done
+  whole="$(head -n "$cut" <<< "$script")"$'\n'
+  next="$(sed -n "$((cut + 1))p" <<< "$script")"
+  cut_copies+=("$whole" "$whole${next:0:$(((${#next} + 1) / 2))}")
   cut=$((cut + 1))
 done
+but_last="${script%"$last_line"$'\n'}"
+[ "$but_last$last_line"$'\n' = "$script" ] || fail "the script's last line was not found"
+for ((cut = 0; cut < ${#last_line}; cut++)); do cut_copies+=("$but_last${last_line:0:cut}"); done
+for text in "${cut_copies[@]}"; do
+  setup="" run "a copy of the first ${#text} bytes" 1 "$text"
+  copy_refused
+  via=direct setup="" run "the first ${#text} bytes by themselves" any "$text"
+  [ ! -s "$dir/log/argv" ] || fail "ran $(commands_run)"
+done
+setup="copy_fails" run "the copy from the app fails" 1 "$script"
+copy_refused
+[[ "$output" == *"Error while accessing provider"* ]] || fail "content's error is not shown: $output"
 
 # Changed copies: each puts the nonce where other processes can read it, and must be caught.
 nonce_line="  nonce=\$(od -An -N32 -tx1 /dev/urandom | tr -d ' \\n')"
