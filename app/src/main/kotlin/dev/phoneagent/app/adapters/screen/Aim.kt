@@ -107,7 +107,8 @@ internal class NamedScreens(
      */
     fun seen(read: TreeRead): List<Seen> =
         listOfNotNull(planned, (judged as? JudgedScreen.Other)?.observed).map { screen ->
-            Seen.of(screen, RefCarrier.pairing(screen.tree, read.nodes, RefCarrier.pair(screen.tree, read.nodes)))
+            val paired = RefCarrier.pair(screen.tree, read.nodes)
+            Seen.of(screen, RefCarrier.refsOf(screen.tree, read.nodes, paired))
         }
 }
 
@@ -199,7 +200,7 @@ internal object Aims {
             else -> {
                 when (val match = RefMatcher.match(planned, target.ref, read)) {
                     is RefMatcher.Match.Found -> {
-                        val shown = Planned(on, target.ref, Seen.of(planned, match.pairing))
+                        val shown = Planned(on, target.ref, Seen.of(planned, match.carried))
                         alsoJudged(match.element, shown, judged, read)
                     }
 
@@ -232,7 +233,7 @@ internal object Aims {
         return when (val match = RefMatcher.match(judged.observed, planned.ref, read)) {
             is RefMatcher.Match.Found -> {
                 if (match.element === element) {
-                    val shown = Planned(screen.id, planned.ref, Seen.of(judged.observed, match.pairing))
+                    val shown = Planned(screen.id, planned.ref, Seen.of(judged.observed, match.carried))
                     Resolution.Aimed(Aim.AtElement(element, planned, shown))
                 } else {
                     Resolution.Stale(StaleReason.MOVED)

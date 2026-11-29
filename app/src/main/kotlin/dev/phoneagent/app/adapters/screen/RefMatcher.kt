@@ -7,7 +7,6 @@
  */
 package dev.phoneagent.app.adapters.screen
 
-import android.graphics.Rect
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ElementRef
@@ -16,17 +15,15 @@ import dev.phoneagent.core.ports.SnapshotDetail
 
 /**
  * A snapshot the port showed, with the [detail] it was shown in, the [tree] behind it (every node
- * walked: each visible node with its ref, shown or not, and the nodes the read left out), the
+ * walked: each visible node with its ref, shown or not, and the nodes the read left out) and the
  * windows a touch could land on, top-most first, the soft keyboard included ([windows],
- * [TreeRead.touchWindows]), and where each element lay on the display in pixels ([pixels], by
- * ref; kept in the port only, never shown or logged).
+ * [TreeRead.touchWindows]).
  */
 internal class Observed(
     val snapshot: ScreenSnapshot,
     val detail: SnapshotDetail,
     val tree: List<TreeEntry>,
     val windows: List<TouchWindow>,
-    val pixels: Map<ElementRef, Rect>,
 )
 
 /**
@@ -68,12 +65,13 @@ internal object RefMatcher {
     /** Result of [match]. */
     sealed interface Match {
         /**
-         * The planned element is [element] in the fresh read; [pairing] tells the elements of the
-         * fresh read for those of the planned screen ([RefCarrier.pair]).
+         * The planned element is [element] in the fresh read; [carried] holds, for each element of
+         * the fresh read, the ref of the planned screen's element it is ([RefCarrier.pair]), or
+         * `null` for none.
          */
         class Found(
             val element: ReadElement,
-            val pairing: RefCarrier.Pairing,
+            val carried: List<ElementRef?>,
         ) : Match
 
         /** The element is gone, moved, replaced or ambiguous ([reason]): the model must observe again. */
@@ -105,7 +103,7 @@ internal object RefMatcher {
             }
 
             element.element.bounds == planned.tree[entry].bounds -> {
-                Match.Found(element, RefCarrier.pairing(planned.tree, fresh.nodes, paired))
+                Match.Found(element, RefCarrier.refsOf(planned.tree, fresh.nodes, paired))
             }
 
             else -> {

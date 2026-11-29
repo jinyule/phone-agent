@@ -109,37 +109,6 @@ internal object RefCarrier {
     }
 
     /**
-     * How the elements of a fresh read are told for those of an earlier screen by [pair]: for each
-     * element of the read, the ref of the screen's element it is ([carried]; `null`: paired with
-     * nothing, or with a node that was left out); the elements of the read paired with no node at
-     * all ([unpaired], by index in the read); and the refs of the screen's elements no node of the
-     * read is paired with ([unclaimed]).
-     */
-    class Pairing(
-        val carried: List<ElementRef?>,
-        val unpaired: Set<Int>,
-        val unclaimed: Set<ElementRef>,
-    )
-
-    /** The [Pairing] of [fresh] with [previous] that [paired] (as [pair] gives it) makes. */
-    fun pairing(
-        previous: List<TreeEntry>,
-        fresh: List<ReadNode>,
-        paired: IntArray,
-    ): Pairing {
-        val claimed = paired.toSet()
-        return Pairing(
-            carried = refsOf(previous, fresh, paired),
-            unpaired = fresh.indices.mapNotNull { i -> fresh[i].element?.takeIf { paired[i] == NONE } }.toSet(),
-            unclaimed =
-                previous.indices
-                    .filter { it !in claimed }
-                    .mapNotNull { previous[it].ref }
-                    .toSet(),
-        )
-    }
-
-    /**
      * For each element of [fresh], the ref of the element of [previous] it is by [paired] (as
      * [pair] gives it), or `null`: paired with nothing, or with a node that was left out.
      */

@@ -1,6 +1,5 @@
 package dev.phoneagent.app.adapters.screen
 
-import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Bounds
@@ -13,27 +12,23 @@ import dev.phoneagent.core.ports.UiElement
 /**
  * A screen an action was planned or judged on, as a touch is checked against a fresh read: its
  * [elements] (refs and parents as the snapshot shows them), the windows a touch could land on,
- * top-most first ([windows]), how the elements of the fresh read are told for its own ([pairing],
- * the one [RefCarrier.pair] gives), the [detail] the screen was read at, and where each of its
- * elements lay in pixels ([pixels], by ref).
+ * top-most first ([windows]), for each element of the fresh read, the ref of its element that one
+ * is ([carried], the pairing [RefCarrier.pair] gives), or `null` for none, and the [detail] the
+ * screen was read at.
  */
 internal class Seen(
     val elements: List<UiElement>,
     val windows: List<TouchWindow>,
-    val pairing: RefCarrier.Pairing,
+    val carried: List<ElementRef?>,
     val detail: SnapshotDetail,
-    val pixels: Map<ElementRef, Rect>,
 ) {
-    /** For each element of the fresh read, the ref of this screen's element it is, or `null` for none. */
-    val carried: List<ElementRef?> get() = pairing.carried
-
     /** How to make one. */
     companion object {
-        /** [observed] with [pairing], the pairing of the fresh read with it. */
+        /** [observed] with [carried], the pairing of the fresh read with it. */
         fun of(
             observed: Observed,
-            pairing: RefCarrier.Pairing,
-        ): Seen = Seen(observed.snapshot.elements, observed.windows, pairing, observed.detail, observed.pixels)
+            carried: List<ElementRef?>,
+        ): Seen = Seen(observed.snapshot.elements, observed.windows, carried, observed.detail)
     }
 }
 
@@ -67,19 +62,19 @@ internal class Touch(
  *   below them. On each screen they are found at [Touch.point] as the policy finds them there (its
  *   `Tree.under`, edges of the 0–999 bounds included); on the fresh read, at [Touch.pixel] in
  *   display pixels, where the touch is made. Those of the fresh read are told for the screen's by
- *   its [Seen.carried]; those it pairs with nothing must be, as a whole, the rest of the screen's,
- *   alike by [Unpaired]: a text changing elsewhere in the window (a clock) renumbers the element at
- *   the touch with the rest of the window. A pixel on the edge of an element whose 0–999 bounds
- *   hold the point, but whose pixels do not hold the pixel, differs too: the touch would not reach
- *   what the policy judged there. Every element that takes a touch is shown at every
- *   [SnapshotDetail], so the detail a screen was read at changes nothing here;
+ *   its [Seen.carried]: one it pairs with nothing differs from any, however alike, as the policy
+ *   reads the page around the point too, and a text changing elsewhere in the window (a checkout's
+ *   title, a clock) gives every element of the window outside lists a new ref. A pixel on the edge
+ *   of an element whose 0–999 bounds hold the point, but whose pixels do not hold the pixel,
+ *   differs too: the touch would not reach what the policy judged there. Every element that takes
+ *   a touch is shown at every [SnapshotDetail], so the detail a screen was read at changes nothing
+ *   here;
  * - with none on either, what the policy judges in their stead (`Tree.under`'s fallback): the
  *   smallest element there, among those the screen's [Seen.detail] shows (the first in reading
- *   order of equal ones), told by the pairing as well, with its name and value and the names inside
- *   it as the policy reads them (`Elements.content`), or, paired with nothing, alike by
- *   [Unpaired]. A view taking touches without saying so (a touch listener, a Compose pointer
- *   input, a WebView) is judged as that element: "Cancel" become "Pay now" there would be touched
- *   otherwise;
+ *   order of equal ones), told by the pairing as well (one it pairs with nothing differs), with its
+ *   name and value and the names inside it as the policy reads them (`Elements.content`). A view
+ *   taking touches without saying so (a touch listener, a Compose pointer input, a WebView) is
+ *   judged as that element: "Cancel" become "Pay now" there would be touched otherwise;
  * - the window the touch goes to, by id ([TouchWindows.hit]): the top-most one taking touches at
  *   [Touch.pixel] among every window a touch may land on ([TreeRead.touchWindows]). A window that
  *   came up over the place since, even one that takes nothing there, gets the touch. When which
@@ -113,7 +108,7 @@ internal object PointCheck {
         val holds =
             screens.all { screen ->
                 val then = innermost(screen.elements, touch.long) { screen.elements[it].bounds.holds(touch.point) }
-                val same = sameTakers(screen, then, read, now)
+                val same = then.map { screen.elements[it].ref }.toSet() == now.map { screen.carried[it] }.toSet()
                 val sameWindow = window != null && TouchWindows.hit(screen.windows, touch.pixel)?.id == window.id
                 same && sameWindow && (then.isNotEmpty() || sameFallback(screen, read, touch))
             }
@@ -202,60 +197,30 @@ internal object PointCheck {
         return elements.indices.filter { takes[it] && !outer[it] }
     }
 
-    /**
-     * Whether the elements taking the touch on [screen] ([then], its indices) are those taking it
-     * on [read] ([now]): one the pairing tells for an element of the screen is that one, which
-     * must be among [then]; the rest of [now] must be, as a whole, the rest of [then], by
-     * [Unpaired.alike].
-     */
-    private fun sameTakers(
-        screen: Seen,
-        then: List<Int>,
-        read: TreeRead,
-        now: List<Int>,
-    ): Boolean {
-        val told = now.mapNotNull { screen.carried[it] }.toSet()
-        val rest = then.filter { screen.elements[it].ref !in told }
-        val thenRefs = then.map { screen.elements[it].ref }.toSet()
-        return thenRefs.containsAll(told) &&
-            Unpaired.alike(screen, rest, read, now.filter { screen.carried[it] == null })
-    }
+    private fun takes(
+        states: Set<ElementState>,
+        long: Boolean,
+    ): Boolean =
+        (ElementState.CLICKABLE in states || (long && ElementState.LONG_CLICKABLE in states)) &&
+            ElementState.DISABLED !in states
 
     /**
      * Whether the element the policy judges at [touch] on [screen] when none there takes it is
      * the one the touch would reach on [read], saying the same: on the fresh read, among the
-     * elements the screen's detail shows, at the touch's pixel. One the pairing tells for an
-     * element of the screen must be that one, with the same name, value and names inside it;
-     * one it tells for none must be the screen's by [Unpaired.alike].
+     * elements the screen's detail shows, at the touch's pixel.
      */
     private fun sameFallback(
         screen: Seen,
         read: TreeRead,
         touch: Touch,
     ): Boolean {
-        val then = fallback(screen.elements) { screen.elements[it].bounds.holds(touch.point) }
-        val now = fallbackOn(read, screen.detail, touch)
-        val told = now?.let(screen.carried::get)
-        return when {
-            then == null || now == null -> then == now
-            told == null -> Unpaired.alike(screen, listOf(then), read, listOf(now))
-            else -> told == screen.elements[then].ref && sameContent(screen, then, read, now)
-        }
-    }
-
-    /**
-     * Whether element [then] of [screen] and element [now] of [read] say the same as the policy
-     * reads them: name, value and the names inside (the fresh one as the screen's detail shows
-     * the read).
-     */
-    private fun sameContent(
-        screen: Seen,
-        then: Int,
-        read: TreeRead,
-        now: Int,
-    ): Boolean {
-        val shown = Shown(read, screen.detail)
-        return content(screen.elements, then) == shown.at(now)?.let { content(shown.elements, it) }
+        val then = said(screen.elements, { screen.elements[it].ref }) { screen.elements[it].bounds.holds(touch.point) }
+        val shown = read.elements.indices.filter { screen.detail == SnapshotDetail.FULL || read.elements[it].brief }
+        val x = touch.pixel.x.toInt()
+        val y = touch.pixel.y.toInt()
+        val refs = { i: Int -> screen.carried[shown[i]] }
+        val now = said(read.provisional(screen.detail), refs) { read.elements[shown[it]].pixels.contains(x, y) }
+        return then == now
     }
 
     /**
@@ -268,10 +233,10 @@ internal object PointCheck {
         detail: SnapshotDetail,
         touch: Touch,
     ): Int? {
-        val shown = Shown(read, detail)
+        val shown = read.elements.indices.filter { detail == SnapshotDetail.FULL || read.elements[it].brief }
         val x = touch.pixel.x.toInt()
         val y = touch.pixel.y.toInt()
-        return fallback(shown.elements) { read.elements[shown.reads[it]].pixels.contains(x, y) }?.let(shown.reads::get)
+        return fallback(read.provisional(detail)) { read.elements[shown[it]].pixels.contains(x, y) }?.let(shown::get)
     }
 
     /**
@@ -283,102 +248,45 @@ internal object PointCheck {
         contains: (Int) -> Boolean,
     ): Int? = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) }
 
-    /** What the policy reads of element [at] of [elements]: its name and value, and the names inside it. */
-    private fun content(
-        elements: List<UiElement>,
-        at: Int,
-    ): List<Any?> = listOf(elements[at].name, elements[at].value) + namesInside(elements, at)
-}
-
-/**
- * Elements of a fresh read the pairing tells for none of a screen's ([RefCarrier.Pairing.unpaired]),
- * checked against those of the screen no node of the read is paired with
- * ([RefCarrier.Pairing.unclaimed]). A text changing elsewhere in a window (a clock, a countdown, a
- * progress) changes the context the window's elements are paired by, so that one may pair with
- * nothing though it is the same element; it is still taken for that one when the two say all the
- * policy reads of them alike: role, name, value, hint, 0–999 bounds, states, whether secret,
- * window, view id and the names inside it, and their pixels on the display too. One the pairing
- * gives another element, or a node the read left out, is never taken for any; nor is an element
- * of the screen a node of the read is paired with: that one lies elsewhere now.
- */
-private object Unpaired {
     /**
-     * Whether the elements [now] (indices in [read]) are, as a whole, the elements [then]
-     * (indices in [screen]'s elements): each of [now] unpaired, each of [then] unclaimed, and
-     * alike one for one (the fresh ones as the screen's detail shows the read). Both empty: they
-     * are.
+     * What the policy reads of the element [fallback] gives among [elements] ([contains]): who it
+     * is ([refOf]), its name and value, and the names inside it ([namesInside]); `null` when none
+     * holds the touch.
      */
-    fun alike(
-        screen: Seen,
-        then: List<Int>,
-        read: TreeRead,
-        now: List<Int>,
-    ): Boolean {
-        val shown = Shown(read, screen.detail)
-        val loose =
-            now.all { it in screen.pairing.unpaired } &&
-                then.all { screen.elements[it].ref in screen.pairing.unclaimed }
-        val before = then.map { said(screen.elements, it, screen.pixels[screen.elements[it].ref]) }
-        val after = now.map { i -> shown.at(i)?.let { said(shown.elements, it, read.elements[i].pixels) } }
-        return loose && before.groupingBy { it }.eachCount() == after.groupingBy { it }.eachCount()
-    }
-
-    /** All the policy reads of element [at] of [elements], but its ref and parent, with its [pixels]. */
     private fun said(
         elements: List<UiElement>,
+        refOf: (Int) -> ElementRef?,
+        contains: (Int) -> Boolean,
+    ): List<Any?>? {
+        val at = fallback(elements, contains) ?: return null
+        val element = elements[at]
+        return listOf(refOf(at), element.name, element.value) + namesInside(elements, at)
+    }
+
+    /**
+     * The names inside the element [at] of [elements], at any depth in reading order, as the policy
+     * reads them (`Elements.content`): other controls inside that do not cover its center are left
+     * out, with what is inside them.
+     */
+    private fun namesInside(
+        elements: List<UiElement>,
         at: Int,
-        pixels: Rect?,
-    ): List<Any?> =
-        with(elements[at]) { listOf(role, name, value, hint, bounds, states, secret, window, resourceId, pixels) } +
-            namesInside(elements, at)
-}
-
-/**
- * The elements of [read] a screen of [detail] shows ([elements], with the read's provisional
- * refs, [TreeRead.provisional]), and for each the index in the read of its element ([reads]).
- */
-private class Shown(
-    read: TreeRead,
-    detail: SnapshotDetail,
-) {
-    val reads: List<Int> = read.elements.indices.filter { detail == SnapshotDetail.FULL || read.elements[it].brief }
-    val elements: List<UiElement> = read.provisional(detail)
-    private val index = reads.withIndex().associate { (n, i) -> i to n }
-
-    /** Where element [i] of the read is among [elements], or `null` when the detail does not show it. */
-    fun at(i: Int): Int? = index[i]
-}
-
-private fun takes(
-    states: Set<ElementState>,
-    long: Boolean,
-): Boolean =
-    (ElementState.CLICKABLE in states || (long && ElementState.LONG_CLICKABLE in states)) &&
-        ElementState.DISABLED !in states
-
-/**
- * The names inside the element [at] of [elements], at any depth in reading order, as the policy
- * reads them (`Elements.content`): other controls inside that do not cover its center are left
- * out, with what is inside them.
- */
-private fun namesInside(
-    elements: List<UiElement>,
-    at: Int,
-): List<String> {
-    val children = elements.indices.groupBy { elements[it].parent }
-    val center = elements[at].bounds.center()
-    val inside = ArrayList<Int>()
-    val queue = ArrayDeque(listOf(at))
-    while (queue.isNotEmpty()) {
-        for (child in children[elements[queue.removeFirst()].ref].orEmpty()) {
-            val separate = takes(elements[child].states, long = false) && !elements[child].bounds.holds(center)
-            if (!separate) {
-                queue.addLast(child)
-                inside += child
+    ): List<String> {
+        val children = elements.indices.groupBy { elements[it].parent }
+        val center = elements[at].bounds.center()
+        val inside = ArrayList<Int>()
+        val queue = ArrayDeque(listOf(at))
+        while (queue.isNotEmpty()) {
+            for (child in children[elements[queue.removeFirst()].ref].orEmpty()) {
+                val separate = takes(elements[child].states, long = false) && !elements[child].bounds.holds(center)
+                if (!separate) {
+                    queue.addLast(child)
+                    inside += child
+                }
             }
         }
+        return inside.sorted().mapNotNull { elements[it].name?.takeIf(String::isNotBlank) }
     }
-    return inside.sorted().mapNotNull { elements[it].name?.takeIf(String::isNotBlank) }
 }
 
 private fun area(bounds: Bounds): Long = (bounds.right - bounds.left + 1).toLong() * (bounds.bottom - bounds.top + 1)

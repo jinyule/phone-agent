@@ -19,11 +19,12 @@ import org.junit.runner.RunWith
 /**
  * A tap at a point while a text elsewhere in the window changes, a clock ticking from 00:01 to
  * 00:02: the change gives every element of the window outside lists a new ref, so the element at
- * the point pairs with none of the screen the tap was planned on. It is still taken for the one
- * there then when nothing pairs with that one and the two say all the policy reads of them alike,
- * their pixels too, whether it takes the touch or is judged in the stead of one that does; it
- * differs when anything of it does. Without a tick, the pairing decides: an element it tells for
- * another one, or a planned one it gives to an element elsewhere, differs however alike.
+ * the point pairs with none of the screen the tap was planned on, and the tap is not made (MOVED),
+ * however alike the two are. That is a trade-off made on purpose: the check takes an element only
+ * by the pairing, never by what it says, as the policy reads the page around the point too, and a
+ * change there (a checkout's title, a dialog's message) leaves the element at the point saying
+ * all it said ([PageChangeTouchTest]). Without a tick, the pairing decides as well: an element it
+ * tells for another one, or a planned one it gives to an element elsewhere, differs however alike.
  */
 @RunWith(AndroidJUnit4::class)
 class TickingTextTest {
@@ -32,22 +33,20 @@ class TickingTextTest {
     /** The point (500, 300), made at the pixel (500, 601). */
     private val point = Target.Point(500, 300)
 
-    private val made = ActionOutcome.Status.Ok to 1
     private val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0
 
     private fun clock(time: String): AccessibilityNodeInfo =
         node("android.widget.TextView", Rect(0, 100, 1000, 200)) { text = time }
 
-    /** A view taking touches without saying so, over the point, holding [inside]. */
+    /** A view taking touches without saying so, over the point. */
     private fun box(
         bounds: Rect = Rect(0, 400, 1000, 1200),
-        inside: List<AccessibilityNodeInfo> = emptyList(),
         setup: AccessibilityNodeInfo.() -> Unit = {},
     ): AccessibilityNodeInfo =
         node("android.view.View", bounds) {
             viewIdResourceName = "$APP:id/box"
             setup()
-        }.with(*inside.toTypedArray())
+        }
 
     /** A layout [id] at [bounds] holding [inside]. */
     private fun layout(
@@ -103,111 +102,27 @@ class TickingTextTest {
         }
 
     @Test
-    fun onePixelLowerTheBoxLiesWhereItDidIn0To999() =
+    fun aViewTakingTouchesWithoutSayingSoIsNotTappedOnceTheClockTicksAsATradeOff() =
         runTest {
-            // What the pixels row below stands on; the bounds row moves it in 0–999 too.
-            val port = mainPort(host)
-            val bounds =
-                listOf(Rect(0, 400, 1000, 1200), Rect(0, 401, 1000, 1200), Rect(0, 400, 1000, 1300)).map {
-                    host.show(box(it))
-                    port
-                        .snapshot()
-                        .elements
-                        .single { element -> element.resourceId == "box" }
-                        .bounds
-                }
-
-            assertEquals(listOf(true, false), listOf(bounds[1] == bounds[0], bounds[2] == bounds[0]))
-        }
-
-    @Test
-    fun aViewTakingTouchesWithoutSayingSoIsTappedWhileTheClockTicks() =
-        runTest {
+            // The trade-off: judged in the stead of an element taking the touch, the box is taken
+            // only by the pairing, at either detail.
             val seen = SnapshotDetail.entries.map { tap({ listOf(box()) }, detail = it) }
 
-            assertEquals(List(2) { made }, seen)
+            assertEquals(List(2) { moved }, seen)
         }
 
     @Test
-    fun aFieldIsTappedWhileAClockFarAwayTicksAndNotOnceItShowsAnotherAmount() =
+    fun aFieldIsNotTappedOnceAClockFarAwayTicksAsATradeOff() =
         runTest {
-            val seen = listOf("5", "500").map { amount -> tap({ listOf(field("5")) }, { listOf(field(amount)) }) }
-
-            assertEquals(listOf(made, moved), seen)
+            // The trade-off: the field shows the same amount, and is taken only by the pairing.
+            assertEquals(moved, tap({ listOf(field("5")) }))
         }
 
     @Test
-    fun aButtonIsTappedWhileTheClockTicks() =
+    fun aButtonIsNotTappedOnceTheClockTicksAsATradeOff() =
         runTest {
-            assertEquals(made, tap({ listOf(button("Pay", Rect(200, 550, 800, 650))) }))
-        }
-
-    @Test
-    fun aButtonSayingSomethingElseIsNotTappedWhileTheClockTicks() =
-        runTest {
-            val pay = { listOf(button("Pay", Rect(200, 550, 800, 650))) }
-            val cancel = { listOf(button("Cancel", Rect(200, 550, 800, 650))) }
-
-            assertEquals(moved, tap(pay, cancel))
-        }
-
-    @Test
-    fun aViewSayingSomethingElseInsideIsNotTappedWhileTheClockTicks() =
-        runTest {
-            // Off the point inside the box: a text, a slide of a carousel, a text in a row of a
-            // list; the policy reads each as the box's. The box is shown in full detail only.
-            val line = { said: String ->
-                node("android.widget.TextView", Rect(300, 1100, 700, 1150)) { text = said }
-            }
-            val slide = { said: String ->
-                node("android.widget.ImageView", Rect(300, 1100, 700, 1150)) { contentDescription = said }
-            }
-            val list = { said: String ->
-                node("androidx.recyclerview.widget.RecyclerView", Rect(300, 1090, 700, 1160)) {
-                    viewIdResourceName = "$APP:id/list"
-                }.with(line(said))
-            }
-            val changes =
-                listOf(
-                    line to ("Cancel" to "Pay now"),
-                    slide to ("Slide 1" to "Slide 2"),
-                    list to ("Cancel" to "Pay now"),
-                )
-            val seen =
-                changes.map { (inside, says) ->
-                    val (before, after) = says
-                    tap(
-                        planned = { listOf(box(inside = listOf(inside(before)))) },
-                        acted = { listOf(box(inside = listOf(inside(after)))) },
-                        detail = SnapshotDetail.FULL,
-                    )
-                }
-
-            assertEquals(List(3) { moved }, seen)
-        }
-
-    @Test
-    fun aViewThatChangedAnythingElseIsNotTappedWhileTheClockTicks() =
-        runTest {
-            // Each alone: one pixel lower, the same in 0–999; taller, in 0–999 too; another kind of
-            // view; a name; a hint; selected; a password; another view id.
-            val atBox = Rect(0, 400, 1000, 1200)
-            val changes: List<Pair<String, () -> AccessibilityNodeInfo>> =
-                listOf(
-                    "pixels" to { box(Rect(0, 401, 1000, 1200)) },
-                    "bounds" to { box(Rect(0, 400, 1000, 1300)) },
-                    "role" to {
-                        node("android.widget.ImageView", atBox) { viewIdResourceName = "$APP:id/box" }
-                    },
-                    "name" to { box { contentDescription = "Map" } },
-                    "hint" to { box { hintText = "Drag to pan" } },
-                    "state" to { box { isSelected = true } },
-                    "secret" to { box { isPassword = true } },
-                    "view id" to { node("android.view.View", atBox) { viewIdResourceName = "$APP:id/pane" } },
-                )
-            val seen = changes.map { (what, changed) -> what to tap({ listOf(box()) }, { listOf(changed()) }) }
-
-            assertEquals(changes.map { (what, _) -> what to moved }, seen)
+            // The trade-off: the button says the same, and is taken only by the pairing.
+            assertEquals(moved, tap({ listOf(button("Pay", Rect(200, 550, 800, 650))) }))
         }
 
     @Test
