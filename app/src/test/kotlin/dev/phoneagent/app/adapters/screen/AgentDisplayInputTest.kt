@@ -71,6 +71,10 @@ class AgentDisplayInputTest {
 
     private fun target(node: AccessibilityNodeInfo): NodeTarget = NodeTarget(node, Rect().also(node::getBoundsInScreen))
 
+    /** The pixel center of [node]'s bounds, where a tap without a node to press goes. */
+    private fun centerOf(node: AccessibilityNodeInfo): PixelPoint =
+        Rect().also(node::getBoundsInScreen).let { PixelPoint(it.exactCenterX(), it.exactCenterY()) }
+
     @Test
     fun tapsSwipesAndScrollSwipesAreInjectedNeverAGesture() =
         runTest {
@@ -83,7 +87,7 @@ class AgentDisplayInputTest {
                 listOf(
                     actuator.tapAt(PixelPoint(10f, 10f), long = false),
                     actuator.tapAt(PixelPoint(10f, 10f), long = true),
-                    actuator.tap(target(plain), press = null, long = false, probe = unchanged),
+                    actuator.tap(centerOf(plain), press = null, long = false, probe = unchanged),
                     actuator.swipe(PixelPoint(500f, 1500f), PixelPoint(500f, 500f), durationMs = 300),
                     actuator.scroll(target(list), Direction.DOWN),
                 )
@@ -121,7 +125,7 @@ class AgentDisplayInputTest {
                     }
                 button.log.answer = { _, _ -> false }
 
-                val result = onAgent(injector).tap(target(button), press = button, long = long, probe = unchanged)
+                val result = onAgent(injector).tap(centerOf(button), press = button, long = long, probe = unchanged)
 
                 assertTrue("$result", result is Actuator.Result.NotDone)
             }

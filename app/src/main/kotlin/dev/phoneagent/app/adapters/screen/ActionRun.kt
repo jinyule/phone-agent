@@ -29,7 +29,9 @@ internal class PortParts(
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
- * does ([NodeActions.press]) is stale (MOVED) and not made.
+ * does ([NodeActions.press]) is stale (MOVED) and not made. So is a touch at a point the planned
+ * snapshot gives (a tap at coordinates, a swipe, a tap by ref made as a touch at the element's
+ * center) when the display is no longer the size that snapshot was read at ([resized]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -48,6 +50,15 @@ internal class ActionRun(
             Aims.windowPackageAt(before, it) == ownPackage
         }
 
+    /**
+     * The display is not the size [compareWith] says it was read at (its [ScreenSnapshot.touch]):
+     * it turned, or its window was resized, so a point the planned snapshot gives may lie on
+     * something else now, and the policy judged what lay there then. No gesture or injection is
+     * made at such a point. A snapshot that does not say its display's size is not compared.
+     */
+    private val resized: Boolean =
+        compareWith?.touch?.let { it.widthPx != geometry.width || it.heightPx != geometry.height } == true
+
     /** Performs [action] aimed at [aim]. */
     suspend fun perform(
         action: UiAction,
@@ -64,6 +75,10 @@ internal class ActionRun(
 
             action is UiAction.Tap && aim is Aim.AtElement -> {
                 press(action, aim)
+            }
+
+            resized && (action is UiAction.Tap || action is UiAction.Swipe) -> {
+                moved("a point planned on ${compareWith?.id}", resizedFrom(compareWith, geometry))
             }
 
             else -> {
@@ -128,7 +143,12 @@ internal class ActionRun(
 
     /**
      * Presses [aim] where the planned snapshot gives the press ([NodeActions.press]); a press the
-     * fresh read gives elsewhere touches nothing and is stale (MOVED).
+     * fresh read gives elsewhere touches nothing and is stale (MOVED). Without a node to press, it
+     * is a touch at the planned element's center cell, aimed as a tap at that cell is
+     * ([DisplayGeometry.toPixel]): the touch the policy judged the press by, not made when the
+     * display was [resized]. On an element only one or two cells wide, that aim may lie a pixel
+     * beside it, in the cell next to it, which the policy judged too; the element's pixel center
+     * is on it but may lie in a cell the policy did not judge.
      */
     private suspend fun press(
         action: UiAction.Tap,
@@ -136,24 +156,28 @@ internal class ActionRun(
     ): ActionOutcome =
         when (val press = NodeActions.press(aim, before, baseline.detail, action.long)) {
             Press.Elsewhere -> {
-                // Only the ref, the screen id and the reason: nothing of what the screen shows.
-                val reason = StaleReason.MOVED
-                Log.i(
-                    AndroidScreen.TAG,
-                    "@${aim.planned.ref} planned on ${aim.planned.on} is stale: $reason (the press)",
-                )
-                Outcomes.stale(reason)
+                moved("@${aim.planned.ref} planned on ${aim.planned.on}", "the press")
             }
 
             is Press.To -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    val probe =
-                        WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                            host.windowsOn(displayId)
-                        }
-                    val result = actuator.tap(aim.element.target, press.element?.node, action.long, probe)
-                    finish(result, watch, timings.settleCapMs)
+                val node = press.element?.node
+                if (node == null && resized) {
+                    val why = "the touch at its center, ${resizedFrom(compareWith, geometry)}"
+                    moved("@${aim.planned.ref} planned on ${aim.planned.on}", why)
+                } else {
+                    ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        val probe =
+                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                                host.windowsOn(displayId)
+                            }
+                        val center =
+                            geometry.toPixel(
+                                aim.planned.element.bounds
+                                    .center(),
+                            )
+                        finish(actuator.tap(center, node, action.long, probe), watch, timings.settleCapMs)
+                    }
                 }
             }
         }
@@ -318,6 +342,28 @@ internal class ActionRun(
             }
         }
     }
+}
+
+/**
+ * Not made: what [subject] names is stale (MOVED), for [why]. Only refs, screen ids and sizes are
+ * logged, nothing of what the screen shows.
+ */
+private fun moved(
+    subject: String,
+    why: String,
+): ActionOutcome {
+    val reason = StaleReason.MOVED
+    Log.i(AndroidScreen.TAG, "$subject is stale: $reason ($why)")
+    return Outcomes.stale(reason)
+}
+
+/** How [geometry]'s display differs in size from the one [planned] was read at ([ActionRun]'s `resized`). */
+private fun resizedFrom(
+    planned: ScreenSnapshot?,
+    geometry: DisplayGeometry,
+): String {
+    val then = planned?.touch
+    return "the display is ${geometry.width}x${geometry.height}, not ${then?.widthPx}x${then?.heightPx}"
 }
 
 /**

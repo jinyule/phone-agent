@@ -59,6 +59,10 @@ class ActuatorTest {
 
     private fun target(node: AccessibilityNodeInfo): NodeTarget = NodeTarget(node, Rect().also(node::getBoundsInScreen))
 
+    /** The pixel center of [node]'s bounds, where a tap without a node to press goes. */
+    private fun centerOf(node: AccessibilityNodeInfo): PixelPoint =
+        Rect().also(node::getBoundsInScreen).let { PixelPoint(it.exactCenterX(), it.exactCenterY()) }
+
     @Test
     fun aTapIsTheClickOfTheNodeThePressGoesTo() =
         runTest {
@@ -66,7 +70,7 @@ class ActuatorTest {
             val row = node("android.widget.LinearLayout", Rect(0, 400, 1000, 500)) { isClickable = true }
             row.with(label)
 
-            val result = actuator().tap(target(row.getChild(0)), press = row, long = false, probe = unchanged)
+            val result = actuator().tap(centerOf(row.getChild(0)), press = row, long = false, probe = unchanged)
 
             assertEquals(Actuator.Result.Done(Actuator.Via.NODE), result)
             assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK), row.log.ids)
@@ -79,7 +83,7 @@ class ActuatorTest {
         runTest {
             val label = node("android.widget.TextView", Rect(100, 900, 500, 950)) { text = "Detail" }
 
-            val result = actuator(displayId = 4).tap(target(label), press = null, long = false, probe = unchanged)
+            val result = actuator(displayId = 4).tap(centerOf(label), press = null, long = false, probe = unchanged)
 
             assertEquals(Actuator.Result.Done(Actuator.Via.GESTURE), result)
             assertTrue(label.log.ids.isEmpty())
@@ -97,13 +101,13 @@ class ActuatorTest {
 
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.NODE),
-                actuator().tap(target(item), press = item, long = true, probe = unchanged),
+                actuator().tap(centerOf(item), press = item, long = true, probe = unchanged),
             )
             assertEquals(listOf(AccessibilityNodeInfo.ACTION_LONG_CLICK), item.log.ids)
 
             assertEquals(
                 Actuator.Result.Done(Actuator.Via.GESTURE),
-                actuator().tap(target(plain), press = null, long = true, probe = unchanged),
+                actuator().tap(centerOf(plain), press = null, long = true, probe = unchanged),
             )
             assertTrue(plain.log.ids.isEmpty())
             assertEquals(
@@ -135,7 +139,7 @@ class ActuatorTest {
                             "If it still needs pressing, tap its coordinates instead: that tap is checked for " +
                             "what lies at that point",
                     ),
-                    actuator().tap(target(button), press = button, long = long, probe = unchanged),
+                    actuator().tap(centerOf(button), press = button, long = long, probe = unchanged),
                 )
                 val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
                 assertEquals(listOf(action), button.log.ids)

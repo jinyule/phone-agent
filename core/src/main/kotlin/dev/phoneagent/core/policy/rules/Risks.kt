@@ -109,8 +109,8 @@ internal class Risks(
     /**
      * A tap by ref on [element], as the actuator performs it: the click (the long click when
      * [long]) of the control that takes it ([Tree.clickTarget]), else a touch of the same kind at
-     * [element]'s center. The click depends on the point only through the OCR lines at its cell,
-     * so every element of one control is read once.
+     * [element]'s center cell, made as a tap at that point is. The click depends on the point only
+     * through the OCR lines at its cell, so every element of one control is read once.
      */
     private fun press(
         element: UiElement,
