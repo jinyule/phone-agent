@@ -322,7 +322,7 @@
     <string name="computer_counts">应用启动以来没有处理的连接。拒绝：%1$d · 丢弃：%2$d · 接受失败：%3$d</string>
     <string name="computer_storage">改动没能保存，请再试一次。</string>
 
-    <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
+    <!-- Phone setup. The shell-uid helper is the "enhanced service" wherever the user reads it. -->
     <string name="setup_banner">手机设置还没完成：%1$s</string>
     <string name="setup_loading">正在读取手机设置…</string>
     <string name="setup_intro">PhoneAgent 需要几项系统设置。这里的按钮大多只是打开系统设置，由你自己去改。</string>
