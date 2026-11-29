@@ -2,6 +2,7 @@ package dev.phoneagent.app.ui.settings
 
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.setup.CheckReport
 import dev.phoneagent.app.model.setup.CheckStep
@@ -142,6 +143,13 @@ internal fun sizeText(bytes: Long): SizeText =
 
 private const val KIB = 1024L
 private const val MIB = 1024L * KIB
+
+@StringRes
+internal fun resetLeftText(left: ResetLeftover): Int =
+    when (left) {
+        ResetLeftover.SETTINGS -> R.string.reset_left_settings
+        ResetLeftover.KEYS -> R.string.reset_left_keys
+    }
 
 @StringRes
 internal fun saveFailureText(failure: SaveFailure): Int =

@@ -3,6 +3,7 @@ package dev.phoneagent.app.ui.settings
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
@@ -39,6 +40,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.file.Files
 
 /** The screen's "test and save" always ends in a state the screen shows, and keeps what it saved. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -283,6 +285,26 @@ class ModelSettingsViewModelTest {
             hold.release()
             runBlocking { model.close() }
         }
+    }
+
+    @Test
+    fun aResetThatLeavesKeysEndsSayingSoAndACleanOneEndsIdle() {
+        val (end, model) = run(form)
+        check((end as RunState.Done).outcome is SetupOutcome.Saved) { end }
+        val keys = File(temp.root, "no_backup/credentials").toPath()
+        val writable = Files.getPosixFilePermissions(keys)
+        Files.setPosixFilePermissions(keys, writable.filterNot { it.name.endsWith("_WRITE") }.toSet())
+        try {
+            model.reset()
+        } finally {
+            Files.setPosixFilePermissions(keys, writable)
+        }
+        val left = model.run.value
+        model.reset()
+        assertEquals(
+            listOf(RunState.ResetLeft(setOf(ResetLeftover.KEYS)), RunState.Idle),
+            listOf(left, model.run.value),
+        )
     }
 
     @Test

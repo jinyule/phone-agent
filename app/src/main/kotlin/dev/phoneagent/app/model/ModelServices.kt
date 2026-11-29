@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * The model settings of the app process: the credential store, the settings file, "test and
@@ -108,13 +109,36 @@ internal class ModelServices(
 
     /**
      * Deletes the settings and every key, then loads (finding none): the only way out of broken
-     * settings. Settings that cannot be deleted are an `IOException`, and nothing is deleted.
+     * settings. What could not be deleted is in [ResetResult.left]: a settings file that is still
+     * there (deleting it failed) loads as before, its keys kept; keys left behind are retried by
+     * the next load.
      */
-    suspend fun reset(): SettingsState =
+    suspend fun reset(): ResetResult =
         lock.withLock {
-            withContext(io) { file.reset() }
-            load()
+            val settingsGone = withContext(io) { deleted(file) }
+            val state = load()
+            val keysGone =
+                state !is SettingsState.Ready ||
+                    withContext(io) { credentials.retainOnly(state.settings?.refs().orEmpty()) }
+            ResetResult(
+                state,
+                setOfNotNull(
+                    ResetLeftover.SETTINGS.takeUnless { settingsGone },
+                    ResetLeftover.KEYS.takeUnless { keysGone },
+                ),
+            )
         }
+
+    /** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
+    private fun deleted(file: ModelSettingsFile): Boolean {
+        try {
+            file.reset()
+        } catch (ignoredUndeletable: IOException) {
+            // The settings stay and load as before; the reset's result says so instead of failing.
+            return false
+        }
+        return true
+    }
 
     private fun ready(settings: ModelSettings?): SettingsState.Ready {
         credentials.retainOnly(settings?.refs().orEmpty())
@@ -169,4 +193,19 @@ internal sealed interface SettingsState {
     data class Broken(
         val problem: SettingsProblem,
     ) : SettingsState
+}
+
+/** What an explicit [ModelServices.reset] did: the [state] it loaded, and what it could not delete. */
+internal data class ResetResult(
+    val state: SettingsState,
+    val left: Set<ResetLeftover>,
+)
+
+/** What an explicit reset could not delete. */
+internal enum class ResetLeftover {
+    /** The settings file: the settings still load as before, keys included. */
+    SETTINGS,
+
+    /** Keys no settings use any more: they are never sent, and the next load deletes them. */
+    KEYS,
 }

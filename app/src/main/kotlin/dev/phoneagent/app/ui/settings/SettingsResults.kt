@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
@@ -36,6 +37,18 @@ internal fun RunResult(run: RunState) {
         RunState.Error -> {
             Text(stringResource(R.string.result_error), color = MaterialTheme.colorScheme.error)
         }
+
+        is RunState.ResetLeft -> {
+            ResetLeftovers(run)
+        }
+    }
+}
+
+/** What the last reset could not delete, one line each. */
+@Composable
+internal fun ResetLeftovers(run: RunState.ResetLeft) {
+    for (left in ResetLeftover.entries.filter { it in run.left }) {
+        Text(stringResource(resetLeftText(left)), color = MaterialTheme.colorScheme.error)
     }
 }
 

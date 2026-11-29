@@ -17,6 +17,8 @@
     <string name="settings_broken_title">The model settings cannot be used</string>
     <string name="settings_broken_where">Where: %1$s</string>
     <string name="settings_broken_explain">Nothing has been deleted. Resetting removes the saved providers and their keys; then set up a model again.</string>
+    <string name="reset_left_settings">The settings file could not be deleted, so the old settings are still there. Try again, or clear this app\'s storage in Android settings.</string>
+    <string name="reset_left_keys">Some saved keys could not be deleted. They are no longer used, and the app tries again the next time it loads the settings.</string>
     <string name="settings_reset">Reset model settings</string>
     <string name="settings_current">Current setup</string>
     <string name="settings_none">No model is set up yet.</string>

@@ -65,6 +65,7 @@ internal fun ModelSettingsScreen(
 
             is SettingsState.Broken -> {
                 BrokenSettings(settings, actions)
+                if (run is RunState.ResetLeft) ResetLeftovers(run)
             }
 
             is SettingsState.Ready -> {

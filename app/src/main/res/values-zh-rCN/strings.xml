@@ -15,6 +15,8 @@
     <string name="settings_broken_title">模型设置无法使用</string>
     <string name="settings_broken_where">位置：%1$s</string>
     <string name="settings_broken_explain">什么都没有删除。重置会删掉已保存的服务商和它们的 key，然后需要重新设置模型。</string>
+    <string name="reset_left_settings">设置文件没能删掉，旧设置还在。请再试一次，或者在系统设置里清除本应用的存储。</string>
+    <string name="reset_left_keys">有些已保存的 key 没能删掉。它们已经不再使用，应用下次加载设置时会再试一次。</string>
     <string name="settings_reset">重置模型设置</string>
     <string name="settings_current">当前设置</string>
     <string name="settings_none">还没有设置模型。</string>

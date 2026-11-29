@@ -3,6 +3,7 @@ package dev.phoneagent.app.debug
 import android.content.Context
 import android.util.Log
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.settings.ModelSettingsFile
@@ -125,7 +126,13 @@ internal class DebugModelConfig(
             scope.launch(failures(nonce)) {
                 val outcome =
                     retries.replace(request.reset, request.retries) {
-                        if (request.reset) services.reset() else services.reload()
+                        if (request.reset) {
+                            // Settings that could not be deleted end the request as `error` before
+                            // any model is called; the reset kept them and their keys.
+                            check(ResetLeftover.SETTINGS !in services.reset().left) { "the settings stay" }
+                        } else {
+                            services.reload()
+                        }
                         var showing = started
                         services.testAndSave(request.form()) { model ->
                             showing = progress(showing, state("running", nonce) { put("model", model.value) })

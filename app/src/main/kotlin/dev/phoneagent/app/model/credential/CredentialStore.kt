@@ -85,15 +85,17 @@ internal class CredentialStore(
     /**
      * Deletes every stored key whose ref is not in [keep]: what a save interrupted between writing
      * a new key and the settings, or between the settings and deleting the old key, leaves behind.
-     * Only called once settings have loaded successfully.
+     * Only called once settings have loaded successfully. Returns whether none of them is left: a
+     * key that could not be deleted stays, unused, for the next call.
      */
-    fun retainOnly(keep: Set<SecretRef>) {
+    fun retainOnly(keep: Set<SecretRef>): Boolean {
         val kept = keep.mapTo(HashSet()) { fileOf(it).name }
-        dir
+        return dir
             .listFiles()
             .orEmpty()
             .filter { STORED_NAME.matches(it.name.removeSuffix(TEMP_SUFFIX)) && it.name !in kept }
-            .forEach { it.delete() }
+            .map { it.delete() || !it.exists() }
+            .all { it }
     }
 
     /**

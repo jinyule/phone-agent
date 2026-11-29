@@ -27,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 /** Loading the settings with their keys: what is shown, and what is (not) deleted. */
 class ModelServicesTest {
@@ -136,9 +137,46 @@ class ModelServicesTest {
         assertEquals(2, keyDir.listFiles()!!.size)
         assertEquals(2, (reload() as SettingsState.Broken).let { keyDir.listFiles()!!.size })
 
-        assertEquals(SettingsState.Ready(null, emptyMap()), runBlocking { services.reset() })
+        assertEquals(ResetResult(SettingsState.Ready(null, emptyMap()), emptySet()), runBlocking { services.reset() })
         assertEquals(emptyList<File>(), keyDir.listFiles()!!.toList())
         assertTrue(!File(files, ModelSettingsFile.NAME).exists())
+    }
+
+    @Test
+    fun aResetSaysWhatItCouldNotDeleteAndALaterResetDeletesIt() {
+        services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
+        services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
+        val settingsFile = File(files, ModelSettingsFile.NAME)
+        settingsFile.writeText("{ not json")
+        reload() as SettingsState.Broken
+
+        /** What a reset reports, and how many keys are left after it. */
+        fun reset(): List<Any> {
+            val reset = runBlocking { services.reset() }
+            return listOf(reset.state.javaClass.simpleName, reset.left, keyDir.listFiles()!!.size)
+        }
+
+        /** A reset while [dir] cannot be written. */
+        fun resetWithout(dir: File): List<Any> {
+            val path = dir.toPath()
+            val writable = Files.getPosixFilePermissions(path)
+            Files.setPosixFilePermissions(path, writable.filterNot { it.name.endsWith("_WRITE") }.toSet())
+            return try {
+                reset()
+            } finally {
+                Files.setPosixFilePermissions(path, writable)
+            }
+        }
+        val seen = listOf(resetWithout(files), resetWithout(keyDir), reset())
+        assertEquals(
+            listOf(
+                listOf("Broken", setOf(ResetLeftover.SETTINGS), 2),
+                listOf("Ready", setOf(ResetLeftover.KEYS), 2),
+                listOf("Ready", emptySet<ResetLeftover>(), 0),
+            ),
+            seen,
+        )
+        assertFalse(settingsFile.exists())
     }
 
     @Test
@@ -217,7 +255,7 @@ class ModelServicesTest {
                 services.credentials.status(SettingsFixtures.REF),
                 provider.requests.size - sentBefore,
             )
-        val reset = runBlocking { services.reset() }
+        val reset = runBlocking { services.reset() }.state
         return spoiled + listOf(reset, services.credentials.status(SettingsFixtures.REF))
     }
 

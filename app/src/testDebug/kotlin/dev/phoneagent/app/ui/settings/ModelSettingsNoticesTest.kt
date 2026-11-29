@@ -1,13 +1,20 @@
 package dev.phoneagent.app.ui.settings
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.model.settings.SettingsProblem
+import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.setup.CheckReport
 import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.KeyFailure
@@ -28,7 +35,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** What the settings screen says besides each model's steps: kept keys, key reasons, wrong trial replies. */
+/**
+ * What the settings screen says besides each model's steps: kept keys, key reasons, wrong trial
+ * replies, what a reset left.
+ */
 @RunWith(AndroidJUnit4::class)
 class ModelSettingsNoticesTest {
     @get:Rule
@@ -142,5 +152,26 @@ class ModelSettingsNoticesTest {
                 )
             }
         assertEquals(List(cells.size) { listOf(1, 0) }, shown)
+    }
+
+    @Test
+    fun aResetThatLeftTheSettingsFileSaysSoOnTheBrokenPage() {
+        FakeSettingsScreen(
+            compose,
+            ProviderForm.start(null),
+            settings = SettingsState.Broken(SettingsProblem(SettingsProblemKind.MALFORMED, null)),
+            run = RunState.ResetLeft(setOf(ResetLeftover.SETTINGS)),
+        )
+        compose.onNodeWithText(text(R.string.settings_broken_title)).assertExists()
+        compose.onNodeWithText(text(R.string.reset_left_settings)).assertExists()
+        compose.onNodeWithText(text(R.string.reset_left_keys)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aResetThatLeftKeysSaysSoWithTheEmptyForm() {
+        FakeSettingsScreen(compose, ProviderForm.start(null), run = RunState.ResetLeft(setOf(ResetLeftover.KEYS)))
+        compose.onNodeWithTag(SettingsTags.MAIN_MODEL).assertExists()
+        compose.onNodeWithText(text(R.string.reset_left_keys)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.reset_left_settings)).assertDoesNotExist()
     }
 }

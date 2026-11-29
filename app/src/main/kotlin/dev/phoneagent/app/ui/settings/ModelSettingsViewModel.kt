@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
@@ -35,7 +36,7 @@ internal interface SettingsActions {
     /** "Test and save" of the current form. */
     fun testAndSave()
 
-    /** Delete the settings and every key (offered when the settings file is broken). */
+    /** Delete the settings and every key (offered when the settings file is broken); says what it could not delete. */
     fun reset()
 }
 
@@ -56,6 +57,11 @@ internal sealed interface RunState {
 
     /** Ended by something unexpected; only its class was logged. */
     data object Error : RunState
+
+    /** The last reset could not delete [left] (never empty). */
+    data class ResetLeft(
+        val left: Set<ResetLeftover>,
+    ) : RunState
 }
 
 /**
@@ -143,9 +149,9 @@ internal class ModelSettingsViewModel(
 
     override fun reset() {
         viewModelScope.launch(failures) {
-            services.reset()
+            val reset = services.reset()
             currentForm.value = ProviderForm.start(null)
-            currentRun.value = RunState.Idle
+            currentRun.value = if (reset.left.isEmpty()) RunState.Idle else RunState.ResetLeft(reset.left)
         }
     }
 
