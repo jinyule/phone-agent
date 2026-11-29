@@ -1,0 +1,282 @@
+package dev.phoneagent.app.setup
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.NotificationIds
+import dev.phoneagent.app.R
+import dev.phoneagent.app.adb.PairingOutcome
+import dev.phoneagent.app.adb.PortChange
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * Around the end of a search, with the notification as the system gets it: once a search ended,
+ * nothing asks for the code and no reply can be sent, until the user starts one again; the user's
+ * "pair" comes wholly before a pairing's end or wholly after it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class PairingSearchEndTest {
+    private val config = SetupConfig(pairingSearchMs = WINDOW_MS, pairingPortWaitMs = WAIT_MS)
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val manager = context.getSystemService(NotificationManager::class.java)
+    private val code = checkNotNull(PairingInput.code("482913"))
+
+    /** What the client answers. */
+    private var answer: suspend () -> PairingOutcome = { PairingOutcome.WRONG_CODE }
+
+    /** Ends the discovery of every search: each announces [PORT], then waits for this. */
+    private val discoveryEnds = CompletableDeferred<Unit>()
+
+    /** Runs as the pairing writes its note, with what it writes. */
+    private var onNoteWrite: (PairingProblem?) -> Unit = {}
+
+    /** Runs as a pairing succeeded, after its end. */
+    private var onPaired: () -> Unit = {}
+
+    /** Runs as the pairing is about to write a stage, under the search's lock. */
+    private var onStageWrite: () -> Unit = {}
+
+    /** Runs as the flow asks again, before the notifier does. */
+    private var onAskAgain: () -> Unit = {}
+
+    /** Set, the next read of the search's clock stops the search first. */
+    private var stopOnClock = false
+
+    private lateinit var notifier: PairingNotifier
+    private lateinit var pairing: Pairing
+    private lateinit var search: PairingSearch
+
+    private fun TestScope.flow(): PairingFlow {
+        notifier = PairingNotifier(context, config) { testScheduler.currentTime }
+        val clock = {
+            if (stopOnClock) {
+                stopOnClock = false
+                search.stop()
+            }
+            testScheduler.currentTime
+        }
+        search =
+            PairingSearch(
+                {
+                    flow {
+                        emit(PortChange.Announced(PORT))
+                        discoveryEnds.await()
+                    }
+                },
+                backgroundScope,
+                config,
+                clock,
+                notifier::extendTo,
+            ) {
+                pairing.searchEnded()
+                notifier.withdraw()
+            }
+        val note =
+            object : PairingNote {
+                override fun read(): PairingProblem? = null
+
+                override fun write(problem: PairingProblem?) = onNoteWrite(problem)
+            }
+        pairing = Pairing({ _, _ -> answer() }, search, note, paired = { onPaired() }) { onStageWrite() }
+        val notices =
+            object : PairingNotices by notifier {
+                override fun askAgain(problem: PairingProblem?) {
+                    onAskAgain()
+                    notifier.askAgain(problem)
+                }
+            }
+        return PairingFlow(pairing, notices, backgroundScope, BUDGET_MS)
+    }
+
+    private fun displayed(): Notification? = shadowOf(manager).getNotification(NotificationIds.PAIRING)
+
+    /** The reply's PendingIntent as the system keeps it; `null` once taken back, or before an ask made one. */
+    private fun reply(): PendingIntent? =
+        PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, PairingReplyReceiver::class.java),
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_NO_CREATE,
+        )
+
+    /** Nothing searched for, nothing under way, nothing up in the notification and no reply to send. */
+    private val over = listOf(false, PairingStage.IDLE, null, null)
+
+    private fun observed(): List<Any?> = listOf(search.searching, pairing.state.value.stage, displayed(), reply())
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code asked for again as the search ends goes with it`() =
+        runTest {
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            // Swiped away: back at the pairing step, it is asked for again.
+            manager.cancel(NotificationIds.PAIRING)
+            val stops = mutableListOf<Thread>()
+            onAskAgain = {
+                onAskAgain = {}
+                // The search's end, on the thread of its discovery or its deadline.
+                stops += stopping()
+            }
+            flow.touch()
+            runCurrent()
+            stops.single().join(TIMEOUT_MS)
+            runCurrent()
+            assertEquals(over, observed())
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back at the pairing step as the search ends, none is started`() =
+        runTest {
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            stopOnClock = true
+            flow.touch()
+            runCurrent()
+            assertEquals(over, observed())
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a reply that does not pair once its search ended asks for nothing, and the page says why`() =
+        runTest {
+            val answered = CompletableDeferred<PairingOutcome>()
+            answer = { answered.await() }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            var done = 0
+            flow.reply(code.digits) { done++ }
+            runCurrent()
+            discoveryEnds.complete(Unit)
+            runCurrent()
+            answered.complete(PairingOutcome.WRONG_CODE)
+            runCurrent()
+            assertEquals(over, observed())
+            assertEquals(PairingProblem.WRONG_CODE, pairing.state.value.problem)
+            assertEquals(1, done)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a reply that is no code once its search ended posts nothing`() =
+        runTest {
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            search.stop()
+            var done = 0
+            flow.reply("48291") { done++ }
+            runCurrent()
+            assertEquals(over, observed())
+            assertEquals(1, done)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code replied once its search ended searches again, and asks again with why it did not pair`() =
+        runTest {
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            search.stop()
+            flow.reply(code.digits) {}
+            runCurrent()
+            val asked = checkNotNull(displayed())
+            assertEquals(
+                listOf(true, PairingState(PairingStage.SEARCHING, PairingProblem.WRONG_CODE)),
+                listOf(search.searching, pairing.state.value),
+            )
+            val why = asked.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            assertEquals(context.getString(R.string.setup_issue_pairing_wrong_code), why)
+            assertEquals(false, shadowOf(asked.actions.single().actionIntent).isCanceled)
+            search.stop()
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `pair tapped as a pairing ends comes before its end, which takes back what it asked`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            flow().start()
+            runCurrent()
+            var taps = 0
+            onNoteWrite = { problem ->
+                // As the pairing forgets the last problem, before its end; "pair" runs on another IO thread.
+                if (problem == null && pairing.state.value.stage == PairingStage.PAIRING && taps == 0) {
+                    taps++
+                    pairing.start { notifier.ask(problem = null, invalid = false) }
+                }
+            }
+            assertEquals(null, pairing.submit(code, PORT))
+            assertEquals(1, taps)
+            assertEquals(over, observed())
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `pair tapped once a pairing ended starts a new search, which asks for the code`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            flow().start()
+            runCurrent()
+            onPaired = { pairing.start { notifier.ask(problem = null, invalid = false) } }
+            assertEquals(null, pairing.submit(code, PORT))
+            assertEquals(listOf(true, PairingStage.SEARCHING), listOf(search.searching, pairing.state.value.stage))
+            assertEquals(false, shadowOf(checkNotNull(displayed()).actions.single().actionIntent).isCanceled)
+            search.stop()
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `pair tapped as a pairing writes its end waits for it, and asks in a search of its own`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            flow().start()
+            runCurrent()
+            val taps = mutableListOf<Thread>()
+            onStageWrite = {
+                onStageWrite = {}
+                // "Pair" on another IO thread, as the pairing stopped the search and has not written IDLE.
+                taps += waited(thread { pairing.start { notifier.ask(problem = null, invalid = false) } })
+            }
+            assertEquals(null, pairing.submit(code, PORT))
+            taps.single().join(TIMEOUT_MS)
+            runCurrent()
+            assertEquals(listOf(true, PairingStage.SEARCHING), listOf(search.searching, pairing.state.value.stage))
+            assertEquals(false, shadowOf(checkNotNull(displayed()).actions.single().actionIntent).isCanceled)
+            search.stop()
+        }
+
+    /** A stop of [search] on another thread, once it ended or waits for a lock. */
+    private fun stopping(): Thread = waited(thread { search.stop() })
+
+    /** [running], once it ended or waits for a lock. */
+    private fun waited(running: Thread): Thread {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS)
+        while (running.state !in setOf(Thread.State.BLOCKED, Thread.State.TERMINATED)) {
+            check(System.nanoTime() < deadline) { "the thread neither ended nor waited for a lock" }
+            Thread.sleep(1)
+        }
+        return running
+    }
+
+    private companion object {
+        const val PORT = 37_000
+        const val TIMEOUT_MS = 30_000L
+        const val WINDOW_MS = 600_000L
+        const val WAIT_MS = 5_000L
+        const val BUDGET_MS = 8_000L
+    }
+}

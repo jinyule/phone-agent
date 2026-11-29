@@ -8,7 +8,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal interface PairingNotices {
     /**
      * Asks for the code, with an inline reply; says first why the last try did not pair
-     * ([problem]), or that what was typed is no code ([invalid]), when so.
+     * ([problem]), or that what was typed is no code ([invalid]), when so. An ask for [invalid]
+     * answers a reply: once the reply was taken back ([withdraw], [paired]) and no ask came since,
+     * that reply was to an ask that is over, and nothing is posted.
      */
     fun ask(
         problem: PairingProblem?,
@@ -87,17 +89,16 @@ internal class PairingFlow(
     }
 
     /**
-     * The user is back at the pairing step: the search goes on longer. Once the notification can
-     * show, the page goes to pair as usual again; while a search runs, the notification asks for
-     * the code unless it is up already.
+     * The user is back at the pairing step: the search under way goes on longer. Once the
+     * notification can show, the page goes to pair as usual again; while a search runs, the
+     * notification asks for the code unless it is up already ([Pairing.askIfSearching]).
      */
     override fun touch() {
         scope.launch {
             pairing.touch()
             if (notices.available()) {
                 pairing.notificationsBack()
-                val now = pairing.state.value
-                if (now.stage == PairingStage.SEARCHING) notices.askAgain(now.problem)
+                pairing.askIfSearching(notices::askAgain)
             }
         }
     }
@@ -105,11 +106,12 @@ internal class PairingFlow(
     /**
      * [typed] replied to the notification, which is posted again whatever follows, as the system
      * shows a reply in it until it is ([PairingNotices.replied]). What is no code is asked for
-     * again at once. A code is sent now, as this is called: once its submit's turn comes
-     * ([Pairing.submit]) it replaces the notification, then says it paired or asks again with why
-     * not. A code another one paired before is not tried, and posts nothing more: that pairing's
-     * notices are up. [done] is called once that is over, or after [replyBudgetMs] at most (a
-     * receiver's time is short): the pairing goes on.
+     * again at once, unless that reply was taken back since ([PairingNotices.ask]). A code is sent
+     * now, as this is called: once its submit's turn comes ([Pairing.submit]) it replaces the
+     * notification, then says it paired or, while a search runs, asks again with why not
+     * ([Pairing.askIfSearching]). A code another one paired before is not tried, and posts nothing
+     * more: that pairing's notices are up. [done] is called once that is over, or after
+     * [replyBudgetMs] at most (a receiver's time is short): the pairing goes on.
      */
     fun reply(
         typed: CharSequence,
@@ -132,7 +134,7 @@ internal class PairingFlow(
                     when {
                         !accepted -> Unit
                         problem == null -> notices.paired()
-                        else -> notices.ask(problem, invalid = false)
+                        else -> pairing.askIfSearching { kept -> notices.ask(kept, invalid = false) }
                     }
                 }
             }

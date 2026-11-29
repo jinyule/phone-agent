@@ -97,7 +97,10 @@ internal class Pairing(
     private val search: PairingSearch,
     private val note: PairingNote,
     private val paired: () -> Unit,
-    /** Runs as a stage is read from the search and not yet written; only tests replace it. */
+    /**
+     * Runs under the search's lock as a stage is about to be written: read from the search, or IDLE
+     * as a pairing stopped it. Only tests replace it.
+     */
     private val beforeStageWrite: () -> Unit = {},
 ) {
     private val oneAtATime = Mutex()
@@ -146,9 +149,26 @@ internal class Pairing(
         current.update { it.copy(withoutNotifications = false) }
     }
 
-    /** The user is back at the pairing step: the search goes on longer, when one runs. */
+    /**
+     * The user is back at the pairing step: the search under way goes on longer; none is started
+     * ([PairingSearch.extendIfSearching]).
+     */
     fun touch() {
-        if (search.searching) search.extend()
+        search.extendIfSearching()
+    }
+
+    /**
+     * Calls [ask] with the problem [state] keeps while a search is under way and the stage is
+     * SEARCHING; under the search's lock, which its end takes to take the notification back: an
+     * end before [ask] reads as no search, and nothing is asked; one after it takes back what
+     * [ask] asked. With no search, the page alone shows the problem. Lock order as [endStage]'s;
+     * [ask] must neither suspend nor wait for another thread.
+     */
+    fun askIfSearching(ask: (PairingProblem?) -> Unit) {
+        search.whileSearching { searching ->
+            val now = current.value
+            if (searching && now.stage == PairingStage.SEARCHING) ask(now.problem)
+        }
     }
 
     /**
@@ -167,7 +187,8 @@ internal class Pairing(
      * and before it tries; then the problem, which [state] shows too. A try that is cancelled, or
      * that throws an [Error] (one the client lets out, such as a class the ROM lacks), leaves the
      * stage where the search stands, and that goes on to the caller; nothing is kept in [note] for
-     * it.
+     * it. Paired, the search's end and the stage IDLE are written under the search's lock: a
+     * [start] comes wholly before them (its search ends with this one) or wholly after (a new one).
      */
     suspend fun submit(
         code: PairingDigits,
@@ -189,9 +210,12 @@ internal class Pairing(
                 }
             if (problem == null) {
                 successes++
-                search.stop()
                 note.write(null)
-                current.value = PairingState.IDLE
+                search.whileSearching {
+                    search.stop()
+                    beforeStageWrite()
+                    current.value = PairingState.IDLE
+                }
                 paired()
             } else {
                 note.write(problem)

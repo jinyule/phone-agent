@@ -29,7 +29,10 @@ import dev.phoneagent.app.R
  * notice that it pairs after [SetupConfig.pairingNoticeMs], the one that it paired after
  * [SetupConfig.pairedNoticeMs]. Once the search ended ([withdraw]) or it paired ([paired]), the
  * reply's PendingIntent is cancelled: no one can send it any more, and the next ask makes a new
- * one. A process made again while one asks leaves its reply as it is. Thread-safe.
+ * one. A reply that was sent before and arrives after that is to an ask that is over: an ask for
+ * [PairingNotices.ask]'s invalid then posts nothing, until an ask is posted again. A process made
+ * again while one asks leaves its reply as it is, and does not know whether it was taken back:
+ * there such an ask is posted. Thread-safe.
  */
 internal class PairingNotifier(
     private val app: Context,
@@ -44,6 +47,9 @@ internal class PairingNotifier(
     /** Guarded by this: where the search ends, on [now]'s clock; 0 before [extendTo] told. */
     private var until = 0L
 
+    /** Guarded by this: the reply was taken back ([withdraw], [paired]), and no ask was posted since. */
+    private var takenBack = false
+
     /** One notification as posted; equal ones are not posted again. */
     private sealed interface Shown {
         data class Ask(
@@ -56,10 +62,14 @@ internal class PairingNotifier(
         data object Paired : Shown
     }
 
+    @Synchronized
     override fun ask(
         problem: PairingProblem?,
         invalid: Boolean,
-    ) = post(Shown.Ask(problem, invalid))
+    ) {
+        if (invalid && takenBack) return
+        post(Shown.Ask(problem, invalid))
+    }
 
     override fun pairing() = post(Shown.Pairing)
 
@@ -67,6 +77,7 @@ internal class PairingNotifier(
     override fun paired() {
         post(Shown.Paired)
         takeBackReply(app)
+        takenBack = true
     }
 
     @Synchronized
@@ -74,6 +85,7 @@ internal class PairingNotifier(
         manager.cancel(NotificationIds.PAIRING)
         shown = null
         takeBackReply(app)
+        takenBack = true
     }
 
     @Synchronized
@@ -120,6 +132,7 @@ internal class PairingNotifier(
         @Suppress("MissingPermission") // Checked just above; without it the user pairs in the app.
         manager.notify(NotificationIds.PAIRING, notification(next))
         shown = next
+        if (next is Shown.Ask) takenBack = false
     }
 
     private fun notification(shown: Shown): Notification {

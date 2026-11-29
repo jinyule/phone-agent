@@ -179,6 +179,50 @@ class PairingNotifierTest {
     }
 
     @Test
+    fun `a reply that is no code once its reply was taken back posts nothing, as the search ended or it paired`() {
+        val rows =
+            listOf<Pair<String, () -> Unit>>(
+                "the search's end" to notifier::withdraw,
+                "paired" to notifier::paired,
+            ).map { (end, takeBack) ->
+                asked()
+                takeBack()
+                val left = shown()
+                notifier.replied()
+                notifier.ask(problem = null, invalid = true)
+                Triple(end, shown() === left, true)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `asked again once its reply was taken back, a reply that is no code is asked for again`() {
+        val invalid = context.getString(R.string.setup_issue_pairing_code_invalid)
+        val rows =
+            listOf<Pair<String, () -> Unit>>(
+                "asked" to { notifier.ask(problem = null, invalid = false) },
+                "asked again" to { notifier.askAgain(problem = null) },
+            ).map { (how, ask) ->
+                asked()
+                notifier.withdraw()
+                ask()
+                notifier.replied()
+                notifier.ask(problem = null, invalid = true)
+                Triple(how, shown()?.text(), invalid)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `in a process made again while it asks, a reply that is no code is asked for again`() {
+        asked()
+        val again = PairingNotifier(context, config) { now }
+        again.replied()
+        again.ask(problem = null, invalid = true)
+        assertEquals(context.getString(R.string.setup_issue_pairing_code_invalid), shown()?.text())
+    }
+
+    @Test
     fun `a process made again while it asks leaves its reply working`() {
         val reply = checkNotNull(asked().actions).single().actionIntent
         val again = PairingNotifier(context, config) { now }

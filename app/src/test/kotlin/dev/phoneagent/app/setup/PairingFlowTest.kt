@@ -354,6 +354,19 @@ class PairingFlowTest {
         }
 
     @Test(timeout = TIMEOUT_MS)
+    fun `back while a code pairs, nothing is asked for`() =
+        runTest {
+            val flow = started()
+            answer = { CompletableDeferred<PairingOutcome>().await() }
+            flow.submit(checkNotNull(PairingInput.code("482913")), port = null)
+            runCurrent()
+            flow.touch()
+            runCurrent()
+            assertEquals(emptyList<String>(), shown)
+            assertEquals(PairingStage.PAIRING, core.state.value.stage)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
     fun `back once it can show, with no search, the pairing goes as usual again and nothing is posted`() =
         runTest {
             notificationsShow = false
