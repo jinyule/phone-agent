@@ -67,8 +67,9 @@ import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Small live checks against an Anthropic Messages endpoint; skipped unless
- * `PA_E2E_ANTHROPIC_BASE_URL`, `PA_E2E_ANTHROPIC_KEY` and `PA_E2E_ANTHROPIC_MODEL` are set. Run
+ * Small live checks against an Anthropic Messages endpoint. `PA_E2E_ANTHROPIC_BASE_URL` turns them
+ * on (skipped without it); once on, `PA_E2E_ANTHROPIC_MODEL` is required and its absence fails
+ * every check with a fixed message; `PA_E2E_ANTHROPIC_KEY` is optional (unset or blank: no key). Run
  * against a gateway that converts Messages to another model, they check the wire format (text,
  * streaming, a tool round trip and a follow-up whose requests are derived from a session log, an
  * image, append-only history, "test and save"), not Claude's own behavior: thinking signatures,
@@ -101,7 +102,12 @@ class AnthropicEndToEndTest {
             .build()
 
     private val profile = Kit.profile(checkNotNull(env["PA_E2E_ANTHROPIC_BASE_URL"]).removeSuffix("/"))
-    private val modelId = ModelId(env.getValue("PA_E2E_ANTHROPIC_MODEL"))
+    private val modelId =
+        ModelId(
+            checkNotNull(env["PA_E2E_ANTHROPIC_MODEL"]) {
+                "PA_E2E_ANTHROPIC_MODEL is required with PA_E2E_ANTHROPIC_BASE_URL"
+            },
+        )
 
     /**
      * The preset's facts for a model it knows (the default compaction trigger must lie below the
