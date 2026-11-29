@@ -54,8 +54,9 @@ internal class Touch(
  * may reach a window the policy never saw into (COVERED), on the fresh read or on any of those
  * screens: among the windows the touch may go to ([TouchWindows.at]), one whose tree the read did
  * not walk ([TouchWindow.tree]: an accessibility overlay, the magnifier, the split-screen
- * divider, a status or navigation bar, a window whose root cannot be read; on the fresh read, the
- * keyboard and this app's windows are told apart first, as above). Else these are compared with
+ * divider, a status or navigation bar, a window whose root cannot be read, one the node budget
+ * ran out in or before; on the fresh read, the keyboard and this app's windows are told apart
+ * first, as above). Else these are compared with
  * each screen (MOVED when one differs):
  * - the innermost elements at the touch that take it: the elements containing it that take a
  *   click (a long press: a click or a long click) and are not disabled, with no other such element

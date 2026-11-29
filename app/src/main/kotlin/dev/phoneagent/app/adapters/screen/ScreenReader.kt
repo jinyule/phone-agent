@@ -116,7 +116,9 @@ internal class WindowFacts(
  * ([pkg], `null` when unreadable), whether it is the soft [keyboard], and whether the read walked
  * its [tree], so that what it holds is on the screen the policy judges: not for the windows the
  * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
- * divider, the status and navigation bars) nor for one whose root could not be read.
+ * divider, the status and navigation bars), for one whose root could not be read, nor for one
+ * some node of which the node budget ([ScreenReader.MAX_NODES]) left unvisited, the budget having
+ * run out in it or before it; one it just sufficed for was walked.
  */
 internal class TouchWindow(
     val id: Int,
@@ -242,7 +244,10 @@ internal object ScreenReader {
     /** Deepest node visited; deeper subtrees are cut (runaway custom views). */
     const val MAX_DEPTH: Int = 80
 
-    /** Most nodes visited per read; the rest of the tree is cut. */
+    /**
+     * Most nodes visited per read; the rest of the tree is cut, and a window left with nodes
+     * unvisited counts as not walked ([TouchWindow.tree]).
+     */
     const val MAX_NODES: Int = 4000
 
     /** Share of the display from which an unnamed leaf view is shown in [SnapshotDetail.BRIEF]. */
@@ -359,8 +364,11 @@ internal object ScreenReader {
                 topWindow = window.id
             }
             if (root != null) {
+                // A window some node of which the node budget left unvisited was not walked: the
+                // budget ran out in it, or before it.
+                val unvisited = walker.unvisited
                 walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0), above = null)
-                walked += window.id
+                if (walker.unvisited == unvisited) walked += window.id
             }
         }
         val (elements, nodes) = walker.finish()
@@ -439,6 +447,10 @@ internal object ScreenReader {
         // Indices in [walked] of the nodes being visited, outermost first.
         private val path = ArrayList<Int>()
         private var visited = 0
+
+        /** How many nodes were not visited because the node budget was spent. */
+        var unvisited = 0
+            private set
         private var treeDepth = 0
         private val seen = HashSet<List<Any?>>()
 
@@ -448,7 +460,9 @@ internal object ScreenReader {
             place: NodePlace,
             above: Int?,
         ) {
-            if (treeDepth > MAX_DEPTH || visited >= MAX_NODES) {
+            val spent = visited >= MAX_NODES
+            if (treeDepth > MAX_DEPTH || spent) {
+                if (spent) unvisited++
                 markCut()
                 return
             }

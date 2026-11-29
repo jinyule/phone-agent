@@ -23,7 +23,8 @@ import org.robolectric.annotation.Config
  * element of a window the read could not finish (deeper than its depth budget, more nodes than
  * its node budget, a child it could not read). The pairing never pairs such an element, so the
  * check takes it for none of the screen's and the tap is not made, however alike the two are:
- * another record's control, or another card's, may have come to the same place. At either detail.
+ * another record's control, or another card's, may have come to the same place (MOVED; a window
+ * the node budget ran out in is refused before, COVERED). At either detail.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [UnreadableChildShadow::class])
@@ -31,6 +32,7 @@ class UnreliableReceiverTest {
     private val host = FakeHost()
 
     private val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0
+    private val covered = ActionOutcome.Status.StaleRef(StaleReason.COVERED) to 0
 
     private fun text(
         said: String,
@@ -140,6 +142,7 @@ class UnreliableReceiverTest {
             val seen = Cut.entries.map { cut -> tap(Target.Point(200, 275), "Bob", "Ada") { card(it, cut) } }
 
             assertEquals(List(3) { false }, premise)
-            assertEquals(List(3) { List(2) { moved } }, seen)
+            // The window the node budget ran out in is not taken for read at all ([NodeBudgetTouchTest]).
+            assertEquals(listOf(moved, covered, moved).map { List(2) { _ -> it } }, seen)
         }
 }
