@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -23,7 +24,9 @@ import org.robolectric.Shadows.shadowOf
  * navigation bar) or cannot read, over the point on the screen the tap was planned on or on the
  * read the action begins with, at the point and at a ref's center; and a window whose tree is read
  * but holds nothing the policy judged at the point, only a window below it does. A window the
- * read walks is judged as any other, and one that lies elsewhere changes nothing.
+ * read walks is judged as any other, and one that lies elsewhere changes nothing. A point where
+ * the policy judged nothing at all, on a window the read walked, is tapped; not one on a window
+ * the read's node budget ran out in.
  */
 @RunWith(AndroidJUnit4::class)
 class CoveredTouchTest {
@@ -36,6 +39,9 @@ class CoveredTouchTest {
 
     /** Around the label's center, in pixels. */
     private val box = Rect(450, 450, 550, 550)
+
+    /** A strip at the top of the display, away from the label's center. */
+    private val top = Rect(0, 0, 1000, 300)
 
     private val covered = ActionOutcome.Status.StaleRef(StaleReason.COVERED) to 0
     private val made = ActionOutcome.Status.Ok to 1
@@ -225,6 +231,88 @@ class CoveredTouchTest {
 
             assertEquals(made, tapAt(center, { listOf(dialog()) }, buy))
         }
+
+    @Test
+    fun anEmptyPointOfAWalkedWindowIsTapped() =
+        runTest {
+            // The policy judged nothing there, at either detail: the app's window takes touches
+            // over the whole display, its tree holds only a strip at the top.
+            val seen = SnapshotDetail.entries.map { tapSparse(it) { listOf(sparse(APP, 1, 1, top, home())) } }
+
+            assertEquals(List(2) { true to made }, seen)
+        }
+
+    @Test
+    fun aWalkedWindowEmptyAtThePointIsTappedUnlessTheOnlyCandidateLiesBelow() =
+        runTest {
+            // Another app's window over the whole display, its tree read, holds only a strip at the
+            // top; below it the app's window holds a strip at the bottom, or the label at the point,
+            // which the policy judges there in the stead of an element taking the touch.
+            val glass = { sparse(OTHER, 4, 5, top, home()) }
+            val bottom = Rect(0, 1500, 1000, 2000)
+            val below =
+                listOf(
+                    { sparse(APP, 1, 1, bottom, home(bottom)) },
+                    { sparse(APP, 1, 1, Rect(0, 400, 1000, 600), label()) },
+                )
+            val seen = below.map { app -> SnapshotDetail.entries.map { tapSparse(it) { listOf(glass(), app()) } } }
+
+            assertEquals(listOf(List(2) { true to made }, List(2) { false to covered }), seen)
+        }
+
+    @Test
+    fun anEmptyPointOfAWindowTheNodeBudgetRanOutInGetsNoTouch() =
+        runTest {
+            // The app's window holds more nodes than the read's budget before the button at the
+            // point: the read shows nothing there, but that is not what the policy saw of an
+            // empty point.
+            val hidden = { node("android.view.View", Rect(0, 1500, 1000, 1600)) { isVisibleToUser = false } }
+            val delete = { button("Delete", box) }
+            val nodes = List(ScreenReader.MAX_NODES) { hidden } + delete
+            val seen = SnapshotDetail.entries.map { tapAt(center, { emptyList() }, *nodes.toTypedArray(), detail = it) }
+
+            assertEquals(List(2) { covered }, seen)
+        }
+
+    /** A text "Home" at the top of [area]. */
+    private fun home(area: Rect = top): AccessibilityNodeInfo =
+        node("android.widget.TextView", Rect(area.left + 100, area.top + 100, area.right - 100, area.top + 170)) {
+            text = "Home"
+        }
+
+    /**
+     * A window of [pkg] taking touches over the whole display, [id] at [layer], whose tree holds
+     * [nodes] under a root at [bounds] only.
+     */
+    private fun sparse(
+        pkg: String,
+        id: Int,
+        layer: Int,
+        bounds: Rect,
+        vararg nodes: AccessibilityNodeInfo,
+    ): AccessibilityWindowInfo =
+        window(node("android.widget.FrameLayout", bounds, pkg).with(*nodes), id = id, layer = layer)
+
+    /**
+     * Shows [windows], plans a tap at [center] read at [detail], and taps there on the same
+     * windows: whether the plan shows no element at the point, the status and the strokes made.
+     */
+    private suspend fun TestScope.tapSparse(
+        detail: SnapshotDetail,
+        windows: () -> List<AccessibilityWindowInfo>,
+    ): Pair<Boolean, Pair<ActionOutcome.Status, Int>> {
+        host.gestures.clear()
+        val port = mainPort(host)
+        host.windows = mapOf(0 to windows())
+        val shot = port.snapshot(SnapshotOptions(detail = detail))
+        host.windows = mapOf(0 to windows())
+        val empty = shot.elements.none { it.holds(center) }
+
+        return empty to (port.act(UiAction.Tap(center), shot.id, shot.id).status to host.gestures.size)
+    }
+
+    private fun UiElement.holds(point: Target.Point): Boolean =
+        point.x in bounds.left..bounds.right && point.y in bounds.top..bounds.bottom
 
     private companion object {
         const val OTHER = "com.example.other"

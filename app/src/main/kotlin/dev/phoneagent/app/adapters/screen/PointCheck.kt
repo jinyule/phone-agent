@@ -89,7 +89,10 @@ internal class Touch(
  * each screen's detail shows it, when it shows one there. Else the touch would reach a window
  * that holds nothing the policy judged there, only windows below it do (COVERED). Not all of
  * them need to: over an app's screen, a dialog's button and the screen's button below it at the
- * same point are both judged, the strictest verdict holding.
+ * same point are both judged, the strictest verdict holding. A point where no screen, nor the
+ * fresh read at that screen's detail, shows any element is empty, and the touch there is made:
+ * the policy judged an empty point, on a window whose tree the read walked whole (a touch that
+ * may go to one it did not walk is refused before, COVERED).
  */
 internal object PointCheck {
     /**
