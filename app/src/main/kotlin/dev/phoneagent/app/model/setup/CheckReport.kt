@@ -3,13 +3,16 @@ package dev.phoneagent.app.model.setup
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
 import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
+import dev.phoneagent.core.model.anthropic.AnthropicTrialProblem
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProbeStep
+import dev.phoneagent.core.model.openai.ProbeTrialProblem
 
 /**
  * What core's "test and save" found for one model, whatever the protocol: what the settings page
@@ -40,6 +43,8 @@ internal sealed interface CheckReport {
      *   [window] that is too small, a fixed sentence with its numbers.
      * @property reason why the key made it fail, or `null`.
      * @property window the listing's context window for the model when it is the failure, or `null`.
+     * @property trial what was wrong with the trial reply when it came back but was not the trial
+     *   call, or `null`; [message] then says the same in core's English.
      * @property pastLimit the reply limit the trial reply went past, or `null`; [message] then says
      *   the same in core's English.
      */
@@ -49,6 +54,7 @@ internal sealed interface CheckReport {
         val message: String,
         val reason: KeyFailure? = null,
         val window: ShortWindow? = null,
+        val trial: TrialProblem? = null,
         val pastLimit: PastLimit? = null,
     ) : CheckReport
 
@@ -68,6 +74,7 @@ internal sealed interface CheckReport {
                 result.kind,
                 result.message,
                 result.reason?.let(::keyFailureOf),
+                trial = result.trial?.let(::trialOf),
                 pastLimit = result.pastLimit,
             )
 
@@ -94,7 +101,7 @@ internal sealed interface CheckReport {
                             AnthropicProbeFailure.CREDENTIAL_IN_TRIAL -> KeyFailure.CREDENTIAL_IN_TRIAL
                             null -> null
                         }
-                    Failed(step, result.kind, result.message, reason)
+                    Failed(step, result.kind, result.message, reason, trial = result.trial?.let(::trialOf))
                 }
             }
 
@@ -109,7 +116,45 @@ internal sealed interface CheckReport {
                 ProbeFailureReason.CREDENTIAL_ECHOED -> KeyFailure.CREDENTIAL_ECHOED
                 ProbeFailureReason.CREDENTIAL_IN_TRIAL -> KeyFailure.CREDENTIAL_IN_TRIAL
             }
+
+        private fun trialOf(problem: ProbeTrialProblem): TrialProblem =
+            when (problem) {
+                is ProbeTrialProblem.NotFinished -> TrialProblem.NotFinished(problem.stop)
+                is ProbeTrialProblem.NoToolCall -> TrialProblem.NoToolCall(problem.textChars)
+                ProbeTrialProblem.WrittenAsText -> TrialProblem.WrittenAsText
+                ProbeTrialProblem.WrongArguments -> TrialProblem.WrongArguments
+            }
+
+        private fun trialOf(problem: AnthropicTrialProblem): TrialProblem =
+            when (problem) {
+                is AnthropicTrialProblem.NotFinished -> TrialProblem.NotFinished(problem.stop)
+                is AnthropicTrialProblem.NoToolCall -> TrialProblem.NoToolCall(problem.textChars)
+                AnthropicTrialProblem.WrongArguments -> TrialProblem.WrongArguments
+            }
     }
+}
+
+/**
+ * What was wrong with a trial reply that came back but was not the trial call, whatever the
+ * protocol ([CheckReport.Failed.trial]). Only the OpenAI protocols recover calls from the answer
+ * text, so only they report [WrittenAsText].
+ */
+internal sealed interface TrialProblem {
+    /** The reply ended for [stop], not as the trial's tool call, so the call is not verified. */
+    data class NotFinished(
+        val stop: StopReason,
+    ) : TrialProblem
+
+    /** The model answered with [textChars] characters of text and did not call the trial tool. */
+    data class NoToolCall(
+        val textChars: Int,
+    ) : TrialProblem
+
+    /** The model wrote the trial call into its answer text instead of calling the tool. */
+    data object WrittenAsText : TrialProblem
+
+    /** The trial tool got arguments without the token it was asked for. */
+    data object WrongArguments : TrialProblem
 }
 
 /**

@@ -212,7 +212,9 @@ public class AnthropicProbe internal constructor(
                 capabilities.copy(tools = true, verified = capabilities.verified + VerifiedCapability.TOOL_CALL)
             val shown =
                 listing?.let { page -> Listing(page.models.filter { it.id.value.shows(redactor) }, page.more) }
-            return problem?.let { AnthropicProbeResult.Failed(AnthropicProbeStep.TOOL_CALL, null, it) }
+            return problem?.let { (trial, text) ->
+                AnthropicProbeResult.Failed(AnthropicProbeStep.TOOL_CALL, null, text, trial = trial)
+            }
                 ?: AnthropicProbeResult.Passed(shown?.models, verified, shown?.listed(candidate), settings)
         }
 
@@ -258,25 +260,27 @@ public class AnthropicProbe internal constructor(
         }
 
     /**
-     * Why [reply] is not the expected trial call, or `null` when it is. Only a reply that finished
-     * as a tool step ([StopReason.TOOL_USE]) verifies anything: one cut at the output limit fails
-     * even with the right call. It quotes nothing from the reply (model-layer §2): it says what was
-     * wrong, and how long the text was.
+     * Why [reply] is not the expected trial call, and the same in English, or `null` when it is.
+     * Only a reply that finished as a tool step ([StopReason.TOOL_USE]) verifies anything: one cut
+     * at the output limit fails even with the right call. It quotes nothing from the reply
+     * (model-layer §2): it says what was wrong, and how long the text was.
      */
     private fun checkTrialCall(
         reply: ChatResponse,
         token: String,
-    ): String? {
+    ): Pair<AnthropicTrialProblem, String>? {
         val call = reply.toolCalls.firstOrNull { it.name == TrialCall.TOOL }
         val stop = reply.stopReason
         return when {
             stop != StopReason.TOOL_USE && (call != null || stop != StopReason.END_TURN) -> {
-                "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
+                AnthropicTrialProblem.NotFinished(stop) to
+                    "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
             }
 
             call == null -> {
                 val text = reply.parts.filterIsInstance<Part.Text>().sumOf { it.text.length }
-                "the model answered without calling the trial tool, with $text characters of text"
+                AnthropicTrialProblem.NoToolCall(text) to
+                    "the model answered without calling the trial tool, with $text characters of text"
             }
 
             tokenOf(call.argsJson) == token -> {
@@ -284,7 +288,8 @@ public class AnthropicProbe internal constructor(
             }
 
             else -> {
-                "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
+                AnthropicTrialProblem.WrongArguments to
+                    "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
             }
         }
     }
@@ -525,13 +530,32 @@ public sealed interface AnthropicProbeResult {
      * @property message what went wrong, with the provider's own words when it sent any.
      * @property reason why the key made it fail, for the UI to say so without reading [message];
      *   `null` for every other failure.
+     * @property trial what was wrong with a trial reply that came back (no [kind], no [reason]), for
+     *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
      */
     public data class Failed(
         val step: AnthropicProbeStep,
         val kind: ModelErrorKind?,
         val message: String,
         val reason: AnthropicProbeFailure? = null,
+        val trial: AnthropicTrialProblem? = null,
     ) : AnthropicProbeResult
+}
+
+/** What was wrong with a trial reply that came back ([AnthropicProbeResult.Failed.trial]). */
+public sealed interface AnthropicTrialProblem {
+    /** The reply ended for [stop], not as the trial's tool call, so the call is not verified. */
+    public data class NotFinished(
+        val stop: StopReason,
+    ) : AnthropicTrialProblem
+
+    /** The model answered with [textChars] characters of text and did not call the trial tool. */
+    public data class NoToolCall(
+        val textChars: Int,
+    ) : AnthropicTrialProblem
+
+    /** The trial tool got arguments without the token it was asked for. */
+    public data object WrongArguments : AnthropicTrialProblem
 }
 
 /**

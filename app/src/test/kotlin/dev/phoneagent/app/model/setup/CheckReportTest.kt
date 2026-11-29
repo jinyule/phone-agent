@@ -4,17 +4,20 @@ import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.AnthropicListedModel
 import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
 import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
+import dev.phoneagent.core.model.anthropic.AnthropicTrialProblem
 import dev.phoneagent.core.model.openai.ListedModel
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProbeStep
+import dev.phoneagent.core.model.openai.ProbeTrialProblem
 import dev.phoneagent.core.model.openai.ReplyLimit
 import dev.phoneagent.core.model.openai.WireOptions
 import org.junit.Assert.assertEquals
@@ -149,6 +152,54 @@ class CheckReportTest {
                     "echoed",
                     AnthropicProbeFailure.CREDENTIAL_ECHOED,
                 ),
+            ),
+        )
+    }
+
+    @Test
+    fun eachTrialProblemOfEitherProtocolKeepsItsKindAndNumbers() {
+        val openAi =
+            listOf(
+                ProbeTrialProblem.NotFinished(StopReason.MAX_TOKENS),
+                ProbeTrialProblem.NotFinished(StopReason.OTHER),
+                ProbeTrialProblem.NoToolCall(19),
+                ProbeTrialProblem.NoToolCall(0),
+                ProbeTrialProblem.WrittenAsText,
+                ProbeTrialProblem.WrongArguments,
+            ).map { CheckReport.of(ProbeResult.Failed(ProbeStep.TOOL_CALL, null, "english", trial = it)).trial }
+        val anthropic =
+            listOf(
+                AnthropicTrialProblem.NotFinished(StopReason.MAX_TOKENS),
+                AnthropicTrialProblem.NotFinished(StopReason.END_TURN),
+                AnthropicTrialProblem.NoToolCall(18),
+                AnthropicTrialProblem.WrongArguments,
+            ).map {
+                CheckReport.of(AnthropicProbeResult.Failed(AnthropicProbeStep.TOOL_CALL, null, "english", trial = it))
+            }.map { (it as CheckReport.Failed).trial }
+        assertEquals(
+            listOf(
+                TrialProblem.NotFinished(StopReason.MAX_TOKENS),
+                TrialProblem.NotFinished(StopReason.OTHER),
+                TrialProblem.NoToolCall(19),
+                TrialProblem.NoToolCall(0),
+                TrialProblem.WrittenAsText,
+                TrialProblem.WrongArguments,
+            ),
+            openAi,
+        )
+        assertEquals(
+            listOf(
+                TrialProblem.NotFinished(StopReason.MAX_TOKENS),
+                TrialProblem.NotFinished(StopReason.END_TURN),
+                TrialProblem.NoToolCall(18),
+                TrialProblem.WrongArguments,
+            ),
+            anthropic,
+        )
+        assertEquals(
+            CheckReport.Failed(CheckStep.TOOL_CALL, null, "english", trial = TrialProblem.WrongArguments),
+            CheckReport.of(
+                ProbeResult.Failed(ProbeStep.TOOL_CALL, null, "english", trial = ProbeTrialProblem.WrongArguments),
             ),
         )
     }

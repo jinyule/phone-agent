@@ -15,6 +15,7 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.TrialProblem
 
 /** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
 @Composable
@@ -116,8 +117,19 @@ private fun StepRow(line: StepLine) {
         Text(stringResource(pastLimitText(past.limit), stringResource(size.text, size.count)), color = color)
     }
     line.reason?.let { Text(stringResource(it), color = color) }
+    line.trial?.let { Text(trialText(it), color = color) }
     line.window?.let {
         Text(stringResource(R.string.result_window_below_floor, it.model.value, it.listed, it.floor), color = color)
     }
     line.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
+
+/** What [problem] says in the screen's language, with its stop reason or text length. */
+@Composable
+private fun trialText(problem: TrialProblem): String =
+    when (problem) {
+        is TrialProblem.NotFinished -> stringResource(R.string.trial_not_finished, problem.stop.name)
+        is TrialProblem.NoToolCall -> stringResource(R.string.trial_no_tool_call, problem.textChars)
+        TrialProblem.WrittenAsText -> stringResource(R.string.trial_written_as_text)
+        TrialProblem.WrongArguments -> stringResource(R.string.trial_wrong_arguments)
+    }

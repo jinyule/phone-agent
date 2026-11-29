@@ -8,6 +8,7 @@ import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.Kit.assertKey
 import dev.phoneagent.core.model.anthropic.Kit.base
@@ -304,26 +305,44 @@ class AnthropicProbeTest {
     @Test
     fun `replies other than the trial call fail without quoting the reply`() =
         runTest {
+            val cut = AnthropicTrialProblem.NotFinished(StopReason.MAX_TOKENS)
+            val wrong = AnthropicTrialProblem.WrongArguments
             val replies =
                 listOf(
-                    textReply("I will not call it") to "answered without calling the trial tool, with 18 characters",
-                    trial("""{"token":"pa-other"}""") to "an object whose token is a string of 8 characters",
-                    trial("""{"token":7}""") to "an object whose token is a number",
-                    trial("""{"other":"$TOKEN"}""") to "an object without a token",
-                    trial("""["$TOKEN"]""") to "an array",
-                    trial("{not json") to "not JSON (9 characters)",
-                    trial(reason = "max_tokens") to "did not finish normally (stop reason MAX_TOKENS)",
-                    textReply("cut", reason = "max_tokens") to "did not finish normally (stop reason MAX_TOKENS)",
+                    Triple(
+                        textReply("I will not call it"),
+                        "answered without calling the trial tool, with 18 characters",
+                        AnthropicTrialProblem.NoToolCall(18),
+                    ),
+                    Triple(
+                        trial("""{"token":"pa-other"}"""),
+                        "an object whose token is a string of 8 characters",
+                        wrong,
+                    ),
+                    Triple(trial("""{"token":7}"""), "an object whose token is a number", wrong),
+                    Triple(trial("""{"other":"$TOKEN"}"""), "an object without a token", wrong),
+                    Triple(trial("""["$TOKEN"]"""), "an array", wrong),
+                    Triple(trial("{not json"), "not JSON (9 characters)", wrong),
+                    Triple(trial(reason = "max_tokens"), "did not finish normally (stop reason MAX_TOKENS)", cut),
+                    Triple(
+                        textReply("cut", reason = "max_tokens"),
+                        "did not finish normally (stop reason MAX_TOKENS)",
+                        cut,
+                    ),
                 )
-            for ((reply, says) in replies) {
-                noListing()
-                server.enqueueSse(reply)
-                val failed = probe().run() as AnthropicProbeResult.Failed
-                assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
-                assertNull(failed.kind)
-                assertTrue(says in failed.message, failed.message)
-                assertFalse("pa-other" in failed.message || "not json" in failed.message, failed.message)
-            }
+            val problems =
+                replies.map { (reply, says) ->
+                    noListing()
+                    server.enqueueSse(reply)
+                    val failed = probe().run() as AnthropicProbeResult.Failed
+                    assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
+                    assertNull(failed.kind)
+                    assertNull(failed.reason)
+                    assertTrue(says in failed.message, failed.message)
+                    assertFalse("pa-other" in failed.message || "not json" in failed.message, failed.message)
+                    failed.trial
+                }
+            assertEquals(replies.map { it.third }, problems)
         }
 
     @Test

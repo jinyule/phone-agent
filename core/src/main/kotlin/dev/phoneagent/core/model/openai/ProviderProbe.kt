@@ -222,7 +222,7 @@ public class ProviderProbe internal constructor(
             val verified =
                 capabilities.copy(tools = true, verified = capabilities.verified + VerifiedCapability.TOOL_CALL)
             val models = listing?.models?.filter { redactor.verbatim(it.id.value) != null }
-            return problem?.let { ProbeResult.Failed(ProbeStep.TOOL_CALL, null, it) }
+            return problem?.let { (trial, text) -> ProbeResult.Failed(ProbeStep.TOOL_CALL, null, text, trial = trial) }
                 ?: ProbeResult.Passed(models, verified, listing?.let { candidate in it.ids }, wire)
         }
     }
@@ -279,26 +279,30 @@ public class ProviderProbe internal constructor(
      * as a tool step ([StopReason.TOOL_USE]) verifies anything: one cut at the output limit or
      * left incomplete fails even with the right call. A call recovered from the answer text does
      * not count either: the provider's tool channel is what is being verified. It quotes nothing
-     * from the reply (model-layer §2): it says what was wrong, and how long the text was.
+     * from the reply (model-layer §2): it says what was wrong, and how long the text was. With it
+     * comes the same in English.
      */
     private fun checkTrialCall(
         reply: ChatResponse,
         token: String,
-    ): String? {
+    ): Pair<ProbeTrialProblem, String>? {
         val call = reply.toolCalls.firstOrNull { it.name == TrialCall.TOOL }
         val stop = reply.stopReason
         return when {
             stop != StopReason.TOOL_USE && (call != null || stop != StopReason.END_TURN) -> {
-                "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
+                ProbeTrialProblem.NotFinished(stop) to
+                    "the reply did not finish normally (stop reason $stop), so the trial call is not verified"
             }
 
             call == null -> {
                 val text = reply.parts.filterIsInstance<Part.Text>().sumOf { it.text.length }
-                "the model answered without calling the trial tool, with $text characters of text"
+                ProbeTrialProblem.NoToolCall(text) to
+                    "the model answered without calling the trial tool, with $text characters of text"
             }
 
             reply.providerMetadata?.array(RECOVERED_TOOL_CALLS)?.contains(JsonPrimitive(call.id.value)) == true -> {
-                "the model wrote the trial call into its answer text instead of calling the tool"
+                ProbeTrialProblem.WrittenAsText to
+                    "the model wrote the trial call into its answer text instead of calling the tool"
             }
 
             tokenOf(call.argsJson) == token -> {
@@ -306,7 +310,8 @@ public class ProviderProbe internal constructor(
             }
 
             else -> {
-                "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
+                ProbeTrialProblem.WrongArguments to
+                    "the trial tool got arguments that are ${unexpected(call.argsJson)}, not the token it was asked for"
             }
         }
     }
@@ -558,6 +563,8 @@ public sealed interface ProbeResult {
      *   `null` for every other failure.
      * @property pastLimit the limit of the adapters' [ReplyLimits] the trial reply went past, for the
      *   UI to say so without reading [message]; `null` for every other failure.
+     * @property trial what was wrong with a trial reply that came back (no [kind], no [reason]), for
+     *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
      */
     public data class Failed(
         val step: ProbeStep,
@@ -565,7 +572,27 @@ public sealed interface ProbeResult {
         val message: String,
         val reason: ProbeFailureReason? = null,
         val pastLimit: PastLimit? = null,
+        val trial: ProbeTrialProblem? = null,
     ) : ProbeResult
+}
+
+/** What was wrong with a trial reply that came back ([ProbeResult.Failed.trial]). */
+public sealed interface ProbeTrialProblem {
+    /** The reply ended for [stop], not as the trial's tool call, so the call is not verified. */
+    public data class NotFinished(
+        val stop: StopReason,
+    ) : ProbeTrialProblem
+
+    /** The model answered with [textChars] characters of text and did not call the trial tool. */
+    public data class NoToolCall(
+        val textChars: Int,
+    ) : ProbeTrialProblem
+
+    /** The model wrote the trial call into its answer text instead of calling the tool. */
+    public data object WrittenAsText : ProbeTrialProblem
+
+    /** The trial tool got arguments without the token it was asked for. */
+    public data object WrongArguments : ProbeTrialProblem
 }
 
 /**

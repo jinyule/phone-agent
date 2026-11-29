@@ -109,6 +109,10 @@
     <string name="size_bytes">%1$d B</string>
     <string name="reason_credential_echoed">The reply contained the key, so it was rejected. Use another key, or choose None if the service needs no key.</string>
     <string name="reason_credential_in_trial">The key is part of the trial request itself, so every correct reply would repeat it. Use another key, or choose None if the service needs no key.</string>
+    <string name="trial_not_finished">The reply did not finish normally (stop reason: %1$s), so the trial call does not count. Try again.</string>
+    <string name="trial_no_tool_call">The model answered in text and did not call the trial tool. Text length: %1$d. Choose a model that can call tools.</string>
+    <string name="trial_written_as_text">The model wrote the trial call into its answer text instead of calling the tool. Choose a model that can call tools.</string>
+    <string name="trial_wrong_arguments">The model called the trial tool, but without the token it was asked to send back. Try again, or choose another model.</string>
 
     <!-- Model errors, by kind -->
     <string name="kind_auth">The key was refused.</string>

@@ -9,6 +9,7 @@ import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.KeyFailure
 import dev.phoneagent.app.model.setup.SaveFailure
 import dev.phoneagent.app.model.setup.ShortWindow
+import dev.phoneagent.app.model.setup.TrialProblem
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ReplyLimit
@@ -23,10 +24,10 @@ internal enum class StepState {
 /**
  * One step of a model's "test and save" as shown (model-layer §4.1): which step, how it went, a
  * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason],
- * the limit of the reply it went past ([pastLimit]) and the provider's own [message] (already
- * masked by core), or the listing's [window] that is too small. A failure past a limit has no
- * [message]: the limit's text, in the app's language, says what the fixed English text of the
- * result would.
+ * what was wrong with the [trial] reply, the limit of the reply it went past ([pastLimit]) and
+ * the provider's own [message] (already masked by core), or the listing's [window] that is too
+ * small. With a [reason], a [trial] or a [pastLimit] there is no [message]: core's text for each
+ * is fixed English, which their own text says in the screen's language.
  */
 internal data class StepLine(
     val step: CheckStep,
@@ -36,6 +37,7 @@ internal data class StepLine(
     @param:StringRes val reason: Int? = null,
     val message: String? = null,
     val window: ShortWindow? = null,
+    val trial: TrialProblem? = null,
     val pastLimit: PastLimit? = null,
 )
 
@@ -70,7 +72,8 @@ internal fun stepsOf(result: CheckReport): List<StepLine> =
                     null,
                     result.kind?.let(::kindText),
                     result.reason?.let(::reasonText),
-                    result.message.takeIf { result.pastLimit == null },
+                    result.message.takeIf { result.reason == null && result.trial == null && result.pastLimit == null },
+                    trial = result.trial,
                     pastLimit = result.pastLimit,
                 )
             when {

@@ -107,6 +107,10 @@
     <string name="size_bytes">%1$d 字节</string>
     <string name="reason_credential_echoed">回复里出现了 key，所以被拒绝。请换一个 key；服务不需要 key 时请选“无”。</string>
     <string name="reason_credential_in_trial">这个 key 本身就是试调用请求的一部分，任何正确的回复都会重复它。请换一个 key；服务不需要 key 时请选“无”。</string>
+    <string name="trial_not_finished">回复没有正常结束（停止原因：%1$s），试调用不算通过。请再试一次。</string>
+    <string name="trial_no_tool_call">模型直接用文字回答，没有调用工具。文字长度：%1$d。请换一个能调用工具的模型。</string>
+    <string name="trial_written_as_text">模型把工具调用写进了回答文字里，没有真正调用工具。请换一个能调用工具的模型。</string>
+    <string name="trial_wrong_arguments">模型调用了工具，但没有带上要求它回传的 token。请再试一次，或换一个模型。</string>
 
     <!-- Model errors, by kind -->
     <string name="kind_auth">key 被拒绝。</string>

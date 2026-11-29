@@ -303,7 +303,11 @@ class ProviderProbeTest {
     @Test
     fun `answers that are not the trial call fail`() =
         runTest {
-            fun failure(result: ProbeResult) = (result as ProbeResult.Failed).also { assertNull(it.kind) }.message
+            fun failure(result: ProbeResult) =
+                (result as ProbeResult.Failed).also {
+                    assertNull(it.kind)
+                    assertNull(it.reason)
+                }
             server.enqueueError(404, "{}")
             server.enqueueSse(
                 Kit.sse(
@@ -311,9 +315,15 @@ class ProviderProbeTest {
                 ),
             )
             // What was wrong and how long the text was; nothing of the reply is quoted.
+            val answered = failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t"))
             assertEquals(
-                "the model answered without calling the trial tool, with 19 characters of text",
-                failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t")),
+                ProbeResult.Failed(
+                    ProbeStep.TOOL_CALL,
+                    null,
+                    "the model answered without calling the trial tool, with 19 characters of text",
+                    trial = ProbeTrialProblem.NoToolCall(19),
+                ),
+                answered,
             )
             val arguments =
                 mapOf(
@@ -323,15 +333,19 @@ class ProviderProbeTest {
                     "[\"t\"]" to "an array",
                     "{token=t" to "not JSON (8 characters)",
                 )
-            for ((args, shape) in arguments) {
-                server.enqueueError(404, "{}")
-                server.enqueueSse(trialCall(args))
-                assertEquals(
-                    "the trial tool got arguments that are $shape, not the token it was asked for",
-                    failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t")),
-                    args,
-                )
-            }
+            val failures =
+                arguments.map { (args, shape) ->
+                    server.enqueueError(404, "{}")
+                    server.enqueueSse(trialCall(args))
+                    val failed = failure(probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "t"))
+                    assertEquals(
+                        "the trial tool got arguments that are $shape, not the token it was asked for",
+                        failed.message,
+                        args,
+                    )
+                    failed.trial
+                }
+            assertEquals(List(arguments.size) { ProbeTrialProblem.WrongArguments }, failures)
         }
 
     @Test
