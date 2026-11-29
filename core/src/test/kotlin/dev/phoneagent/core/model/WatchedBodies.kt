@@ -9,12 +9,16 @@ import okio.buffer
 
 /**
  * An application interceptor that watches each response body its client reads. [onRead] runs on
- * the reading thread as each read of a body starts, with the bytes that body gave so far; [ended]
- * turns true once a read found the end of a body.
+ * the reading thread as each read of a body starts, with the bytes that body gave so far; [given]
+ * counts the bytes all its bodies gave; [ended] turns true once a read found the end of a body.
  */
 internal class WatchedBodies(
     private val onRead: (consumed: Long) -> Unit = {},
 ) : Interceptor {
+    @Volatile
+    var given: Long = 0
+        private set
+
     @Volatile
     var ended: Boolean = false
         private set
@@ -32,7 +36,12 @@ internal class WatchedBodies(
                 ): Long {
                     onRead(consumed)
                     val read = super.read(sink, byteCount)
-                    if (read == -1L) ended = true else consumed += read
+                    if (read == -1L) {
+                        ended = true
+                    } else {
+                        consumed += read
+                        given += read
+                    }
                     return read
                 }
             }

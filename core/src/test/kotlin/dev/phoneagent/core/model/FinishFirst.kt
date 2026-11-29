@@ -34,26 +34,34 @@ internal class FinishFirst(
 /**
  * How [call] on the model [make] builds ends when the reply it reads ends cut or malformed. [make] gets
  * the I/O dispatcher to build the model with ([FinishFirst]) and an interceptor to add to its client
- * ([WatchedBodies]). With [cancelWith], the caller is cancelled with it as soon as the read that found
- * the end of the body has ended, before that read's dispatch returns. Fails unless the reply was read
- * to its end.
+ * ([WatchedBodies]). With [cancelWith], the caller is cancelled with it as soon as a read has ended
+ * that brought the body [at] where it holds (by default, the read that found the end of the body),
+ * before that read's dispatch returns. Fails unless the body was read that far, and no further when
+ * [at] says so.
  */
 internal suspend fun cutReplyEnd(
     cancelWith: CancellationException?,
+    at: (WatchedBodies) -> Boolean = { it.ended },
     make: (io: CoroutineDispatcher, watch: Interceptor) -> ChatModel,
     call: suspend (ChatModel) -> ChatResponse,
 ): Throwable {
     val watched = WatchedBodies()
     lateinit var caller: Job
-    val model = make(FinishFirst { if (cancelWith != null && watched.ended) caller.cancel(cancelWith) }, watched)
+    val model = make(FinishFirst { if (cancelWith != null && at(watched)) caller.cancel(cancelWith) }, watched)
     // A failure of the call reaches only its await(), which returns it.
     return supervisorScope {
         val running = async(start = CoroutineStart.LAZY) { call(model) }
         caller = running
         val ended = assertThrows<Throwable> { running.await() }
-        assertTrue(watched.ended, "the reply was read to its end")
+        assertTrue(at(watched), "the reply was read as far as the cell asks")
         ended
     }
+}
+
+/** Where a read has brought [body] once the client has all of it and has not found its end yet. */
+internal fun received(body: String): (WatchedBodies) -> Boolean {
+    val size = body.encodeToByteArray().size.toLong()
+    return { it.given == size && !it.ended }
 }
 
 /**
