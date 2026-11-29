@@ -5,8 +5,9 @@
 #
 #   bash scripts/test/usb-start-script-test.sh [template [command]]
 #
-# Android runs the script in mksh. So does this test when mksh is installed (CI installs it), else
-# in dash, else in sh; it prints which. USB_START_SHELL names another shell. macOS's /bin/sh is a
+# Android runs the script in mksh. So does this test when mksh is installed, else in dash, else in
+# sh; it prints which. USB_START_SHELL names another shell: CI installs mksh and names it, so there
+# the test runs in mksh or the step fails. macOS's /bin/sh is a
 # bash whose echo prints -n, so it hashes other bytes than the phone; use dash there.
 #
 # Every fake records its arguments and its environment, as any shell process on a phone can read
@@ -377,6 +378,8 @@ if "$shell" -c 'typeset -n r=x' > /dev/null 2>&1; then
     "typeset -x|typeset -x nonce"$'\n'"$script"
     "typeset -n|typeset -n ref=nonce"$'\n'"${script/"$nonce_line"/$nonce_line$'\n'  head -n 0 \"\$ref\" 2> /dev/null}"
   )
+else
+  echo "usb-start-script-test: $shell has no typeset -n; the typeset -x and typeset -n copies are left out"
 fi
 for entry in "${leaky[@]}"; do
   what="${entry%%|*}"
