@@ -88,8 +88,9 @@ internal interface PairingNote {
  * helper launches, design §3.6); a failure keeps its problem in [note], and the search goes on.
  * One [submit] at a time; the next one waits. A code sent while another one is under way (one
  * replied to the notification and one typed in the app) is not paired once that one paired: the
- * pairing is done, and it ends as paired. [state] begins with the problem [note] kept. The code is
- * never logged, kept or put anywhere but [client].
+ * pairing is done, and it ends as paired. Sent counts from when the caller took [pairings], before
+ * its submit was scheduled. [state] begins with the problem [note] kept. The code is never logged,
+ * kept or put anywhere but [client].
  */
 internal class Pairing(
     private val client: PairingClient,
@@ -108,6 +109,9 @@ internal class Pairing(
 
     /** Where it stands; the first read reads [note]. */
     val state: StateFlow<PairingState> get() = current.asStateFlow()
+
+    /** How many submits paired so far: what a code sent now is sent after ([submit]). */
+    val pairings: Int get() = successes
 
     /**
      * The user goes to pair: the search starts, or goes on longer; the last problem is forgotten.
@@ -157,19 +161,23 @@ internal class Pairing(
 
     /**
      * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
-     * finds within its wait. `null` when it paired, or when another submit paired after this one
-     * was sent: then nothing is tried, searched for or changed. Else the problem, which [state]
-     * shows too. A try that is cancelled, or that throws an [Error] (one the client lets out, such
-     * as a class the ROM lacks), leaves the stage where the search stands, and that goes on to the
-     * caller; nothing is kept in [note] for it.
+     * finds within its wait. `null` when it paired, or when another submit paired since [after]
+     * (the [pairings] the caller took as the code was sent): then nothing is tried, searched for
+     * or changed, and [accepted] is not called. Else [accepted] is, once it is this submit's turn
+     * and before it tries; then the problem, which [state] shows too. A try that is cancelled, or
+     * that throws an [Error] (one the client lets out, such as a class the ROM lacks), leaves the
+     * stage where the search stands, and that goes on to the caller; nothing is kept in [note] for
+     * it.
      */
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
-    ): PairingProblem? {
-        val sent = successes
-        return oneAtATime.withLock {
-            if (successes != sent) return@withLock null
+        after: Int = successes,
+        accepted: () -> Unit = {},
+    ): PairingProblem? =
+        oneAtATime.withLock {
+            if (successes != after) return@withLock null
+            accepted()
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
             var ended = false
             val problem =
@@ -191,7 +199,6 @@ internal class Pairing(
             }
             problem
         }
-    }
 
     @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
     private suspend fun tried(

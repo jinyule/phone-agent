@@ -105,14 +105,17 @@ internal class PairingFlow(
     /**
      * [typed] replied to the notification, which is posted again whatever follows, as the system
      * shows a reply in it until it is ([PairingNotices.replied]). What is no code is asked for
-     * again at once. A code replaces the notification before it pairs; then it says it paired or
-     * asks again with why not. [done] is called once that is
-     * over, or after [replyBudgetMs] at most (a receiver's time is short): the pairing goes on.
+     * again at once. A code is sent now, as this is called: once its submit's turn comes
+     * ([Pairing.submit]) it replaces the notification, then says it paired or asks again with why
+     * not. A code another one paired before is not tried, and posts nothing more: that pairing's
+     * notices are up. [done] is called once that is over, or after [replyBudgetMs] at most (a
+     * receiver's time is short): the pairing goes on.
      */
     fun reply(
         typed: CharSequence,
         done: () -> Unit,
     ) {
+        val after = pairing.pairings
         val code = PairingInput.code(typed)
         val replied =
             scope.launch {
@@ -120,9 +123,17 @@ internal class PairingFlow(
                 if (code == null) {
                     notices.ask(problem = null, invalid = true)
                 } else {
-                    notices.pairing()
-                    val problem = pairing.submit(code, port = null)
-                    if (problem == null) notices.paired() else notices.ask(problem, invalid = false)
+                    var accepted = false
+                    val problem =
+                        pairing.submit(code, port = null, after) {
+                            accepted = true
+                            notices.pairing()
+                        }
+                    when {
+                        !accepted -> Unit
+                        problem == null -> notices.paired()
+                        else -> notices.ask(problem, invalid = false)
+                    }
                 }
             }
         scope.launch {
@@ -135,13 +146,15 @@ internal class PairingFlow(
     }
 
     /**
-     * [code] typed in the app, with the [port] the user typed or `null`. How it ended shows in
-     * [Pairing.state]; the notification goes when it paired, with the search.
+     * [code] typed in the app, with the [port] the user typed or `null`; sent now, as this is
+     * called ([Pairing.submit]). How it ended shows in [Pairing.state]; the notification goes when
+     * it paired, with the search.
      */
     override fun submit(
         code: PairingDigits,
         port: Int?,
     ) {
-        scope.launch { pairing.submit(code, port) }
+        val after = pairing.pairings
+        scope.launch { pairing.submit(code, port, after) }
     }
 }

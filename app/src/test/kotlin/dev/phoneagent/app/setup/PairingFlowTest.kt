@@ -248,8 +248,8 @@ class PairingFlowTest {
             runCurrent()
             assertEquals(listOf("40001 482913"), paired)
             assertPairedOnce()
-            // The reply's notification says it paired.
-            assertEquals(listOf("replied", "pairing", "withdraw", "paired"), shown)
+            // The reply posts nothing more: the search's end took the notification back.
+            assertEquals(listOf("replied", "withdraw"), shown)
         }
 
     @Test(timeout = TIMEOUT_MS)
