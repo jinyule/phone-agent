@@ -9,11 +9,14 @@ import dev.phoneagent.privileged.handoff.NonceStore
  * [NonceStore] in private SharedPreferences. Writes are synchronous (`commit`) and atomic (one
  * editor): the app can be killed right after handing a helper its next nonce, and the next process
  * must still know it, together with the nonce it replaced.
+ *
+ * Constructing it touches no file: the preferences are opened on the first [load] or [save], so the
+ * store may be made on the main thread.
  */
 internal class PrefsNonceStore(
     context: Context,
 ) : NonceStore {
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
     override fun load(): NonceSlots =
         NonceSlots(
