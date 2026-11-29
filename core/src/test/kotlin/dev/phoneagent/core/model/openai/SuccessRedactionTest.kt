@@ -1,6 +1,5 @@
 package dev.phoneagent.core.model.openai
 
-import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.openai.Kit.base
@@ -112,7 +111,7 @@ class SuccessRedactionTest {
         }
 
     @Test
-    fun `listed model ids holding the key are left out, and the candidate is still found`() =
+    fun `listed model ids holding the key are left out of the listing and of the passed result`() =
         runTest {
             val listing = """{"data":[{"id":"$ECHOED"},{"id":"m/$ECHOED"},{"id":"${Kit.MODEL.value}"}]}"""
             server.enqueue(MockResponse.Builder().body(listing).build())
@@ -121,13 +120,12 @@ class SuccessRedactionTest {
             assertEquals(listOf(ListedModel(Kit.MODEL)), models)
             server.enqueue(MockResponse.Builder().body(listing).build())
             server.enqueueSse(trialCall("{\"token\":\"t\"}"))
-            val candidate = ModelId("m/$ECHOED")
-            val result = adapters.probe().testAndSave(Kit.profile(server.base()), candidate, Kit.capabilities(), "t")
+            val result = adapters.probe().testAndSave(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities(), "t")
             assertClean("the probe result", result.toString())
             assertTrue(result is ProbeResult.Passed, "the trial passes")
             result as ProbeResult.Passed
             assertEquals(listOf(ListedModel(Kit.MODEL)), result.models)
-            assertEquals(true, result.candidateListed, "compared with the ids as listed")
+            assertEquals(true, result.candidateListed)
         }
 
     @Test

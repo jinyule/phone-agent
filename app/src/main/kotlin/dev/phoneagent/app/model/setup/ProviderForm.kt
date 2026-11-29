@@ -272,6 +272,12 @@ internal enum class FormProblem {
     KEY_NOT_HEADER_SAFE,
 
     /**
+     * The key is part of another field the form sends, shows or saves as it is: a model name, the
+     * address, a header's name or value ([FormCheck.problems]). Nothing was sent or saved.
+     */
+    KEY_IN_OTHER_FIELD,
+
+    /**
      * The address is not `https://host[:port][/path]` with a port in 1..65535, or plain `http` to a
      * host that is not local.
      */
@@ -328,11 +334,14 @@ internal sealed interface FormHint {
 internal object FormCheck {
     /**
      * What keeps [form] from being tested; empty when it can be. [hasStoredKey] is whether the
-     * provider already has a readable stored key that a blank key field keeps.
+     * provider already has a readable stored key that a blank key field keeps; [key] is the key the
+     * run would send (typed or kept), or `null` for none or one that cannot be read. Keys are
+     * matched exactly, however short, anywhere in a field (model-layer §2).
      */
     fun problems(
         form: ProviderForm,
         hasStoredKey: Boolean,
+        key: String?,
     ): List<FormProblem> =
         listOfNotNull(
             FormProblem.UNKNOWN_PRESET.takeIf { form.presetId != null && form.preset == null },
@@ -340,6 +349,7 @@ internal object FormCheck {
             FormProblem.MAIN_MODEL_MISSING.takeIf { form.mainModel.isBlank() },
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
+            FormProblem.KEY_IN_OTHER_FIELD.takeIf { key != null && sentFields(form).any { field -> key in field } },
             FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: MIN_CONTEXT_TOKENS) < MIN_CONTEXT_TOKENS },
             FormProblem.CONTEXT_BELOW_COMPACTION.takeIf { compactionFloor(form) != null },
             FormProblem.VISION_NEEDS_IMAGES.takeIf { form.visionModel.isNotBlank() && !form.visionImages },
@@ -387,6 +397,12 @@ internal object FormCheck {
             // An address, header or model name that fails is its own problem.
             null
         }
+
+    /** The text [form] has besides the key that requests send, and settings and reports show or save as it is. */
+    private fun sentFields(form: ProviderForm): List<String> =
+        listOf(form.baseUrl, form.mainModel, form.lightModel, form.visionModel) +
+            form.headers.keys +
+            form.headers.values
 
     private fun keyProblem(
         form: ProviderForm,

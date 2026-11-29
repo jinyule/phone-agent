@@ -24,7 +24,8 @@ class FormCheckTest {
     private fun problems(
         form: ProviderForm,
         hasStoredKey: Boolean = false,
-    ) = FormCheck.problems(form, hasStoredKey)
+        key: String? = null,
+    ) = FormCheck.problems(form, hasStoredKey, key)
 
     @Test
     fun presetsThatNeedNoKeyStartWithoutAuthenticationAndOthersWithAKey() {
@@ -43,6 +44,31 @@ class FormCheckTest {
     fun validFormsHaveNoProblems() {
         assertEquals(emptyList<FormProblem>(), problems(deepseek))
         assertEquals(emptyList<FormProblem>(), problems(custom))
+    }
+
+    @Test
+    fun aKeyAnywhereInAFieldThatIsSentShownOrSavedIsAProblem() {
+        val form =
+            custom.copy(
+                headers = mapOf("X-Team" to "phone"),
+                lightModel = "qwen3:4b",
+                visionModel = "qwen-vl",
+                visionImages = true,
+            )
+        val fields =
+            mapOf(
+                "address" to form.copy(baseUrl = "http://192.168.1.5:11434/$KEY/v1"),
+                "main" to form.copy(mainModel = "qwen3-$KEY"),
+                "light" to form.copy(lightModel = KEY),
+                "vision" to form.copy(visionModel = "$KEY:7b"),
+                "header name" to form.copy(headers = mapOf("X-$KEY" to "phone")),
+                "header value" to form.copy(headers = mapOf("X-Team" to "team-$KEY")),
+            )
+        val found = fields.mapValues { (_, it) -> FormProblem.KEY_IN_OTHER_FIELD in problems(it, key = KEY) }
+        assertEquals(fields.mapValues { true }, found)
+        assertEquals(emptyList<FormProblem>(), problems(form, key = KEY))
+        assertEquals(emptyList<FormProblem>(), problems(form.copy(mainModel = "qwen3-$KEY")))
+        assertEquals(listOf(FormProblem.KEY_IN_OTHER_FIELD), problems(form.copy(mainModel = "phone-1"), key = "e-1"))
     }
 
     @Test

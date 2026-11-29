@@ -72,8 +72,8 @@ public class AnthropicProbe internal constructor(
      *    endpoint, the model or its window fail it as [ModelErrorKind.INVALID_REQUEST] before
      *    anything is sent ([AnthropicAdapters.model]).
      *
-     * A key the trial request itself contains ([TrialCall.holds]: the token, the tool's name and
-     * schema, the prompts) fails the run before any request, with
+     * A key the trial request itself contains ([TrialCall.holds]: the model's name, the token, the
+     * tool's name and schema, the prompts) fails the run before any request, with
      * [AnthropicProbeFailure.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
      * [AnthropicProbeFailure.CREDENTIAL_ECHOED] and the fixed text, unmasked.
@@ -116,7 +116,7 @@ public class AnthropicProbe internal constructor(
         suspend fun firstStep(): FirstStep =
             try {
                 val secret = env.secret(profile.credential)
-                if (secret != null && TrialCall.holds(secret, token)) {
+                if (secret != null && TrialCall.holds(secret, token, candidate)) {
                     FirstStep.Stopped(IN_TRIAL)
                 } else {
                     FirstStep.Listed(listing(secret))
@@ -416,19 +416,22 @@ private object TrialCall {
         )
 
     /**
-     * Whether [secret] is part of the trial's fixed content: the prompts, the tool's name,
-     * description and schema, and the arguments a correct reply sends (`{"token":"<token>"}`).
+     * Whether [secret] is part of the trial's own content: [model]'s name (sent as is, and repeated
+     * by the reply), the prompts, the tool's name, description and schema, and the arguments a
+     * correct reply sends (`{"token":"<token>"}`). Anywhere in a text counts, not only all of it.
      */
     fun holds(
         secret: String,
         token: String,
+        model: ModelId,
     ): Boolean {
         val request = request(token, CONTENT_ONLY)
         val texts =
             request.system.map { it.text } +
                 request.tools.flatMap { listOf(it.name, it.description, it.parameters.toString()) } +
                 request.messages.flatMap { message -> message.parts.filterIsInstance<Part.Text>().map { it.text } } +
-                buildJsonObject { put("token", token) }.toString()
+                buildJsonObject { put("token", token) }.toString() +
+                model.value
         return texts.any { secret in it }
     }
 }

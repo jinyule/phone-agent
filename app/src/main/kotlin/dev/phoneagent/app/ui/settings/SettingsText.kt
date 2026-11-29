@@ -172,6 +172,7 @@ internal fun problemText(problem: FormProblem): Int =
         FormProblem.MODEL_ID_INVALID -> R.string.problem_model_id_invalid
         FormProblem.KEY_MISSING -> R.string.problem_key_missing
         FormProblem.KEY_NOT_HEADER_SAFE -> R.string.problem_key_not_header_safe
+        FormProblem.KEY_IN_OTHER_FIELD -> R.string.problem_key_in_other_field
         FormProblem.BASE_URL_INVALID -> R.string.problem_base_url_invalid
         FormProblem.HEADER_INVALID -> R.string.problem_header_invalid
         FormProblem.UNKNOWN_PRESET -> R.string.problem_unknown_preset

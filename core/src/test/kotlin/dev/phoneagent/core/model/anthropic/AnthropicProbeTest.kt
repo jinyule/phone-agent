@@ -231,22 +231,35 @@ class AnthropicProbeTest {
         }
 
     @Test
-    fun `an entry whose id holds the key is left out, and the candidate is not listed through it`() =
+    fun `an entry whose id holds the key is left out of the listing`() =
         runTest {
-            val holder = ModelId("model-${Kit.FAKE_KEY}")
             val escaped = "model-\\u0073" + Kit.FAKE_KEY.drop(1)
             server.enqueue(
                 listing(
-                    """{"id":"${holder.value}","max_input_tokens":1000}""",
+                    """{"id":"model-${Kit.FAKE_KEY}","max_input_tokens":1000}""",
                     """{"id":"$escaped"}""",
                     """{"id":"model-shaped-sk-ant-api03-${"a".repeat(40)}"}""",
                     """{"id":"plain"}""",
                 ),
             )
             server.enqueueSse(trial())
-            val passed = probe().run(model = holder) as AnthropicProbeResult.Passed
+            val passed = probe().run() as AnthropicProbeResult.Passed
             assertEquals(listOf(AnthropicListedModel(ModelId("plain"))), passed.models)
-            assertEquals(false, passed.candidateListed, "an id that holds the key counted as listed")
+            assertEquals(false, passed.candidateListed)
+        }
+
+    @Test
+    fun `a candidate whose name holds the key, in full or in part, fails the run before any request`() =
+        runTest {
+            val names = listOf(Kit.FAKE_KEY, "model-${Kit.FAKE_KEY}", "${Kit.FAKE_KEY}-latest")
+            val failed =
+                names.associateWith { name ->
+                    val result = probe().run(model = ModelId(name)) as? AnthropicProbeResult.Failed
+                    listOf(result?.reason, result?.step, result?.message?.contains(Kit.FAKE_KEY))
+                }
+            val inTrial = listOf(AnthropicProbeFailure.CREDENTIAL_IN_TRIAL, AnthropicProbeStep.TOOL_CALL, false)
+            assertEquals(names.associateWith { inTrial }, failed)
+            assertEquals(0, server.requestCount)
         }
 
     @Test

@@ -82,6 +82,51 @@ class AnthropicSetupTest {
             .profile.credential
 
     @Test
+    fun aKeyInAModelNameTheAddressOrAHeaderIsInvalidBeforeAnyRequestOnEitherProtocol() {
+        val checked = mutableListOf<ModelId>()
+
+        fun outcome(form: ProviderForm) =
+            runBlocking {
+                services.reload()
+                services.testAndSave(form) { checked += it }
+            }
+        val forms =
+            listOf(ModelProtocol.OPENAI_CHAT_COMPLETIONS, ModelProtocol.ANTHROPIC_MESSAGES)
+                .flatMap { protocol ->
+                    val form =
+                        gateway.copy(
+                            protocol = protocol,
+                            visionModel = "gateway-vision",
+                            visionImages = true,
+                            headers = mapOf("X-Team" to "phone"),
+                        )
+                    listOf(
+                        "main" to form.copy(mainModel = "model-$KEY"),
+                        "light" to form.copy(lightModel = KEY),
+                        "vision" to form.copy(visionModel = "$KEY-vision"),
+                        "address" to form.copy(baseUrl = "${provider.baseUrl}/$KEY"),
+                        "header name" to form.copy(headers = mapOf("X-$KEY" to "phone")),
+                        "header value" to form.copy(headers = mapOf("X-Team" to "team-$KEY")),
+                    ).map { (field, it) -> "$protocol $field" to it }
+                }.toMap()
+        val refused = forms.mapValues { (_, it) -> (outcome(it) as? SetupOutcome.Invalid)?.problems }
+        assertEquals(
+            forms.mapValues { true },
+            refused.mapValues { FormProblem.KEY_IN_OTHER_FIELD in it.value.orEmpty() },
+        )
+        assertEquals(listOf(0, 0), listOf(provider.requests.size, checked.size))
+        assertNothingWritten()
+
+        save(gateway) as SetupOutcome.Saved
+        val sent = provider.requests.size
+        val before = settingsFile.readText()
+        val kept = outcome(gateway.copy(apiKey = "", mainModel = "model-$KEY")) as SetupOutcome.Invalid
+        assertEquals(listOf(FormProblem.KEY_IN_OTHER_FIELD), kept.problems)
+        assertEquals(listOf(sent, 0), listOf(provider.requests.size, checked.size))
+        assertEquals(before, settingsFile.readText())
+    }
+
+    @Test
     fun aGatewayIsCheckedWithCoresProbeAndSavedWithItsListedWindowsAndNoRequestOptions() {
         val outcome = save(gateway) as SetupOutcome.Saved
         assertEquals(

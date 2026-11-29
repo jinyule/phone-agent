@@ -68,7 +68,7 @@ class ListingIdTest {
             val shown = listOf(ListedModel(ModelId("llama3.2")))
             server.enqueue(listing)
             assertTrue(probe.listModels(profile) == shown, "only the id without the key is listed")
-            val candidates = listOf("$PLACEHOLDER:8b" to true, "llama3.2" to true, "***:8b" to false)
+            val candidates = listOf("llama3.2" to true, "***:8b" to false)
             for ((n, pair) in candidates.withIndex()) {
                 val (candidate, listed) = pair
                 server.enqueue(listing)
@@ -78,6 +78,11 @@ class ListingIdTest {
                 assertTrue(result.models == shown, "candidate #$n: only the id without the key is listed")
                 assertEquals(listed, result.candidateListed, "candidate #$n is compared with the ids as listed")
             }
+            // A candidate holding the key would send it in the trial request: refused before any request.
+            val sent = server.requestCount
+            val held = probe.testAndSave(profile, ModelId("$PLACEHOLDER:8b"), Kit.capabilities(), token = "pa-1")
+            assertEquals(ProbeFailureReason.CREDENTIAL_IN_TRIAL, (held as? ProbeResult.Failed)?.reason)
+            assertEquals(sent, server.requestCount, "no request for a candidate holding the key")
         }
 
     @Test

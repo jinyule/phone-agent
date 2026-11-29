@@ -100,6 +100,27 @@ class DebugAnthropicConfigTest {
     }
 
     @Test
+    fun aKeyRepeatedInTheModelFieldIsRefusedBeforeAnyRequestAndNoFileHoldsIt() {
+        val files = temp.newFolder()
+        val keys = temp.newFolder()
+        val status =
+            submit(
+                ModelServices(files, keys, SoftwareCipher()),
+                """{"baseUrl":"${gateway.baseUrl}","protocol":"ANTHROPIC_MESSAGES","auth":"api_key",""" +
+                    """"apiKey":"$KEY","models":{"main":"model-$KEY"}}""",
+            )
+        assertEquals("invalid", status["state"]?.jsonPrimitive?.content)
+        assertEquals(listOf("KEY_IN_OTHER_FIELD"), status["problems"]?.jsonArray?.map { it.jsonPrimitive.content })
+        assertEquals(0, gateway.requests.size)
+        val holding =
+            (files.walk() + keys.walk()).filter {
+                it.isFile &&
+                    KEY in String(it.readBytes(), Charsets.ISO_8859_1)
+            }
+        assertEquals(emptyList<String>(), holding.map { it.name }.toList())
+    }
+
+    @Test
     fun theAnthropicPresetSetsUpTheClaudeApi() {
         val checked = mutableListOf<Pair<ProviderProfile, ModelId>>()
         val claude =

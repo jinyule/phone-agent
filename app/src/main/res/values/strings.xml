@@ -74,6 +74,7 @@
     <string name="problem_model_id_invalid">A model name is too long or holds control characters.</string>
     <string name="problem_key_missing">Enter the API key, or choose None.</string>
     <string name="problem_key_not_header_safe">The API key holds characters that cannot be sent.</string>
+    <string name="problem_key_in_other_field">The API key is also in a model name, the address or a header. Remove it from there: those are sent, shown and saved as they are.</string>
     <string name="problem_base_url_invalid">The address must be https://host[:port][/path] with a port from 1 to 65535 and no trailing slash; plain http only for local servers.</string>
     <string name="problem_header_invalid">A header name looks like a credential, or a value cannot be sent.</string>
     <string name="problem_unknown_preset">This preset is not known.</string>

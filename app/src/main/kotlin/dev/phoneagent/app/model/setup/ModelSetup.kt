@@ -71,9 +71,9 @@ internal class ModelSetup(
         onSaved: (ModelSettings) -> Unit,
     ): SetupOutcome {
         val kept = withContext(io) { keptRef(form, current) }
-        val problems = FormCheck.problems(form, hasStoredKey = kept != null)
-        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems, FormCheck.compactionFloor(form))
         val typed = form.typedKey.takeIf { form.auth == AuthChoice.API_KEY && it.isNotEmpty() }
+        val problems = FormCheck.problems(form, hasStoredKey = kept != null, key = sentKey(typed, kept))
+        if (problems.isNotEmpty()) return SetupOutcome.Invalid(problems, FormCheck.compactionFloor(form))
         val ref = typed?.let { SecretRef("api-key/${form.providerId}/${newGeneration()}") } ?: kept
         val credential = ref?.let { Credential.ApiKey(it) } ?: Credential.None
         val profile = form.profile(credential)
@@ -111,6 +111,24 @@ internal class ModelSetup(
     ): SecretRef? =
         storedKeyRef(form, current)?.takeIf {
             form.typedKey.isEmpty() && credentials.status(it) == CredentialStatus.PRESENT
+        }
+
+    /** The key a run sends: [typed], else the stored one [kept] names. */
+    private suspend fun sentKey(
+        typed: String?,
+        kept: SecretRef?,
+    ): String? = typed ?: kept?.let { storedKey(it) }
+
+    /**
+     * The stored key [ref] names, or `null` when it cannot be read: the trial then fails reading it,
+     * before it sends anything.
+     */
+    private suspend fun storedKey(ref: SecretRef): String? =
+        try {
+            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = false) }
+        } catch (ignoredUnreadable: ModelError.Auth) {
+            // Reported by the trial, which reads it the same way; there is no key to compare.
+            null
         }
 
     /** The writes of a passed [run], as one step that cancellation does not cut short. */

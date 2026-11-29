@@ -98,8 +98,8 @@ public class ProviderProbe internal constructor(
      * reported. Throws [IllegalArgumentException], before any request, when [wire] recovers leaked
      * calls in a format the route does not allow ([WireOptions.allowedLeakedCalls]).
      *
-     * A key the trial request itself contains ([TrialCall.holds]: the token, the tool's name and
-     * schema, the prompts) fails the run before any request, with
+     * A key the trial request itself contains ([TrialCall.holds]: the model's name, the token, the
+     * tool's name and schema, the prompts) fails the run before any request, with
      * [ProbeFailureReason.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
      * [ProbeFailureReason.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
@@ -116,7 +116,7 @@ public class ProviderProbe internal constructor(
         wire.requireFits(profile)
         // Records every secret this run's requests use: what the results must not show.
         val env = adapters.env.recording()
-        return when (val first = firstStep(profile, env, token)) {
+        return when (val first = firstStep(profile, candidate, env, token)) {
             is FirstStep.Stopped -> first.result
             is FirstStep.Listed -> Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
         }
@@ -125,11 +125,12 @@ public class ProviderProbe internal constructor(
     /** The secret checked against the trial request, then the listing; a failure of either stops the run. */
     private suspend fun firstStep(
         profile: ProviderProfile,
+        candidate: ModelId,
         env: AdapterEnv,
         token: String,
     ): FirstStep =
         try {
-            listedUnlessInTrial(profile, env, token)
+            listedUnlessInTrial(profile, candidate, env, token)
         } catch (e: ModelError) {
             FirstStep.Stopped(
                 ProbeResult.Failed(ProbeStep.LIST_MODELS, e.kind, Redactor(env.known()).text(e.message.orEmpty())),
@@ -138,11 +139,12 @@ public class ProviderProbe internal constructor(
 
     private suspend fun listedUnlessInTrial(
         profile: ProviderProfile,
+        candidate: ModelId,
         env: AdapterEnv,
         token: String,
     ): FirstStep {
         val secret = env.secret(profile.credential, rejected = false)
-        return if (secret != null && TrialCall.holds(secret, token)) {
+        return if (secret != null && TrialCall.holds(secret, token, candidate)) {
             FirstStep.Stopped(IN_TRIAL)
         } else {
             FirstStep.Listed(listing(profile, env, secret))
@@ -388,19 +390,22 @@ private object TrialCall {
         )
 
     /**
-     * Whether [secret] is part of the trial's fixed content: the prompts, the tool's name,
-     * description and schema, and the arguments a correct reply sends (`{"token":"<token>"}`).
+     * Whether [secret] is part of the trial's own content: [model]'s name (sent as is, and repeated
+     * by the reply), the prompts, the tool's name, description and schema, and the arguments a
+     * correct reply sends (`{"token":"<token>"}`). Anywhere in a text counts, not only all of it.
      */
     fun holds(
         secret: String,
         token: String,
+        model: ModelId,
     ): Boolean {
         val request = request(token, CONTENT_ONLY)
         val texts =
             request.system.map { it.text } +
                 request.tools.flatMap { listOf(it.name, it.description, it.parameters.toString()) } +
                 request.messages.flatMap { message -> message.parts.filterIsInstance<Part.Text>().map { it.text } } +
-                buildJsonObject { put("token", token) }.toString()
+                buildJsonObject { put("token", token) }.toString() +
+                model.value
         return texts.any { secret in it }
     }
 }
