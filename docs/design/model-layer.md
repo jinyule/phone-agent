@@ -350,6 +350,7 @@ data class WireProfile(
   5. 用户填的是官方地址时，提示改用对应的预设。Anthropic 按主机判断：`https://api.anthropic.com/v1` 这类多写了路径的地址也提示，改用预设后地址回到根路径。
 - **试调用回复的说明**：试调用的回复回来了，却不是要求的那次调用时，`Failed.trial` 给出有类型的原因：没正常结束（带停止原因）、没调用工具（带正文字数）、参数里没有 token；OpenAI 协议还有一种"调用写进了正文"（`ProbeTrialProblem.WrittenAsText`，Anthropic 不从正文还原调用）。设置页用界面语言的文字说明，带上停止原因和字数，不显示 core 的英文说明（`message` 留给调试状态）。
 - **已知限制：其他失败的英文说明**：请求本身失败（有 `ModelErrorKind`）时，设置页先显示本地化的 kind 行，下面附上 core 或服务端的英文说明。这段文字里 core 的固定诊断和服务端原文是一个字符串，界面分不开，所以中文界面上也是英文。
+- **已知限制：密码框的原值**：设置页的 key 输入框标成密码、显示成圆点；Android 无障碍节点标记为密码、不含明文，key 也不进 Activity 的保存状态。但进程内的 Compose 语义树（`InputText`）保留原值，能读本进程语义树的代码（测试框架、同进程的调试工具）看得到。项目用的 Material3 1.4.0 有 `OutlinedSecureTextField`，Robolectric 实测它更差：语义树的 `EditableText` 和 `InputText` 都是原值，无障碍节点的文字也是原值，所以没有换。
 
 ### 4.2 ChatGPT 订阅账号：采用官方的 "Sign in with ChatGPT" token sharing
 
