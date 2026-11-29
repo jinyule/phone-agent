@@ -39,8 +39,10 @@ internal class HttpTransport(
      * Sends [request] and passes the open response to [read]; the response is closed afterwards.
      * Ownership of the response cannot get lost: the I/O block stores it before returning, and
      * unless [read] finishes normally (cancellation, including one that lands after `execute()`
-     * returned but before the caller resumed, or any failure) the call is cancelled and the stored
-     * response closed, so its connection goes back to the pool.
+     * returned but before the caller resumed, or any failure, a reply past its limits too) the
+     * call is cancelled first and the stored response closed after: closing the response of a call
+     * still going would read the rest of its body, for a while, to keep the connection for reuse.
+     * A [read] that finishes closes the response as it is, and its connection can be reused.
      */
     suspend fun <T> send(
         request: Request,
@@ -62,7 +64,10 @@ internal class HttpTransport(
                 }
             try {
                 val response = blocking(io, SENDING) { call.execute().also(executed::set) }
-                response.use { read(HttpReply(it, io, redactor, limits)) }.also { finished.set(true) }
+                read(HttpReply(response, io, redactor, limits)).also {
+                    finished.set(true)
+                    response.close()
+                }
             } finally {
                 if (!finished.get()) {
                     call.cancel()
