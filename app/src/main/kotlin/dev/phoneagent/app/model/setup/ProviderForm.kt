@@ -248,6 +248,20 @@ internal fun storedKeyRef(
     return ref?.takeIf { form.auth == AuthChoice.API_KEY && sameOrigin }
 }
 
+/**
+ * Whether [form], its key field blank, keeps the key of a profile [settings] saved with another
+ * protocol ([storedKeyRef]): keys are bound to the origin, not the protocol (model-layer §4.1).
+ */
+internal fun keepsKeyAcrossProtocols(
+    form: ProviderForm,
+    settings: ModelSettings?,
+): Boolean {
+    val stored = settings?.providers?.firstOrNull { it.profile.id == form.providerId }?.profile
+    return form.typedKey.isEmpty() &&
+        stored?.protocol != form.effectiveProtocol &&
+        storedKeyRef(form, settings) != null
+}
+
 /** How a provider authenticates, as the form offers it. */
 internal enum class AuthChoice {
     /** No authentication ([Credential.None]): local servers. */

@@ -338,6 +338,7 @@ data class WireProfile(
 ### 4.1 自带 API Key
 
 - **存储**：每个服务商一份，Keystore 加 AES-GCM 加密；**不进日志，不进回放 fixture**（fixture 里只出现 `{{credential:1}}` 这样的占位）。
+- **沿用已存的 key**：key 留空时沿用这个服务商已保存的 key，前提是地址和保存时是同一个 origin（scheme、主机、端口）；origin 变了要重新填。凭据按 origin 绑定，不按协议：自定义档案原地切换协议（比如同一个网关从 OpenAI Chat Completions 换成 Anthropic Messages）时照样沿用，因为发往的还是同一个服务端，同一个网关同时提供两种协议是常见用法；发出时用新协议的认证形式（Anthropic 是 `x-api-key`，OpenAI 是 `Authorization: Bearer`）。设置页这时提示"沿用已保存的 key"。存储和 AAD 只绑定凭据的 ref（`api-key/<服务商 id>/<代号>`），不含协议。
 - **"测试并保存"**（参考 Mika）：
   1. 调列模型接口。某个条目的 id 不能当模型 id 用（空白、超过 256 个字符、含控制字符）时只跳过这一条，其余条目照常列出，试调用照常进行；
   2. 用一个试用工具，让候选主模型真的调用一次（花几十个 token）。只有回复正常结束成工具调用（`stopReason == TOOL_USE`）才算通过：被输出上限截断、`incomplete` 等没正常完成的回复，即使带着正确的原生调用和 token 也算失败；从正文还原出来的调用也算失败；

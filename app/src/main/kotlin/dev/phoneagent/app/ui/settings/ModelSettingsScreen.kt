@@ -35,6 +35,7 @@ import dev.phoneagent.app.model.setup.FormCheck
 import dev.phoneagent.app.model.setup.FormHint
 import dev.phoneagent.app.model.setup.FormPreset
 import dev.phoneagent.app.model.setup.ProviderForm
+import dev.phoneagent.app.model.setup.keepsKeyAcrossProtocols
 import dev.phoneagent.app.model.setup.storedKeyRef
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
@@ -156,6 +157,11 @@ private fun ProviderFormSection(
         if (hint == FormHint.ServerSideOn) Text(stringResource(R.string.hint_server_side_on))
     }
     if (form.presetId == null) ProtocolChoice(form, enabled, actions)
+    if (keepsKey &&
+        keepsKeyAcrossProtocols(form, ready.settings)
+    ) {
+        Text(stringResource(R.string.hint_key_kept_across_protocols))
+    }
     Field(form.mainModel, TextField.MAIN_MODEL, enabled) { actions.edit(form.copy(mainModel = it)) }
     Field(form.lightModel, TextField.LIGHT_MODEL, enabled) { actions.edit(form.copy(lightModel = it)) }
     Field(form.visionModel, TextField.VISION_MODEL, enabled) { actions.edit(form.copy(visionModel = it)) }

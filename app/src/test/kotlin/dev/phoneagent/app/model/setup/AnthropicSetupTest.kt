@@ -7,6 +7,7 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -16,6 +17,7 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.AnthropicListedModel
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
@@ -124,6 +126,36 @@ class AnthropicSetupTest {
         assertEquals(listOf(FormProblem.KEY_IN_OTHER_FIELD), kept.problems)
         assertEquals(listOf(sent, 0), listOf(provider.requests.size, checked.size))
         assertEquals(before, settingsFile.readText())
+    }
+
+    @Test
+    fun switchingTheProtocolOnTheSameOriginKeepsTheStoredKeyAndSendsItTheNewProtocolsWay() {
+        val oldRef = SecretRef("api-key/custom/old")
+        val openAi = gateway.copy(protocol = ModelProtocol.OPENAI_CHAT_COMPLETIONS).profile(Credential.ApiKey(oldRef))
+        val existing =
+            SettingsFixtures.settings(
+                providers = listOf(SettingsFixtures.provider(profile = openAi)),
+                roles = mapOf(ModelRole.MAIN to RoleBinding(openAi.id, SettingsFixtures.MAIN)),
+            )
+        services.credentials.put(oldRef, OTHER_KEY)
+        ModelSettingsFile(settingsFile).save(existing)
+        val elsewhere = provider.baseUrl.replace("127.0.0.1", "localhost")
+        check(elsewhere != provider.baseUrl) { provider.baseUrl }
+
+        val moved = save(gateway.copy(baseUrl = elsewhere, apiKey = "", lightModel = ""))
+        assertEquals(
+            listOf<Any>(SetupOutcome.Invalid(listOf(FormProblem.KEY_MISSING)), 0),
+            listOf(moved, provider.requests.size),
+        )
+        val switched = save(gateway.copy(apiKey = "", lightModel = "")) as SetupOutcome.Saved
+        val profile =
+            switched.settings.providers
+                .single()
+                .profile
+        assertEquals(
+            listOf(ModelProtocol.ANTHROPIC_MESSAGES, Credential.ApiKey(oldRef), listOf(OTHER_KEY, OTHER_KEY)),
+            listOf(profile.protocol, profile.credential, provider.requests.map { it.apiKey }),
+        )
     }
 
     @Test

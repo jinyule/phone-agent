@@ -52,6 +52,7 @@
     <string name="form_auth_key">API key</string>
     <string name="form_key">API key</string>
     <string name="form_key_keep">Leave empty to keep the key saved for this address.</string>
+    <string name="hint_key_kept_across_protocols">The key saved for this address is kept with the new protocol, and sent the way that protocol sends keys.</string>
     <string name="form_base_url">Address (base URL)</string>
     <string name="form_protocol">Protocol</string>
     <string name="form_protocol_chat">Chat Completions</string>
