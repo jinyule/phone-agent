@@ -21,7 +21,10 @@ internal class PortParts(
     val observer: ScreenObserver,
     val timings: ScreenTimings,
     val injector: InputInjector?,
-)
+) {
+    /** How often the display samples a gesture, as far as this port has seen. */
+    val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN)
+}
 
 /**
  * One action against one fresh read ([baseline]) of the display: perform it through the fallback
@@ -31,7 +34,10 @@ internal class PortParts(
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
  * does ([NodeActions.press]) is stale (MOVED) and not made. So is a touch at a point the planned
  * snapshot gives (a tap at coordinates, a swipe, a tap by ref made as a touch at the element's
- * center) when the display is no longer the size that snapshot was read at ([resized]).
+ * center) when the display is no longer the size that snapshot was read at ([resized]). A swipe
+ * on the main display is not made either when the display now samples gestures more slowly than
+ * that snapshot says ([GestureSamples.slowerThan]); the screen read after any action says the
+ * slowest sample seen ([GestureSamples.stamped]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -110,11 +116,11 @@ internal class ActionRun(
             }
 
             is UiAction.Swipe -> {
-                actuator.swipe(
-                    geometry.toPixel(action.from),
-                    geometry.toPixel(action.to),
-                    action.durationMs,
-                )
+                if (parts.samples.slowerThan(compareWith, host, displayId)) {
+                    Actuator.Result.NotDone(SAMPLED_SLOWER)
+                } else {
+                    actuator.swipe(geometry.toPixel(action.from), geometry.toPixel(action.to), action.durationMs)
+                }
             }
 
             is UiAction.Key -> {
@@ -321,7 +327,7 @@ internal class ActionRun(
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
-        val after = parts.observer.observe(host, geometry, baseline.detail)
+        val after = parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail)
         val diff = compareWith?.let { parts.analyzer.diff(it, after) }
         return when (result) {
             is Actuator.Result.Done -> {
@@ -343,6 +349,15 @@ internal class ActionRun(
         }
     }
 }
+
+/**
+ * Why a swipe on the main display was not made when the display samples gestures more slowly now
+ * than when it was planned ([GestureSamples.slowerThan]). Fixed text; the screen read after it says
+ * the slower sample.
+ */
+private const val SAMPLED_SLOWER =
+    "the display now sends the moves of a swipe more slowly than when the screen was read, so the " +
+        "swipe was not made"
 
 /**
  * Not made: what [subject] names is stale (MOVED), for [why]. Only refs, screen ids and sizes are

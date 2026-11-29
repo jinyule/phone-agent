@@ -53,8 +53,9 @@ import dev.phoneagent.core.ports.TouchSurface
  *   count against a long press, since a busy view takes moves late, in milliseconds; less than
  *   [longPressMs] ([PressRules.longPressMarginMs]).
  * @property gestureFrameMs on the main display, how much earlier again, since the system sends the
- *   moves of an accessibility gesture on a frame clock of its own: a frame at 30 Hz, in
- *   milliseconds; less than [longPressMs] less [longPressMarginMs] ([PressRules.gestureFrameMs]).
+ *   moves of an accessibility gesture on a clock of its own: a frame at 30 Hz, in milliseconds, or
+ *   the display's sample when it says that is longer; less than [longPressMs] less
+ *   [longPressMarginMs] ([PressRules.gestureFrameMs]).
  * @property unknownReachCells on a screen that does not say how its display takes touches, a
  *   touch at a point is judged by what it may land on this many cells either way on each axis,
  *   since the pixel it goes down on is not known: on an axis of 240 pixels or more it goes down
@@ -172,14 +173,15 @@ public data class PolicyTuning(
          * "删除" and Arabic-Indic digits asks (policy-rules.md §8).
          * 9: a tap at a point, and typing or scrolling without a ref, planned on another snapshot
          * than the current one or naming none, are refused as stale like a ref from it
-         * (policy-rules.md §6.1); a link with any control character, or with a scheme outside
-         * ASCII such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a
-         * swipe that presses where it starts ([press]) is judged as every tap or long press it may
-         * be, by the moves it sends and the touch slop and long-press time of the display it is on,
-         * a long press on the main display a frame earlier ([gestureFrameMs]), unless the swipe
-         * itself asks more (§2); a tap at a point, and the start of a swipe, are judged by every
-         * cell the down may be in, by the pixels the port sends it to on the display it is on, or
-         * [unknownReachCells] either way when the snapshot does not say the display (§2).
+         * (policy-rules.md §6.1); a link with any control character, or with a scheme outside ASCII
+         * such as the Kelvin sign for `k`, is refused as `phone_launch` refuses it (§1); a swipe
+         * that presses where it starts ([press]) is judged as every tap or long press it may be, by
+         * the moves it sends and the touch slop and long-press time of the display it is on, a long
+         * press on the main display a frame earlier ([gestureFrameMs], or the display's sample of a
+         * gesture when it says that is longer), unless the swipe itself asks more (§2); a tap at a
+         * point, and the start of a swipe, are judged by every cell the down may be in, by the
+         * pixels the port sends it to on the display it is on, or [unknownReachCells] either way
+         * when the snapshot does not say the display (§2).
          */
         public const val RULES_VERSION: Int = 9
 

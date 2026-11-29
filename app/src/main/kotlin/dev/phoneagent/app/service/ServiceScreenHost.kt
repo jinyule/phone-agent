@@ -136,6 +136,13 @@ internal class ServiceScreenHost(
         )
     }
 
+    override fun gestureSampleMs(displayId: Int): Int =
+        gestureSampleMsOf(
+            Build.VERSION.SDK_INT,
+            service.applicationInfo.targetSdkVersion,
+            service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)?.refreshRate,
+        )
+
     override fun recentWindowStates(displayId: Int): List<A11yEvent> =
         synchronized(windowStates) { windowStates[displayId]?.toList().orEmpty() }
 

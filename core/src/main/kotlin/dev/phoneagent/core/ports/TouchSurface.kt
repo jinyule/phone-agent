@@ -1,5 +1,7 @@
 package dev.phoneagent.core.ports
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -15,13 +17,21 @@ import kotlinx.serialization.Serializable
  *   `ViewConfiguration.getScaledTouchSlop` on that display (8 dp unless the device changes it).
  * @property longPressTimeoutMs how long a touch is held before it long-presses:
  *   `ViewConfiguration.getLongPressTimeout`, which the user may make longer.
+ * @property gestureSampleMs on the main display, how often the system sends a move of an
+ *   accessibility gesture there, in milliseconds, as `AccessibilityService.dispatchGesture` works
+ *   it out from the display's refresh rate (`1000 / getRefreshRate()`, cut to a whole number; 100
+ *   when that is less than 1, and `Int.MAX_VALUE` when the rate reads 0): the slowest the port has
+ *   seen on that display since it started. At least 1. `null` where the port does not say: a
+ *   background display, which takes no such gesture, and logs written before it was recorded.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 public data class TouchSurface(
     val widthPx: Int,
     val heightPx: Int,
     val touchSlopPx: Int,
     val longPressTimeoutMs: Int,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val gestureSampleMs: Int? = null,
 ) {
     init {
         require(widthPx >= MIN_SIDE_PX && heightPx >= MIN_SIDE_PX) {
@@ -29,6 +39,9 @@ public data class TouchSurface(
         }
         require(touchSlopPx >= 0) { "TouchSurface.touchSlopPx must be >= 0, got $touchSlopPx" }
         require(longPressTimeoutMs > 0) { "TouchSurface.longPressTimeoutMs must be > 0, got $longPressTimeoutMs" }
+        require(gestureSampleMs == null || gestureSampleMs > 0) {
+            "TouchSurface.gestureSampleMs must be > 0, got $gestureSampleMs"
+        }
     }
 
     /** Constants. */

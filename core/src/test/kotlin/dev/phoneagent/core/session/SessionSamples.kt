@@ -305,7 +305,13 @@ object SessionSamples {
             ScreenObserved(call, snapshot),
             ScreenObserved(
                 null,
-                snapshot.copy(ocr = null, pkg = null, activity = null, touch = TouchSurface(1080, 2400, 24, 400)),
+                snapshot.copy(
+                    surface = SurfaceRef(0, SurfaceKind.MAIN),
+                    ocr = null,
+                    pkg = null,
+                    activity = null,
+                    touch = TouchSurface(1080, 2400, 24, 400, gestureSampleMs = 16),
+                ),
             ),
             ScreenActed(
                 call,

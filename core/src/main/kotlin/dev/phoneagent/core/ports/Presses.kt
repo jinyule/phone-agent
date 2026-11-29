@@ -1,6 +1,7 @@
 package dev.phoneagent.core.ports
 
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /** What a press may do where it went down. */
@@ -33,8 +34,9 @@ public enum class Press {
  * the grid a pixel lands, and never less than [slop] ([withinSlop]). The long-press time is the
  * shorter of the display's and [longPressMs], and a move counts against a long press only when it
  * is sent [longPressMarginMs] before that, since a busy view takes moves late; on the main display
- * ([SurfaceKind.MAIN]) [gestureFrameMs] before that again, since the system sends the moves of an
- * accessibility gesture on a frame clock of its own, up to a frame later than these.
+ * ([SurfaceKind.MAIN]) [gestureFrameMs] before that again, or the display's
+ * [TouchSurface.gestureSampleMs] when that is longer, since the system sends the moves of an
+ * accessibility gesture on a clock of its own, up to one of its samples later than these.
  *
  * It may call a swipe a press that the device does not make: a scrolling parent may take a moving
  * touch away from the view, and the touch slop of some views is wider. It leaves out views that
@@ -49,8 +51,9 @@ public enum class Press {
  * @property longPressMarginMs how late a view may take a move before the long-press time, in
  *   milliseconds; less than [longPressMs].
  * @property gestureFrameMs how much later than the move read here the system may send one of a
- *   gesture on the main display, in milliseconds: a frame at the lowest refresh rate it samples
- *   at; less than [longPressMs] less [longPressMarginMs].
+ *   gesture on the main display, in milliseconds, at least: a frame at 30 Hz by default; more when
+ *   the display says it samples gestures more slowly ([TouchSurface.gestureSampleMs]). Less than
+ *   [longPressMs] less [longPressMarginMs].
  */
 public data class PressRules(
     val slop: Int = DEFAULT_SLOP,
@@ -117,9 +120,10 @@ public data class PressRules(
      * - However long it lasts, the swipe may be a [Press.SHORT] press, when its last move presses:
      *   a device may wait longer before a long press, and a control that takes no long press clicks
      *   when let go however long it was held. With no move (a stroke of one step), it is one.
-     * - Lasting at least the long-press time less [longPressMarginMs] (and less [gestureFrameMs] on
+     * - Lasting at least the long-press time less [longPressMarginMs] (and less [frameOn] on
      *   [SurfaceKind.MAIN]), it may be a [Press.LONG] press too, when its last move sent before then
-     *   presses, or no move is sent before then.
+     *   presses, or no move is sent before then; that is where the touch went down, also when that
+     *   time is 0 or less, as on a display that samples gestures more slowly than it long-presses.
      */
     public fun presses(
         swipe: UiAction.Swipe,
@@ -128,7 +132,7 @@ public data class PressRules(
         takers: (Press) -> List<Bounds>,
     ): Set<Press> {
         val stroke = Moves(swipe, slopOn(touch))
-        val frameMs = if (kind == SurfaceKind.MAIN) gestureFrameMs else 0
+        val frameMs = if (kind == SurfaceKind.MAIN) frameOn(touch) else 0L
         val heldMs = min(touch?.longPressTimeoutMs ?: longPressMs, longPressMs).toLong() - longPressMarginMs - frameMs
         return buildSet {
             if (stroke.presses(stroke.last, takers(Press.SHORT))) add(Press.SHORT)
@@ -137,6 +141,15 @@ public data class PressRules(
             }
         }
     }
+
+    /**
+     * How much later than the moves read here the system may send one of a gesture on the main
+     * display, a display that takes touches as [touch] says: [gestureFrameMs], or the display's
+     * [TouchSurface.gestureSampleMs] when that is longer. Without that (a log written before it was
+     * recorded, a test's display) the system is taken to sample at 30 Hz or faster, which it need
+     * not: a display reading a lower refresh rate is judged as at 30 Hz.
+     */
+    private fun frameOn(touch: TouchSurface?): Long = max(gestureFrameMs, touch?.gestureSampleMs ?: 0).toLong()
 
     /** The slop on each axis on a display that takes touches as [touch] says ([withinSlop]). */
     private fun slopOn(touch: TouchSurface?): Slop =
@@ -166,7 +179,10 @@ public data class PressRules(
         /** A view busy for most of a frame or two still takes a move before the long-press time. */
         public const val DEFAULT_LONG_PRESS_MARGIN_MS: Int = 100
 
-        /** A frame at 30 Hz, rounded up: the lowest refresh rate the system samples a gesture at. */
+        /**
+         * A frame at 30 Hz, rounded up. The system samples a gesture at the display's refresh rate,
+         * which may be lower; a display says when it is ([TouchSurface.gestureSampleMs]).
+         */
         public const val DEFAULT_GESTURE_FRAME_MS: Int = 34
     }
 }

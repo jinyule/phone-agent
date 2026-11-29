@@ -88,4 +88,43 @@ class TouchSurfaceTest {
             Json.decodeFromString<ScreenSnapshot>(bad.replace(""""longPressTimeoutMs":400""", ""))
         }
     }
+
+    @Test
+    fun `how often the main display samples a gesture is at least a millisecond, however slow`() {
+        val errors =
+            listOf(0, -1, Int.MIN_VALUE).map {
+                assertThrows<IllegalArgumentException>("$it") { PHONE.copy(gestureSampleMs = it) }
+            }
+        assertAll(
+            {
+                assertEquals(
+                    listOf(0, -1, Int.MIN_VALUE).map { "TouchSurface.gestureSampleMs must be > 0, got $it" },
+                    errors.map { it.message },
+                )
+            },
+            { assertEquals(1, PHONE.copy(gestureSampleMs = 1).gestureSampleMs) },
+            { assertEquals(Int.MAX_VALUE, PHONE.copy(gestureSampleMs = Int.MAX_VALUE).gestureSampleMs) },
+            { assertNull(PHONE.gestureSampleMs) },
+        )
+    }
+
+    @Test
+    fun `the sample is written when known, and a log without it, or with it out of range, decodes as before`() {
+        val sampled = brief.copy(touch = PHONE.copy(gestureSampleMs = 66))
+        val encoded = withDefaults.encodeToString(sampled)
+        val touched =
+            withDefaults.encodeToString(brief).dropLast(1) +
+                ""","touch":{"widthPx":1080,"heightPx":2400,"touchSlopPx":24,"longPressTimeoutMs":400"""
+        val zero = touched + ""","gestureSampleMs":0}}"""
+        val error = assertThrows<SerializationException> { Json.decodeFromString<ScreenSnapshot>(zero) }
+        val message = "'TouchSurface.gestureSampleMs must be > 0, got 0'"
+        assertAll(
+            { assertEquals(touched + ""","gestureSampleMs":66}}""", encoded) },
+            { assertEquals(sampled, Json.decodeFromString<ScreenSnapshot>(encoded)) },
+            { assertEquals(PHONE, Json.decodeFromString<ScreenSnapshot>("$touched}}").touch) },
+            { assertTrue(message in error.message.orEmpty(), error.message) },
+        )
+    }
 }
+
+private val PHONE = TouchSurface(1080, 2400, 24, 400)

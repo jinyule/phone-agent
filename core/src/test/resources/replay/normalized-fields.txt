@@ -183,6 +183,7 @@ screen/action             outcome.after.touch.widthPx                           
 screen/action             outcome.after.touch.heightPx                              Int        value
 screen/action             outcome.after.touch.touchSlopPx                           Int        value
 screen/action             outcome.after.touch.longPressTimeoutMs                    Int        value
+screen/action             outcome.after.touch.gestureSampleMs                       Int        value
 screen/action             outcome.diff.base                                         SnapshotId kept
 screen/action             outcome.diff.added[].ref                                  ElementRef kept
 screen/action             outcome.diff.added[].bounds.left                          Int        value
@@ -238,6 +239,7 @@ screen/launch             outcome.after.touch.widthPx                           
 screen/launch             outcome.after.touch.heightPx                              Int        value
 screen/launch             outcome.after.touch.touchSlopPx                           Int        value
 screen/launch             outcome.after.touch.longPressTimeoutMs                    Int        value
+screen/launch             outcome.after.touch.gestureSampleMs                       Int        value
 screen/launch             outcome.diff.base                                         SnapshotId kept
 screen/launch             outcome.diff.added[].ref                                  ElementRef kept
 screen/launch             outcome.diff.added[].bounds.left                          Int        value
@@ -284,6 +286,7 @@ screen/snapshot           snapshot.touch.widthPx                                
 screen/snapshot           snapshot.touch.heightPx                                   Int        value
 screen/snapshot           snapshot.touch.touchSlopPx                                Int        value
 screen/snapshot           snapshot.touch.longPressTimeoutMs                         Int        value
+screen/snapshot           snapshot.touch.gestureSampleMs                            Int        value
 
 session/resumed           droppedTailBytes                                          Int        value
 

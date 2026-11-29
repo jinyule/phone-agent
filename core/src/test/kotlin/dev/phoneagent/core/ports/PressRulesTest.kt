@@ -243,6 +243,50 @@ class PressRulesTest {
     }
 
     @Test
+    fun `on the main display a sample the display says is longer than the frame is taken instead`() {
+        // 20 steps of 16 ms across a display 1000 px wide with 22 px of touch slop, 25 cells. A long
+        // press counts the moves sent before 300 less 100 less the frame: 166 ms with 34, 159 with
+        // 41. Going 52 across, move 9 (144 ms) is 23.4 from the start and move 10 (160 ms) 26;
+        // going 48, move 10 is 24 and move 11 (176 ms) 26.4.
+        val shorter = PressRules(longPressMs = 300)
+        val far = swipe(100, 425, 152, 425, durationMs = 320)
+        val near = swipe(100, 425, 148, 425, durationMs = 320)
+        val main = { swipe: UiAction.Swipe, sampleMs: Int? ->
+            shorter.on(swipe, touch = sampled(sampleMs), kind = SurfaceKind.MAIN)
+        }
+        assertAll(
+            { assertEquals(NONE, main(far, null)) },
+            { assertEquals(NONE, main(far, 34)) },
+            { assertEquals(HELD, main(far, 41)) },
+            { assertEquals(NONE, shorter.on(far, touch = sampled(41), kind = SurfaceKind.AGENT)) },
+            { assertEquals(HELD, main(near, null)) },
+            { assertEquals(HELD, main(near, 16)) },
+            { assertEquals(NONE, shorter.on(near, touch = sampled(16), kind = SurfaceKind.AGENT)) },
+        )
+    }
+
+    @Test
+    fun `where the display samples more slowly than a touch long-presses, a long press is judged where it went down`() {
+        // 300 less 100 less 200 leaves no time for a move, and so does Int.MAX_VALUE, which a
+        // display whose refresh rate reads 0 gives.
+        val shorter = PressRules(longPressMs = 300)
+        val away = swipe(100, 425, 900, 425, durationMs = 320)
+        val quick = swipe(100, 425, 900, 425, durationMs = 16)
+        val main = { swipe: UiAction.Swipe, sampleMs: Int ->
+            shorter.on(swipe, touch = sampled(sampleMs), kind = SurfaceKind.MAIN)
+        }
+        assertAll(
+            { assertEquals(HELD, main(away, 200)) },
+            { assertEquals(HELD, main(away, Int.MAX_VALUE)) },
+            { assertEquals(BOTH, main(quick, 200)) },
+            { assertEquals(NONE, shorter.on(away, touch = sampled(Int.MAX_VALUE), kind = SurfaceKind.AGENT)) },
+        )
+    }
+
+    /** A display 1000 px square with 22 px of touch slop that samples a gesture every [sampleMs]. */
+    private fun sampled(sampleMs: Int?): TouchSurface = TouchSurface(1000, 1000, 22, 400, gestureSampleMs = sampleMs)
+
+    @Test
     fun `a swipe held for the long-press time may still be a tap where its last move is`() {
         assertAll(
             { assertEquals(BOTH, rules.on(swipe(50, 425, 95, 445, durationMs = 5000), button)) },

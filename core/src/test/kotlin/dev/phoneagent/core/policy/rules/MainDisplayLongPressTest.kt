@@ -114,6 +114,21 @@ class MainDisplayLongPressTest {
             { assertEquals(IntentKind.NAVIGATE to Verdict.Allow, decide(held, item(841).on(AGENT, TALL), margin)) },
         )
     }
+
+    @Test
+    fun `at 15 Hz a swipe the system still moves on the item at 264 ms long-presses where the display says so`() {
+        // The item's right edge at 1140 px. Every 66 ms the system's moves are within its slop, the
+        // last before 300 ms at 264 ms (1171 px), and the touch is held until 315 ms. Of the 19
+        // steps the policy reads, move 16 (265 ms, before 300 less 34) is past it and move 14
+        // (232 ms, before 300 less 66) on it.
+        val held = swipe(50, 960, 315)
+        val sampled = TALL.copy(gestureSampleMs = 66)
+        assertAll(
+            { assertEquals(ConfirmReason.DELETE, decide(held, item(790).on(MAIN, sampled)).reason()) },
+            { assertEquals(IntentKind.NAVIGATE to Verdict.Allow, decide(held, item(790).on(MAIN, TALL))) },
+            { assertEquals(IntentKind.NAVIGATE to Verdict.Allow, decide(held, item(790).on(AGENT, sampled))) },
+        )
+    }
 }
 
 private val MAIN = SurfaceRef(0, SurfaceKind.MAIN)

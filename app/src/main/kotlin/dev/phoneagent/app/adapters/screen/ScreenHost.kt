@@ -34,6 +34,14 @@ internal interface ScreenHost {
         size: Size,
     ): TouchSurface? = null
 
+    /**
+     * How often the system sends a move of an accessibility gesture on [displayId] now, in
+     * milliseconds, as `AccessibilityService.dispatchGesture` works it out: on a display whose
+     * refresh rate changes (a variable-rate one), this changes too. `null` when this host cannot
+     * say (a test's). A blocking call like [displaySize].
+     */
+    fun gestureSampleMs(displayId: Int): Int? = null
+
     /** Accessibility events of this connection, already copied out of the recycled system objects. */
     val events: Flow<A11yEvent>
 

@@ -11,12 +11,15 @@ import kotlin.math.roundToInt
  * point that far along the line, rounded to a pixel. A view there may still long-press when every
  * such move it is sure to have taken by the long-press time, one sent at least the margin before
  * it, is within its touch slop; the policy then counts a long press ([PressRules.presses] on
- * [SurfaceKind.MAIN]). The swipes run across a 1440 x 3200 display with a touch slop of 32 px, from
- * an item 60 px from the left edge to one of many right edges.
+ * [SurfaceKind.MAIN]). The system samples at the display's refresh rate, with no lower bound; on a
+ * display that says how often ([TouchSurface.gestureSampleMs]), every whole number of milliseconds
+ * up to 120 and a second, those long presses are counted too. The swipes run across a 1440 x 3200
+ * display with a touch slop of 32 px, from an item 60 px from the left edge to one of many right
+ * edges.
  */
 class GestureSamplingTest {
     @Test
-    fun `every long press a gesture sampled at any refresh rate may make on the main display the policy counts`() {
+    fun `every long press a gesture sampled at 30 Hz or faster may make on the main display the policy counts`() {
         for (margin in listOf(100, 80, 50)) {
             for (frame in FRAMES) {
                 val (held, missed) = sweep(PressRules(longPressMarginMs = margin), frame, SurfaceKind.MAIN)
@@ -24,6 +27,17 @@ class GestureSamplingTest {
                 assertEquals(emptyList<String>(), missed.take(3), "frame $frame ms, margin $margin ms")
             }
         }
+    }
+
+    @Test
+    fun `every long press a gesture sampled every n ms may make on the main display is counted when it says n`() {
+        val failed =
+            SAMPLES.mapNotNull { sampleMs ->
+                val surface = SURFACE.copy(gestureSampleMs = sampleMs.toInt())
+                val (held, missed) = sweep(PressRules(), sampleMs, SurfaceKind.MAIN, surface)
+                "$sampleMs ms: held $held, missed ${missed.take(3)}".takeIf { held == 0 || missed.isNotEmpty() }
+            }
+        assertEquals(emptyList<String>(), failed)
     }
 
     @Test
@@ -37,6 +51,7 @@ class GestureSamplingTest {
         rules: PressRules,
         frameMs: Long,
         kind: SurfaceKind,
+        surface: TouchSurface = SURFACE,
     ): Pair<Int, List<String>> {
         var held = 0
         val missed = ArrayList<String>()
@@ -46,7 +61,7 @@ class GestureSamplingTest {
                 if (!longPresses(swipe, right, frameMs, rules.longPressMarginMs)) continue
                 held++
                 val bounds = Bounds(LEFT_PX * CELLS / WIDTH, 406, (right - 1) * CELLS / WIDTH, 440)
-                val policy = rules.presses(swipe, SURFACE, kind) { listOf(bounds) }
+                val policy = rules.presses(swipe, surface, kind) { listOf(bounds) }
                 if (Press.LONG !in policy) missed += "$durationMs ms to $right px: $policy"
             }
         }
@@ -81,6 +96,9 @@ class GestureSamplingTest {
 }
 
 private val FRAMES = listOf(8L, 11L, 16L, 33L)
+
+/** Samples a display may say, in ms: every whole number up to 120, and a second (1 Hz). */
+private val SAMPLES = (1L..120L) + 1000L
 
 private val DURATIONS = 250L..520L
 

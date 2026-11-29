@@ -190,7 +190,9 @@ internal class AndroidScreen(
 
     private fun geometry(host: ScreenHost): DisplayGeometry {
         val size = host.displaySize(displayId) ?: throw ScreenUnavailableException("display $displayId does not exist")
-        return DisplayGeometry(size.width, size.height, host.touchOf(displayId, size))
+        val geometry = DisplayGeometry(size.width, size.height, host.touchOf(displayId, size))
+        // On the main display, the touch says the slowest sample of a gesture seen (GestureSamples).
+        return parts.samples.sampled(host, displayId, geometry)
     }
 
     private fun unavailableIfDisplayGone(code: Int): Frame? {
