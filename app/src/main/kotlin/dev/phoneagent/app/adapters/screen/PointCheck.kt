@@ -64,11 +64,12 @@ internal class Touch(
  *   display pixels, where the touch is made. Those of the fresh read are told for the screen's by
  *   its [Seen.carried]: one it pairs with nothing differs from any, however alike, as the policy
  *   reads the page around the point too, and a text changing elsewhere in the window (a checkout's
- *   title, a clock) gives every element of the window outside lists a new ref. A pixel on the edge
- *   of an element whose 0–999 bounds hold the point, but whose pixels do not hold the pixel,
- *   differs too: the touch would not reach what the policy judged there. Every element that takes
- *   a touch is shown at every [SnapshotDetail], so the detail a screen was read at changes nothing
- *   here;
+ *   title, a clock) gives every element of the window outside lists a new ref; nor does an element
+ *   whose identity is not [ElementIdentity.reliable], on either side, pair with any. A pixel on
+ *   the edge of an element whose 0–999 bounds hold the point, but whose pixels do not hold the
+ *   pixel, differs too: the touch would not reach what the policy judged there. Every element that
+ *   takes a touch is shown at every [SnapshotDetail], so the detail a screen was read at changes
+ *   nothing here;
  * - with none on either, what the policy judges in their stead (`Tree.under`'s fallback): the
  *   smallest element there, among those the screen's [Seen.detail] shows (the first in reading
  *   order of equal ones), told by the pairing as well (one it pairs with nothing differs), with its

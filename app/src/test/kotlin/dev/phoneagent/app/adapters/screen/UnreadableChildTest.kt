@@ -19,7 +19,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAccessibilityNodeInfo
 
-private const val UNREADABLE = "$APP:id/unreadable"
+internal const val UNREADABLE = "$APP:id/unreadable"
 
 /**
  * `getChild()` answers `null` for children whose view id is [UNREADABLE], as it does for a child
