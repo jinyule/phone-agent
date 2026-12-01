@@ -130,6 +130,21 @@ class ChatGptSessionsRenewPauseTest {
         }
 
     @Test
+    fun `a token issued ahead of the clock is not handed out during the pause either`() =
+        runTest {
+            // Due at once: the clock is a minute before its issue.
+            disk.put(ref, signedIn(1, issuedAtMs = NOW_MS + 60_000))
+            endpoint.refreshReplies += { TokenReply.NotSent }
+            endpoint.refreshReplies += { granted(2) }
+            val sessions = sessions()
+            assertEquals("Network: $NOT_SENT", handOut(sessions))
+            assertEquals("Network: $NOT_SENT", handOut(sessions), "nothing is sent for it")
+            assertEquals(1, endpoint.refreshed.size)
+            delay(30.seconds)
+            assertEquals("test-access-2", handOut(sessions))
+        }
+
+    @Test
     fun `after invalid_client the tokens are kept but not handed out, and renewed again after the pause`() =
         runTest {
             disk.put(ref, due(1))
