@@ -129,6 +129,18 @@ class ToolServerWakeLockTest {
     }
 
     @Test
+    fun theWorkOfTasksNoLongerServedHoldsNoLock() {
+        started()
+        claimed()
+        callRuns(true)
+        assertTrue("a call runs", lock().isHeld)
+        tasks.serve(null)
+        idle()
+        assertFalse("the tasks of a closed server", lock().isHeld)
+        assertEquals(listening(), text())
+    }
+
+    @Test
     fun thePhonesOwnTaskHoldsNoLockHere() {
         started()
         tasks.send("open settings")

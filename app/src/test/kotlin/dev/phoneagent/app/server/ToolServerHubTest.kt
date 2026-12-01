@@ -248,8 +248,8 @@ class ToolServerHubTest {
         pairedAndListening()
         store.save(ToolServerSettings(enabled = false, port = port))
         awaitState(ServerState.Off)
+        awaitUntil("closed") { slot.served == null }
         assertNull(status(TOKEN, port))
-        assertNull(slot.served)
     }
 
     @Test
@@ -257,6 +257,7 @@ class ToolServerHubTest {
         pairedAndListening()
         store.unpair()
         awaitState(ServerState.Unpaired)
+        awaitUntil("closed") { slot.served == null }
         assertNull(status(TOKEN, port))
     }
 

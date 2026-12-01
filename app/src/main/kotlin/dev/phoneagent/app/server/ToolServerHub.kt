@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.app.task.Tasks
-import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.McpAudit
@@ -27,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -48,8 +46,15 @@ import java.net.InetSocketAddress
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]);
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
- *   at a time), its own tasks and its own server; they are closed server first, then tasks, then
- *   audit, so no refusal is answered without its line.
+ *   at a time), its own tasks and its own server. Its tasks are served to the slot before it
+ *   listens, so no call comes before;
+ * - closing a start: [state] says at once what the store asks for now ([ServerState.Starting]
+ *   only to start anew). The tasks are closed before the server, so the calls queued are answered
+ *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
+ *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the task to end, and only
+ *   then stops serving the slot and closes the audit; the next start comes after. A task that does
+ *   not end in time is left behind: nothing queued in it runs, and until its run has stopped the
+ *   slot is not taken by a computer's task and a command on the phone waits for it.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
  * and are [served][SharedTaskSlot.serve] while the server listens.
@@ -165,7 +170,7 @@ internal class ToolServerHub(
     private suspend fun listen(plan: ServerPlan.Listen) {
         val settings = plan.settings
         val work = CoroutineScope(SupervisorJob() + io + FAILURES)
-        val audit = McpAudit(FileStoragePort(context.filesDir.toPath()))
+        val audit = McpAudit(FileStoragePort(context.filesDir.toPath(), io))
         val launcher =
             AppClientLauncher(context, settings.client(), slot, unattended = { unattendedIn(store.state.value) })
         val running = ClientTasks(parts.launcher(launcher), work, audit, settings.client())
@@ -175,28 +180,30 @@ internal class ToolServerHub(
         val server = ToolServer(settings.server(), tokens, dispatcher, running, events = events)
         val served = ServerTasks(running)
         try {
+            withContext(main) { slot.serve(served) }
             val address = bound(server, work)
             if (address == null) {
+                withContext(main) { slot.serve(null) }
                 shown.value = ServerState.PortTaken(settings.port)
                 awaitCancellation()
             }
             bound = address.port
             tasks = running
-            withContext(main) { slot.serve(served) }
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
-                shown.value = ServerState.Starting
-                parts.close(server)
+                shown.value = unservedState(store.state.value)
+                tasks = null
                 bound = null
                 running.close()
-                tasks = null
+                parts.close(server)
+                val ended =
+                    withTimeoutOrNull(SHUTDOWN_MS) {
+                        parts.closed(server)
+                        running.awaitClosed()
+                    }
+                if (ended == null) Log.w(TAG, "the task did not end within $SHUTDOWN_MS ms; left behind")
                 withContext(main) { slot.serve(null) }
-                withTimeoutOrNull(SHUTDOWN_MS) {
-                    running.latest.value
-                        ?.phase
-                        ?.first { it is Phase.Stopped }
-                }
                 audit.close()
                 work.cancel()
             }
@@ -362,8 +369,8 @@ internal fun unattendedIn(state: ToolServerState): Boolean =
 private const val TAG = "PhoneAgentServer"
 private const val SERVER_NAME = "PhoneAgent"
 
-/** How long a closing server waits for the computer's run to record its stop. */
-private const val SHUTDOWN_MS = 10_000L
+/** How long, in all, a closing start waits for its connections and the computer's task to end. */
+internal const val SHUTDOWN_MS = 10_000L
 
 /** A connection or a run that failed past its own handling: logged by class only (a message may quote a screen). */
 private val FAILURES =

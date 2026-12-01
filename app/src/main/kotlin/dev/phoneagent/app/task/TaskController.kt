@@ -211,7 +211,9 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * and dropped for it. The chat then shows the computer's task, whose prompts [answer] answers.
  * The phone always wins: [stop] and [newTask] pause the computer ([ExternalTasks.pause]), and a
  * command pauses it, waits for its run to stop and goes to a new task of the phone's own, never
- * to the computer's.
+ * to the computer's. Once the server no longer serves its tasks ([serve] with others or `null`),
+ * its latest run, until it has stopped, still holds the slot: no computer's task takes it, and a
+ * command waits for it as for the computer's run.
  *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock, with no time limit, until the stopped run is [Phase.Stopped]. This
@@ -248,6 +250,12 @@ internal class TaskController(
 
     /** The computer's tasks while the MCP server runs ([serve]). */
     private var served: ExternalTasks? = null
+
+    /** The latest run of the computer's tasks served before [served] ([serve]). */
+    private var before: TaskRuntime? = null
+
+    /** [before] until it has stopped. */
+    private val holding: TaskRuntime? get() = before?.takeIf { it.phase.value !is Phase.Stopped }
     private var observing: Job? = null
 
     /**
@@ -378,6 +386,7 @@ internal class TaskController(
         runtime = null
         stopping = null
         computer = null
+        before = null
         displayLost = false
     }
 
@@ -402,7 +411,11 @@ internal class TaskController(
      */
     override fun serve(tasks: ExternalTasks?) {
         observing?.cancel()
+        served?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
         served = tasks
+        if (current.value.origin == TaskOrigin.COMPUTER) {
+            current.update { it.copy(working = tasks?.working?.value == true) }
+        }
         observing =
             tasks?.let { serving ->
                 scope.launch {
@@ -427,9 +440,10 @@ internal class TaskController(
 
     /**
      * Takes the slot for the computer's task [task] unless the phone's task has work, a command is
-     * on its way or the controller is busy with one: the task shown before is stopped (not waited
-     * for) and dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows
-     * [shown] and its runs from now on.
+     * on its way, the controller is busy with one, no computer's tasks are served, or the latest run
+     * of those served before has not stopped: the task shown before is stopped (not waited for) and
+     * dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows [shown] and
+     * its runs from now on.
      */
     override suspend fun claimForClient(
         task: TaskId,
@@ -440,7 +454,7 @@ internal class TaskController(
             try {
                 val view = current.value
                 val phones = view.origin == TaskOrigin.CHAT && view.busy
-                val taken = opening || view.queued > 0 || view.starting || phones
+                val taken = opening || view.queued > 0 || view.starting || phones || served == null || holding != null
                 if (!taken) {
                     val old = session
                     val run = runtime
@@ -530,13 +544,14 @@ internal class TaskController(
 
     /**
      * Ends the computer's task for a command on the phone: pauses the computer, stops the task's
-     * latest run (one the server already ended is not stopped by the pause) and waits until it is
-     * [Phase.Stopped], then forgets the task ([forget]), keeping the commands on their way.
+     * latest run (the latest of the server before while none is served; one the server already ended
+     * is not stopped by the pause) and waits until it is [Phase.Stopped], then forgets the task
+     * ([forget]), keeping the commands on their way.
      */
     private suspend fun leaveComputer() {
         val tasks = served
         tasks?.pause()
-        val run = tasks?.latest?.value?.takeIf { it.id == computer } ?: runtime
+        val run = tasks?.latest?.value?.takeIf { it.id == computer } ?: holding ?: runtime
         if (run != null) {
             if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)
             run.phase.first { it is Phase.Stopped }

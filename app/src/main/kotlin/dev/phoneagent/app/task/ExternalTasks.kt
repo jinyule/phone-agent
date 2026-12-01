@@ -29,7 +29,9 @@ internal interface ExternalTasks {
 internal interface SharedTaskSlot : TaskSlot {
     /**
      * Shares the slot with the computer's tasks of [tasks] from now on, no longer with those of the
-     * server before; `null` while the MCP server does not run. Called on the slot's thread.
+     * server before; `null` while the MCP server does not run. Called on the slot's thread. The
+     * latest run of the tasks before, until it has stopped, still holds the slot: no computer's
+     * task takes it, and a command on the phone waits for it.
      */
     fun serve(tasks: ExternalTasks?)
 }

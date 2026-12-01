@@ -98,7 +98,7 @@ internal class ClientDriver(
         }
 
     /** Whether calls are queued. */
-    fun hasQueued(): Boolean = synchronized(lock) { queue.isNotEmpty() }
+    val hasQueued: Boolean get() = synchronized(lock) { queue.isNotEmpty() }
 
     /** The call handed out and not released yet, if any. */
     fun running(): QueuedCall? = synchronized(lock) { taken?.call }
@@ -118,6 +118,15 @@ internal class ClientDriver(
         released.call.settle(Settled.Ran(released.id))
         version.update { it + 1 }
     }
+
+    /** Takes every queued call out of the queue, the driver left as it is. Returns them. */
+    fun drain(): List<QueuedCall> =
+        synchronized(lock) {
+            queue.toList().also {
+                queue.clear()
+                working.value = busy
+            }
+        }
 
     /** Ends the driver: it hands out no call any more. Returns the calls that were still queued. */
     fun close(): List<QueuedCall> {

@@ -134,7 +134,10 @@ public interface ClientCall {
  *   [StopCause.USER] too, the first stop wins, and when both come together the user's stop would
  *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
  *   was given up just then.
- * - [close]: the task stops with [StopCause.SHUTDOWN]; calls are answered [ClientTexts.notRun].
+ * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
+ *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
+ *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
+ *   in it runs. [awaitClosed] returns once the task has ended.
  * - Opening while the phone's one task slot is taken by a task of its own (the launcher gives
  *   `null`): the call is answered [ClientTexts.busy] and nothing is opened; the next call tries
  *   again. Once open, the task holds the slot, so later calls never meet it taken.
@@ -144,8 +147,8 @@ public interface ClientCall {
  *   created and closed by the storage's owner and shared by every [ClientTasks] on it; [close]
  *   leaves it open.
  *
- * The loops and their watchers run in [scope]; [close] before cancelling it, or calls still waiting
- * are answered only when their clients give up.
+ * The loops and their watchers run in [scope]; [close] (and [awaitClosed]) before cancelling it, or
+ * calls still waiting are answered only when their clients give up.
  */
 public class ClientTasks(
     private val launcher: ClientLauncher,
@@ -191,7 +194,7 @@ public class ClientTasks(
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
         mutex.withLock {
-            val task = live()
+            val task = live
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 pausedFlow.value -> Refusal(this, call, RefusalText.PAUSED, task)
@@ -201,7 +204,7 @@ public class ClientTasks(
         }
 
     /** The current task unless it ended. */
-    private fun live(): ClientTask? = current?.takeIf { !it.ended }
+    private val live: ClientTask? get() = current?.takeIf { !it.ended }
 
     /**
      * The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow].
@@ -210,8 +213,8 @@ public class ClientTasks(
     public suspend fun pause(): Unit =
         mutex.withLock {
             pausedFlow.value = true
-            val task = live() ?: return@withLock
-            if (task.stopped) task.ended = true else task.runtime.stop(StopCause.USER)
+            val task = live ?: return@withLock
+            if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
         }
 
     /** The user on the phone allows the computer's calls again. */
@@ -220,15 +223,30 @@ public class ClientTasks(
     }
 
     /**
-     * The server closes: the task stops with [StopCause.SHUTDOWN], later calls are refused (and
-     * audited: the audit stays open, its owner closes it).
+     * The server closes: later calls are refused (and audited: the audit stays open, its owner
+     * closes it), the calls queued are answered [ClientTexts.notRun] at once, and the task's run
+     * stops with [StopCause.SHUTDOWN]. The task is not resumed after.
      */
     public suspend fun close(): Unit =
         mutex.withLock {
             closed = true
             val task = current ?: return@withLock
+            task.closedByServer = true
+            for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+            if (task.stopped) task.finish()
             task.runtime.stop(StopCause.SHUTDOWN)
         }
+
+    /**
+     * Returns once the task [close] found has ended, at once when none was opened: its latest run
+     * is [Phase.Stopped], its running call released, its queued calls answered, and [working] is
+     * false. Called after [close]; no time limit of its own.
+     */
+    public suspend fun awaitClosed() {
+        val (task, run) = mutex.withLock { current to latestRun.value }
+        if (task != null) task.finished.await()
+        if (run != null) run.phase.first { it is Phase.Stopped }
+    }
 
     /** [call] queued in [task], or refused because the queue is full. */
     private suspend fun offer(
@@ -288,14 +306,14 @@ public class ClientTasks(
     ) {
         task.driver.release()
         val stopped = phase as? Phase.Stopped
-        if (stopped != null && task.stopping && !pausedFlow.value) {
+        if (stopped != null && task.keptOnStop && !pausedFlow.value) {
             task.stopping = false
             task.stopped = true
-            if (task.driver.hasQueued()) revive(task)
+            if (task.driver.hasQueued) revive(task)
             return
         }
-        if (stopped?.cause == StopCause.USER) pausedFlow.value = true
-        task.ended = true
+        if (stopped?.cause == StopCause.USER && !task.closedByServer) pausedFlow.value = true
+        task.finish()
         val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
     }
@@ -351,16 +369,31 @@ internal class ClientTask(
     val launch: ClientLaunch,
     @Volatile var runtime: TaskRuntime,
 ) {
+    /** Done once it is over ([finish]). */
+    val finished = CompletableDeferred<Unit>()
+
     /** Over: no more calls go to it. */
-    var ended = false
+    val ended: Boolean get() = finished.isCompleted
 
     /** Its run is being stopped for a call given up. */
     var stopping = false
+
+    /** Its server closed ([ClientTasks.close]): whatever stops its run, it is over then. */
+    var closedByServer = false
+
+    /** Whether its run stopping is for a call given up, so it is kept for the next call. */
+    val keptOnStop: Boolean get() = stopping && !closedByServer
 
     /** Its run was stopped for a call given up; the next call resumes it. */
     var stopped = false
 
     val taskId: TaskId get() = launch.setup.taskId
+
+    /** Ends it: no more calls go to it. */
+    fun finish() {
+        finished.complete(Unit)
+    }
+
     private val reading = Mutex()
     private val log = SessionFollower(launch.setup.files)
     private val results = mutableMapOf<ToolCallId, ToolResultRecorded>()

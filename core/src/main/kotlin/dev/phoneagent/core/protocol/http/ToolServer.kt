@@ -126,6 +126,16 @@ public class ToolServer internal constructor(
         }
     }
 
+    /**
+     * Returns once the server, closed, has stopped accepting and every connection has ended, each
+     * having given its call up first. At once when never started; waits for [close] until then.
+     */
+    public suspend fun awaitClosed() {
+        val started = synchronized(this) { listening } ?: return
+        started.scope.coroutineContext.job
+            .join()
+    }
+
     private suspend fun accept(listening: Listening) {
         while (true) {
             val client = next(listening.socket) ?: break

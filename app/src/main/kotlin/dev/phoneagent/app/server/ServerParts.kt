@@ -27,4 +27,9 @@ internal open class ServerParts {
     open fun close(server: ToolServer) {
         server.close()
     }
+
+    /** Returns once [server], closed, has ended every connection ([ToolServer.awaitClosed]). */
+    open suspend fun closed(server: ToolServer) {
+        server.awaitClosed()
+    }
 }

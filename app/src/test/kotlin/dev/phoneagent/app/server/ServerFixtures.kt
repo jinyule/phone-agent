@@ -151,15 +151,19 @@ internal fun closedByServer(socket: Socket): Boolean =
         reset.message.orEmpty().contains("reset", ignoreCase = true)
     }
 
-/** A task slot that a computer's task never takes, and that records what it is served. */
+/** A task slot that a computer's task takes only when [claims] says, and that records what it is served. */
 internal class RecordingSlot : SharedTaskSlot {
     @Volatile
     var served: ExternalTasks? = null
 
+    /** Whether a computer's task takes the slot when it asks. */
+    @Volatile
+    var claims: Boolean = false
+
     override suspend fun claimForClient(
         task: TaskId,
         shown: TaskSession,
-    ): Boolean = false
+    ): Boolean = claims
 
     override fun serve(tasks: ExternalTasks?) {
         served = tasks
