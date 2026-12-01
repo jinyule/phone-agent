@@ -1,6 +1,7 @@
 package dev.phoneagent.app.ui.computer
 
 import android.content.Context
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.server.Confirm
@@ -9,6 +10,7 @@ import dev.phoneagent.app.server.RecordingSlot
 import dev.phoneagent.app.server.ServerCounts
 import dev.phoneagent.app.server.ServerState
 import dev.phoneagent.app.server.Serving
+import dev.phoneagent.app.server.ShellKeys
 import dev.phoneagent.app.server.TOKEN
 import dev.phoneagent.app.server.ToolServerHub
 import dev.phoneagent.app.server.ToolServerSettings
@@ -17,6 +19,7 @@ import dev.phoneagent.app.server.ToolServerStore
 import dev.phoneagent.app.server.awaitUntil
 import dev.phoneagent.app.server.digestOf
 import dev.phoneagent.app.server.freePort
+import dev.phoneagent.app.server.status
 import dev.phoneagent.app.server.waitUntil
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -28,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import java.io.File
 
 /** The computer page's state and what its actions save, over a hub on files of the test's own. */
@@ -211,6 +215,17 @@ class ComputerViewModelTest {
         hub.events.dropped()
         hub.events.acceptFailed("java.io.IOException")
         awaitUntil("counted") { page().counts == ServerCounts(turnedAway = 1, dropped = 1, acceptFailed = 1) }
+    }
+
+    @Test
+    fun withNoServiceItShowsWhatTheShellIsTold() {
+        store.save(ToolServerSettings(enabled = true))
+        assertEquals(ServerState.Unpaired, read().server)
+        assertEquals("unpaired", status(hub).getString(ShellKeys.STATE))
+        store.save(ToolServerSettings(enabled = false))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(ServerState.Off, page().server)
+        assertEquals("off", status(hub).getString(ShellKeys.STATE))
     }
 
     @Test

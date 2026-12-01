@@ -94,10 +94,11 @@ internal class ToolServerHub(
     val serving: Boolean get() = serveLock.isLocked
 
     /**
-     * What the server does as the shell is told it while [loaded] is the store's state: [state],
-     * unless [loaded] asks for something [serve] has not taken up yet; then what [loaded] says, as
-     * with no server ([unservedState]). So a pairing, an unpairing or a setting saved is told at
-     * once, not the server that is about to close.
+     * What the server does as the shell and the Computer page are told it while [loaded] is the
+     * store's state: [state] once [serve] has taken [loaded] up; else, and while [serve] does not
+     * run, what [loaded] says, as with no server ([unservedState]). So a pairing, an unpairing or a
+     * setting saved is told at once, not the server that is about to close, and no service is not
+     * told as starting.
      */
     fun stateFor(loaded: ToolServerState): ServerState =
         if (planOf(loaded) == acting) shown.value else unservedState(loaded)

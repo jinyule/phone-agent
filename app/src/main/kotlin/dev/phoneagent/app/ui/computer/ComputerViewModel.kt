@@ -66,7 +66,7 @@ internal enum class ComputerProblem {
  * What the computer page shows.
  *
  * @property stored the settings and the pairing as read, `null` until they are.
- * @property server what the server does.
+ * @property server what the server does, as the shell is told it ([ToolServerHub.stateFor]).
  * @property counts the connections the server did not serve, since the process started.
  * @property token a token made on the phone, until the user has seen it; never saved.
  * @property problem why the last change did not take, until the next one.
@@ -102,8 +102,8 @@ internal class ComputerViewModel(
 
     /** What the page shows. */
     val page: StateFlow<ComputerPage> =
-        combine(hub.store.state, hub.state, hub.counts, token, problem) { stored, server, counts, token, problem ->
-            ComputerPage(stored as? ToolServerState.Loaded, server, counts, token, problem)
+        combine(hub.store.state, hub.state, hub.counts, token, problem) { stored, _, counts, token, problem ->
+            ComputerPage(stored as? ToolServerState.Loaded, hub.stateFor(stored), counts, token, problem)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ComputerPage())
 
     init {
