@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * A token after a format or control character, or in quotes, as a provider's error shows it:
@@ -192,6 +193,26 @@ class BearerGapErrorTest {
             val error = failure(place, note)
             val shown = if (place == Place.NO_MESSAGE) JsonPrimitive(note).toString().removeSurrounding("\"") else note
             assertTrue(error.message.orEmpty().contains(shown), "$place: ${error.message}")
+        }
+
+    /**
+     * A gap after `Bearer` written as an escape, in an error body cut by the read limit and so quoted
+     * as written: masking does not see the token there, so the body is not quoted at all.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["u00a0", "t", "u200b", "u0020"])
+    fun `a token after a gap written as an escape in a cut error body is withheld`(escape: String) =
+        runTest {
+            val message = "upstream: Bearer$BS$escape$TOKEN rejected"
+            val body = """{"type":"error","error":{"type":"api_error","message":"$message","trace":"$TRACE"}}"""
+            server.enqueueError(500, body)
+            val error = assertThrows<ModelError> { Kit.model(server).complete(Kit.request()) }
+            val printed = "${error.message}\n${error.stackTraceToString()}"
+            assertFalse(
+                TOKEN in printed || TOKEN in JsonEscapes.lenientDecode(printed),
+                "$escape: the error shows the token",
+            )
+            assertTrue(error.message.orEmpty().contains(Redactor.WITHHELD), "$escape: ${error.message}")
         }
 
     /** A temporary redirect to [target], which may hold characters a header field of addHeader refuses. */

@@ -84,7 +84,10 @@ internal class Redactor(
      * of a secret, an `sk-` key or a JWT), the text is not quoted at all ([WITHHELD]), since masking
      * it as written would miss what the escape hides and leave the rest readable; otherwise it is
      * masked as [text] masks it, so a credential shape with nothing to decode is masked in place
-     * and `Bearer …` masks only the token after it.
+     * and `Bearer …` masks only the token after it. That too is withheld when the lenient decoding
+     * of what it shows changes it and then shows a token after `Bearer` that masking left: the gap
+     * before it was written as an escape (`Bearer\tx`), as a body cut by the read limit is quoted as
+     * written.
      */
     fun quote(raw: String): String {
         val masked = exact(raw)
@@ -92,7 +95,10 @@ internal class Redactor(
         val hides =
             decoded != masked &&
                 (exact(decoded) != decoded || Shape.entries.any { CredentialShapes.find(decoded, 0, it) != null })
-        return if (hides) WITHHELD else text(masked)
+        if (hides) return WITHHELD
+        val shown = text(masked)
+        val decodedShown = JsonEscapes.lenientDecode(shown)
+        return if (decodedShown != shown && maskBearer(decodedShown) != decodedShown) WITHHELD else shown
     }
 
     /**
