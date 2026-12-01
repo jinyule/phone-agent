@@ -166,6 +166,14 @@ public data class AnthropicReplyLimits(
         }
         require(maxReplyBytes >= maxLineBytes) { "maxReplyBytes must be at least maxLineBytes: $this" }
     }
+
+    /** What a reply with a line longer than [maxLineBytes] fails with: fixed text, nothing of the reply. */
+    internal fun lineTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("a line of the reply is longer than $maxLineBytes bytes", discardsStreamed = true)
+
+    /** What a reply longer than [maxReplyBytes] fails with: fixed text, nothing of the reply. */
+    internal fun replyTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("the reply is longer than $maxReplyBytes bytes", discardsStreamed = true)
 }
 
 private const val MIN_LINE_BYTES = 64L * 1024

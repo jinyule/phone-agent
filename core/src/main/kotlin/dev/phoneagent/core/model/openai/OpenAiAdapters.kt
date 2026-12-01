@@ -41,7 +41,8 @@ public class OpenAiAdapters internal constructor(
     clock: Clock,
     io: CoroutineDispatcher,
     newCallId: () -> String,
-    limits: ReplyLimits = ReplyLimits(),
+    /** How much of a successful reply is read. */
+    internal val limits: ReplyLimits = ReplyLimits(),
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
@@ -191,7 +192,41 @@ public data class ReplyLimits(
         }
         require(maxReplyBytes >= maxLineBytes) { "maxReplyBytes must be at least maxLineBytes: $this" }
     }
+
+    /** What a reply with a line longer than [maxLineBytes] fails with: fixed text, nothing of the reply. */
+    internal fun lineTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("a line of the reply is longer than $maxLineBytes bytes", discardsStreamed = true)
+
+    /** What a reply longer than [maxReplyBytes] fails with: fixed text, nothing of the reply. */
+    internal fun replyTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("the reply is longer than $maxReplyBytes bytes", discardsStreamed = true)
+
+    /** The limit [error] says a reply went past ([lineTooLong], [replyTooLong]), or `null`. */
+    internal fun pastLimit(error: ModelError): PastLimit? =
+        when (error.message) {
+            lineTooLong().message -> PastLimit(ReplyLimit.LINE, maxLineBytes)
+            replyTooLong().message -> PastLimit(ReplyLimit.REPLY, maxReplyBytes)
+            else -> null
+        }
 }
+
+/** The two limits of [ReplyLimits]. */
+public enum class ReplyLimit {
+    /** [ReplyLimits.maxLineBytes]: a line. */
+    LINE,
+
+    /** [ReplyLimits.maxReplyBytes]: the whole reply. */
+    REPLY,
+}
+
+/**
+ * A reply went past [limit] of its [ReplyLimits], which was [bytes] long
+ * ([ProbeResult.Failed.pastLimit]).
+ */
+public data class PastLimit(
+    val limit: ReplyLimit,
+    val bytes: Long,
+)
 
 private const val MIN_LINE_BYTES = 64L * 1024
 private const val DEFAULT_MAX_LINE_BYTES = 16L * 1024 * 1024

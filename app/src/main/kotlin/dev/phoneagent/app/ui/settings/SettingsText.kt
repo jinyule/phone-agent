@@ -6,9 +6,11 @@ import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.SaveFailure
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProbeStep
+import dev.phoneagent.core.model.openai.ReplyLimit
 
 /** How one "test and save" step went. */
 internal enum class StepState {
@@ -19,8 +21,9 @@ internal enum class StepState {
 
 /**
  * One step of a model's "test and save" as shown (model-layer §4.1): which step, how it went, a
- * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason]
- * and the provider's own [message] (already masked by core).
+ * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason],
+ * the limit of the reply it went past ([pastLimit]) and the provider's own [message] (already
+ * masked by core).
  */
 internal data class StepLine(
     val step: ProbeStep,
@@ -29,6 +32,7 @@ internal data class StepLine(
     @param:StringRes val kind: Int? = null,
     @param:StringRes val reason: Int? = null,
     val message: String? = null,
+    val pastLimit: PastLimit? = null,
 )
 
 /** The two steps of [result], each with its own outcome: a failure says which step it was. */
@@ -56,6 +60,7 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     result.kind?.let(::kindText),
                     result.reason?.let(::reasonText),
                     result.message,
+                    result.pastLimit,
                 )
             when {
                 result.step == ProbeStep.LIST_MODELS -> {
@@ -98,6 +103,31 @@ internal fun reasonText(reason: ProbeFailureReason): Int =
         ProbeFailureReason.CREDENTIAL_ECHOED -> R.string.reason_credential_echoed
         ProbeFailureReason.CREDENTIAL_IN_TRIAL -> R.string.reason_credential_in_trial
     }
+
+/** What a trial reply past [limit] says; its argument is the limit's size ([sizeText]). */
+@StringRes
+internal fun pastLimitText(limit: ReplyLimit): Int =
+    when (limit) {
+        ReplyLimit.LINE -> R.string.result_line_too_long
+        ReplyLimit.REPLY -> R.string.result_reply_too_long
+    }
+
+/** A size as shown: [text] with [count] as its argument. */
+internal data class SizeText(
+    @param:StringRes val text: Int,
+    val count: Long,
+)
+
+/** How [bytes] is written: in whole MiB or KiB when it is a whole number of them, else in bytes. */
+internal fun sizeText(bytes: Long): SizeText =
+    when {
+        bytes % MIB == 0L -> SizeText(R.string.size_mib, bytes / MIB)
+        bytes % KIB == 0L -> SizeText(R.string.size_kib, bytes / KIB)
+        else -> SizeText(R.string.size_bytes, bytes)
+    }
+
+private const val KIB = 1024L
+private const val MIB = 1024L * KIB
 
 @StringRes
 internal fun saveFailureText(failure: SaveFailure): Int =

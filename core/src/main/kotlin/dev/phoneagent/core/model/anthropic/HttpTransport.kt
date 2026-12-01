@@ -164,7 +164,7 @@ internal class HttpReply(
             // What is buffered now starts with a line whose end has not arrived, or is not within both limits.
             if (received > limits.maxReplyBytes) {
                 requireLine(withinReply(buffer))
-                throw ModelError.BadResponse(replyTooLong(), discardsStreamed = true)
+                throw limits.replyTooLong()
             }
             requireLine(buffer.size)
             val before = buffer.size
@@ -182,12 +182,8 @@ internal class HttpReply(
 
     /** Fails the reply when a line of [length] bytes is longer than [AnthropicReplyLimits.maxLineBytes]. */
     private fun requireLine(length: Long) {
-        if (length > limits.maxLineBytes) throw ModelError.BadResponse(lineTooLong(), discardsStreamed = true)
+        if (length > limits.maxLineBytes) throw limits.lineTooLong()
     }
-
-    private fun lineTooLong(): String = "a line of the reply is longer than ${limits.maxLineBytes} bytes"
-
-    private fun replyTooLong(): String = "the reply is longer than ${limits.maxReplyBytes} bytes"
 
     /**
      * Moves the complete lines at the start of [buffer] to [lines], up to the first that does not

@@ -19,7 +19,8 @@ import org.junit.jupiter.params.provider.ValueSource
  * when the key is what fails: a key the trial request itself contains (any correct reply would
  * echo it) fails before any request, and a reply that echoed the key fails with a typed reason
  * and readable text. Both point to another key, or to no key for a service that needs none. A
- * reply past the reply limits also discards what it streamed, but is no echo: it carries no reason.
+ * reply past the reply limits also discards what it streamed, but is no echo: it carries no reason,
+ * and names the limit it went past instead.
  */
 class ProbeCredentialGuidanceTest {
     @StartStop
@@ -69,10 +70,11 @@ class ProbeCredentialGuidanceTest {
             assertEquals(ProbeFailureReason.CREDENTIAL_ECHOED, failed?.reason)
             assertEquals(ModelErrorKind.BAD_RESPONSE, failed?.kind)
             assertEquals("bad response: ${CredentialEcho.DETAIL}", failed?.message, "the fixed text is not masked")
+            assertNull(failed?.pastLimit, "no limit")
         }
 
     @Test
-    fun `a reply past the reply limits is a bad response, not an echoed key`() =
+    fun `a reply with a line past the line limit is a bad response that names the limit, not an echoed key`() =
         runTest {
             // A key the trial request does not contain, but the fixed text of the failure does.
             val key = "longer"
@@ -90,6 +92,27 @@ class ProbeCredentialGuidanceTest {
             assertEquals(ModelErrorKind.BAD_RESPONSE, failed?.kind)
             val text = "bad response: a line of the reply is longer than $limit bytes"
             assertEquals(text, failed?.message, "the fixed text is not masked")
+            assertEquals(PastLimit(ReplyLimit.LINE, limit.toLong()), failed?.pastLimit)
+        }
+
+    @Test
+    fun `a reply past the reply limit is a bad response that names the limit, not an echoed key`() =
+        runTest {
+            val key = "longer"
+            val limit = 64 * 1024
+            server.enqueueError(404, "{}")
+            // Short lines only, twice the line limit and more.
+            server.enqueueSse(": ping\n".repeat(2 * limit / ": ping\n".length + 1))
+            val result =
+                Kit
+                    .adapters(Keys(key), limits = ReplyLimits(limit.toLong(), 2L * limit))
+                    .probe()
+                    .testAndSave(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities())
+            val failed = result as? ProbeResult.Failed
+            assertNull(failed?.reason, "no reason")
+            assertEquals(ModelErrorKind.BAD_RESPONSE, failed?.kind)
+            assertEquals("bad response: the reply is longer than ${2L * limit} bytes", failed?.message)
+            assertEquals(PastLimit(ReplyLimit.REPLY, 2L * limit), failed?.pastLimit)
         }
 
     @Test
@@ -102,5 +125,6 @@ class ProbeCredentialGuidanceTest {
                     .probe()
                     .testAndSave(Kit.profile(server.base()), Kit.MODEL, Kit.capabilities())
             assertNull((result as ProbeResult.Failed).reason)
+            assertNull(result.pastLimit)
         }
 }
