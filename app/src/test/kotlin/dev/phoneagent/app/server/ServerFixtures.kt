@@ -22,7 +22,9 @@ import java.net.Socket
 import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** A well-formed token of low entropy (no secret scanner mistakes it for one). */
 internal val TOKEN = "hubtoken" + "A".repeat(TokenDigest.TOKEN_LENGTH - "hubtoken".length)
@@ -59,17 +61,33 @@ internal fun awaitUntil(
 }
 
 /**
- * Where a test runs [hub]'s [ToolServerHub.serve]: on threads of its own, shut down by [close] once
- * the hub has closed its server.
+ * Where a test runs [hub]'s [ToolServerHub.serve]: on one thread of its own, shut down by [close]
+ * once the hub has closed its server. The server's connections run elsewhere (the hub's IO).
  */
 internal class Serving(
     private val hub: ToolServerHub,
 ) {
-    private val threads = Executors.newCachedThreadPool().asCoroutineDispatcher()
+    private val thread = Executors.newSingleThreadExecutor()
+    private val threads = thread.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + threads)
 
     /** Serves until cancelled, or until [close]. */
     fun start(): Job = scope.launch { hub.serve() }
+
+    /**
+     * Keeps the serving thread busy until the returned handle is closed: the hub takes up nothing
+     * saved meanwhile, while its server goes on answering.
+     */
+    fun hold(): AutoCloseable {
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        thread.execute {
+            entered.countDown()
+            gate.await()
+        }
+        assertTrue("the serving thread is held", entered.await(HOLD_S, TimeUnit.SECONDS))
+        return AutoCloseable { gate.countDown() }
+    }
 
     /** Stops serving and waits until the server is closed. */
     fun close() {
@@ -145,3 +163,4 @@ private const val DEADLINE_NS = 10_000_000_000L
 private const val POLL_MS = 10L
 private const val CONNECT_MS = 2_000
 private const val READ_MS = 5_000
+private const val HOLD_S = 10L

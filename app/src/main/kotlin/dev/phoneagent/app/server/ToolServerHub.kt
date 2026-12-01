@@ -10,6 +10,7 @@ import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.protocol.McpDispatcher
+import dev.phoneagent.core.protocol.http.TokenVerifier
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerEvents
 import dev.phoneagent.core.storage.FileStoragePort
@@ -44,6 +45,8 @@ import java.net.InetSocketAddress
  *   dropped and the computer's task ends as a shutdown; [state] is [ServerState.Starting] until it
  *   listens again. The confirmation setting needs no restart:
  *   each computer's task reads it as it opens ([AppClientLauncher]);
+ * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
+ *   turned off is saved, before the server is closed or started anew ([verifierFor]);
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
  *   at a time), its own tasks and its own server; they are closed server first, then tasks, then
  *   audit, so no refusal is answered without its line.
@@ -71,6 +74,10 @@ internal class ToolServerHub(
     @Volatile
     private var bound: Int? = null
 
+    /** What the store asked of the server when [serve] last took it up; `null` while it does not run. */
+    @Volatile
+    private var acting: ServerPlan? = null
+
     /** What the server does. */
     val state: StateFlow<ServerState> = shown.asStateFlow()
 
@@ -79,6 +86,15 @@ internal class ToolServerHub(
      * while it reads them and while it starts the server anew ([ServerState.Starting]).
      */
     val serving: Boolean get() = serveLock.isLocked
+
+    /**
+     * What the server does as the shell is told it while [loaded] is the store's state: [state],
+     * unless [loaded] asks for something [serve] has not taken up yet; then what [loaded] says, as
+     * with no server ([unservedState]). So a pairing, an unpairing or a setting saved is told at
+     * once, not the server that is about to close.
+     */
+    fun stateFor(loaded: ToolServerState): ServerState =
+        if (planOf(loaded) == acting) shown.value else unservedState(loaded)
 
     /** The connections not served and the accepts that failed, since the process started. */
     val counts: StateFlow<ServerCounts> = counted.asStateFlow()
@@ -127,12 +143,14 @@ internal class ToolServerHub(
             try {
                 loaded()
                 store.state.map(::planOf).distinctUntilChanged().collectLatest { plan ->
+                    acting = plan
                     when (plan) {
                         is ServerPlan.Idle -> shown.value = plan.state
                         is ServerPlan.Listen -> listen(plan)
                     }
                 }
             } finally {
+                acting = null
                 shown.value = ServerState.Starting
             }
         }
@@ -150,8 +168,10 @@ internal class ToolServerHub(
         val launcher =
             AppClientLauncher(context, settings.client(), slot, unattended = { unattendedIn(store.state.value) })
         val running = ClientTasks(launcher, work, audit, settings.client())
-        val dispatcher = McpDispatcher(launcher.assembly.listed, launcher.assembly.instructions, implementation())
-        val server = ToolServer(settings.server(), plan.pairing.verifier(), dispatcher, running, events = events)
+        val assembly = launcher.assembly
+        val dispatcher = McpDispatcher(assembly.listed, assembly.instructions, implementation(context))
+        val tokens = verifierFor(store, plan.pairing)
+        val server = ToolServer(settings.server(), tokens, dispatcher, running, events = events)
         val served = ServerTasks(running)
         try {
             val address = bound(server, work)
@@ -194,11 +214,6 @@ internal class ToolServerHub(
             Log.w(TAG, "cannot listen (${taken.javaClass.name})")
             null
         }
-
-    private fun implementation(): Implementation {
-        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        return Implementation(SERVER_NAME, version.orEmpty())
-    }
 
     companion object {
         @Volatile
@@ -311,6 +326,28 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         !settings.enabled -> ServerPlan.Idle(ServerState.Off)
         paired == null -> ServerPlan.Idle(ServerState.Unpaired)
         else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
+    }
+}
+
+/** This app as the server names itself to a computer: its name and version. */
+private fun implementation(context: Context): Implementation {
+    val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    return Implementation(SERVER_NAME, version.orEmpty())
+}
+
+/**
+ * The tokens a server listening for [pairing] takes: [pairing]'s, and only while [store] still has
+ * [pairing] and the setting on. A revocation, a new pairing or the setting turned off takes effect
+ * on the next request once it is saved, before the server is closed or started anew.
+ */
+internal fun verifierFor(
+    store: ToolServerStore,
+    pairing: Pairing.Paired,
+): TokenVerifier {
+    val digest = pairing.verifier()
+    return TokenVerifier { token ->
+        val now = store.state.value as? ToolServerState.Loaded
+        digest.verify(token) && now?.pairing == pairing && now.settings?.enabled == true
     }
 }
 

@@ -113,9 +113,59 @@ class ToolServerHubTest {
             store.pair(digestOf(OTHER))
             assertTrue("the old pairing's connection is dropped", closedByServer(held))
         }
-        awaitUntil("the new token is served") { status(OTHER, port) == 200 }
-        assertEquals(401, status(TOKEN, port))
+        awaitState(listening())
+        assertEquals("the new token", 200, status(OTHER, port))
+        assertEquals("the old token", 401, status(TOKEN, port))
     }
+
+    @Test
+    fun anUnpairingTakesEffectOnceSavedBeforeTheServerStartsAnew() {
+        pairedAndListening()
+        serving.hold().use {
+            assertEquals(ShellKeys.OK, shell(ShellPairing.METHOD_UNPAIR).getString(ShellKeys.RESULT))
+            assertEquals("the old token", 401, status(TOKEN, port))
+            assertEquals("unpaired", status(hub).getString(ShellKeys.STATE))
+        }
+        awaitState(ServerState.Unpaired)
+    }
+
+    @Test
+    fun aNewPairingTakesEffectOnceSavedBeforeTheServerStartsAnew() {
+        pairedAndListening()
+        serving.hold().use {
+            assertEquals(ShellKeys.OK, shell(ShellPairing.METHOD_PAIR, digestOf(OTHER)).getString(ShellKeys.RESULT))
+            assertEquals("the old token", 401, status(TOKEN, port))
+            assertEquals("not served before it starts anew", 401, status(OTHER, port))
+            assertEquals("starting", status(hub).getString(ShellKeys.STATE))
+        }
+        awaitUntil("the new pairing is served") { status(OTHER, port) == 200 }
+    }
+
+    @Test
+    fun theSettingTurnedOffTakesEffectOnceSavedBeforeTheServerCloses() {
+        pairedAndListening()
+        serving.hold().use {
+            store.save(ToolServerSettings(enabled = false, port = port))
+            assertEquals("the paired token", 401, status(TOKEN, port))
+            assertEquals("off", status(hub).getString(ShellKeys.STATE))
+        }
+        awaitState(ServerState.Off)
+    }
+
+    @Test
+    fun aSettingTheServerDoesNotReadLeavesTheTokenAndTheStateAsTheyWere() {
+        pairedAndListening()
+        serving.hold().use {
+            store.save(ToolServerSettings(enabled = true, port = port, confirm = Confirm.REFUSE))
+            assertEquals(200, status(TOKEN, port))
+            assertEquals("listening", status(hub).getString(ShellKeys.STATE))
+        }
+    }
+
+    private fun shell(
+        method: String,
+        arg: String? = null,
+    ) = ShellPairing(hub).answer(ShellPairing.SHELL_UID, method, arg)
 
     @Test
     fun startingAnewItIsStartingUntilItListensAgain() {
