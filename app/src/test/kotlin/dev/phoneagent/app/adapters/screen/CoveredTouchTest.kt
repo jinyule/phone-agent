@@ -26,7 +26,8 @@ import org.robolectric.Shadows.shadowOf
  * but holds nothing the policy judged at the point, only a window below it does. A window the
  * read walks is judged as any other, and one that lies elsewhere changes nothing. A point where
  * the policy judged nothing at all, on a window the read walked, is tapped; not one on a window
- * the read's node budget ran out in.
+ * the read's node budget ran out in. Each screen is judged at its own detail, a point planned on
+ * an older screen at one detail and judged on the latest at another too.
  */
 @RunWith(AndroidJUnit4::class)
 class CoveredTouchTest {
@@ -272,6 +273,50 @@ class CoveredTouchTest {
             val seen = SnapshotDetail.entries.map { tapAt(center, { emptyList() }, *nodes.toTypedArray(), detail = it) }
 
             assertEquals(List(2) { covered }, seen)
+        }
+
+    /**
+     * A window over the label, its tree read, holding an unnamed container at (500, 300), which
+     * only the full detail shows; the app's label lies below it. Plans a tap there on a screen
+     * read at [planned], judges it on a screen read next at [judged] (`null`: the same screen),
+     * and taps: the status and the strokes made.
+     */
+    private suspend fun TestScope.tapOnDetails(
+        planned: SnapshotDetail,
+        judged: SnapshotDetail?,
+    ): Pair<ActionOutcome.Status, Int> {
+        val area = Rect(300, 400, 700, 800)
+        val top = {
+            val inner = node("android.view.View", Rect(460, 560, 540, 640), OTHER)
+            val outer = node("android.view.View", Rect(450, 550, 550, 650), OTHER).with(inner)
+            val root = node("android.widget.FrameLayout", area, OTHER).with(outer)
+            window(root, id = 4, layer = 5).also { shadowOf(it).setBoundsInScreen(area) }
+        }
+        val below = { node("android.widget.TextView", Rect(200, 500, 800, 700)) { text = "Delete" } }
+        host.gestures.clear()
+        val port = mainPort(host)
+        host.show(below(), extra = listOf(top()))
+        val plan = port.snapshot(SnapshotOptions(detail = planned))
+        val verdict = judged?.let { port.snapshot(SnapshotOptions(detail = it)) } ?: plan
+
+        return port.act(UiAction.Tap(Target.Point(500, 300)), plan.id, verdict.id).status to host.gestures.size
+    }
+
+    @Test
+    fun aPointPlannedOnAnOlderFullScreenWithTheVerdictOnTheLatestBriefOneGetsNoTouch() =
+        runTest {
+            // The plan judged the container, of the window the touch goes to; the verdict, on a
+            // screen that does not show it, the label below.
+            assertEquals(covered, tapOnDetails(SnapshotDetail.FULL, SnapshotDetail.BRIEF))
+        }
+
+    @Test
+    fun aPointPlannedAndJudgedOnOneScreenGetsATouchAsItsDetailShowsTheWindowOverTheLabel() =
+        runTest {
+            // At full detail the container is judged there; at brief detail, the label below.
+            val seen = listOf(SnapshotDetail.FULL, SnapshotDetail.BRIEF).map { tapOnDetails(it, judged = null) }
+
+            assertEquals(listOf(made, covered), seen)
         }
 
     /** A text "Home" at the top of [area]. */
