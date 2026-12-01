@@ -374,8 +374,8 @@ class SettingsLinksTest {
     }
 
     /**
-     * What the framework makes of a start the system cancelled (ActivityManager.START_CANCELED, as
-     * Codex's SettingsCanceledProbeTest): Instrumentation's own conversion of the result.
+     * What the framework makes of a start the system cancelled (ActivityManager.START_CANCELED):
+     * Instrumentation's own conversion of the result.
      */
     private fun canceled(intent: Intent): RuntimeException {
         val check =

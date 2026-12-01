@@ -15,7 +15,7 @@ import android.widget.TextView
 import dev.phoneagent.app.test.R
 
 /**
- * A page of the test APK for presses by ref (fix list fwd S1): a clickable parent
+ * A page of the test APK for presses by ref: a clickable parent
  * (`press_parent`) holds a wrapper that takes nothing (`press_wrapper`), which holds a clickable
  * child (`press_child`) holding the text pressed (`press_label`, "Details"). Parent and child each
  * count their clicks and long clicks, whatever made them (an accessibility action or a touch), in

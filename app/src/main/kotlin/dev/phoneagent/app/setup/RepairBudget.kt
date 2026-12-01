@@ -10,10 +10,10 @@ internal interface RepairLog {
 }
 
 /**
- * How many automatic repairs of our accessibility service may still start (design §4.3, decisions
- * 11-21 02:3x): at most [limit] within any [windowMs], on [clock], counted across processes in
- * [log]. A service the system leaves stuck again after each repair, or one in a process that
- * keeps crashing, is then not repaired round and round.
+ * How many automatic repairs of our accessibility service may still start (design §4.3): at most
+ * [limit] within any [windowMs], on [clock], counted across processes in [log]. A service the
+ * system leaves stuck again after each repair, or one in a process that keeps crashing, is then not
+ * repaired round and round.
  *
  * [clock] is the time since boot, which starts again at each boot, so a time kept from before a
  * restart may read as this boot's. One ahead of [clock] does not count, and goes with the next

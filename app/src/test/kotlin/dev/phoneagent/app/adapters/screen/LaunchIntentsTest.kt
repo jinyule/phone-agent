@@ -68,7 +68,7 @@ class LaunchIntentsTest {
         for (uri in listOf("http://example.com", "geo:0,0?q=cafe", "mailto:a@example.com", "market://details?id=a.b")) {
             assertEquals(uri, uri, ready(link(uri)).intent.dataString)
         }
-        // The adapter opens exactly the whitelist tools check against (fix list r4, rebase follow-up 2).
+        // The adapter opens exactly the whitelist tools check against.
         for (scheme in LaunchTarget.Link.SCHEMES) {
             for (uri in listOf("$scheme://example.com/a", "${scheme.uppercase()}://example.com/a")) {
                 assertEquals(uri, uri, ready(link(uri)).intent.dataString)

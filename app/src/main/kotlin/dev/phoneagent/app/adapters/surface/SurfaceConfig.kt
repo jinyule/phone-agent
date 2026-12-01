@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
  *   PRIVILEGE_NOT_READY; at least the longest probe, twice [probeWindowWaitMs] plus [helperProbeMs].
  * @property pollMs time between two looks while waiting; shorter than every wait.
  * @property spillWindowMs how long after an action on an agent display starts an app that comes up
- *   on the main display counts as opened by it, and is moved back ([SpillWatch]; WP14 D18): 1 to
+ *   on the main display counts as opened by it, and is moved back ([SpillWatch]): 1 to
  *   30 s, the longest watch the helper keeps.
  * @property ownLaunchValidMs how long after this app starts another app for the user
  *   ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch]) that app's first arrival on the main
@@ -103,7 +103,7 @@ internal data class DisplayShape(
 private const val MIN_SPILL_WINDOW_MS = 1_000L
 private const val MAX_SPILL_WINDOW_MS = 30_000L
 
-/** Default of [SurfaceConfig.ownLaunchValidMs] (WP14 C r3: measured on an emulator, a cold start). */
+/** Default of [SurfaceConfig.ownLaunchValidMs] (measured on an emulator, a cold start). */
 private const val DEFAULT_OWN_LAUNCH_VALID_MS = 2_000L
 
 /** The helper's display bounds (`DisplaySpec`): edges in pixels, density in dpi. */

@@ -21,7 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
-/** The status and navigation bars are not part of the screen (fix list r1 S2). */
+/** The status and navigation bars are not part of the screen. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class SystemBarsTest {
@@ -192,7 +192,7 @@ class SystemBarsTest {
 
     @Test
     fun aBarShapedWindowOfThisAppIsReadAndKnownToBeItsOwn() {
-        // Fix list r2 S6 (Claude r2 S3): a future floating control along the bottom edge.
+        // A future floating control along the bottom edge.
         val strip = Rect(0, 1850, 1000, 2000)
         val own =
             systemWindow(

@@ -119,7 +119,7 @@ class ActuatorTest {
     @Test
     fun aRefusedPressIsNotMadeUpForWithAGesture() =
         runTest {
-            // Fix list fwd B2: a touch at the center may reach what the policy did not judge.
+            // A touch at the center may reach what the policy did not judge.
             for (long in listOf(false, true)) {
                 val button =
                     node("android.widget.Button", Rect(0, 0, 100, 100)) {

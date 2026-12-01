@@ -17,7 +17,7 @@ import java.security.MessageDigest
  * controls: nothing is paired by it.
  *
  * A node the read leaves out has the identity it would have had kept, and [RefCarrier] pairs it as
- * a kept one (fix list fwd B1b, fwd2 B1): an element keeps its ref only below the very nodes it
+ * a kept one: an element keeps its ref only below the very nodes it
  * was below, kept or not.
  *
  * Used by [RefCarrier] for both carrying refs to the next screen and finding a planned element
@@ -97,7 +97,7 @@ internal object Identities {
      * What the walk may have lost of a node: [cut], it left out a node below it with no list in
      * between (for a list: one of its children); [clipped], a child of a list that the list's edge
      * may have cut; [besideGap], a child of a list, a list too, right before or after a child of
-     * that list that could not be read, so its row may be missing a part (fix list r4 C6).
+     * that list that could not be read, so its row may be missing a part.
      */
     class Loss(
         val cut: Boolean = false,
@@ -123,7 +123,7 @@ internal object Identities {
      * The identity of each node of [nodes] (pre-order, parents first), kept or not: a node the
      * read leaves out has the one it would have had kept, which [RefCarrier] pairs it by.
      *
-     * The context of an element (fix list r3 B1):
+     * The context of an element:
      * - in no list: every label of its window outside lists, in reading order, of nodes out of
      *   view too; a list adds its own label only (rule 1). A list itself is in no list.
      * - in a list: its row. A child of the list that is a container (holding more than one label,
@@ -134,7 +134,7 @@ internal object Identities {
      *
      * A control's own label is what a node that takes clicks or checks is labelled with when all
      * labels of its subtree are of that one text: it counts once, and is of the control, however
-     * many of the control's nodes repeat it (fix list r4 B1; a button "Like" holding a text "Like"
+     * many of the control's nodes repeat it (a button "Like" holding a text "Like"
      * is one label, the button's).
      *
      * Not reliable (no ref is carried or matched by it):
@@ -144,8 +144,8 @@ internal object Identities {
      *   read a child, the rows of the children beside it, nested lists included (rule 3);
      * - a row the list's edge cut whose labels are all its controls' own (rule 4): what told it
      *   apart may be gone. Rows not cut and elements in no list are not held to this;
-     * - a node below one of the above in the tree walked, whether the nodes between are kept or not
-     *   (fix list fwd B1). A kept node above that is not reliable gets a new ref, and so does all
+     * - a node below one of the above in the tree walked, whether the nodes between are kept or not.
+     *   A kept node above that is not reliable gets a new ref, and so does all
      *   below it; a node the read leaves out (out of view, or alike to a kept one) gets no ref, and
      *   what it lacks is passed down all the same.
      */

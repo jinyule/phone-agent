@@ -15,8 +15,8 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * This app's own page on the main display opening another app for the user while an action runs
- * (WP14 C r2, S1): neither a spill nor the user's app in use; this app's other clicks are still not
+ * This app's own page on the main display opening another app for the user while an action runs:
+ * neither a spill nor the user's app in use; this app's other clicks are still not
  * the user's hand.
  */
 @RunWith(AndroidJUnit4::class)
@@ -31,7 +31,7 @@ class SpillWatchOwnAppTest {
     @Test
     fun aPageThisAppStartsInItsOwnTaskIsLeftThereAndNotReportedAsOpenedForTheUser() =
         runTest(timeout = 30.seconds) {
-            // A1: this app's page (task 3) is on top; its link starts Settings without a new task.
+            // This app's page (task 3) is on top; its link starts Settings without a new task.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val inOwnTask =
                 rig.spill.copy(3, SETTINGS, basePackage = own, from = SpillJudge.MAIN, sameTask = true)
@@ -49,7 +49,7 @@ class SpillWatchOwnAppTest {
     @Test
     fun anAppThisAppStartsForTheUserIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // A2: this app's page is on top; its link starts Settings in a new task.
+            // This app's page is on top; its link starts Settings in a new task.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.userTap(SINCE + 100, own)
@@ -67,7 +67,8 @@ class SpillWatchOwnAppTest {
     @Test
     fun anAppTheUserOpensByTappingAnotherAppIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // A2's control
+            // The control to the cell above: the user taps another app, not this app's link,
+            // and Settings comes up.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.userTap(SINCE + 100, OTHER)

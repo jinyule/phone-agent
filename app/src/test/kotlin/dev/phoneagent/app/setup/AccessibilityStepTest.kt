@@ -4,8 +4,7 @@ import org.junit.Test
 
 /**
  * The accessibility step once the user agreed and the app may write the settings: a service that
- * is not listed was turned off by the user, unless a write of this process failed (decisions
- * 11-20 02:4x).
+ * is not listed was turned off by the user, unless a write of this process failed.
  */
 class AccessibilityStepTest {
     /** Agreed, the permission held, ours not listed. */

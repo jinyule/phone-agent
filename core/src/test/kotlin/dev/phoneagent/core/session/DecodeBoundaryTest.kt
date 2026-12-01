@@ -116,7 +116,7 @@ class DecodeBoundaryTest {
 
     @Test
     fun `a package name of any length in a launch is read, or is corruption of its line`() {
-        // FWD-B1 sweep: package names were checked by a regex repeating a group, which overflowed the stack.
+        // Package names were once checked by a regex repeating a group, which overflowed the stack.
         val name = "a" + ".a".repeat(REPEATS)
         val launch =
             encodedPayload(
@@ -140,7 +140,7 @@ class DecodeBoundaryTest {
 
     @Test
     fun `an event type of any length is read, or is corruption of its line`() {
-        // FWD-B1 sweep: types were checked by a regex repeating a group, which overflowed the stack.
+        // Types were once checked by a regex repeating a group, which overflowed the stack.
         val type = "a/a" + "-a".repeat(REPEATS)
         val skipped = """{"seq":${prefix.size + 1},"time":0,"type":"$type","ignorable":true,"data":{}}"""
         val cells =

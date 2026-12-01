@@ -10,7 +10,7 @@ import kotlin.random.Random
 
 /**
  * Event types of any length are checked where a record is built, a long one in time and stack in
- * proportion to it (FWD-B1 sweep: a regex repeating a group overflowed the stack on "a-a-a…").
+ * proportion to it (a regex repeating a group overflowed the stack on "a-a-a…").
  */
 class EventTypesTest {
     private fun envelope(type: String) = Envelope(seq = 1, time = 0, type = type, data = JsonObject(emptyMap()))

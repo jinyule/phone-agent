@@ -12,9 +12,9 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
 /**
- * Whether "pair" explains the notification before the system asks (decisions 11-21 04:0x): not
- * once the user denied it for good, which only the note that the system asked before together
- * with no rationale tells apart from never asked.
+ * Whether "pair" explains the notification before the system asks: not once the user denied it for
+ * good, which only the note that the system asked before together with no rationale tells apart
+ * from never asked.
  */
 @RunWith(AndroidJUnit4::class)
 class ExplainsFirstTest {

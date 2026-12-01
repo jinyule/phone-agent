@@ -204,7 +204,7 @@ class AndroidFactsTest {
             NotificationChannel(PairingNotifier.CHANNEL, "pairing", NotificationManager.IMPORTANCE_HIGH),
         )
         val channel = checkNotNull(manager.getNotificationChannel(PairingNotifier.CHANNEL))
-        // Quiet, then off (decisions 11-21 02:4x: turned off is not quiet, it shows nothing).
+        // Quiet, then off (turned off is not quiet: it shows nothing).
         val rows =
             listOf(
                 NotificationManager.IMPORTANCE_HIGH to (false to false),
@@ -225,7 +225,7 @@ class AndroidFactsTest {
     @Test
     fun `that the setup page had the system ask for notifications is read from the setup's preferences`() {
         assertFalse("none there: never asked", facts.read().notificationsAsked)
-        // The key as decisions 11-21 04:0x name it, written as the page has it written.
+        // The key the setup page writes, written the way the page writes it.
         setupPrefs(app).edit(commit = true) { putBoolean("notifications_asked", true) }
         assertTrue(facts.read().notificationsAsked)
     }

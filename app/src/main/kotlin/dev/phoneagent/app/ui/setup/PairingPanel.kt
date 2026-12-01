@@ -32,10 +32,10 @@ import dev.phoneagent.app.setup.SetupStep
 /**
  * The pairing panel (design §3.3, §3.4, §3.5): where to find the code, what keeps the notification
  * from showing ([PairingView.notice]), and, second to the notification, a box for the code and the
- * port of the dialog, for a phone whose dialog stays open once the user leaves the settings
- * (decisions 11-21 02:2x). While the step asks to turn the notification on first
- * ([PairingView.withoutNotifications]), the panel says nothing of the notification and has "open
- * wireless debugging" ([SetupAction.PAIR_IN_APP]), which pairs without it.
+ * port of the dialog, for a phone whose dialog stays open once the user leaves the settings. While
+ * the step asks to turn the notification on first ([PairingView.withoutNotifications]), the panel
+ * says nothing of the notification and has "open wireless debugging" ([SetupAction.PAIR_IN_APP]),
+ * which pairs without it.
  */
 @Composable
 internal fun PairingPanel(

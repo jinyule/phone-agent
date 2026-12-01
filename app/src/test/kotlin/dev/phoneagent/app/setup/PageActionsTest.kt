@@ -4,7 +4,7 @@ import dev.phoneagent.app.adb.NotPairedReason
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The page's own actions at its foot (decisions 11-20 08:4x), by Android version and pairing. */
+/** The page's own actions at its foot, by Android version and pairing. */
 class PageActionsTest {
     private val probe = listOf(SetupAction.REPROBE)
     private val both = listOf(SetupAction.REPROBE, SetupAction.RE_PAIR)

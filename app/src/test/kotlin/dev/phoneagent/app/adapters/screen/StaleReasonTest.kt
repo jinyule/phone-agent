@@ -19,8 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
 
 /**
- * Why an action's ref went stale (fix list r3 B1 "StaleRef 的原因"): the outcome carries the reason
- * to the model (fix list r4, rebase follow-up 1), and the log says the same with nothing of the
+ * Why an action's ref went stale: the outcome carries the reason
+ * to the model, and the log says the same with nothing of the
  * screen but the ref and the screen id.
  */
 @RunWith(AndroidJUnit4::class)

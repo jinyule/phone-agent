@@ -9,7 +9,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import kotlin.random.Random
 
 /**
- * The credential shapes of [Redactor] (model-layer §2, fix-list r10b): their rules case by case;
+ * The credential shapes of [Redactor] (model-layer §2): their rules case by case;
  * the same results as the regular expressions they replaced, on random text; and a bounded number
  * of reads of each character on text those expressions took time growing with its square to read.
  */

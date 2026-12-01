@@ -26,8 +26,8 @@ import dev.phoneagent.app.setup.pairingNotificationShows
 /**
  * Goes to pair from [context]: where the pairing notification can show, or [anyway], the search
  * starts and wireless debugging opens; else nothing opens and the pairing step asks to turn the
- * notification on (decisions 11-21 02:4x). Whether it shows is read now: the facts may be from
- * before the user came back from the settings.
+ * notification on. Whether it shows is read now: the facts may be from before the user came back
+ * from the settings.
  */
 internal fun goToPair(
     context: Context,
@@ -44,8 +44,8 @@ internal fun goToPair(
 
 /**
  * "Ask" in the explanation: the system asks for the notification permission, which [viewModel]
- * notes first (decisions 11-21 04:0x); its answer goes to [permission]'s callback, which notes it
- * again. Granted meanwhile, there is nothing to ask, and the page goes to pair.
+ * notes first; its answer goes to [permission]'s callback, which notes it again. Granted meanwhile,
+ * there is nothing to ask, and the page goes to pair.
  */
 internal fun askNotifications(
     context: Context,
@@ -125,10 +125,10 @@ internal fun notificationsToAsk(context: Context): String? {
 /**
  * Whether "pair" explains the pairing notification before the system asks for its permission:
  * while there is one to ask for ([notificationsToAsk]), unless the user denied it for good, as the
- * system would not ask again (decisions 11-21 04:0x): the setup page had it asked before ([asked])
- * and [activity] has no rationale to show. A question the user only dismissed, and a permission
- * revoked in the settings, read the same way: [Explanation.pair] has the system asked anyway,
- * once, and goes on with its answer. Without an activity, it explains.
+ * system would not ask again: the setup page had it asked before ([asked]) and [activity] has no
+ * rationale to show. A question the user only dismissed, and a permission revoked in the settings,
+ * read the same way: [Explanation.pair] has the system asked anyway, once, and goes on with its
+ * answer. Without an activity, it explains.
  */
 internal fun explainsFirst(
     context: Context,

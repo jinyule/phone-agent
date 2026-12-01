@@ -21,7 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * What an element is told apart by (fix list r3 B1): outside lists, every label of its window
+ * What an element is told apart by: outside lists, every label of its window
  * outside lists (rule 1); in a list whose rows have no node of their own, the labels from after
  * the previous control up to it (rule 2); nothing that was read only in part (rule 3) or that a
  * list's edge cut down to its controls (rule 4). The negatives assert that nothing on the device
@@ -71,7 +71,7 @@ class RefContextTest {
 
     // Rule 1: outside lists, the window's labels.
 
-    /** Codex r3 B1: an anonymous card, the title in one layout, its buttons in another. */
+    /** An anonymous card, the title in one layout, its buttons in another. */
     private fun card(person: String): AccessibilityNodeInfo =
         layout(Rect(0, 300, 1000, 600)).with(
             text(person, Rect(0, 300, 1000, 400)),
@@ -97,7 +97,7 @@ class RefContextTest {
             assertNothingTouched()
         }
 
-    /** Claude r3 B1 (b): a product page, [wrapped] in a NestedScrollView or not. */
+    /** A product page, [wrapped] in a NestedScrollView or not. */
     private fun product(
         title: String,
         price: String,
@@ -138,7 +138,7 @@ class RefContextTest {
             assertNothingTouched()
         }
 
-    /** Claude r3 B1 (c): the page body scrolls, the bottom bar stays. */
+    /** The page body scrolls, the bottom bar stays. */
     private fun page(
         title: String,
         stock: String,
@@ -183,7 +183,7 @@ class RefContextTest {
         }
 
     /**
-     * Codex r3 B2: a card whose Like comes first and whose title comes only after a subtree the
+     * A card whose Like comes first and whose title comes only after a subtree the
      * read cannot finish ([deep]: deeper than its depth budget, else more nodes than its budget).
      */
     private fun cutCard(
@@ -226,7 +226,7 @@ class RefContextTest {
 
     // Rule 2: a list whose rows have no node of their own.
 
-    /** Claude r3 B1 (a): a lazy list of [product, "Add to cart"] rows without a row node, from [top] down. */
+    /** A lazy list of [product, "Add to cart"] rows without a row node, from [top] down. */
     private fun flat(
         products: List<String>,
         top: Int = 300,
@@ -360,7 +360,7 @@ class RefContextTest {
 
     private fun rowCut(deep: Boolean) =
         runTest {
-            // Claude r3 S3: through the real reader; the cut row comes last, so the node budget
+            // Through the real reader; the cut row comes last, so the node budget
             // runs out inside it.
             host.show(*cutList(listOf("Kettle", "Toaster"), cut = "Toaster", deep = deep))
 
@@ -397,7 +397,7 @@ class RefContextTest {
     @Test
     fun aFlatListThatRanOutOfBudgetInARowLeavesOnlyThatRowUnreliable() =
         runTest {
-            // Fix list r4 C3 (Claude r4 S-3, e1): a lazy list without row nodes whose first child, a
+            // A lazy list without row nodes whose first child, a
             // container none of whose nodes takes clicks, takes the node budget all but the next three
             // nodes: Kettle, its Add, and Toaster; Toaster's Add is not read, so Toaster's row is open.
             val y = LIST_TOP + ROW_PX
@@ -454,7 +454,7 @@ class RefContextTest {
     @Test
     fun theSameResidueOfTwoCardsOnTwoScreensIsNotTakenForOneCard() =
         runTest {
-            // Codex r3 (Compose, reasoned): Ada's card scrolled out, Bob's took its place.
+            // A Compose case, reasoned rather than seen: Ada's card scrolled out, Bob's took its place.
             host.show(residue("Bob"))
             val port = mainPort(host)
             val s1 = port.snapshot()
@@ -496,7 +496,7 @@ class RefContextTest {
     @Test
     fun aCutCardWhoseTextsSitALayoutDownIsTappedByRef() =
         runTest {
-            // Fix list r4 C5 (Claude r5 S-2): the card's texts are two, if a layout down, so it is not
+            // The card's texts are two, if a layout down, so it is not
             // a control told apart by one label of its own, and rule 4 leaves it alone.
             showCard()
             val port = mainPort(host)
@@ -659,7 +659,7 @@ class RefContextTest {
     @Test
     fun aRowOfButtonsOnlyInTheMiddleOfAListThatScrollsBackIsTappedByRef() =
         runTest {
-            // Fix list r4 C3 (Claude r4 S-3): only the first child of a list that can scroll back may
+            // Only the first child of a list that can scroll back may
             // have lost what came before it; a row in the middle, not cut by the list's edge, keeps
             // its ref though it holds only its buttons' labels.
             showSizes()

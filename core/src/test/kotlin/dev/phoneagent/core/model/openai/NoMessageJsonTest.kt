@@ -17,7 +17,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 
 /**
- * JSON with no message field to read, written back whole (model-layer §2, fix-list r8 B1, r9 S1):
+ * JSON with no message field to read, written back whole (model-layer §2):
  * JSON that is not an error object, and an error object without a message field (none of
  * `message`, `detail`, `title`, `msg`), the string the value of another field (`note`) or a member
  * name, in an HTTP error body or a stream's error chunk. Each string is masked while it is still

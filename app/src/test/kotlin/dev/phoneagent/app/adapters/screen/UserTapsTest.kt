@@ -51,7 +51,7 @@ class UserTapsTest {
         assertEquals(listOf(Tap(1_500, OWN)), taps.recent())
     }
 
-    // This app starting another app for the user (WP14 C r3, item 4).
+    // This app starting another app for the user.
 
     /** An arrival of [pkg] (its top page's app, and its task's [base]) at [at], the helper's [seq]-th. */
     private fun arrival(
@@ -138,9 +138,9 @@ class UserTapsTest {
 
     @Test
     fun twoStartsOfOneAppInTheSameMillisecondEachVouchOnce() {
-        // Codex's C r5 mutation, OwnLaunch as a data class (C r6 C6-6): two starts alike in every
-        // field are two, each matched with its own arrival; the first arrival read again is still
-        // vouched for, and a third arrival gets neither.
+        // Two starts alike in every field are two, whatever equality OwnLaunch has: each is matched
+        // with its own arrival, the first arrival read again is still vouched for, and a third
+        // arrival gets neither.
         taps.ownLaunch(1_000, CHAT)
         taps.ownLaunch(1_000, CHAT)
         val first = arrival(0, at = 1_200, pkg = CHAT, task = 7)
@@ -151,7 +151,7 @@ class UserTapsTest {
 
     @Test
     fun theOldestStartNotMatchedYetIsTheOneMatched() {
-        // wp04's C r3 N3 O1: two starts of Settings; the first arrival takes the older one, so the
+        // Two starts of Settings; the first arrival takes the older one, so the
         // later start still covers the second arrival, which the older one no longer would.
         taps.ownLaunch(1_000, SETTINGS)
         taps.ownLaunch(1_500, SETTINGS)
@@ -173,9 +173,8 @@ class UserTapsTest {
 
     @Test
     fun aNewHelperWithTheOldPidIsNotVouchedForByTheOldMatch() {
-        // wp04's C r3 N2, Codex's S4: a new helper process that got the old one's pid numbers from
-        // 0 again. Its number alone does not make an arrival the one matched: the start's app and
-        // time must fit it too.
+        // A new helper process that got the old one's pid and numbers from 0 again. Its number
+        // alone does not make an arrival the one matched: the start's app and time must fit it too.
         taps.ownLaunch(1_000, SETTINGS)
         launched(arrival(0))
 
@@ -193,11 +192,11 @@ class UserTapsTest {
 
     @Test
     fun anAcceptedSeamANewHelperWithTheOldPidWithinTheTimeAStartIsGivenIsTakenForTheOldOne() {
-        // wp04's C r5 N4, its record L3 (C r6 C6-5), pinned as it is: the old helper's arrival 0 of
-        // Chat is matched with the start at 1000. A new helper got the old one's pid and numbers
-        // from 0 again; its 0, of Chat at 1500, still fits that start, so it is taken for the old
-        // one, and the start at 1400 is left to vouch for the next task of Chat. Telling the two
-        // apart needs the helper connection's identity (a todo).
+        // An accepted gap, pinned as it is: the old helper's arrival 0 of Chat is matched with the
+        // start at 1000. A new helper got the old one's pid and numbers from 0 again; its 0, of
+        // Chat at 1500, still fits that start, so it is taken for the old one, and the start at
+        // 1400 is left to vouch for the next task of Chat. Telling the two apart needs the helper
+        // connection's identity (a todo).
         taps.ownLaunch(1_000, CHAT)
         val old = launched(arrival(0, at = 1_200, pkg = CHAT))
         taps.ownLaunch(1_400, CHAT)
@@ -209,9 +208,8 @@ class UserTapsTest {
 
     @Test
     fun aNextPageOfAStartsTaskIsAskedFirstAndUsesUpAnotherStartItFits() {
-        // wp04's C r4 control MY2 with what it expected turned round (C r5 L2): two starts of
-        // Settings; the first one's task turns a page, which uses the second start up; then
-        // another task of Settings, vouched for by no start, is pulled back.
+        // Two starts of Settings; the first one's task turns a page, which uses the second start up;
+        // then another task of Settings, vouched for by no start, is pulled back.
         taps.ownLaunch(1_000, SETTINGS)
         taps.ownLaunch(1_050, SETTINGS)
         val first = arrival(0, at = 1_100)
@@ -239,9 +237,9 @@ class UserTapsTest {
 
     @Test
     fun aNewStartVouchesForTheArrivalOfANewHelperWhoseNumberAnOldMatchHolds() {
-        // wp04's C r4 S2 (C r5 L3): the old helper's arrival 0 was matched with a start of
-        // Settings; an hour later a new helper got the same pid and numbers from 0. This app starts
-        // Chat for the user: Chat's first arrival is the new helper's 0, then another task of Chat.
+        // The old helper's arrival 0 was matched with a start of Settings; an hour later a new
+        // helper got the same pid and numbers from 0. This app starts Chat for the user: Chat's
+        // first arrival is the new helper's 0, then another task of Chat.
         taps.ownLaunch(1_000, SETTINGS)
         val old = launched(arrival(0))
         taps.ownLaunch(1_000 + HOUR_MS, CHAT)
@@ -254,7 +252,7 @@ class UserTapsTest {
 
     @Test
     fun aNewStartVouchesForTheArrivalOfANewHelperAlsoWhenTheOldMatchHoldsAnotherNumber() {
-        // wp04's control to the cell above.
+        // The control to the cell above.
         taps.ownLaunch(1_000, SETTINGS)
         val old = launched(arrival(5))
         taps.ownLaunch(1_000 + HOUR_MS, CHAT)

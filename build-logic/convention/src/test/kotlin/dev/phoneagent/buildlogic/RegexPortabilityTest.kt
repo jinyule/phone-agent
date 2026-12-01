@@ -80,7 +80,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a regex in the code of a template is read, with the names that code binds`() {
-        // reports/wp-icu/r2/codex-evidence/new-probes/Template.kt, then nested, raw and binding forms.
+        // A regex in a template's code, then nested, raw and binding forms.
         val other = "B.kt" to "const val cut = \"x\"\nconst val each = \"x\"\nconst val DOT = \"a.b\"\n"
         val source =
             """
@@ -100,7 +100,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a name bound in the code of a template inside a template does not resolve`() {
-        // claude-r3 S3 (OWN-B): reports/wp-icu/claude-r3-evidence/probes/N1NestedBinding.kt, with N0Const.kt.
+        // The inner template's code binds `cut`, and another file has a `cut` of its own.
         val other = "B.kt" to "const val cut = \"x\"\n"
         val source =
             """
@@ -229,7 +229,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a val with a getter does not resolve, though it has a value`() {
-        // reports/wp-icu/r2/codex-evidence/new-probes/Getter.kt, then the other ways to write a getter.
+        // A getter on the next line, then the other ways to write a getter.
         val source =
             """
             private val computed: String = "x"
@@ -263,9 +263,8 @@ class RegexPortabilityTest {
 
     @Test
     fun `a getter after annotations in brackets does not resolve`() {
-        // reports/wp-icu/claude-r3-evidence/probes/G1MultiAnnotation.kt, then two annotations in brackets
-        // (claude-r4-evidence/probes-s2/G16BracketsTwo.kt) and brackets inside. `@get:[…]` before a getter
-        // does not compile ("'@get:' annotations can only be applied to property declarations", claude-r4 N2).
+        // One annotation in brackets, then two in brackets and brackets inside. `@get:[…]` before a getter
+        // does not compile ("'@get:' annotations can only be applied to property declarations").
         val source =
             """
             private val g1: String = "x"
@@ -286,7 +285,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a getter after a qualified annotation does not resolve`() {
-        // claude-r3 S3 (OWN-A): reports/wp-icu/claude-r3-evidence/probes/G10QualifiedAnnotations.kt.
+        // A qualified annotation and a second annotation before a private getter.
         val source =
             """
             private val g10: String = "x"
@@ -373,7 +372,7 @@ class RegexPortabilityTest {
 
     @Test
     fun `a Scanner from another file is read, though the file calling it does not name Scanner`() {
-        // reports/wp-icu/r2/codex-evidence/new-probes/{Factory,ScannerUse}.kt, with hasNext and skip.
+        // The Scanner and the pattern come from another file; `next`, then hasNext and skip.
         val factory =
             "Factory.kt" to
                 "package dev.phoneagent.core.reviewprobe\n" +
@@ -397,7 +396,8 @@ class RegexPortabilityTest {
 
     @Test
     fun `the review's seven ways around the check are reported`() {
-        // reports/wp-icu/claude-r1-evidence/probes/checker/ReviewEvasion{A,B,C}.kt, as the review wrote them.
+        // A typealias, an import alias, an option alias, a numeric flag, a pattern passed in, a Scanner's
+        // delimiter and a pattern picked by an `if`, verbatim as first found.
         val a =
             """
             package dev.phoneagent.core.reviewprobe

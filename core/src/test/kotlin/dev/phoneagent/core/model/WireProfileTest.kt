@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** B1: everything that shapes the wire request besides the neutral content is frozen into the log. */
+/** Everything that shapes the wire request besides the neutral content is frozen into the log. */
 class WireProfileTest {
     private val codec = SessionCodec()
 

@@ -124,7 +124,7 @@ class SessionReplayNegativeTest {
 
     @Test
     fun `a confirmation asked for another reason at the same version asks for the rules version`() {
-        // The shape of the review's P3: the rules ask for the send as a deletion, nothing else moves.
+        // The rules ask for the send as a deletion; nothing else moves.
         val dir = copy("confirm-send-approved")
         editLine(dir, ReplayFiles.SESSION, "\"type\":\"confirm\"") {
             it.replace("\"reason\":\"OUTWARD\"", "\"reason\":\"DELETE\"")

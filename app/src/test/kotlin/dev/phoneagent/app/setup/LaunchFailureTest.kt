@@ -30,8 +30,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * A launch that fails with neither an outcome nor cancellation, as the setup shows it (wp04's
- * ReviewLaunchProbe, fix05's ReviewCrossProbe): with the default [LaunchConfig], through
+ * A launch that fails with neither an outcome nor cancellation, as the setup shows it:
+ * with the default [LaunchConfig], through
  * [HelperAutoLaunch] and [SetupMonitor].
  */
 @OptIn(ExperimentalCoroutinesApi::class)

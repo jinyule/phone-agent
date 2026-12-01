@@ -164,7 +164,7 @@ class SpillJudgeTest {
 
     @Test
     fun anAppTheUserOpenedFromTheHomeScreenIsNoSpill() {
-        // D's control: nothing came before it.
+        // The control: the same home screen and reopening, with no spill before them.
         assertEquals(emptyList<SpillJudge.Verdict>(), decide(home, reopened))
     }
 

@@ -101,8 +101,8 @@ class CutBeforeStartTest {
 
     @Test
     fun aHeaderIsWholeOnlyWithItsLineBreak() {
-        // Codex's N1 and wp04's N6: a header line with no line break is a header cut short, as core reads
-        // a last line with none, so no task id is read from it, even when it is a whole header of another task.
+        // A header line with no line break is a header cut short, as core reads a last line with none, so no
+        // task id is read from it, even when it is a whole header of another task.
         val shapes =
             mapOf<String, (ByteArray) -> ByteArray>(
                 "another-task-no-line-break" to { log -> log.copyOf(headerEnd(log)) },

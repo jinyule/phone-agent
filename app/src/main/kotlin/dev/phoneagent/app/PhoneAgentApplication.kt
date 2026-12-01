@@ -16,7 +16,7 @@ class PhoneAgentApplication : Application() {
     /**
      * Hands [start] (automatic helper launches) to [background] and returns: it reads the pairing
      * record and may create the client's directory, disk I/O that must not hold up the main thread
-     * while the first activity starts (m2-notes 14:2x, WP13 B r1 S9-e).
+     * while the first activity starts.
      */
     internal fun startUp(
         background: Executor = Dispatchers.IO.asExecutor(),

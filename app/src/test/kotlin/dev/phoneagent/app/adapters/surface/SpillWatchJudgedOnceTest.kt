@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * That each arrival the watch reads is acted on once (WP14 C r2, C-S2): another arrival in the
+ * That each arrival the watch reads is acted on once: another arrival in the
  * millisecond of one judged before, or recorded after it with an earlier stamp, is still judged.
  * The helper stamps an arrival with the time it read before it took its log's lock.
  */
@@ -39,7 +39,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun aSpillInTheMillisecondOfAnArrivalJudgedBeforeIsMovedBack() =
         runTest(timeout = 30.seconds) {
-            // X1
+            // Task 8 spills in the millisecond of this app's page, judged before it.
             rig.watch(this).spillAt(SINCE + 300)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
@@ -48,7 +48,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun aSpillAMillisecondAfterAnArrivalJudgedBeforeIsMovedBack() =
         runTest(timeout = 30.seconds) {
-            // X1's control
+            // The control: task 8 spills a millisecond later.
             rig.watch(this).spillAt(SINCE + 301)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
@@ -57,7 +57,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun aSpillRecordedAfterAnArrivalJudgedBeforeWithAnEarlierStampIsMovedBack() =
         runTest(timeout = 30.seconds) {
-            // X3
+            // Task 8 is recorded after this app's page, with a stamp a millisecond earlier.
             rig.watch(this).spillAt(SINCE + 299)
 
             assertEquals(listOf("moveTask 8 $AGENT"), rig.moves)
@@ -75,7 +75,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun theAgentsAppTakenInTheMillisecondOfAnArrivalJudgedBeforeIsUnmuted() =
         runTest(timeout = 30.seconds) {
-            // X2
+            // The user takes MAIL in the millisecond of this app's page, judged before it.
             rig.watch(this).takenAt(SINCE + 300)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
@@ -85,7 +85,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun theAgentsAppTakenAMillisecondAfterAnArrivalJudgedBeforeIsUnmuted() =
         runTest(timeout = 30.seconds) {
-            // X2's control
+            // The control: the user takes MAIL a millisecond later.
             rig.watch(this).takenAt(SINCE + 301)
 
             assertEquals(emptyList<String>(), rig.held.mutes())
@@ -95,7 +95,7 @@ class SpillWatchJudgedOnceTest {
     @Test
     fun aSpillJudgedBeforeIsNotActedOnWhenReadAgain() =
         runTest(timeout = 30.seconds) {
-            // X4: the helper could not move it; read again by the next look and the next action, it is not tried again.
+            // The helper could not move it; read again by the next look and the next action, it is not tried again.
             rig.helper.move = { _, _ -> false }
             rig.inner.during = { rig.up(rig.spill) }
             val watch = rig.watch(this)

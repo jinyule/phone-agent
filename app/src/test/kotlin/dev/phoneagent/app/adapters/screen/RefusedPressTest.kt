@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 
 /**
  * A press by ref whose element answers its node action `false` at once, with nothing changing, is
- * not made up for with a touch at the center (fix list fwd B2, Codex catch-up B2): the policy judged
+ * not made up for with a touch at the center: the policy judged
  * the element the press goes to, not what a touch there would reach. Each table runs every cell and
  * then fails with all the cells that went wrong.
  */

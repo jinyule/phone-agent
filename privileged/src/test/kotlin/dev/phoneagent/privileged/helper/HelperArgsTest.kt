@@ -54,7 +54,7 @@ class HelperArgsTest {
 
     @Test
     fun aPackageArgumentOf64KiBIsParsedOrRefusedWithoutOverflowingTheStack() {
-        // FWD-B1 sweep: the argument was checked by a regex repeating a group, which overflowed the stack.
+        // The argument was once checked by a regex repeating a group, which overflowed the stack.
         val names = mapOf("valid" to "a.".repeat(KIB_64 / 2 - 1) + "aa", "ends in ." to "a.".repeat(KIB_64 / 2))
         assertEquals(listOf(KIB_64, KIB_64), names.values.map { it.length })
         val observed = names.mapValues { (_, name) -> outcome(name) }

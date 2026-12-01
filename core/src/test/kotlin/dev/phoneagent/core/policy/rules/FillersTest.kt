@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * "also" left after a joiner ("Send and also delete", [Words.ENGLISH_FILLER]), written any number
- * of times: every entry reads it as written once, on a control, in a dialog and in a row (Codex
- * catch-up FWD-B1: a regex that recursed once per "also" threw StackOverflowError at 5,000).
+ * of times: every entry reads it as written once, on a control, in a dialog and in a row (a
+ * regex that recursed once per "also" threw StackOverflowError at 5,000).
  */
 class FillersTest {
     private val tuning = PolicyTuning()
@@ -35,7 +35,7 @@ class FillersTest {
 
     @Test
     fun `also written thousands of times reads as written once, on every entry and path`() {
-        // Codex's 5,000 with each tail, and as many as fit in the text a screen may have (§8 maxScreenText).
+        // The overflowing 5,000 with each tail, and as many as fit in the text a screen may have (§8 maxScreenText).
         val most = (tuning.maxScreenText - 200) / "also ".length
         val cells =
             Path.entries.flatMap { path ->

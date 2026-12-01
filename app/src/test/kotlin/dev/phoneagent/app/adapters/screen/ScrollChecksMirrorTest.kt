@@ -18,8 +18,8 @@ import org.robolectric.Shadows.shadowOf
 
 /**
  * The scroll checks of `AndroidScreenDeviceTest.tapsScrollsAndGoesBack`, on a feed scrolled by
- * three rows under a status bar, so that they are shown to fail when refs are not carried (fix list
- * r1 B10). Keep [movedRows] and [vanishedRefs] in step with the device test.
+ * three rows under a status bar, so that they are shown to fail when refs are not carried.
+ * Keep [movedRows] and [vanishedRefs] in step with the device test.
  */
 @RunWith(AndroidJUnit4::class)
 class ScrollChecksMirrorTest {
@@ -114,7 +114,7 @@ class ScrollChecksMirrorTest {
     @Test
     fun rowsOfAListInsideAScrollingPageKeepTheirRefsWhenThePageIsDragged() =
         runTest {
-            // Device run r1 (Settings home): the inner list's own row signature was its first labels,
+            // Seen on a device (Settings home): the inner list's own row signature was its first labels,
             // which a drag changes, so every row below it got a new ref.
             val port = mainPort(host)
             host.show(page(PEOPLE.take(ROWS)), extra = listOf(statusBar()))
@@ -164,7 +164,7 @@ class ScrollChecksMirrorTest {
     @Test
     fun aRowWhoseBorrowedNameScrolledAwayKeepsItsRefAndPassesTheDeviceCheck() =
         runTest {
-            // Fix list r3 S5: the device's Battery row; its title and summary scrolled out of view,
+            // The device's Battery row; its title and summary scrolled out of view,
             // only its padding is left, so the name it borrows from them is gone.
             val port = mainPort(host)
             host.show(settingsList(PEOPLE.take(ROWS), top = Feed.LIST_TOP))

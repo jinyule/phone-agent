@@ -169,7 +169,7 @@ class DeriveRuleSamplesTest {
         /** Removes compaction blocks with the reasoning a drop removes. */
         DROP_COMPACTION_TOO,
 
-        /** Leaves out the tool calls of a reply that did not end with TOOL_USE (r2's "discarded"). */
+        /** Leaves out the tool calls of a reply that did not end with TOOL_USE. */
         DROP_CALLS_OF_INCOMPLETE_REPLY,
 
         /** Leaves out SKIPPED results, as if a call that never ran had nothing to answer. */

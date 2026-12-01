@@ -6,7 +6,7 @@ import kotlin.random.Random
 
 /**
  * [isPackageName], copied from core: a name of any length is checked in time and stack in
- * proportion to it (FWD-B1 sweep: the regex it replaced overflowed the stack on "a.a.a…").
+ * proportion to it (the regex it replaced overflowed the stack on "a.a.a…").
  */
 class PackageNameFormatTest {
     @Test

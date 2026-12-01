@@ -38,7 +38,7 @@ class FailingClipboard : ShadowClipboardManager() {
     }
 }
 
-/** The clipboard level reports, never throws, when the user's clip cannot be put back (fix list r1 S3). */
+/** The clipboard level reports, never throws, when the user's clip cannot be put back. */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [FailingClipboard::class])
 class ClipboardRestoreTest {
@@ -68,7 +68,7 @@ class ClipboardRestoreTest {
     @Test
     fun aCancelledPasteStaysCancelledWhenRestoringFails() =
         runTest {
-            // Claude x7: the wait is cancelled and putting the user's clip back throws.
+            // The wait is cancelled and putting the user's clip back throws.
             val clipboard =
                 object : Clipboard() {
                     override fun restore(saved: SavedClip) = throw SecurityException("content URI")

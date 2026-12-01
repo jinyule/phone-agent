@@ -37,7 +37,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * How [HelperSurfaces] follows the helper and the accessibility service (WP14 r1 B-S2): each probe
+ * How [HelperSurfaces] follows the helper and the accessibility service: each probe
  * in its own job, which a change to another helper or connection cancels without waiting for it;
  * a failure while following is PROBE_FAILED naming only the exception's class, and the next change
  * is followed as usual.
@@ -214,7 +214,8 @@ class SurfaceFollowTest {
     @Test
     fun aProbeWhoseHelperOrServiceChangedMeanwhileIsNotPublished() =
         runTest {
-            // Review probe P5, and the helper's own change: nothing of the old pair is ever published.
+            // The service replaced or gone, or the helper replaced, during the probe: nothing of the old pair
+            // is ever published.
             val next = FakeHelperCore(pid = 101)
             val got =
                 listOf(
@@ -239,7 +240,7 @@ class SurfaceFollowTest {
     @Test
     fun aHelperThatChangesWhileTheDisplayIsMadeGivesNoDisplayAndNoLostTask() =
         runTest {
-            // Review probe P4: the helper changes while agentDisplay waits for the display to appear.
+            // The helper changes while agentDisplay waits for the display to appear.
             val surfaces = surfaces()
             val lost = ArrayList<TaskId>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { surfaces.lost.collect { lost += it } }

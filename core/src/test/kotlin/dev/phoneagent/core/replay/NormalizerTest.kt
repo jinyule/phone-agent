@@ -50,7 +50,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The normalizer (engineering-baseline §3.2, WP08 design §4): rules N1–N5 on a log holding every
+ * The normalizer (engineering-baseline §3.2): rules N1–N5 on a log holding every
  * event type, the invariances they buy, and lock (b) — each change of model-visible content
  * survives normalization (one test per kind of change).
  */

@@ -21,13 +21,12 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * This app starting another app for the user ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch],
- * WP14 C r3 item 4): its first arrival within the time given, by when it came up, and the next
- * pages of its task while it stays on top are the user's, whether or not a watch was open as it
- * started; another app, or another task of the same app, still spills. The first arrival read uses
- * the start up, also one that is no spill or after the window (C r4 K1); the task back on top after
- * another app is judged again. The cells of wp04 (p3, p3b, C r3 N1) and Codex (C r3 S1). The
- * accepted gap of phase1 §3.8, a first arrival this app never reads, is pinned as it is.
+ * This app starting another app for the user ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch]):
+ * its first arrival within the time given, by when it came up, and the next pages of its task
+ * while it stays on top are the user's, whether or not a watch was open as it started; another
+ * app, or another task of the same app, still spills. The first arrival read uses the start up,
+ * also one that is no spill or after the window; the task back on top after another app is judged
+ * again. The accepted gap of phase1 §3.8, a first arrival this app never reads, is pinned as it is.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchOwnLaunchTest {
@@ -58,7 +57,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAppThisAppStartedJustBeforeTheNextActionIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // wp04's p3: the start is before the next watch's since.
+            // The start is before the next watch's since.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
 
             val outcome = watch().linkThenNextActionAt(link = SINCE + 3_000, next = SINCE + 3_100)
@@ -71,7 +70,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAppThisAppStartedJustAfterTheNextActionStartedIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // p3's control.
+            // The control to the cell above: the start is after the next watch's since.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
 
             watch().linkThenNextActionAt(link = SINCE + 3_150, next = SINCE + 3_100)
@@ -82,7 +81,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAppThisAppStartedAfterTheLastWindowIsLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // Codex's cell: the first window ends at 16000, Settings is started at 17000, the next
+            // The first window ends at 16000, Settings is started at 17000, the next
             // watch opens at 17100 and Settings comes up at 17400.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
 
@@ -95,7 +94,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aSpillOfAnotherAppAfterAnAppThisAppStartedIsStillMovedBack() =
         runTest(timeout = 30.seconds) {
-            // wp04's p3b: the user's link on this app's page starts Settings; the action makes CHAT spill.
+            // The user's link on this app's page starts Settings; the action makes CHAT spill.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -112,7 +111,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anotherTaskOfTheAppThisAppStartedIsMovedBack() =
         runTest(timeout = 30.seconds) {
-            // Codex's ProposedLeaseRuleProbe: the app and the time alone would let a second,
+            // The app and the time alone would let a second,
             // independent arrival of Settings within the time go too.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
@@ -129,10 +128,10 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aStartWhoseFirstArrivalIsAPageInThisAppsOwnTaskVouchesForNoOtherTaskOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 N1, finding K1 (C r5 L4): this app opens a page of Settings without a new
-            // task (an app's details page), so it lands in this app's own task, on top of this app's
-            // page; then another task of Settings comes up. anotherTaskOfTheAppThisAppStartedIsMovedBack
-            // is its control, the first arrival in a task of its own (wp04's control K1).
+            // This app opens a page of Settings without a new task (an app's details page), so it
+            // lands in this app's own task, on top of this app's page; then another task of
+            // Settings comes up. anotherTaskOfTheAppThisAppStartedIsMovedBack is its control, the
+            // first arrival in a task of its own.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = OWN_TASK
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -148,7 +147,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aPageInThisAppsOwnTaskWithNoStartUsesNothingUpAndIsNoSpillNorInUse() =
         runTest(timeout = 30.seconds) {
-            // The cell above with no start (C r5 L4): the page in this app's task is neither moved
+            // The cell above with no start: the page in this app's task is neither moved
             // nor the user's app in use, and it leaves the other task of Settings a spill.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = OWN_TASK
             rig.inner.during = {
@@ -185,9 +184,9 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aNextPageOfTheTaskThisAppStartedUsesUpAnotherStartOfItsAppItFits() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r4 S1 (C r5 L2): two starts of Settings; the first one's task turns a page
-            // within the second one's time, the second start's first arrival (a start of an app
-            // with a task lands in it); then another task of Settings comes up, a spill.
+            // Two starts of Settings; the first one's task turns a page within the second one's
+            // time, the second start's first arrival (a start of an app with a task lands in it);
+            // then another task of Settings comes up, a spill.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -235,7 +234,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aStartIsMatchedWithTheFirstArrivalOfItsAppAlsoWhenATouchMadeItTheUsers() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r3 N3 O2: the user's touch on this app's link is kept (a touch start has no
+            // The user's touch on this app's link is kept (a touch start has no
             // package), so Settings' first arrival is the user's by the touch too. The start is
             // asked for first all the same, and used up by it: another task of Settings in the next
             // action, 1200 ms after the start, is moved back.
@@ -259,7 +258,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aStartWhoseFirstArrivalIsGoneByTheReadVouchesForNoOtherTaskOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r3 N1 (a); anotherTaskOfTheAppThisAppStartedIsMovedBack is its control.
+            // Its control is anotherTaskOfTheAppThisAppStartedIsMovedBack.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             rig.inner.during = {
                 rig.host.userTaps.ownLaunch(SINCE + 100, SETTINGS)
@@ -277,7 +276,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun aStartWhoseFirstArrivalCameUpAfterTheWindowVouchesForNoArrivalOfTheNextWatch() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r3 S1 across two watches: the window ends at SINCE + 6000; Settings, started
+            // Across two watches: the window ends at SINCE + 6000; Settings, started
             // at SINCE + 5950, comes up at SINCE + 6050, read as the action ends; the next watch opens
             // at SINCE + 6200 and another task of Settings comes up in it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
@@ -299,7 +298,7 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun theTaskThisAppStartedOnTopAgainAfterAnotherAppIsJudgedAgain() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r3 S1 within one task: its next page is the user's (as in
+            // Within one task: its next page is the user's (as in
             // theNextPagesOfTheTaskThisAppStartedAreTheUsersToo); once another app came up on top of
             // it, its task coming up again with no sign of the user's hand is a spill.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
@@ -348,11 +347,11 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAStartWhoseAppCameUpBetweenTwoWatchesVouchesForTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r3 N1 (b), pinned as it is (fix list C r4 K1, phase1 §3.8): this app starts
-            // Settings at SINCE + 7000, after the first window; it is on top at SINCE + 7300 with no
-            // watch open, so the helper records no arrival of it, and the app cannot see one. The
-            // next action makes another task of Settings come up, 800 ms after the start: the start
-            // vouches for it. Closing this needs the helper to record outside a window too.
+            // Pinned as it is (phase1 §3.8): this app starts Settings at SINCE + 7000, after the
+            // first window; it is on top at SINCE + 7300 with no watch open, so the helper records
+            // no arrival of it, and the app cannot see one. The next action makes another task of
+            // Settings come up, 800 ms after the start: the start vouches for it. Closing this
+            // needs the helper to record outside a window too.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)
@@ -370,11 +369,11 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAStartMadeInAWatchWhoseAppCameUpAfterItVouchesForTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 N2 (i), record K1, pinned as it is (C r5 L5): the gap goes by the arrival,
-            // not the start. This app starts Settings at SINCE + 5900, the first window still open;
-            // Settings comes up after the window and after the app's last read, so the helper records
-            // no arrival of it. The next watch opens at SINCE + 6200 and another task of Settings
-            // comes up at SINCE + 6400: the start vouches for it.
+            // Pinned as it is: the gap goes by the arrival, not the start. This app starts Settings
+            // at SINCE + 5900, the first window still open; Settings comes up after the window and
+            // after the app's last read, so the helper records no arrival of it. The next watch
+            // opens at SINCE + 6200 and another task of Settings comes up at SINCE + 6400: the
+            // start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)
@@ -392,12 +391,12 @@ class SpillWatchOwnLaunchTest {
     @Test
     fun anAcceptedGapAFirstArrivalRecordedButNeverReadLeavesTheStartToTheNextArrivalOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 N2 (ii), its finding K1 pinned as it is (C r5 L5): the action's own read is
-            // at its end. This app starts Settings at SINCE + 5000; it comes up at SINCE + 5300 and
-            // the helper records it within the window (the fake records whatever is up), but no act
-            // or snapshot follows within the window, so this app never reads it. The next watch opens
-            // at SINCE + 6100, past the first window, and reads from there on; another task of
-            // Settings comes up at SINCE + 6300, 1300 ms after the start: the start vouches for it.
+            // Pinned as it is: the action's own read is at its end. This app starts Settings at
+            // SINCE + 5000; it comes up at SINCE + 5300 and the helper records it within the window
+            // (the fake records whatever is up), but no act or snapshot follows within the window,
+            // so this app never reads it. The next watch opens at SINCE + 6100, past the first
+            // window, and reads from there on; another task of Settings comes up at SINCE + 6300,
+            // 1300 ms after the start: the start vouches for it.
             rig.helper.top[FakeHelperCore.MAIN_DISPLAY] = 3
             val watch = watch()
             watch.act(rig.tap, null)

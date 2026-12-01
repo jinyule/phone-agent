@@ -22,8 +22,8 @@ import org.robolectric.annotation.Config
 private val FULL = SnapshotOptions(detail = SnapshotDetail.FULL)
 
 /**
- * A list nested in a list, right beside a child of the outer list that could not be read (fix
- * list r4 C6, Codex r5 B1): the nested list's row in the outer list is incomplete like any other
+ * A list nested in a list, right beside a child of the outer list that could not be read:
+ * the nested list's row in the outer list is incomplete like any other
  * row beside the gap, so the nested list and what it holds are not carried or matched. Read by the
  * real walker, snapshots at FULL detail; the negatives assert that nothing on the device was touched.
  */

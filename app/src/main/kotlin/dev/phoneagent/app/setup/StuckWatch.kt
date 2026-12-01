@@ -44,7 +44,7 @@ internal class StuckWatch(
  * Whether [settings] list the service [className] of [packageName] in
  * `enabled_accessibility_services`: the user's choice. `accessibility_enabled` is not read: the
  * system keeps it to whether some service is bound or being bound, and clears it when ours crashed
- * (design §4.3, decisions 11-21 02:3x).
+ * (design §4.3).
  */
 internal fun serviceListed(
     settings: SecureSettings,

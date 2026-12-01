@@ -10,8 +10,8 @@ import java.time.Duration
 
 /**
  * Joiners found at word boundaries however long a run of non-spacing marks is: every entry reads a
- * text of one such run, on a control, in a dialog and in a row, as it reads a short run (FWD-B1
- * sweep: `\b` read back over the whole run at each boundary it checked, so the time grew with the
+ * text of one such run, on a control, in a dialog and in a row, as it reads a short run (a
+ * regex's `\b` read back over the whole run at each boundary it checked, so the time grew with the
  * square of the run, about 30 s a reading at a screen's worth).
  */
 class JoinersTest {

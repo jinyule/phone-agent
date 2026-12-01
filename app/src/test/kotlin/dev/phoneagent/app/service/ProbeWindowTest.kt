@@ -52,7 +52,7 @@ class ProbeWindowTest {
         assertEquals(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, params.type)
         assertEquals(PixelFormat.TRANSLUCENT, params.format)
         assertTrue("takes no focus", params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
-        // Accessibility leaves untouchable windows out of the windows it reports (WP14 B, run3).
+        // Accessibility leaves untouchable windows out of the windows it reports (WP14 B, checked on the device).
         assertEquals(0, params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         assertEquals(
             probe,

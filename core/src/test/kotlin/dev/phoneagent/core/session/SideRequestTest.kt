@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** B2: side requests (vision, light) are recorded in full but are not part of the main conversation. */
+/** Side requests (vision, light) are recorded in full but are not part of the main conversation. */
 class SideRequestTest {
     private val codec = SessionCodec()
 

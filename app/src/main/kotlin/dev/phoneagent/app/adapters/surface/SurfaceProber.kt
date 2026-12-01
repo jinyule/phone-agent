@@ -82,13 +82,13 @@ internal class AndroidSurfaceDevice(
 
 /**
  * The capability probe (design §5.1): the helper's own `probe()` must pass, then the accessibility
- * service must see a window on a probe display (decisions.md, risk ★1: a ROM may hide displays it
+ * service must see a window on a probe display (a ROM may hide displays it
  * did not create from accessibility). The probe display is made like an agent display, by the
  * helper's `createDisplay` with the same flags into an ImageReader of this app, only smaller; the
  * service shows its own 1x1 window there ([ScreenHost.showProbeWindow]: transparent, no focus,
  * touchable so that accessibility reports it, never on the main display), the probe waits for an
  * accessibility overlay to show among the service's windows of that display (another app's window
- * there, a Presentation, is not counted; WP14 r1 B-S11), then removes the window and releases the
+ * there, a Presentation, is not counted), then removes the window and releases the
  * display whatever happened.
  * Any failure is [SurfaceUnavailableReason.PROBE_FAILED] with what failed, in English; what the
  * window check saw (how many windows, after how long) is [lastWindowCheck].
@@ -194,7 +194,7 @@ internal class SurfaceProber(
      * The probe window on [displayId], tried again every [SurfaceConfig.pollMs] while refused, for
      * up to [SurfaceConfig.probeWindowWaitMs], the first request included: accessibility adds the
      * service's overlay token for a new display a little after the display exists, and until then
-     * the window is refused ("token null", WP14 B run6). The last refusal when the wait ends, or
+     * the window is refused ("token null"). The last refusal when the wait ends, or
      * one saying the request timed out when the first one was not answered within it (a service
      * whose main thread is stuck). A window shown is the caller's to close once this returns it;
      * until then, a cancellation included, this closes it.

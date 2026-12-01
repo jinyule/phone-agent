@@ -10,7 +10,7 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 
 /**
- * The app's goldens follow core's rules (core `GoldenTest`; WP14 r1 B-S10): compared byte for
+ * The app's goldens follow core's rules (core `GoldenTest`): compared byte for
  * byte, trailing newlines included, and tests never write them: a mismatch fails and leaves the
  * actual text under the build directory for review.
  */

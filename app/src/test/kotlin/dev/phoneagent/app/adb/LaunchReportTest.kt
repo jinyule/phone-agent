@@ -415,7 +415,7 @@ class LaunchReportTest {
     @Test
     fun `an identity a launch could not use is not reported once a pairing came while it ran`() =
         runTest {
-            // Decisions 11-21 03:1x: it read the identity before the pairing replaced it.
+            // It read the identity before the pairing replaced it.
             launchMs = 5_000
             next += { LaunchOutcome.IdentityUnusable }
             next += { LaunchOutcome.WirelessDebuggingOff }

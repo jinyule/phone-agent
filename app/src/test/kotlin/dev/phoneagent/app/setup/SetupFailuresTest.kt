@@ -38,9 +38,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
 
 /**
- * What a failure in watching or reading the setup leaves (wp04 N1, Codex S5): no registration
- * behind, and no failure in the scope the screens give the monitor (the view model's, whose
- * failures end the process).
+ * What a failure in watching or reading the setup leaves: no registration behind, and no failure in
+ * the scope the screens give the monitor (the view model's, whose failures end the process).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)

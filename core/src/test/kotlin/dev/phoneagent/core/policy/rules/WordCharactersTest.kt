@@ -14,8 +14,7 @@ import org.junit.jupiter.api.Test
  * The word characters of the filler and joiner words, the same on every platform (RULES_VERSION 7,
  * policy-rules.md §8): ASCII letters, digits and `_`, and a non-spacing mark after a letter or
  * digit. Any other letter or mark next to "also", "and" or "then" ends the word, where Android's
- * regexes, whose `\w` and `\b` are Unicode, read it as part of the word and these labels only sent
- * (Codex catch-up FWD S-1).
+ * regexes, whose `\w` and `\b` are Unicode, read it as part of the word and these labels only sent.
  */
 class WordCharactersTest {
     private val policy = Fx.rules()
@@ -37,7 +36,7 @@ class WordCharactersTest {
         val deletes = IntentKind.DELETE to Triple("confirm", ConfirmReason.DELETE, "明天见")
         val labels =
             listOf(
-                // Codex's three: a letter and a spacing mark (Mc) after "also", a letter before "and".
+                // Three cases: a letter and a spacing mark (Mc) after "also", a letter before "and".
                 Triple("also, letter", "Send and also$E_ACUTE delete", deletes),
                 Triple("also, Mc", "Send and also$VISARGA delete", deletes),
                 // "sendé" is no "send" (a Latin letter goes on), so the card does not show the draft.

@@ -10,11 +10,11 @@ import org.junit.jupiter.params.provider.EnumSource
 import kotlin.random.Random
 
 /**
- * How [LeakedToolMarkup] finds its blocks (fix-list r10b): each open tag with the first close tag
+ * How [LeakedToolMarkup] finds its blocks: each open tag with the first close tag
  * after it, as the lazy patterns it replaced found them, on random text; and a bounded number of
  * reads of each character on open tags without close tags, which those patterns took time growing
  * with its square to read. The reads are counted through [LeakedToolMarkup.recover] and, for each
- * tag, through [pairs] itself, where no copy of the text made on the way in hides them (fix-list r11).
+ * tag, through [pairs] itself, where no copy of the text made on the way in hides them.
  */
 class LeakedToolMarkupPairsTest {
     /** Open tags without close tags, in about 64 KiB of answer text. */

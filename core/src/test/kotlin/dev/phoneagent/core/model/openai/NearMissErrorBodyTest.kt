@@ -14,7 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
 /**
- * An error body of credential-shape near misses (fix-list r10b): what took the replaced regular
+ * An error body of credential-shape near misses: what took the replaced regular
  * expressions seconds to read is still a [ModelError] whose message shows the JWT in front masked.
  * The time is not asserted here; [CredentialShapesTest] bounds the reads.
  */

@@ -15,11 +15,11 @@ import org.junit.jupiter.params.provider.EnumSource
 
 /**
  * `Bearer <token>` right after an escape the provider wrote as text, a backslash and a letter
- * (model-layer §2 rule 4, fix-list r9 S2): in a message field, an error object without one, an
+ * (model-layer §2 rule 4): in a message field, an error object without one, an
  * error page that is not JSON, a redirect target. The Bearer rule needs no word boundary before
  * the word, so the letter that ends the escape does not keep the token from being masked; the
- * words before it stay. Words ending in `bearer` in a row before the token are masked with it
- * (fix-list r10 S1), so no `Bearer` passes for the token. The price, pinned here: a word that ends
+ * words before it stay. Words ending in `bearer` in a row before the token are masked with it,
+ * so no `Bearer` passes for the token. The price, pinned here: a word that ends
  * in `bearer` masks the word after it too. The token is a placeholder this request did not send.
  */
 class BearerAfterEscapeTest {
@@ -106,10 +106,10 @@ class BearerAfterEscapeTest {
         val kept: String,
         val after: String,
     ) {
-        /** A word that ends in `bearer`, then `Bearer`: shown since the word boundary went (r9). */
+        /** A word that ends in `bearer`, then `Bearer`: shown since the word boundary went. */
         FORBEARER_BEARER("the forbearer Bearer ", "the forbearer ", " applies"),
 
-        /** A key sent with the scheme already in it, echoed back: shown before r9 too. */
+        /** A key sent with the scheme already in it, echoed back: shown under the earlier rule too. */
         BEARER_BEARER("rejected Bearer Bearer ", "rejected Bearer", ""),
 
         /** Three in a row: the run is any length, not one word more. */

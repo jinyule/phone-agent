@@ -32,7 +32,7 @@ import java.io.File
  * The setup page as MainActivity makes and draws it, on the main thread under a policy that ends
  * the process on disk reads and writes: [AndroidFacts.of], [SetupMonitor.of], SetupViewModel's
  * factory, and SetupDestination's frames up to the first state. Not the whole activity: the chat
- * page writes on the main thread already (ModelServices, wp04 N10), outside this work.
+ * page writes on the main thread already (ModelServices), so it is left out.
  *
  * Under Robolectric, StrictMode sees only the I/O that goes through the framework (BlockGuardOs),
  * such as the directory a first SharedPreferences open makes; it does not see reads and writes made

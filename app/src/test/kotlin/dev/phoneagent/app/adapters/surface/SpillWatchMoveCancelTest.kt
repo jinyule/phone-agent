@@ -25,17 +25,16 @@ import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A move back cut short (WP14 C r4 K3, Codex's C r3 S2): once the caller is cancelled, or a local
- * read throws, no other spill is read again nor moved; the one moved before is muted still; the
- * spills not tried are left to the next look in their window. So are they when the cut comes after
- * the ledger took the arrivals and before the first move (C r5 L1: Codex's C r4 S2, wp04's S1).
- * A cancellation that comes as a local read returns is seen before a start of this app is matched
- * (C r6 C6-1). A look cut short gives back its own arrivals only (C r6 C6-2). A start of this app
- * seen only during the first move is matched by the read again before the second, an accepted gap
- * (C r5 L6). A cancellation that comes after a check is seen by the next one: one before the
- * verdicts are given, one before a spill counts as tried; a start matched before it is seen stays
- * matched (C r7 C7-1, Codex's C r6 S1). The spill it is matched with did not count as tried: once
- * the start is revoked, the next look judges that spill again.
+ * A move back cut short: once the caller is cancelled, or a local read throws, no other spill is
+ * read again nor moved; the one moved before is muted still; the spills not tried are left to the
+ * next look in their window. So are they when the cut comes after the ledger took the arrivals and
+ * before the first move. A cancellation that comes as a local read returns is seen before a start
+ * of this app is matched. A look cut short gives back its own arrivals only. A start of this app
+ * seen only during the first move is matched by the read again before the second, an accepted gap.
+ * A cancellation that comes after a check is seen by the next one: one before the verdicts are
+ * given, one before a spill counts as tried; a start matched before it is seen stays matched. The
+ * spill it is matched with did not count as tried: once the start is revoked, the next look judges
+ * that spill again.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchMoveCancelTest {
@@ -126,9 +125,9 @@ class SpillWatchMoveCancelTest {
     @Test
     fun anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 N3, its finding K5 pinned as it is (C r5 L6, phase1 §3.8): by the first
-            // arrival rule the start is task 7's, moved before the start was seen; the read again
-            // before task 8 matches it with task 8, which is left with the user.
+            // An accepted gap, pinned as it is (phase1 §3.8): by the first arrival rule the start
+            // is task 7's, moved before the start was seen; the read again before task 8 matches it
+            // with task 8, which is left with the user.
             val run = startSeenDuringTheFirstMove(cancel = false)
 
             assertEquals(StartSeenLate(ActionOutcome.Effect.OPENED_FOR_USER, listOf(moveFirst), listOf(moveFirst)), run)
@@ -137,28 +136,28 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAfterTheLedgerTookTheArrivalsLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 S1, cancelled in the verdicts.
+            // Cancelled in the verdicts.
             assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(2))
         }
 
     @Test
     fun aCallerCancelledAtTheReadOfTheDisplaysEventsLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 S1, cancelled as the move back starts.
+            // Cancelled as the move back starts.
             assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(3))
         }
 
     @Test
     fun aCallerCancelledAtTheFirstReadAgainBeforeAMoveLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // wp04's control: the cut within the move loop, so already in C r4.
+            // The control: the cut within the move loop.
             assertEquals(emptyList<String>() to listOf(moveFirst, moveSecond), movesCancelledAtRead(4))
         }
 
     @Test
     fun aReadThatThrowsAfterTheLedgerTookTheArrivalsLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 S1: the verdicts' read throws; the fault goes on to the caller.
+            // The verdicts' read throws; the fault goes on to the caller.
             val fault = LocalReadFault()
             var reads = 0
             var failing = true
@@ -191,10 +190,9 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aVerdictsCutShortGivesBackItsOwnArrivalsNotOneAnEarlierLookLeftWithTheUser() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r5 N1, its probe MZ1 (C r6 C6-2): the act leaves task 7 of CHAT with the user,
-            // who tapped it. Task 8 of MAIL comes up, and the user taps another app until the tap on
-            // CHAT is no longer kept. The next look's verdicts read throws; the look after it judges
-            // task 8 again, not task 7.
+            // The act leaves task 7 of CHAT with the user, who tapped it. Task 8 of MAIL comes up,
+            // and the user taps another app until the tap on CHAT is no longer kept. The next
+            // look's verdicts read throws; the look after it judges task 8 again, not task 7.
             rig.inner.during = {
                 rig.up(rig.spill)
                 rig.userTap(SINCE + 350, CHAT)
@@ -234,7 +232,6 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAsTheMoveBackWatchesTheDisplayLeavesBothSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's candidatesAreRetriedIfCancellationPreventsEntryIntoTheMoveLoop.
             val watch = rig.watch(this)
             val caller = launch { watch.act(rig.tap, null) }
             rig.host.onEvents = { caller.cancel() }
@@ -254,8 +251,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledWhileATakenAppIsUnmutedLeavesTheSpillsToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's cancellationDuringUnmuteStillLeavesSpillsForTheNextSameWindowLook: task 42,
-            // moved back before, is taken from the agent display among the two spills.
+            // Task 42, moved back before, is taken from the agent display among the two spills.
             rig.held.muteMoved(42, listOf(TAKEN))
             rig.inner.during = {
                 rig.up(rig.spill.copy(taskId = 42, packageName = TAKEN, from = AGENT, at = SINCE + 250))
@@ -283,7 +279,6 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledWhileTheFirstSpillMovesMovesNoOtherAndMutesTheFirst() =
         runTest(timeout = 30.seconds) {
-            // Codex's cancellingDuringTheFirstMoveLeavesItsMuteButSkipsTheSecondMove.
             val watch = rig.watch(this)
             val caller = launch { watch.act(rig.tap, null) }
             rig.helper.onCall = { if (it == moveFirst) caller.cancel() }
@@ -314,8 +309,8 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledWhileTheFirstSpillMovesDoesNotReadTheNextOneAgain() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r4 cancellationDuringOneMovePreventsTheNextCandidateFromBeingRead (C r5 L7):
-            // the check before the read again, not only the one before the move.
+            // Cancelled during one move, the next spill is not read again: the check before the read
+            // again, not only the one before the move.
             var afterFirst = false
             var readsAfterFirst = 0
             val watch =
@@ -342,10 +337,10 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledWhileTheFirstSpillMovesLeavesAStartSeenThenToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // wp04's C r4 record K3 (C r5 L7): cancelled as task 7 moves, the start seen then is not
-            // matched by a read again before task 8; the next look judges both again, oldest first,
-            // matches the start with task 7 and moves task 8 back. Not cancelled, it is the accepted
-            // gap (anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp).
+            // Cancelled as task 7 moves, the start seen then is not matched by a read again before
+            // task 8; the next look judges both again, oldest first, matches the start with task 7
+            // and moves task 8 back. Not cancelled, it is the accepted gap
+            // (anAcceptedGapAStartSeenOnlyDuringTheFirstMoveIsMatchedWithTheSecondSpillOfItsApp).
             val run = startSeenDuringTheFirstMove(cancel = true)
 
             assertEquals(StartSeenLate(null, listOf(moveFirst), listOf(moveFirst, moveSecond)), run)
@@ -375,8 +370,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAsTheVerdictsReadTheConnectionMatchesNoStartAndLeavesTheSpillToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r5 S1 aVerdictReadCutBeforeItsResultLeavesTheArrivalToTheNextLook (C r6 C6-1):
-            // the read returns as the caller is cancelled. The action does not return, and the start
+            // The verdicts' read returns as the caller is cancelled. The action does not return, and the start
             // of CHAT is not matched with task 7: it still vouches for another arrival of its app.
             val start = rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
             rig.inner.during = { rig.up(rig.spill) }
@@ -415,8 +409,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAsTheVerdictsAreJudgedGivesNoVerdictAndLeavesTheSpillToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r6 S1 cancellationAfterTheVerdictReadPreventsAnEffectAndReopensTheArrival (C r7
-            // C7-1): the caller is cancelled after the check once the local reads return, as the
+            // The caller is cancelled after the check once the local reads return, as the
             // verdicts are judged (this app's package is read); the check before they are given sees
             // it. The action does not return, and task 7, matched with this app's start of CHAT, is
             // not taken as judged: the start failed, and the next look in the window moves it back.
@@ -452,9 +445,8 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAsTheSpillIsMatchedBeforeItsMoveDoesNotMoveIt() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r6 S1 cancellationDuringMoveMatchingKeepsTheMoveUntried (C r7 C7-1): the caller
-            // is cancelled after the check before task 7 is matched with a start of this app, as the
-            // helper's pid is read for the match; the check before task 7 counts as tried sees it.
+            // The caller is cancelled after the check before task 7 is matched with a start of this app,
+            // as the helper's pid is read for the match; the check before task 7 counts as tried sees it.
             // Task 7 is neither moved nor muted, and the next look in the window moves it back.
             rig.inner.during = { rig.up(rig.spill) }
             var caller: Job? = null
@@ -489,8 +481,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aStartMatchedBeforeTheCancelIsSeenStaysMatchedWithTheSpillLeftToTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r6 S1 aStartMatchedDuringTheCancelledRereadStillVouchesOnTheNextLook, the
-            // checks' bound (C r7 C7-1): tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that
+            // The checks' bound: tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that
             // fits both is made as the helper's pid is read for task 8's match, after the check
             // before it, and the caller is cancelled then. The check before task 8 counts as tried
             // sees it: task 8 is not moved, and the next look judges it again. The start stays
@@ -580,8 +571,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aCallerCancelledAsTheNextSpillIsReadAgainMatchesNoStartWithIt() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r5 S1 aMoveRereadCutBeforeMatchingDoesNotConsumeAStartForTheLaterTask (C r6
-            // C6-1): tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that fits both is made as
+            // Tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that fits both is made as
             // task 8 is read again, and the caller is cancelled then. The start is not matched with
             // task 8: the next look matches it with task 7, oldest first, and moves task 8 back.
             rig.inner.during = {
@@ -617,8 +607,7 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aRefusedMoveTriedBeforeACancelIsNotTriedAgainByTheNextLook() =
         runTest(timeout = 30.seconds) {
-            // Codex's C r4 aRefusedMoveAlreadyAttemptedIsNotTriedAgainAfterCancellation (C r5 L9):
-            // the helper refuses to move task 7 as the caller is cancelled; task 7 was tried, task 8
+            // The helper refuses to move task 7 as the caller is cancelled; task 7 was tried, task 8
             // was not, and only task 8 is left to the next look.
             val normalMove = rig.helper.move
             var caller: Job? = null
@@ -650,8 +639,8 @@ class SpillWatchMoveCancelTest {
     @Test
     fun aSpillNotTriedForAReadThatThrewIsMovedByTheNextLookInItsWindow() =
         runTest(timeout = 30.seconds) {
-            // Codex's throwingFromTheSecondLocalReadPropagatesAndLeavesTheSecondArrivalJudged: the
-            // fault goes on to the caller, and the second spill is no longer taken as judged.
+            // The read again before the second spill throws: the fault goes on to the caller, and the
+            // second spill is no longer taken as judged.
             val fault = LocalReadFault()
             var failing = false
             val watch =

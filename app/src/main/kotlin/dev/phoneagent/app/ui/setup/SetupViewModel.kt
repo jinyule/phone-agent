@@ -98,7 +98,7 @@ internal class SetupViewModel(
 
     /**
      * The system asks for the notification permission now, or answered: noted for good, so that
-     * once the user denied it for good no page explains it again (decisions 11-21 04:0x).
+     * once the user denied it for good no page explains it again.
      */
     fun notificationsAsked() {
         noteAsked()

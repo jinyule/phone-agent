@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** B3: the task settings PolicyEngine reads are in the log from the first record on. */
+/** The task settings PolicyEngine reads are in the log from the first record on. */
 class TaskStartTest {
     private val storage = InMemoryStoragePort()
     private val files = SessionFiles(storage, StoragePath("sessions/s"))

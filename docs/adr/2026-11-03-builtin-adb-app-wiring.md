@@ -14,8 +14,8 @@
 
 约束：
 
-- WP12 的 HelperClient 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接（m2-notes 15:2x）；
-- App 重启时，上一个进程留下的孤儿助手会带着续接口令回来，不能每次重启都并发拉起一个新助手（m2-notes 20:3x）；
+- WP12 的 HelperClient 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接；
+- App 重启时，上一个进程留下的孤儿助手会带着续接口令回来，不能每次重启都并发拉起一个新助手；
 - 口令只走 stdin；
 - 扫描只扫回环，并且排除 App 自己占用的端口；
 - 只有拉起所在的包和 debug 自检可以引用 `core.adb`。
@@ -29,7 +29,7 @@
      - 封存密钥没了（Keystore 里找不到这个别名，`WrapKeyLost`）；
      - 密文认证不过（`AEADBadTagException`：文件坏了，或者是别的密钥封存的；比 IV 加 tag 还短的也算）；
      - 空文件，或者格式字节不认识。
-   - 自动拉起不替换不可用的身份（2026-11-21 修订，WP15 B15）：拉起用 `AdbIdentity.loadStoredOrCreate`，存着的字节打不开或不是可用的密钥时返回 null，不写文件；`BuiltinAdb.connect` 返回 `Connection.IdentityUnusable`，不搜端口、不连 adbd，拉起报 `IdentityUnusable`，状态页在配对那一步请用户重新配对。配对记录不动，结果也不缓存：下一次拉起重新读，封存密钥又能用了就照常用旧身份。原来的做法是 `loadOrCreate` 在拉起时就换新身份：设备只认旧公钥，新身份必然被拒，白白多一次被拒；旧身份也就此丢了，哪怕封存密钥后来又能用。只有用户发起的配对才换新身份，见下面"例外"。什么都没存的时候（第一次用）照旧自动生成。
+   - 自动拉起不替换不可用的身份（2026-11-21 修订）：拉起用 `AdbIdentity.loadStoredOrCreate`，存着的字节打不开或不是可用的密钥时返回 null，不写文件；`BuiltinAdb.connect` 返回 `Connection.IdentityUnusable`，不搜端口、不连 adbd，拉起报 `IdentityUnusable`，状态页在配对那一步请用户重新配对。配对记录不动，结果也不缓存：下一次拉起重新读，封存密钥又能用了就照常用旧身份。原来的做法是 `loadOrCreate` 在拉起时就换新身份：设备只认旧公钥，新身份必然被拒，白白多一次被拒；旧身份也就此丢了，哪怕封存密钥后来又能用。只有用户发起的配对才换新身份，见下面"例外"。什么都没存的时候（第一次用）照旧自动生成。
    - 其他打开失败（检查型的 `GeneralSecurityException`、Keystore 内部的 `ProviderException`）可能是一时的：`read` 抛 IOException，文件不动，下一次请求再试，和 core 的 `AdbKeyStore.read` 约定一致。一次偶发的 Keystore 失败不能永久换掉身份。
    - 例外是用户自己发起的配对（`BuiltinAdb.pair`）：这时旧身份读不出或者不可用，就把旧文件改名留底（`adbkey.sealed.unreadable-<毫秒时间>`，只留最近一份），换一个新身份去配对；原来有配对记录的，原因记为 `IDENTITY_REPLACED`。读不出时打一行 Log.w，只写异常链上的类名。否则一直读不出（比如 Keystore 一直报 `UnrecoverableKeyException`）的时候，连重新配对都做不了。自动拉起不论读不出还是不可用，都不换。
    - 封存失败时 `write` 抛 IOException，旧文件不动；自动拉起记一笔日志，等下一次请求再试。
@@ -79,7 +79,7 @@
   - 所以不选。
 - **用 androidx.security 的 EncryptedFile**：要新增依赖，而且这个库已经弃用；自己用 Keystore 加 GCM 只要几十行。不选。
 - **改 WP12 的 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；改成监听者，就不用改 WP12 的接口。不选。
-- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，WP12 已知缺口要求的"并发"就成了常态（m2-notes 20:3x）。不选。
+- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，WP12 已知缺口要求的"并发"就成了常态。不选。
 - **失败后自动重试，或者盯着无线调试开关拉起**：
   - 无线调试关着、或者没配对时，重试只是空转；
   - 设置开关的监听属于断线恢复流程（phase1 §7.1），交给 WP15 的向导和 TaskService；

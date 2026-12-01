@@ -20,7 +20,7 @@ class ProfileCostTest {
 
     @Test
     fun aProfileOverTheLimitIsReadOnlyAsFarAsTheLimitCanReach() {
-        // Codex's a-r4 S4: a profile was read whole, 16 MiB allocating some 34 MB, before its size failed it.
+        // A profile was read whole, 16 MiB allocating some 34 MB, before its size failed it.
         val devices = Files.createDirectories(root.resolve("devices"))
         val profile = devices.resolve("${MANIFEST_SAMPLE.device}.yaml")
         Files.copy(DEVICES.resolve(profile.fileName), profile)

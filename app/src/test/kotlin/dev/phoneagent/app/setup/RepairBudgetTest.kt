@@ -3,7 +3,7 @@ package dev.phoneagent.app.setup
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** [RepairBudget]: how many repairs may start within the window, on its clock (decisions 11-21 02:3x). */
+/** [RepairBudget]: how many repairs may start within the window, on its clock. */
 class RepairBudgetTest {
     private val log = MemoryRepairLog()
     private var now = 0L

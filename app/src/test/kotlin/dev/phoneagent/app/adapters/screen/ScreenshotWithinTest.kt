@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 
 /**
  * A screenshot taken but not yet handed over belongs to [screenshotWithin]: it frees it when the
- * wait ends without handing it over, and only then (fix list r2 S1, Codex R2-B5).
+ * wait ends without handing it over, and only then.
  */
 @RunWith(AndroidJUnit4::class)
 class ScreenshotWithinTest {

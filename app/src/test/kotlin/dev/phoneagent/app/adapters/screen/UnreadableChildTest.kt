@@ -34,7 +34,7 @@ class UnreadableChildShadow : ShadowAccessibilityNodeInfo() {
 
 /**
  * A child the tree has but that could not be read makes what it belongs to incomplete, as a cut
- * by the read's budgets does (fix list r4 B2): outside lists the window, in a row that row, and
+ * by the read's budgets does: outside lists the window, in a row that row, and
  * beside it in a list the rows of the children before and after it. The negatives assert that
  * nothing on the device was touched.
  */
@@ -84,7 +84,7 @@ class UnreadableChildTest {
     private fun ScreenSnapshot.buttons(name: String) =
         elements.filter { it.name == name && it.role == ElementRole.BUTTON }
 
-    /** Codex r4 B2: a card outside lists whose [person] cannot be read. */
+    /** A card outside lists whose [person] cannot be read. */
     private fun card(person: String): AccessibilityNodeInfo =
         make("android.widget.LinearLayout", Rect(0, 300, 1000, 800)).with(
             press("Like", Rect(0, 500, 400, 600), id = "like"),

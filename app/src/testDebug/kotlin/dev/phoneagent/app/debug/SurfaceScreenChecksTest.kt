@@ -8,7 +8,7 @@ import dev.phoneagent.core.ports.UiElement
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** What the input self-check names when no row starts with `--row` (WP14 r1 B-S9). */
+/** What the input self-check names when no row starts with `--row`. */
 class SurfaceScreenChecksTest {
     private val box = Bounds(0, 0, 10, 10)
 

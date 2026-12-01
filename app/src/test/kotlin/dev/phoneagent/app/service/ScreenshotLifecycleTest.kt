@@ -68,7 +68,7 @@ class CapturingService : AccessibilityService() {
 
 /**
  * Screenshots end, and give their buffer back, whatever happens around them: the host closing,
- * a late answer, cancellation, no answer, a dead connection (fix list r1 B9).
+ * a late answer, cancellation, no answer, a dead connection.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -200,7 +200,7 @@ class ScreenshotLifecycleTest {
     @Test
     fun aWindowHoldingSecureContentIsSecure() =
         runTest {
-            // Fix list r1 S1: API 34+ answers a window capture of FLAG_SECURE content with SECURE_WINDOW.
+            // API 34+ answers a window capture of FLAG_SECURE content with SECURE_WINDOW.
             val shot = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { host.windowScreenshot(7) }
             val (window, callback) = service.windowRequests.single()
 

@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 
-/** Agent-display frames from the helper's virtual display (WP14 D1, design §3.4). */
+/** Agent-display frames from the helper's virtual display. */
 @RunWith(AndroidJUnit4::class)
 class FrameSourceTest {
     private val queue = FakeFrameQueue()
@@ -133,7 +133,7 @@ class FrameSourceTest {
     @Test
     fun anImageClosedUnderTheFrameThreadIsNoFrame() =
         runTest {
-            // WP14 r1 B-S5: the frame thread must not throw; the frame held, or the wait, stays.
+            // The frame thread must not throw; the frame held, or the wait, stays.
             val unfedQueue = FakeFrameQueue()
             val unfed = FrameSource(unfedQueue)
             val pending = async { unfed.capture() }

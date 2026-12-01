@@ -24,7 +24,7 @@ internal class Probe(
 }
 
 /**
- * The probes of [HelperSurfaces] (WP14 r1 B-S2), each in its own job on [scope]: at most one under
+ * The probes of [HelperSurfaces], each in its own job on [scope]: at most one under
  * way. Another one cancels it without waiting for it: a Binder call it is in cannot be cut off, but
  * it no longer holds anything up. A failure other than cancellation is PROBE_FAILED naming only
  * the exception's class ([failedWith]). Not thread-safe: called under the manager's lock.

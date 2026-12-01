@@ -20,8 +20,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * ACTION_CLICK answered `false` is not proof that nothing happened (fix list r1 B4), and is never
- * made up for with a touch (fix list fwd B2): a change the click made counts as the click, and
+ * ACTION_CLICK answered `false` is not proof that nothing happened, and is never
+ * made up for with a touch: a change the click made counts as the click, and
  * without one the press is not done.
  */
 @RunWith(AndroidJUnit4::class)
@@ -86,7 +86,7 @@ class ClickFallbackTest {
     @Test
     fun aChangeInAnotherWindowIsNoProofThatTheClickHappened() =
         runTest {
-            // Fix list r2 S4 (a), Codex R2-S2: only another app's window changes meanwhile.
+            // Only another app's window changes meanwhile.
             val like = button("Like", bounds)
             host.show(like)
             like.log.answer = { action, _ ->
@@ -151,7 +151,7 @@ class ClickFallbackTest {
     @Test
     fun aDialogTheClickOpenedCountsAsTheClick() =
         runTest {
-            // Fix list r3 S4: the app's own new window, which the windows now really hold.
+            // The app's own new window, which the windows now really hold.
             val taken =
                 takenForTheClick { shown ->
                     host.windows = mapOf(0 to shown + windowOf(APP, id = 7, layer = 2))
@@ -164,7 +164,7 @@ class ClickFallbackTest {
     @Test
     fun anotherAppTheClickBroughtToTheFrontCountsAsTheClick() =
         runTest {
-            // Claude r3 MS4a: only the windows-changed event tells; the app's window is no longer in front.
+            // Only the windows-changed event tells; the app's window is no longer in front.
             val taken =
                 takenForTheClick { shown ->
                     host.windows = mapOf(0 to shown + windowOf("com.other", id = 8, layer = 3))
@@ -177,7 +177,7 @@ class ClickFallbackTest {
     @Test
     fun anUnrelatedWindowsChangeIsNoProofThatTheClickHappened() =
         runTest {
-            // Fix list r3 S4 (Codex r3 S1): another package's window 9 changed; the windows did not.
+            // Another package's window 9 changed; the windows did not.
             val taken =
                 takenForTheClick {
                     host.flow.tryEmit(A11yEvent(0, AccessibilityEvent.TYPE_WINDOWS_CHANGED, "com.other", null, 9))
@@ -223,7 +223,7 @@ class ClickFallbackTest {
     @Test
     fun aDialogTheClickOpenedBelowAnotherAppInFrontCountsAsTheClick() =
         runTest {
-            // Fix list r3 S4: the app's window was not in front; only the windows tell of its new dialog.
+            // The app's window was not in front; only the windows tell of its new dialog.
             val taken =
                 takenForTheClick(show = ::besideAnotherAppInFront) { shown ->
                     host.windows = mapOf(0 to shown + windowOf(APP, id = 7, layer = 3))
@@ -236,7 +236,7 @@ class ClickFallbackTest {
     @Test
     fun aWindowNotInFrontBeforeTheClickIsNoProofForNotBeingInFrontAfter() =
         runTest {
-            // Fix list r3 S4: the app in front changed something of its own; the windows are as they were.
+            // The app in front changed something of its own; the windows are as they were.
             val taken =
                 takenForTheClick(show = ::besideAnotherAppInFront) {
                     host.flow.tryEmit(A11yEvent(0, AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 2))
@@ -248,7 +248,7 @@ class ClickFallbackTest {
     @Test
     fun aWindowOfUnknownPackageTakesNoWindowWithoutAPackageForItsOwn() =
         runTest {
-            // Fix list r3 S4: neither the clicked window's package nor the other window's is known.
+            // Neither the clicked window's package nor the other window's is known.
             val anonymous = { bounds: Rect -> node("android.widget.FrameLayout", bounds) { packageName = null } }
             val overlay =
                 window(anonymous(Rect(0, 0, 1000, 200)), id = 9, layer = 5, type = AccessibilityWindowInfo.TYPE_SYSTEM)
@@ -268,7 +268,7 @@ class ClickFallbackTest {
     @Test
     fun aClickThatAnsweredFalseIsReadBackOnlyOnceTheScreenSettled() =
         runTest {
-            // Fix list r2 S4 (b), Claude r2 S2: "Loading" for 900 ms (an event every 100 ms), then "Page 2".
+            // "Loading" for 900 ms (an event every 100 ms), then "Page 2".
             val next = button("Next", bounds)
             host.show(next)
             next.log.answer = { action, _ ->
@@ -299,7 +299,7 @@ class ClickFallbackTest {
     @Test
     fun aClickAnsweredFalseOnlyAfterThePlatformTimeoutIsNotRepeated() =
         runTest {
-            // Codex r1 B4: performAction blocks until the platform gives up, then answers false.
+            // performAction blocks until the platform gives up, then answers false.
             val like = button("Like", bounds)
             host.show(like)
             val system = TestSystem()

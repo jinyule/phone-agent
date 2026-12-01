@@ -17,7 +17,7 @@ private val ENDS =
 /**
  * A text that is an [Words.EXACT] word is no strong word and no English phrase as well, so
  * whichever of the three readings of a text comes first changes nothing for it (policy-rules.md
- * §3.2; Claude r7 S-3). This holds for the lists as they are: every prefix and every exact word
+ * §3.2). This holds for the lists as they are: every prefix and every exact word
  * starts with a Chinese character, or the prefix is empty, and none holds a [Words.STRONG] word.
  * A word added to these lists that breaks it shows here.
  */

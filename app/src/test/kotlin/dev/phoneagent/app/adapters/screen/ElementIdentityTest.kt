@@ -8,7 +8,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What tells an element apart, and when that cannot be trusted (fix list r1 B1, r2 B1, r3 B1). */
+/** What tells an element apart, and when that cannot be trusted. */
 class ElementIdentityTest {
     private val nodes = ArrayList<Identities.Facts>()
 
@@ -89,7 +89,7 @@ class ElementIdentityTest {
 
     @Test
     fun aNodeTheReadLeavesOutHasTheIdentityItWouldHaveHadKept() {
-        // Fix list fwd2 B1: out of view, "Draft" and the card are paired as kept nodes would be.
+        // Out of view, "Draft" and the card are paired as kept nodes would be.
         val root = add(null)
         val hidden = add("Draft", parent = root)
         val feed = add(null, parent = root, kind = list)
@@ -110,7 +110,7 @@ class ElementIdentityTest {
 
     @Test
     fun outsideListsTheContextIsEveryLabelOfTheWindowOutsideLists() {
-        // Codex r3 B1 and Claude r3 B1 (c): the title and the buttons in two layouts, a bottom bar.
+        // The title and the buttons in two layouts, a bottom bar.
         val root = add(null)
         val toolbar = add(null, parent = root)
         add("Inbox", parent = toolbar, role = ElementRole.TEXT)
@@ -132,7 +132,7 @@ class ElementIdentityTest {
 
     @Test
     fun aScrollViewIsNoList() {
-        // Claude r3 B1 (b): what a scroll view holds is outside lists.
+        // What a scroll view holds is outside lists.
         val root = add(null)
         val scroll = add(null, parent = root, role = ElementRole.LIST)
         val content = add(null, parent = scroll)
@@ -157,7 +157,7 @@ class ElementIdentityTest {
 
     @Test
     fun everyLabelOfARowCountsHoweverManyAndHoweverLong() {
-        // Claude r2 B1 / Codex R2-B1: badges first, the product fourth; or a long shared prefix.
+        // Badges first, the product fourth; or a long shared prefix.
         val feed = add(null, kind = list)
         val kettle = row(feed, "Official", "Free shipping", "Photo", "Kettle", "Add to cart")
         val lamp = row(feed, "Official", "Free shipping", "Photo", "Lamp", "Add to cart")
@@ -173,7 +173,7 @@ class ElementIdentityTest {
 
     @Test
     fun aRowKeepsItsKeyWhenPartOfItIsOutOfView() {
-        // Claude r2 S1 P2: the card's head scrolled out of view; the card still holds it.
+        // The card's head scrolled out of view; the card still holds it.
         val feed = add(null, kind = list)
         val whole = row(feed, "Ada", "5 min ago", "Hi", "Like")
         val scrolled = row(feed, "-Ada", "-5 min ago", "Hi", "Like")
@@ -185,7 +185,7 @@ class ElementIdentityTest {
 
     @Test
     fun theOnlyChildOfAListIsARowEvenWhenItFillsIt() {
-        // Codex R2-B2 (b): one page of a pager, one video of a feed.
+        // One page of a pager, one video of a feed.
         val feed = add(null, kind = list)
         val page = row(feed, "@Bob", "Like")
 
@@ -194,7 +194,7 @@ class ElementIdentityTest {
 
     @Test
     fun aListInsideARowAddsOnlyItsOwnLabelToTheRow() {
-        // Device run r1: the row must not change when the inner rows scroll.
+        // Seen on a device: the row must not change when the inner rows scroll.
         val feed = add(null, kind = list)
         val ada = add(null, parent = feed)
         add("Ada", parent = ada, role = ElementRole.TEXT)
@@ -212,7 +212,7 @@ class ElementIdentityTest {
 
     @Test
     fun aFlatRowRunsFromAfterOneControlToTheNext() {
-        // Claude r3 B1 (a): [Kettle, Add, Toaster, Add] straight under the list.
+        // [Kettle, Add, Toaster, Add] straight under the list.
         val feed = add(null, kind = list)
         val kettle = add("Kettle", parent = feed, role = ElementRole.TEXT)
         val first = add("Add", parent = feed, role = ElementRole.BUTTON, kind = control)
@@ -262,7 +262,7 @@ class ElementIdentityTest {
 
     @Test
     fun aCutOutsideListsMakesEverythingOfTheWindowOutsideListsUnreliable() {
-        // Codex r3 B2: the read stopped before the card's title; "Like" was all it had read.
+        // The read stopped before the card's title; "Like" was all it had read.
         val root = add(null, kind = Kind(cut = true))
         val card = add(null, parent = root, kind = Kind(cut = true))
         val like = add("Like", parent = card, role = ElementRole.BUTTON, kind = control)
@@ -299,7 +299,7 @@ class ElementIdentityTest {
 
     @Test
     fun whatANodeLacksPassesDownThroughNodesTheReadLeavesOut() {
-        // Fix list fwd B1: the nested lists are out of view; the read gives their rows the outer list as parent.
+        // The nested lists are out of view; the read gives their rows the outer list as parent.
         val root = add(null)
         val outer = add(null, parent = root, kind = list)
         val items =
@@ -348,7 +348,7 @@ class ElementIdentityTest {
 
     @Test
     fun aRowTheEdgeCutDownToItsControlsIsUnreliable() {
-        // Codex r3 (Compose): the card's text was taken out of the tree, its Like is left.
+        // A Compose case: the card's text was taken out of the tree, its Like is left.
         val feed = add(null, kind = list)
         val residue = add(null, parent = feed, kind = Kind(clipped = true))
         add("Like", parent = residue, role = ElementRole.BUTTON, kind = control)

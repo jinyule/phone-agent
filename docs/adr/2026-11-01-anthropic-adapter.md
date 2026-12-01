@@ -1,7 +1,7 @@
 # Anthropic 适配器用 OkHttp 直接实现 Messages 线路格式，不引入官方 Java SDK
 
 - 日期：2026-11-02
-- 状态：采纳（team-lead 2026-11-02 同意）
+- 状态：采纳（2026-11-02）
 
 ## 背景
 
@@ -63,7 +63,7 @@
 - **R8**：`spike-rules.pro` 里只有一条 `-dontwarn com.google.auto.value.AutoValue`。这一条是 AGP 在 sdk 变体报缺失类时生成的（`missing_rules.txt`）；none 和 direct 用同一份规则文件构建，它们不引用 AutoValue，这一条对它们不起作用。spike 构建的 `lintVital` 没有报错。
 - **minSdk 30**：静态扫描 dex 中引用的 API 级别。高于 30 的只有一处：`okio.Buffer$inputStream$1.transferTo`（API 33），它是对 `InputStream.transferTo` 的覆写，在 API 30 上不会被调用到。direct 和 sdk 都有这一处，因为都依赖 okio。
   - **没有在设备或模拟器上运行**（WP04 不允许碰 adb 设备）。"能运行"的结论只来自 API 级别扫描和 lintVital。
-- **行为**（对照 SDK 3.3.0 源码和 OkHttp 5.5.1 的字节码确认，2026-11-02 r1 改正）：
+- **行为**（对照 SDK 3.3.0 源码和 OkHttp 5.5.1 的字节码确认，2026-11-02 改正）：
   - 重试：默认 `maxRetries` 是 2（`ClientOptions`），`maxRetries(0)` 可以关掉；SDK 的 OkHttp 客户端本来就关了 `retryOnConnectionFailure`。
   - 重定向：可以关，按请求设 `RequestOptions.builder().followRedirects(false)`（`RequestOptions.kt`；client-okhttp 的 `OkHttpClient.newCall` 据此设置 OkHttp）。
   - 认证 follow-up：SDK 不给 OkHttp 设 authenticator，只在配置了代理认证时设 `proxyAuthenticator`，所以 401 不会被自动重发。
@@ -148,7 +148,7 @@ SDK 的源码和 claude-api 文档只作为线路格式的参考（字段名、b
   - 两种 JSON 类型：thinking、redacted_thinking、compaction 块要原样进日志、原样回传，每轮都要在 Jackson 的 `JsonValue` 和 kotlinx 的 `JsonElement` 之间转换，"逐字节一致"要靠两套序列化的行为一致来保证。
   - 头和请求体：`X-Stainless-*` 头默认就带。请求体要逐字节可控，可 SDK 的 builder 要经过 Jackson 序列化，拿它做金样比直接构造 JSON 更绕。
 - **只用 SDK 的模型类和 accumulator，传输自己做**（用 `anthropic-java-core` 加自定义 `HttpClient`）。体积大头正好在 `com.anthropic.models`、Jackson 和 `kotlin.reflect`，所以这样省不下多少。另外两套 JSON 栈（Jackson 和 kotlinx.serialization）会并存。
-- **模型内容里的密钥打码，而不是整条拒绝**（r1 修复的前半曾这样实现）。不采用：Anthropic 把 thinking 绑定到它之前的整段对话，改写已经返回的正文或 `tool_use.input`，下一次请求就会报 prefix mismatch，在 `prefixMismatch=ERROR` 下是不可重试的 400；改写调用参数还会改掉要执行的操作。为了打码而扣住"可能是密钥开头"的增量，又会让预览卡顿。所以按两个适配器的统一规则：整条拒绝，增量不推迟。
+- **模型内容里的密钥打码，而不是整条拒绝**（曾经这样实现过一版）。不采用：Anthropic 把 thinking 绑定到它之前的整段对话，改写已经返回的正文或 `tool_use.input`，下一次请求就会报 prefix mismatch，在 `prefixMismatch=ERROR` 下是不可重试的 400；改写调用参数还会改掉要执行的操作。为了打码而扣住"可能是密钥开头"的增量，又会让预览卡顿。所以按两个适配器的统一规则：整条拒绝，增量不推迟。
 - **和 OpenAI 系适配器共用 `HttpTransport`、`Sse`、`Redactor`、`EchoGuard`**。现行规则是 capability 包之间不能互相引用。所以先复制一份，在 KDoc 里注明"keep them in step"。把它们提成契约层的公共包，需要另一个 WP 先改依赖规则。
 
 ## 后果

@@ -165,7 +165,7 @@ class TokenStatsLoopTest {
     @Test
     fun `a prefix of a second attempt cut by a stop is not the failed second attempt of the next turn`() =
         runTest {
-            // claude-c-r3 S-1 (wp04's L7): in each turn a steer before any text makes the next request attempt 2.
+            // In each turn a steer before any text makes the next request attempt 2.
             val model =
                 FakeChatModel()
                     .hangs()

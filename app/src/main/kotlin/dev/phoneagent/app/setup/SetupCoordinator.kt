@@ -63,8 +63,8 @@ internal class SetupCoordinator private constructor(
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
     /**
-     * The app's background screens, for step 7 and "probe again" (design §2.3, decisions 11-19
-     * 21:0x): `null` in a build where nothing provides them. WP14 D10 gives the app's one here.
+     * The app's background screens, for step 7 and "probe again" (design §2.3): `null` in a build
+     * where nothing provides them. WP14 D10 gives the app's one here.
      */
     val surfaces: HelperSurfaces? = null
 
@@ -118,7 +118,7 @@ internal class SetupCoordinator private constructor(
 
     /**
      * The setup page has the system ask for the notification permission now, or has its answer:
-     * noted on the io dispatcher, for good (decisions 11-21 04:0x).
+     * noted on the io dispatcher, for good.
      */
     fun notificationsAsked() {
         scope.launch { askedNote.write() }
@@ -198,11 +198,11 @@ internal class PrefsAgreementNote(
 }
 
 /**
- * Whether the setup page had the system ask for the notification permission (decisions 11-21
- * 04:0x), in the setup's preferences; none there reads as never asked. It is this phone's setup
- * state only: no session log has it, nothing uploads it, and clearing the app's data forgets it,
- * as the system then forgets the answer. Written at once, not later, as the system asks, and again
- * with its answer: the process may be killed while the system asks, before the first write.
+ * Whether the setup page had the system ask for the notification permission, in the setup's
+ * preferences; none there reads as never asked. It is this phone's setup state only: no session log
+ * has it, nothing uploads it, and clearing the app's data forgets it, as the system then forgets
+ * the answer. Written at once, not later, as the system asks, and again with its answer: the
+ * process may be killed while the system asks, before the first write.
  */
 internal class PrefsNotificationsAsked(
     app: Context,

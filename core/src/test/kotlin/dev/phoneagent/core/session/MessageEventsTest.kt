@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** B5 and B6: the events behind dropping reasoning and the interrupted-prefix rule. */
+/** The events behind dropping reasoning and the interrupted-prefix rule. */
 class MessageEventsTest {
     private val p = SessionSamples
 

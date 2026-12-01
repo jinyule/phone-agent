@@ -122,7 +122,7 @@ class MainScreenWatchTest {
 
     @Test
     fun twoPagesOfOneTaskInOneMillisecondHaveTheirOwnNumbers() {
-        // Codex's C r2 S1 cell: two page changes of the shop's task in one millisecond, read by two
+        // Two page changes of the shop's task in one millisecond, read by two
         // calls, are alike in every array the app reads but ACTIVITY, which it does not; the
         // number tells them apart.
         bridge.atm.acceptsListener = true

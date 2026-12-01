@@ -129,7 +129,7 @@ class PlatformTextTest {
 
     @Test
     fun `a combining mark outside the basic plane before an order label makes it no label, so the number is masked`() {
-        // The JVM's lookbehind read the low surrogate alone and took the label (review r1 S1).
+        // The JVM's lookbehind read the low surrogate alone and took the label.
         val card = "6222021234567894"
         val cells =
             listOf(BRAHMI_CANDRABINDU, MUSICAL_STEM, VARIATION_SELECTOR_17).flatMap { mark ->
@@ -146,7 +146,7 @@ class PlatformTextTest {
     @Test
     fun `what one digit reading finds is not hidden by a milder finding of the other`() {
         // Each reading finds a risk here, one milder than the other's: the more severe is kept, not the
-        // first that is found (WP05 r6 B-1).
+        // first that is found.
         val sendsAndDeletes = IntentKind.DELETE to Triple("confirm", ConfirmReason.DELETE, "明天见")
         val labels =
             listOf(
@@ -283,8 +283,8 @@ class PlatformTextTest {
 
 /**
  * A label with amounts or counts in ASCII digits ([arabic] writes them otherwise), the paths where
- * a tap on it asks (where the review found the Android reading of RULES_VERSION 8 before its fix
- * passing), and whether it is read in an app that has had no send confirmed yet.
+ * a tap on it asks (where reading the digits on Android otherwise than on the JVM would let the tap
+ * pass), and whether it is read in an app that has had no send confirmed yet.
  */
 private data class Numbered(
     val said: String,

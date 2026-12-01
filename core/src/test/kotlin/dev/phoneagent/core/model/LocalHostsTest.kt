@@ -3,7 +3,7 @@ package dev.phoneagent.core.model
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-/** S6: which hosts plain http may reach, decided from the text alone. */
+/** Which hosts plain http may reach, decided from the text alone. */
 class LocalHostsTest {
     @Test
     fun `local hosts are loopback, private, link-local and unique-local literals, localhost and mDNS names`() {

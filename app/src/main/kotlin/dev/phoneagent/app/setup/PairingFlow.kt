@@ -89,7 +89,7 @@ internal class PairingFlow(
     /**
      * The user is back at the pairing step: the search goes on longer. Once the notification can
      * show, the page goes to pair as usual again; while a search runs, the notification asks for
-     * the code unless it is up already (decisions 11-21 02:4x).
+     * the code unless it is up already.
      */
     override fun touch() {
         scope.launch {

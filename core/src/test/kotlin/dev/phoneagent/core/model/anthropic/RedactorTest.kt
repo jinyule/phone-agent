@@ -72,7 +72,7 @@ class RedactorTest {
     }
 
     /**
-     * The rule both adapters keep (fix-list r6 S2): text its lenient decoding leaves as it is is
+     * The rule both adapters keep: text its lenient decoding leaves as it is is
      * masked in place; text with escapes is withheld only when its decoding shows a form of the
      * request's secrets or a credential shape. The Bearer rule masks the token after the word and
      * never withholds.
@@ -105,7 +105,7 @@ class RedactorTest {
         )
     }
 
-    /** Quote masks the exact forms first, as the OpenAI adapters' does (fix-list r7 S2). */
+    /** Quote masks the exact forms first, as the OpenAI adapters' does. */
     @Test
     fun `quote masks the request's key as sent or standard-escaped before it decodes the rest`() {
         val quoted = "pa\"ss-placeholder-0001"

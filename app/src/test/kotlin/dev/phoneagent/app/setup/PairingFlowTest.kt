@@ -234,8 +234,8 @@ class PairingFlowTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a reply sent while a code typed in the app pairs is not paired once that paired`() =
         runTest {
-            // fix05's b-r1 probe D1, Codex's b-r1 queuedReplyDoesNotUndoAnInAppSuccess (B r1 K3):
-            // before, the reply searched again, kept NO_SERVICE and asked for a code once more.
+            // Pairing the reply after the code typed in the app paired would search again, keep NO_SERVICE
+            // and ask for a code once more.
             val flow = started()
             val answered = CompletableDeferred<PairingOutcome>()
             answer = { answered.await() }
@@ -255,7 +255,6 @@ class PairingFlowTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a code typed in the app while a reply pairs is not paired once that paired`() =
         runTest {
-            // fix05's b-r1 probe D2 (B r1 K3).
             val flow = started()
             val answered = CompletableDeferred<PairingOutcome>()
             answer = { answered.await() }
@@ -274,7 +273,7 @@ class PairingFlowTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a code sent while one that does not pair is under way is paired as usual`() =
         runTest {
-            // B r1 K3: the user tries again after a failure; only a pairing that paired ends the round.
+            // The user tries again after a failure; only a pairing that paired ends the round.
             val flow = started()
             val answered = CompletableDeferred<PairingOutcome>()
             answer = { answered.await() }
@@ -293,7 +292,7 @@ class PairingFlowTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a code sent after a pairing paired is paired as usual`() =
         runTest {
-            // B r1 K3: pairing again later is the user's own new round.
+            // Pairing again later is the user's own new round.
             val flow = started()
             flow.reply("111111") {}
             runCurrent()
