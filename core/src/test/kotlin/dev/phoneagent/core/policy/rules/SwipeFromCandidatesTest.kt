@@ -108,9 +108,14 @@ class SwipeFromCandidatesTest {
     @Test
     fun `when what a tap there activates is itself a row it stays the swipe's target, before a smaller row`() {
         // Two unrelated rows at the down; the larger one deletes when tapped, so a tap there is on it.
+        // Leftwards the swipe leaves both rows and presses neither: the order among them decides.
+        // Rightwards it stays on the larger one, and a press there decides.
         val risky = el("e1", "删除记录", bounds = box(301, 400, 999, 450))
         val plain = el("e2", "Inbox", bounds = box(301, 400, 990, 450))
         val s = screen(risky, plain).on(SurfaceKind.MAIN, main)
-        assertEquals(Triple(IntentKind.DELETE, "e1", ConfirmReason.DELETE), decide(swipe(400, 800), s))
+        assertEquals(
+            List(2) { Triple(IntentKind.DELETE, "e1", ConfirmReason.DELETE) },
+            listOf(decide(swipe(400, 100), s), decide(swipe(400, 800), s)),
+        )
     }
 }
