@@ -402,8 +402,12 @@ class LiveLogRequestsTest {
                     (stepWith(header, spliced, prefix(1), cleared, steer, prefix(2), *stopped()) to emptyList()),
                 "a stop after a steer in a retry's backoff" to
                     (stepWith(header, failure(1), retry(2), spliced, cleared, *stopped()) to listOf("seq 13: $ended")),
-                "a stop with a steer, before its cut of a retry" to (
+                "a stop with a steer in a retry, its clear before the retry's reply" to (
                     stepWith(header, failure(1), retry(2), spliced, cleared, prefix(2), *stopped()) to
+                        listOf("seq 16: $IN_RETRY")
+                ),
+                "a stop after a steer's cut of a retry, its clear after the retry's reply" to (
+                    stepWith(header, failure(1), retry(2), spliced, prefix(2), cleared, *stopped()) to
                         listOf("seq 16: $STEERING")
                 ),
             )
@@ -608,6 +612,11 @@ class LiveLogRequestsTest {
         const val STEERING =
             "a stop while a steer was cutting the request off, before the runtime took it: replay gives a stop " +
                 "only where the runtime waits"
+
+        const val IN_RETRY =
+            "a stop with a steer in a retry, the stop clearing the steer before the retry's interrupted reply: the " +
+                "log does not tell whether the steer or the stop cut the retry off, and replay gives a stop only " +
+                "where the runtime waits"
 
         const val BEYOND =
             "runtime context after an attempt of the step: a log shape beyond what replay's request assembly supports"

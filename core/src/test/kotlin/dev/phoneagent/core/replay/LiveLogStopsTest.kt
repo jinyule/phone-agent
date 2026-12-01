@@ -58,7 +58,9 @@ import kotlin.time.Duration.Companion.seconds
  * replay gives a stop only where the runtime waits. Such a stop was given after the steer's
  * interrupted reply, which is not one of the stop's own records; a stop that clears both queues of
  * the inbox was given before both clears. A steer in a retry's backoff cuts no request: a stop
- * after it is refused as a request that got nothing back, not as a steer's cut.
+ * after it is refused as a request that got nothing back, not as a steer's cut. A stop with a
+ * steer while a retry is out clears the steer before the retry's interrupted reply, which the
+ * stop writes: it is refused as the two together, the log not telling which cut the retry off.
  */
 @Timeout(60)
 class LiveLogStopsTest {
@@ -291,15 +293,47 @@ class LiveLogStopsTest {
         assertEquals(source.expected, dir.resolve(ReplayFiles.SESSION).readText())
     }
 
+    /** The seqs of the retry, the steer, the stop's clear and the retry's interrupted reply in [log]. */
+    private fun retryRecords(log: SessionLog): List<Long> =
+        listOf(
+            seqOf(log) { it is RequestRetry },
+            seqOf(log) { it is InboxSpliced && it.added.any { e -> e.kind == InboxEntryKind.STEER } },
+            seqOf(log) { it is InboxSpliced && it.added.isEmpty() && it.removed > 0 },
+            seqOf(log) { it is AssistantMessage && it.interrupted && it.attempt == 2 },
+        )
+
     @Test
-    fun `a stop with a steer that cut a retry off is refused as the steer's cut`() {
+    fun `a stop right after a steer while a retry is out is refused as the two together`() {
         lateinit var log: SessionLog
         runTest(timeout = 30.seconds) {
             val model = FakeChatModel(scenario.model).fails(ModelError.RateLimited(1_000), "我先").hangs("再看")
             log = run(model, ready = { model.awaitStarted(2) }) { runtime -> runtime.stop(StopCause.USER) }
         }
-        val retry = seqOf(log) { it is RequestRetry }
-        assertTrue(retry < seqOf(log) { it is InboxSpliced && it.added.any { e -> e.kind == InboxEntryKind.STEER } })
+        val order = retryRecords(log)
+        val retry = order.first()
+        assertEquals(listOf(retry, retry + 1, retry + 2, retry + 3), order, "the stop's clear, then the reply")
+        val dir = pulled(log)
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $IN_RETRY", refusal(dir))
+    }
+
+    @Test
+    fun `a stop after a steer cut a retry off is refused as the steer's cut`() {
+        lateinit var log: SessionLog
+        var stopped = false
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).fails(ModelError.RateLimited(1_000), "我先").hangs("再看")
+            val atTheCut = { stop: () -> Unit, last: Any? ->
+                if (!stopped && last is AssistantMessage && last.interrupted) {
+                    stopped = true
+                    stop()
+                }
+            }
+            log = run(model, atTheCut, ready = { model.awaitStarted(2) }) {}
+        }
+        assertTrue(stopped, "the stop came as the steer's interrupted reply was written")
+        val order = retryRecords(log)
+        val retry = order.first()
+        assertEquals(listOf(retry, retry + 1, retry + 3, retry + 2), order, "the reply, then the stop's clear")
         val dir = pulled(log)
         assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
     }
@@ -339,6 +373,12 @@ class LiveLogStopsTest {
         const val ENDED =
             "the step ended before its last request got anything back; whether it was sent cannot be told from " +
                 "the log"
+
+        /** The fixed reason a stop with a steer while a retry is out is refused with. */
+        const val IN_RETRY =
+            "a stop with a steer in a retry, the stop clearing the steer before the retry's interrupted reply: the " +
+                "log does not tell whether the steer or the stop cut the retry off, and replay gives a stop only " +
+                "where the runtime waits"
 
         /** The fixed reason a stop in a steer's cut is refused with. */
         const val CUT =
