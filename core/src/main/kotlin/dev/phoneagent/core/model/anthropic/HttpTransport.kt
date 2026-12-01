@@ -139,8 +139,9 @@ internal class HttpReply(
      * The next lines of the body without terminators: blocks for one, then takes every complete
      * line already buffered. LF, CRLF and a lone CR each end a line (WHATWG SSE), also when a
      * CRLF is split between two reads. A last line without terminator still counts. `null` at the
-     * end of the body. Each byte is looked at once for a line end however the body is cut into
-     * reads, an LF right after a CR not at all.
+     * end of the body. As reads go on, each byte is looked at once for a line end however the body
+     * is cut into reads, an LF right after a CR not at all; a line past a limit is looked at once
+     * more, by the call that fails on it, so the time stays linear.
      *
      * Fails with [ModelError.BadResponse] (fixed text, [ModelError.discardsStreamed]) once a line
      * is longer than [AnthropicReplyLimits.maxLineBytes], its terminator not counted, or the body bytes
@@ -198,8 +199,8 @@ internal class HttpReply(
 
     /**
      * Moves the complete lines at the start of [buffer] to [lines], up to the first that does not
-     * end within the reply limit or is longer than the line limit: [readLines] fails on that one
-     * once the lines before it are handed out.
+     * end within the reply limit or is longer than the line limit: [readLines] fails on that one at
+     * its next call, once the lines before it are handed out, looking for its end once more.
      */
     private fun takeBuffered(
         buffer: Buffer,
@@ -218,8 +219,9 @@ internal class HttpReply(
     }
 
     /**
-     * Where the first line end in [buffer] is, or -1. Looks only at the bytes added since it last
-     * looked; the caller takes the line and its end out of [buffer] before it looks again.
+     * Where the first line end in [buffer] is, or -1. After a look that found none, looks only at
+     * the bytes added since; after one that found a line end, looks from the start of [buffer],
+     * which the caller has taken that line out of unless the line is past a limit.
      */
     private fun lineEnd(buffer: Buffer): Long {
         val end = lineEnds(buffer, scanned)

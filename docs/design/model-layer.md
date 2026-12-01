@@ -154,7 +154,7 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
   - 超出时报 `BadResponse`，固定文字只写上限的数值（"a line of the reply is longer than N bytes"、"the reply is longer than N bytes"），不引用回复的内容，并设上 `discardsStreamed`：这次 attempt 已经流出的片段不写成 interrupted 的 `assistant/message`，不进模型视图，界面撤回或标记作废已经显示的片段。
   - `BAD_RESPONSE` 照默认可以重试。下载量按最坏 (1+5)×32 MiB 估算，这是估算不是保证：上限数的是 App 读到的 body 字节（解压、去掉 chunked 分块以后），越过上限的那次读取最多多读进一段（OkHttp 一次最多 8 KiB）；超限时先取消调用再关闭响应，所以关闭时 OkHttp 不再为了复用连接去读剩下的 body（HTTP/1.1 下它最多读 100 ms），超限时还在读的 HTTP/1.1 响应，它的连接移出连接池、不留作复用；定长的 body 恰好在越过上限的那次读里读完的，OkHttp 读完时可能已经把连接还回池里，这条连接照常可以复用，这份回复照旧报超限；正常读完的回复照常把连接交还连接池（留不留看下文"连接复用"）。网络上实际收到的字节和 App 数的不一样：gzip 压缩的回复更少；chunked 分块、TLS 和 HTTP/2 的帧开销会多一点，取消之前已经进了 socket 缓冲区、被 gzip 预读的字节也会多一点。"测试并保存"把超限报成 `BAD_RESPONSE`，不说成"回显了 key"：只有回显的固定文字才算 `CREDENTIAL_ECHOED`；越过的是哪个上限、它有多大，由 `ProbeResult.Failed.pastLimit` 给出（按同一段固定文字认出），界面据此说明，不解析文字（§4.1）。
   - 默认值是估算，没有实测：正常情况下最长的一行是 `response.completed` 或者忽略 `stream:true` 的端点回的整份紧凑 JSON，估计在几 MB 以内；64k 个输出 token 按每个事件只带一个 token 算，整条约 7–15 MB。上限不再放宽是因为 Android 上的内存：正文按每字符 2 字节累积，扩容时新旧数组同时存在，UI 还有一份预览，峰值约为上限的 4–6 倍。
-  - 时间是线性的：找行尾时每个字节只看一次，服务端按单字节分片发送也一样。
+  - 时间是线性的：继续读入时找行尾是增量的，每个字节只看一次，服务端按单字节分片发送也一样；越过上限被拒的那一行，交出它前面的行以后，报错的那次读行会从头再找一遍它的行尾，所以这一行最多看两次，整体仍是线性。
   - 错误体（64 KiB）和模型列表有各自的读取上限，不受这两项影响。
 - blob 按会话存放：每个会话建一个 ChatModel，或者用会话感知的 `BlobSource`，组装时决定。
 
