@@ -22,7 +22,8 @@ import org.robolectric.Shadows.shadowOf
  * left unvisited is not made (COVERED): what the touch reaches there may be what the policy never
  * saw. Another app's window over the left half of the display, read first, holds many nodes; the
  * app's window below holds a "删除" at the point, on the right half. The budget runs out before
- * the app's window, or inside it; a window it just sufficed for is read as any other.
+ * the app's window, or inside it; a window it just sufficed for is read as any other, and so is one
+ * read before the window it ran out in.
  */
 @RunWith(AndroidJUnit4::class)
 class NodeBudgetTouchTest {
@@ -34,30 +35,37 @@ class NodeBudgetTouchTest {
     private val covered = ActionOutcome.Status.StaleRef(StaleReason.COVERED) to 0
     private val made = ActionOutcome.Status.Ok to 1
 
-    /** Another app's window over the left half, holding [count] alike texts under its root. */
-    private fun heavy(count: Int): AccessibilityWindowInfo {
+    /**
+     * Another app's window over the left half, holding [count] alike texts under its root; at
+     * [layer] 5 it is over the app's window and read first, at 0 under it and read after.
+     */
+    private fun heavy(
+        count: Int,
+        layer: Int = 5,
+    ): AccessibilityWindowInfo {
         val area = Rect(0, 0, 500, 2000)
         val root = node("android.widget.FrameLayout", area, OTHER)
         repeat(count) { root.with(node("android.widget.TextView", Rect(0, 0, 500, 100), OTHER) { text = "Item" }) }
-        return window(root, id = 4, layer = 5).also { shadowOf(it).setBoundsInScreen(area) }
+        return window(root, id = 4, layer = layer).also { shadowOf(it).setBoundsInScreen(area) }
     }
 
     private fun delete(): AccessibilityNodeInfo = button("删除", Rect(600, 900, 900, 1100))
 
     /**
-     * Shows [nodes] in the app's window under [heavy] of [count], plans a tap at [point] read at
-     * each detail, and taps there on the same windows: the status and the strokes made.
+     * Shows [nodes] in the app's window with [heavy] of [count] at [layer], plans a tap at [point]
+     * read at each detail, and taps there on the same windows: the status and the strokes made.
      */
     private suspend fun TestScope.tap(
         count: Int,
         vararg nodes: () -> AccessibilityNodeInfo,
+        layer: Int = 5,
     ): List<Pair<ActionOutcome.Status, Int>> =
         SnapshotDetail.entries.map { detail ->
             host.gestures.clear()
             val port = mainPort(host)
-            host.show(*nodes.map { it() }.toTypedArray(), extra = listOf(heavy(count)))
+            host.show(*nodes.map { it() }.toTypedArray(), extra = listOf(heavy(count, layer)))
             val shot = port.snapshot(SnapshotOptions(detail = detail))
-            host.show(*nodes.map { it() }.toTypedArray(), extra = listOf(heavy(count)))
+            host.show(*nodes.map { it() }.toTypedArray(), extra = listOf(heavy(count, layer)))
 
             port.act(UiAction.Tap(point), shot.id, shot.id).status to host.gestures.size
         }
@@ -81,6 +89,14 @@ class NodeBudgetTouchTest {
             val seen = listOf(4, 3).map { left -> tap(ScreenReader.MAX_NODES - left, text, ::delete) }
 
             assertEquals(listOf(List(2) { made }, List(2) { covered }), seen)
+        }
+
+    @Test
+    fun aWindowReadBeforeTheNodeBudgetRanOutIsTouched() =
+        runTest {
+            // The other app's window under the app's one is read after it and takes the rest of the
+            // budget; every node of the app's window was visited.
+            assertEquals(List(2) { made }, tap(ScreenReader.MAX_NODES + 100, ::delete, layer = 0))
         }
 
     private companion object {
