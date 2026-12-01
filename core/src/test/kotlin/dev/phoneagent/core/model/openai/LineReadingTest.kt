@@ -132,6 +132,32 @@ class LineReadingTest {
     }
 
     @Test
+    @Suppress("InjectDispatcher") // Nothing is read; the reply needs some I/O dispatcher.
+    fun `a reply built without a search searches from the offset it is given`() {
+        val response =
+            Response
+                .Builder()
+                .request(Request.Builder().url("http://localhost/").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(Pieces(emptyList()).buffer().asResponseBody())
+                .build()
+        val reply = HttpReply(response, Dispatchers.IO, Redactor.SHAPES_ONLY, ReplyLimits())
+        // Reflection only here: the search a reply uses is private, and no output shows where it starts.
+        val field = HttpReply::class.java.getDeclaredField("lineEnds").apply { isAccessible = true }
+
+        @Suppress("UNCHECKED_CAST")
+        val search = field.get(reply) as (Buffer, Long) -> Long
+        val buffer = Buffer().writeUtf8("a\rb\nc")
+        assertAll(
+            { assertEquals(1L, search(buffer, 0)) },
+            { assertEquals(3L, search(buffer, 2)) },
+            { assertEquals(-1L, search(buffer, 4)) },
+        )
+    }
+
+    @Test
     fun `line ends cut between reads give the lines they gave before`() =
         runTest {
             val cells =
