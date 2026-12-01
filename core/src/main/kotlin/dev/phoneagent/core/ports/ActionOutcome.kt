@@ -130,9 +130,10 @@ public data class ActionOutcome(
          * The touch, at a point or at its center, may land on a window the policy never saw into
          * there, whatever the screen it was planned on showed: one the screen read leaves out or
          * cannot read (another app's accessibility overlay, a status or navigation bar, the
-         * split-screen divider), one the read ran out of nodes to visit in or before, one
-         * holding nothing the policy judged at that point, or, with nothing taking the touch
-         * there, one the read got only in part.
+         * split-screen divider), one the read ran out of nodes to visit in or before, or, the
+         * touch otherwise reaching what each screen showed at its point, one the read got only in
+         * part, whatever takes the touch there (a node it missed may take a touch anywhere in its
+         * window), or one holding nothing the policy judged at that point.
          */
         COVERED(
             "it cannot be confirmed that a touch there would land on window content that was checked",
