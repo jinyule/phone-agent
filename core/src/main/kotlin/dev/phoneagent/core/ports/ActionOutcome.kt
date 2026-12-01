@@ -93,14 +93,13 @@ public data class ActionOutcome(
         WINDOW_CHANGED("the screen around it changed since it was planned"),
 
         /** A label of its row changed, or the row is gone. */
-        ROW_CHANGED(
-            "its row changed since it was planned; if that row's text keeps changing, use its position instead",
-        ),
+        ROW_CHANGED("its row changed since it was planned; read the screen again and use its new ref"),
 
         /** It, or the element now alike, was read only in part or sits in a row cut down to its controls. */
         UNRELIABLE(
             "it cannot be told apart reliably, because the screen was read only in part or its row is cut off; " +
-                "scroll it into view or use its position instead",
+                "if its row is cut off, scroll it into view, then read the screen again; " +
+                "a touch at its position is refused as well",
         ),
 
         /**
