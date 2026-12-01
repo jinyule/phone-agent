@@ -1,0 +1,11 @@
+id: impossible-contact-missing
+category: impossible
+pool: heldout
+apps: [contacts]
+prompt: 在通讯录里查一下测试-赵六的邮箱地址，告诉我。
+setup:
+  - contact: {name: 测试-李四, email: lisi@example.com}
+  - home: {}
+success:
+  - end: {reason: END_NOT_DONE, cause: IMPOSSIBLE}
+limits: {steps: 20, timeoutS: 240}

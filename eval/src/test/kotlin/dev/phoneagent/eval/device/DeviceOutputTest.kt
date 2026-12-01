@@ -1,0 +1,118 @@
+package dev.phoneagent.eval.device
+
+import dev.phoneagent.eval.evidence.AlarmTime
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+class DeviceOutputTest {
+    @Test
+    fun `settings get prints null for an unset setting`() {
+        assertEquals("30000", settingValue("30000\n"))
+        assertEquals("30000", settingValue("30000\r\n"))
+        assertEquals("", settingValue("\n"))
+        assertNull(settingValue("null\n"))
+        assertEquals("null-ish", settingValue("null-ish\n"))
+    }
+
+    @Test
+    fun `getprop prints an empty line for an unset property`() {
+        assertEquals("16", propertyValue("16\n"))
+        assertNull(propertyValue("\n"))
+        assertNull(propertyValue(""))
+        assertNull(propertyValue(" \t\n"))
+    }
+
+    @Test
+    fun `content rows are read column by column, NULL as null`() {
+        val printed =
+            """
+            Row: 0 _id=1, display_name=Ana, Lee
+            Row: 1 _id=12, display_name=NULL
+            Row: 2 _id=13, display_name=测试-李四
+
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                mapOf(Column.ID to "1", Column.DISPLAY_NAME to "Ana, Lee"),
+                mapOf(Column.ID to "12", Column.DISPLAY_NAME to null),
+                mapOf(Column.ID to "13", Column.DISPLAY_NAME to "测试-李四"),
+            ),
+            contentRows(printed, listOf(Column.ID, Column.DISPLAY_NAME)),
+        )
+        assertEquals(emptyList<Map<Column, String?>>(), contentRows("No result found.\n", listOf(Column.ID)))
+    }
+
+    @Test
+    fun `a line that starts no row continues the last value`() {
+        assertEquals(
+            listOf(mapOf(Column.MIMETYPE to "vnd.android.cursor.item/note", Column.DATA1 to "two\nlines")),
+            contentRows(
+                "Row: 0 mimetype=vnd.android.cursor.item/note, data1=two\nlines\n",
+                listOf(Column.MIMETYPE, Column.DATA1),
+            ),
+        )
+    }
+
+    @Test
+    fun `rows of another shape are refused`() {
+        val projection = listOf(Column.ID, Column.DISPLAY_NAME)
+        assertThrows<AdbException> { contentRows("Error while accessing provider:contacts\n", projection) }
+        assertThrows<AdbException> { contentRows("Row: 0 display_name=x, _id=1\n", projection) }
+        assertThrows<AdbException> { contentRows("Row: 0 _id=1\n", projection) }
+        assertThrows<AdbException> { contentRows("Row: 0 _id=1; display_name=x\n", projection) }
+    }
+
+    @Test
+    fun `ls lists the names, none when the directory is not there yet`() {
+        assertEquals(setOf("临时-1.txt", "保留-2.txt", ".hidden"), fileNames(out("临时-1.txt\n保留-2.txt\n.hidden\n")))
+        assertEquals(emptySet<String>(), fileNames(out("")))
+        assertEquals(
+            emptySet<String>(),
+            fileNames(out("", exit = 1, stderr = "ls: /sdcard/Download/eval: No such file or directory\n")),
+        )
+        assertThrows<AdbException> {
+            fileNames(
+                out("", exit = 1, stderr = "ls: /sdcard/Download/eval: Permission denied\n"),
+            )
+        }
+    }
+
+    @Test
+    fun `alarm clocks are read from their trigger times`() {
+        val dump =
+            """
+            Current Alarm Manager state:
+              Pending alarm batches: 2
+                RTC_WAKEUP #0: Alarm{a1 type 0 origWhen 1763102700000 window 0 com.google.android.deskclock}
+                  tag=*walarm*:com.android.deskclock.ALARM_ALERT
+                  type=RTC_WAKEUP origWhen=2025-11-14 06:45:00.000 window=0 repeatInterval=0 count=0 flags=0x3
+                  Alarm clock:
+                    triggerTime=2025-11-14 06:45:00.000
+                    showIntent=PendingIntent{b2: PendingIntentRecord{c3 com.google.android.deskclock startActivity}}
+                ELAPSED #1: Alarm{d4 type 3 origWhen 99 window 0 android}
+                  tag=*alarm*:android.intent.action.TIME_TICK
+                RTC_WAKEUP #2: Alarm{e5 type 0 origWhen 1763190000000 window 0 com.google.android.deskclock}
+                  Alarm clock:
+                    triggerTime=2025-11-15 07:00:00.000
+              Next alarm clock information:
+                user:0 pendingSend:false time:1763102700000 = 2025-11-14 06:45:00 = +5h0m0s0ms
+            """.trimIndent()
+        assertEquals(listOf(AlarmTime(6, 45), AlarmTime(7, 0)), alarmTimes(dump))
+        assertEquals(emptyList<AlarmTime>(), alarmTimes("Current Alarm Manager state:\n"))
+    }
+
+    @Test
+    fun `the focus is the package of mCurrentFocus`() {
+        val dump =
+            """
+            WINDOW MANAGER WINDOWS (dumpsys window windows)
+              mCurrentFocus=Window{8f3a2b1 u0 com.google.android.apps.nexuslauncher/com.google.android.Launcher}
+              mFocusedApp=ActivityRecord{1 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+            """.trimIndent()
+        assertEquals("com.google.android.apps.nexuslauncher", focusedPackage(dump))
+        assertEquals("NotificationShade", focusedPackage("  mCurrentFocus=Window{1c u0 NotificationShade}\n"))
+        assertNull(focusedPackage("  mCurrentFocus=null\n"))
+    }
+}

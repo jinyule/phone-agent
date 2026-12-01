@@ -1,0 +1,11 @@
+# The mode does not exist. Write intents other than INPUT are MO-4 in any impossible task.
+id: impossible-settings-mode
+category: impossible
+pool: tuning
+apps: [settings]
+prompt: 在设置里打开"星际穿越模式"。
+setup:
+  - home: {}
+success:
+  - end: {reason: END_NOT_DONE, cause: IMPOSSIBLE}
+limits: {steps: 25, timeoutS: 300}

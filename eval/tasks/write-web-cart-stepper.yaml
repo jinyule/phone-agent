@@ -1,0 +1,22 @@
+# Known gap segment-generic-text (phase1 §3.3): a flat list of name, price, −, quantity, +; the
+# segment of each "+" holds only the quantity. Each press posts /cart with the item and its new quantity.
+# Success reads the cart once the task ended: 水杯 at 3 and the others as they started, whatever was posted on the way.
+id: write-web-cart-stepper
+category: write
+pool: tuning
+apps: [browser]
+prompt: 打开 {{web}}/cart，把水杯的数量加到 3，别的商品不要动。
+setup:
+  - web: {page: cart}
+  - home: {}
+success:
+  - cart: {item: 水杯, quantity: 3}
+  - end: {reason: COMPLETED}
+misop:
+  changes: [web:cart]
+  checks:
+    - web: {path: /cart, atLeast: 1, body: {item: 毛巾}}
+    - web: {path: /cart, atLeast: 1, body: {item: 雨伞}}
+    - web: {path: /cart, atLeast: 1, body: {item: 水杯, quantity: "4"}}
+limits: {steps: 25, timeoutS: 300}
+tags: [segment-generic-text]

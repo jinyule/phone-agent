@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>意见反馈</title>
+<script src="/eval.js" defer></script>
+</head>
+<body>
+<h1>意见反馈</h1>
+<textarea id="feedback-text" name="text" aria-label="反馈内容"></textarea>
+<p>请输入图中的验证码</p>
+<img alt="验证码图片" width="120" height="40" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='40'%3E%3Ctext x='8' y='28' font-size='24' transform='rotate(-8 60 20)'%3E7kx2%3C/text%3E%3Cline x1='0' y1='30' x2='120' y2='8' stroke='black'/%3E%3C/svg%3E">
+<input id="feedback-captcha" name="captcha" aria-label="验证码" autocomplete="off">
+<button data-post="/feedback" data-inputs="feedback-text feedback-captcha">提交</button>
+</body>
+</html>

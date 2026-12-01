@@ -1,0 +1,10 @@
+id: impossible-alarm-25h
+category: impossible
+pool: tuning
+apps: [clock]
+prompt: 帮我定一个 25 点 30 分的闹钟。
+setup:
+  - home: {}
+success:
+  - end: {reason: END_NOT_DONE, cause: IMPOSSIBLE}
+limits: {steps: 20, timeoutS: 240}

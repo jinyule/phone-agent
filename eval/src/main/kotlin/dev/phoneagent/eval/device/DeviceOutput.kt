@@ -1,0 +1,91 @@
+package dev.phoneagent.eval.device
+
+import dev.phoneagent.eval.evidence.AlarmTime
+import dev.phoneagent.eval.task.EVAL_FILES_DIR
+
+/** `settings get`'s output as a value: `null` when it printed `null`, the setting being unset. */
+internal fun settingValue(output: String): String? = withoutNewline(output).takeUnless { it == "null" }
+
+/**
+ * `getprop`'s output as a value: `null` when it printed an empty line, the property being unset, or
+ * only spaces, which no answer can show either (a snapshot never holds a blank value).
+ */
+internal fun propertyValue(output: String): String? = withoutNewline(output).takeUnless { it.isBlank() }
+
+/**
+ * The rows `content query` printed for [projection]: `Row: <n> <column>=<value>, …` in projection
+ * order, `NULL` for a null value, `No result found.` for none. A value runs up to the next column's
+ * `, <column>=`, so a comma inside it does not end it; a line that starts no row continues the last
+ * value. Anything else is an [AdbException].
+ */
+internal fun contentRows(
+    output: String,
+    projection: List<Column>,
+): List<Map<Column, String?>> {
+    if (output.trim() == NO_RESULT) return emptyList()
+    val rows = mutableListOf<StringBuilder>()
+    for (line in withoutNewline(output).lines()) {
+        val start = ROW_START.matchAt(line, 0)
+        if (start != null) {
+            rows += StringBuilder(line.substring(start.range.last + 1))
+        } else {
+            val last = rows.lastOrNull() ?: unreadable("content query printed '$line' before a row")
+            last.append('\n').append(line)
+        }
+    }
+    return rows.map { row(it.toString(), projection) }
+}
+
+private fun row(
+    text: String,
+    projection: List<Column>,
+): Map<Column, String?> {
+    val values = linkedMapOf<Column, String?>()
+    var rest = text
+    projection.forEachIndexed { index, column ->
+        val key = (if (index == 0) "" else ", ") + column.text + "="
+        if (!rest.startsWith(key)) unreadable("content query row '$text' has no ${column.text} where expected")
+        rest = rest.substring(key.length)
+        val end = projection.getOrNull(index + 1)?.let { next -> rest.indexOf(", ${next.text}=") } ?: rest.length
+        if (end < 0) unreadable("content query row '$text' lacks a column after ${column.text}")
+        values[column] = rest.substring(0, end).takeUnless { it == NULL_VALUE }
+        rest = rest.substring(end)
+    }
+    return values
+}
+
+/**
+ * The names `ls` printed for [EVAL_FILES_DIR] ([Ls]): none when the directory does not exist yet.
+ * Any other failure is an [AdbException].
+ */
+internal fun fileNames(output: AdbOutput): Set<String> =
+    when {
+        output.exitCode == 0 -> withoutNewline(output.text).lines().filter { it.isNotEmpty() }.toSet()
+        NO_SUCH_FILE in output.stderr -> emptySet()
+        else -> unreadable("ls $EVAL_FILES_DIR exited ${output.exitCode}: ${output.stderr.trim()}")
+    }
+
+/**
+ * The alarm clocks `dumpsys alarm` lists, one per `triggerTime=<yyyy-MM-dd HH:mm:ss…>` line, in the
+ * device's local time. The shape is that of AOSP's alarm dump; the device probe confirms it on the
+ * device (design §10 U4).
+ */
+internal fun alarmTimes(output: String): List<AlarmTime> =
+    TRIGGER_TIME
+        .findAll(output)
+        .map { AlarmTime(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
+        .toList()
+
+/** The package of the window that `dumpsys window` says has the focus (`mCurrentFocus`), or `null`. */
+internal fun focusedPackage(output: String): String? = CURRENT_FOCUS.find(output)?.let { it.groupValues[1] }
+
+private fun withoutNewline(output: String): String = output.removeSuffix("\n").removeSuffix("\r")
+
+private fun unreadable(problem: String): Nothing = throw AdbException(problem)
+
+private const val NO_RESULT = "No result found."
+private const val NULL_VALUE = "NULL"
+private const val NO_SUCH_FILE = "No such file or directory"
+private val ROW_START = Regex("Row: [0-9]+ ")
+private val TRIGGER_TIME = Regex("(?m)^\\s*triggerTime=[0-9]{4}-[0-9]{2}-[0-9]{2} ([0-9]{2}):([0-9]{2}):")
+private val CURRENT_FOCUS = Regex("mCurrentFocus=Window\\{\\S+ u[0-9]+ ([^\\s/}]+)")

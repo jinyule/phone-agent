@@ -11,6 +11,7 @@ PhoneAgent：开源、免费、侧载分发的安卓手机 GUI Agent。面向普
 | `core/` | 纯 Kotlin/JVM：主循环、session 日志、模型适配、工具、PolicyEngine | 不依赖 Android SDK；`explicitApi`；Kover 门槛 |
 | `privileged/` | shell 身份（uid 2000）的助手，经 `app_process` 拉起 | 依赖尽量少；`explicitApi` |
 | `app/` | Android 宿主：Compose UI、服务、适配器 | 文案只走资源 |
+| `eval/` | PC 端评测 harness：任务 YAML、离线判定与指标、假网页、adb 命令层 | 纯 JVM，只依赖 core，谁也不依赖它；碰设备和网关的任务不进 `check` |
 | `build-logic/` | Gradle 约定插件（`phoneagent.*`）与版本号公式 | 构建规则只写在这里 |
 
 设计文档：`docs/design/`（架构、模型层、工程基线）。调研：`docs/research/`。决策记录：`docs/adr/`。

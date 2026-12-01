@@ -104,8 +104,9 @@ class RootConventionPlugin : Plugin<Project> {
     }
 
     /**
-     * `verifyRegexPortability` (part of `check`): every regex in shipped code reads text the same on
-     * the JVM, where tests run, and on Android ([RegexPortability]). Test sources run on the JVM only.
+     * `verifyRegexPortability` (part of `check`): every regex in shipped code ([shippedSources]) reads
+     * text the same on the JVM, where tests run, and on Android ([RegexPortability]). Test sources run
+     * on the JVM only.
      */
     private fun Project.configureRegexPortability() {
         val config = layout.projectDirectory.dir("config/regex-portability")
@@ -113,7 +114,7 @@ class RootConventionPlugin : Plugin<Project> {
             tasks.register<VerifyRegexPortabilityTask>("verifyRegexPortability") {
                 description = "Fails when a regex in shipped code uses a construct Android reads differently."
                 group = "verification"
-                sources.from(sourceTree(*SHIPPED_SOURCES))
+                sources.from(shippedSources())
                 root.set(layout.projectDirectory)
                 exceptions.set(config.file("exceptions.txt"))
                 canary.set(config.file("canary/Canary.kt"))
@@ -125,8 +126,24 @@ class RootConventionPlugin : Plugin<Project> {
     }
 }
 
+/**
+ * Kotlin sources under the root directory that run on a device: every module's main code and its
+ * build-type variants ([SHIPPED_SOURCES]), except the modules in [PC_ONLY_MODULES]. [EVAL_PATH] runs
+ * only on the PC's JVM, and since nothing may depend on it ([ModuleBoundariesPlugin], phase1 §2.1)
+ * none of its code reaches an APK: its regexes never run on Android.
+ */
+internal fun Project.shippedSources(): ConfigurableFileTree =
+    fileTree(rootDir) {
+        include(*SHIPPED_SOURCES)
+        exclude(PRUNED_DIRECTORIES)
+        exclude(PC_ONLY_MODULES.map { it.removePrefix(":").replace(':', '/') + "/**" })
+    }
+
 /** Kotlin sources that run on a device: every module's main code and its build-type variants. */
 private val SHIPPED_SOURCES = arrayOf("*/src/main/**/*.kt", "*/src/debug/**/*.kt", "*/src/release/**/*.kt")
+
+/** Projects whose code never runs on a device, by Gradle path. */
+private val PC_ONLY_MODULES = listOf(EVAL_PATH)
 
 /** Generated or tool-owned directories that formatting never looks into. */
 private val PRUNED_DIRECTORIES = listOf("**/build/**", "**/.gradle/**", "**/.kotlin/**", ".git/**")
