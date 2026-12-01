@@ -128,8 +128,8 @@ class ToolServerServiceTest {
         awaitUntil("listening shown") { text() == listeningText() }
         val served = requireNotNull(slot.served) { "the computer's tasks are served" }
         service.again(ToolServerService.ACTION_PAUSE)
-        awaitUntil("paused shown, was ${text()}") { text() == pausedText() }
-        assertEquals(ServerState.Listening(port, paused = true), hub.state.value)
+        assertEquals("paused once the main looper ran", ServerState.Listening(port, paused = true), hub.state.value)
+        assertEquals(pausedText(), text())
         assertSame("still the tasks served", served, slot.served)
         assertEquals(listOf(allow(), turnOff()), actions())
     }
