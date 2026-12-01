@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -463,9 +464,11 @@ class LoopbackServerTest {
             val waiting = async { server.await() }
             advanceTimeBy(9.seconds)
             connection.send(good)
-            assertEquals("the-code", authorized(withTimeout(20.seconds) { waiting.await() }).code)
-            assertEquals(9_000L, writeFrom, "the head came in 9 s after the accept")
+            // Bounded past the write's own 25 s: an answer never cut fails the time check below.
+            val outcome = withTimeoutOrNull(40.seconds) { waiting.await() }
             assertEquals(10_000L, currentTime, "cut at the accept's deadline, not 10 s after the write began")
+            assertEquals("the-code", outcome?.let { authorized(it).code })
+            assertEquals(9_000L, writeFrom, "the head came in 9 s after the accept")
             assertEquals("", connection.written)
             assertTrue(connection.closed)
             assertTrue(listener.closed)
