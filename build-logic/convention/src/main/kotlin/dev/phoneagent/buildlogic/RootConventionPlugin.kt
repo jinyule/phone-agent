@@ -11,6 +11,7 @@ import org.gradle.kotlin.dsl.register
 /**
  * Root project: repository-wide formatting (Spotless + ktlint), the detekt canary, which proves
  * the detekt configuration still rejects each rule we rely on, and the regex portability check.
+ * Formatting and detekt tasks never run at the same time ([InJvmIntellijLock]).
  */
 class RootConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -51,6 +52,7 @@ class RootConventionPlugin : Plugin<Project> {
                 endWithNewline()
             }
         }
+        spotlessHoldsInJvmIntellijLock()
     }
 
     /**
@@ -67,6 +69,7 @@ class RootConventionPlugin : Plugin<Project> {
 
     private fun Project.configureDetektCanary() {
         pluginManager.apply("dev.detekt")
+        detektHoldsInJvmIntellijLock()
         val canaryClasspath =
             configurations.register("detektCanaryClasspath") {
                 isCanBeConsumed = false

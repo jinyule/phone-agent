@@ -308,7 +308,7 @@ core/src/test/resources/sessions/<scenario>/
 |---|---|---|
 | Gradle 约定插件 | ✅ `phoneagent.root / kotlin.jvm / android.application / android.library / quality / coverage` | `build-logic/convention` |
 | 版本号公式与单测 | ✅ | `AppVersion.kt`、`AppVersionTest` |
-| 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors | `config/detekt/` |
+| 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors。ktlint、detekt 和 Android lint（AGP 默认在进程内跑 lint）都在 Gradle JVM 里启动 IntelliJ。ktlint 启动时把 JVM 级的 `idea.config.path` 设成临时值，原来为空就再清掉；detekt 和 lint 只在它为空时才设置，稍后再读一次。清空落在这两步之间时，detekt 报 "Could not find installation home path"，lint 报 "Could not find the installation home path"；之后复用同一个类加载器里 `PluginEnabler` 的任务都报它初始化失败。所以下面这些任务按类型共用一个 `maxParallelUsages = 1` 的 BuildService，不同时跑：Spotless 跑 ktlint 的任务（格式化、diagnose），detekt 的三个任务类型，AGP 交给 lint 执行的任务（分析；报告、修复和基线；库模块的注解提取）。已知限制：Kotlin 编译退回进程内执行时（显式 in-process，或连不上 Kotlin daemon 时的回退）也可能读写这个属性，这把锁不管；本构建默认用 daemon 编译 | `config/detekt/`、`InJvmIntellijLock.kt` |
 | "至少一个会被拒绝的反例" | ✅ `verifyDetektCanary`；手动验证过 explicitApi、Kover 两条规则、detekt 在真实模块里都会拦截。Android 模块的 detekt 类型解析要带上本模块 javac 的输出（AIDL 生成的 Java 只作为 Kotlin 的源码出现，不在编译任务的 libraries 里）；`:privileged:verifyDetektCanary` 在这一点失效时报错 | `config/detekt/canary/`、`config/detekt/canary-aidl/`、`AndroidConventions.kt` |
 | Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent/protocol 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
 | 依赖可复现 | ✅ 校验文件 + 禁止动态版本 | `gradle/verification-metadata.xml` |
