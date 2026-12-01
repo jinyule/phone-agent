@@ -92,13 +92,13 @@ internal class Touch(
  * same point are both judged, the strictest verdict holding. A point where no screen, nor the
  * fresh read at that screen's detail, shows any element is empty, and the touch there is made:
  * the policy judged an empty point, on a window the read walked missing no node. A touch that may
- * go to a window the read did not walk is refused before (COVERED); so is one at a point where
- * nothing takes the touch on the fresh read, on a window it read in part ([TreeRead.partial]: a
- * node deeper than [ScreenReader.MAX_DEPTH], one the node budget left, or a child that could not
- * be read), whatever is judged there in their stead, as what takes the touch there may be a node
- * the read missed; and so is one where an element that takes the touch has a node the read missed
- * below it ([ReadElement.missedBelow]): the touch goes to the deepest view that takes it, which may
- * be that node. Where other elements take it, the checks above hold as on any window.
+ * go to a window the read did not walk is refused before (COVERED); so is one, once the checks
+ * above hold, going to a window the read got only in part ([TreeRead.partial]: a node deeper than
+ * [ScreenReader.MAX_DEPTH], one the node budget left, or a child that could not be read), whatever
+ * the read got at its point: the node the read missed may take a touch anywhere in its window, as
+ * neither its bounds nor its parent's bound where (a virtual tree, a TouchDelegate). A press by
+ * ref the element of which takes the click is made through accessibility, not checked here, and
+ * is made there as anywhere.
  */
 internal object PointCheck {
     /**
@@ -139,7 +139,7 @@ internal object PointCheck {
             window?.keyboard == true -> StaleReason.KEYBOARD
             windows.any { covered(it, touch.pixel) } -> StaleReason.COVERED
             !holds -> StaleReason.MOVED
-            read.missedAt(window, now) -> StaleReason.COVERED
+            window != null && window.id in read.partial -> StaleReason.COVERED
             !fromWindow -> StaleReason.COVERED
             else -> null
         }

@@ -1,10 +1,17 @@
 package dev.phoneagent.app.adapters.screen
 
 import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Button
+import android.widget.FrameLayout
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
@@ -15,16 +22,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * A tap at a point where nothing takes the touch, on a window the read got only in part (a node
- * deeper than [ScreenReader.MAX_DEPTH], or a child the read could not get): what takes the touch
- * there may be the node the read missed, so the tap is not made (COVERED), whatever is judged at
- * that point in its stead; so is one where an element that takes the touch has a node the read
- * missed below it, which the touch may reach. Where another element of reliable identity takes the
- * touch, the tap is checked as on any window; one of unreliable identity is refused by the pairing
- * (MOVED). Each cell gives the outcome at [SnapshotDetail.BRIEF], then at [SnapshotDetail.FULL].
+ * A touch on a window the read got only in part (a node deeper than [ScreenReader.MAX_DEPTH], one
+ * the node budget left, or a child the read could not get): the node the read missed may take a
+ * touch anywhere in its window, as neither its bounds nor its parent's bound where (a virtual
+ * tree, a TouchDelegate), so no gesture is made there (COVERED), whatever the read got at the
+ * point; a touch the pairing refuses is MOVED first. A press by ref the element of which takes the
+ * click is made through accessibility, as anywhere. A touch going to another window, read whole,
+ * is checked as on any window. Each cell gives the outcome at [SnapshotDetail.BRIEF], then at
+ * [SnapshotDetail.FULL].
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [UnreadableChildShadow::class])
@@ -146,10 +155,10 @@ class PartialReadTouchTest {
     }
 
     @Test
-    fun inAWindowWithAListRowTheReadCouldNotFinishOnlyTheButtonsItReadWholeAreTapped() =
+    fun inAWindowWithAListRowTheReadCouldNotFinishNoGestureIsMade() =
         runTest {
-            // The first row's "删除" and the "设置" are taken by the pairing; at the second row's
-            // "删除", only the list is judged at BRIEF (no touch, COVERED), at FULL the row too, of
+            // The first row's "删除" and the "设置" are taken by the pairing, yet the lost "删除"
+            // may take a touch anywhere in the window; at the lost one, FULL judges the row too, of
             // unreliable identity (MOVED); below the list nothing is there.
             val firstDelete = Target.Point(825, 150)
             val settings = Target.Point(500, 900)
@@ -160,7 +169,7 @@ class PartialReadTouchTest {
 
                 assertEquals(
                     "unreadable=$unreadable",
-                    listOf(List(2) { made }, List(2) { made }, listOf(covered, moved), List(2) { covered }),
+                    listOf(List(2) { covered }, List(2) { covered }, listOf(covered, moved), List(2) { covered }),
                     seen,
                 )
             }
@@ -258,4 +267,191 @@ class PartialReadTouchTest {
 
             assertEquals(List(2) { made }, seen)
         }
+
+    /**
+     * Plans on [windows] at each detail, reads them again and makes the tap [target] picks on the
+     * plan: the status and the strokes made, for each detail.
+     */
+    private suspend fun TestScope.tapOn(
+        windows: () -> List<AccessibilityWindowInfo>,
+        target: (ScreenSnapshot) -> Target,
+    ): List<Pair<ActionOutcome.Status, Int>> =
+        SnapshotDetail.entries.map { detail ->
+            host.gestures.clear()
+            val port = mainPort(host)
+            host.windows = mapOf(0 to windows())
+            val shot = port.snapshot(SnapshotOptions(detail = detail))
+            host.windows = mapOf(0 to windows())
+            port.act(UiAction.Tap(target(shot)), shot.id, shot.id).status to host.gestures.size
+        }
+
+    /**
+     * A "删除" at [at] the read misses: one it cannot read, or one at the end of a chain on
+     * [chainBox] deeper than the read goes.
+     */
+    private fun missed(
+        unreadable: Boolean,
+        at: Rect,
+        chainBox: Rect = at,
+    ): AccessibilityNodeInfo {
+        if (unreadable) return button("删除", at).also { it.viewIdResourceName = UNREADABLE }
+        var top = button("删除", at, viewId = "del")
+        repeat(ScreenReader.MAX_DEPTH + 5) { top = node("android.view.View", chainBox).with(top) }
+        return top
+    }
+
+    private fun list(
+        bounds: Rect,
+        vararg rows: AccessibilityNodeInfo,
+    ): AccessibilityNodeInfo =
+        node("androidx.recyclerview.widget.RecyclerView", bounds) {
+            isScrollable = true
+            collectionInfo = AccessibilityNodeInfo.CollectionInfo(-1, 1, false)
+        }.with(*rows)
+
+    private fun group(
+        bounds: Rect,
+        vararg children: AccessibilityNodeInfo,
+    ): AccessibilityNodeInfo = node("android.widget.FrameLayout", bounds).with(*children)
+
+    private val rowCorner = Rect(20, 20, 400, 180)
+
+    /**
+     * A page holding [saved] on [box], then a list over the display of one row in the top-left
+     * corner, away from [point], holding a "删除" on [box] the read misses ([missed]), drawn after
+     * [saved] and so over it; then [extra]. The list keeps what the read lost to its row: [saved]
+     * is of reliable identity, and paired.
+     */
+    private fun siblingPage(
+        unreadable: Boolean,
+        saved: AccessibilityNodeInfo = button("保存", box, viewId = "save"),
+        vararg extra: AccessibilityNodeInfo,
+    ): AccessibilityNodeInfo {
+        val row = group(rowCorner, node("android.widget.TextView", rowCorner) { text = "Row" }, missed(unreadable, box))
+        return group(GEOMETRY.pixels, saved, list(GEOMETRY.pixels, row), *extra)
+    }
+
+    @Test
+    fun aButtonTheReadGotUnderAMissedNodeOfAnotherBranchGetsNoGesture() =
+        runTest {
+            for (unreadable in listOf(false, true)) {
+                val seen = tapOn({ listOf(window(siblingPage(unreadable))) }) { point }
+
+                assertEquals("unreadable=$unreadable", List(2) { covered }, seen)
+            }
+        }
+
+    @Test
+    fun aChildTheReadCouldNotGetIsTakenToLieAnywhereInItsWindow() =
+        runTest {
+            // Its parent, the row, lies away from the point; laid out as views, the "删除" drawn
+            // over the "保存" takes the touch made there.
+            val pixel = GEOMETRY.toPixel(point)
+            assertFalse(rowCorner.contains(pixel.x.toInt(), pixel.y.toInt()))
+            assertEquals(listOf("删除"), downsAt(pixel, "保存", "删除"))
+
+            assertEquals(List(2) { covered }, tapOn({ listOf(window(siblingPage(unreadable = true))) }) { point })
+        }
+
+    @Test
+    fun aRefPressedAtItsCenterOverAMissedNodeGetsNoGesture() =
+        runTest {
+            // The "标签" takes no click, nor does anything above it: it is pressed at its center.
+            for (unreadable in listOf(false, true)) {
+                val page = {
+                    val label = node("android.widget.TextView", box) { text = "标签" }
+                    listOf(window(siblingPage(unreadable, button("保存", box, viewId = "save"), label)))
+                }
+
+                assertEquals(
+                    "unreadable=$unreadable",
+                    List(2) { covered },
+                    tapOn(page) { shot -> Target.Ref(shot.elements.single { it.name == "标签" }.ref) },
+                )
+            }
+        }
+
+    @Test
+    fun aMissedChildOutsideItsVirtualParentGetsNoGestureAtItsPlace() =
+        runTest {
+            // The parent the read got lies away from the point; its host, a row, holds both.
+            val parentBox = Rect(0, 800, 300, 850)
+            for (unreadable in listOf(false, true)) {
+                val page = {
+                    val lost = missed(unreadable, box, chainBox = parentBox)
+                    val parent = node("android.view.View", parentBox).with(lost)
+                    val rows = list(GEOMETRY.pixels, group(Rect(0, 800, 1000, 1200), parent))
+                    listOf(window(group(GEOMETRY.pixels, button("保存", box, viewId = "save"), rows)))
+                }
+
+                assertEquals("unreadable=$unreadable", List(2) { covered }, tapOn(page) { point })
+            }
+        }
+
+    @Test
+    fun aButtonTheReadGotPressedByItsRefIsStillClicked() =
+        runTest {
+            for (unreadable in listOf(false, true)) {
+                val saved = button("保存", box, viewId = "save")
+                val page = siblingPage(unreadable, saved)
+
+                val seen =
+                    tapOn({ listOf(window(page)) }) { shot -> Target.Ref(shot.elements.single { it.name == "保存" }.ref) }
+
+                assertEquals("unreadable=$unreadable", List(2) { ActionOutcome.Status.Ok to 0 }, seen)
+                assertEquals(List(2) { AccessibilityNodeInfo.ACTION_CLICK }, saved.log.ids)
+            }
+        }
+
+    @Test
+    fun aWholeWindowOverOneReadInPartIsTappedWhereItTakesTheTouch() =
+        runTest {
+            // Below, a clickable holder lies at the point, a node it holds missed away from it.
+            val windows = {
+                val upper = window(group(GEOMETRY.pixels, button("上层", box, viewId = "upper")), id = 4, layer = 2)
+                shadowOf(upper).setBoundsInScreen(Rect(0, 0, 1000, 1040))
+                val lost = button("删除", Rect(50, 1300, 200, 1400)).also { it.viewIdResourceName = UNREADABLE }
+                val row = group(box, node("android.widget.TextView", box) { text = "Caption" }, lost)
+                val holder =
+                    group(box, list(GEOMETRY.pixels, row)).also {
+                        it.isClickable = true
+                        it.contentDescription = "Holder"
+                    }
+                val lower = window(group(GEOMETRY.pixels, list(GEOMETRY.pixels, holder)), id = 8)
+                shadowOf(lower).setBoundsInScreen(Rect(0, 1040, 1000, 2000))
+                listOf(upper, lower)
+            }
+
+            assertEquals(List(2) { made }, tapOn(windows) { point })
+        }
+
+    /**
+     * Who gets the down of a touch at [pixel] among views named [names], laid out on [box] in this
+     * order, each drawn over the one before, as the platform dispatches it.
+     */
+    private fun downsAt(
+        pixel: PixelPoint,
+        vararg names: String,
+    ): List<String> {
+        val root = FrameLayout(ApplicationProvider.getApplicationContext())
+        val downs = ArrayList<String>()
+        for (name in names) {
+            val view = Button(root.context)
+            view.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) downs += name
+                true
+            }
+            val params = FrameLayout.LayoutParams(box.width(), box.height())
+            params.leftMargin = box.left
+            params.topMargin = box.top
+            root.addView(view, params)
+        }
+        val exact = { size: Int -> View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY) }
+        root.measure(exact(GEOMETRY.width), exact(GEOMETRY.height))
+        root.layout(0, 0, GEOMETRY.width, GEOMETRY.height)
+        val down = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, pixel.x, pixel.y, 0)
+        root.dispatchTouchEvent(down)
+        down.recycle()
+        return downs
+    }
 }

@@ -43,8 +43,6 @@ internal class NodePlace(
  * @property place where it sits in the read.
  * @property brief whether [SnapshotDetail.BRIEF] shows it.
  * @property identity who it is, for carrying and re-matching refs.
- * @property missedBelow whether the read missed a node below it: one deeper than
- *   [ScreenReader.MAX_DEPTH], one the node budget left, or a child that could not be read.
  */
 internal class ReadElement(
     val element: UiElement,
@@ -52,7 +50,6 @@ internal class ReadElement(
     val place: NodePlace,
     val brief: Boolean,
     val identity: ElementIdentity,
-    val missedBelow: Boolean = false,
 ) {
     /** The node to act on. */
     val node: AccessibilityNodeInfo get() = target.node
@@ -107,7 +104,8 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * @property partial ids of the content windows of the display some node of which the read did not
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
  *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
- *   elements the read did get are paired as any other.
+ *   elements the read did get are paired, and pressed by ref, as any other; no gesture is made on
+ *   it ([PointCheck]).
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
@@ -204,21 +202,6 @@ internal class TreeRead(
 
     /** Ids of the windows read in part ([WindowFacts.partial]). */
     val partial: Set<Int> get() = windows.partial
-
-    /**
-     * Whether what takes a touch may be a node this read missed: none of its elements takes it
-     * ([takers], their indices, is empty) on [window], the one it goes to, read in part; or one of
-     * [takers] has a missed node below it ([ReadElement.missedBelow]).
-     */
-    fun missedAt(
-        window: TouchWindow?,
-        takers: List<Int>,
-    ): Boolean =
-        if (takers.isEmpty()) {
-            window != null && window.id in partial
-        } else {
-            takers.any { elements[it].missedBelow }
-        }
 
     /**
      * Every window a touch may land on, top-most first, the soft keyboard and this app's own
@@ -457,9 +440,6 @@ internal object ScreenReader {
             var depth = 0
             var cut = false
 
-            /** A node below it was not walked ([missed]). */
-            var missedBelow = false
-
             /** For a child of a list, as [Identities.Loss.clipped]. */
             var clipped = false
 
@@ -504,7 +484,7 @@ internal object ScreenReader {
         ) {
             val spent = visited >= MAX_NODES
             if (treeDepth > MAX_DEPTH || spent) {
-                markMissed()
+                missed++
                 if (spent) unvisited++
                 markCut()
                 return
@@ -543,7 +523,7 @@ internal object ScreenReader {
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
                 if (child == null) {
-                    markMissed()
+                    missed++
                     markUnread()
                 } else {
                     visit(child, childPlace, me)
@@ -551,12 +531,6 @@ internal object ScreenReader {
             }
             treeDepth--
             path.removeAt(path.lastIndex)
-        }
-
-        /** A node below the nodes being visited was not walked: it counts in [missed], and they all miss it. */
-        private fun markMissed() {
-            missed++
-            for (i in path) walked[i].missedBelow = true
         }
 
         /**
@@ -600,16 +574,10 @@ internal object ScreenReader {
                     },
                 )
             val ofKept = arrayOfNulls<ElementIdentity>(kept.size)
-            val missedBelow = BooleanArray(kept.size)
-            walked.forEachIndexed { i, node ->
-                node.kept?.let {
-                    ofKept[it] = identities[i]
-                    missedBelow[it] = node.missedBelow
-                }
-            }
+            walked.forEachIndexed { i, node -> node.kept?.let { ofKept[it] = identities[i] } }
             val elements =
                 kept.mapIndexed { i, k ->
-                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]), missedBelow[i])
+                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]))
                 }
             val nodes = walked.mapIndexed { i, w -> ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept) }
             return elements to nodes
