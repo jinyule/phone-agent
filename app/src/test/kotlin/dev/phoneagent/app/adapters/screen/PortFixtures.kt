@@ -62,6 +62,7 @@ internal class TestSystem : ScreenSystem {
     override fun start(
         intent: Intent,
         displayId: Int,
+        cold: Boolean,
     ): StartResult = StartResult.Started
 }
 

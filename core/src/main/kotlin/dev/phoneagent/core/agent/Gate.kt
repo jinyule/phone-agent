@@ -36,8 +36,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * without a screen is the policy's decision, never the runtime's. Allow runs it; Refuse and
  * HandOff end as such. A hand-off whose move failed never ran, and the turn goes on: as REFUSED
  * with [LoopTexts.handoffFailed] when handOff returned NOT_TAKEN_BACK or FAILED, as ERROR with it
- * when handOff threw; either gets [LoopTexts.screenUnknown] too when no screen was read after the
- * handoff (never, when handOff threw). A new Confirm (the screen changed under the approval) is
+ * when handOff threw; NOT_TAKEN_BACK then gets where the app is ([notTakenBackNote], added with the
+ * call's other notes), and either gets [LoopTexts.screenUnknown] too when no screen was read after
+ * the handoff (never, when handOff threw). A new Confirm (the screen changed under the approval) is
  * shown again, at most [LoopConfig.maxReconfirmations] times per call, after which the call is
  * refused and the model told to observe and try again.
  *

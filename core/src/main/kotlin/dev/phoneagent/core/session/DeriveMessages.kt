@@ -138,6 +138,7 @@ private fun visibleOf(event: SessionEvent): Visible? =
         is QuestionAnswered,
         is HandoffStarted,
         is HandoffEnded,
+        is HandoffMoved,
         is PromptWithdrawn,
         is CompactionStarted,
         is CompactionEnded,

@@ -6,6 +6,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.Direction
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -45,7 +47,7 @@ class ActuatorTest {
         displayId: Int = 0,
         injector: InputInjector? = null,
         ownAt: (PixelPoint) -> Boolean = { false },
-    ) = Actuator(host, displayId, GEOMETRY, timings, injector, ownAt)
+    ) = Actuator(host, SurfaceRef(displayId, SurfaceKind.MAIN), GEOMETRY, timings, injector, ownAt)
 
     /** A display that never changes, on a clock that stands still. */
     private val unchanged =

@@ -1,0 +1,263 @@
+package dev.phoneagent.app.helper
+
+import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.os.Bundle
+import android.os.DeadObjectException
+import android.view.Surface
+import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.PrivilegedError
+import dev.phoneagent.privileged.PrivilegedProtocol
+import dev.phoneagent.privileged.ProbeKeys
+import dev.phoneagent.privileged.handoff.AppBuild
+import dev.phoneagent.privileged.handoff.HandoffBundles
+import dev.phoneagent.privileged.handoff.HandoffContract
+import dev.phoneagent.privileged.handoff.HandoffNonces
+import dev.phoneagent.privileged.handoff.HelperOffer
+import dev.phoneagent.privileged.handoff.NonceSlots
+import dev.phoneagent.privileged.handoff.NonceStore
+import dev.phoneagent.privileged.handoff.Nonces
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class HelperCoreTest {
+    private val surface = Surface(SurfaceTexture(0))
+
+    private fun probeReply(
+        ok: Boolean,
+        steps: Array<String?>?,
+        results: Array<String?>?,
+    ): Bundle =
+        Bundle().apply {
+            putBoolean(ProbeKeys.OK, ok)
+            steps?.let { putStringArray(ProbeKeys.STEPS, it) }
+            results?.let { putStringArray(ProbeKeys.RESULTS, it) }
+        }
+
+    @Test
+    fun aProbeReplyListsItsStepsAndTheFailedOnes() {
+        val report =
+            ProbeReport.of(
+                probeReply(
+                    ok = false,
+                    steps = arrayOf(ProbeKeys.Step.DISPLAY, ProbeKeys.Step.INPUT, null),
+                    results = arrayOf(ProbeKeys.RESULT_OK, "injectInputEvent refused", null),
+                ),
+            )
+
+        assertFalse(report.ok)
+        assertEquals(
+            listOf(
+                ProbeKeys.Step.DISPLAY to ProbeKeys.RESULT_OK,
+                ProbeKeys.Step.INPUT to "injectInputEvent refused",
+                "unnamed step" to "no result",
+            ),
+            report.steps,
+        )
+        assertEquals(listOf("input: injectInputEvent refused", "unnamed step: no result"), report.failures)
+    }
+
+    @Test
+    fun aProbeReplyThatPassesIsOk() {
+        val report =
+            ProbeReport.of(probeReply(true, arrayOf(ProbeKeys.Step.DISPLAY), arrayOf(ProbeKeys.RESULT_OK)))
+
+        assertTrue(report.ok)
+        assertEquals(emptyList<String>(), report.failures)
+    }
+
+    @Test
+    fun aProbeReplyWithoutMatchingArraysIsNotOkWhateverItsFlagSays() {
+        val replies =
+            listOf(
+                probeReply(true, null, arrayOf(ProbeKeys.RESULT_OK)),
+                probeReply(true, arrayOf(ProbeKeys.Step.DISPLAY), null),
+                probeReply(true, arrayOf(ProbeKeys.Step.DISPLAY), arrayOf(ProbeKeys.RESULT_OK, ProbeKeys.RESULT_OK)),
+                Bundle(),
+            )
+        val reports = replies.map(ProbeReport::of)
+
+        assertEquals(listOf(false, false, false, false), reports.map { it.ok })
+        reports.forEach {
+            assertEquals(listOf("reply: the helper's probe reply has no matching steps and results"), it.failures)
+        }
+    }
+
+    /** Answers every call as told and records what it was given; [fail] makes every call throw instead. */
+    private class AnsweringHelper : IPrivilegedCore.Stub() {
+        val started = ArrayList<Triple<Int, Int, Boolean>>()
+        val strokes = ArrayList<List<Any?>>()
+        var probeReply: Bundle? = null
+        var fail: Exception? = null
+
+        private fun <T> answer(value: T): T {
+            fail?.let { throw it }
+            return value
+        }
+
+        override fun protocolVersion(): Int = answer(PrivilegedProtocol.VERSION)
+
+        override fun identity(): IntArray = answer(intArrayOf(HandoffContract.SHELL_UID, 31))
+
+        override fun releaseAll() = answer(Unit)
+
+        override fun shutdown() = answer(Unit)
+
+        override fun probe(): Bundle? = answer(probeReply)
+
+        override fun createDisplay(
+            s: Surface?,
+            w: Int,
+            h: Int,
+            dpi: Int,
+        ): Int = answer(w + h + dpi)
+
+        override fun releaseDisplay(displayId: Int) = answer(Unit)
+
+        override fun startActivity(
+            displayId: Int,
+            intent: Intent?,
+            userId: Int,
+            cold: Boolean,
+        ): Int {
+            started += Triple(displayId, userId, cold)
+            return answer(4)
+        }
+
+        override fun topTask(displayId: Int): Int = answer(displayId * 10)
+
+        override fun moveTask(
+            taskId: Int,
+            displayId: Int,
+        ): Boolean = answer(taskId == 7 && displayId == 0)
+
+        override fun watchMainScreen(windowMs: Int): Int = answer(0)
+
+        override fun mainArrivals(sinceUptimeMs: Long): Bundle = answer(Bundle())
+
+        override fun injectStroke(
+            displayId: Int,
+            xs: IntArray?,
+            ys: IntArray?,
+            t: LongArray?,
+        ): Boolean {
+            strokes += listOf(displayId, xs, ys, t)
+            return answer(true)
+        }
+
+        override fun injectKey(
+            displayId: Int,
+            keyCode: Int,
+        ): Boolean = answer(keyCode == 4)
+
+        override fun setAudioMuted(
+            pkg: String?,
+            muted: Boolean,
+        ): Boolean = answer(pkg == "com.example" && muted)
+
+        override fun grantSelf(permission: String?): Int = answer(0)
+    }
+
+    @Test
+    fun callsReachTheHelperWithTheHelpersOwnUserAndReturnItsAnswers() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+
+        assertEquals(31, core.pid)
+        assertEquals(4, core.startActivity(11, Intent(Intent.ACTION_MAIN), cold = true))
+        assertEquals(listOf(Triple(11, -2, true)), helper.started)
+        assertEquals(110, core.topTask(11))
+        assertTrue(core.moveTask(7, 0))
+        assertFalse(core.moveTask(7, 11))
+        assertTrue(core.injectKey(11, 4))
+        assertTrue(core.setAudioMuted("com.example", true))
+        assertEquals(360 + 720 + 160, core.createDisplay(surface, 360, 720, 160))
+        assertTrue(core.injectStroke(11, intArrayOf(1, 2), intArrayOf(3, 4), longArrayOf(0, 50)))
+        assertEquals(11, helper.strokes.single()[0])
+        assertArrayEquals(longArrayOf(0, 50), helper.strokes.single()[3] as LongArray)
+        core.releaseDisplay(11)
+    }
+
+    @Test
+    fun aProbeWithoutAReplyIsNotOk() {
+        assertFalse(AidlHelperCore(AnsweringHelper(), pid = 31).probe().ok)
+    }
+
+    @Test
+    fun aHelperThatDiedOrThrewEndsTheCallWithOneException() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val calls: List<Pair<String, () -> Any>> =
+            listOf(
+                "probe" to { core.probe() },
+                "createDisplay" to { core.createDisplay(surface, 360, 720, 160) },
+                "releaseDisplay" to { core.releaseDisplay(11) },
+                "startActivity" to { core.startActivity(11, Intent(), cold = false) },
+                "topTask" to { core.topTask(11) },
+                "moveTask" to { core.moveTask(7, 0) },
+                "injectStroke" to { core.injectStroke(11, intArrayOf(1, 1), intArrayOf(1, 1), longArrayOf(0, 1)) },
+                "injectKey" to { core.injectKey(11, 4) },
+                "setAudioMuted" to { core.setAudioMuted("com.example", true) },
+            )
+        val failures =
+            listOf(
+                DeadObjectException("gone") to "the helper is gone",
+                SecurityException("not the app") to "the helper threw java.lang.SecurityException: not the app",
+                PrivilegedError.notImplemented("x") to
+                    "the helper threw java.lang.UnsupportedOperationException: NOT_IMPLEMENTED",
+            )
+        val wrong = ArrayList<String>()
+        for ((failure, says) in failures) {
+            helper.fail = failure
+            for ((name, call) in calls) {
+                val thrown = assertThrows(HelperCallException::class.java) { call() }
+                if (!thrown.message.orEmpty().startsWith("$name: $says") || thrown.cause !is Exception) {
+                    wrong += "$name/${failure.javaClass.simpleName}: ${thrown.message}"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    private class MemoryStore : NonceStore {
+        var slots = NonceSlots()
+
+        override fun load(): NonceSlots = slots
+
+        override fun save(slots: NonceSlots) {
+            this.slots = slots
+        }
+    }
+
+    @Test
+    fun theSourceGivesTheConnectedHelperAndTellsOfChanges() {
+        val build = AppBuild(versionCode = 10001, apkPath = "/data/app/~~a==/dev.phoneagent-b==/base.apk")
+        val client = HelperClient(HandoffNonces(MemoryStore(), { 1_000L }, { 7 }), { build }) {}
+        val source = ClientHelperSource(client)
+        var changes = 0
+        val subscription = source.onChange { changes++ }
+
+        assertNull(source.current())
+        val nonce = Nonces.random()
+        assertTrue(client.arm(Nonces.sha256Hex(nonce), HandoffContract.SHELL_UID).getBoolean("accepted"))
+        val helper = FakeHelper()
+        val offer =
+            HelperOffer(HandoffContract.SHELL_UID, FakeHelper.PID, true, nonce, build.apkPath, build.versionCode)
+        client.offer(HandoffBundles.offer(helper, offer), HandoffContract.SHELL_UID, FakeHelper.PID)
+
+        assertEquals(FakeHelper.PID, source.current()?.pid)
+        assertEquals(1, changes)
+        helper.die()
+        assertNull(source.current())
+        assertEquals(2, changes)
+        subscription.close()
+    }
+}

@@ -55,6 +55,30 @@ internal interface ScreenHost {
 
     /** The service's own input connection to the focused editor (API 33+), or `null` when there is none. */
     fun imeConnection(): ImeConnection?
+
+    /**
+     * Shows a 1x1 transparent window of the service that takes no focus on [displayId], for the
+     * capability probe to look for among [windowsOn] (WP14: the service must see windows on a
+     * display it did not create); it takes touches, as accessibility reports only windows that do.
+     * Closing [ProbeOverlay.Shown] removes it. Never on the main
+     * display. [ProbeOverlay.Refused], nothing shown, when the display is the main one or unknown,
+     * or the system refused the window; never throws but for cancellation, and a window shown after
+     * the caller was cancelled is removed again.
+     */
+    suspend fun showProbeWindow(displayId: Int): ProbeOverlay
+}
+
+/** What [ScreenHost.showProbeWindow] did. */
+internal sealed interface ProbeOverlay {
+    /** The window is on the display; [close] removes it. */
+    fun interface Shown :
+        ProbeOverlay,
+        AutoCloseable
+
+    /** Nothing was shown, because of [reason] (English, for the probe's detail). */
+    data class Refused(
+        val reason: String,
+    ) : ProbeOverlay
 }
 
 /**

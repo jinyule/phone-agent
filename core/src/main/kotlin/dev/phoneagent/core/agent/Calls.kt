@@ -51,7 +51,8 @@ import kotlinx.serialization.json.jsonPrimitive
  *    that started on a non-READ verdict adds [LoopTexts.mayHaveTakenEffect], as the repair does;
  * 4. a result whose shown screen ([ToolResult.SCREEN]) was withheld for the call gets
  *    [LoopTexts.screenWithheld] and the rule's hint after its text ([RecordingScreen] judged it);
- *    a call that handed off and whose screen could not be read afterwards gets
+ *    a call whose handoff ended NOT_TAKEN_BACK gets where the app is after that
+ *    ([notTakenBackNote]); a call that handed off and whose screen could not be read afterwards gets
  *    [LoopTexts.screenUnknown] after that (its prompts are all closed by then: [Prompts] closes
  *    each in the log before the next may open); then `toolPostExecute`, `tool/result`, and the
  *    attached context queued for the next step.
@@ -154,7 +155,12 @@ internal class Calls(
         return post.result.control
     }
 
-    /** [outcome] with the notes the log calls for: a withheld shown screen, then a screen lost after a handoff. */
+    /**
+     * [outcome] with the notes the log calls for: a withheld shown screen, then where the app is
+     * after a take-back that failed after the user's turn ([notTakenBackNote]), then a screen lost
+     * after a handoff. They are part of the recorded result, so the model's view keeps them as
+     * they were written.
+     */
     private suspend fun noted(
         call: ToolCall,
         outcome: ToolResult,
@@ -163,7 +169,9 @@ internal class Calls(
         val texts = loop.texts
         val withheld = withheldShown(records, call.id, outcome)
         val shown = if (withheld == null) outcome else outcome.noted(texts.screenWithheld + withheld.hint.orEmpty())
-        return if (screenLostAfterHandoff(records, call.id)) shown.noted(texts.screenUnknown) else shown
+        val place = notTakenBackNote(records, call.id, texts)
+        val placed = if (place == null) shown else shown.noted(place)
+        return if (screenLostAfterHandoff(records, call.id)) placed.noted(texts.screenUnknown) else placed
     }
 
     private suspend fun execute(

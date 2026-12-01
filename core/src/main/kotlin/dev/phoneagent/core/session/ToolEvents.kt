@@ -192,10 +192,11 @@ public data class HandoffStarted(
 /**
  * `handoff/end`: the handoff ended: the task is back on the agent display, never left it
  * ([HandoffResult.FAILED]: it could not be handed over), or could not be taken back
- * ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display); the next step must observe
- * first. FAILED may also follow a hand-over whose port threw an IOException: the app may have
- * moved, so where it is is unknown. [detail] names the move that failed (`hand over failed: …`
- * for FAILED, `take back failed: …` for NOT_TAKEN_BACK).
+ * ([HandoffResult.NOT_TAKEN_BACK]: it stays on the main display when the prompt's last
+ * `handoff/moved` is USER, else where it is is unknown); the next step must observe first.
+ * FAILED may also follow a hand-over whose port threw an IOException: the app may have moved, so
+ * where it is is unknown. [detail] names the move that failed (`hand over failed: …` for FAILED,
+ * `take back failed: …` for NOT_TAKEN_BACK).
  *
  * @property promptId the prompt.
  * @property result the result returned to the waiting call.
@@ -213,6 +214,57 @@ public data class HandoffEnded(
         val moveFailed = result == HandoffResult.FAILED || result == HandoffResult.NOT_TAKEN_BACK
         require(detail == null || moveFailed) { "handoff/end: detail only for a failed move" }
     }
+}
+
+/**
+ * `handoff/moved`: where the app of handoff [promptId] is, as one of its moves made known (phase1
+ * §7.3). Only a handoff over a `SurfaceManager` moves the app; main-display mode writes none.
+ *
+ * The runtime writes them under NonCancellable:
+ * - [HandoffPlace.USER] when the hand-over returned its ticket;
+ * - [HandoffPlace.UNKNOWN] right before every call to the port's take-back (after the user's
+ *   answer, or after a cut), so a stop or a crash during it leaves UNKNOWN;
+ * - after the take-back, only a place it made known: [HandoffPlace.AGENT] when it returned (and
+ *   only then), [HandoffPlace.USER] when it threw the port's `ScreenUnavailableException` (the app
+ *   stays on the main display); any other end (another exception, an Error, a timeout, a cut)
+ *   writes none, and the UNKNOWN before it stands;
+ * - [HandoffPlace.UNKNOWN] for a hand-over that did not settle (any end but a ticket or
+ *   `ScreenUnavailableException`, an Error included), unless the task is stopping.
+ * A hand-over that threw `ScreenUnavailableException` moved nothing and writes none. No record
+ * repeats the one before it.
+ *
+ * Where the app is, as far as the log knows, is the prompt's last `handoff/moved`; it never says
+ * AGENT unless a take-back returned, nor USER while a take-back may be under way. Without one, the
+ * app never left the agent display when the prompt ended with `handoff/end`; otherwise
+ * (withdrawn, or still open) a cut, a stop or a crash may have come during the hand-over, and
+ * where it is is unknown. A stop while the app is with the user writes nothing more: it stays
+ * there, as the last record says.
+ *
+ * Ignorable: no rule of the run reads it; it is for the trace and the UI. The runtime reads it
+ * once more, while making the result of a call whose handoff ended NOT_TAKEN_BACK, to say where
+ * the app is; that sentence is part of the recorded result, so no later reading needs this record.
+ *
+ * @property promptId the handoff.
+ * @property to where the app is.
+ */
+@Serializable
+@SerialName("handoff/moved")
+public data class HandoffMoved(
+    val promptId: PromptId,
+    val to: HandoffPlace,
+) : SessionEvent
+
+/** Where a handed-over app is ([HandoffMoved]). */
+@Serializable
+public enum class HandoffPlace {
+    /** On the main display, with the user. */
+    USER,
+
+    /** Back on the agent display. */
+    AGENT,
+
+    /** Not known: the move ended without telling where it left the app. */
+    UNKNOWN,
 }
 
 /**

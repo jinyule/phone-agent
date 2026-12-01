@@ -61,10 +61,14 @@ internal interface ScreenSystem {
      */
     fun resolvedPackage(intent: Intent): String?
 
-    /** Starts [intent] on [displayId]. */
+    /**
+     * Starts [intent] on [displayId]. [cold] asks for the app's process to be restarted first; only
+     * the helper can (WP14 §3.6), the app's own start leaves it to the intent's CLEAR_TASK.
+     */
     fun start(
         intent: Intent,
         displayId: Int,
+        cold: Boolean,
     ): StartResult
 }
 
@@ -73,8 +77,16 @@ internal sealed interface StartResult {
     /** The system accepted the start. */
     data object Started : StartResult
 
+    /** Started, but a cold start was asked for and the process was not restarted: it runs elsewhere too. */
+    data object StartedWarm : StartResult
+
     /** No activity handles the intent. */
     data object NotFound : StartResult
+
+    /** Not started, for [reason] in English, the whole status line (the helper's refusals, WP14 §3.6). */
+    data class Refused(
+        val reason: String,
+    ) : StartResult
 
     /** The system refused, e.g. a permission or background-start restriction; [detail] in English. */
     data class Denied(
@@ -167,6 +179,7 @@ internal class AndroidScreenSystem(
     override fun start(
         intent: Intent,
         displayId: Int,
+        cold: Boolean,
     ): StartResult {
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         return try {

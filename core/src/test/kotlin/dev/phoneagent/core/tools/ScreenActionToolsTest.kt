@@ -228,6 +228,7 @@ class ScreenActionToolsTest {
             assertTrue(lines.getValue(Effect.NO_CHANGE).contains("画面没有变化"))
             assertTrue(lines.getValue(Effect.NEW_APP).contains("另一个 App"))
             assertTrue(lines.getValue(Effect.SPILLED_BACK).contains("挪回后台屏"))
+            assertTrue(lines.getValue(Effect.OPENED_FOR_USER).contains("不要重复这个动作"))
             assertTrue(lines.getValue(Effect.RATE_LIMITED).contains("太频繁"))
             assertTrue(lines.getValue(Effect.SECURE_PAGE).contains("hand_to_user(kind=secure_page)"))
             assertTrue(lines.getValue(Effect.UNKNOWN).contains("不确定"))

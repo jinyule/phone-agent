@@ -17,6 +17,8 @@ import dev.phoneagent.core.ports.UserInteraction
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.ApprovalDecided
 import dev.phoneagent.core.session.HandoffEnded
+import dev.phoneagent.core.session.HandoffMoved
+import dev.phoneagent.core.session.HandoffPlace
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.QuestionAnswered
@@ -136,7 +138,7 @@ internal class Prompts(
         ): HandoffResult =
             lock.withLock {
                 val id = nextId()
-                val moves = loop.setup.surfaces?.let(::Moves)
+                val moves = loop.setup.surfaces?.let { Moves(id, it) }
                 settled(id, moves) {
                     loop.log.append(HandoffStarted(id, kind, reason, callId))
                     val (result, detail) =
@@ -165,33 +167,41 @@ internal class Prompts(
             id: PromptId,
             kind: HandoffKind,
             moves: Moves?,
-        ): Pair<HandoffResult, String?> = if (moves == null) awaitHandoff(id) to null else moves.handOver(id, kind)
+        ): Pair<HandoffResult, String?> = if (moves == null) awaitHandoff(id) to null else moves.handOver(kind)
 
         /**
-         * The moves of one handoff over [surfaces]: its ticket is taken back at most once (it is no
+         * The moves of handoff [id] over [surfaces]: its ticket is taken back at most once (it is no
          * longer held once the take-back began; [giveBack] runs once, when the prompt is settled).
          * A take-back that began and was cut off, and a hand-over that began and did not settle
          * ([unsettled]), count as a failed take-back.
+         *
+         * It records where the app is ([moved], `handoff/moved`): USER once the hand-over returned
+         * its ticket; UNKNOWN right before every call to the port's take-back, here and in
+         * [giveBack], so a stop or a crash during it leaves UNKNOWN; after it, only a place it made
+         * known (AGENT when it returned, USER after the port's [ScreenUnavailableException],
+         * [placeAfter]), else the UNKNOWN stands; UNKNOWN for a hand-over that did not settle
+         * ([giveBack]). A stopping task skips [giveBack] (see [settled]).
          */
         private inner class Moves(
+            private val id: PromptId,
             private val surfaces: SurfaceManager,
         ) : GiveBack {
             private var held: HandoffTicket? = null
             private var handing = false
             private var backing = false
 
-            suspend fun handOver(
-                id: PromptId,
-                kind: HandoffKind,
-            ): Pair<HandoffResult, String?> =
+            suspend fun handOver(kind: HandoffKind): Pair<HandoffResult, String?> =
                 handToUser(kind).fold(
                     onSuccess = { ticket ->
                         held = ticket
+                        moved(HandoffPlace.USER)
                         val result = awaitHandoff(id)
                         held = null
                         backing = true
-                        val back = moving("take back") { surfaces.takeBack(ticket) }
+                        moved(HandoffPlace.UNKNOWN)
+                        val back = moving { surfaces.takeBack(ticket) }
                         backing = false
+                        back.fold({ HandoffPlace.AGENT }, ::placeAfter)?.let { moved(it) }
                         back.fold({ result to null }, ::notTakenBack)
                     },
                     onFailure = ::failed,
@@ -212,7 +222,7 @@ internal class Prompts(
             private suspend fun handToUser(kind: HandoffKind): Result<HandoffTicket> {
                 currentCoroutineContext().ensureActive()
                 handing = true
-                return moving("hand over") {
+                return moving {
                     val ticket =
                         try {
                             surfaces.handToUser(loop.setup.taskId, kind)
@@ -232,7 +242,9 @@ internal class Prompts(
              * take-back that already began and was cut off, or a take-back that ends any way but
              * returning ([backWithin]) or takes longer than [LoopConfig.takeBackTimeoutMs], throws
              * [ScreenUnavailableException] naming the move only, in place of the cancellation or
-             * failure: the call must not go on as if the app were back.
+             * failure: the call must not go on as if the app were back. It records UNKNOWN first for
+             * a hand-over that did not settle (a take-back cut off already wrote it before the
+             * port's call), and around its own take-back as [Moves] says.
              */
             override suspend fun giveBack() {
                 val unfinished =
@@ -241,27 +253,36 @@ internal class Prompts(
                         backing -> "cut off"
                         else -> null
                     }
+                if (handing) moved(HandoffPlace.UNKNOWN)
                 unfinished?.let { throw ScreenUnavailableException("take back failed: $it") }
                 val ticket = held ?: return
-                backWithin(ticket) ?: throw ScreenUnavailableException("take back failed: timed out")
+                moved(HandoffPlace.UNKNOWN)
+                val (place, failure) = backWithin(ticket)
+                place?.let { moved(it) }
+                if (failure != null) throw ScreenUnavailableException("take back failed: $failure")
             }
 
             /**
-             * Takes [ticket] back within [LoopConfig.takeBackTimeoutMs]: its display, or `null`
-             * when that passed. It runs under NonCancellable ([closeIfOpen]), so a cancellation
-             * coming out of the port is the port's own: that, its own timeout and any other
-             * exception are a failed take-back ([ScreenUnavailableException] with the class only, as
-             * [moving]: the port's message and cause may quote the screen). An Error propagates as
-             * it is, the failed take-back suppressed on it.
+             * Takes [ticket] back within [LoopConfig.takeBackTimeoutMs]: the place it made known
+             * (AGENT, or USER after the port's [ScreenUnavailableException], [placeAfter]; else
+             * `null`), and `null` or what went wrong (`timed out`, or the exception's class only:
+             * the port's message and cause may quote the screen). It runs under NonCancellable
+             * ([closeIfOpen]), so a cancellation coming out of the port is the port's own: that,
+             * its own timeout and any other exception are a failed take-back. An Error propagates
+             * as it is ([takeBack]).
              */
             @Suppress("TooGenericExceptionCaught", "SwallowedException") // Any end but a return; class only.
-            private suspend fun backWithin(ticket: HandoffTicket): SurfaceRef? =
+            private suspend fun backWithin(ticket: HandoffTicket): Pair<HandoffPlace?, String?> =
                 try {
-                    withTimeoutOrNull(loop.config.takeBackTimeoutMs) { takeBack(ticket) }
+                    if (withTimeoutOrNull(loop.config.takeBackTimeoutMs) { takeBack(ticket) } == null) {
+                        null to "timed out"
+                    } else {
+                        HandoffPlace.AGENT to null
+                    }
                 } catch (failure: Exception) {
                     // Not this call's cancellation (NonCancellable): the port's own, a failed take-back like any other.
                     if (failure is CancellationException) currentCoroutineContext().ensureActive()
-                    throw ScreenUnavailableException("take back failed: ${failure.javaClass.name}")
+                    placeAfter(failure) to failure.javaClass.name
                 }
 
             /** The port's take-back; an Error from it gets the failed take-back suppressed on its own instance. */
@@ -273,22 +294,33 @@ internal class Prompts(
                     bug.addSuppressed(ScreenUnavailableException("take back failed: ${bug.javaClass.name}"))
                     throw bug
                 }
+
+            /** Records where the app is; a cut does not keep it from the log. */
+            private suspend fun moved(to: HandoffPlace) {
+                withContext(NonCancellable) { loop.log.append(HandoffMoved(id, to)) }
+            }
         }
 
-        private suspend fun <T> moving(
-            what: String,
-            move: suspend () -> T,
-        ): Result<T> =
+        /** Runs the port's [move]; an [IOException] (device trouble) is returned, anything else propagates. */
+        private suspend fun <T> moving(move: suspend () -> T): Result<T> =
             try {
                 Result.success(move())
             } catch (failure: IOException) {
-                Result.failure(ScreenUnavailableException("$what failed: ${failure.javaClass.name}"))
+                Result.failure(failure)
             }
 
-        private fun failed(failure: Throwable): Pair<HandoffResult, String?> = HandoffResult.FAILED to failure.message
+        private fun failed(failure: Throwable): Pair<HandoffResult, String?> =
+            HandoffResult.FAILED to "hand over failed: ${failure.javaClass.name}"
 
         private fun notTakenBack(failure: Throwable): Pair<HandoffResult, String?> =
-            HandoffResult.NOT_TAKEN_BACK to failure.message
+            HandoffResult.NOT_TAKEN_BACK to "take back failed: ${failure.javaClass.name}"
+
+        /**
+         * Where a take-back that threw [failure] left the app, when that is known: with the user
+         * after the port's [ScreenUnavailableException] (`SurfaceManager.takeBack`); else `null`.
+         */
+        private fun placeAfter(failure: Throwable): HandoffPlace? =
+            if (failure is ScreenUnavailableException) HandoffPlace.USER else null
 
         private suspend fun awaitHandoff(id: PromptId): HandoffResult =
             wait.paused { awaitReply(id, WaitReason.HANDOFF, loop.config.handoffTimeoutMs, ::fitHandoff) }
@@ -312,7 +344,8 @@ internal class Prompts(
      * Judged by the log alone, so a record whose write began before the cut is never followed by
      * a second.
      * When the task is [stopping], the repair withdraws the prompt and a handed-over app stays with
-     * the user; when the log has failed, its exception propagates and the task stops with ERROR.
+     * the user, with no more `handoff/moved`: a take-back the stop cut off leaves the UNKNOWN written
+     * before it; when the log has failed, its exception propagates and the task stops with ERROR.
      */
     @Suppress("TooGenericExceptionCaught") // Only to keep an Error from being replaced by what closing throws.
     private suspend fun <T> settled(

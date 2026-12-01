@@ -8,6 +8,8 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,16 +20,25 @@ import kotlinx.coroutines.withTimeoutOrNull
  * a node is that node's action only ([tap]). Injection through the privileged helper is the third
  * level from M2 ([InputInjector]).
  *
+ * On the agent display ([SurfaceKind.AGENT], WP14 D2, D3, D16) no accessibility gesture is used: whether
+ * one really goes to the display it names is up to the ROM, and one that went to the main display
+ * would touch the user's screen. Touches there are the helper's injection only, which never reaches
+ * the main display; HOME fails, there being no home screen there; ENTER is the field's own IME
+ * action only, the service's input connection may be bound to the user's field on the main display.
+ *
  * @param ownAt whether a pixel lies on this app's own UI; no gesture or injected stroke starts there.
  */
 internal class Actuator(
     private val host: ScreenHost,
-    private val displayId: Int,
+    surface: SurfaceRef,
     private val geometry: DisplayGeometry,
     private val timings: ScreenTimings,
     private val injector: InputInjector?,
     private val ownAt: (PixelPoint) -> Boolean,
 ) {
+    private val displayId = surface.displayId
+    private val agentDisplay = surface.kind == SurfaceKind.AGENT
+
     /** Result of one actuation. */
     sealed interface Result {
         /**
@@ -159,16 +170,30 @@ internal class Actuator(
         focusedField: AccessibilityNodeInfo?,
     ): Result =
         when (key) {
-            SystemKey.BACK -> global(key, AccessibilityService.GLOBAL_ACTION_BACK)
-            SystemKey.HOME -> global(key, AccessibilityService.GLOBAL_ACTION_HOME)
-            SystemKey.ENTER -> enter(focusedField)
+            SystemKey.BACK -> {
+                global(key, AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+
+            SystemKey.HOME -> {
+                if (agentDisplay) {
+                    Result.NotDone(
+                        NO_HOME,
+                    )
+                } else {
+                    global(key, AccessibilityService.GLOBAL_ACTION_HOME)
+                }
+            }
+
+            SystemKey.ENTER -> {
+                enter(focusedField)
+            }
         }
 
     /** Sends the IME action (search, send, done…) of [field]. */
     fun enter(field: AccessibilityNodeInfo?): Result =
         when {
             field == null -> Result.NotDone("no focused text field to press enter in")
-            NodeActions.imeEnter(field) || imeConnectionEnter(field) -> Result.Done(Via.NODE)
+            NodeActions.imeEnter(field) || (!agentDisplay && imeConnectionEnter(field)) -> Result.Done(Via.NODE)
             else -> Result.NotDone("the focused field has no keyboard action; tap the send or search button instead")
         }
 
@@ -199,14 +224,34 @@ internal class Actuator(
         what: String,
     ): Result {
         if (ownAt(stroke.points.first())) return Result.Refused
+        // The agent display takes no accessibility gesture, only the helper's injection.
         val dispatched =
-            withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
-                host.dispatchStrokes(displayId, listOf(stroke))
-            } == true
+            !agentDisplay &&
+                withTimeoutOrNull(stroke.startMs + stroke.durationMs + timings.gestureSlackMs) {
+                    host.dispatchStrokes(displayId, listOf(stroke))
+                } == true
         return when {
-            dispatched -> Result.Done(Via.GESTURE)
-            injector?.stroke(displayId, stroke) == true -> Result.Done(Via.INJECTED)
-            else -> Result.NotDone("the $what gesture was not accepted by the system")
+            dispatched -> {
+                Result.Done(Via.GESTURE)
+            }
+
+            injector?.stroke(displayId, stroke) == true -> {
+                Result.Done(Via.INJECTED)
+            }
+
+            agentDisplay && injector == null -> {
+                Result.NotDone(
+                    "the $what needs the privileged helper on the background display",
+                )
+            }
+
+            agentDisplay -> {
+                Result.NotDone("the privileged helper did not inject the $what")
+            }
+
+            else -> {
+                Result.NotDone("the $what gesture was not accepted by the system")
+            }
         }
     }
 
@@ -221,6 +266,11 @@ internal class Actuator(
             area.intersect(safe) && area.width() >= NodeActions.MIN_SWIPE_PX &&
                 area.height() >= NodeActions.MIN_SWIPE_PX
         return area.takeIf { fits }
+    }
+
+    private companion object {
+        /** HOME on the agent display (WP14 D16): there is no launcher there, the model switches apps itself. */
+        const val NO_HOME = "there is no home screen on the background display; use phone_launch to switch apps"
     }
 }
 

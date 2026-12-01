@@ -1,0 +1,209 @@
+package dev.phoneagent.app.helper
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.RemoteException
+import android.view.Surface
+import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.ProbeKeys
+import java.io.IOException
+
+/**
+ * The helper calls agent displays use (phase1 §3.5), on one connected helper. [AidlHelperCore]
+ * forwards them to `IPrivilegedCore`; JVM tests fake this interface.
+ *
+ * Every call blocks on Binder: callers run it off the main thread and put no timeout around it (a
+ * coroutine timeout cannot interrupt a Binder call, it only leaves the thread behind). A call
+ * returns what the helper answered, refusals included (a negative display id, `false` for a stroke
+ * it would not inject), or throws [HelperCallException] when the helper is gone or threw.
+ */
+internal interface HelperCore {
+    /** The helper's process. Another pid is another helper: displays and tasks of this one are not its. */
+    val pid: Int
+
+    /** `probe()`: builds a small display of the helper's own, injects one tap there, releases it. */
+    fun probe(): ProbeReport
+
+    /** `createDisplay`: the new display id, or a negative `DisplayResult`. */
+    fun createDisplay(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        dpi: Int,
+    ): Int
+
+    /** `releaseDisplay`; a release that fails waits for `releaseAll` in the helper. */
+    fun releaseDisplay(displayId: Int)
+
+    /** `startActivity` for the helper's own user: a `StartResult`. */
+    fun startActivity(
+        displayId: Int,
+        intent: Intent,
+        cold: Boolean,
+    ): Int
+
+    /** `topTask`: the id of the task on top of [displayId], or -1 when there is none. */
+    fun topTask(displayId: Int): Int
+
+    /** `moveTask`: whether the helper moved the agent's task [taskId] to [displayId]. */
+    fun moveTask(
+        taskId: Int,
+        displayId: Int,
+    ): Boolean
+
+    /** `injectStroke`: point `i` is (`xs[i]`, `ys[i]`) at `times[i]` ms after the down. */
+    fun injectStroke(
+        displayId: Int,
+        xs: IntArray,
+        ys: IntArray,
+        times: LongArray,
+    ): Boolean
+
+    /** `injectKey`, allow-listed key codes only. */
+    fun injectKey(
+        displayId: Int,
+        keyCode: Int,
+    ): Boolean
+
+    /** `setAudioMuted` for [packageName]. */
+    fun setAudioMuted(
+        packageName: String,
+        muted: Boolean,
+    ): Boolean
+}
+
+/**
+ * The connected helper, if any, and its changes. [HelperClient] provides it ([ClientHelperSource]);
+ * tests fake it.
+ */
+internal interface HelperSource {
+    /** The helper connected now, or `null` when none is. */
+    fun current(): HelperCore?
+
+    /**
+     * Calls [listener] after every change of [current], until the returned handle is closed. The
+     * listener must not block: it may run inside a handoff.
+     */
+    fun onChange(listener: () -> Unit): AutoCloseable
+}
+
+/** A helper call that did not get an answer: the helper is gone, or it threw. */
+internal class HelperCallException(
+    message: String,
+    cause: Throwable,
+) : IOException(message, cause)
+
+/**
+ * What `probe()` reported: [ok], and each step that ran, in order, with its result
+ * ([ProbeKeys.RESULT_OK] or why that capability does not work here).
+ */
+internal data class ProbeReport(
+    val ok: Boolean,
+    val steps: List<Pair<String, String>>,
+) {
+    /** The steps that did not pass, as `name: reason`. */
+    val failures: List<String>
+        get() = steps.filter { it.second != ProbeKeys.RESULT_OK }.map { "${it.first}: ${it.second}" }
+
+    internal companion object {
+        /**
+         * Reads the probe's [Bundle] ([ProbeKeys]). A reply whose step and result arrays are
+         * missing or of different lengths is not ok, whatever its [ProbeKeys.OK] says.
+         */
+        fun of(reply: Bundle): ProbeReport {
+            val steps = reply.getStringArray(ProbeKeys.STEPS)
+            val results = reply.getStringArray(ProbeKeys.RESULTS)
+            return if (steps == null || results == null || steps.size != results.size) {
+                ProbeReport(false, listOf(MALFORMED to "the helper's probe reply has no matching steps and results"))
+            } else {
+                val paired = steps.indices.map { (steps[it] ?: UNNAMED) to (results[it] ?: NO_RESULT) }
+                ProbeReport(reply.getBoolean(ProbeKeys.OK, false), paired)
+            }
+        }
+
+        private const val MALFORMED = "reply"
+        private const val UNNAMED = "unnamed step"
+        private const val NO_RESULT = "no result"
+    }
+}
+
+/** [HelperSource] over the app's [HelperClient]. */
+internal class ClientHelperSource(
+    private val client: HelperClient,
+) : HelperSource {
+    override fun current(): HelperCore? =
+        (client.state as? HelperState.Connected)?.let { AidlHelperCore(it.core, it.pid) }
+
+    override fun onChange(listener: () -> Unit): AutoCloseable = client.addListener { listener() }
+}
+
+/**
+ * [HelperCore] over the helper's Binder. Turns a [RemoteException] (the helper died) and anything
+ * the helper threw back over Binder into [HelperCallException], so callers see one failure.
+ */
+internal class AidlHelperCore(
+    private val core: IPrivilegedCore,
+    override val pid: Int,
+) : HelperCore {
+    override fun probe(): ProbeReport = ProbeReport.of(call("probe") { core.probe() } ?: Bundle())
+
+    override fun createDisplay(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        dpi: Int,
+    ): Int = call("createDisplay") { core.createDisplay(surface, width, height, dpi) }
+
+    override fun releaseDisplay(displayId: Int) = call("releaseDisplay") { core.releaseDisplay(displayId) }
+
+    override fun startActivity(
+        displayId: Int,
+        intent: Intent,
+        cold: Boolean,
+    ): Int = call("startActivity") { core.startActivity(displayId, intent, USER_CURRENT, cold) }
+
+    override fun topTask(displayId: Int): Int = call("topTask") { core.topTask(displayId) }
+
+    override fun moveTask(
+        taskId: Int,
+        displayId: Int,
+    ): Boolean = call("moveTask") { core.moveTask(taskId, displayId) }
+
+    override fun injectStroke(
+        displayId: Int,
+        xs: IntArray,
+        ys: IntArray,
+        times: LongArray,
+    ): Boolean = call("injectStroke") { core.injectStroke(displayId, xs, ys, times) }
+
+    override fun injectKey(
+        displayId: Int,
+        keyCode: Int,
+    ): Boolean = call("injectKey") { core.injectKey(displayId, keyCode) }
+
+    override fun setAudioMuted(
+        packageName: String,
+        muted: Boolean,
+    ): Boolean = call("setAudioMuted") { core.setAudioMuted(packageName, muted) }
+
+    // Binder rethrows what the helper threw as that RuntimeException's own type (SecurityException,
+    // IllegalStateException, UnsupportedOperationException for NOT_IMPLEMENTED…): each one is a
+    // call the helper did not answer.
+    @Suppress("TooGenericExceptionCaught")
+    private inline fun <T> call(
+        what: String,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (gone: RemoteException) {
+            throw HelperCallException("$what: the helper is gone", gone)
+        } catch (threw: RuntimeException) {
+            throw HelperCallException("$what: the helper threw ${threw.javaClass.name}: ${threw.message}", threw)
+        }
+
+    private companion object {
+        /** `UserHandle.USER_CURRENT`; the helper takes it as its own user. */
+        const val USER_CURRENT = -2
+    }
+}

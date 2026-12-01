@@ -1,0 +1,52 @@
+CHANGED
+已点击 @e7。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NO_CHANGE
+已点击 @e7，但画面没有变化：可能还在加载（可以 phone_wait），也可能这个动作在这里不起作用，换个目标或办法。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+NEW_APP
+已点击 @e7，前台换成了另一个 App。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+SPILLED_BACK
+已点击 @e7。App 曾跳到用户正在用的主屏，已经挪回后台屏。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+OPENED_FOR_USER
+已点击 @e7，但页面开在了用户正在用的主屏 App 里（没有挪动，以免打扰用户）。不要重复这个动作；需要的话 ask_user。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+RATE_LIMITED
+已点击 @e7，但 App 提示操作太频繁。先停一停，不要重复同样的动作；还不行就 end_not_done(cause=blocked)。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+SECURE_PAGE
+已点击 @e7，新页面禁止截屏。需要用户在这一页操作时，用 hand_to_user(kind=secure_page)。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+UNKNOWN
+已点击 @e7，但不确定有没有效果。
+（动作后没能读到屏幕，用 phone_observe 查看当前画面）
+
+=====
+
+OPENED_FOR_USER, read back on the agent display
+已点击 @e7，但页面开在了用户正在用的主屏 App 里（没有挪动，以免打扰用户）。不要重复这个动作；需要的话 ask_user。
+screen s13 · 与 s12 相比没有可见变化
+状态：键盘已弹出

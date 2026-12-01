@@ -16,6 +16,8 @@ import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceManager
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.session.HandoffEnded
+import dev.phoneagent.core.session.HandoffMoved
+import dev.phoneagent.core.session.HandoffPlace
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.QuestionAsked
@@ -145,7 +147,16 @@ class AgentLoopCutHandoffTest {
             assertEquals(1, seen.takenBackAtTap, "tap ran with the app back on the agent display")
             val events = harness.events()
             val started = events.only<HandoffStarted>().single()
-            assertEquals(PromptWithdrawn(started.promptId), events[events.indexOf(started) + 1])
+            val id = started.promptId
+            assertEquals(
+                listOf(
+                    HandoffMoved(id, HandoffPlace.USER),
+                    PromptWithdrawn(id),
+                    HandoffMoved(id, HandoffPlace.UNKNOWN),
+                    HandoffMoved(id, HandoffPlace.AGENT),
+                ),
+                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 5),
+            )
             assertTrue(events.only<HandoffEnded>().isEmpty())
             assertEquals(1, events.only<PromptWithdrawn>().size)
             assertEquals(ToolStatus.OK, harness.resultOf(c1).status)
@@ -204,7 +215,16 @@ class AgentLoopCutHandoffTest {
             assertEquals(listOf(question), openWhileAsking, "one prompt open at a time, in the log too")
             val events = harness.events()
             val started = events.only<HandoffStarted>().single()
-            assertEquals(PromptWithdrawn(handoff), events[events.indexOf(started) + 1])
+            // Back on the agent display before the cut could close the prompt.
+            assertEquals(
+                listOf(
+                    HandoffMoved(handoff, HandoffPlace.USER),
+                    HandoffMoved(handoff, HandoffPlace.UNKNOWN),
+                    HandoffMoved(handoff, HandoffPlace.AGENT),
+                    PromptWithdrawn(handoff),
+                ),
+                events.subList(events.indexOf(started) + 1, events.indexOf(started) + 5),
+            )
             assertTrue(events.only<HandoffEnded>().isEmpty())
             assertEquals(1, surfaces.takenBack, "taken back once, not again")
         }

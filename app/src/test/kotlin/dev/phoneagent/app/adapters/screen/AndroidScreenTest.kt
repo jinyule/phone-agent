@@ -70,6 +70,7 @@ class AndroidScreenTest {
         var locked = false
         val activities = mutableSetOf<String>()
         val started = ArrayList<Pair<Intent, Int>>()
+        val colds = ArrayList<Boolean>()
         var onStart: () -> StartResult = { StartResult.Started }
 
         override fun uptimeMs(): Long = 0
@@ -91,8 +92,10 @@ class AndroidScreenTest {
         override fun start(
             intent: Intent,
             displayId: Int,
+            cold: Boolean,
         ): StartResult {
             started += intent to displayId
+            colds += cold
             return onStart()
         }
     }
@@ -132,12 +135,13 @@ class AndroidScreenTest {
     private fun TestScope.screen(
         displayId: Int = 0,
         connected: Boolean = true,
+        injector: InputInjector? = null,
     ) = AndroidScreen(
         surface = SurfaceRef(displayId, if (displayId == 0) SurfaceKind.MAIN else SurfaceKind.AGENT),
         connection = { host.takeIf { connected } },
         system = system,
         analyzer = analyzer,
-        options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler)),
+        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
     )
 
     private fun button(
@@ -383,17 +387,49 @@ class AndroidScreenTest {
         }
 
     @Test
-    fun pointsAreTappedWithAGestureOnTheSurfacesDisplay() =
+    fun pointsAreTappedOnTheSurfacesDisplay() =
         runTest {
-            show(button("OK", Rect(0, 1000, 500, 1100)), displayId = 5)
-            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            show(button("OK", Rect(0, 1000, 500, 1100)))
 
-            val outcome = screen(displayId = 5).act(UiAction.Tap(Target.Point(250, 525)), on = null)
+            val outcome = screen().act(UiAction.Tap(Target.Point(250, 525)), on = null)
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             val (display, strokes) = host.gestures.single()
-            assertEquals(5, display)
+            assertEquals(0, display)
             assertEquals(listOf(PixelPoint(250.5f, 1051f)), strokes.single().points)
+        }
+
+    @Test
+    fun onTheAgentDisplayPointsAreTappedThroughTheHelperThere() =
+        runTest {
+            // WP14 D2: no accessibility gesture on the agent display, only the helper's injection.
+            show(button("OK", Rect(0, 1000, 500, 1100)), displayId = 5)
+            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            val injected = ArrayList<Pair<Int, Stroke>>()
+            val injector =
+                object : InputInjector {
+                    override suspend fun stroke(
+                        displayId: Int,
+                        stroke: Stroke,
+                    ): Boolean = injected.add(displayId to stroke)
+
+                    override suspend fun key(
+                        displayId: Int,
+                        key: SystemKey,
+                    ): Boolean = error("no key here")
+                }
+
+            val outcome =
+                screen(
+                    displayId = 5,
+                    injector = injector,
+                ).act(UiAction.Tap(Target.Point(250, 525)), on = null)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(emptyList<Pair<Int, List<Stroke>>>(), host.gestures)
+            val (display, stroke) = injected.single()
+            assertEquals(5, display)
+            assertEquals(listOf(PixelPoint(250.5f, 1051f)), stroke.points)
             assertEquals(5, outcome.after?.surface?.displayId)
         }
 
@@ -574,6 +610,59 @@ class AndroidScreenTest {
                 ),
                 outcome.status,
             )
+        }
+
+    @Test
+    fun aColdLaunchAsksForAColdStart() =
+        runTest {
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher")
+            val screen = screen()
+
+            screen.launch(LaunchTarget.App("com.mail", cold = true))
+            screen.launch(LaunchTarget.App("com.mail"))
+            screen.launch(LaunchTarget.Link("https://example.com"))
+
+            assertEquals(listOf(true, false, false), system.colds)
+        }
+
+    @Test
+    fun onTheAgentDisplayAColdLaunchThatFailsSaysOnlyWhatTheHelperDid() =
+        runTest {
+            // The helper restarts the process there; only a start it did warm says so.
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher", displayId = 5)
+            host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
+            val screen = screen(displayId = 5)
+
+            val cold = screen.launch(LaunchTarget.App("com.mail", cold = true))
+            system.onStart = { StartResult.StartedWarm }
+            val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
+
+            assertEquals(ActionOutcome.Status.Failed("com.mail did not come to the front within 5000 ms"), cold.status)
+            assertEquals(
+                ActionOutcome.Status.Failed(
+                    "com.mail did not come to the front within 5000 ms; " +
+                        "the app also runs elsewhere, so it was not restarted",
+                ),
+                warm.status,
+            )
+        }
+
+    @Test
+    fun aWarmStartThatArrivesIsALaunchAndARefusalKeepsItsReason() =
+        runTest {
+            show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher")
+            system.onStart = {
+                show(button("Inbox", Rect(0, 0, 500, 100), "com.mail"), pkg = "com.mail")
+                StartResult.StartedWarm
+            }
+            val screen = screen()
+
+            val warm = screen.launch(LaunchTarget.App("com.mail", cold = true))
+            system.onStart = { StartResult.Refused("another task is using this app") }
+            val refused = screen.launch(LaunchTarget.App("com.mail"))
+
+            assertEquals(ActionOutcome.Status.Ok, warm.status)
+            assertEquals(ActionOutcome.Status.Failed("another task is using this app"), refused.status)
         }
 
     @Test

@@ -227,7 +227,7 @@ fun UserInteraction.forTools(): ToolInteraction   // 运行时给 ToolContext �
   - 任务在等待时被停止，调用被取消（抛 `CancellationException`，不返回结果），日志记 `prompt/withdrawn`。
   - **单提示锁**（`Prompts`）：每个任务同时最多一个待答提示，第二个提示等第一个的锁。从提问记录、等待到终结记录（接管还包括之后的读屏）都在锁里，锁守三条不变式：
     1. 锁只在**日志**已经关掉这个提示以后才释放。关没关按日志判断（和修复路径用同一个推导），不按内存里的标记。不论提示怎么结束（回答；调用被截断，即超出工具预算或者工具内部的取消，比如它自己套了超时；意外异常），释放锁之前都在 `NonCancellable` 里收尾：日志里提示还开着，就写 `prompt/withdrawn`（和修复路径写的是同一种记录）；终结记录已经写进去的（比如截断时它的写入已经开始），不重复写。然后原来的取消或异常照常传播给工具。
-    2. 这样结束的接管，释放锁之前先把任务收回后台屏（ticket 只归还一次；最多等 `LoopConfig.takeBackTimeoutMs`，默认 5 s），否则这次调用以收回失败结束。收回只有 `takeBack` 正常返回才算成功，其余任何结局（任何异常，包括端口自己的取消和超时；超过等待上限）都算收回失败；这时收尾在 `NonCancellable` 里，从端口出来的取消只可能是端口自己的。正常的收回已经开始、又被截断的，也算收回失败，不再归还一次。**交出没有落定的也算收回失败，不论有没有被截断**：交出只在 `SurfaceManager.handToUser` 返回 ticket（已交出），或者抛 `ScreenUnavailableException`（端口只对这一种失败保证什么都没移动）时落定；其余任何结局（别的异常、Error、端口内部的超时、取消）都说不清 App 移没移走，手里也没有 ticket 可以收回（比如在另一个调度器上做的移动，返回时才抛取消）。只看端口怎么结束，不看当前 Job 是否已取消；截断落在调用端口之前的，什么都没移动，不算。没被截断的交出这样结束时不再读屏，随后 `handOff` 抛异常；终结记录看端口怎么结束：端口抛 IOException（没被截断）时记 `handoff/end(FAILED)`。其余不确定的结局（别的异常、端口自己的超时或取消）和截断一样，记 `prompt/withdrawn`。这两种情况下 App 的位置都未知，结果都是 `ERROR` 加 `LoopTexts.screenUnknown`。端口抛 Error 时也记 `prompt/withdrawn`，Error 带着收回失败（suppressed）传播，任务停止，这个调用由停止补成 `CANCELLED`。这是偏保守的一侧，模型看到的和收回失败时一样，会先观察屏幕。用户答完以后的正常收回是个例外：端口抛 IOException（没被截断）时，`handOff` 不抛，记 `handoff/end(NOT_TAKEN_BACK)` 并返回它，之后照常读屏（§7.3 第 4 条）。其余的收回失败（别的异常、超时、被截断）和交出没有落定时，`handOff` 抛 `ScreenUnavailableException`（只写动作名），代替原来的取消或异常；Error 不被代替，照常传播，收回失败作为 suppressed 附在它上面。工具必须让它传播，不能接住以后在 App 还在用户那边时继续操作后台屏。PolicyEngine 判的转交挪动失败时，这次调用没有执行，turn 照常继续，结果分两条路径：`handOff` 返回 `NOT_TAKEN_BACK`（或交出时的 `FAILED`）时记 `REFUSED`（`LoopTexts.handoffFailed`），接管结束后照常读屏，读不到时再附 `LoopTexts.screenUnknown`；`handOff` 抛异常时记 `ERROR`（`LoopTexts.handoffFailed`），不按拒绝处理，这条路径不读屏，所以总是再附 `LoopTexts.screenUnknown`。结局不按截断的来源区分（预算截断时也不重新抛出原来的取消）：工具自己截断的，这次调用记 `ERROR`；外层预算截断的，记 `TIMEOUT`（预算的结局由看门狗定，不看工具最后抛了什么，也没有 `tool/executed`），照样附"可能已经生效"和 `LoopTexts.screenUnknown`；任务停止时不收回，App 留给用户（第 3 条）。被截断的接管不另加 `HandoffResult` 的值，它没有 `handoff/end`。
+    2. 这样结束的接管，释放锁之前先把任务收回后台屏（ticket 只归还一次；最多等 `LoopConfig.takeBackTimeoutMs`，默认 5 s），否则这次调用以收回失败结束。收回只有 `takeBack` 正常返回才算成功，其余任何结局（任何异常，包括端口自己的取消和超时；超过等待上限）都算收回失败；这时收尾在 `NonCancellable` 里，从端口出来的取消只可能是端口自己的。正常的收回已经开始、又被截断的，也算收回失败，不再归还一次。**交出没有落定的也算收回失败，不论有没有被截断**：交出只在 `SurfaceManager.handToUser` 返回 ticket（已交出），或者抛 `ScreenUnavailableException`（端口只对这一种失败保证什么都没移动）时落定；其余任何结局（别的异常、Error、端口内部的超时、取消）都说不清 App 移没移走，手里也没有 ticket 可以收回（比如在另一个调度器上做的移动，返回时才抛取消）。只看端口怎么结束，不看当前 Job 是否已取消；截断落在调用端口之前的，什么都没移动，不算。没被截断的交出这样结束时不再读屏，随后 `handOff` 抛异常；终结记录看端口怎么结束：端口抛 IOException（没被截断）时记 `handoff/end(FAILED)`。其余不确定的结局（别的异常、端口自己的超时或取消）和截断一样，记 `prompt/withdrawn`。这两种情况下 App 的位置都未知，结果都是 `ERROR` 加 `LoopTexts.screenUnknown`。端口抛 Error 时也记 `prompt/withdrawn`，Error 带着收回失败（suppressed）传播，任务停止，这个调用由停止补成 `CANCELLED`。这是偏保守的一侧，模型看到的和收回失败时一样，会先观察屏幕。用户答完以后的正常收回是个例外：端口抛 IOException（没被截断）时，`handOff` 不抛，记 `handoff/end(NOT_TAKEN_BACK)` 并返回它，之后照常读屏（§7.3 第 4 条）；这次调用的结果另起一行写 App 在哪（`LoopTexts.leftWithUser` 或 `placeUnknown`，§7.3 第 4 条）。其余的收回失败（别的异常、超时、被截断）和交出没有落定时，`handOff` 抛 `ScreenUnavailableException`（只写动作名），代替原来的取消或异常；Error 不被代替，照常传播，收回失败作为 suppressed 附在它上面。工具必须让它传播，不能接住以后在 App 还在用户那边时继续操作后台屏。PolicyEngine 判的转交挪动失败时，这次调用没有执行，turn 照常继续，结果分两条路径：`handOff` 返回 `NOT_TAKEN_BACK`（或交出时的 `FAILED`）时记 `REFUSED`（`LoopTexts.handoffFailed`），接管结束后照常读屏，读不到时再附 `LoopTexts.screenUnknown`；`handOff` 抛异常时记 `ERROR`（`LoopTexts.handoffFailed`），不按拒绝处理，这条路径不读屏，所以总是再附 `LoopTexts.screenUnknown`。结局不按截断的来源区分（预算截断时也不重新抛出原来的取消）：工具自己截断的，这次调用记 `ERROR`；外层预算截断的，记 `TIMEOUT`（预算的结局由看门狗定，不看工具最后抛了什么，也没有 `tool/executed`），照样附"可能已经生效"和 `LoopTexts.screenUnknown`；任务停止时不收回，App 留给用户（第 3 条）。被截断的接管不另加 `HandoffResult` 的值，它没有 `handoff/end`。App 在哪由 `handoff/moved` 记下（§7.3 第 5 条），不用解析结果正文。
     3. 只有两种例外：任务停止时，提示交给修复路径撤回，App 留给用户；日志写入失败时，日志的异常照常传播，任务以 `ERROR` 停止。区分"任务停止"和"调用内部截断"看的是任务的停止状态（stop 已经发出，或者外部 scope 已经取消），不看当前协程。
   - **给工具作者**：非 READ 工具里，`handOff` 抛出的 `IOException`（包括上面的 `ScreenUnavailableException`）不能接住以后继续动作。端口如果不检查取消，接住它的工具在预算截断以后还能再发出一次动作。
   - 提问和结果在方法返回前已写进日志；等待时间不计入 `timeoutMs`。
@@ -268,7 +268,7 @@ data class ScreenSnapshot(
 
 data class ActionOutcome(
     val status: Status,                 // OK / FAILED(reason) / REFUSED(policy) / STALE_REF(reason)；reason 可能引用屏幕，回读屏判过放行才原样给模型
-    val effect: Effect,                 // CHANGED / NO_CHANGE / NEW_APP / SPILLED_BACK / RATE_LIMITED / SECURE_PAGE
+    val effect: Effect,                 // CHANGED / NO_CHANGE / NEW_APP / SPILLED_BACK / OPENED_FOR_USER / RATE_LIMITED / SECURE_PAGE / UNKNOWN
     val after: ScreenSnapshot?,         // 动作后自动回读
     val diff: ScreenDiff?,              // 与动作前比，+/-/~；diff.base 是比较的那一屏
 )
@@ -304,8 +304,8 @@ interface AppCatalog { suspend fun apps(): List<AppEntry> }   // AppEntry(packag
     - 按引用的按压两边都没有接点击的元素时，中心手势不核对中心点上现在有什么（见"点击逐级回退"的对齐）。代码修法：两边都没有时，再比较中心点上最里层、能接这次触摸的元素（计划快照上的，和新读屏上经配对映射回去的），以及中心点所在的最上层窗口，不同就返回 MOVED；同样的办法也能用在按坐标点（`Aim.AtPixel`）上。这个核对做好以后，接点击的元素很快答 false、也没有变化时，才可以考虑恢复补手势，而且只有核对通过不够，还要有策略授权：中心候选（中心点上最里层、能接这次触摸的元素）就是 PolicyEngine 已授权的按压元素，或者先由 PolicyEngine 授权这个中心候选，执行前再复核配对映射和最上层窗口（补审二轮 S1；现在不补，见"点击逐级回退"和 ADR 2026-11-12-no-touch-after-refused-press）；
     - 读屏的去重不看可点、能长按、禁用：状态不同的孪生节点只留外层，policy 和执行器都看不到内层，回退的手势在设备上却可能落到内层（见"点击逐级回退"）。去重时加上这三个状态，会改变快照内容和编号。
 - **等界面稳定靠事件**：等到第一个无障碍事件后，再等 300ms 静默，总共最多 3s；不用固定 sleep（参考 dsh-Go 的 `EventClock`）。
-- **输入要回读**：依次尝试 SET_TEXT → 无障碍输入连接 → 自带无键盘 IME → 剪贴板粘贴（用后还原）。每一级都回读字段，字段一旦变化就停，防止重复输入（参考 DSH-Android 的 `TextInput`）。
-- **点击逐级回退**：按引用的按压先找接点击的元素。找到了，只执行它的 `ACTION_CLICK`（长按用 `ACTION_LONG_CLICK`），不再往下回退；找不到，就在被点元素中心按：带 `setDisplayId` 的无障碍手势 → 助手直接注入触摸。接点击的元素是被点元素本身，或者它在快照里（按计划时那张快照的详细度）往上最多 8 层的祖先中，最近一个能接这种点击、没禁用、盖住被点元素中心的，和 PolicyEngine 判定按压用的是同一条规则。读屏没留下的节点（不可见、太小，或者和留下的节点同窗口、同角色、同名字、同值、同样能否交互、同边界而被去重）和这个详细度不显示的节点，既不会对它们执行节点动作，也不计入层数；找不到时在中心用手势按，设备按触摸分发交给点上最里层的视图，可能就是被去重的那个。`ACTION_CLICK` 答 false 不等于没点上：稍等片刻，被点的窗口有事件、它的包有窗口状态变化，或者窗口集合因它而变（它的包多了新窗口，原来在最前面的它不在最前面了），就算点上了，结果是 Ok；别的窗口和别的包的变化不算。没有这样的变化时，结果是没做成（`Failed`），也不补手势：答 false 用了 `clickUncertainMs`（默认 4 秒）以上，平台是等不及才放弃的，反馈说可能已经点上、没有重复；答得快，反馈照实说应用没有接受这次按压、没有再用触摸补按，确实需要按的话可以按坐标点它，那样 PolicyEngine 会判定那个点上的东西。不补手势的原因（补审 B2，ADR 2026-11-12-no-touch-after-refused-press）：中心点上可能是盖住它的兄弟按钮，或者计划以后才出现的别的窗口，PolicyEngine 判的是接点击的元素，没判过它们；"两边都是同一个元素"的对齐管不到这些，屏幕完全没变时也一样。代价（用户接受）：宁可漏补，不点两次；节点动作答 false、只认真实触摸的控件，按引用按不动，要按坐标点。点击其实没生效、同一个包的另一个窗口（比如悬浮播放条）恰好有窗口状态变化时，也算点上了，结果是 Ok、NO_CHANGE，不补手势；效果和差分照实反映屏幕，模型看得到什么都没变。对很快答 false、没有变化的按压恢复补手势，要等中心点核对（M2，见"防过期引用"的已知缺口）做好，并且有策略授权：中心候选就是 PolicyEngine 已授权的按压元素，或者 PolicyEngine 先授权了中心候选、执行前又复核了配对映射和窗口；只有核对通过不够，屏幕没变时中心点上仍可能是 policy 没判过的兄弟按钮（补审二轮 S1）。
+- **输入要回读**：依次尝试 SET_TEXT → 无障碍输入连接 → 自带无键盘 IME → 剪贴板粘贴（用后还原）。每一级都回读字段，字段一旦变化就停，防止重复输入（参考 DSH-Android 的 `TextInput`）。后台屏（agent 屏）上跳过无障碍输入连接这一级：它接的是系统当前的输入目标，后台屏永远不是最上层的焦点屏，这个目标可能是用户在主屏上正在输入的框（WP14 D3）。
+- **点击逐级回退**：按引用的按压先找接点击的元素。找到了，只执行它的 `ACTION_CLICK`（长按用 `ACTION_LONG_CLICK`），不再往下回退；找不到，就在被点元素中心按：带 `setDisplayId` 的无障碍手势 → 助手直接注入触摸。后台屏（agent 屏）上不用无障碍手势：找不到接点击的元素时，中心按压直接走助手 `injectStroke`；按坐标点、滑动、滚动也直接走助手注入（WP14 D2）。`ACTION_CLICK` 答 false 时，两种屏都不补手势，也不补注入（见下面）。理由是安全：手势绝不能落到用户的屏上，而无障碍手势是否真按 displayId 分发要看 ROM，助手则只往自己的屏注入、主屏一律拒绝（ADR privileged-display-and-input 决定 1）。这一条下面说的"在中心用手势按"，在后台屏上都换成助手注入。接点击的元素是被点元素本身，或者它在快照里（按计划时那张快照的详细度）往上最多 8 层的祖先中，最近一个能接这种点击、没禁用、盖住被点元素中心的，和 PolicyEngine 判定按压用的是同一条规则。读屏没留下的节点（不可见、太小，或者和留下的节点同窗口、同角色、同名字、同值、同样能否交互、同边界而被去重）和这个详细度不显示的节点，既不会对它们执行节点动作，也不计入层数；找不到时在中心用手势按，设备按触摸分发交给点上最里层的视图，可能就是被去重的那个。`ACTION_CLICK` 答 false 不等于没点上：稍等片刻，被点的窗口有事件、它的包有窗口状态变化，或者窗口集合因它而变（它的包多了新窗口，原来在最前面的它不在最前面了），就算点上了，结果是 Ok；别的窗口和别的包的变化不算。没有这样的变化时，结果是没做成（`Failed`），也不补手势：答 false 用了 `clickUncertainMs`（默认 4 秒）以上，平台是等不及才放弃的，反馈说可能已经点上、没有重复；答得快，反馈照实说应用没有接受这次按压、没有再用触摸补按，确实需要按的话可以按坐标点它，那样 PolicyEngine 会判定那个点上的东西。不补手势的原因（补审 B2，ADR 2026-11-12-no-touch-after-refused-press）：中心点上可能是盖住它的兄弟按钮，或者计划以后才出现的别的窗口，PolicyEngine 判的是接点击的元素，没判过它们；"两边都是同一个元素"的对齐管不到这些，屏幕完全没变时也一样。代价（用户接受）：宁可漏补，不点两次；节点动作答 false、只认真实触摸的控件，按引用按不动，要按坐标点。点击其实没生效、同一个包的另一个窗口（比如悬浮播放条）恰好有窗口状态变化时，也算点上了，结果是 Ok、NO_CHANGE，不补手势；效果和差分照实反映屏幕，模型看得到什么都没变。对很快答 false、没有变化的按压恢复补手势，要等中心点核对（M2，见"防过期引用"的已知缺口）做好，并且有策略授权：中心候选就是 PolicyEngine 已授权的按压元素，或者 PolicyEngine 先授权了中心候选、执行前又复核了配对映射和窗口；只有核对通过不够，屏幕没变时中心点上仍可能是 policy 没判过的兄弟按钮（补审二轮 S1）。
   - **和 PolicyEngine 对齐**：这条规则算两遍，一遍在计划快照（`on`）上，一遍在动作前重新读的屏上；后者按到的元素，用找回目标时的同一份配对映射回计划快照里的元素。两边必须是同一个元素（只执行它的节点动作，答 false 也不补手势），或者都没有（在中心用手势按）；不同，包括一边有、一边没有，就返回 `STALE_REF`（MOVED），不碰设备。所以计划以后屏幕变了（元素或祖先的状态变了、祖先的边界变了），接点击的元素不会悄悄换成 policy 没判过的元素。两边都没有时照旧在中心按手势，不核对中心点上现在有什么：计划以后中心点上新出现的控件或窗口（权限对话框、悬浮通知、页内弹窗、懒加载出来的按钮），以及那里别的控件的状态变化，都会接到这次触摸，和按坐标点（`Aim.AtPixel`）一样（见"防过期引用"的已知缺口，M2）。只管按引用的按压（短按、长按）；按坐标点不找元素，不受影响。
   - **对齐的前提**：对齐以计划快照（`on`）为准，PolicyEngine 判的是日志里最新的一屏（`PolicyContext.screen`）。普通流程里，WP05 的快照核对（`call.stale_screen`）要求带 ref 的调用用的就是最新一屏，所以两者是同一屏。例外是批准后复核：policy 判运行时新读的 S′，执行器对齐计划快照 `on`。S′ 按计划屏的详细度读（§3.8；带 ref 的调用里计划屏就是 `on`），两边按同一个详细度数层；S′ 之后状态又变回 S 时两边仍可能不同（见"防过期引用"的已知缺口，M2）。
   - **孪生节点的取舍**：外层、内层都可点、边界和名字都相同时，读屏只留外层，执行器对外层执行 `ACTION_CLICK`（改成按快照找之前点的是内层），真正的手指落点却在内层。View 对 `ACTION_CLICK` 只要可点就答 true，所以外层没有监听器、处理函数挂在内层时，结果是 Ok、NO_CHANGE，不补手势，效果照实反映，模型看得到什么都没变。反过来的布局（处理函数挂在外层），改之前也有同样的问题，所以这只是取舍换了方向。
@@ -510,11 +510,13 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 | `request` | 每次 attempt 之前 | `RequestPlan` → `RequestPlan` | 为主请求选模型、推理档位、缓存断点（线路快照和上下文编辑都不在计划里：链之后由 runtime 调 `model.prepare(reasoning)` 生成，头里记它给的快照、钳制后的档位和 `contextEdits`，所以换了模型，服务端上下文管理也跟着换；model-layer §3.3）；`RequestPlan` 只服务主对话，看图和轻量请求走旁路（`side/*`）；**不能改消息** | ModelRouter |
 | `requestError` | attempt 失败后（step 仍打开；回复没过边界校验也算，按 `BadResponse`） | `RequestFailure(error, attempt, retries, log)` → `Retry(delayMs)` / `Fail` | 决定是否重试；每次重试记 `request/retry`。`log` 和 `preStep` 的是同一份允许清单，例如签名失效时先写 `context/reasoning-dropped` 再重试，下一次 attempt 按写入后的日志组装 | `RetryInterceptor`、`ReasoningDropRecovery`（默认链就是这两个，按这个顺序）、OverflowCompaction、ImageOffload |
 | `toolPreExecute` | 每个通过校验的调用，已写 `tool/call` | `PreExecuteInput(call, tool)` → `Verdict` | allow / refuse / confirm / handoff | **PolicyEngine**（固定排在链后，不可重排、无法绕过） |
-| `toolExecute` | 包住执行体，在工具超时之内 | `ExecuteInput(call, tool, context)` → `ToolResult` | 包装、延后或短路这个调用，spill-back 检测；**不能替换调用**：`proceed` 只接受判定过的那一组 call、tool、context，而且只能调一次，否则什么都不执行，调用记 `ERROR`。链的最内层由运行时写 `tool/started`（刷盘后再调 `Tool.execute`；刷盘期间来的停止或超时，什么都不执行）和 `tool/executed`，拦截器短路不产生这两条 | MainScreenWatch |
-| `toolPostExecute` | 每个调用有结果之后（执行、拒绝、转交都算） | `PostExecuteInput(call, tool, result)` → `PostExecuteResult(result, context)` | 替换结果；附加上下文（进 nextStep） | LoopGuard（含重复调用提醒）、OutwardPacing、KnowledgeNotice、Spill |
+| `toolExecute` | 包住执行体，在工具超时之内 | `ExecuteInput(call, tool, context)` → `ToolResult` | 包装、延后或短路这个调用；**不能替换调用**：`proceed` 只接受判定过的那一组 call、tool、context，而且只能调一次，否则什么都不执行，调用记 `ERROR`。链的最内层由运行时写 `tool/started`（刷盘后再调 `Tool.execute`；刷盘期间来的停止或超时，什么都不执行）和 `tool/executed`，拦截器短路不产生这两条 | （暂无） |
+| `toolPostExecute` | 每个调用有结果之后（执行、拒绝、转交都算） | `PostExecuteInput(call, tool, result)` → `PostExecuteResult(result, context)` | 替换结果；附加上下文（进 nextStep） | LoopGuard（含重复调用提醒）、OutwardPacing、KnowledgeNotice |
 | `turnStopping` | 有最终回答且 nextStep 里没有 steer 时 | `TurnStoppingInput(turn, step, continuations, reply)` → `End` / `Continue(context)` | 继续本 turn（受续跑上限约束） | TodoContinuation（M3） |
 
-主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；工具读屏时的屏幕判定（下面"屏幕判定"）。
+跳出回收（App 跳到用户的主屏后挪回来，`SPILLED_BACK`）不是拦截器：它在 App 侧后台屏 ScreenPort 的装饰层里，包住 `act` 和 `launch`（WP14 D4，§7.2 第 6 步）。判定要用的无障碍事件、桌面包名和助手调用都只在 App 里有；这不算给主循环加扩展点。
+
+主循环自带、不能被拦截器替换的部分：每次运行开头的 `policy/rules`（`AgentSetup.rules`，§3.9）；`preStep` 之前的步数上限；`request` 之后的刷盘；`toolPreExecute` 之后的 PolicyEngine；`toolExecute` 链最内层的执行事实（`tool/started`、刷盘、`tool/executed`），以及包住整条链的工具超时；提示的单提示锁和锁释放前的收尾（§3.2），派发不再补写 `prompt/withdrawn`；接管挪动时记 App 在哪（`handoff/moved`，§7.3 第 5 条），收回失败（`NOT_TAKEN_BACK`）的结果按它补一句 App 在哪（§7.3 第 4 条）；工具读屏时的屏幕判定（下面"屏幕判定"）。
 
 **`requestError` 默认行为**：
 - `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次；服务端给了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
@@ -530,7 +532,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
   边界之后还没读到屏，就是 `screen = null`，交给 PolicyEngine 处理（WP05 对依赖屏幕的动作返回 `NO_SCREEN`，提示先 `phone_observe`）。全部只从日志推导，不用内存状态。
   - 这一屏可能比模型看到的更新：调用的结果不一定把它记录的屏展示给模型（比如动作之后回读的屏）。这样取是有意的：用更新的屏，最坏是带 ref 的调用多一次 stale 拒绝（快照 id 对不上）；如果严格按"模型看到的屏"判，坐标点击会在过期的屏上解析，可能放行一次在当前屏上本该确认的点击。
 - 链和策略的结论取更严的（Refuse > HandOff > Confirm > Allow，平手取策略的）。每个判定都写 `policy/verdict`。
-- Refuse：原因作为结果返回给模型。HandOff：转交给用户。挪动失败时这次调用没有执行，turn 继续（§3.2 第 2 条）：`handOff` 返回 `NOT_TAKEN_BACK` 或 `FAILED` 时记 `REFUSED` 加 `LoopTexts.handoffFailed`；`handOff` 抛异常时记 `ERROR` 加 `LoopTexts.handoffFailed`。接管之后没有读到屏时，两条路径都再附 `LoopTexts.screenUnknown`（抛异常的那条不读屏，所以总会附上）。Confirm：显示确认卡。
+- Refuse：原因作为结果返回给模型。HandOff：转交给用户。挪动失败时这次调用没有执行，turn 继续（§3.2 第 2 条）：`handOff` 返回 `NOT_TAKEN_BACK` 或 `FAILED` 时记 `REFUSED` 加 `LoopTexts.handoffFailed`，`NOT_TAKEN_BACK` 再另起一行写 App 在哪（§7.3 第 4 条）；`handOff` 抛异常时记 `ERROR` 加 `LoopTexts.handoffFailed`。接管之后没有读到屏时，两条路径都再附 `LoopTexts.screenUnknown`（抛异常的那条不读屏，所以总会附上）。Confirm：显示确认卡。
 - **批准后复核**：runtime 一律尝试读一张新屏 S'（最多等 `LoopConfig.recheckScreenTimeoutMs`，默认 5 s，构造时校验），读到就记在这个调用名下（`screen/snapshot(callId)`），这个调用有了结果以后，S' 就是后续调用判定用的 `ctx.screen`，直到出现上面的作废边界：调用被拒、没有执行时 S' 仍然有效；非 READ 调用开始执行以后 S' 作废，之后只认它回读的屏；以 `approved = card` 重新解析、判定。S' 按计划屏的详细度读（`ScreenSnapshot.detail`；计划屏是这个调用第一次判定时的 `ctx.screen`，没有时用默认的 `SnapshotOptions()`，再确认以后的复核也一样）：带 ref 的调用里它就是调用写明的那一屏（`call.stale_screen`），按坐标或不带目标的调用在实时屏上按，不按任何记录的屏数层，所以也用它。
   - 读到了：在 S' 上判定。没有屏幕端口、读失败（`ScreenUnavailableException`）或超时：以 `screen = null` 判定，不报 `ERROR`。没有屏幕能不能放行由 PolicyEngine 决定（WP05：坐标点击、输入、滚动这类写动作一律 Refuse），runtime 不去猜调用依不依赖屏幕；
   - Allow → 执行；
@@ -569,7 +571,7 @@ data class Envelope(
 sealed interface SessionEvent   // task/start|level-changed、turn/start|end、step/start|end、user/message、
                                 // assistant/message|attempt、request/header|retry、context/reasoning-dropped、
                                 // side/request|response、tool/call|result、policy/verdict、approval/asked|decided、
-                                // handoff/start|end、question/asked|answered、prompt/withdrawn、compaction/*、
+                                // handoff/start|end|moved、question/asked|answered、prompt/withdrawn、compaction/*、
                                 // inbox/spliced、screen/snapshot|action|launch|judged|frame(blobRef)、tool/started|executed、task/stopped、
                                 // policy/rules…
 ```
@@ -661,7 +663,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 | | `phone_type` | `screen`, `ref?`, `text`, `append?`, `submit?` |
 | | `phone_scroll` | `screen`, `direction`, `ref?` |
 | | `phone_swipe` | `x1,y1,x2,y2`, `durationMs` |
-| | `phone_key` | `back/home/enter`（`home` 在主屏模式下由无障碍的 `performGlobalAction` 实现。助手不注入 HOME：它作用于整机而不是 agent 的屏。后台屏上由 ScreenPort（WP14）返回 Failed，原因"后台屏上没有桌面，请用 phone_launch 切换 App"） |
+| | `phone_key` | `back/home/enter`（`home` 在主屏模式下由无障碍的 `performGlobalAction` 实现。助手不注入 HOME：它作用于整机而不是 agent 的屏。后台屏上由 ScreenPort（WP14）返回 Failed，原因是英文的 "there is no home screen on the background display; use phone_launch to switch apps"，意思是后台屏上没有桌面，请用 phone_launch 切换 App） |
 | | `phone_launch` | `app`（只收包名）或 `link`, `cold?` |
 | | `phone_intent` | `kind: alarm/timer/calendar/share/dial/navigate/settings` + 对应字段（白名单，不接受任意 Intent） |
 | 通用 | `ask_user` | `question`, `options?` |
@@ -691,7 +693,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 
 无障碍、开发者选项、权限、安全类设置页不在白名单里。字段不属于该 kind、缺必填字段或格式不对，工具返回 `INVALID_ARGS` 并列出要改的地方。
 
-`phone_key home`：主屏模式（M1）由无障碍 `performGlobalAction` 回到桌面；后台屏（M2）上没有桌面，返回 Failed，原因写"后台屏上没有桌面，请用 phone_launch 切换 App"。
+`phone_key home`：主屏模式（M1）由无障碍 `performGlobalAction` 回到桌面；后台屏（M2）上没有桌面，返回 Failed，原因和别的端口原因一样是英文："there is no home screen on the background display; use phone_launch to switch apps"（意思是后台屏上没有桌面，请用 phone_launch 切换 App）。
 
 ---
 
@@ -803,8 +805,10 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
        Confirm → 显示确认卡（悬浮层 / 通知 / App 内）→ 等待（15 分钟没人回按拒绝）
                  → 批准后读新屏、在新屏上复核（读不到就以 screen=null 复核；再要确认最多再问 1 次）
        Allow   ↓
-  6. 工具超时内跑 toolExecute 链：watchMainScreen(3000) → [写 tool/started → 刷盘 → ScreenPort.act → awaitChange → 回读快照 → 写 tool/executed]
-       → mainArrivals：期间有非用户打开的任务冒到主屏 → moveTask 挪回 → effect = SPILLED_BACK
+  6. 工具超时内跑 toolExecute 链：[写 tool/started → 刷盘 → ScreenPort.act → awaitChange → 回读快照 → 写 tool/executed]
+       后台屏上，ScreenPort.act / launch 内部（§3.8，不是拦截器）：watchMainScreen(跳出窗口，配置项，默认 6 s，范围 1–30 s)
+       → 动作 → mainArrivals：期间有非用户打开的任务冒到主屏 → moveTask 挪回 → 重新读屏作为 after → effect = SPILLED_BACK
+       → 跳出落在用户正在用的 App 里（同一个任务换了一页，或者用户已经在点它）：不挪 → effect = OPENED_FOR_USER
   7. toolPostExecute 链：计算差分与效果 → LoopGuard → 节奏控制 → 知识提示 → 写 tool/result
   8. 附加的上下文进 nextStep → step/end → 下一个 step
 ```
@@ -814,8 +818,17 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 1. 遇到 `hand_to_user`、PolicyEngine 判为转交、或检测到防截屏页时触发；
 2. 用 `moveTask` 把任务挪到主屏，同时发通知和悬浮胶囊，提示"请处理：登录 / 验证码 / 付款"；
 3. 用户点"处理好了"后，把任务挪回后台屏，并告诉模型"用户已处理，请核实结果"。每次接管结束（不论结局，也不论是 PolicyEngine 判的转交还是工具自己发起的）、下一次模型请求之前，runtime 都重新读屏（等待上限同复核，`LoopConfig.recheckScreenTimeoutMs`），记成这个调用名下的 `screen/snapshot`，之后的调用就在这一屏上判定。读不到时不报错：接管开始之前的屏一律不再算数，之后的调用以 `screen = null` 判定（§3.8），这个调用的结果末尾加上"读不到屏，先 phone_observe"（`LoopTexts.screenUnknown`）。接管没有正常结束时同样如此：停止、超出工具预算、意外异常都没有 `handoff/end`，也来不及读屏，旧屏从 `handoff/start` 起就已作废；交出没有落定的（§3.2 第 2 条），即使写了 `handoff/end` 也不读屏；补结果的两条路径（正常派发和 `repairOf`）都给这个调用加上同一句提示；接管被调用自己截断或者因为意外异常结束、任务没有在停止时，释放单提示锁之前写 `prompt/withdrawn` 并收回任务（§3.2）；停止、turn 失败和崩溃恢复时由修复路径关掉，停止时 App 留给用户；
-4. 挪动失败：交出时端口抛 `ScreenUnavailableException`（什么都没移动）记 `handoff/end(FAILED)`，App 还在后台屏，用户没有接手；用户答完以后收回时端口抛 IOException，记 `handoff/end(NOT_TAKEN_BACK)`，App 留在主屏，不论用户怎么答。hand_to_user 把两种结局分开告诉模型，卡片分别是 FAILED 和 UNKNOWN；PolicyEngine 判的转交两种都按没有执行处理（`REFUSED` + `LoopTexts.handoffFailed`）。交出时抛别的 IOException 也记 FAILED，但交出没有落定，`handOff` 抛异常（§3.2 第 2 条）。
-5. 同一时间只交一个 App 给用户，多个任务排队。
+4. 挪动失败：交出时端口抛 `ScreenUnavailableException`（什么都没移动）记 `handoff/end(FAILED)`，App 还在后台屏，用户没有接手；用户答完以后收回时端口抛 IOException，记 `handoff/end(NOT_TAKEN_BACK)`，不论用户怎么答。端口抛的是 `ScreenUnavailableException` 时 App 留在主屏（最后一条 `handoff/moved` 是 `USER`），抛别的 IOException 时位置未知（最后一条是预写的 `UNKNOWN`）。hand_to_user 把两种结局分开告诉模型，卡片分别是 FAILED 和 UNKNOWN；PolicyEngine 判的转交两种都按没有执行处理（`REFUSED` + `LoopTexts.handoffFailed`）。`NOT_TAKEN_BACK` 的结果不论走哪条路径，runtime 都按这次 prompt 最后一条 `handoff/moved` 另起一行写 App 在哪：`USER` 写 `LoopTexts.leftWithUser`（"App 还留在用户的屏幕上"），其余写 `LoopTexts.placeUnknown`（"不确定在哪块屏，先 phone_observe"）。这句在生成结果时写进 `tool/result`，推导请求时不再读 `handoff/moved`（铁律 1）。交出时抛别的 IOException 也记 FAILED，但交出没有落定，`handOff` 抛异常（§3.2 第 2 条）。
+5. App 在哪：runtime 记 `handoff/moved(promptId, to)`。它是 ignorable 的，没有规则读它，给轨迹和 UI 用；runtime 只在生成 `NOT_TAKEN_BACK` 那次调用的结果时读它一次（第 4 条）：
+   - 交出返回 ticket，记 `USER`；交出时端口抛 `ScreenUnavailableException`，什么都没移动，不记；交出没有落定（别的异常、Error、截断，§3.2 第 2 条），记 `UNKNOWN`；
+   - 每次调用端口的 `takeBack` 之前（用户答完以后的收回，和截断后的收回），先记 `UNKNOWN`（预写）。收回途中停止或崩溃，最后一条就是 `UNKNOWN`；
+   - 收回结束后，只在位置确定时再记：正常返回记 `AGENT`，只有这时才记 `AGENT`；端口抛 `ScreenUnavailableException`，App 留在主屏，记 `USER`。其余结局（别的异常、Error、超过等待上限、被截断）不再记，预写的 `UNKNOWN` 就是实话。所以相邻两条不会重复；
+   - 只在收回之前预写，交出之前不预写：交出时端口抛 `ScreenUnavailableException` 什么都没移动，预写了就得再补一条 `AGENT`；交出途中截断、停止或崩溃，没有这条记录、提示又没有 `handoff/end`，本来就按位置未知读（最后一条）；
+   - 写入都在 `NonCancellable` 里。交出后的 `USER`、用户答完以后收回前后的两条，落点在 `Prompts.Moves.handOver`，在 `handoff/end` 之前；没有落定的交出、截断后收回前后的两条，落点在 `Moves.giveBack`，也就是 `closeIfOpen` 收尾里 `prompt/withdrawn` 之后、抛出收回失败之前；
+   - 停止时 `giveBack` 不跑，不再记：App 留在用户那边的，最后一条 `USER` 仍然成立；停止落在收回途中的，最后一条是预写的 `UNKNOWN`；
+   - 正常流程的记录是 `handoff/start` → `USER` → `UNKNOWN` → `AGENT` → `handoff/end`；
+   - UI 按 promptId 取最后一条，就知道 App 在不在用户那边。没有这条、接管又以 `handoff/end` 结束的，App 没离开过后台屏；没有这条、接管被撤回或者还开着的，位置未知。主屏模式不挪动，不记。
+6. 同一时间只交一个 App 给用户，多个任务排队。
 
 ---
 

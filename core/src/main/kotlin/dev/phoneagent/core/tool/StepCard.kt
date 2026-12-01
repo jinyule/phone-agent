@@ -60,9 +60,9 @@ public enum class StepState {
      * TIMEOUT of a call that can change the phone, its screens or where an app is shown (every tool
      * that is not [RiskClass.READ], and hand_to_user). A call cancelled before it ran is shown so
      * too, the safe side for a user who might otherwise do it again. So is an ERROR of
-     * hand_to_user that left the app with the user: the tool's own when its take-back failed after
-     * the user's turn (`HandoffResult.NOT_TAKEN_BACK`), or one it did not report itself, the
-     * runtime's result when its take-back failed or its hand-over did not settle.
+     * hand_to_user that may have left the app with the user: the tool's own when its take-back
+     * failed after the user's turn (`HandoffResult.NOT_TAKEN_BACK`), or one it did not report
+     * itself, the runtime's result when its take-back failed or its hand-over did not settle.
      */
     UNKNOWN,
 }

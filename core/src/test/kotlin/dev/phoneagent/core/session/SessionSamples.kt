@@ -294,6 +294,9 @@ object SessionSamples {
             QuestionAnswered(prompt, AskResult.Expired),
             QuestionAnswered(prompt, AskResult.Unavailable),
             HandoffStarted(prompt, HandoffKind.LOGIN, "请登录", call),
+            HandoffMoved(prompt, HandoffPlace.USER),
+            HandoffMoved(prompt, HandoffPlace.AGENT),
+            HandoffMoved(prompt, HandoffPlace.UNKNOWN),
             HandoffEnded(prompt, HandoffResult.DONE),
             HandoffEnded(prompt, HandoffResult.FAILED, detail = "moveTaskToDisplay failed"),
             PromptWithdrawn(prompt),
@@ -362,6 +365,13 @@ object SessionSamples {
                 null,
                 UiAction.SetWheel(Target.Ref(ElementRef("e4")), "10"),
                 ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.SECURE_PAGE),
+            ),
+            // Opened in the app the user has on the main display, and left there.
+            ScreenActed(
+                call,
+                null,
+                UiAction.Tap(Target.Point(500, 500)),
+                ActionOutcome(ActionOutcome.Status.Ok, ActionOutcome.Effect.OPENED_FOR_USER),
             ),
             ScreenLaunched(
                 call,

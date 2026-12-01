@@ -1,0 +1,197 @@
+package dev.phoneagent.app.debug
+
+import android.graphics.BitmapFactory
+import androidx.core.graphics.get
+import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.Screenshot
+import dev.phoneagent.app.adapters.screen.release
+import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
+
+/** The [SurfaceSelfCheck] steps that drive the task's screen port on the agent display. */
+internal object SurfaceScreenChecks {
+    private const val SAMPLE_EVERY = 16
+    private const val LARGEST_FRAME = 4_096
+    private const val RGB = 0xFFFFFF
+    private const val MAX_BACKS = 3
+    private const val READ_WAIT_MS = 5_000L
+    private const val READ_POLL_MS = 100L
+    private val SEARCH_NAMES = listOf("Search", "搜索")
+
+    /**
+     * Observes again after the take-back, as its caller must: accessibility may list the app's
+     * window on the agent display a little after the helper has it on top (seen once under load,
+     * run9), so the first read that is not Settings is noted and the read repeated for [READ_WAIT_MS].
+     */
+    suspend fun readAgain(
+        screen: AndroidScreen?,
+        steps: SelfCheckSteps,
+    ) {
+        val port = screen ?: return steps.stop("read again", "no screen")
+        val start = TimeSource.Monotonic.markNow()
+        val first = port.snapshot()
+        if (first.pkg != SETTINGS) steps.note("first read after the take-back: ${describeScreen(first)}")
+        val settled =
+            withTimeoutOrNull(READ_WAIT_MS) {
+                var snapshot = first
+                while (snapshot.pkg != SETTINGS) {
+                    delay(READ_POLL_MS)
+                    snapshot = port.snapshot()
+                }
+                snapshot
+            }
+        val ms = start.elapsedNow().inWholeMilliseconds
+        steps.check("read again", settled != null, "${settled?.let(::describeScreen)} after $ms ms")
+    }
+
+    /**
+     * Scenario 2: a click by ref on the row named [rowName]… opens the next page, a tap by point is
+     * injected, BACK works, HOME fails.
+     */
+    suspend fun input(
+        port: AndroidScreen?,
+        steps: SelfCheckSteps,
+        rowName: String,
+    ) {
+        val top = port?.snapshot()
+        val row = top?.find { it.name?.startsWith(rowName) == true }
+        if (port == null || row == null) {
+            val rows = top?.let { clickableNames(it.elements) }
+            val seen = top?.let(::describeScreen)
+            steps.fail("input", "no screen or no row named '$rowName…': $seen; clickable rows: $rows")
+            return
+        }
+        val clicked = port.act(UiAction.Tap(Target.Ref(row.ref)), top.id)
+        val moved = clicked.status == ActionOutcome.Status.Ok && clicked.after?.activity != top.activity
+        steps.check("click by ref", moved, describeOutcome(clicked))
+        val back = port.act(UiAction.Key(SystemKey.BACK), null)
+        steps.check("back", back.status == ActionOutcome.Status.Ok, describeOutcome(back))
+        val again = port.snapshot()
+        val tapped = again.find { it.name == row.name }?.let { port.act(UiAction.Tap(centerOf(it)), again.id) }
+        steps.check(
+            "tap by point",
+            tapped?.status == ActionOutcome.Status.Ok,
+            tapped?.let(::describeOutcome) ?: "row gone",
+        )
+        port.act(UiAction.Key(SystemKey.BACK), null)
+        val home = port.act(UiAction.Key(SystemKey.HOME), null)
+        steps.check("home fails", home.status is ActionOutcome.Status.Failed, describeOutcome(home))
+    }
+
+    /** Scenario 3: a frame from the ImageReader, of the display's size and not all black; D1's side check. */
+    suspend fun frame(
+        port: AndroidScreen?,
+        displayId: Int?,
+        steps: SelfCheckSteps,
+    ) {
+        val frame = port?.frame(maxEdge = LARGEST_FRAME)
+        if (frame == null || displayId == null) {
+            steps.fail("frame", "no screen, display or frame")
+            return
+        }
+        val bitmap = BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size)
+        val lit =
+            (0 until bitmap.height step SAMPLE_EVERY).sumOf { y ->
+                (0 until bitmap.width step SAMPLE_EVERY).count { x -> bitmap[x, y] and RGB != 0 }
+            }
+        bitmap.recycle()
+        steps.check("frame size", frame.height > frame.width, "${frame.width}x${frame.height}")
+        steps.check("frame lit", lit > 0, "$lit sampled pixels not black")
+        val shot = AgentAccessibility.host.value?.screenshot(displayId)
+        steps.note(
+            "side check: accessibility takeScreenshot($displayId) = ${shot?.let(::describeShot) ?: "no service"}",
+        )
+        shot?.release()
+    }
+
+    /** Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back. */
+    suspend fun type(
+        port: AndroidScreen?,
+        steps: SelfCheckSteps,
+        text: String,
+    ) {
+        val top = port?.snapshot()
+        val search = top?.find { element -> SEARCH_NAMES.any { element.name?.contains(it, ignoreCase = true) == true } }
+        if (port == null || search == null) {
+            steps.fail("type", "no screen or no search: ${top?.let(::describeScreen)}")
+            return
+        }
+        port.act(UiAction.Tap(Target.Ref(search.ref)), top.id)
+        val page = port.snapshot()
+        val field = page.find { it.role == ElementRole.INPUT }
+        val typed = field?.let { port.act(UiAction.Type(Target.Ref(it.ref), text), page.id) }
+        steps.check(
+            "type",
+            typed?.status == ActionOutcome.Status.Ok,
+            typed?.let(::describeOutcome) ?: describeScreen(page),
+        )
+        val read = port.snapshot().find { it.role == ElementRole.INPUT }
+        steps.check("read back", read?.value == text, "field value ${read?.value}")
+        backTo(port, top.pkg)
+    }
+
+    /** BACK until [pkg] is on top again, at most [MAX_BACKS] times: one more would leave the app. */
+    private suspend fun backTo(
+        port: AndroidScreen,
+        pkg: String?,
+    ) {
+        repeat(MAX_BACKS) {
+            if (port.snapshot().pkg == pkg) return
+            port.act(UiAction.Key(SystemKey.BACK), null)
+        }
+    }
+}
+
+internal const val SETTINGS = "com.android.settings"
+
+/** Records that [name] could not run, as a statement for `?: return`. */
+internal fun SelfCheckSteps.stop(
+    name: String,
+    detail: String,
+) {
+    fail(name, detail)
+}
+
+private fun ScreenSnapshot.find(predicate: (UiElement) -> Boolean): UiElement? = elements.firstOrNull(predicate)
+
+private fun centerOf(element: UiElement): Target.Point =
+    Target.Point((element.bounds.left + element.bounds.right) / 2, (element.bounds.top + element.bounds.bottom) / 2)
+
+/**
+ * The names in [elements] that are clickable or inside a clickable one (a row and its texts), in
+ * screen order, each once: what a `--row` prefix can be taken from when none matched.
+ */
+internal fun clickableNames(elements: List<UiElement>): List<String> {
+    val byRef = elements.associateBy { it.ref }
+    val clickable = HashMap<ElementRef, Boolean>()
+
+    fun inClickable(element: UiElement): Boolean =
+        clickable.getOrPut(element.ref) {
+            ElementState.CLICKABLE in element.states || element.parent?.let(byRef::get)?.let(::inClickable) == true
+        }
+    return elements.filter(::inClickable).mapNotNull { it.name }.distinct()
+}
+
+internal fun describeScreen(snapshot: ScreenSnapshot): String =
+    "screen ${snapshot.id} pkg=${snapshot.pkg} activity=${snapshot.activity} elements=${snapshot.elements.size}"
+
+internal fun describeOutcome(outcome: ActionOutcome): String =
+    "status=${outcome.status} effect=${outcome.effect} after=${outcome.after?.let(::describeScreen)}"
+
+private fun describeShot(shot: Screenshot): String =
+    when (shot) {
+        is Screenshot.Captured -> "captured ${shot.bitmap.width}x${shot.bitmap.height}"
+        Screenshot.Secure -> "secure"
+        is Screenshot.Failed -> "failed ${shot.code}"
+    }

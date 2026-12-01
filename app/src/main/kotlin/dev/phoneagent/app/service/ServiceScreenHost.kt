@@ -16,6 +16,7 @@ import android.graphics.Path
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
 import android.util.Size
 import android.util.SparseArray
 import android.view.Display
@@ -26,6 +27,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.util.size
 import dev.phoneagent.app.adapters.screen.A11yEvent
 import dev.phoneagent.app.adapters.screen.ImeConnection
+import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
@@ -53,6 +55,7 @@ internal class ServiceScreenHost(
     private val windowStates = HashMap<Int, ArrayDeque<A11yEvent>>()
 
     private val shots = Screenshots(service, convert)
+    private val main = Handler(service.mainLooper)
 
     @Volatile private var closed = false
 
@@ -132,6 +135,31 @@ internal class ServiceScreenHost(
     }
 
     override fun performGlobalAction(action: Int): Boolean = service.performGlobalAction(action)
+
+    override suspend fun showProbeWindow(displayId: Int): ProbeOverlay {
+        val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(displayId)
+        return when {
+            displayId == Display.DEFAULT_DISPLAY -> {
+                ProbeOverlay.Refused("display $displayId is the main display; the probe never shows a window there")
+            }
+
+            display == null -> {
+                ProbeOverlay.Refused("display $displayId is unknown")
+            }
+
+            else -> {
+                // Windows are added on the service's main thread; one shown for a caller that was
+                // cancelled meanwhile is removed at once.
+                suspendCancellableCoroutine { cont ->
+                    main.post {
+                        cont.resume(ProbeWindow.show(service, display, main)) { _, late, _ ->
+                            (late as? ProbeOverlay.Shown)?.close()
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     override suspend fun screenshot(displayId: Int): Screenshot = shots.take(displayId)
 

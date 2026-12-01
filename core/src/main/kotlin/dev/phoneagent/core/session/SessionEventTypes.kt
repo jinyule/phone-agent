@@ -46,6 +46,7 @@ public object SessionEventTypes {
             type<QuestionAnswered>(ignorable = true),
             type<HandoffStarted>(ignorable = true),
             type<HandoffEnded>(ignorable = true),
+            type<HandoffMoved>(ignorable = true),
             type<PromptWithdrawn>(ignorable = true),
             type<CompactionStarted>(ignorable = true),
             type<CompactionSummary>(ignorable = false),
