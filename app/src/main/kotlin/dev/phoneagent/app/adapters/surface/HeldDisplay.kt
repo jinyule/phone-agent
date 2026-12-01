@@ -17,10 +17,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
  *
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
- * user while a handoff is open. The packages muted for the task are kept here (D13), and for each
- * package muted or unmuted through this display, what the helper last confirmed of its sound
- * ([MuteState]). A helper call about them that fails is logged, not thrown: sound is not worth
- * failing a task for, and the helper restores every mute it set when it goes (its ledger).
+ * user while a handoff is open. The packages muted for the task are kept here (D13), with those
+ * muted for each Android task moved back here, and for each package muted or unmuted through this
+ * display, what the helper last confirmed of its sound ([MuteState]). A helper call about them
+ * that fails is logged, not thrown: sound is not worth failing a task for, and the helper restores
+ * every mute it set when it goes (its ledger).
  */
 internal class HeldDisplay(
     val helper: HelperCore,
@@ -35,16 +36,46 @@ internal class HeldDisplay(
     @Volatile
     var handed: Int? = null
 
+    /** The last action's watch of the main display and the arrivals judged ([SpillWatch]). */
+    val spills: SpillLedger = SpillLedger()
+
     /** Guarded by itself: the packages muted for the task, in the order they were. */
     private val muted = LinkedHashSet<String>()
 
     /** Guarded by [muted]: per package, what the helper last confirmed, forgotten packages too. */
     private val states = LinkedHashMap<String, MuteState>()
 
+    /** Guarded by [muted]: per Android task moved back here, the packages muted then ([muteMoved]). */
+    private val mutedFor = HashMap<Int, LinkedHashSet<String>>()
+
     /** Mutes [packageName] and remembers it. */
     fun mute(packageName: String) {
         synchronized(muted) { muted += packageName }
         setMuted(packageName, true)
+    }
+
+    /** Mutes [packages], those of the Android task [taskId] moved back here, and remembers them for it. */
+    fun muteMoved(
+        taskId: Int,
+        packages: List<String>,
+    ) {
+        synchronized(muted) { mutedFor.getOrPut(taskId) { LinkedHashSet() } += packages }
+        packages.forEach(::mute)
+    }
+
+    /**
+     * The user took the Android task [taskId] from this display, [packages] on it then: unmutes and
+     * forgets them and those muted when it was moved back here ([muteMoved]), which it no longer
+     * shows when another app's page on it closed. Another task opened on the main display does not
+     * by itself clear this task's record; but mutes are per package: once a package is unmuted
+     * here, every task of it has its sound back, also another one moved back and still here.
+     */
+    fun taken(
+        taskId: Int,
+        packages: List<String>,
+    ) {
+        val moved = synchronized(muted) { mutedFor.remove(taskId).orEmpty() }
+        (moved + packages).distinct().forEach(::forget)
     }
 
     /** The packages muted for the task, in the order they were. */
@@ -64,9 +95,11 @@ internal class HeldDisplay(
 
     /**
      * Unmutes every package whose sound may still be off ([maybeMuted]), forgotten ones whose
-     * unmute the helper did not confirm included.
+     * unmute the helper did not confirm included, at the display's release; which task they were
+     * muted for is forgotten.
      */
     fun unmuteAll() {
+        synchronized(muted) { mutedFor.clear() }
         maybeMuted().forEach { setMuted(it, false) }
     }
 

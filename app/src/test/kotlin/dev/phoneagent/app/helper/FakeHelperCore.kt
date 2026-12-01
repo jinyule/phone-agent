@@ -5,6 +5,7 @@ import android.view.Surface
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.ProbeKeys
 import dev.phoneagent.privileged.StartResult
+import java.util.IdentityHashMap
 
 /**
  * A helper without a device: displays, tasks on them and mutes are a small model the test can
@@ -27,12 +28,31 @@ internal class FakeHelperCore(
     /** Task id on top of each display. */
     val top = HashMap<Int, Int>()
 
+    /** The display each task moved by the default [move] is on now. */
+    val on = HashMap<Int, Int>()
+
     /** What [moveTask] answers; by default it moves the task and answers true. */
     var move: (taskId: Int, displayId: Int) -> Boolean = { taskId, displayId ->
         top.entries.removeIf { it.value == taskId }
         top[displayId] = taskId
+        on[taskId] = displayId
         true
     }
+
+    /** Window lengths `watchMainScreen` was asked for, in order. */
+    val watches = ArrayList<Int>()
+
+    /**
+     * What `mainArrivals` knows: each one is answered to a call from at or before its time, with the
+     * display its task is on now ([on]) as its `now`, as the helper reads it at each call.
+     */
+    val arrivals = ArrayList<MainArrival>()
+
+    /**
+     * The number the helper gave each entry of [arrivals] (by identity, as it first answered it, in
+     * the list's order): an entry answered again keeps it; a copy is another arrival.
+     */
+    private val numbers = IdentityHashMap<MainArrival, Long>()
     var startAnswer = StartResult.OK
     val started = ArrayList<Triple<Int, Intent, Boolean>>()
     val strokes = ArrayList<Triple<IntArray, IntArray, LongArray>>()
@@ -96,6 +116,25 @@ internal class FakeHelperCore(
         return move(taskId, displayId)
     }
 
+    /** Watches the main display (display 0): its top task, -1 when there is none. */
+    override fun watchMainScreen(windowMs: Int): Int {
+        record("watchMainScreen $windowMs")
+        watches += windowMs
+        return top[MAIN_DISPLAY] ?: -1
+    }
+
+    override fun mainArrivals(sinceUptimeMs: Long): MainArrivals {
+        record("mainArrivals $sinceUptimeMs")
+        arrivals.forEach { numbers.getOrPut(it) { numbers.size.toLong() } }
+        val since = arrivals.filter { it.at >= sinceUptimeMs }
+        return MainArrivals(
+            since.map { arrival ->
+                arrival.copy(now = on[arrival.taskId] ?: arrival.now, seq = numbers.getValue(arrival))
+            },
+            true,
+        )
+    }
+
     override fun injectStroke(
         displayId: Int,
         xs: IntArray,
@@ -129,5 +168,8 @@ internal class FakeHelperCore(
     companion object {
         /** A display id the fake refuses with. */
         const val REFUSED = DisplayResult.REFUSED
+
+        /** The main display's id. */
+        const val MAIN_DISPLAY = 0
     }
 }

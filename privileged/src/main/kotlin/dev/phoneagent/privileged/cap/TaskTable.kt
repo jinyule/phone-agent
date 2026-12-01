@@ -101,6 +101,7 @@ private class TaskFields(
             // Without the field, only the most recently used task counts as visible (as in Mika).
             visible = isVisible?.getBoolean(task) ?: (index == 0),
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
+            basePackage = base?.packageName,
         )
     }
 

@@ -204,6 +204,8 @@ internal class HelperSurfaces(
             if (held.values.any { it.handed != null }) {
                 throw ScreenUnavailableException("another app is with the user; one handoff at a time")
             }
+            // What the user does on the main display from now on is not the last action's.
+            display.spills.clear()
             moves.handOut(display, task, kind)
         }
     }

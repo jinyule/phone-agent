@@ -31,6 +31,7 @@ import dev.phoneagent.app.adapters.screen.ProbeOverlay
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.Stroke
+import dev.phoneagent.app.adapters.screen.UserTaps
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,6 +54,7 @@ internal class ServiceScreenHost(
     private val eventFlow =
         MutableSharedFlow<A11yEvent>(extraBufferCapacity = EVENT_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val windowStates = HashMap<Int, ArrayDeque<A11yEvent>>()
+    override val userTaps: UserTaps = UserTaps(service.packageName)
 
     private val shots = Screenshots(service, convert)
     private val main = Handler(service.mainLooper)
@@ -72,6 +74,7 @@ internal class ServiceScreenHost(
                 event.packageName?.toString(),
                 event.className?.toString(),
                 event.windowId,
+                event.eventTime,
             )
         if (copy.type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && copy.packageName != null &&
             copy.className != null
@@ -82,6 +85,7 @@ internal class ServiceScreenHost(
                 while (recent.size > WINDOW_STATES_KEPT) recent.removeLast()
             }
         }
+        userTaps.offer(copy)
         eventFlow.tryEmit(copy)
     }
 

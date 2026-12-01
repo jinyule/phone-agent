@@ -16,7 +16,7 @@ class MainScreenLogTest {
         pkg: String = "com.example.shop",
         activity: String = "$pkg.Main",
         standard: Boolean = true,
-    ) = TaskRow(taskId, displayId, listOf(pkg), topActivity = activity, userId = 0, standard = standard)
+    ) = TaskRow(taskId, displayId, listOf(pkg), activity, userId = 0, standard = standard, basePackage = pkg)
 
     @Test
     fun nothingIsRecordedBeforeTheWindowOpens() {
@@ -46,6 +46,24 @@ class MainScreenLogTest {
     }
 
     @Test
+    fun anArrivalNamesTheAppItsTaskWasStartedWithBelowAnotherAppsPage() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        val asked =
+            TaskRow(
+                2,
+                TaskRow.MAIN_DISPLAY,
+                listOf(PERMISSIONS, CONTACTS),
+                topActivity = "$PERMISSIONS.Grant",
+                userId = 0,
+                basePackage = CONTACTS,
+            )
+        log.scan(listOf(asked), now = 100)
+        val arrival = log.since(0).single()
+        assertEquals(PERMISSIONS, arrival.packageName)
+        assertEquals(CONTACTS, arrival.basePackage)
+    }
+
+    @Test
     fun theSameTaskWithANewPageIsAlsoRecorded() {
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.Home")), now = 0, windowMs = 3_000)
         log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.Checkout")), now = 50)
@@ -53,6 +71,33 @@ class MainScreenLogTest {
         assertTrue(arrival.sameTask)
         assertEquals("a.Checkout", arrival.topActivity)
         assertEquals(TaskRow.MAIN_DISPLAY, arrival.from)
+    }
+
+    @Test
+    fun arrivalsAreNumberedInTheOrderTheyAreRecorded() {
+        // After page A, pages B, A, B of one task come up in one millisecond: the first and the
+        // third arrival are alike in every field but the number.
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.A")), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.B")), now = 100)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.A")), now = 100)
+        log.scan(listOf(task(1, TaskRow.MAIN_DISPLAY, activity = "a.B")), now = 100)
+
+        val arrivals = log.since(0)
+
+        assertEquals(listOf(0L, 1L, 2L), arrivals.map { it.seq })
+        assertEquals("alike but for the number", arrivals[0].copy(seq = 2), arrivals[2])
+        assertEquals("asked again, each keeps its number", arrivals, log.since(0))
+    }
+
+    @Test
+    fun theNumbersGoOnAfterOldArrivalsAreDropped() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 100)
+        val later = 100 + MainScreenLog.KEEP_MS + 1
+        log.watch(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = later, windowMs = 3_000)
+        log.scan(listOf(task(3, TaskRow.MAIN_DISPLAY)), now = later + 50)
+
+        assertEquals(listOf(3 to 1L), log.since(0).map { it.taskId to it.seq })
     }
 
     @Test
@@ -86,6 +131,22 @@ class MainScreenLogTest {
         assertEquals(listOf(2), log.since(0).map { it.taskId })
         assertFalse(log.watching(100))
         assertTrue(log.watching(99))
+    }
+
+    @Test
+    fun aScanAskedToRecordRecordsAfterTheWindow() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 100)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 150, recording = true)
+        assertEquals(listOf(2 to 150L), log.since(0).map { it.taskId to it.at })
+        assertFalse("the window itself stays closed", log.watching(150))
+    }
+
+    @Test
+    fun aScanAskedNotToRecordOnlyMovesTheBaseline() {
+        log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
+        log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY)), now = 50, recording = false)
+        assertEquals(emptyList<MainScreenLog.Arrival>(), log.since(0))
+        assertEquals(2, log.topTaskId)
     }
 
     @Test
@@ -153,5 +214,10 @@ class MainScreenLogTest {
         log.watch(listOf(task(1, TaskRow.MAIN_DISPLAY)), now = 0, windowMs = 3_000)
         log.scan(listOf(task(2, TaskRow.MAIN_DISPLAY, standard = false)), now = 10)
         assertFalse(log.since(0).single().standard)
+    }
+
+    private companion object {
+        const val PERMISSIONS = "com.google.android.permissioncontroller"
+        const val CONTACTS = "com.google.android.contacts"
     }
 }

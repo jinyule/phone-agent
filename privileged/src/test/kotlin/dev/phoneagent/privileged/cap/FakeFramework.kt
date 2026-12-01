@@ -386,12 +386,13 @@ internal class CapabilityHarness(
             displayId: Int,
             top: ComponentName,
             visible: Boolean = true,
+            base: ComponentName = top,
         ): ActivityManager.RunningTaskInfo =
             ActivityManager.RunningTaskInfo().apply {
                 set("taskId", taskId)
                 set("displayId", displayId)
                 set("topActivity", top)
-                set("baseActivity", top)
+                set("baseActivity", base)
                 set("userId", 0)
                 set("isVisible", visible)
                 set("topActivityType", 1)

@@ -107,6 +107,21 @@ Mika
     app/src/main/java/com/wangzan101/mika/cap/phone/a11y/NodeIds.kt
       -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/RefMatcher.kt
          (the bounded registry of recent snapshots, SnapshotHistory)
+    app/src/main/java/com/wangzan101/mika/cap/phone/a11y/MainScreenSpill.kt
+      (commit d756686555a1a55033089ad9d5d1b02a8e484e49)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/SpillJudge.kt
+    app/src/main/java/com/wangzan101/mika/cap/phone/a11y/AndroidScreen.kt
+      (commit d756686555a1a55033089ad9d5d1b02a8e484e49)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/UserTaps.kt
+         (the recording of the user's taps on the main display, watchUserTaps)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/screen/ScreenSystem.kt
+         (the home apps resolved from the HOME intent, AndroidScreenSystem.resolveHomes)
+      -> app/src/main/kotlin/dev/phoneagent/app/adapters/surface/SpillWatch.kt
+         (the watch of the main display around an action and the move back,
+         armSpillWatch, takeSpill and pullBack)
+
+  A file taken from another commit than the one above names its commit here
+  and in its header.
 
   The Mika files carry no header of their own. Each adapted file starts with
   a header naming the Mika file, the commit, the copyright and license of the
@@ -121,6 +136,11 @@ Mika
       -> core/src/test/kotlin/dev/phoneagent/core/adb/PairingAuthTest.kt
     core/src/test/kotlin/com/wangzan101/mika/core/adb/AdbPairingTest.kt
       -> core/src/test/kotlin/dev/phoneagent/core/adb/AdbIdentityTest.kt
+
+  Tests whose choice of cases follows Mika's tests; their code is written anew:
+    app/src/test/java/com/wangzan101/mika/cap/phone/a11y/MainScreenSpillTest.kt
+      (commit d756686555a1a55033089ad9d5d1b02a8e484e49)
+      -> app/src/test/kotlin/dev/phoneagent/app/adapters/screen/SpillJudgeTest.kt
 
   Parts of one Mika file adapted into the policy rules (word lists, the
   label-matching approach, the clear-button and same-row checks and the

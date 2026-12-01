@@ -73,7 +73,10 @@ private class TaskStackListener(
  *
  * The task-stack listener is only used as a "something changed" signal — its callback parameters
  * differ between releases — and the task list is re-read on every signal. Where the listener
- * cannot be registered, the window is polled instead. Nothing is read while no window is open.
+ * cannot be registered, the window is polled instead. Signals and polls read only while a window
+ * is open; a query ([arrivals]) reads the task list every time, also after the window, and records
+ * what changed until [GRACE_MS] after it closed. The app unmutes a task the user took whenever an
+ * arrival it reads shows it, also one recorded in that time.
  */
 internal class MainScreenWatch(
     bridge: SystemBridge,
@@ -96,10 +99,17 @@ internal class MainScreenWatch(
     @Volatile
     private var coalescing = false
 
-    /** Starts or extends the window and returns the task on top of the main screen (-1 for none). */
+    /**
+     * Starts or extends the window and returns the task on top of the main screen (-1 for none).
+     * Like every read of the main screen, the clock is read under the log's lock, so arrivals are
+     * recorded in the order of their stamps: none stamped before this watch is recorded after it.
+     */
     fun watch(windowMs: Int): Int {
-        val now = clock()
-        val top = synchronized(log) { log.watch(snapshot(), now, windowMs.toLong()) }
+        val top =
+            synchronized(log) {
+                val now = clock()
+                log.watch(snapshot(), now, windowMs.toLong())
+            }
         if (listening == null) listening = stack.register()
         if (listening == false && !polling) {
             polling = true
@@ -108,16 +118,29 @@ internal class MainScreenWatch(
         return top
     }
 
-    /** Arrivals at or after [since]; see [ArrivalKeys]. */
+    /**
+     * Arrivals at or after [since]; see [ArrivalKeys]. The task list is read once more first, so
+     * each arrival's NOW is where its task is at this moment, however long after the window; a
+     * list that cannot be read answers every task gone, and one torn while it is read fails the
+     * call. Until [GRACE_MS] after the window closed, what changed on the main screen is recorded
+     * too, so a change just before the call (or just after the window) is not missed; after that,
+     * nothing new is. The last look may so be up to [GRACE_MS] after the window: the app moves back
+     * only what came up within an action's window, and unmutes a task the user took whenever that
+     * came. As every scan of the log, each call drops the arrivals older than
+     * [MainScreenLog.KEEP_MS] (since protocol 9, when every call scans), also when the list cannot
+     * be read, which is scanned as empty; a call that fails on a torn list drops none.
+     */
     fun arrivals(since: Long): Bundle =
         synchronized(log) {
             val now = clock()
-            // One last look, so a change just before the call is not missed.
-            if (log.watching(now + GRACE_MS)) log.scan(snapshot(), now)
+            log.scan(snapshot(), now, recording = log.watching(now - GRACE_MS))
             bundle(log.since(since), log::displayOf, listening == true)
         }
 
-    /** Tasks that arrived on the main screen while the agent was watching; see [TaskOwnership.refuse]. */
+    /**
+     * Tasks that arrived on the main screen while the agent was watching, those of the last
+     * [MainScreenLog.KEEP_MS] as of the last scan; see [TaskOwnership.refuse].
+     */
     fun spilled(): Set<Int> = synchronized(log) { log.arrivedTasks() }
 
     /** Registers the listener eagerly so `probe()` can report whether it works. */
@@ -144,9 +167,11 @@ internal class MainScreenWatch(
      */
     @Suppress("TooGenericExceptionCaught") // The watch thread's error boundary, see above.
     private fun scan() {
-        val now = clock()
         try {
-            synchronized(log) { if (log.watching(now)) log.scan(snapshot(), now) }
+            synchronized(log) {
+                val now = clock()
+                if (log.watching(now)) log.scan(snapshot(), now)
+            }
         } catch (e: RuntimeException) {
             Log.e(TAG, "a main-screen scan failed, the next one reads again", e)
         }
@@ -212,6 +237,7 @@ internal class MainScreenWatch(
             Bundle().apply {
                 putIntArray(ArrivalKeys.TASK, arrivals.map { it.taskId }.toIntArray())
                 putStringArray(ArrivalKeys.PACKAGE, arrivals.map { it.packageName }.toTypedArray())
+                putStringArray(ArrivalKeys.BASE_PACKAGE, arrivals.map { it.basePackage }.toTypedArray())
                 putStringArray(ArrivalKeys.ACTIVITY, arrivals.map { it.topActivity }.toTypedArray())
                 putIntArray(ArrivalKeys.USER, arrivals.map { it.userId }.toIntArray())
                 putLongArray(ArrivalKeys.AT, arrivals.map { it.at }.toLongArray())
@@ -219,6 +245,7 @@ internal class MainScreenWatch(
                 putBooleanArray(ArrivalKeys.SAME_TASK, arrivals.map { it.sameTask }.toBooleanArray())
                 putBooleanArray(ArrivalKeys.STANDARD, arrivals.map { it.standard }.toBooleanArray())
                 putIntArray(ArrivalKeys.NOW, arrivals.map { now(it.taskId) }.toIntArray())
+                putLongArray(ArrivalKeys.SEQ, arrivals.map { it.seq }.toLongArray())
                 putBoolean(ArrivalKeys.LISTENING, listening)
             }
     }

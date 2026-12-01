@@ -3,12 +3,17 @@ package dev.phoneagent.app.adapters.screen
 import android.content.Intent
 import android.graphics.Rect
 import android.util.Size
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.surface.HeldDisplay
+import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.app.testing.AppGolden
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SurfaceKind
@@ -26,8 +31,9 @@ import dev.phoneagent.privileged.StartResult as HelperStart
 /**
  * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
  * launch for each answer of the helper, links, HOME, touches without the helper or refused by it, a
- * refused click, typing no level could do. Produced by the real port over a fake helper; core's
- * goldens pin how a tool result frames a reason.
+ * refused click, typing no level could do; the effects of an app coming up on the main display
+ * (WP14 C). Produced by the real port, in its [SpillWatch], over a fake helper; core's goldens pin
+ * how a tool result frames a reason and an effect.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayReasonsGoldenTest {
@@ -37,8 +43,11 @@ class AgentDisplayReasonsGoldenTest {
     /** What a link without a package resolves to; "android" is the chooser, `null` nothing. */
     private var resolves: String? = "com.browser"
 
+    /** The uptime clock. */
+    private val clock = TestSystem()
+
     private val base =
-        object : ScreenSystem by TestSystem() {
+        object : ScreenSystem by clock {
             override fun resolvedPackage(intent: Intent): String? = intent.`package` ?: resolves
         }
 
@@ -170,10 +179,70 @@ class AgentDisplayReasonsGoldenTest {
         return "type into a field that refuses SET_TEXT: ${describe(outcome.status)}"
     }
 
+    /** The agent display's port in its [SpillWatch], on a display of its own. */
+    private fun TestScope.watched(): ScreenPort {
+        val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+        return SpillWatch(port(), held, { host }, base, SpillWatch.Options(io = StandardTestDispatcher(testScheduler)))
+    }
+
+    /** [SPILL] comes up on the main display at [at]; with [tapped], the user taps it right after. */
+    private fun spillAt(
+        at: Long,
+        tapped: Boolean = false,
+    ) {
+        helper.arrivals += SPILL.copy(at = at)
+        helper.top[SpillJudge.MAIN] = SPILL.taskId
+        if (tapped) host.userTaps.offer(A11yEvent(SpillJudge.MAIN, CLICKED, SPILL.packageName, null, at = at + 100))
+    }
+
+    /** Nothing on the main display, no task moved, the launcher on the agent display, the clock at 0. */
+    private fun calm() {
+        launcher()
+        helper.arrivals.clear()
+        helper.top.remove(SpillJudge.MAIN)
+        helper.on.clear()
+        helper.onCall = {}
+        clock.now = 0
+    }
+
+    /** Runs [then] when the helper injects a tap. */
+    private fun whenTapped(then: () -> Unit) {
+        helper.onCall = { call -> if (call.startsWith("injectStroke")) then() }
+    }
+
+    /** Taps of a point while, or after, an app comes up on the main display, as [SpillWatch] tells them (D6, D7). */
+    private suspend fun TestScope.spills(): List<String> {
+        val lines = ArrayList<String>()
+        val point = UiAction.Tap(Target.Point(500, 500))
+
+        fun line(
+            what: String,
+            outcome: ActionOutcome,
+        ) = "tap a point$what: ${describe(outcome.status)}; effect ${outcome.effect}"
+
+        calm()
+        whenTapped { spillAt(300) }
+        lines += line("; an app comes up on the main display", watched().act(point, null))
+
+        calm()
+        val screen = watched()
+        screen.act(point, null)
+        spillAt(2_000)
+        clock.now = 3_000
+        lines += line(" after an app came up on the main display after the last tap", screen.act(point, null))
+
+        // Last: the user's tap stays recorded.
+        calm()
+        whenTapped { spillAt(300, tapped = true) }
+        lines += line("; an app comes up on the main display and the user taps it", watched().act(point, null))
+        helper.onCall = {}
+        return lines
+    }
+
     @Test
     fun theReasonsTheAgentDisplayGivesTheModel() =
         runTest {
-            val lines = launches() + touches() + typing()
+            val lines = launches() + touches() + typing() + spills()
 
             AppGolden.assertMatches("agent-display/reasons.expected.txt", lines.joinToString("\n"))
         }
@@ -184,5 +253,20 @@ class AgentDisplayReasonsGoldenTest {
         const val MAIL = "com.mail"
         const val UNKNOWN_CODE = 99
         const val HELPER_TEXT = "Permission Denial: raw text of the helper's system"
+        const val CLICKED = AccessibilityEvent.TYPE_VIEW_CLICKED
+
+        /** A new task on top of the main display; its time is the test's. */
+        val SPILL =
+            MainArrival(
+                7,
+                "com.chat",
+                0,
+                at = 0,
+                from = SpillJudge.NEW,
+                sameTask = false,
+                standard = true,
+                now = 0,
+                seq = 0,
+            )
     }
 }

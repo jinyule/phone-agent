@@ -1,0 +1,471 @@
+/*
+ * Portions adapted from Mika (https://github.com/wangzan101/Mika, commit d756686,
+ * app/src/main/java/com/wangzan101/mika/cap/phone/a11y/AndroidScreen.kt).
+ * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
+ *
+ * Modified by PhoneAgent contributors: the watch of the main display around an action
+ * (armSpillWatch, takeSpill, pullBack) rewritten in English as a decorator of the agent display's
+ * ScreenPort; a watch's arrivals are judged as a whole and only those not judged before are acted
+ * on; the late check (lateSpill) only while the last watch's window is open, and after the next
+ * watch opened; what is moved back is muted; the user taking the agent's app is only unmuted, for
+ * what was muted for its task too.
+ */
+package dev.phoneagent.app.adapters.surface
+
+import android.util.Log
+import dev.phoneagent.app.adapters.screen.ChangeWatch
+import dev.phoneagent.app.adapters.screen.ScreenHost
+import dev.phoneagent.app.adapters.screen.ScreenSystem
+import dev.phoneagent.app.adapters.screen.ScreenTimings
+import dev.phoneagent.app.adapters.screen.SpillJudge
+import dev.phoneagent.app.adapters.screen.UserTaps
+import dev.phoneagent.app.helper.HelperCallException
+import dev.phoneagent.app.helper.MainArrival
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.ports.SnapshotOptions
+import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The agent display's [ScreenPort] with what spills onto the main display moved back (WP14 design
+ * §4, D4): a decorator around [port], the port of [held]'s display, and no interception point of
+ * the loop. Everything but [act], [launch] and [snapshot] is [port]'s as it is.
+ *
+ * Around each action: its start (`since`, [ScreenSystem.uptimeMs]) and the task then on top of the
+ * main display (the helper's `watchMainScreen`, which keeps watching for
+ * [SurfaceConfig.spillWindowMs]); the user's taps on the main display are recorded up to
+ * `since + window` ([ScreenHost.userTaps]). After the action, the helper's arrivals since `since`
+ * are judged together ([SpillJudge]; this app and the home apps are never spills):
+ * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and muted (D13): the app of
+ *   its top page and the app it was started with, which differ when another app's page (a
+ *   permission dialog) is on top. Just before each move the user's taps and this app's starts for
+ *   the user are read again: one the user tapped since it came up is left with them, neither moved
+ *   nor muted, and reported as a [SpillJudge.Verdict.InUse] is; so is one this app started for
+ *   them. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
+ *   as the outcome's `after`, without a diff: another app is on it now. Effect
+ *   [ActionOutcome.Effect.SPILLED_BACK].
+ * - a [SpillJudge.Verdict.InUse] is left with the user. Effect
+ *   [ActionOutcome.Effect.OPENED_FOR_USER] (D7), which wins over a move: the model must not repeat
+ *   what opened a page in the user's app.
+ * - an arrival from the agent display itself is the user taking the app (design §4.3): its packages
+ *   are unmuted and forgotten, and those muted when its task was moved back ([HeldDisplay.taken]);
+ *   it is never moved, and the effect stays.
+ * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
+ * judgment of the screen withholds them. An app this app started for the user
+ * ([UserTaps.ownLaunch], whose caller is not wired yet) is no spill: its first arrival within
+ * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
+ * top, whether or not a watch was open as it started.
+ *
+ * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
+ * window is open, that action's arrivals are judged again, with the taps recorded since. So they
+ * are before a [snapshot], which opens no watch. Each arrival is judged once, by the watch whose
+ * window it is in ([SpillLedger]): what comes up as the action starts is in one of the two. A
+ * spill found then is moved back as above; the action is not done and gives
+ * [ActionOutcome.Status.Failed] with effect SPILLED_BACK and the screen read again: it was planned
+ * on a screen another app has replaced. The watch opened for it is dropped and the next look is
+ * again the last action's, whose top task before it is what shows again once the spill is gone;
+ * the taps stay recorded to the dropped watch's end. A snapshot is simply of the screen after the
+ * move.
+ *
+ * Handoffs (design §4.3): handing an app to the user ends the last watch ([SpillLedger.clear]),
+ * and no watch opens while one is with the user ([HeldDisplay.handed]); nothing the user opens on
+ * the main display meanwhile, or as the app comes back, is taken for a spill.
+ *
+ * A helper call that is not answered ([HelperCallException]) is logged and leaves the outcome as
+ * the step before it left it: nothing more of the main display is known then. Logs name tasks, not
+ * packages.
+ */
+internal class SpillWatch(
+    private val port: ScreenPort,
+    held: HeldDisplay,
+    connection: () -> ScreenHost?,
+    system: ScreenSystem,
+    options: Options = Options(),
+) : ScreenPort by port {
+    /**
+     * Construction options.
+     *
+     * @property config the window, the wait for a task moved back and the time between two looks.
+     * @property timings how long the display may take to settle after a move (the port's own).
+     * @property io dispatcher for the helper's blocking calls and the package manager.
+     */
+    class Options(
+        val config: SurfaceConfig = SurfaceConfig(),
+        val timings: ScreenTimings = ScreenTimings(),
+        val io: CoroutineDispatcher = Dispatchers.IO,
+    )
+
+    private val main = MainDisplayWatch(held, connection, system, options)
+
+    /** Detail of the latest screen this port gave: a screen read again after a move is read at it. */
+    @Volatile
+    private var latest = SnapshotDetail.BRIEF
+
+    override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot {
+        main.lateMoved(main.last())
+        return port.snapshot(options).also { latest = it.detail }
+    }
+
+    override suspend fun act(
+        action: UiAction,
+        on: SnapshotId?,
+    ): ActionOutcome = watched { port.act(action, on) }
+
+    override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
+
+    private suspend fun watched(action: suspend () -> ActionOutcome): ActionOutcome {
+        val last = main.last()
+        val watch = main.open()
+        if (main.lateMoved(last)) return lateSpill()
+        watch?.let(main::watching)
+        val outcome = action()
+        outcome.after?.let { latest = it.detail }
+        return if (watch == null) outcome else settled(watch, outcome)
+    }
+
+    private suspend fun settled(
+        watch: SpillJudge.Watch,
+        outcome: ActionOutcome,
+    ): ActionOutcome {
+        val verdicts = main.verdicts(watch)
+        val back = main.movedBack(verdicts.filterIsInstance<SpillJudge.Verdict.PullBack>())
+        val moved = back.last != null
+        val effect =
+            when {
+                back.inUse || verdicts.any { it is SpillJudge.Verdict.InUse } -> ActionOutcome.Effect.OPENED_FOR_USER
+                moved -> ActionOutcome.Effect.SPILLED_BACK
+                else -> outcome.effect
+            }
+        return if (moved) {
+            val after = port.snapshot(SnapshotOptions(outcome.after?.detail ?: latest))
+            latest = after.detail
+            outcome.copy(effect = effect, after = after, diff = null)
+        } else {
+            outcome.copy(effect = effect)
+        }
+    }
+
+    /** The outcome of an action not done for a late spill moved back: the screen is read again. */
+    private suspend fun lateSpill(): ActionOutcome {
+        val after = port.snapshot(SnapshotOptions(latest))
+        return ActionOutcome(ActionOutcome.Status.Failed(LATE_SPILL), ActionOutcome.Effect.SPILLED_BACK, after)
+    }
+}
+
+/**
+ * The main display as [SpillWatch] watches it for [held]'s display: the watch of one action
+ * ([open]), the verdicts on what came up during it ([verdicts]), the move back ([movedBack]), the
+ * late check ([lateMoved]). A helper call that is not answered is logged and answers as if nothing
+ * more were known.
+ */
+private class MainDisplayWatch(
+    private val held: HeldDisplay,
+    private val connection: () -> ScreenHost?,
+    private val system: ScreenSystem,
+    private val options: SpillWatch.Options,
+) {
+    private val windowMs = options.config.spillWindowMs
+    private val launchValidMs = options.config.ownLaunchValidMs
+
+    /** The home apps; read on the io dispatcher when first needed. */
+    @Volatile
+    private var homes: Set<String>? = null
+
+    /** The last action's watch while its window is open; `null` after it, or before any action. */
+    fun last(): SpillJudge.Watch? = held.spills.open(system.uptimeMs())
+
+    /**
+     * Starts the watch of one action, the user's taps recorded up to its end; `null` while an app is
+     * with the user, or without an answer. It is the last action's once [watching].
+     */
+    suspend fun open(): SpillJudge.Watch? {
+        if (held.handed != null) return null
+        val since = system.uptimeMs()
+        connection()?.userTaps?.recordUntil(since + windowMs)
+        val top =
+            withContext(options.io) { asked("watchMainScreen") { held.helper.watchMainScreen(windowMs.toInt()) } }
+        return top?.let { SpillJudge.Watch(since, windowMs, it) }
+    }
+
+    /** [watch] is the last action's from now on: the one looked at late. */
+    fun watching(watch: SpillJudge.Watch) {
+        held.spills.watching(watch)
+    }
+
+    /**
+     * The verdicts on the arrivals of [watch] not judged before, judged with all of them; the user
+     * taking the agent's app among them is unmuted here. One after [watch]'s window is left to the
+     * watch it is in. Cut short once the ledger took them (a cancellation, a read that throws),
+     * those not judged before are not judged: the next look in their window judges them again
+     * ([SpillLedger.untried]), and the cancellation or the exception goes on. The caller's coroutine
+     * is checked once the local reads return, before any arrival is matched with a start of this
+     * app, and again before the verdicts are given. A check that sees it cancelled stops there; a
+     * start matched with an arrival before that stays matched ([UserTaps.launchedForUser]): only
+     * the arrivals are given back, and the start vouches for its arrival when it is judged again.
+     */
+    suspend fun verdicts(watch: SpillJudge.Watch): List<SpillJudge.Verdict> {
+        val arrivals =
+            withContext(options.io) { asked("mainArrivals") { held.helper.mainArrivals(watch.since).arrivals } }
+                ?: return emptyList()
+        val homes = withContext(options.io) { homes() }
+        val fresh = held.spills.notJudged(arrivals, watch)
+        return held.spills.untriedIfCut({ fresh }) {
+            withContext(options.io) { unmuteTaken(fresh) }
+            val userTaps = connection()?.userTaps
+            val taps = userTaps?.recent().orEmpty()
+            currentCoroutineContext().ensureActive()
+            val launched = { arrival: MainArrival -> launchedForUser(userTaps, arrival) }
+            SpillJudge
+                .decide(arrivals, watch, system.ownPackage, homes, SpillJudge.Hand(taps, launched))
+                .filter { it.arrival in fresh }
+                .also { currentCoroutineContext().ensureActive() }
+        }
+    }
+
+    /** Moves back what spilled within [last], the last action's watch, and was not judged before; whether any moved. */
+    suspend fun lateMoved(last: SpillJudge.Watch?): Boolean {
+        if (last == null) return false
+        return movedBack(verdicts(last).filterIsInstance<SpillJudge.Verdict.PullBack>()).last != null
+    }
+
+    /**
+     * Moves [spills] back ([moved]), then waits for the last one moved on top and the display to
+     * settle. Cut short (a cancellation, a read that throws), also before the first move, the
+     * spills not tried are judged again by the next look in their window ([SpillLedger.untried]),
+     * and the cancellation or the exception goes on.
+     */
+    suspend fun movedBack(spills: List<SpillJudge.Verdict.PullBack>): Moves {
+        if (spills.isEmpty()) return Moves(last = null, inUse = false)
+        val tried = AtomicInteger()
+        return held.spills.untriedIfCut({ spills.drop(tried.get()).map { it.arrival } }) {
+            val events = connection()?.events ?: emptyFlow()
+            ChangeWatch.watching(events, held.displayId, options.timings) { watch ->
+                val moves = withContext(options.io) { moved(spills, tried) }
+                moves.last?.let { last ->
+                    onTop(last)
+                    watch.awaitSettled(options.timings.settleCapMs)
+                }
+                moves
+            }
+        }
+    }
+
+    private fun homes(): Set<String> = homes ?: system.homePackages().also { homes = it }
+
+    /** Whether this app started [arrival] for the user, as [userTaps] tell for this display's helper. */
+    private fun launchedForUser(
+        userTaps: UserTaps?,
+        arrival: MainArrival,
+    ): Boolean = userTaps?.launchedForUser(arrival, held.helper.pid, launchValidMs) == true
+
+    /**
+     * The user took an app of the agent display onto the main one: its sound comes back, for what
+     * was muted when its task was moved back and what is on it now.
+     */
+    private fun unmuteTaken(arrivals: List<MainArrival>) {
+        arrivals
+            .filter { it.from == held.displayId }
+            .forEach { held.taken(it.taskId, packagesOf(it)) }
+    }
+
+    /**
+     * Moves each of [spills] to the agent display and mutes its packages. Just before each move the
+     * user's taps on the main display and this app's starts for the user are read again (only
+     * those, not the helper's arrivals): one the user tapped at or after it came up, and one this
+     * app started for them, is left with them, neither moved nor muted ([Moves.inUse]).
+     *
+     * The caller's coroutine is checked before each read, after it before the spill is matched
+     * with a start of this app, and before the spill counts as tried, so before its move: once a
+     * check sees it cancelled, or a read throws, no other spill is read nor moved, one moved before
+     * is muted, and the cancellation or the exception goes on. A start matched with the spill before
+     * the check saw the cancellation stays matched ([UserTaps.launchedForUser]): the next look
+     * judges the spill again, and the start vouches for it. [tried] counts the spills tried, in
+     * order: once cut short, those after them are not judged ([movedBack]).
+     *
+     * An accepted gap (phase1 §3.8): the read again asks for the spill at hand only. When this app's
+     * start of an app with two spills here is seen only as the first one is tried, the read again
+     * of the second one, which no longer looks at the first, matches the second one with it and
+     * leaves it, though the start's first arrival is the first one: moved, or left on the main
+     * display when the helper refuses the move. Moved, the first one's packages are muted, so the
+     * second one, of the same app, may be silent too. Cut short during that move, the next look
+     * matches the start with the first one again, oldest first, and moves the second one.
+     */
+    private suspend fun moved(
+        spills: List<SpillJudge.Verdict.PullBack>,
+        tried: AtomicInteger,
+    ): Moves {
+        var last: Int? = null
+        var inUse = false
+        for (spill in spills) {
+            val arrival = spill.arrival
+            val task = arrival.taskId
+            currentCoroutineContext().ensureActive()
+            val userTaps = connection()?.userTaps
+            val tapped = SpillJudge.tappedSince(arrival, userTaps?.recent().orEmpty())
+            currentCoroutineContext().ensureActive()
+            val launched = !tapped && launchedForUser(userTaps, arrival)
+            currentCoroutineContext().ensureActive()
+            tried.incrementAndGet()
+            when {
+                tapped -> {
+                    inUse = true
+                    Log.i(
+                        TAG,
+                        "task $task spilled onto the main display and the user took it before it was moved back",
+                    )
+                }
+
+                launched -> {
+                    inUse = true
+                    Log.i(TAG, "task $task was started by this app for the user; it is not moved back")
+                }
+
+                asked("moveTask") { held.helper.moveTask(task, held.displayId) } == true -> {
+                    held.muteMoved(task, packagesOf(arrival))
+                    Log.i(TAG, "task $task spilled onto the main display and was moved back to ${held.displayId}")
+                    last = task
+                }
+
+                else -> {
+                    Log.w(TAG, "task $task spilled onto the main display and was not moved back")
+                }
+            }
+        }
+        return Moves(last, inUse)
+    }
+
+    private suspend fun onTop(task: Int) {
+        val config = options.config
+        val back =
+            withTimeoutOrNull(config.takeBackWaitMs) {
+                while (withContext(options.io) { asked("topTask") { held.helper.topTask(held.displayId) } } != task) {
+                    delay(config.pollMs)
+                }
+            }
+        if (back == null) Log.w(TAG, "task $task not on top of ${held.displayId} within ${config.takeBackWaitMs} ms")
+    }
+}
+
+private const val TAG = "PhoneAgentSpills"
+
+/**
+ * What a move back did: the task moved last, `null` for none; whether one was left with the user
+ * because they tapped it, or this app started it for them, before its move
+ * ([SpillJudge.Verdict.InUse]'s effect).
+ */
+private class Moves(
+    val last: Int?,
+    val inUse: Boolean,
+)
+
+/** The apps of [arrival]: its top page's and the one its task was started with, each once. */
+private fun packagesOf(arrival: MainArrival): List<String> =
+    listOfNotNull(arrival.packageName, arrival.basePackage).distinct()
+
+/** Why an action was not done after a late spill moved back (model-visible, agent-display golden). */
+private const val LATE_SPILL =
+    "an app opened on the user's screen after the last action and was moved here; nothing was done, observe first"
+
+/**
+ * [block]'s result. Cut short (a cancellation, an exception), the arrivals [untried] gives then are
+ * not judged from now on ([SpillLedger.untried]): the next look in their window judges them again;
+ * the cancellation or the exception goes on. Neither lambda can return from the caller
+ * (`crossinline`): a block that did would give back the arrivals it judged.
+ */
+private suspend inline fun <T> SpillLedger.untriedIfCut(
+    crossinline untried: () -> List<MainArrival>,
+    crossinline block: suspend () -> T,
+): T {
+    var done = false
+    try {
+        return block().also { done = true }
+    } finally {
+        if (!done) untried(untried())
+    }
+}
+
+/** [call], a helper call; `null`, logged, when the helper does not answer it. */
+private inline fun <T> asked(
+    what: String,
+    call: () -> T,
+): T? =
+    try {
+        call()
+    } catch (unanswered: HelperCallException) {
+        // Nothing more is known of the main display then; the outcome stands as it is.
+        Log.w(TAG, "$what was not answered", unanswered)
+        null
+    }
+
+/**
+ * What [SpillWatch] keeps of the main display for one agent display ([HeldDisplay.spills]): the
+ * last action's watch, for the late check (D6), and the arrivals judged, so that none is acted on
+ * twice. Thread-safe.
+ */
+internal class SpillLedger {
+    private var watch: SpillJudge.Watch? = null
+
+    /**
+     * The arrivals judged, by their number ([MainArrival.seq]), each with its time: two alike in
+     * every other field (two pages of one task in one millisecond) are two. Not a time: another
+     * arrival can come in the same millisecond. The numbers are those of the helper of the
+     * [HeldDisplay] this ledger is part of, which goes with that helper: a new helper numbers from
+     * 0 again, on a new display with a new ledger.
+     */
+    private val judged = HashMap<Long, Long>()
+
+    /** The last action's watch while its window is open at [now]; `null` after it, or before any action. */
+    fun open(now: Long): SpillJudge.Watch? = synchronized(this) { watch?.takeIf { now <= it.since + it.windowMs } }
+
+    /**
+     * [watch] is the last action's from now on, once the late check of the one before it is done.
+     * The arrivals judged before its start are forgotten: none is asked for again.
+     */
+    fun watching(watch: SpillJudge.Watch) {
+        synchronized(this) {
+            this.watch = watch
+            judged.values.removeAll { at -> at < watch.since }
+        }
+    }
+
+    /**
+     * The ones of [arrivals] not judged before, in their order. Those in [watch]'s window are judged
+     * from now on; one after it is left to the watch whose window it is in.
+     */
+    fun notJudged(
+        arrivals: List<MainArrival>,
+        watch: SpillJudge.Watch,
+    ): List<MainArrival> =
+        synchronized(this) {
+            arrivals.filter { arrival ->
+                if (watch.covers(arrival.at)) judged.put(arrival.seq, arrival.at) == null else arrival.seq !in judged
+            }
+        }
+
+    /**
+     * [arrivals], judged in their window but not acted on (the verdicts, or a move back, cut short
+     * before them), are not judged from now on: the next look in their window judges them again.
+     */
+    fun untried(arrivals: List<MainArrival>) {
+        synchronized(this) { arrivals.forEach { judged.remove(it.seq) } }
+    }
+
+    /** Ends the last action's watch: an app goes to the user (design §4.3). */
+    fun clear() {
+        synchronized(this) { watch = null }
+    }
+}

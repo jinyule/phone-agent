@@ -13,7 +13,8 @@ import kotlin.math.roundToInt
  *   density with it (design §3.5). Within the helper's display bounds.
  * @property appearWaitMs how long a created display may take to show in the display manager.
  * @property takeBackWaitMs how long a take-back waits for the app to be on top of the agent display
- *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which the wiring checks.
+ *   again; shorter than the runtime's `takeBackTimeoutMs` (C8), which the wiring checks. An app
+ *   that spilled onto the main display and is moved back is waited for as long ([SpillWatch]).
  * @property probeWindowWaitMs how long the probe waits, twice: for the accessibility service to show
  *   its window on the probe display (its requests, the first one included), then for accessibility
  *   to report the window there.
@@ -23,6 +24,13 @@ import kotlin.math.roundToInt
  * @property capabilityWaitMs how long `agentDisplay` waits for a probe under way before it gives
  *   PRIVILEGE_NOT_READY; at least the longest probe, twice [probeWindowWaitMs] plus [helperProbeMs].
  * @property pollMs time between two looks while waiting; shorter than every wait.
+ * @property spillWindowMs how long after an action on an agent display starts an app that comes up
+ *   on the main display counts as opened by it, and is moved back ([SpillWatch]; WP14 D18): 1 to
+ *   30 s, the longest watch the helper keeps.
+ * @property ownLaunchValidMs how long after this app starts another app for the user
+ *   ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch]) that app's first arrival on the main
+ *   display is still the user's, by the time the arrival came up, not the time it is read: 1 ms to
+ *   30 s.
  */
 internal data class SurfaceConfig(
     val maxDisplays: Int = 1,
@@ -33,6 +41,8 @@ internal data class SurfaceConfig(
     val helperProbeMs: Long = 2_000,
     val capabilityWaitMs: Long = 8_000,
     val pollMs: Long = 50,
+    val spillWindowMs: Long = 6_000,
+    val ownLaunchValidMs: Long = DEFAULT_OWN_LAUNCH_VALID_MS,
 ) {
     init {
         require(maxDisplays >= 1) { "maxDisplays must be at least 1, was $maxDisplays" }
@@ -48,6 +58,12 @@ internal data class SurfaceConfig(
             pollMs > 0 && short.isEmpty(),
         ) { "pollMs ($pollMs) must be positive and shorter than every wait: $short" }
         require(helperProbeMs > 0) { "helperProbeMs must be positive, was $helperProbeMs" }
+        require(spillWindowMs in MIN_SPILL_WINDOW_MS..MAX_SPILL_WINDOW_MS) {
+            "spillWindowMs must be in $MIN_SPILL_WINDOW_MS..$MAX_SPILL_WINDOW_MS, was $spillWindowMs"
+        }
+        require(ownLaunchValidMs in 1..MAX_SPILL_WINDOW_MS) {
+            "ownLaunchValidMs must be in 1..$MAX_SPILL_WINDOW_MS, was $ownLaunchValidMs"
+        }
         val longestProbe = 2 * probeWindowWaitMs + helperProbeMs
         require(capabilityWaitMs >= longestProbe) {
             "capabilityWaitMs ($capabilityWaitMs) must be at least the longest probe, twice probeWindowWaitMs " +
@@ -82,6 +98,13 @@ internal data class DisplayShape(
         }
     }
 }
+
+/** Bounds of [SurfaceConfig.spillWindowMs]; the helper keeps a watch at most 30 s (`MainScreenLog`). */
+private const val MIN_SPILL_WINDOW_MS = 1_000L
+private const val MAX_SPILL_WINDOW_MS = 30_000L
+
+/** Default of [SurfaceConfig.ownLaunchValidMs] (WP14 C r3: measured on an emulator, a cold start). */
+private const val DEFAULT_OWN_LAUNCH_VALID_MS = 2_000L
 
 /** The helper's display bounds (`DisplaySpec`): edges in pixels, density in dpi. */
 private const val MIN_EDGE = 64

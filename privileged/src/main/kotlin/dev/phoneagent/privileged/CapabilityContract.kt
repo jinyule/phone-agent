@@ -136,6 +136,12 @@ public object ArrivalKeys {
     /** `String[]` package of the task's top activity; an entry may be null. */
     public const val PACKAGE: String = "package"
 
+    /**
+     * `String[]` package of the task's base activity, the one it was started with: another app's
+     * page (a permission dialog) may be on top of it. An entry may be null.
+     */
+    public const val BASE_PACKAGE: String = "basePackage"
+
     /** `String[]` class name of the task's top activity; an entry may be null. */
     public const val ACTIVITY: String = "activity"
 
@@ -156,6 +162,13 @@ public object ArrivalKeys {
 
     /** `int[]` display the task is on right now, -1 when it is gone. */
     public const val NOW: String = "now"
+
+    /**
+     * `long[]` (protocol 10) the arrival's number: the helper numbers the arrivals it records from
+     * 0 as it starts, one more for each, so they are strictly increasing in a reply and an arrival
+     * answered again has the same one. Unique only within one helper process.
+     */
+    public const val SEQ: String = "seq"
 
     /** `boolean` the window was watched through the task-stack listener instead of polling. */
     public const val LISTENING: String = "listening"

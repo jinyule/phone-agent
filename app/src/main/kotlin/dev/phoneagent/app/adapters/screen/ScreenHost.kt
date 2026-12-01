@@ -28,6 +28,12 @@ internal interface ScreenHost {
     fun recentWindowStates(displayId: Int): List<A11yEvent>
 
     /**
+     * The user's taps on the main display, kept from this connection's events while a watch asks
+     * for them ([UserTaps.recordUntil]).
+     */
+    val userTaps: UserTaps
+
+    /**
      * Dispatches one gesture made of [strokes] on [displayId]. Returns `true` when the system
      * reports it completed, `false` when it was rejected or cancelled.
      */
@@ -89,6 +95,8 @@ internal sealed interface ProbeOverlay {
  * @property packageName source package, or `null`.
  * @property className source class (an activity for window-state changes), or `null`.
  * @property windowId window the event came from, or -1 when it has none.
+ * @property at when the event happened (`AccessibilityEvent.getEventTime`, the
+ *   `SystemClock.uptimeMillis` clock), 0 when not told.
  */
 internal data class A11yEvent(
     val displayId: Int,
@@ -96,6 +104,7 @@ internal data class A11yEvent(
     val packageName: String?,
     val className: String?,
     val windowId: Int = NO_WINDOW,
+    val at: Long = 0,
 ) {
     internal companion object {
         /** [windowId] of an event without a window (`AccessibilityWindowInfo.UNDEFINED_WINDOW_ID`). */

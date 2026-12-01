@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.os.DeadObjectException
 import android.view.Surface
+import dev.phoneagent.privileged.ArrivalKeys
 import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.PrivilegedProtocol
@@ -96,6 +97,8 @@ class HelperCoreTest {
         val started = ArrayList<Triple<Int, Int, Boolean>>()
         val strokes = ArrayList<List<Any?>>()
         var probeReply: Bundle? = null
+        var arrivalsReply: Bundle? = Bundle()
+        val arrivalsAsked = ArrayList<Long>()
         var fail: Exception? = null
 
         private fun <T> answer(value: T): T {
@@ -139,9 +142,12 @@ class HelperCoreTest {
             displayId: Int,
         ): Boolean = answer(taskId == 7 && displayId == 0)
 
-        override fun watchMainScreen(windowMs: Int): Int = answer(0)
+        override fun watchMainScreen(windowMs: Int): Int = answer(windowMs / 1_000)
 
-        override fun mainArrivals(sinceUptimeMs: Long): Bundle = answer(Bundle())
+        override fun mainArrivals(sinceUptimeMs: Long): Bundle? {
+            arrivalsAsked += sinceUptimeMs
+            return answer(arrivalsReply)
+        }
 
         override fun injectStroke(
             displayId: Int,
@@ -186,6 +192,168 @@ class HelperCoreTest {
         core.releaseDisplay(11)
     }
 
+    /** A `mainArrivals` reply with two tasks; [drop] leaves out that key, [short] that key's last entry. */
+    private fun arrivalsReply(
+        drop: String? = null,
+        short: String? = null,
+    ): Bundle =
+        Bundle().apply {
+            fun <T> two(
+                key: String,
+                all: T,
+                cut: T,
+                put: (String, T) -> Unit,
+            ) {
+                when (key) {
+                    drop -> Unit
+                    short -> put(key, cut)
+                    else -> put(key, all)
+                }
+            }
+            two(ArrivalKeys.TASK, intArrayOf(7, 8), intArrayOf(7), ::putIntArray)
+            two(ArrivalKeys.PACKAGE, arrayOf("com.chat", null), arrayOf<String?>("com.chat"), ::putStringArray)
+            val bases = arrayOf<String?>("com.chat", "com.mail")
+            two(ArrivalKeys.BASE_PACKAGE, bases, arrayOf<String?>("com.chat"), ::putStringArray)
+            two(ArrivalKeys.USER, intArrayOf(0, 10), intArrayOf(0), ::putIntArray)
+            two(ArrivalKeys.AT, longArrayOf(1_500, 1_900), longArrayOf(1_500), ::putLongArray)
+            two(ArrivalKeys.FROM, intArrayOf(ArrivalKeys.FROM_NEW, 0), intArrayOf(-1), ::putIntArray)
+            two(ArrivalKeys.SAME_TASK, booleanArrayOf(false, true), booleanArrayOf(false), ::putBooleanArray)
+            two(ArrivalKeys.STANDARD, booleanArrayOf(true, false), booleanArrayOf(true), ::putBooleanArray)
+            two(ArrivalKeys.NOW, intArrayOf(0, 12), intArrayOf(0), ::putIntArray)
+            two(ArrivalKeys.SEQ, longArrayOf(4, 9), longArrayOf(4), ::putLongArray)
+            putBoolean(ArrivalKeys.LISTENING, true)
+        }
+
+    @Test
+    fun theMainDisplayIsWatchedAndItsArrivalsReadEntryByEntry() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        helper.arrivalsReply = arrivalsReply()
+
+        assertEquals(6, core.watchMainScreen(6_000))
+        val read = core.mainArrivals(1_234)
+
+        assertEquals(listOf(1_234L), helper.arrivalsAsked)
+        assertEquals(
+            MainArrivals(
+                listOf(
+                    MainArrival(
+                        7,
+                        "com.chat",
+                        0,
+                        1_500,
+                        ArrivalKeys.FROM_NEW,
+                        sameTask = false,
+                        standard = true,
+                        now = 0,
+                        basePackage = "com.chat",
+                        seq = 4,
+                    ),
+                    MainArrival(
+                        8,
+                        null,
+                        10,
+                        1_900,
+                        0,
+                        sameTask = true,
+                        standard = false,
+                        now = 12,
+                        basePackage = "com.mail",
+                        seq = 9,
+                    ),
+                ),
+                listening = true,
+            ),
+            read,
+        )
+        helper.arrivalsReply = arrivalsReply().apply { remove(ArrivalKeys.LISTENING) }
+        assertFalse("without the flag the window counts as polled", core.mainArrivals(0).listening)
+    }
+
+    @Test
+    fun anArrivalsReplyWhoseArraysDoNotLineUpIsNoAnswer() {
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val keys =
+            listOf(
+                ArrivalKeys.TASK,
+                ArrivalKeys.PACKAGE,
+                ArrivalKeys.BASE_PACKAGE,
+                ArrivalKeys.USER,
+                ArrivalKeys.AT,
+                ArrivalKeys.FROM,
+                ArrivalKeys.SAME_TASK,
+                ArrivalKeys.STANDARD,
+                ArrivalKeys.NOW,
+                ArrivalKeys.SEQ,
+            )
+        val replies =
+            keys.flatMap { key ->
+                listOf(
+                    "no $key" to arrivalsReply(drop = key),
+                    "short $key" to arrivalsReply(short = key),
+                )
+            } +
+                ("no reply" to null)
+        val read = ArrayList<String>()
+        for ((name, reply) in replies) {
+            helper.arrivalsReply = reply
+            val thrown = runCatching { core.mainArrivals(0) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("mainArrivals: ")) read += name
+        }
+
+        assertEquals("every reply that does not line up fails as unanswered", emptyList<String>(), read)
+    }
+
+    @Test
+    fun anArrivalsReplyWhoseNumbersDoNotGoUpIsNoAnswer() {
+        // The helper numbers its arrivals one more for each: a reply with a number again, or one
+        // going down, is not one of its replies.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val read = ArrayList<String>()
+        for (numbers in listOf(longArrayOf(9, 4), longArrayOf(4, 4))) {
+            helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, numbers) }
+            val thrown = runCatching { core.mainArrivals(0) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("mainArrivals: ")) {
+                read += numbers.joinToString(" ")
+            }
+        }
+
+        assertEquals("numbers that do not go up fail as unanswered", emptyList<String>(), read)
+    }
+
+    @Test
+    fun anArrivalsReplyNumberedFromZeroIsRead() {
+        // A new helper numbers its first arrival 0 (wp04's C r4 N5, C r5 L8). A refused reply
+        // throws; it is caught here, so that refusing this one fails the assertion.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, longArrayOf(0, 1)) }
+
+        val read = runCatching { core.mainArrivals(0) }.getOrNull()
+
+        assertEquals("the numbers read", listOf(0L, 1L), read?.arrivals?.map { it.seq })
+    }
+
+    @Test
+    fun anArrivalsReplyWithANegativeNumberIsNoAnswer() {
+        // The helper numbers from 0 (Codex's C r3 S3): a negative number is not one of its replies,
+        // also when the numbers go up, as they would after the count ran over.
+        val helper = AnsweringHelper()
+        val core = AidlHelperCore(helper, pid = 31)
+        val read = ArrayList<String>()
+        for (numbers in listOf(longArrayOf(-1, 0), longArrayOf(Long.MIN_VALUE, Long.MIN_VALUE + 1))) {
+            helper.arrivalsReply = arrivalsReply().apply { putLongArray(ArrivalKeys.SEQ, numbers) }
+            val thrown = runCatching { core.mainArrivals(0) }.exceptionOrNull()
+            if (thrown !is HelperCallException || !thrown.message.orEmpty().startsWith("mainArrivals: ")) {
+                read += numbers.joinToString(" ")
+            }
+        }
+
+        assertEquals("negative numbers fail as unanswered", emptyList<String>(), read)
+    }
+
     @Test
     fun aProbeWithoutAReplyIsNotOk() {
         assertFalse(AidlHelperCore(AnsweringHelper(), pid = 31).probe().ok)
@@ -206,6 +374,8 @@ class HelperCoreTest {
                 "injectStroke" to { core.injectStroke(11, intArrayOf(1, 1), intArrayOf(1, 1), longArrayOf(0, 1)) },
                 "injectKey" to { core.injectKey(11, 4) },
                 "setAudioMuted" to { core.setAudioMuted("com.example", true) },
+                "watchMainScreen" to { core.watchMainScreen(6_000) },
+                "mainArrivals" to { core.mainArrivals(0) },
             )
         val failures =
             listOf(
