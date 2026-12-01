@@ -11,7 +11,7 @@ import org.gradle.api.tasks.TaskAction
 
 /**
  * Fails unless the other conventions took up the module's test fixtures
- * ([TestFixturesConventionPlugin]): `check` runs the module's own [DETEKT_TASK], directly or
+ * ([TestFixturesConventionPlugin]): `check` depends on the module's own [DETEKT_TASK], directly or
  * through other tasks ([checkTestFixturesWithDetekt]), and, in a module with Kover, coverage
  * leaves the fixtures out ([leaveTestFixturesOut]). Without this, a convention that stopped
  * calling either would go unnoticed by `check`: detekt would skip the fixtures, and Kover would
@@ -23,9 +23,12 @@ abstract class VerifyTestFixturesWiringTask : DefaultTask() {
     abstract val modulePath: Property<String>
 
     /**
-     * Paths of the tasks the module's `check` runs, directly or through other tasks, set while
-     * the task graph is built ([TestFixturesConventionPlugin]); a plain value by the time the task
-     * runs. Paths, not names: another module's [DETEKT_TASK] does not count.
+     * Paths of the tasks the module's `check` depends on as declared, directly or through other
+     * tasks (this one's own dependencies included, no module's [ReadTestFixturesWiringTask]), set
+     * while the task graph is built by the dependency of the module's [ReadTestFixturesWiringTask]
+     * ([TestFixturesConventionPlugin]); a plain value by the time the task runs. Paths, not names:
+     * another module's [DETEKT_TASK] does not count. Not what this build runs: a task left out
+     * with `-x` still counts, and one that only finalizes another does not; Gradle schedules those.
      */
     @get:Input
     abstract val checkRuns: SetProperty<String>

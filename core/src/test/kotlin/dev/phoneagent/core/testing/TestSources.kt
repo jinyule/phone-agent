@@ -14,7 +14,10 @@ fun testKotlinFiles(): List<Path> =
 
 /**
  * The `.kt` files under each of [roots], regular files only (a directory named `X.kt` is not one);
- * each root must be a directory with at least one, or this fails naming it.
+ * each root must be a directory with at least one, or this fails naming it. A link to a regular
+ * file counts by the link's own name, and the path given is the link's. A link to a directory is
+ * not walked into, nor is a root that is one: that root fails as having no Kotlin file. A broken
+ * link does not count.
  */
 internal fun kotlinFilesUnder(roots: List<Path>): List<Path> =
     roots.flatMap { root ->
