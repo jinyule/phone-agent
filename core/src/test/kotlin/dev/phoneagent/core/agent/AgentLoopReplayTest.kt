@@ -4,22 +4,32 @@ package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.agent.PolicySamples.sendCard
 import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
 import dev.phoneagent.core.model.StopReason
+import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.Frame
+import dev.phoneagent.core.screen.ScreenComponents
+import dev.phoneagent.core.session.CompactionStarted
 import dev.phoneagent.core.session.CompactionSummary
+import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.SurfaceOp
+import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.session.UserMessage
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.FakeTool
+import dev.phoneagent.core.testing.Screens
+import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tools.PhaseOneTools
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -197,6 +207,119 @@ class AgentLoopReplayTest {
                     .single()
                     .messages.size,
                 "Anthropic: history stays, the summary is UI-only",
+            )
+        }
+
+    @Test
+    fun `a pressure prune of old screenshots and screens, and the request after it`() =
+        runTest {
+            val tools = PhaseOneTools.create(ScreenComponents(lexicon = Screens.LEXICON, vision = true).presenter)
+            // Each framed observation reads twice: before the capture and after it (the page shown).
+            val reads = (1..6).map { Screens.CHAT.copy(id = SnapshotId("s$it")) }
+            val screen =
+                ScriptedScreen(*reads.toTypedArray()).also {
+                    it.frame =
+                        Frame(byteArrayOf(7), "image/png", 10, 20, som = true)
+                }
+            val observe = """{"image":true,"reason":"看"}"""
+
+            fun look(
+                id: String,
+                inputTokens: Int,
+            ) = ChatResponse(listOf(call(id, "phone_observe", observe)), StopReason.TOOL_USE, Usage(inputTokens, 1))
+            val model =
+                FakeChatModel(info = FakeChatModel.INFO.copy(protocol = ModelProtocol.OPENAI_RESPONSES))
+                    .replies(look("c1", 100))
+                    .replies(look("c2", 100))
+                    .replies(look("c3", 1_200))
+                    .answers("好")
+            // 60 % of a 2 000-token window: c3's reply crosses it.
+            val interceptors = Interceptors().withClientPruning(2_000, PruneConfig(keepImages = 1, keepScreens = 1))
+            val harness =
+                LoopHarness(
+                    this,
+                    model,
+                    tools = tools,
+                    screen = screen,
+                    interceptors = interceptors,
+                    strictReplay = false,
+                )
+            val loop = harness.start()
+            loop.followup(text("看看"))
+            advanceUntilIdle()
+
+            assertEquals(Phase.Done, loop.phase.value)
+            harness.assertReplayed(4)
+            val texts = PruneTexts()
+            val gone = listOf(Part.Text(texts.screenOmitted), Part.Text(texts.imageOmitted))
+            val results =
+                model.requests
+                    .last()
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+            assertEquals(listOf("c1", "c2", "c3"), results.map { it.id.value }, "call ids stay")
+            assertEquals(listOf(gone, gone), results.take(2).map { it.parts })
+            assertEquals(
+                listOf("text", "text", "image"),
+                results[2].parts.map { if (it is Part.Image) "image" else "text" },
+            )
+            val recorded = harness.events().only<ToolResultRecorded>().map { it.result.toPart(it.callId) }
+            val before =
+                model.requests[2]
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+            assertEquals(recorded.take(2), before, "the request before the crossing sent the results as recorded")
+        }
+
+    @Test
+    fun `an overflow prune and the retry after it`() =
+        runTest {
+            val tools = PhaseOneTools.create(ScreenComponents(lexicon = Screens.LEXICON, vision = true).presenter)
+            val reads = (1..6).map { Screens.CHAT.copy(id = SnapshotId("s$it")) }
+            val screen =
+                ScriptedScreen(*reads.toTypedArray()).also {
+                    it.frame =
+                        Frame(byteArrayOf(7), "image/png", 10, 20, som = true)
+                }
+            val observe = """{"image":true,"reason":"看"}"""
+            val model =
+                FakeChatModel(info = FakeChatModel.INFO.copy(protocol = ModelProtocol.OPENAI_CHAT_COMPLETIONS))
+                    .calls(call("c1", "phone_observe", observe))
+                    .calls(call("c2", "phone_observe", observe))
+                    .calls(call("c3", "phone_observe", observe))
+                    .fails(ModelError.ContextOverflow("too long"))
+                    .answers("好")
+            val interceptors = Interceptors().withClientPruning(1_000_000, PruneConfig(keepImages = 1, keepScreens = 1))
+            val harness =
+                LoopHarness(
+                    this,
+                    model,
+                    tools = tools,
+                    screen = screen,
+                    interceptors = interceptors,
+                    strictReplay = false,
+                )
+            val loop = harness.start()
+            loop.followup(text("看看"))
+            advanceUntilIdle()
+
+            assertEquals(Phase.Done, loop.phase.value)
+            harness.assertReplayed(5)
+            val texts = PruneTexts()
+            val gone = listOf(Part.Text(texts.screenOmitted), Part.Text(texts.imageOmitted))
+
+            fun results(request: Int) =
+                model.requests[request]
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+            assertEquals(listOf(gone, gone), results(4).take(2).map { it.parts }, "the retry is built after the prune")
+            assertEquals(results(2) + results(3).last(), results(3), "the attempt that overflowed had it all")
+            assertEquals(
+                listOf(CompactionTrigger.OVERFLOW),
+                harness.events().only<CompactionStarted>().map { it.trigger },
             )
         }
 }

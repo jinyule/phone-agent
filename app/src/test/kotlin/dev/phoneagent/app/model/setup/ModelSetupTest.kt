@@ -7,6 +7,7 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -331,6 +332,31 @@ class ModelSetupTest {
         assertEquals(
             mapOf("main-model" to 32768, "small" to 8000),
             capabilities(again).mapValues { it.value.contextTokens },
+        )
+    }
+
+    @Test
+    fun aListedWindowTheLoopCannotTakeIsNotSavedForAnyModel() {
+        val tooSmall = MIN_CONTEXT_TOKENS - 1
+        provider.listing =
+            "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$tooSmall}," +
+            "{\"id\":\"small\",\"context_length\":$tooSmall}]}"
+        val saved = save(form.copy(lightModel = "small")) as SetupOutcome.Saved
+        assertEquals(
+            mapOf("main-model" to ProviderForm.DEFAULT_CONTEXT_TOKENS, "small" to ProviderForm.DEFAULT_CONTEXT_TOKENS),
+            capabilities(saved).mapValues { it.value.contextTokens },
+        )
+    }
+
+    @Test
+    fun aListedWindowAtTheLoopsMinimumIsSavedAsListedForAnyModel() {
+        provider.listing =
+            "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$MIN_CONTEXT_TOKENS}," +
+            "{\"id\":\"small\",\"context_length\":$MIN_CONTEXT_TOKENS}]}"
+        val saved = save(form.copy(lightModel = "small")) as SetupOutcome.Saved
+        assertEquals(
+            mapOf("main-model" to MIN_CONTEXT_TOKENS, "small" to MIN_CONTEXT_TOKENS),
+            capabilities(saved).mapValues { it.value.contextTokens },
         )
     }
 

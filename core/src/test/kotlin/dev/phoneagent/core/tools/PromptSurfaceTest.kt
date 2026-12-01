@@ -2,6 +2,7 @@ package dev.phoneagent.core.tools
 
 import dev.phoneagent.core.agent.withheld
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.ElementRef
@@ -31,8 +32,8 @@ import dev.phoneagent.core.testing.Screens.el
 import dev.phoneagent.core.testing.Screens.snapshot
 import dev.phoneagent.core.testing.Screens.under
 import dev.phoneagent.core.testing.call
-import dev.phoneagent.core.testing.text
 import dev.phoneagent.core.tool.ToolContext
+import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -322,7 +323,7 @@ class PromptSurfaceTest {
                 listOf(
                     run("phone_tap", tap, failed),
                     run("phone_tap", tap, refused),
-                    tools.getValue("phone_tap").execute(call("phone_tap", tap), FakeContext(lost)).text(),
+                    tools.getValue("phone_tap").execute(call("phone_tap", tap), FakeContext(lost)).surface(),
                 ).joinToString("\n\n=====\n\n")
             Golden.assertMatches("results/masked-device-text.expected.txt", text)
         }
@@ -360,7 +361,7 @@ class PromptSurfaceTest {
                     ).execute(call("phone_tap", """{"screen":"s12","ref":"e1"}"""), FakeContext(screen = null))
             Golden.assertMatches(
                 "results/invalid-and-no-screen.expected.txt",
-                invalid.text() + "\n\n=====\n\n" + noScreen.text(),
+                invalid.surface() + "\n\n=====\n\n" + noScreen.surface(),
             )
         }
 
@@ -407,7 +408,7 @@ class PromptSurfaceTest {
                     ).execute(call("phone_observe"), FakeContext(FakeScreen(Samples.sparse).apply { frame = null }))
             Golden.assertMatches(
                 "results/observe-images.expected.txt",
-                listOf(sparse, refused, unboxed, none).joinToString("\n\n=====\n\n") { it.text() },
+                listOf(sparse, refused, unboxed, none).joinToString("\n\n=====\n\n") { it.surface() },
             )
         }
 
@@ -429,7 +430,7 @@ class PromptSurfaceTest {
                         call("phone_wait", """{"condition":"appear","text":"已送达","timeoutMs":3000}"""),
                         FakeContext(screen),
                     )
-            Golden.assertMatches("results/wait-timeout.expected.txt", result.text())
+            Golden.assertMatches("results/wait-timeout.expected.txt", result.surface())
         }
 
     @Test
@@ -448,7 +449,7 @@ class PromptSurfaceTest {
                 tools
                     .getValue("phone_observe")
                     .execute(call("phone_observe", """{"image":true}"""), FakeContext(FakeScreen(hidden)))
-                    .text()
+                    .surface()
             val diff = ScreenDiffer().diff(Screens.CHAT, Samples.chatWith("s13", sent = "张三：在吗"))
             val tapped =
                 run(
@@ -467,7 +468,7 @@ class PromptSurfaceTest {
                     .execute(
                         call("phone_launch", """{"app":"com.tencent.mm"}"""),
                         FakeContext(screen, apps = FakeCatalog(Samples.apps)),
-                    ).text()
+                    ).surface()
             val stale =
                 run(
                     "phone_tap",
@@ -484,7 +485,7 @@ class PromptSurfaceTest {
                     .execute(
                         call("phone_wait", """{"condition":"appear","text":"在吗","timeoutMs":1000}"""),
                         FakeContext(FakeScreen(hidden)),
-                    ).text()
+                    ).surface()
             Golden.assertMatches(
                 "results/withheld.expected.txt",
                 listOf(observed, tapped, launched, stale, waited).joinToString("\n\n=====\n\n"),
@@ -516,7 +517,7 @@ class PromptSurfaceTest {
                     missing,
                     launched,
                 ).joinToString("\n\n=====\n\n") {
-                    it.text()
+                    it.surface()
                 },
             )
         }
@@ -565,7 +566,7 @@ class PromptSurfaceTest {
                     notBack,
                     confirmed,
                     ended,
-                ).joinToString("\n\n=====\n\n") { it.text() },
+                ).joinToString("\n\n=====\n\n") { it.surface() },
             )
         }
 
@@ -593,9 +594,33 @@ class PromptSurfaceTest {
     ): String {
         val screen = FakeScreen().apply { onAct = { _, _ -> outcome } }
         val ctx: ToolContext = FakeContext(screen)
-        return tools.getValue(tool).execute(call(tool, args), ctx).text()
+        return tools.getValue(tool).execute(call(tool, args), ctx).surface()
     }
 }
+
+/**
+ * A tool result as the golden files show it: each part after a line that names it, the screen
+ * part with its form (`ToolResult.SCREEN_PART`, `SCREEN_FORM`), so a file shows where the screen
+ * sits as well as what the model reads. Without the `--- part` lines a file is the parts joined
+ * by line breaks.
+ */
+private fun ToolResult.surface(): String =
+    content
+        .mapIndexed { index, part ->
+            val kind =
+                when {
+                    index == screenPart -> "screen (${screenForm?.value})"
+                    part is Part.Image -> "image"
+                    else -> "text"
+                }
+            val body =
+                when (part) {
+                    is Part.Text -> part.text
+                    is Part.Image -> "[图片 ${part.mime} ${part.width}x${part.height}]"
+                    is Part.ToolCall, is Part.ToolResult, is Part.Reasoning -> error("unexpected part $part")
+                }
+            "--- part ${index + 1}: $kind ---\n$body"
+        }.joinToString("\n")
 
 /** Sample screens for the golden files (synthetic data only). */
 internal object Samples {

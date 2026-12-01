@@ -222,7 +222,7 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 
 - `screen/judged`（`ScreenJudged`，ignorable = false）：`callId`、`snapshot`、`purpose`（`TOOL` / `FRAME_PRECHECK`）、`outcome`（`SHOWN` / `WITHHELD`）、`rule?`、`hint?`。扣下时必须有 `rule`（规则名，或者 `confirm`、`hand_off`），只有扣下时才能有 `hint`，加载时校验。两个枚举和其他枚举一样按常量名大写序列化。每次判定都记，不只记被拒的：设备重执行要逐条比判定，"没有记录"也就不能当作放行。
 - `ScreenFlag.WITHHELD`：扣下的屏给工具的副本带它，只留 id、surface、pkg、detail。
-- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 是模型看过的屏时给差分，否则差分会把模型没看过的屏的内容当成"去掉的行"带出来。
+- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 就是模型最近看到的那一屏时给差分，否则给整页（phase1 §3.8"屏幕判定"，WP17 B r2 B1）：基准是模型没看过的屏时，差分会把它的内容当成"去掉的行"带出来；基准是更早看过的屏时，模型会把差分没列出的行当成最近那一屏的样子。
 - `ScreenFrame` 的 `som`、`snapshotId`、`checkedOn` 都必填：截图之前读的 S（编号框按它画）和截图之后核对、给模型看的 S2。只在图随 S2 返回时记。
 - `ToolContext.framedSnapshot` 和 `FramedSnapshot`（`core.tool` 的公共契约，在 WP02b 的授权范围内）：工具要图只走这里，`ToolContext.screen` 的 `frame()` 返回 null。截图前后各读一屏（S、S2），图只在 S2 放行、和 S 同包时随 S2 返回；带编号框的图还要求 S2 的元素编号和位置与 S 一致，因为框是按 S 画的（协调者确认）。接口方法没有默认实现，所有 `ToolContext` 实现都要跟着改。
 - `ToolResult.SCREEN`（`details.screen`）是契约："结果显示的那一屏"。runtime 按它认模型看过的屏、给扣下的屏追加提示。
@@ -259,6 +259,18 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
   - ignorable：没有规则读它。PolicyContexts 和读屏作废边界照旧只看 `handoff/start`、`handoff/end`，加这条记录不会让任何判定变松或变紧。
 - `ActionOutcome.Effect.OPENED_FOR_USER`：后台屏上的动作在用户正在用的主屏 App 里开了页面，页面留给用户，没有挪动。效果行告诉模型不要重复这个动作，需要时 ask_user（模型可见，金样 `results/effect-lines.expected.txt`）。
 - v1 未发布，以上都不升版本：v1 fixture 原地重新生成，只多了三条 `handoff/moved` 样本；`format-names.txt` 加上 `HandoffPlace` 和新的 Effect 值。
+
+### 20. 工具结果的界面部分（WP17 B1，2026-11-13，协调者决定）
+
+客户端裁剪（WP17 D8）要把旧结果里的界面换成占位文字，同时保留状态、效果和错误这些文字。原来这些和界面拼在同一个 `Part.Text` 里，只能按字符串去猜。改成按结构认：
+
+- 结果里显示一屏的文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）单独放一个 `Part.Text`；工具自己的话是别的 Text；主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。
+- `details.screenPart`（`ToolResult.SCREEN_PART`）：这段文字在 `content` 里的下标。`details.screenForm`（`SCREEN_FORM`）：`page`、`diff` 或 `note`（`ScreenForm.value`）。
+- `ScreenPresenter.afterAction` 返回 `ScreenText(text, form)`，形式由给出文字的一方说，工具不猜。被扣下的屏按 `page` 算。
+- `ToolResult` 在构造时和从日志读出时校验：两个键同时出现；下标指向一个 Text；形式是这三种之一；`page`、`diff` 必须有 `details.screen`，`note` 不能有。
+- 模型可见的字节变了：Anthropic 一个 `tool_result` 里是几个 text 块；OpenAI 两个适配器用 `"\n\n"` 连接几段（Responses 带图时是几个 `input_text` 项）。文字本身一个字没改。
+
+v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 fixture 原地重新生成，样本里的 `phone_tap` 结果带上这两个键。
 
 ## Alternatives considered
 
@@ -315,6 +327,8 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **关掉截图**（第 16 节）：树读不全的页面（游戏、画布、WebView）只能靠图。
 - **只靠 WP07 给 frame 带上包名**（第 16 节）：只能看出截图时的 App，看不出那一屏能不能给模型看。
 - **截图以后给模型看 S，`latestSnapshot` 跳过 S2**（第 16 节 v2）：S2 放行、同包，但同一坐标上的控件可能已经从"返回"变成"发送"；下一个调用在旧屏 S 上判，会绕过确认。
+- **差分的基准只要是模型看过的任何一屏**（第 16 节原来的规则，WP17 B r2 B1 以前）：基准是更早看过的屏时，模型会把差分套在它最近看到的那一屏上，把差分没列出的行当成最近那一屏的样子；Anthropic 路径上更早那一屏的整页还在历史里也一样误导。
+- **按下一次请求的协议和裁剪后的视图判断：基准还在那个视图里就给差分**（第 16 节，WP17 B r2 B1 时考虑过）：结果记下时，下一次请求走哪个协议还不在日志里，最新的请求头只是猜测；core 允许任务中途换协议（WP17 r1 的 P2 探针走过 Responses → Anthropic → Responses），在 Anthropic 时记下的差分，切回 OpenAI 以后就会被裁掉基准，而结果记下以后不再改，所以判断要对所有协议都安全。而且基准即使还在视图里，只要不是最近看到的那一屏，差分照样误导（上一条）。代价写在 phase1 §3.8：规则读的是原始日志，以后接入摘要或服务端清理时要重新核对。
 - **给 `handoff/end` 加位置字段，不加新事件**（第 19 节）：截断和意外结束的接管只有 `prompt/withdrawn`，没有 `handoff/end`，字段覆盖不到；交出成功、用户还没答复时也没有记录可放。
 - **UI 解析结果正文判断 App 在哪**（第 19 节，WP09 的临时做法）：正文是给模型看的中文，随时会改；截断的接管还会被换成异常类名。
 - **`handoff/moved` 带 detail**（第 19 节，设计清单的写法）：正常收回的失败原因已经在 `handoff/end` 的 detail 里；截断后的收回失败只有动作名或异常类名，UI 用不上。字段少一个，回放归一化也少登记一项。
@@ -323,6 +337,8 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - **交出之前也预写**（第 19 节）：交出时端口抛 `ScreenUnavailableException` 要再补一条 `AGENT`；交出途中断掉的情况，没有记录本来就按位置未知读，预写不多说什么。
 - **收回结束时照写 `UNKNOWN`**（第 19 节，方案 A）：只是把预写的那条重复一遍；这些写入去掉了也只有钉住"多一条重复记录"的测试会失败，截断后收回抛 Error 时还得多一段防止日志失败盖掉 Error 的写法。
 - **不加 `OPENED_FOR_USER`，用 `UNKNOWN` 加端口原因带过去**（第 19 节）：效果行"不确定有没有效果"会让模型以为没点上，一遍遍重复，在用户的 App 里开更多页面。用 `SPILLED_BACK` 也不对：它说 App 已经挪回来了。
+- **界面文字仍和工具的话拼在一起，在 `details` 里记它的字符偏移**（第 20 节）：没被裁剪的请求字节不变，但偏移要靠"之后只在末尾追加"这个约定维持，太脆；投影读到坏偏移时也没有好的处理。
+- **裁剪时从 `screen/snapshot` 重新渲染、再到文字里找这一段**（第 20 节）：还是按字符串匹配，而且 session 投影要依赖 screen 能力。
 - **截断的调用也写 `tool/call`**：`tool/call` 装的是校验过的 `ToolCall`，截断的参数可能根本不是 JSON；而且它们从未派发，写了反而让"有 `tool/call` = 派发过"不再成立。
 
 ## 后果

@@ -51,9 +51,16 @@ import kotlinx.coroutines.withContext
  * Free text from the port reaches the tool only with a screen read and shown in this call: a
  * failed or refused outcome keeps its reason only when its own read-back was shown, else the
  * reason is [reasonWithheld]; a [ScreenUnavailableException] from the port is replaced by a new
- * one with [reasonWithheld] and no cause. An outcome's diff reaches the tool only when its
- * read-back was shown and its base is a screen the model saw ([seenScreens]); a cancellation
- * between the two records leaves the tool without the screen.
+ * one with [reasonWithheld] and no cause. A cancellation between the two records leaves the tool
+ * without the screen.
+ *
+ * An outcome's diff reaches the tool only when its read-back was shown and its base is the latest
+ * screen the model saw ([latestSeenScreen], as the log stands before this call's result); else the
+ * diff is dropped and the tool shows the whole page. The model applies a diff to the latest screen
+ * it saw, so a diff against any other base misleads it on every protocol, pruned or not: on the
+ * Anthropic path the base's page is still in the history, yet the lines the diff leaves out are
+ * read as those of the latest screen. The rule therefore reads the log only, not the protocol or
+ * the prunes.
  *
  * [frame] captures nothing: a frame comes only with [framedSnapshot], which checks it against the
  * screen read after it.
@@ -152,7 +159,7 @@ internal class RecordingScreen(
             )
         return when {
             after == null || !judge(after, JudgmentPurpose.TOOL) -> withheld
-            else -> outcome.copy(diff = outcome.diff?.takeIf { it.base in seenScreens(log.records()) })
+            else -> outcome.copy(diff = outcome.diff?.takeIf { it.base == latestSeenScreen(log.records()) })
         }
     }
 

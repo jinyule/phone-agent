@@ -4,6 +4,7 @@ package dev.phoneagent.core.agent
 
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -229,7 +230,7 @@ class AgentLoopUnsettledTakeBackTest {
             loop.awaitPhase(Phase.Done)
 
             assertEquals(
-                ToolResult.failure(ToolStatus.ERROR, "${texts.handoffFailed}\n${texts.screenUnknown}"),
+                ToolResult(ToolStatus.ERROR, listOf(Part.Text(texts.handoffFailed), Part.Text(texts.screenUnknown))),
                 harness.resultOf(c1),
             )
             assertTrue(send.calls.isEmpty())

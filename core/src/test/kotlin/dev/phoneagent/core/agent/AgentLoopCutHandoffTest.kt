@@ -263,8 +263,11 @@ class AgentLoopCutHandoffTest {
             val result = harness.resultOf(c1)
             assertEquals(ToolStatus.ERROR, result.status)
             assertEquals(
-                "${texts.toolError}dev.phoneagent.core.ports.ScreenUnavailableException\n${texts.screenUnknown}",
-                (result.content.single() as Part.Text).text,
+                listOf(
+                    Part.Text("${texts.toolError}dev.phoneagent.core.ports.ScreenUnavailableException"),
+                    Part.Text(texts.screenUnknown),
+                ),
+                result.content,
             )
             assertEquals(1, surfaces.takenBack, "taken back once, not again")
             assertEquals(1, harness.events().only<PromptWithdrawn>().size)

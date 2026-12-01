@@ -1,0 +1,2 @@
+imageOmitted: （较早的截图已省略；要看现在的画面再 phone_observe）
+screenOmitted: （较早的界面内容已省略；编号以后面最近的一屏为准）

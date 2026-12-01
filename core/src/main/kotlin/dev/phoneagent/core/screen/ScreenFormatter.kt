@@ -9,7 +9,9 @@ import dev.phoneagent.core.ports.ScreenDiff
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ScreenPresenter
+import dev.phoneagent.core.tool.ScreenText
 
 /**
  * The model-facing screen format v0 (phase1 §4). Pure: the same snapshot gives the same text, so
@@ -62,15 +64,27 @@ public class ScreenFormatter internal constructor(
     override fun afterAction(
         outcome: ActionOutcome,
         plannedOn: SnapshotId?,
-    ): String {
-        val after = outcome.after ?: return "（动作后没能读到屏幕，用 phone_observe 查看当前画面）"
+    ): ScreenText {
+        val after = outcome.after ?: return ScreenText("（动作后没能读到屏幕，用 phone_observe 查看当前画面）", ScreenForm.NOTE)
         val diff = outcome.diff
         val since = plannedOn?.let { "与 $it 相比" } ?: "与上一屏相比"
         return when {
-            ScreenFlag.WITHHELD in after.flags -> page(after, SnapshotDetail.BRIEF)
-            diff == null || outcome.effect == ActionOutcome.Effect.NEW_APP -> page(after, SnapshotDetail.BRIEF)
-            changedShare(after, diff) > config.fullPageShare -> fullAfterBigChange(after, diff, since)
-            else -> diffView(after, diff, since) ?: fullAfterBigChange(after, diff, since)
+            ScreenFlag.WITHHELD in after.flags -> {
+                ScreenText(page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
+            }
+
+            diff == null || outcome.effect == ActionOutcome.Effect.NEW_APP -> {
+                ScreenText(page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
+            }
+
+            changedShare(after, diff) > config.fullPageShare -> {
+                ScreenText(fullAfterBigChange(after, diff, since), ScreenForm.PAGE)
+            }
+
+            else -> {
+                diffView(after, diff, since)?.let { ScreenText(it, ScreenForm.DIFF) }
+                    ?: ScreenText(fullAfterBigChange(after, diff, since), ScreenForm.PAGE)
+            }
         }
     }
 

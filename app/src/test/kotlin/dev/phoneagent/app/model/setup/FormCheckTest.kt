@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.setup
 
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.SecretRef
@@ -130,6 +131,13 @@ class FormCheckTest {
         val switched = official.switchedTo(hint.preset)
         assertEquals("deepseek", switched.presetId)
         assertEquals(KEY, switched.apiKey)
+    }
+
+    @Test
+    fun theContextWindowIsRefusedBelowTheLoopsMinimumOnly() {
+        assertEquals(listOf(FormProblem.CONTEXT_INVALID), problems(custom.copy(contextTokens = MIN_CONTEXT_TOKENS - 1)))
+        assertEquals(emptyList<FormProblem>(), problems(custom.copy(contextTokens = MIN_CONTEXT_TOKENS)))
+        assertEquals(emptyList<FormProblem>(), problems(custom.copy(contextTokens = null)))
     }
 
     @Test

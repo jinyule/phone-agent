@@ -53,7 +53,7 @@ class AgentLoopExecuteTest {
         return Run(harness, result)
     }
 
-    private fun ToolResult.text(): String = (content.single() as Part.Text).text
+    private fun ToolResult.text(): String = content.joinToString("\n") { (it as Part.Text).text }
 
     @Test
     fun `a wrapper cannot run another tool than the judged one`() =

@@ -15,12 +15,14 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ReasoningKind
 import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.StopReason
+import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.ports.AppEntry
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
@@ -429,6 +431,88 @@ object AuthoredScenarios {
             screens = { ScriptedScreen(chats) },
         )
 
+    /** A window whose 60 % (where client pruning starts) the fifth look's reply crosses. */
+    private const val PRUNE_WINDOW = 10_000
+
+    /** The input tokens each look's reply reports: under 60 % of [PRUNE_WINDOW] until the fifth. */
+    private val lookInputs = listOf(1_200, 1_600, 2_000, 2_400, 6_600)
+
+    /** The chat with 张三 read as [id]: the same elements each time, so each look's frame is shown. */
+    private fun chatAs(id: String): ScreenSnapshot = Screens.CHAT.copy(id = SnapshotId(id))
+
+    /** A main model of [protocol] that sees images, with a window of [PRUNE_WINDOW]. */
+    private fun pruned(
+        provider: String,
+        model: String,
+        protocol: ModelProtocol,
+    ) = ModelInfo(
+        ProviderId(provider),
+        ModelId(model),
+        protocol,
+        ModelCapabilities(tools = true, vision = true, contextTokens = PRUNE_WINDOW),
+    )
+
+    /** The model's side of both prune scenarios: five looks with a screenshot, then the answer. */
+    private fun lookReplies(model: FakeChatModel): FakeChatModel =
+        lookInputs
+            .foldIndexed(model) { i, replies, input ->
+                replies.replies(
+                    ChatResponse(
+                        listOf(call("c${i + 1}", "phone_observe", """{"image":true,"reason":"看看张三有没有新消息"}""")),
+                        StopReason.TOOL_USE,
+                        Usage(input, 40),
+                    ),
+                )
+            }.answers("张三最近没有新消息，最后一条是问明天几点。")
+
+    /**
+     * Fifteen reads of the chat, s31 to s45 (each look reads it three times: for itself, then before
+     * and after its screenshot), and a two-byte screenshot.
+     */
+    private fun lookScreens(): ScreenPort =
+        ScriptedScreen(*(31..45).map { chatAs("s$it") }.toTypedArray()).also {
+            it.frame = Frame(byteArrayOf(0x50, 0x41), "image/png", 2, 2, som = true)
+        }
+
+    /**
+     * Client pruning on an OpenAI path (phase1 §3.8 "客户端裁剪", WP17 B): the product's
+     * PressurePrune at 60 % of the main model's window. Five looks with a screenshot; the fifth
+     * reply reports more input than 60 % of the window, so the next step writes `compaction/start`,
+     * a `compaction/prune` per pruned result and `compaction/end` before its request, and that
+     * request shows the two oldest results with their screenshot and screen text replaced by the
+     * placeholders (three of each kept, the defaults). Guards that prunes reach an OpenAI request
+     * (`deriveMessages` rewrites the pruned results in place) and are rebuilt from the log.
+     */
+    val PRUNE_RESPONSES: AuthoredScenario =
+        AuthoredScenario(
+            name = "prune-responses",
+            description =
+                "Responses: five looks with a screenshot, the fifth reply over 60 % of the window; the next " +
+                    "request shows the two oldest results as placeholders.",
+            info = pruned("test-openai", "gpt-test", ModelProtocol.OPENAI_RESPONSES),
+            stimuli = listOf(followup("看看张三有没有新消息")),
+            replies = ::lookReplies,
+            screens = ::lookScreens,
+        )
+
+    /**
+     * The same session on the Anthropic path: PressurePrune writes the same compaction records,
+     * and every request is the one before it with the new turn appended, no placeholder (AGENTS
+     * §3.7, model-layer §5; the server trims old content). Guards iron rule 7 at the replay layer:
+     * `deriveMessages` applies no compaction once the latest request header is Anthropic (review D3).
+     */
+    val PRUNE_ANTHROPIC_APPEND_ONLY: AuthoredScenario =
+        AuthoredScenario(
+            name = "prune-anthropic-append-only",
+            description =
+                "Anthropic: the same five looks; the prunes are written, and every request only appends to " +
+                    "the one before it.",
+            info = pruned("test-anthropic", "claude-test", ModelProtocol.ANTHROPIC_MESSAGES),
+            stimuli = listOf(followup("看看张三有没有新消息")),
+            replies = ::lookReplies,
+            screens = ::lookScreens,
+        )
+
     /** Every authored scenario, each recorded into the fixture directory of its name. */
     val ALL: List<AuthoredScenario> =
         listOf(
@@ -439,5 +523,7 @@ object AuthoredScenarios {
             CART_CAUTIOUS,
             CART_AUTONOMOUS,
             STEER_MID_REPLY,
+            PRUNE_RESPONSES,
+            PRUNE_ANTHROPIC_APPEND_ONLY,
         )
 }

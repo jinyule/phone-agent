@@ -37,18 +37,20 @@ class ScreenComponentsTest {
         assertTrue(screens.presenter.page(before, SnapshotDetail.BRIEF).contains("@e32 \"待付款\""))
         val after = snapshot("s2", notes + listOf(row, number, badge("已发货")))
         val text =
-            screens.presenter.afterAction(
-                ActionOutcome(Status.Ok, Effect.CHANGED, after, screens.analyzer.diff(before, after)),
-                before.id,
-            )
+            screens.presenter
+                .afterAction(
+                    ActionOutcome(Status.Ok, Effect.CHANGED, after, screens.analyzer.diff(before, after)),
+                    before.id,
+                ).text
         assertEquals("screen s2 · 与 s1 相比的变化（其余不变）\n~ @e32 \"已发货\"", text)
         // The same rows under the default config: the row absorbs both, so the change is the row's.
         val defaults = ScreenComponents(lexicon = Screens.LEXICON, vision = true)
         val absorbed =
-            defaults.presenter.afterAction(
-                ActionOutcome(Status.Ok, Effect.CHANGED, after, defaults.analyzer.diff(before, after)),
-                before.id,
-            )
+            defaults.presenter
+                .afterAction(
+                    ActionOutcome(Status.Ok, Effect.CHANGED, after, defaults.analyzer.diff(before, after)),
+                    before.id,
+                ).text
         assertEquals("screen s2 · 与 s1 相比的变化（其余不变）\n~ @e30 按钮 \"订单 A · 已发货\" (499,630)", absorbed)
     }
 

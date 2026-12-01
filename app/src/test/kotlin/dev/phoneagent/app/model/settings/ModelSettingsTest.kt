@@ -9,6 +9,7 @@ import dev.phoneagent.app.model.settings.SettingsFixtures.profile
 import dev.phoneagent.app.model.settings.SettingsFixtures.provider
 import dev.phoneagent.app.model.settings.SettingsFixtures.settings
 import dev.phoneagent.app.model.settings.SettingsFixtures.verified
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.ModelProtocol
@@ -149,6 +150,31 @@ class ModelSettingsTest {
                 problemOf(settings(listOf(stored))),
             )
         }
+    }
+
+    @Test
+    fun theMainModelsContextWindowMustBeOneTheLoopTakes() {
+        fun mainWithWindow(tokens: Int) =
+            settings(listOf(provider(models = listOf(StoredModel(MAIN, verified.copy(contextTokens = tokens))))))
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL, "roles.MAIN"),
+            problemOf(mainWithWindow(MIN_CONTEXT_TOKENS - 1)),
+        )
+        assertNull(problemOf(mainWithWindow(MIN_CONTEXT_TOKENS)))
+        val smallLight =
+            settings(
+                listOf(
+                    provider(
+                        models =
+                            listOf(
+                                StoredModel(MAIN, verified),
+                                StoredModel(SMALL, verified.copy(contextTokens = 1)),
+                            ),
+                    ),
+                ),
+                mapOf(ModelRole.MAIN to RoleBinding(DEEPSEEK, MAIN), ModelRole.LIGHT to RoleBinding(DEEPSEEK, SMALL)),
+            )
+        assertNull("only the main model's window drives the loop", problemOf(smallLight))
     }
 
     @Test

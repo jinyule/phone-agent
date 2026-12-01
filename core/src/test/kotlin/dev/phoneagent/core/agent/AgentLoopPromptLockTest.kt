@@ -212,8 +212,11 @@ class AgentLoopPromptLockTest {
                     .result
             assertEquals(ToolStatus.ERROR, result.status, "not OK as if the app were back")
             assertEquals(
-                "${texts.toolError}${ScreenUnavailableException::class.java.name}\n${texts.screenUnknown}",
-                (result.content.single() as Part.Text).text,
+                listOf(
+                    Part.Text("${texts.toolError}${ScreenUnavailableException::class.java.name}"),
+                    Part.Text(texts.screenUnknown),
+                ),
+                result.content,
             )
             assertEquals(1, surfaces.takenBack, "its ticket is spent: not taken back again")
             assertEquals(listOf<SessionEvent>(PromptWithdrawn(handoff)), harness.events().closing(handoff))

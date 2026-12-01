@@ -1,3 +1,4 @@
+--- part 1: text ---
 能打开的 App（3 个，名字或包名包含「微」）：
 微信 · com.tencent.mm
 微信读书 · com.tencent.weread
@@ -5,17 +6,21 @@
 
 =====
 
+--- part 1: text ---
 参数有误，这一步没有执行：
 - `app` 要填包名，如 com.tencent.mm（收到 "微信"）：先用 phone_apps 查到包名再启动
 用法：phone_launch(app 或 link, cold?)
 
 =====
 
+--- part 1: text ---
 手机上没有包名为 com.example.missing 的可打开的 App。先用 phone_apps 查到包名再启动。
 
 =====
 
+--- part 1: text ---
 已打开 微信（com.tencent.mm），前台换成了另一个 App。
+--- part 2: screen (page) ---
 screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–999
 状态：键盘已弹出
 [顶部]

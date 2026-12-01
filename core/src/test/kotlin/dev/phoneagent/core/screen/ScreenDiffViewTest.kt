@@ -37,7 +37,11 @@ class ScreenDiffViewTest {
         before: ScreenSnapshot,
         after: ScreenSnapshot,
     ): String =
-        formatter.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, after, differ.diff(before, after)), before.id)
+        formatter
+            .afterAction(
+                ActionOutcome(Status.Ok, Effect.CHANGED, after, differ.diff(before, after)),
+                before.id,
+            ).text
 
     /** [elements] on the chat page, so that a few changes stay below the full-page share. */
     private fun page(
@@ -183,7 +187,7 @@ class ScreenDiffViewTest {
         val after = page("s2").copy(ocr = null)
         val otherApp = ActionOutcome(Status.Ok, Effect.NEW_APP, after, differ.diff(before, after))
         assertEquals(ScreenDiff(before.id, ocrUnverified = true), otherApp.diff)
-        assertEquals(formatter.page(after, SnapshotDetail.BRIEF), formatter.afterAction(otherApp, before.id))
+        assertEquals(formatter.page(after, SnapshotDetail.BRIEF), formatter.afterAction(otherApp, before.id).text)
     }
 
     @Test

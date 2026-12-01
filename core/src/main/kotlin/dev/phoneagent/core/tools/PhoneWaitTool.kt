@@ -6,12 +6,14 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ScreenPresenter
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolContext
 import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
+import dev.phoneagent.core.tool.putScreenPart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -40,6 +42,9 @@ import kotlinx.serialization.json.put
  *   without suspending cannot spin the loop or hold off cancellation. A withheld read after a
  *   quiet period is waited past like a change: one [readIntervalMs] later, the wait for a quiet
  *   period starts over.
+ *
+ * The result is a text with the condition line, then the page in a text of its own, the screen
+ * part (`ToolResult.SCREEN_PART`).
  *
  * A withheld screen ([ScreenFlag.WITHHELD], policy-rules §6.4) meets no condition: its text is not
  * there to check, which is neither "appeared" nor "gone", and it does not show that the screen
@@ -166,9 +171,10 @@ internal class PhoneWaitTool(
             buildJsonObject {
                 put("met", met)
                 put(ToolResult.SCREEN, snapshot.id.value)
+                putScreenPart(1, ScreenForm.PAGE)
             }
-        val text = line + "\n" + presenter.page(snapshot, SnapshotDetail.BRIEF)
-        return ToolResult(if (met) ToolStatus.OK else ToolStatus.ERROR, listOf(Part.Text(text)), details)
+        val content = listOf(Part.Text(line), Part.Text(presenter.page(snapshot, SnapshotDetail.BRIEF)))
+        return ToolResult(if (met) ToolStatus.OK else ToolStatus.ERROR, content, details)
     }
 
     private fun conditionLine(

@@ -1,3 +1,4 @@
+--- part 1: screen (page) ---
 screen s41 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 树不完整：有些内容读不到，可以 phone_observe image=true 看截图，再按坐标操作
 [顶部]
@@ -7,11 +8,14 @@ screen s41 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 [屏上文字 · OCR，树里没有]
 "开始游戏" (500,530)
 "排行榜" (500,650)
+--- part 2: text ---
 附图：带编号框的截图，框上的编号就是元素的 @e 编号。
+--- part 3: image ---
 [图片 image/jpeg 720x1280]
 
 =====
 
+--- part 1: screen (page) ---
 screen s31 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 状态：禁止截屏
 树不完整，而且这一页禁止截屏：读不到的部分只能请用户处理（hand_to_user kind=secure_page）
@@ -22,10 +26,12 @@ screen s31 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 [屏上文字 · OCR，树里没有]
 "开始游戏" (500,530)
 "排行榜" (500,650)
+--- part 2: text ---
 （这一页禁止截屏，没有附截图）
 
 =====
 
+--- part 1: screen (page) ---
 screen s40 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 树不完整：有些内容读不到，可以 phone_observe image=true 看截图，再按坐标操作
 [顶部]
@@ -35,11 +41,14 @@ screen s40 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 [屏上文字 · OCR，树里没有]
 "开始游戏" (500,530)
 "排行榜" (500,650)
+--- part 2: text ---
 附图：这张截图没有编号框，按坐标和上面的元素对照。
+--- part 3: image ---
 [图片 image/jpeg 720x1280]
 
 =====
 
+--- part 1: screen (page) ---
 screen s40 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 树不完整：有些内容读不到，可以 phone_observe image=true 看截图，再按坐标操作
 [顶部]
@@ -49,4 +58,5 @@ screen s40 · com.example.game/.GameActivity · agent 屏 · 坐标 0–999
 [屏上文字 · OCR，树里没有]
 "开始游戏" (500,530)
 "排行榜" (500,650)
+--- part 2: text ---
 （截不到图）

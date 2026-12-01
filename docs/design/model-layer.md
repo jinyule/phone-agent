@@ -301,7 +301,7 @@ data class WireProfile(
       - 不造 `{"_raw": …}` 这类字段，免得模型模仿着用。
     - `max_tokens` 和 `model_context_window_exceeded` 报成 `StopReason.MAX_TOKENS`，`refusal` 报成 `ModelError.Refusal`。主循环据此不执行工具。
     - `end_turn` 而回复里有保留下来的客户端调用时，报 `StopReason.TOOL_USE`（转换网关可能把调用那一轮报成 `end_turn`；和 OpenAI 适配器一致）。`providerMetadata.stop_reason` 保留原值。
-- **缓存**：最多 4 个 `cache_control` 断点。建议放在：工具清单末尾、system 末尾、历史里最后一个稳定点。用 `usage.cache_read_input_tokens` 验证是否命中，结果进 Token 统计。
+- **缓存**：最多 4 个 `cache_control` 断点。建议放在：工具清单末尾、system 末尾、历史里最后一个稳定点。用 `usage.cache_read_input_tokens` 验证是否命中，结果进 Token 统计（`core.session.tokenStats`，命中率 = 缓存读 / input，phase1 §3.9 规则 5）。
 - **输出与采样**：
   - 流式请求的 `max_tokens` 给足（约 64K），避免话说到一半被截断。
   - 不发 `temperature`、`top_p`、`top_k`：2026-10-21 的 API 版本起会返回 400。
@@ -372,7 +372,7 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 协议 | 做法 |
 |---|---|
 | **Anthropic** | **不在客户端改写历史。** 官方端点默认用服务端 compaction（beta `compact-2026-01-12`，`compact_20260112`，输入到 150 000 token 时触发，带自定义 `instructions`），**并且必须把返回的完整 `response.content`（包括 compaction 块）追加回历史**。服务端 context editing（beta `context-management-2025-06-27`，`clear_tool_uses_20250919`）清理旧的工具结果，包括里面的截图；它默认关，用户可以在设置里打开，打开时必须设 `clear_at_least`。另外设置兜底：`thinking.block_binding.prefix_mismatch_behavior:"drop_block"`（beta `thinking-binding-controls-2026-08-01`），把返回的 `input_transformations` 记进 session 日志。配置和三关见 §3.3"服务端上下文管理" |
-| **Responses / Chat Completions** | 可以在客户端做确定性裁剪（Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。截图保留最近 N 张（默认 3 张） |
+| **Responses / Chat Completions** | 在客户端做确定性裁剪（`compaction/prune`，Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。由 `PressurePrune` 在输入越过窗口的 60% 时做，遇到 `ContextOverflow` 时由 `OverflowPrune` 不看阈值强制做一次再重试：截图和界面正文各保留最近 3 次（可配 1–20），界面一直保留到最近一次模型看过的整页，更早的换成固定的占位文字，状态和错误这些文字、调用 id 都不动（phase1 §3.8"客户端裁剪"）。"折叠旧往返"要一次旁路的摘要请求，不在 WP17 里做，是已知缺口 |
 
 **为什么默认只开 compaction**（WP17 的 D4）：
 - context editing 是腾窗口的手段，不是省钱的手段：每次清理都会改写已经缓存的对话，平台文档实测的那次运行里它花的比省的多。compaction 在长会话里大约省下三分之一。
@@ -413,5 +413,5 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 里程碑 | 内容 |
 |---|---|
 | M1 | 三种协议的 API Key 模式；`ModelRouter` 的三种用途；"测试并保存"；线路格式单测和 SSE 回放；Anthropic SDK 的 Android spike（已完成，结论是不用 SDK，见 ADR `2026-11-01-anthropic-adapter`） |
-| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计 |
+| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计（core 投影 `tokenStats`，WP17；界面在 M4） |
 | M4 | 更多协议（如 Gemini）、更多服务商预设 |

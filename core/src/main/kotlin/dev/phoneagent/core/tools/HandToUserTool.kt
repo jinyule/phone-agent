@@ -94,7 +94,7 @@ internal class HandToUserTool(
                 )
             }
 
-            // Whatever the user answered; where the app is the runtime adds on a line of its own, from the log.
+            // Whatever the user answered; where the app is the runtime adds as a text of its own, from the log.
             HandoffResult.NOT_TAKEN_BACK -> {
                 ToolResult.failure(
                     ToolStatus.ERROR,

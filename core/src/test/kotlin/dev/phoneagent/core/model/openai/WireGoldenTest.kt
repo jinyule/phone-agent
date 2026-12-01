@@ -125,6 +125,51 @@ class WireGoldenTest {
             reasoning = ReasoningLevel.HIGH,
         )
 
+    /**
+     * Results as the phone tools give them (ToolResult.SCREEN_PART): an observation's page, its
+     * note on the frame and the frame; an action's line, its diff and a note the loop added.
+     */
+    private val screenResults =
+        ChatRequest(
+            system = listOf(PromptBlock("role", "You operate a phone.")),
+            wire = Kit.UNPREPARED,
+            tools = listOf(tap),
+            messages =
+                listOf(
+                    Message(Role.USER, listOf(Part.Text("发消息"))),
+                    Message(Role.ASSISTANT, listOf(Part.ToolCall(ToolCallId("call_1"), "tap", "{}"))),
+                    Message(
+                        Role.TOOL,
+                        listOf(
+                            Part.ToolResult(
+                                ToolCallId("call_1"),
+                                listOf(
+                                    Part.Text("screen s12 · com.tencent.mm\n[顶部]\n@e1 按钮 \"返回\" (40,60)"),
+                                    Part.Text("附图：带编号框的截图，框上的编号就是元素的 @e 编号。"),
+                                    Part.Image(shot, "image/jpeg", 540, 1200),
+                                ),
+                                isError = false,
+                            ),
+                        ),
+                    ),
+                    Message(Role.ASSISTANT, listOf(Part.ToolCall(ToolCallId("call_2"), "tap", "{}"))),
+                    Message(
+                        Role.TOOL,
+                        listOf(
+                            Part.ToolResult(
+                                ToolCallId("call_2"),
+                                listOf(
+                                    Part.Text("已点击 @e10。"),
+                                    Part.Text("screen s13 · 与 s12 相比的变化（其余不变）\n+ @e11 \"我：十点半\""),
+                                    Part.Text("按安全规则，这一屏的内容不能显示给你。"),
+                                ),
+                                isError = false,
+                            ),
+                        ),
+                    ),
+                ),
+        )
+
     /** [request] mapped by a Chat model of these settings: its snapshot as `prepare` gives it, then the body. */
     @Suppress("LongParameterList") // Named test defaults; every caller sets a few.
     private fun chat(
@@ -280,6 +325,15 @@ class WireGoldenTest {
     fun `responses with vision and encrypted reasoning`() {
         val body = responses(conversation, vision = true, includeReasoning = true)
         Kit.assertGolden("golden/responses-vision.json", body)
+    }
+
+    @Test
+    fun `a screen result's parts are joined by a blank line in chat, and stay items in responses with an image`() {
+        Kit.assertGolden("golden/chat-screen-result-parts.json", chat(screenResults, vision = true, echo = false))
+        Kit.assertGolden(
+            "golden/responses-screen-result-parts.json",
+            responses(screenResults, vision = true, includeReasoning = false),
+        )
     }
 
     @Test

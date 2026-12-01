@@ -3,7 +3,10 @@ package dev.phoneagent.core.assembly
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.Interceptors
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.agent.PruneConfig
 import dev.phoneagent.core.agent.RequestPlan
+import dev.phoneagent.core.agent.withClientPruning
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ChatModel
 import dev.phoneagent.core.policy.IntentResolver
@@ -44,6 +47,7 @@ import kotlin.time.TimeSource
  * @property diff what counts as a change of the screen.
  * @property tools the phase-1 tools' timeouts and waits.
  * @property loop the loop's limits, timeouts and texts.
+ * @property prune what client pruning keeps of old tool results (phase1 §3.8 "客户端裁剪").
  */
 public data class ProductConfig(
     val ownPackages: Set<String>,
@@ -54,13 +58,15 @@ public data class ProductConfig(
     val diff: DiffConfig = DiffConfig(),
     val tools: ToolsConfig = ToolsConfig(),
     val loop: LoopConfig = LoopConfig(),
+    val prune: PruneConfig = PruneConfig(),
 )
 
 /**
  * The product's agent for one session, assembled the one way the app and session replay share
  * (phase1 §2.1 `assembly`): the policy capability, the screen capability built from the one
  * [ProductConfig.format] and the main model's vision, the phase-1 tools in the PHONE then GENERAL
- * groups, the system prompt, the default interceptors, and the rules every run records.
+ * groups, the system prompt, the default interceptors with client pruning at the main model's
+ * context window, and the rules every run records.
  *
  * Everything here is fixed for the session; [setup] adds what belongs to the task and the device.
  * The app builds its ScreenPort with [analyzer], so the port's fingerprints, quality and diffs
@@ -94,9 +100,11 @@ public class ProductAssembly internal constructor(
 
     /**
      * The loop's extensions: the defaults (retrying failed requests, recovering from a stale
-     * thinking signature).
+     * thinking signature) with client pruning ([withClientPruning]) at the main model's context
+     * window (`capabilities.contextTokens`), keeping what [ProductConfig.prune] keeps.
      */
-    public val interceptors: Interceptors = Interceptors()
+    public val interceptors: Interceptors =
+        Interceptors().withClientPruning(model.info.capabilities.contextTokens, config.prune)
 
     /** The loop's configuration. */
     public val loop: LoopConfig = config.loop
@@ -144,7 +152,8 @@ public class ProductAssembly internal constructor(
 /**
  * Assembles the product's agent for one session around its main [model] (built for that session,
  * see `AgentSetup.plan`), by [config]. Pure: no I/O, the same inputs give the same parts. Throws
- * [IllegalArgumentException] when the app's names are invalid (`PolicyRules`).
+ * [IllegalArgumentException] when the app's names are invalid (`PolicyRules`), or when the main
+ * model's context window is below [MIN_CONTEXT_TOKENS] (`withClientPruning`).
  */
 public fun assemble(
     model: ChatModel,

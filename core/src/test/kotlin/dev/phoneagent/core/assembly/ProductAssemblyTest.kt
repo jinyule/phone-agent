@@ -5,11 +5,22 @@ package dev.phoneagent.core.assembly
 import dev.phoneagent.core.agent.Interceptors
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.LoopHarness
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.agent.OverflowPrune
+import dev.phoneagent.core.agent.PressurePrune
+import dev.phoneagent.core.agent.PruneConfig
+import dev.phoneagent.core.agent.PruneTexts
 import dev.phoneagent.core.agent.ReasoningDropRecovery
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.awaitStopped
 import dev.phoneagent.core.agent.text
+import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.ModelCapabilities
+import dev.phoneagent.core.model.ModelProtocol
+import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.StopReason
+import dev.phoneagent.core.model.Usage
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.policy.rules.Refusal
 import dev.phoneagent.core.ports.ActionOutcome
@@ -21,6 +32,8 @@ import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.screen.ScreenFormatConfig
+import dev.phoneagent.core.session.CompactionStarted
+import dev.phoneagent.core.session.CompactionTrigger
 import dev.phoneagent.core.session.PolicyRulesRecorded
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFiles
@@ -55,11 +68,16 @@ import org.junit.jupiter.api.assertThrows
  * records the rules it judges with.
  */
 class ProductAssemblyTest {
-    private fun model(vision: Boolean): FakeChatModel =
+    private fun model(
+        vision: Boolean,
+        contextTokens: Int = 200_000,
+        protocol: ModelProtocol = FakeChatModel.INFO.protocol,
+    ): FakeChatModel =
         FakeChatModel(
             info =
                 FakeChatModel.INFO.copy(
-                    capabilities = ModelCapabilities(tools = true, vision = vision, contextTokens = 200_000),
+                    protocol = protocol,
+                    capabilities = ModelCapabilities(tools = true, vision = vision, contextTokens = contextTokens),
                 ),
         )
 
@@ -79,13 +97,9 @@ class ProductAssemblyTest {
         assertEquals(SystemPrompt.BLOCKS, assembly.plan.system)
         assertEquals(assembly.registry.manifest, assembly.plan.tools)
         assertEquals(
-            Interceptors().copy(requestError = emptyList()),
-            assembly.interceptors.copy(requestError = emptyList()),
-        )
-        val recoveries = assembly.interceptors.requestError.map { it::class }
-        assertTrue(
-            recoveries == listOf(RetryInterceptor::class, ReasoningDropRecovery::class),
-            "failed requests are retried, then a stale thinking signature is recovered from: $recoveries",
+            Interceptors().copy(preStep = emptyList(), requestError = emptyList()),
+            assembly.interceptors.copy(preStep = emptyList(), requestError = emptyList()),
+            "the other interception points run the defaults",
         )
 
         val setup = assembly.setup(LoopHarness.TASK, files(), screen = null, surfaces = null, apps = null)
@@ -96,6 +110,70 @@ class ProductAssemblyTest {
         assertSame(assembly.interceptors, setup.interceptors)
         assertEquals(loop, setup.config)
         assertEquals(assembly.policyRules, setup.rules)
+    }
+
+    @Test
+    fun `the interceptors are the defaults with client pruning at the main model's window`() {
+        val prune = PruneConfig(keepImages = 2, keepScreens = 5)
+        for (window in listOf(50_000, 1_000_000)) {
+            val interceptors = assemble(model(vision = false, window), PRODUCT.copy(prune = prune)).interceptors
+
+            assertEquals(listOf(PressurePrune::class), interceptors.preStep.map { it::class }, "window $window")
+            val pressure = interceptors.preStep.single() as PressurePrune
+            assertEquals(window * 3 / 5, pressure.pruneAboveTokens, "60 % of the main model's window")
+            assertEquals(
+                listOf(RetryInterceptor::class, ReasoningDropRecovery::class, OverflowPrune::class),
+                interceptors.requestError.map { it::class },
+                "failed requests are retried, then a stale thinking signature is recovered from, then an overflow",
+            )
+            assertSame(prune, pressure.config)
+            assertSame(prune, (interceptors.requestError.last() as OverflowPrune).config)
+        }
+        val defaults = assemble(model(vision = false), PRODUCT).interceptors
+        assertEquals(PruneConfig(), (defaults.preStep.single() as PressurePrune).config)
+        assertEquals(PruneConfig(), (defaults.requestError.last() as OverflowPrune).config)
+    }
+
+    @Test
+    fun `an assembled task prunes once a reply reaches 60 percent of the main model's window`() =
+        runTest {
+            val observe = """{"reason":"看"}"""
+
+            fun look(
+                id: String,
+                inputTokens: Int,
+            ) = ChatResponse(listOf(call(id, "phone_observe", observe)), StopReason.TOOL_USE, Usage(inputTokens, 1))
+            // 60 % of a 2 000-token window: c2's reply reaches it, so the step after c2 prunes.
+            val model =
+                model(vision = false, contextTokens = 2_000, protocol = ModelProtocol.OPENAI_RESPONSES)
+                    .replies(look("c1", 100))
+                    .replies(look("c2", 1_200))
+                    .answers("好")
+            val screen = ScriptedScreen(*(1..2).map { Screens.CHAT.copy(id = SnapshotId("s$it")) }.toTypedArray())
+            val ran = AssembledLoop(this, model, screen, PRODUCT.copy(prune = PruneConfig(keepScreens = 1))).ran()
+
+            val events = ran.events()
+            assertEquals(
+                listOf(CompactionStarted(CompactionTrigger.PRESSURE, 1_200)),
+                events.filterIsInstance<CompactionStarted>(),
+            )
+            val sent =
+                model.requests
+                    .last()
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+            assertEquals(listOf(Part.Text(PruneTexts().screenOmitted)), sent.first().parts, "s1's page was pruned")
+        }
+
+    @Test
+    fun `a main model window too small to prune at fails the assembly loudly`() {
+        val small =
+            assertThrows<IllegalArgumentException> {
+                assemble(model(vision = false, contextTokens = MIN_CONTEXT_TOKENS - 1), PRODUCT)
+            }
+        assertEquals("contextTokens must be >= $MIN_CONTEXT_TOKENS, got ${MIN_CONTEXT_TOKENS - 1}", small.message)
+        assemble(model(vision = false, contextTokens = MIN_CONTEXT_TOKENS), PRODUCT)
     }
 
     @Test
@@ -124,7 +202,7 @@ class ProductAssemblyTest {
         fun changeShown(format: ScreenFormatConfig): String {
             val assembly = assemble(model(vision = true), PRODUCT.copy(format = format))
             val diff = assembly.analyzer.diff(before, after)
-            return assembly.presenter.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, after, diff), before.id)
+            return assembly.presenter.afterAction(ActionOutcome(Status.Ok, Effect.CHANGED, after, diff), before.id).text
         }
 
         assertEquals(

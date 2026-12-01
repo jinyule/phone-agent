@@ -7,6 +7,7 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.CredentialResolver
@@ -222,21 +223,25 @@ private class Trials(
 
     /**
      * The context window saved for [name] (the rule of [ProviderForm.contextTokens]): the form's
-     * value for the main model, else the provider's [listed] value, else the stored one, else the
-     * default.
+     * value for the main model (checked against [MIN_CONTEXT_TOKENS] by [FormCheck]), else the
+     * first of the provider's [listed] value and the stored one that is at least
+     * [MIN_CONTEXT_TOKENS], else the default. A smaller one would not load once [name] is the main
+     * model ([dev.phoneagent.app.model.settings.SettingsProblemKind.MAIN_CONTEXT_TOO_SMALL]).
      */
     private fun contextTokens(
         name: String,
         listed: Int?,
     ): Int =
         form.contextTokens.takeIf { name == form.mainModel.trim() }
-            ?: listed
-            ?: stored
-                ?.models
-                ?.firstOrNull { it.id.value == name }
-                ?.capabilities
-                ?.contextTokens
+            ?: listOfNotNull(listed, storedContextTokens(name)).firstOrNull { it >= MIN_CONTEXT_TOKENS }
             ?: ProviderForm.DEFAULT_CONTEXT_TOKENS
+
+    private fun storedContextTokens(name: String): Int? =
+        stored
+            ?.models
+            ?.firstOrNull { it.id.value == name }
+            ?.capabilities
+            ?.contextTokens
 
     private fun visionTarget(): String = form.visionModel.trim().ifEmpty { form.mainModel.trim() }
 

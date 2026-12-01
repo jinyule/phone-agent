@@ -24,6 +24,7 @@ import dev.phoneagent.core.testing.detail
 import dev.phoneagent.core.testing.text
 import dev.phoneagent.core.tool.FramedSnapshot
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ScreenForm
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -156,8 +157,15 @@ class ObserveAndWaitTest {
                 val ctx = FakeContext(FakeScreen(sparse)).apply { framed = { _, _, _ -> FramedSnapshot(later, frame) } }
                 val result = observe("""{"detail":"full"}""", ctx = ctx).first
                 val page = formatter.page(later, SnapshotDetail.FULL)
-                assertEquals(Part.Text("$page\n附图：带编号框的截图，框上的编号就是元素的 @e 编号。"), result.content.first())
-                assertEquals(Part.Image(ctx.blobs.keys.single(), "image/png", 10, 20), result.content[1])
+                assertEquals(
+                    listOf(
+                        Part.Text(page),
+                        Part.Text("附图：带编号框的截图，框上的编号就是元素的 @e 编号。"),
+                        Part.Image(ctx.blobs.keys.single(), "image/png", 10, 20),
+                    ),
+                    result.content,
+                )
+                assertEquals(0 to ScreenForm.PAGE, result.screenPart to result.screenForm)
                 assertEquals(listOf(SnapshotOptions(SnapshotDetail.FULL)), ctx.framedCalls.map { it.first })
                 assertEquals("s99", result.detail("screen"))
                 assertEquals("true", result.detail("imageAttached"))

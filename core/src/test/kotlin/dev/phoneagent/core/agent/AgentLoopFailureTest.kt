@@ -67,7 +67,7 @@ import org.junit.jupiter.api.Test
 class AgentLoopFailureTest {
     private val texts = LoopTexts()
 
-    private fun ToolResult.text(): String = (content.single() as Part.Text).text
+    private fun ToolResult.text(): String = content.joinToString("\n") { (it as Part.Text).text }
 
     private fun failingPreStep(onTurn: Int): Interceptor<PreStepInput, PreStepResult> =
         Interceptor { input, chain ->

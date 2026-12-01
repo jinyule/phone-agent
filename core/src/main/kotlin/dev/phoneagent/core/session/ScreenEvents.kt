@@ -48,7 +48,7 @@ public data class ScreenObserved(
  * A recorded screen without this record was not judged: read by the runtime itself (S' of a
  * re-check, the read after a handoff or a resume), or cut off before it was judged. It counts as
  * not shown. Not ignorable: which screens the model saw decides what later results may show (a
- * diff against an earlier screen only when the model saw that one).
+ * diff against an earlier screen only when it is the latest one the model saw).
  *
  * @property callId the tool call that read the screen.
  * @property snapshot the screen, as recorded just before.

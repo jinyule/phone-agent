@@ -36,6 +36,7 @@
     <string name="settings_problem_unknown_model">某个用途指向了没有设置的模型。</string>
     <string name="settings_problem_main_without_tools">主模型没有通过工具调用测试。</string>
     <string name="settings_problem_vision_without_images">看图模型不能接收图片。</string>
+    <string name="settings_problem_main_context_too_small">主模型的上下文长度太小，没法执行任务。</string>
 
     <!-- Model settings: form -->
     <string name="form_title">设置模型</string>
@@ -70,7 +71,7 @@
     <string name="problem_header_invalid">有请求头的名字像凭据，或者值无法发送。</string>
     <string name="problem_unknown_preset">不认识这个预设。</string>
     <string name="problem_protocol_unsupported">这个协议还不能调用。</string>
-    <string name="problem_context_invalid">上下文长度必须是正数。</string>
+    <string name="problem_context_invalid">上下文长度太小。请填写主模型的上下文长度（token 数），或者留空。</string>
     <string name="problem_vision_needs_images">看图模型必须能接收图片。</string>
     <string name="problem_not_sendable">地址或某个请求头无法发送。没有保存任何内容。</string>
 

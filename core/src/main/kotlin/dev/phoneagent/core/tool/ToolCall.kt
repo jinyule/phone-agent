@@ -7,6 +7,10 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.ToolDef
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 
 /**
  * A validated tool call ready to dispatch (phase1 §3.2). Built at the boundary from the model's
@@ -45,10 +49,20 @@ public data class ToolCall(
 /**
  * Outcome of a tool call. Content is model-visible; [details] and [control] are not.
  *
+ * A result that shows a screen keeps the screen text in a [Part.Text] of its own: the tool's
+ * lines (status, effect, failure reason, notes) are other texts, and the loop adds its notes as
+ * texts after the content. [SCREEN_PART] and [SCREEN_FORM] name that text, so projections find
+ * the screen by structure, never by reading the text. Checked when built and when read from the
+ * log: the two keys come together, the index names a text of [content], the form is a
+ * [ScreenForm.value], and [SCREEN] is there exactly when the form is a page or a diff. A text
+ * right before an image, other than the screen part, is that image's note: client-side pruning
+ * replaces the two together.
+ *
  * @property status how the call ended.
  * @property content what the model reads: text and images only.
  * @property details structured data for `presentResult` and projections; never sent to the model.
- *   [SCREEN] names the screen [content] shows, when it shows one.
+ *   [SCREEN] names the screen [content] shows, when it shows one; [SCREEN_PART] and
+ *   [SCREEN_FORM] the text that shows it.
  * @property control a signal to the loop (e.g. end the turn), or `null`; only on [ToolStatus.OK].
  */
 @Serializable
@@ -63,7 +77,16 @@ public data class ToolResult(
             "ToolResult content may be text and images only"
         }
         require(control == null || status == ToolStatus.OK) { "Only an OK result may carry a control signal" }
+        details?.let { checkScreenPart(content, it) }
     }
+
+    /** Index in [content] of the text that shows a screen ([SCREEN_PART]), or `null` when none does. */
+    public val screenPart: Int?
+        get() = details?.let(::screenPartOf)
+
+    /** What the text at [screenPart] holds ([SCREEN_FORM]), or `null` when no text shows a screen. */
+    public val screenForm: ScreenForm?
+        get() = details?.let(::screenFormOf)
 
     /** The model-facing part answering [id]; every status except [ToolStatus.OK] is an error. */
     public fun toPart(id: ToolCallId): Part.ToolResult = Part.ToolResult(id, content, isError = status != ToolStatus.OK)
@@ -79,6 +102,16 @@ public data class ToolResult(
          */
         public const val SCREEN: String = "screen"
 
+        /**
+         * Key in [details] of the index (a number) in [content] of the [Part.Text] that shows the
+         * screen: the page, diff or note from [ScreenPresenter], and nothing else. Absent when no
+         * text of the result shows a screen. Comes with [SCREEN_FORM].
+         */
+        public const val SCREEN_PART: String = "screenPart"
+
+        /** Key in [details] of the [ScreenForm.value] of the text at [SCREEN_PART]. */
+        public const val SCREEN_FORM: String = "screenForm"
+
         /** A successful text result. */
         public fun ok(text: String): ToolResult = ToolResult(ToolStatus.OK, listOf(Part.Text(text)))
 
@@ -91,6 +124,46 @@ public data class ToolResult(
             return ToolResult(status, listOf(Part.Text(text)))
         }
     }
+}
+
+/** [ToolResult.SCREEN_PART] of [details] when it is a JSON integer, else `null`. */
+private fun screenPartOf(details: JsonObject): Int? =
+    (details[ToolResult.SCREEN_PART] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+
+/** [ToolResult.SCREEN_FORM] of [details] when it is a known form, else `null`. */
+private fun screenFormOf(details: JsonObject): ScreenForm? =
+    (details[ToolResult.SCREEN_FORM] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(ScreenForm::of)
+
+/** The checks of [ToolResult] on the screen part [details] names in [content]. */
+private fun checkScreenPart(
+    content: List<Part>,
+    details: JsonObject,
+) {
+    val part = details[ToolResult.SCREEN_PART]
+    val form = details[ToolResult.SCREEN_FORM]
+    require((part == null) == (form == null)) {
+        "details.${ToolResult.SCREEN_PART} and details.${ToolResult.SCREEN_FORM} come together"
+    }
+    if (part == null) return
+    require(screenPartOf(details)?.let(content::getOrNull) is Part.Text) {
+        "details.${ToolResult.SCREEN_PART} must be the index of a text of the content, got $part"
+    }
+    val shown =
+        requireNotNull(screenFormOf(details)) {
+            "details.${ToolResult.SCREEN_FORM} must be one of ${ScreenForm.entries.map { it.value }}, got $form"
+        }
+    require((shown == ScreenForm.NOTE) == (details[ToolResult.SCREEN] == null)) {
+        "details.${ToolResult.SCREEN} names the screen of a page or a diff, and is absent with a note"
+    }
+}
+
+/** Names the text at [index] of the content as the screen part, holding [form] (`ToolResult.SCREEN_PART`). */
+internal fun JsonObjectBuilder.putScreenPart(
+    index: Int,
+    form: ScreenForm,
+) {
+    put(ToolResult.SCREEN_PART, index)
+    put(ToolResult.SCREEN_FORM, form.value)
 }
 
 /** How a tool call ended. Statuses after [SKIPPED] are written by the loop, not by tools. */

@@ -21,9 +21,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * reading against the declared names, and trajectory cards.
  *
  * Cards are pure functions of the call and result: the summary is the call's `reason`; details
- * are the given arguments in schema order, then the result's `details`, all keyed by name (the
- * app maps keys to labels); summary and details are passed through [mask]; the image is the
- * result's first image.
+ * are the given arguments in schema order, then the result's `details` except where the screen
+ * part sits in the content (`ToolResult.SCREEN_PART`, `SCREEN_FORM`: the layout of the model's
+ * text, not a fact about the step), all keyed by name (the app maps keys to labels); summary and
+ * details are passed through [mask]; the image is the result's first image.
  *
  * Masking in the model-visible result text: tools mask what comes from the screen or the device.
  * They do not mask the model's own arguments echoed back (the model wrote them, and an echo that
@@ -53,7 +54,10 @@ internal abstract class PhaseOneTool(
         result: ToolResult,
     ): StepCard {
         val resultDetails =
-            result.details.orEmpty().mapNotNull { (key, value) -> display(value)?.let { StepDetail(key, mask(it)) } }
+            result.details
+                .orEmpty()
+                .filterKeys { it !in LAYOUT_KEYS }
+                .mapNotNull { (key, value) -> display(value)?.let { StepDetail(key, mask(it)) } }
         return StepCard(
             tool = call.name,
             summary = mask(call.reason),
@@ -122,3 +126,6 @@ internal abstract class PhaseOneTool(
             -> StepState.FAILED
         }
 }
+
+/** Keys of a result's `details` that say where the screen part sits, left off the cards. */
+private val LAYOUT_KEYS = setOf(ToolResult.SCREEN_PART, ToolResult.SCREEN_FORM)

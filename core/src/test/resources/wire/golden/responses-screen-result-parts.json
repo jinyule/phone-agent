@@ -1,0 +1,75 @@
+{
+  "model": "test-model",
+  "instructions": "You operate a phone.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "发消息"
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_1",
+      "name": "tap",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_1",
+      "output": [
+        {
+          "type": "input_text",
+          "text": "screen s12 · com.tencent.mm\n[顶部]\n@e1 按钮 \"返回\" (40,60)"
+        },
+        {
+          "type": "input_text",
+          "text": "附图：带编号框的截图，框上的编号就是元素的 @e 编号。"
+        },
+        {
+          "type": "input_image",
+          "image_url": "data:image/jpeg;base64,U0hPVA==",
+          "detail": "auto"
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_2",
+      "name": "tap",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_2",
+      "output": "已点击 @e10。\n\nscreen s13 · 与 s12 相比的变化（其余不变）\n+ @e11 \"我：十点半\"\n\n按安全规则，这一屏的内容不能显示给你。"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "name": "tap",
+      "description": "Taps a point.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ]
+      },
+      "strict": false
+    }
+  ],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false,
+  "store": false,
+  "stream": true
+}
