@@ -131,6 +131,7 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
         - `bearer` 前面紧挨着同一个引号时，后面紧跟 White_Space 的引号不开 token：`use "Bearer " x"`、`'Bearer '<NBSP>x'` 里的 `x` 照原样可见。
         - 带引号的 token 里面有转义的引号（`Bearer "ab\"cd"`），或者 CSV 字段里 token 中间有双写的引号时，token 在那个引号处结束，后半段照原样可见。
         - token 前面紧挨着任何不是引号的实体时，token 可见：实体要到自己的 `;` 才结束一个词，`Bearer &lt;x&gt;` 只把 `&lt` 当成 token 盖掉，显示成 `Bearer ***;x&gt;`；`&#96;`、两层转义的 `&amp;quot;`、`&ldquo;` 也一样。
+        - token 写在另一个成员或数组元素里时（字符串或数字）不认：没有 message 字段的 JSON 里每个字符串单独打码，写回的整段只按本次密钥的精确形式再打码，`["Bearer ",73019428]`、`{"scheme":"Bearer","token":"x"}`、`["Bearer ","x"]` 里的 token 照原样可见。
         - 引号里写的 bearer 词不算连着的 bearer 词：`Bearer "Bearer" x` 把引号里的 `Bearer` 当成 token，盖到右引号为止，显示成 `Bearer ***" x`，后面的 `x` 照原样可见。带引号的 token 不论里面是什么都整个盖掉，不再按词拆开看。
         - `bearer` 只认 ASCII 字母（大小写都认）。看上去像它、其实是别的字符的写法，后面的 token 照原样显示：全角的 `Ｂｅａｒｅｒ x`，词里夹着格式字符的 `Be<ZWSP>arer x`。字段值里字面写着反斜杠 u 的间隔（`Bearer\u200b…`）见上面"间隔如果是用转义写的"那条；带引号的 token 里带反斜杠的引号（`Bearer "ab\"cd"`）见上面"带引号的 token 里面有转义的引号"那条。
         - 错误体在读取上限（64 KiB）处截断时，如果截断点正好落在用非标准转义（反斜杠 u、`\/` 等）写出的本次密钥里，读取时的精确打码和 openEnd 都认不出这半截（openEnd 只认精确形式和原样写出的形状），解码以后只剩 key 的前一段，`Redactor.quote` 也认不出。
