@@ -68,10 +68,12 @@ internal object ToolResults {
      * says that nothing was done; `details.staleReason` names the reason. A tap at a point ([point])
      * is stale when something else at that point would take it now, or the screen it was planned
      * on is forgotten: its text says so of the point, without the hint, which speaks of an
-     * element. A touch that would land on the soft keyboard (KEYBOARD), or on a window the screen
-     * read cannot see into there (COVERED), at a point or at an element's center, gets a text of
-     * its own saying how to go on. The latest screen, when there is one, follows as a whole page
-     * in the screen part; without one the result is that text alone and has no screen part.
+     * element. A touch that would land on the soft keyboard (KEYBOARD), or that cannot be told to
+     * land on window content the check saw (COVERED: on the screen it was planned or judged on, or
+     * on the read the action began with), at a point or at an element's center, gets a text of its
+     * own saying how to go on, which does not claim a window covers the point now. The latest
+     * screen, when there is one, follows as a whole page in the screen part; without one the
+     * result is that text alone and has no screen part.
      */
     fun outcome(
         done: String,
@@ -121,9 +123,8 @@ internal object ToolResults {
                 }
 
                 reason == ActionOutcome.StaleReason.COVERED -> {
-                    val (where, other) = point?.let { "坐标 ${it.shown()} 那一点" to "点" } ?: ("这个元素的中心" to "元素")
-                    "${where}被一个窗口盖住了，读屏看不到它在那里的内容（别的应用的浮层、系统栏、分屏分隔条之类），" +
-                        "点下去会落到那个窗口上，这一步没有执行。换一个$other，或者先让那个窗口消失；返回和回主屏用 phone_key。"
+                    val where = point?.let { "坐标 ${it.shown()} 那一点" } ?: "这个元素的中心"
+                    "无法确认${where}会落在已核对的窗口内容上，这一步没有执行。返回和回主屏请用 phone_key。"
                 }
 
                 point == null -> {

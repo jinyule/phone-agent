@@ -135,7 +135,7 @@ public data class ActionOutcome(
          * holding nothing the policy judged at that point.
          */
         COVERED(
-            "a window whose content there the screen read cannot see covers it, so a touch would land on that window",
+            "it cannot be confirmed that a touch there would land on window content that was checked",
         ),
     }
 
