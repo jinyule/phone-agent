@@ -43,6 +43,8 @@ internal class NodePlace(
  * @property place where it sits in the read.
  * @property brief whether [SnapshotDetail.BRIEF] shows it.
  * @property identity who it is, for carrying and re-matching refs.
+ * @property missedBelow whether the read missed a node below it: one deeper than
+ *   [ScreenReader.MAX_DEPTH], one the node budget left, or a child that could not be read.
  */
 internal class ReadElement(
     val element: UiElement,
@@ -50,6 +52,7 @@ internal class ReadElement(
     val place: NodePlace,
     val brief: Boolean,
     val identity: ElementIdentity,
+    val missedBelow: Boolean = false,
 ) {
     /** The node to act on. */
     val node: AccessibilityNodeInfo get() = target.node
@@ -101,6 +104,10 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * @property bars ids of the status and navigation bar windows, which the read leaves out.
  * @property touch every window of the display a touch may land on, top-most first
  *   ([ScreenReader.touchWindows]): the soft keyboard and the other windows the read leaves out too.
+ * @property partial ids of the content windows of the display some node of which the read did not
+ *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
+ *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
+ *   elements the read did get are paired as any other.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,
@@ -108,6 +115,7 @@ internal class WindowFacts(
     val front: String?,
     val bars: Set<Int>,
     val touch: List<TouchWindow>,
+    val partial: Set<Int> = emptySet(),
 )
 
 /**
@@ -118,7 +126,8 @@ internal class WindowFacts(
  * read leaves out (the soft keyboard, accessibility overlays, the magnifier, the split-screen
  * divider, the status and navigation bars), for one whose root could not be read, nor for one
  * some node of which the node budget ([ScreenReader.MAX_NODES]) left unvisited, the budget having
- * run out in it or before it; one it just sufficed for was walked.
+ * run out in it or before it; one it just sufficed for was walked. A walked window may still lack
+ * nodes cut at the depth limit or children that could not be read ([TreeRead.partial]).
  */
 internal class TouchWindow(
     val id: Int,
@@ -193,6 +202,24 @@ internal class TreeRead(
     /** Whether the display had no content window, bars aside: nothing for the read to walk. */
     val noWindow: Boolean get() = windows.packages.keys.all { it in windows.bars }
 
+    /** Ids of the windows read in part ([WindowFacts.partial]). */
+    val partial: Set<Int> get() = windows.partial
+
+    /**
+     * Whether what takes a touch may be a node this read missed: none of its elements takes it
+     * ([takers], their indices, is empty) on [window], the one it goes to, read in part; or one of
+     * [takers] has a missed node below it ([ReadElement.missedBelow]).
+     */
+    fun missedAt(
+        window: TouchWindow?,
+        takers: List<Int>,
+    ): Boolean =
+        if (takers.isEmpty()) {
+            window != null && window.id in partial
+        } else {
+            takers.any { elements[it].missedBelow }
+        }
+
     /**
      * Every window a touch may land on, top-most first, the soft keyboard and this app's own
      * overlays included: what a touch reaches ([TouchWindows]) and whether it is this app's.
@@ -241,7 +268,7 @@ internal class TreeRead(
  * see NOTICE). Modified by PhoneAgent contributors.
  */
 internal object ScreenReader {
-    /** Deepest node visited; deeper subtrees are cut (runaway custom views). */
+    /** Deepest node visited; deeper subtrees are cut (runaway custom views), their window read in part. */
     const val MAX_DEPTH: Int = 80
 
     /**
@@ -356,6 +383,7 @@ internal object ScreenReader {
         var pkg: String? = null
         var topWindow: Int? = null
         val walked = HashSet<Int>()
+        val partial = HashSet<Int>()
         for (window in content) {
             val root = window.root
             val windowPackage = packages[window.id]
@@ -367,8 +395,11 @@ internal object ScreenReader {
                 // A window some node of which the node budget left unvisited was not walked: the
                 // budget ran out in it, or before it.
                 val unvisited = walker.unvisited
+                val missed = walker.missed
                 walker.visit(root, NodePlace(window.id, windowPackage, parent = null, depth = 0), above = null)
                 if (walker.unvisited == unvisited) walked += window.id
+                // A window some node of which was not walked for any reason was read in part.
+                if (walker.missed != missed) partial += window.id
             }
         }
         val (elements, nodes) = walker.finish()
@@ -384,6 +415,7 @@ internal object ScreenReader {
                     top = TopWindows(topWindow, appOnTop?.let { AppOnTop(packages[it.id]) }),
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
+                    partial = partial,
                     touch =
                         touchWindows(
                             windows,
@@ -425,6 +457,9 @@ internal object ScreenReader {
             var depth = 0
             var cut = false
 
+            /** A node below it was not walked ([missed]). */
+            var missedBelow = false
+
             /** For a child of a list, as [Identities.Loss.clipped]. */
             var clipped = false
 
@@ -451,6 +486,13 @@ internal object ScreenReader {
         /** How many nodes were not visited because the node budget was spent. */
         var unvisited = 0
             private set
+
+        /**
+         * How many nodes were not walked: deeper than [MAX_DEPTH], left by the node budget, or a
+         * child that could not be read.
+         */
+        var missed = 0
+            private set
         private var treeDepth = 0
         private val seen = HashSet<List<Any?>>()
 
@@ -462,6 +504,7 @@ internal object ScreenReader {
         ) {
             val spent = visited >= MAX_NODES
             if (treeDepth > MAX_DEPTH || spent) {
+                markMissed()
                 if (spent) unvisited++
                 markCut()
                 return
@@ -499,10 +542,21 @@ internal object ScreenReader {
             treeDepth++
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
-                if (child == null) markUnread() else visit(child, childPlace, me)
+                if (child == null) {
+                    markMissed()
+                    markUnread()
+                } else {
+                    visit(child, childPlace, me)
+                }
             }
             treeDepth--
             path.removeAt(path.lastIndex)
+        }
+
+        /** A node below the nodes being visited was not walked: it counts in [missed], and they all miss it. */
+        private fun markMissed() {
+            missed++
+            for (i in path) walked[i].missedBelow = true
         }
 
         /**
@@ -546,10 +600,16 @@ internal object ScreenReader {
                     },
                 )
             val ofKept = arrayOfNulls<ElementIdentity>(kept.size)
-            walked.forEachIndexed { i, node -> node.kept?.let { ofKept[it] = identities[i] } }
+            val missedBelow = BooleanArray(kept.size)
+            walked.forEachIndexed { i, node ->
+                node.kept?.let {
+                    ofKept[it] = identities[i]
+                    missedBelow[it] = node.missedBelow
+                }
+            }
             val elements =
                 kept.mapIndexed { i, k ->
-                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]))
+                    ReadElement(k.element, k.target, k.place, k.brief, checkNotNull(ofKept[i]), missedBelow[i])
                 }
             val nodes = walked.mapIndexed { i, w -> ReadNode(identities[i], w.bounds, w.parent, w.depth, w.kept) }
             return elements to nodes
