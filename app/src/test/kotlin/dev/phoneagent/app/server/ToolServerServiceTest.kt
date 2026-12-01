@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,6 +74,14 @@ class ToolServerServiceTest {
 
     private fun listeningText() = context.getString(R.string.toolserver_listening, port)
 
+    private fun pausedText() = context.getString(R.string.toolserver_paused, port)
+
+    private fun turnOff() = context.getString(R.string.toolserver_turn_off)
+
+    private fun pause() = context.getString(R.string.toolserver_pause)
+
+    private fun allow() = context.getString(R.string.toolserver_allow)
+
     @Test
     fun withTheSettingOffItStopsItself() {
         val service = started()
@@ -81,11 +90,11 @@ class ToolServerServiceTest {
     }
 
     @Test
-    fun itSaysWhereItListensAndOffersTurnOff() {
+    fun itSaysWhereItListensAndOffersPauseAndTurnOff() {
         pairedAndOn()
         started()
         awaitUntil("listening shown, was ${text()}") { text() == listeningText() }
-        assertEquals(listOf(context.getString(R.string.toolserver_turn_off)), actions())
+        assertEquals(listOf(pause(), turnOff()), actions())
         assertEquals(200, status(TOKEN, port))
     }
 
@@ -104,14 +113,25 @@ class ToolServerServiceTest {
         val service = started()
         awaitUntil("listening shown") { text() == listeningText() }
         runBlocking { requireNotNull(slot.served) { "the computer's tasks are served" }.pause() }
-        awaitUntil("paused shown, was ${text()}") { text() == context.getString(R.string.toolserver_paused, port) }
-        assertEquals(
-            listOf(context.getString(R.string.toolserver_allow), context.getString(R.string.toolserver_turn_off)),
-            actions(),
-        )
+        awaitUntil("paused shown, was ${text()}") { text() == pausedText() }
+        assertEquals(listOf(allow(), turnOff()), actions())
         service.again(ToolServerService.ACTION_ALLOW)
         awaitUntil("listening shown again") { text() == listeningText() }
         assertEquals(ServerState.Listening(port, paused = false), hub.state.value)
+        assertEquals(listOf(pause(), turnOff()), actions())
+    }
+
+    @Test
+    fun pauseInTheNotificationPausesTheServedTasks() {
+        pairedAndOn()
+        val service = started()
+        awaitUntil("listening shown") { text() == listeningText() }
+        val served = requireNotNull(slot.served) { "the computer's tasks are served" }
+        service.again(ToolServerService.ACTION_PAUSE)
+        awaitUntil("paused shown, was ${text()}") { text() == pausedText() }
+        assertEquals(ServerState.Listening(port, paused = true), hub.state.value)
+        assertSame("still the tasks served", served, slot.served)
+        assertEquals(listOf(allow(), turnOff()), actions())
     }
 
     @Test
@@ -162,7 +182,7 @@ class ToolServerServiceTest {
             shown.of(ServerState.PortTaken(PORT)),
         )
         assertEquals(
-            ToolServerService.Shown(R.string.toolserver_listening, PORT),
+            ToolServerService.Shown(R.string.toolserver_listening, PORT, pause = true),
             shown.of(ServerState.Listening(PORT, paused = false)),
         )
         assertEquals(

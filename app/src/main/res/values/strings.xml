@@ -279,6 +279,7 @@
     <string name="toolserver_settings_broken">The computer settings cannot be read. Reset them on the Computer page.</string>
     <string name="toolserver_turn_off">Turn off</string>
     <string name="toolserver_allow">Allow again</string>
+    <string name="toolserver_pause">Pause</string>
     <string name="computer_title">Let a computer operate this phone</string>
     <string name="computer_risk">While this is on and a computer is paired, an MCP client on that computer can run tasks on this phone: open apps, tap, type and read the screen, as the chat does. It reaches the phone over USB debugging (adb forward) and needs the paired token. Pair only a computer you control, and turn this off when you are done.</string>
     <string name="computer_loading">Reading the computer settings…</string>

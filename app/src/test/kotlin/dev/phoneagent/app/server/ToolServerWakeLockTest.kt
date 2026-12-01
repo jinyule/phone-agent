@@ -101,6 +101,13 @@ class ToolServerWakeLockTest {
 
     private fun working() = context.getString(R.string.toolserver_working, port)
 
+    private fun actions(): List<String> =
+        shadowOf(context.getSystemService(NotificationManager::class.java))
+            .getNotification(NOTIFICATION_ID)
+            ?.actions
+            .orEmpty()
+            .map { it.title.toString() }
+
     /** The computer's task takes the slot and is shown, waiting for the computer's next call. */
     private fun claimed() {
         assertTrue(runBlocking { tasks.claimForClient(TaskId("test-pc-1"), computer) })
@@ -197,6 +204,11 @@ class ToolServerWakeLockTest {
             ),
             shown,
         )
+        assertEquals(
+            "waiting, it can be paused",
+            listOf(context.getString(R.string.toolserver_pause), context.getString(R.string.toolserver_turn_off)),
+            actions(),
+        )
     }
 
     @Test
@@ -238,13 +250,13 @@ class ToolServerWakeLockTest {
                 Shown(R.string.toolserver_starting),
                 Shown(R.string.toolserver_port_taken, PORT),
                 Shown(R.string.toolserver_paused, PORT, allow = true),
-                Shown(R.string.toolserver_working, PORT),
+                Shown(R.string.toolserver_working, PORT, pause = true),
             ),
             states.map { Shown.of(it, computers) },
         )
         val phones = TaskView(queued = 1)
         val listening = ServerState.Listening(PORT, paused = false)
-        assertEquals(Shown(R.string.toolserver_listening, PORT), Shown.of(listening, phones))
+        assertEquals(Shown(R.string.toolserver_listening, PORT, pause = true), Shown.of(listening, phones))
     }
 
     @Test

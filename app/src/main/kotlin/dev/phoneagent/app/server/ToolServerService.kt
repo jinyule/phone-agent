@@ -35,8 +35,8 @@ import java.io.IOException
 /**
  * Runs the MCP server ([ToolServerHub.serve]) while its setting is on: a foreground service of type
  * `specialUse` whose notification says what the server does (the address it listens on, paused,
- * the port taken, no computer paired) and offers Turn off, and Allow again while the user has
- * paused the computer.
+ * the port taken, no computer paired) and offers Turn off; while the server listens, Pause too, or
+ * Allow again once the user has paused the computer.
  *
  * Started from a visible screen of the app only ([start]): the computer page when the setting is
  * turned on, and the app when it opens with the setting on; never at boot. It stops itself once
@@ -82,6 +82,7 @@ class ToolServerService : Service() {
         when (intent?.action) {
             ACTION_TURN_OFF -> scope.launch { turnOff(hub) }
             ACTION_ALLOW -> hub.allow()
+            ACTION_PAUSE -> scope.launch { hub.pause() }
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
         val shown = Shown.of(hub.state.value, tasks.view.value)
@@ -147,8 +148,9 @@ class ToolServerService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, 1))
-        builder.addAction(0, getString(R.string.toolserver_turn_off), action(ACTION_TURN_OFF, 2))
+        if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, ALLOW_REQUEST))
+        if (shown.pause) builder.addAction(0, getString(R.string.toolserver_pause), action(ACTION_PAUSE, PAUSE_REQUEST))
+        builder.addAction(0, getString(R.string.toolserver_turn_off), action(ACTION_TURN_OFF, TURN_OFF_REQUEST))
         return builder.build()
     }
 
@@ -165,12 +167,14 @@ class ToolServerService : Service() {
 
     /**
      * What the notification says: [text], with [port] as its argument when not `null`, and whether
-     * it offers Allow again.
+     * it offers Allow again (while the computer is paused) or Pause (while the server listens and
+     * the computer is allowed).
      */
     internal data class Shown(
         @param:StringRes val text: Int,
         val port: Int? = null,
         val allow: Boolean = false,
+        val pause: Boolean = false,
     ) {
         companion object {
             /**
@@ -185,8 +189,8 @@ class ToolServerService : Service() {
                 val text = if (view.origin == TaskOrigin.COMPUTER) taskText(view.status) else null
                 return when {
                     listening == null || listening.paused || text == null -> of(state)
-                    text == R.string.toolserver_working -> Shown(text, listening.port)
-                    else -> Shown(text)
+                    text == R.string.toolserver_working -> Shown(text, listening.port, pause = true)
+                    else -> Shown(text, pause = true)
                 }
             }
 
@@ -222,7 +226,7 @@ class ToolServerService : Service() {
                         if (state.paused) {
                             Shown(R.string.toolserver_paused, state.port, allow = true)
                         } else {
-                            Shown(R.string.toolserver_listening, state.port)
+                            Shown(R.string.toolserver_listening, state.port, pause = true)
                         }
                     }
                 }
@@ -236,9 +240,20 @@ class ToolServerService : Service() {
         /** Allows the computer's calls again after the user paused them. */
         const val ACTION_ALLOW: String = "dev.phoneagent.action.ALLOW_TOOLSERVER"
 
+        /**
+         * Pauses the computer's calls until the user allows them again: through the server's tasks
+         * ([ToolServerHub.pause]), never through the task the chat shows.
+         */
+        const val ACTION_PAUSE: String = "dev.phoneagent.action.PAUSE_TOOLSERVER"
+
         private const val TAG = "PhoneAgentServer"
         private const val CHANNEL = "toolserver"
         private const val NOTIFICATION_ID = 2
+
+        /** The request codes of the notification's actions, one each so their intents stay apart. */
+        private const val ALLOW_REQUEST = 1
+        private const val TURN_OFF_REQUEST = 2
+        private const val PAUSE_REQUEST = 3
         private const val WAKE_TAG = "PhoneAgent:computer"
         private const val MARGIN_MS = 10 * 60_000L
 

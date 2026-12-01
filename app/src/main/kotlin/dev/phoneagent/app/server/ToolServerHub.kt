@@ -128,6 +128,14 @@ internal class ToolServerHub(
         tasks?.allow()
     }
 
+    /**
+     * The user on the phone pauses the computer's calls ([ClientTasks.pause]) until allowing them
+     * again; nothing while the server does not listen.
+     */
+    suspend fun pause() {
+        tasks?.pause()
+    }
+
     /** Saves the settings [change] makes of the stored ones ([ToolServerStore.update]), on the IO dispatcher. */
     suspend fun update(change: (ToolServerSettings) -> ToolServerSettings): Unit =
         withContext(io) { store.update(change) }
@@ -139,7 +147,7 @@ internal class ToolServerHub(
     suspend fun unpair(): Unit = withContext(io) { store.unpair() }
 
     /** Whether the server's setting is on; reads [store] first if it was not. */
-    suspend fun settingOn(): Boolean = (loaded() as? ToolServerState.Loaded)?.settings?.enabled == true
+    suspend fun settingOn(): Boolean = (store.stateLoaded(io) as? ToolServerState.Loaded)?.settings?.enabled == true
 
     /**
      * Runs the server by [store] until cancelled, and closes it then. Reads the store first if it
@@ -148,7 +156,7 @@ internal class ToolServerHub(
     suspend fun serve() {
         serveLock.withLock {
             try {
-                loaded()
+                store.stateLoaded(io)
                 store.state.map(::planOf).distinctUntilChanged().collectLatest { plan ->
                     acting = plan
                     when (plan) {
@@ -162,10 +170,6 @@ internal class ToolServerHub(
             }
         }
     }
-
-    /** [store]'s state, read on [io] first if it was not. */
-    private suspend fun loaded(): ToolServerState =
-        store.state.value.takeUnless { it == ToolServerState.Loading } ?: withContext(io) { store.load() }
 
     /** Listens as [plan] says until cancelled, then closes the server, the tasks and the audit. */
     private suspend fun listen(plan: ServerPlan.Listen) {
@@ -337,6 +341,10 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
     }
 }
+
+/** The store's state, read on [io] first if it was not. */
+private suspend fun ToolServerStore.stateLoaded(io: CoroutineDispatcher): ToolServerState =
+    state.value.takeUnless { it == ToolServerState.Loading } ?: withContext(io) { load() }
 
 /** This app as the server names itself to a computer: its name and version. */
 private fun implementation(context: Context): Implementation {

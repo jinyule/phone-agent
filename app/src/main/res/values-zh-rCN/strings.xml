@@ -277,6 +277,7 @@
     <string name="toolserver_settings_broken">电脑连接的设置无法读取，请在“电脑”页重置。</string>
     <string name="toolserver_turn_off">关闭</string>
     <string name="toolserver_allow">允许继续</string>
+    <string name="toolserver_pause">暂停</string>
     <string name="computer_title">让电脑操作这台手机</string>
     <string name="computer_risk">打开以后，只要配对了电脑，那台电脑上的 MCP 客户端就能在这台手机上运行任务：打开应用、点按、输入、读取屏幕，和对话里的任务一样。它通过 USB 调试（adb forward）连到手机，并且要用配对的令牌。只配对你自己控制的电脑，用完就关掉。</string>
     <string name="computer_loading">正在读取电脑连接的设置…</string>
