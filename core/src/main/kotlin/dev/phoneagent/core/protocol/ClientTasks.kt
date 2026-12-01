@@ -133,7 +133,10 @@ public interface ClientCall {
  *   not stop it straight on its run ([latest]) instead: a call given up stops the run with
  *   [StopCause.USER] too, the first stop wins, and when both come together the user's stop would
  *   be taken for the client's (the task kept, nothing paused). Such a stop pauses only when no call
- *   was given up just then.
+ *   was given up just then. The calls queued at the pause are answered [ClientTexts.paused] at
+ *   once. Allowed again before the paused run has stopped, the paused task is not resumed, nor is
+ *   the pause taken back as the run stops: a call that comes meanwhile is answered
+ *   [ClientTexts.notRun], and the first after the run has stopped opens a new task.
  * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
  *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
  *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
@@ -188,8 +191,8 @@ public class ClientTasks(
 
     /**
      * Queues [call] in the current task, opening one when there is none. Answered at once when the
-     * server is paused or closed, the queue is full, or a task would open while the phone's task
-     * slot is taken. Throws what the launcher and
+     * server is paused or closed, the task was paused and its run has not stopped yet, the queue is
+     * full, or a task would open while the phone's task slot is taken. Throws what the launcher and
      * `AgentLoop.start` or `resume` throw (the session could not be created or reopened).
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
@@ -198,6 +201,7 @@ public class ClientTasks(
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 pausedFlow.value -> Refusal(this, call, RefusalText.PAUSED, task)
+                task?.pausedByPhone == true -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 task == null -> open(call)
                 else -> offer(task, call)
             }
@@ -207,13 +211,16 @@ public class ClientTasks(
     private val live: ClientTask? get() = current?.takeIf { !it.ended }
 
     /**
-     * The user on the phone stopped the computer (D10): ends the task, refuses calls until [allow].
-     * The phone's only way to stop the computer's task, also while a client gives a call up.
+     * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
+     * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
+     * the computer's task, also while a client gives a call up.
      */
     public suspend fun pause(): Unit =
         mutex.withLock {
             pausedFlow.value = true
             val task = live ?: return@withLock
+            task.pausedByPhone = true
+            for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.PAUSED))
             if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
         }
 
@@ -306,13 +313,13 @@ public class ClientTasks(
     ) {
         task.driver.release()
         val stopped = phase as? Phase.Stopped
-        if (stopped != null && task.keptOnStop && !pausedFlow.value) {
+        if (stopped != null && task.keptOnStop) {
             task.stopping = false
             task.stopped = true
             if (task.driver.hasQueued) revive(task)
             return
         }
-        if (stopped?.cause == StopCause.USER && !task.closedByServer) pausedFlow.value = true
+        if (stopped?.cause == StopCause.USER && !task.pausedByPhone && !task.closedByServer) pausedFlow.value = true
         task.finish()
         val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
@@ -381,8 +388,11 @@ internal class ClientTask(
     /** Its server closed ([ClientTasks.close]): whatever stops its run, it is over then. */
     var closedByServer = false
 
+    /** The user on the phone paused the computer ([ClientTasks.pause]): it is over once its run stops. */
+    var pausedByPhone = false
+
     /** Whether its run stopping is for a call given up, so it is kept for the next call. */
-    val keptOnStop: Boolean get() = stopping && !closedByServer
+    val keptOnStop: Boolean get() = stopping && !pausedByPhone && !closedByServer
 
     /** Its run was stopped for a call given up; the next call resumes it. */
     var stopped = false
