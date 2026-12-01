@@ -17,8 +17,8 @@ import dev.phoneagent.core.model.openai.WireSupport.TEXT_SEPARATOR
  * Everything is checked with [guard] before it is shown: a delta that completes a request secret
  * fails the reply ([CredentialEcho]) and is not shown. The argument text shown for each call is
  * also checked whole ([showsSecretInArguments]): at the end, and when the reply fails before it,
- * a secret only the whole text reveals (behind an escape) makes the failure an echo, so the UI
- * takes the shown fragments back.
+ * a secret only the whole text reveals (behind an escape) makes the failure an echo, which
+ * discards the shown fragments with the reply.
  */
 internal class DeltaLedger(
     private val onDelta: (Delta) -> Unit,

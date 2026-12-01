@@ -235,7 +235,7 @@ class EscapedArgumentEchoTest {
         val deltas = Deltas()
         assertRejected(model(protocol, style.key), style.key, deltas)
         val shown = deltas.all.filterIsInstance<dev.phoneagent.core.model.Delta.ToolCallArgs>().map { it.fragment }
-        assertEquals(fragments, shown, "both fragments were shown as they came (the UI takes them back)")
+        assertEquals(fragments, shown, "both fragments were shown as they came (the reply then discards them)")
     }
 
     @ParameterizedTest(name = "failed stream: {0} {1}, {2}")

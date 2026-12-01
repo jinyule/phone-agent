@@ -29,8 +29,8 @@ public sealed class ModelError(
     /**
      * Whether what this attempt streamed must not be kept. When `true` the runtime records no
      * interrupted `assistant/message` for the attempt, only its `assistant/attempt` with the
-     * error's fixed message, and the UI withdraws or marks void the fragments it has shown (they
-     * were passed on as they arrived, [Delta]). Only a [BadResponse] with fixed text sets it: for a
+     * error's fixed message, and a view that has shown the attempt's fragments withdraws them
+     * (they were passed on as they arrived, [Delta]). Only a [BadResponse] with fixed text sets it: for a
      * reply that carries the request's secret (`CredentialResolver`, redaction), and for a reply
      * longer than the adapter's reply limits allow.
      */
