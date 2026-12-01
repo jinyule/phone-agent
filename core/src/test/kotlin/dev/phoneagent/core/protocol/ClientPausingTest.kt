@@ -10,6 +10,7 @@ import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.session.SessionResumed
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.tool.RiskClass
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -87,6 +88,21 @@ class ClientPausingTest {
             assertTrue(read.calls.isEmpty(), "nothing runs in the paused task")
             assertEquals(texts.notRun, answeredNow(next).text())
             assertFalse(rig.tasks.paused.value, "allowed again")
+        }
+
+    @Test
+    fun `a call that comes once allowed again, before the paused run stopped, is answered without waiting for it`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            waiting(rig)
+            rig.tasks.pause()
+            rig.tasks.allow()
+            val next = rig.tasks.submit(call("test_read", 2))
+            val answer = async(start = CoroutineStart.UNDISPATCHED) { next.answer() }
+            assertTrue(answer.isCompleted, "answered while the paused run still stops")
+            assertEquals(texts.notRun, answer.await().text())
+            runCurrent()
+            assertTrue(read.calls.isEmpty())
         }
 
     @Test
