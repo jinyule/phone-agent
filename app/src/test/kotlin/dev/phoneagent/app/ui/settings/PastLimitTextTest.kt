@@ -35,6 +35,14 @@ class PastLimitTextTest {
         assertNull(other.last().pastLimit)
     }
 
+    @Test
+    fun aFailurePastALimitShowsTheLimitInPlaceOfTheFixedText() {
+        val past = PastLimit(ReplyLimit.REPLY, 32L * MIB)
+        val failed = ProbeResult.Failed(ProbeStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "bad", pastLimit = past)
+        assertNull(stepsOf(failed).last().message)
+        assertEquals("bad", stepsOf(failed.copy(pastLimit = null)).last().message)
+    }
+
     private companion object {
         const val KIB = 1024L
         const val MIB = 1024L * KIB

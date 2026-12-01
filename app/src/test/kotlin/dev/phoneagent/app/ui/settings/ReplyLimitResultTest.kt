@@ -1,6 +1,9 @@
 package dev.phoneagent.app.ui.settings
 
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
@@ -33,7 +36,7 @@ import org.robolectric.annotation.Config
 
 /**
  * "Test and save" whose trial reply is longer than the adapters read: the result says which limit
- * it went past and how large that is, in the app's language, next to the provider's fixed text.
+ * it went past and how large that is, in the app's language, in place of the fixed English text.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -78,9 +81,8 @@ class ReplyLimitResultTest {
         val run = pastTheLineLimit()
         compose.setContent { RunResult(run) }
         val hint = "A line of the reply is longer than the 16 MiB this app reads, so the reply was not used."
-        compose.onNodeWithText(hint).assertExists()
-        val fixed = "bad response: a line of the reply is longer than $DEFAULT_LINE_BYTES bytes"
-        compose.onNodeWithText(fixed).assertExists()
+        compose.onAllNodesWithText(hint).assertCountEquals(1)
+        compose.onAllNodes(hasText("$DEFAULT_LINE_BYTES", substring = true)).assertCountEquals(0)
     }
 
     @Test
@@ -88,7 +90,8 @@ class ReplyLimitResultTest {
     fun aTrialReplyWithALinePastTheLimitSaysWhichLimitInChinese() {
         val run = pastTheLineLimit()
         compose.setContent { RunResult(run) }
-        compose.onNodeWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertExists()
+        compose.onAllNodesWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertCountEquals(1)
+        compose.onAllNodes(hasText("bytes", substring = true)).assertCountEquals(0)
     }
 
     @Test
@@ -103,6 +106,7 @@ class ReplyLimitResultTest {
         val check = ModelCheck(ModelId("main-model"), setOf(ModelRole.MAIN), failed, null)
         compose.setContent { RunResult(RunState.Done(SetupOutcome.Failed(listOf(check)))) }
         compose.onNodeWithText("The reply is longer than the 32 MiB this app reads, so it was not used.").assertExists()
+        compose.onAllNodes(hasText("$DEFAULT_REPLY_BYTES", substring = true)).assertCountEquals(0)
     }
 
     private companion object {

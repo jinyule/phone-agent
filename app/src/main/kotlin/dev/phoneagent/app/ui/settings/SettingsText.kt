@@ -23,7 +23,8 @@ internal enum class StepState {
  * One step of a model's "test and save" as shown (model-layer §4.1): which step, how it went, a
  * [note] for a passed listing, and for a failure the classified [kind], the key-specific [reason],
  * the limit of the reply it went past ([pastLimit]) and the provider's own [message] (already
- * masked by core).
+ * masked by core). A failure past a limit has no [message]: the limit's text, in the app's
+ * language, says what the fixed English text of the result would.
  */
 internal data class StepLine(
     val step: ProbeStep,
@@ -59,7 +60,7 @@ internal fun stepsOf(result: ProbeResult): List<StepLine> =
                     null,
                     result.kind?.let(::kindText),
                     result.reason?.let(::reasonText),
-                    result.message,
+                    result.message.takeIf { result.pastLimit == null },
                     result.pastLimit,
                 )
             when {
