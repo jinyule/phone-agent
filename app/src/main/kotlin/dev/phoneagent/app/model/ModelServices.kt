@@ -77,7 +77,9 @@ internal class ModelServices(
     /**
      * "Test and save" of [form] against the current settings (loaded first if they never were);
      * publishes them when saved. While the settings are broken it does nothing and says
-     * [SetupOutcome.SettingsBroken].
+     * [SetupOutcome.SettingsBroken]. [onModel] is told which model is being checked, synchronously
+     * on this service's I/O dispatcher, one call per model it checks, in order; the last call comes
+     * before this returns.
      */
     suspend fun testAndSave(
         form: ProviderForm,

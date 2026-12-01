@@ -35,10 +35,12 @@ internal class FakeProvider : AutoCloseable {
     @Volatile var listing: String = """{"object":"list","data":[{"id":"main-model","context_length":32768}]}"""
 
     /**
-     * When set, a trial's reply is chunked and the chunk that ends it comes this many milliseconds
-     * after the rest, as from a server that sends it apart: whoever closes the reply reads it.
+     * When set, a trial's reply is streamed with its end held back until [close] ([HeldEnds]):
+     * whoever closes the reply reads the socket for its end.
      */
-    @Volatile var trialEndDelayMillis: Long = 0
+    @Volatile var holdTrialEnds: Boolean = false
+
+    private val heldEnds = HeldEnds()
 
     @Volatile private var hold: Hold? = null
 
@@ -152,12 +154,14 @@ internal class FakeProvider : AutoCloseable {
     ): MockResponse {
         val args = buildJsonObject { put("token", token) }.toString()
         val sse = if (responses) responsesCall(args) else chatCall(args)
-        val reply = MockResponse.Builder().setHeader("Content-Type", "text/event-stream")
-        val delay = trialEndDelayMillis
-        return if (delay > 0) {
-            reply.chunkedBody(sse, Int.MAX_VALUE).trailersDelay(delay, TimeUnit.MILLISECONDS).build()
+        return if (holdTrialEnds) {
+            heldEnds.reply("text/event-stream", sse)
         } else {
-            reply.body(sse).build()
+            MockResponse
+                .Builder()
+                .setHeader("Content-Type", "text/event-stream")
+                .body(sse)
+                .build()
         }
     }
 
@@ -205,6 +209,7 @@ internal class FakeProvider : AutoCloseable {
         .build()
 
     override fun close() {
+        heldEnds.close()
         server.close()
     }
 
