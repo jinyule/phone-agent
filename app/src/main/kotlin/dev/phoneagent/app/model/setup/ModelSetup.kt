@@ -56,9 +56,9 @@ internal class ModelSetup(
     /**
      * Tests [form] and saves it as the only provider, replacing [current] (the loaded settings, or
      * `null`). A blank key keeps the stored key of the same provider when it is readable and the
-     * address is on the origin it was saved for ([storedKeyRef]). [onModel] is told which model is
-     * being checked; [onSaved] gets the saved settings as the last step of the writes, before
-     * anything else can run, cancellation included.
+     * address is on the origin it was saved for ([storedKeyRef]). [onModel] is told on [io] which
+     * model is being checked; [onSaved] gets the saved settings as the last step of the writes,
+     * before anything else can run, cancellation included.
      */
     suspend fun testAndSave(
         form: ProviderForm,
@@ -73,15 +73,19 @@ internal class ModelSetup(
         val ref = typed?.let { SecretRef("api-key/${form.providerId}/${newGeneration()}") } ?: kept
         val credential = ref?.let { Credential.ApiKey(it) } ?: Credential.None
         val profile = form.profile(credential)
-        val probe = probeWith(TrialCredentials(ref, typed, credentials))
         val stored = current?.providers?.firstOrNull { it.profile.id == form.providerId }
+        // Making the probe and every trial run on io, closing each reply included (that can still
+        // read the socket): the caller may be the main thread, where Android refuses network.
         val run =
-            try {
-                Trials(form, profile, probe, onModel, stored).run()
-            } catch (ignoredUnsendable: IllegalArgumentException) {
-                // The HTTP client refused the address or a header the profile accepted (core checks
-                // both like the client does, so this is a disagreement): a form problem, not a crash.
-                null
+            withContext(io) {
+                val probe = probeWith(TrialCredentials(ref, typed, credentials))
+                try {
+                    Trials(form, profile, probe, onModel, stored).run()
+                } catch (ignoredUnsendable: IllegalArgumentException) {
+                    // The HTTP client refused the address or a header the profile accepted (core checks
+                    // both like the client does, so this is a disagreement): a form problem, not a crash.
+                    null
+                }
             }
         return when (run) {
             null -> SetupOutcome.Invalid(listOf(FormProblem.NOT_SENDABLE))
