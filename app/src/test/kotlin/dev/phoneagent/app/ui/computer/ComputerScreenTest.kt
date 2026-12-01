@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowDialog
 
 private const val PORT = 29_471
-private const val PAGE_TOKEN = "pagetoken-shown-once"
+private const val PAGE_TOKEN = "test-page-token-shown-once"
 
 /** The computer page for each kind of state, and the actions its controls ask for. */
 @RunWith(AndroidJUnit4::class)

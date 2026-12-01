@@ -54,7 +54,7 @@ class ToolServerWakeLockTest {
     private val port = freePort()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val phone = FakeTask()
-    private val computer = FakeTask(id = TaskId("pc-1"))
+    private val computer = FakeTask(id = TaskId("test-pc-1"))
     private val external = FakeExternal()
     private val tasks = TaskController(scope) { phone.started }
     private var service: ServiceController<ToolServerService>? = null
@@ -103,7 +103,7 @@ class ToolServerWakeLockTest {
 
     /** The computer's task takes the slot and is shown, waiting for the computer's next call. */
     private fun claimed() {
-        assertTrue(runBlocking { tasks.claimForClient(TaskId("pc-1"), computer) })
+        assertTrue(runBlocking { tasks.claimForClient(TaskId("test-pc-1"), computer) })
         external.latest.value = computer.run
         computer.run.phase.value = Phase.Running(1, 1)
         idle()
@@ -179,7 +179,7 @@ class ToolServerWakeLockTest {
         callRuns(true)
         val reasons =
             listOf(
-                Phase.Waiting(WaitReason.USER, PromptId("prompt-1")),
+                Phase.Waiting(WaitReason.USER, PromptId("test-prompt-1")),
                 Phase.Waiting(WaitReason.HANDOFF, PromptId("prompt-2")),
                 Phase.Waiting(WaitReason.LOCK, null),
             )

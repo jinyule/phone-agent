@@ -34,10 +34,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** A well-formed token of low entropy (no secret scanner mistakes it for one). */
-internal val TOKEN = "hubtoken" + "A".repeat(TokenDigest.TOKEN_LENGTH - "hubtoken".length)
+internal val TOKEN = "test-token" + "A".repeat(TokenDigest.TOKEN_LENGTH - "test-token".length)
 
 /** Another such token, never paired with [TOKEN]. */
-internal val OTHER = "hubother" + "B".repeat(TokenDigest.TOKEN_LENGTH - "hubother".length)
+internal val OTHER = "test-other" + "B".repeat(TokenDigest.TOKEN_LENGTH - "test-other".length)
 
 /** The digest the store keeps for [token], worked out apart from the app's code. */
 internal fun digestOf(token: String): String =

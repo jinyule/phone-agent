@@ -120,10 +120,10 @@ for bad in "--timeout 0" "--timeout 601" "--timeout 99999999999999999999" "--tim
   no_device_calls
 done
 
-devices="emulator-5554 R58M123"
+devices="emulator-5554 test-serial-1"
 run "refuses to guess among several devices" 1
 devices=""
-[[ "$output" == *"several devices attached (emulator-5554 R58M123)"* ]] || fail "unexpected output: $output"
+[[ "$output" == *"several devices attached (emulator-5554 test-serial-1)"* ]] || fail "unexpected output: $output"
 [ "$(cat "$work/calls")" = devices ] || fail "went on after listing the devices: $(tr '\n' '|' < "$work/calls")"
 
 devices=" "
@@ -304,7 +304,7 @@ run "has no token to print once removed" 1 --print-config
 
 # --package names the provider, the activity's package and the token file; ANDROID_SERIAL the device.
 statuses="$UNPAIRED"$'\n'"$LISTENING"
-devices="emulator-5554 R58M123"
+devices="emulator-5554 test-serial-1"
 ANDROID_SERIAL=192.168.1.5:5555 run "uses the package and ANDROID_SERIAL it is given" 0 --package org.example.agent
 devices=""
 statuses=""

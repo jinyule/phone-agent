@@ -37,7 +37,7 @@ class ToolServerStoreTest {
             .digest(text.toByteArray())
             .joinToString("") { "%02x".format(Locale.ROOT, it) }
 
-    private val token = "A".repeat(TokenDigest.TOKEN_LENGTH)
+    private val token = "test-token" + "A".repeat(TokenDigest.TOKEN_LENGTH - "test-token".length)
     private val digest = sha256Hex(token)
 
     @Test
@@ -149,7 +149,9 @@ class ToolServerStoreTest {
         val pairing = (store.state.value as ToolServerState.Loaded).pairing as Pairing.Paired
         assertEquals(digest, pairing.digest)
         assertTrue(pairing.verifier().verify(token))
-        assertFalse(pairing.verifier().verify("B".repeat(TokenDigest.TOKEN_LENGTH)))
+        assertFalse(
+            pairing.verifier().verify("test-other" + "B".repeat(TokenDigest.TOKEN_LENGTH - "test-other".length)),
+        )
         assertEquals(pairing.digest, (store().load().pairing as Pairing.Paired).digest)
     }
 

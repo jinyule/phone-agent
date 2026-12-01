@@ -26,12 +26,12 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @RunWith(AndroidJUnit4::class)
 class ComputerTaskTest {
-    private val pc = TaskId("pc-1")
+    private val pc = TaskId("test-pc-1")
     private val phone = FakeTask()
     private val computer = FakeTask(id = pc)
     private val external = FakeExternal()
     private var starts = 0
-    private val prompt = PromptId("prompt-1")
+    private val prompt = PromptId("test-prompt-1")
 
     private fun TestScope.controller(): TaskController =
         TaskController(backgroundScope) {
