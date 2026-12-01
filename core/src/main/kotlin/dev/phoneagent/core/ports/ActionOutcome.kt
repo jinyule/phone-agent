@@ -99,7 +99,7 @@ public data class ActionOutcome(
         UNRELIABLE(
             "it cannot be told apart reliably, because the screen was read only in part or its row is cut off; " +
                 "if its row is cut off, scroll it into view, then read the screen again; " +
-                "a touch at its position is refused as well",
+                "a touch at its position will not reach it either",
         ),
 
         /**

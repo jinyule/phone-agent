@@ -18,7 +18,7 @@ ROW_CHANGED
 
 UNRELIABLE
 --- part 1: text ---
-编号过期了（it cannot be told apart reliably, because the screen was read only in part or its row is cut off; if its row is cut off, scroll it into view, then read the screen again; a touch at its position is refused as well），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+编号过期了（it cannot be told apart reliably, because the screen was read only in part or its row is cut off; if its row is cut off, scroll it into view, then read the screen again; a touch at its position will not reach it either），这一步没有执行。先 phone_observe 读最新一屏，再用新的 screen 和编号。
 
 =====
 
