@@ -20,7 +20,6 @@ import android.util.Log
 import dev.phoneagent.privileged.handoff.HandoffContract
 import java.io.FileNotFoundException
 import java.io.IOException
-import kotlin.concurrent.thread
 
 /**
  * Where the shell-uid helper hands its Binder over (`call(attach)`), where the shell arms a nonce
@@ -86,17 +85,7 @@ class HelperHandoffProvider : ContentProvider() {
             }
         if (refusal != null) throw FileNotFoundException(refusal)
         val context = checkNotNull(context) { "provider not attached" }
-        val script = UsbStartScript(context).render().toByteArray(Charsets.UTF_8)
-        val (read, write) = ParcelFileDescriptor.createPipe()
-        thread(name = "usb-start-script") {
-            try {
-                ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(script) }
-            } catch (e: IOException) {
-                // The reader went away; a copy cut short runs nothing (see the template).
-                Log.w(TAG, "could not write the start script (${e.javaClass.name})")
-            }
-        }
-        return read
+        return pipeFrom(UsbStartScript(context).render().toByteArray(Charsets.UTF_8))
     }
 
     override fun query(
@@ -126,8 +115,37 @@ class HelperHandoffProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
     ): Int = 0
-
-    private companion object {
-        const val TAG = "PhoneAgentHelperClient"
-    }
 }
+
+/**
+ * The read end of a pipe into which a new thread writes [bytes] and then closes the write end: the
+ * reader gets them, then the end of the file. When the thread does not start, both ends are closed
+ * and the error is thrown. [start] and [pipe] are replaced in tests.
+ */
+internal fun pipeFrom(
+    bytes: ByteArray,
+    start: (Thread) -> Unit = Thread::start,
+    pipe: () -> Array<ParcelFileDescriptor> = ParcelFileDescriptor::createPipe,
+): ParcelFileDescriptor {
+    val (read, write) = pipe()
+    val writer =
+        Thread({
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(bytes) }
+            } catch (e: IOException) {
+                // The reader went away; the command runs no copy cut short.
+                Log.w(TAG, "could not write the start script (${e.javaClass.name})")
+            }
+        }, "usb-start-script")
+    try {
+        start(writer)
+    } catch (notStarted: OutOfMemoryError) {
+        // ART's way of saying it could not create the thread: nothing would write or close the pipe.
+        read.close()
+        write.close()
+        throw notStarted
+    }
+    return read
+}
+
+private const val TAG = "PhoneAgentHelperClient"

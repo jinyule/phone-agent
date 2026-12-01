@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -151,6 +152,20 @@ class HelperHandoffProviderTest {
             val refused = assertThrows(path, FileNotFoundException::class.java) { open(path, "r") }
             assertEquals("no such file; the start script is /$SCRIPT", refused.message)
         }
+    }
+
+    @Test
+    fun aWriterThatCannotStartLeavesNeitherEndOpen() {
+        val ends = ParcelFileDescriptor.createPipe()
+        val noThread = OutOfMemoryError("pthread_create failed")
+
+        val thrown =
+            assertThrows(OutOfMemoryError::class.java) {
+                pipeFrom(byteArrayOf(1), start = { throw noThread }, pipe = { ends })
+            }
+
+        assertSame(noThread, thrown)
+        assertEquals(listOf(false, false), ends.map { it.fileDescriptor.valid() })
     }
 
     /**
