@@ -3,18 +3,27 @@ package dev.phoneagent.core.protocol.http
 import dev.phoneagent.core.protocol.ClientRig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -24,7 +33,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
-/** When a closed server is over ([ToolServer.awaitClosed]): every coroutine it served in has ended. */
+/**
+ * A server closing: when it is over ([ToolServer.awaitClosed]) every coroutine it served in has
+ * ended, and every socket it accepted is closed. The cell of a socket accepted as it closes is the
+ * review probe of the accept hand-off (moved here).
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @Suppress("InjectDispatcher") // A blocking accept needs a real thread.
 class ToolServerClosingTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -62,6 +76,43 @@ class ToolServerClosingTest {
             assertTrue(closed.isCompleted, "over once accepting returned")
             assertTrue(listening.isClosed)
         }
+
+    @Test
+    fun `a socket accepted as the server closes is closed, though its connection never started`() =
+        runTest(timeout = 10.seconds) {
+            val accepted = FakeSocket()
+            lateinit var server: ToolServer
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    override fun accept(): Socket {
+                        if (isClosed) throw IOException("test-closed")
+                        server.close()
+                        return accepted
+                    }
+                }
+            val lane = StandardTestDispatcher(testScheduler)
+            val rig = HttpRig(this, ClientRig(this))
+            val host = ToolServer.Host(rig.time, lane, ToolServerEvents()) { listening }
+            server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            server.start(CoroutineScope(lane + SupervisorJob(backgroundScope.coroutineContext.job)))
+            runCurrent()
+            assertTrue(listening.isClosed)
+            assertTrue(accepted.isClosed, "closed by the server")
+        }
+
+    /** A client socket that sends nothing and keeps what it is sent. */
+    private class FakeSocket : Socket() {
+        private val sent = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun getOutputStream(): OutputStream = sent
+
+        override fun setSoTimeout(timeout: Int) = Unit
+    }
 
     @Test
     fun `a server never started is over at once`() =

@@ -4,7 +4,9 @@ import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.McpDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -31,7 +33,8 @@ import kotlin.time.TimeSource
  * one turned away or closed unanswered is told to [ToolServerEvents] first.
  * Constructing one fails ([IllegalArgumentException]) unless
  * that is at least the tasks' queue limit + 2, so a full queue is answered as such, not with 503.
- * [close] stops listening and drops every connection; the calls they streamed count as given up.
+ * [close] stops listening and drops every connection, also one accepted as it closes; the calls
+ * they streamed count as given up. [awaitClosed] returns once all of that is done.
  * Closing [tasks] is the owner's. A connection that fails otherwise than by I/O (a bug, or a
  * launcher that throws more than `IOException`) fails alone, to the exception handler of the
  * scope it was started in. An accept that fails while the socket is still open (a full descriptor
@@ -141,12 +144,12 @@ public class ToolServer internal constructor(
             val client = next(listening.socket) ?: break
             when {
                 slots.tryAcquire() -> {
-                    listening.scope.launch { holding(slots) { connected(client).serve() } }
+                    owned(listening, slots, client) { serve() }
                 }
 
                 turning.tryAcquire() -> {
                     host.events.turnedAway()
-                    listening.scope.launch { holding(turning) { connected(client).turnAway() } }
+                    owned(listening, turning, client) { turnAway() }
                 }
 
                 else -> {
@@ -158,6 +161,25 @@ public class ToolServer internal constructor(
     }
 
     private fun connected(client: Socket): McpConnection = McpConnection(SocketConnection(client, io), serving)
+
+    /**
+     * Has [client] served as [served] says in [listening]'s scope, holding a permit of [permits],
+     * and closed in the end: also when the server closed before its connection could start.
+     */
+    private fun owned(
+        listening: Listening,
+        permits: Semaphore,
+        client: Socket,
+        served: suspend McpConnection.() -> Unit,
+    ) {
+        listening.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                holding(permits) { connected(client).served() }
+            } finally {
+                dropped(client)
+            }
+        }
+    }
 
     /** Runs [block], then gives back the permit of [permits] it was started with. */
     private suspend fun holding(
@@ -171,7 +193,7 @@ public class ToolServer internal constructor(
         }
     }
 
-    /** Closes [client] unanswered: past the connections served and turned away. */
+    /** Closes [client]: unanswered past the connections served and turned away, else once it is done. */
     private fun dropped(client: Socket) {
         try {
             client.close()
@@ -187,7 +209,8 @@ public class ToolServer internal constructor(
         var pause = ACCEPT_PAUSE_MS
         while (true) {
             try {
-                return withContext(io) { socket.accept() }
+                // A socket accepted as the server closes is still handed over, to be closed by its owner.
+                return withContext(io + NonCancellable) { socket.accept() }
             } catch (
                 @Suppress("SwallowedException") failed: IOException,
             ) {
