@@ -27,8 +27,10 @@ import java.io.IOException
  * script (`content read`, see [openFile]).
  *
  * Exported for the shell; the manifest additionally requires INTERACT_ACROSS_USERS_FULL, which
- * shell holds and ordinary apps cannot. Every method still checks the calling uid itself, and
- * `attach` goes through all of [HelperClient]'s checks.
+ * shell holds and ordinary apps cannot. The calling uid is still checked: for the supported calls
+ * (attach, arm, status) by [HelperClient], `attach` going through all of its checks, and by
+ * [openFile] itself. Any other call, and every other provider method, returns nothing and changes
+ * nothing.
  */
 class HelperHandoffProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
