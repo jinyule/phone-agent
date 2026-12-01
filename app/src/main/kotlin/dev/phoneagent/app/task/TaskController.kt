@@ -573,7 +573,7 @@ internal class TaskController(
      * It runs on the controller's thread under the lock, in [scope], so cancelling the call does
      * not cut it short: the slot is left whole, the task started or the slot as it was.
      */
-    suspend fun run(
+    override suspend fun run(
         command: String,
         options: TaskOptions,
     ): RunStart =
@@ -625,7 +625,7 @@ internal class TaskController(
      * shows it; `null` for a task of the phone's own, and once another task took the slot or the
      * user opened a new task. Called on any thread.
      */
-    fun find(id: TaskId): TrackedTask? = showing.tracked.value?.takeIf { it.id == id }
+    override fun find(id: TaskId): TrackedTask? = showing.tracked.value?.takeIf { it.id == id }
 
     /**
      * The run that takes a command sent after stop number [sentAfter]: the current one, or the next

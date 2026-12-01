@@ -48,6 +48,18 @@ internal interface SharedTaskSlot : TaskSlot {
      * task takes it, and a command on the phone waits for it.
      */
     fun serve(tasks: ExternalTasks?)
+
+    /**
+     * Starts a task the computer asked for (`task_run`) with [command], opened with [options],
+     * unless the slot is taken; never waits for the slot ([TaskController.run]).
+     */
+    suspend fun run(
+        command: String,
+        options: TaskOptions,
+    ): RunStart
+
+    /** The task [id] while the computer follows it and the chat shows it ([TaskController.find]); on any thread. */
+    fun find(id: TaskId): TrackedTask?
 }
 
 /** Who opened the task the chat shows. */

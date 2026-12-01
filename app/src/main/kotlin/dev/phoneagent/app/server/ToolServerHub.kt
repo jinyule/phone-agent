@@ -9,6 +9,7 @@ import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.protocol.McpDispatcher
+import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.protocol.http.TokenVerifier
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerEvents
@@ -44,7 +45,7 @@ import java.net.InetSocketAddress
  * - a change of the port, of screenshots or of the pairing starts it anew: every connection is
  *   dropped and the computer's task ends as a shutdown; [state] is [ServerState.Starting] until it
  *   listens again. The confirmation setting needs no restart:
- *   each computer's task reads it as it opens ([AppClientLauncher]);
+ *   each computer's task reads it as it opens ([AppClientLauncher]), each `task_run` as it comes;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]);
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
@@ -61,7 +62,10 @@ import java.net.InetSocketAddress
  *   says then, whatever was saved while the start closed.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
- * and are [served][SharedTaskSlot.serve] while the server listens.
+ * and are [served][SharedTaskSlot.serve] while the server listens. The same server answers the
+ * task-level tools, listed after the phone's tools, from the tasks in that slot ([AppPhoneTasks]):
+ * `task_run` starts one there, unattended when the computer asks for it or the confirmation
+ * setting says to refuse.
  *
  * [state] says what the server does; [counts] how many connections it turned away (503) or dropped
  * unanswered, and how many accepts failed, since the process started.
@@ -201,13 +205,16 @@ internal class ToolServerHub(
         val settings = plan.settings
         val work = CoroutineScope(SupervisorJob() + io + FAILURES)
         val audit = McpAudit(FileStoragePort(context.filesDir.toPath(), io))
-        val launcher =
-            AppClientLauncher(context, settings.client(), slot, unattended = { unattendedIn(store.state.value) })
+        val unattended = { unattendedIn(store.state.value) }
+        val launcher = AppClientLauncher(context, settings.client(), slot, unattended)
         val running = ClientTasks(parts.launcher(launcher), work, audit, settings.client())
         val assembly = launcher.assembly
-        val dispatcher = McpDispatcher(assembly.listed, assembly.instructions, implementation(context))
+        val listed = assembly.listed + TaskTools.listed(settings.client())
+        val dispatcher = McpDispatcher(listed, assembly.instructions, implementation(context))
         val tokens = verifierFor(store, plan.pairing)
-        val server = ToolServer(settings.server(), tokens, dispatcher, running, events = events)
+        val phoneTasks = AppPhoneTasks(slot, unattended)
+        val server =
+            ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
         val served = ServerTasks(running)
         try {
             withContext(main) { slot.serve(served) }

@@ -2,8 +2,11 @@ package dev.phoneagent.app.server
 
 import android.os.Looper
 import dev.phoneagent.app.task.ExternalTasks
+import dev.phoneagent.app.task.RunStart
 import dev.phoneagent.app.task.SharedTaskSlot
+import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.TaskSession
+import dev.phoneagent.app.task.TrackedTask
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.JsonRpcId
@@ -29,6 +32,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -151,7 +155,11 @@ internal fun closedByServer(socket: Socket): Boolean =
         reset.message.orEmpty().contains("reset", ignoreCase = true)
     }
 
-/** A task slot that a computer's task takes only when [claims] says, and that records what it is served. */
+/**
+ * A task slot that a computer's tool task takes only when [claims] says, and that records what it
+ * is served and the tasks the computer asks for; those get [start], and [find] gives [tracked] for
+ * its id.
+ */
 internal class RecordingSlot : SharedTaskSlot {
     @Volatile
     var served: ExternalTasks? = null
@@ -159,6 +167,15 @@ internal class RecordingSlot : SharedTaskSlot {
     /** Whether a computer's task takes the slot when it asks. */
     @Volatile
     var claims: Boolean = false
+
+    @Volatile
+    var start: RunStart = RunStart.Busy
+
+    @Volatile
+    var tracked: TrackedTask? = null
+
+    /** The tasks the computer asked for, each command with its options. */
+    val runs: MutableList<Pair<String, TaskOptions>> = CopyOnWriteArrayList()
 
     override suspend fun claimForClient(
         task: TaskId,
@@ -168,6 +185,16 @@ internal class RecordingSlot : SharedTaskSlot {
     override fun serve(tasks: ExternalTasks?) {
         served = tasks
     }
+
+    override suspend fun run(
+        command: String,
+        options: TaskOptions,
+    ): RunStart {
+        runs += command to options
+        return start
+    }
+
+    override fun find(id: TaskId): TrackedTask? = tracked?.takeIf { it.id == id }
 }
 
 private const val DEADLINE_NS = 10_000_000_000L
