@@ -43,6 +43,8 @@
 5. **还没在设备上确认的**（接上界面时在模拟器上实测）：
    - 目标系统的 `content` 命令有 `read`，能把管道里的字节原样写到 stdout（读 AOSP 源码得出，没在设备上跑过）；
    - `/data/local/tmp` 对 shell 可写，`sh <文件>` 能执行；
+   - SELinux 让 shell 域收下并读 App 建的管道 fd（`openFile` 经 Binder 交回的读端）。被拒时和 `content read` 失败一样：副本为空，命令说明复制失败、以 1 退出。androidTest `HelperHandoffProviderDeviceTest` 以 shell 身份读到 EOF，跑它用的是 debuggable 的调试包；正式签名、非 debuggable 的包要在设备上另外确认；
+   - 命令读的是 `<包名>.helper` 这个 authority 当前的持有者。同一用户里两个包不能声明同一个 authority，后装的那个装不上【读 AOSP 源码推理，未在设备上核实】，所以 PhoneAgent 装着时别的 App 占不了它；PhoneAgent 没装在这个用户里时，占了这个 authority 的别的 App 给出的脚本会以 shell 身份执行。信任假设是：用户只在装着 PhoneAgent 的时候照着它的界面执行这条命令；
    - `content read` 失败时的退出码和输出（第 2 条按"以 0 退出、副本为空或半截"处理；退出码非 0 时结果一样）。
 
 ## Alternatives considered
