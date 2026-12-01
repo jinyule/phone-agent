@@ -26,7 +26,7 @@ public data class ClientTexts(
     /** A call that found the queue full. */
     val queueFull: String = "前面的调用还没结束，请等它们返回后再调用。",
     /** A call while the user on the phone has stopped the computer's calls. */
-    val paused: String = "用户在手机上停止了电脑的操作，请在手机上点“允许电脑继续”。",
+    val paused: String = "用户在手机上停止了电脑的操作，请在手机上点“允许继续”。",
     /** A queued call whose task ended before it ran (a limit, a failure, the server closing). */
     val notRun: String = "未执行：电脑的这个任务已经结束。如果仍然需要，请重新调用。",
     /** A call that would open a task while the phone's one task slot is taken by a task of its own. */
