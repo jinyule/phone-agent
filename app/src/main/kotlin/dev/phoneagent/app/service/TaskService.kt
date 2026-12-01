@@ -19,6 +19,7 @@ import dev.phoneagent.app.MainActivity
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
@@ -33,14 +34,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the process and the CPU up while the app's task has work ([TaskView.busy]): a foreground
+ * Keeps the process and the CPU up while the phone's own task has work ([TaskView.busy], a task
+ * the chat opened; a computer's task is the server's service's, `ToolServerService`): a foreground
  * service of type `specialUse` (an agent operating the phone for the user fits no other type) with
  * a notification that says what the task does, opens the chat and offers Stop, and a partial wake
  * lock.
  *
  * The chat starts it ([start]) right after it hands a command to [Tasks]; it stops itself once
- * the task has no work. A [ACTION_STOP] start stops the task's run ([TaskController.stop]). Should
- * the system destroy it while the task still has work, the run stops as a shutdown.
+ * the task has no work, or a computer's task has taken the slot. A [ACTION_STOP] start stops the
+ * task's run ([TaskController.stop]). Should the system destroy it while the phone's task still
+ * has work, the run stops as a shutdown; a computer's task that took the slot meanwhile is left
+ * alone.
  *
  * While the task waits for a handoff, a second notification ([HandoffNotice]) asks the user to do
  * the step; its actions start this service with [ACTION_HANDOFF_DONE] or [ACTION_HANDOFF_DECLINE],
@@ -114,7 +118,7 @@ class TaskService : Service() {
 
     private fun shown(view: TaskView) {
         handoffs.show(view.task, view.chat?.waitingFor as? PendingPrompt.Handoff)
-        if (!view.busy) {
+        if (!view.phonesWork) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -136,7 +140,7 @@ class TaskService : Service() {
         handoffs.show(null, null)
         if (wakeLock.isHeld) wakeLock.release()
         val tasks = Tasks.of(this)
-        if (tasks.view.value.busy) tasks.stop(StopCause.SHUTDOWN)
+        if (tasks.view.value.phonesWork) tasks.stop(StopCause.SHUTDOWN)
         super.onDestroy()
     }
 
@@ -221,3 +225,6 @@ class TaskService : Service() {
             }
     }
 }
+
+/** Whether the phone's own task has work: what [TaskService] runs for. */
+private val TaskView.phonesWork: Boolean get() = busy && origin == TaskOrigin.CHAT

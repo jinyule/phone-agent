@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.FakeExternal
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskStatus
@@ -18,6 +19,7 @@ import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -32,6 +34,7 @@ import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -172,6 +175,28 @@ class TaskServiceTest {
         assertTrue(shadowOf(controller.get()).isStoppedBySelf)
         controller.destroy()
         assertEquals(emptyList<StopCause>(), task.run.stops)
+    }
+
+    @Test
+    fun theComputersTaskThatTookTheSlotIsNotItsToKeepOrStop() {
+        val server = FakeExternal()
+        val computer = FakeTask(id = TaskId("test-computer"))
+        tasks.serve(server)
+        tasks.send("a")
+        idle()
+        val controller = started()
+        finishTurn()
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        assertTrue(runBlocking { tasks.claimForClient(TaskId("test-computer"), computer) })
+        server.latest.value = computer.run
+        computer.run.phase.value = Phase.Running(1, 1)
+        server.working.value = true
+        idle()
+        assertTrue("the computer's task works", tasks.view.value.busy)
+        assertFalse("no lock held for it", ShadowPowerManager.getLatestWakeLock().isHeld)
+        controller.destroy()
+        idle()
+        assertEquals("not paused by the phone's service", 0, server.pauses)
     }
 
     @Test
