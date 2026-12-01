@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
@@ -14,6 +15,8 @@ import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
@@ -26,8 +29,9 @@ import org.robolectric.Shadows.shadowOf
  * but holds nothing the policy judged at the point, only a window below it does. A window the
  * read walks is judged as any other, and one that lies elsewhere changes nothing. A point where
  * the policy judged nothing at all, on a window the read walked, is tapped; not one on a window
- * the read's node budget ran out in. Each screen is judged at its own detail, a point planned on
- * an older screen at one detail and judged on the latest at another too.
+ * the read's node budget ran out in, nor one where something came up since the plan, though it
+ * takes no touch. Each screen is judged at its own detail, a point planned on an older screen at
+ * one detail and judged on the latest at another too.
  */
 @RunWith(AndroidJUnit4::class)
 class CoveredTouchTest {
@@ -46,6 +50,7 @@ class CoveredTouchTest {
 
     private val covered = ActionOutcome.Status.StaleRef(StaleReason.COVERED) to 0
     private val made = ActionOutcome.Status.Ok to 1
+    private val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED) to 0
 
     /** Another app's window of [type] over [at], holding a button there. */
     private fun otherApps(
@@ -355,6 +360,46 @@ class CoveredTouchTest {
 
         return empty to (port.act(UiAction.Tap(center), shot.id, shot.id).status to host.gestures.size)
     }
+
+    /**
+     * Plans a tap at (500, 300) on a page holding only a heading, read at [detail], then shows the
+     * page with a text over the point that takes no touch, and taps: what the plan shows at the
+     * point, the text as the fresh read shows it, and the status with the strokes made.
+     */
+    private suspend fun TestScope.tapWhereATextCameUp(
+        detail: SnapshotDetail,
+    ): Triple<List<UiElement>, UiElement, Pair<ActionOutcome.Status, Int>> {
+        val point = Target.Point(500, 300)
+        val port = mainPort(host)
+        val heading = { node("android.widget.TextView", Rect(100, 100, 900, 170)) { text = "记录" } }
+        host.show(heading())
+        val planned = port.snapshot(SnapshotOptions(detail = detail))
+        host.show(heading(), node("android.widget.TextView", Rect(200, 550, 800, 650)) { text = "删除全部记录" })
+        val text = port.snapshot(SnapshotOptions(detail = detail)).elements.single { it.name == "删除全部记录" }
+        val outcome = port.act(UiAction.Tap(point), planned.id, planned.id).status to host.gestures.size
+        return Triple(planned.elements.filter { it.holds(point) }, text, outcome)
+    }
+
+    @Test
+    fun aBriefEmptyPointThatGainsANonClickableElementGetsNoTouch() =
+        runTest {
+            val (plannedThere, text, outcome) = tapWhereATextCameUp(SnapshotDetail.BRIEF)
+
+            assertEquals(emptyList<UiElement>(), plannedThere)
+            assertTrue(text.holds(Target.Point(500, 300)))
+            assertFalse(ElementState.CLICKABLE in text.states)
+            assertEquals(moved, outcome)
+        }
+
+    @Test
+    fun aFullPointThatGainsANonClickableElementGetsNoTouch() =
+        runTest {
+            // At FULL the page's root is judged at the point when planned; the text is judged there now.
+            val (plannedThere, _, outcome) = tapWhereATextCameUp(SnapshotDetail.FULL)
+
+            assertEquals(listOf(null), plannedThere.map { it.name })
+            assertEquals(moved, outcome)
+        }
 
     private fun UiElement.holds(point: Target.Point): Boolean =
         point.x in bounds.left..bounds.right && point.y in bounds.top..bounds.bottom
