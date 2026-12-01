@@ -1,0 +1,247 @@
+package dev.phoneagent.app.setup
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.provider.Settings
+import dev.phoneagent.app.adb.HelperAutoLaunch
+import dev.phoneagent.app.adb.HelperLauncher
+import dev.phoneagent.app.adb.LaunchReport
+import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.adb.pairingRecordOf
+import dev.phoneagent.app.helper.HelperClient
+import dev.phoneagent.app.helper.HelperState
+import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.app.service.AgentAccessibilityService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The facts as Android has them. [changes] watches, while collected:
+ * - the settings the steps read (developer options, wireless debugging, the accessibility list and
+ *   switch), by ContentObserver;
+ * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
+ *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
+ * - the pairing record, by its preferences' change listener;
+ * - the helper, the launch reports and rounds, and the accessibility connection.
+ * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
+ * A registration that fails undoes those made before it, and the failure ends [changes]. Until
+ * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
+ * system's answer, and no network seen before counts. Each watch keeps what it saw of Wi-Fi on its
+ * own ([WifiWatch]): a network callback the system dispatched before a watch ended, or its answer
+ * timer, changes only that watch's, which nothing reads any more.
+ *
+ * Making one touches no disk, as the screens make it on the main thread: the pairing record and
+ * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
+ * which run on the monitor's io dispatcher.
+ */
+internal class AndroidFacts(
+    private val app: Context,
+    private val helper: Lazy<HelperLauncher.Helper>,
+    private val reports: StateFlow<LaunchReport?>,
+    private val rounds: StateFlow<Long>,
+    private val accessibility: StateFlow<Any?>,
+    private val config: SetupConfig,
+) : FactSource {
+    private val resolver = app.contentResolver
+    private val pairing by lazy { pairingRecordOf(app) }
+
+    /** What [read] reads of Wi-Fi: the watch under way, or one that saw nothing while none is. */
+    @Volatile
+    private var wifiWatch = WifiWatch()
+
+    /** Whether [changes] failed and is not collected again yet: nothing watches Wi-Fi. */
+    @Volatile
+    private var unwatched = false
+
+    override fun read(): SetupFacts {
+        val watch = wifiWatch
+        val wifi =
+            when {
+                watch.networks.isNotEmpty() -> true
+                watch.answered -> false
+                else -> null
+            }
+        return SetupFacts(
+            sdk = Build.VERSION.SDK_INT,
+            wifi = wifi,
+            wifiPending = wifi == null && !unwatched,
+            developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
+            wirelessDebugging = WirelessDebuggingSetting.read(resolver),
+            notPaired = pairing.notPaired,
+            refusals = pairing.refusals,
+            helperConnected = helper.value.state is HelperState.Connected,
+            launch = reports.value,
+            permissionGranted =
+                app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
+            accessibilityListed =
+                Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
+                    AccessibilityList.contains(
+                        Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                        app.packageName,
+                        AgentAccessibilityService::class.java.name,
+                    ),
+            accessibilityConnected = accessibility.value != null,
+            // No build provides the background screen to the setup yet (WP15 B wires WP14's).
+            capability = null,
+        )
+    }
+
+    override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
+
+    override val changes: Flow<Unit> =
+        merge(system(), pairingChanges(), reports.map {}, rounds.map {}, accessibility.map {})
+            .onStart { unwatched = false }
+            .onCompletion { ended -> if (ended != null && ended !is CancellationException) unwatchWifi() }
+
+    /**
+     * A registration failed: nothing watches until [changes] is collected again. What the network
+     * callback saw before is forgotten, as when watching stops ([system]'s close).
+     */
+    private fun unwatchWifi() {
+        wifiWatch = WifiWatch()
+        unwatched = true
+    }
+
+    private fun system(): Flow<Unit> =
+        callbackFlow {
+            val watch = WifiWatch().also { wifiWatch = it }
+            val observer =
+                object : ContentObserver(null) {
+                    override fun onChange(selfChange: Boolean) {
+                        trySend(Unit)
+                    }
+                }
+            val connectivity = app.getSystemService(ConnectivityManager::class.java)
+            val wifi =
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        watch.networks += network
+                        trySend(Unit)
+                    }
+
+                    override fun onLost(network: Network) {
+                        watch.networks -= network
+                        trySend(Unit)
+                    }
+                }
+            val observing =
+                watched().map { uri ->
+                    {
+                        resolver.registerContentObserver(uri, false, observer)
+                        AutoCloseable { resolver.unregisterContentObserver(observer) }
+                    }
+                }
+            val watching =
+                registered(
+                    observing +
+                        {
+                            connectivity.registerNetworkCallback(WIFI_REQUEST, wifi)
+                            AutoCloseable { connectivity.unregisterNetworkCallback(wifi) }
+                        } +
+                        { helper.value.addListener { trySend(Unit) } },
+                )
+            launch {
+                delay(config.wifiAnswerMs)
+                watch.answered = true
+                trySend(Unit)
+            }
+            awaitClose {
+                watching.close()
+                // A watch that began since keeps its own.
+                if (wifiWatch === watch) wifiWatch = WifiWatch()
+            }
+        }.conflate()
+
+    /** The pairing record's changes; registering opens its preferences, so where [changes] runs. */
+    private fun pairingChanges(): Flow<Unit> =
+        callbackFlow {
+            // Referenced until closed: it holds the listener the preferences hold weakly.
+            val listening = pairing.addListener { trySend(Unit) }
+            awaitClose { listening.close() }
+        }.conflate()
+
+    private fun watched() =
+        listOf(
+            Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            WirelessDebuggingSetting.uri,
+            Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
+        )
+
+    /** What one watch saw of Wi-Fi: the networks reported to it, and whether its answer time passed. */
+    private class WifiWatch {
+        val networks: MutableSet<Network> = ConcurrentHashMap.newKeySet()
+
+        @Volatile
+        var answered = false
+    }
+
+    companion object {
+        /** The app's facts: its helper client, launch reports and rounds, and accessibility connection. */
+        fun of(
+            app: Context,
+            config: SetupConfig,
+        ): AndroidFacts =
+            AndroidFacts(
+                app,
+                lazy { HelperAutoLaunch.helperOf(HelperClient.of(app)) },
+                HelperAutoLaunch.reports,
+                HelperAutoLaunch.rounds,
+                AgentAccessibility.host,
+                config,
+            )
+    }
+}
+
+/**
+ * Makes [registrations] in order, each returning how to undo it, and returns what undoes them all,
+ * the last first. When one throws, those made before it are undone and the failure goes on.
+ */
+internal fun registered(registrations: List<() -> AutoCloseable>): AutoCloseable {
+    val made = ArrayDeque<AutoCloseable>()
+    try {
+        for (registration in registrations) made.addFirst(registration())
+    } finally {
+        if (made.size < registrations.size) made.forEach(AutoCloseable::close)
+    }
+    return AutoCloseable { made.forEach(AutoCloseable::close) }
+}
+
+/** Any Wi-Fi network, also one without internet: wireless debugging needs none. */
+internal val WIFI_REQUEST: NetworkRequest =
+    NetworkRequest
+        .Builder()
+        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .build()
+
+/** This app's versionCode, for the diagnostics. */
+internal fun versionCode(app: Context): Long {
+    val pm = app.packageManager
+    val info =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION") // The only way before Android 13.
+            pm.getPackageInfo(app.packageName, 0)
+        }
+    return info.longVersionCode
+}

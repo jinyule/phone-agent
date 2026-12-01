@@ -1,0 +1,476 @@
+package dev.phoneagent.app.setup
+
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+
+/** The steps of the phone setup, in the order the user goes through them. */
+internal enum class SetupStep {
+    WIFI,
+    DEVELOPER_OPTIONS,
+    WIRELESS_DEBUGGING,
+    PAIRING,
+
+    /** The helper runs (called the "enhanced service" where the user reads it). */
+    HELPER,
+
+    /** WRITE_SECURE_SETTINGS, which lets the app turn its accessibility service on. */
+    PERMISSION,
+    ACCESSIBILITY,
+    BACKGROUND_SCREEN,
+}
+
+/** Where a step stands. */
+internal enum class StepStatus {
+    /** Done, or met for now. */
+    DONE,
+
+    /** The user has something to do, or something went wrong ([StepView.issue] says what). */
+    TODO,
+
+    /** The app is at it; there is nothing to do but wait. */
+    WORKING,
+
+    /** Cannot be told (a setting this app cannot read); does not hold the setup up. */
+    UNKNOWN,
+
+    /** Not part of the setup on this phone, or not now; not shown. */
+    NOT_NEEDED,
+}
+
+/** What a step tells the user; each has its own text (`SetupText`). */
+internal enum class SetupIssue {
+    NO_WIFI,
+    DEVELOPER_OPTIONS_OFF,
+    WIRELESS_DEBUGGING_OFF,
+    WIRELESS_DEBUGGING_UNREADABLE,
+    NOT_PAIRED,
+    IDENTITY_REPLACED,
+
+    /**
+     * adbd refused our key last time, and the launch this process has asked for has no outcome yet:
+     * a hint on a step the app is at.
+     */
+    UNAUTHORIZED_RETRYING,
+
+    /**
+     * adbd may have refused our key ([LaunchKind.UNAUTHORIZED], fewer than
+     * [SetupConfig.unauthorizedRepeats] refusals in a row on record): try again.
+     */
+    UNAUTHORIZED_RETRY,
+
+    /** adbd refused our key [SetupConfig.unauthorizedRepeats] times in a row, across processes: pair again. */
+    UNAUTHORIZED_PERSISTENT,
+
+    /** The helper is not running and the last launch says nothing that still holds: try again. */
+    HELPER_STOPPED,
+    NO_CONNECTION,
+    CONNECTION_ERROR,
+    NO_NONCE,
+    COMMAND_TOO_LONG,
+    COMMAND_REFUSED,
+    COMMAND_UNFINISHED,
+    COMMAND_EXIT_STATUS,
+    NO_HANDOFF,
+    TOO_MANY_EARLY_EXITS,
+    IDENTITY_UNREADABLE,
+
+    /** The launch failed in a way this app did not foresee: try again, or report it with the diagnostics. */
+    UNEXPECTED_FAILURE,
+
+    /** The helper runs but the app may not write secure settings: accessibility must be turned on by hand. */
+    PERMISSION_MISSING,
+    ACCESSIBILITY_OFF,
+
+    /** [ACCESSIBILITY_OFF] where the system may first ask to allow restricted settings. */
+    ACCESSIBILITY_OFF_RESTRICTED,
+
+    /** Listed in the setting, but the system has not bound the service. */
+    ACCESSIBILITY_NOT_BOUND,
+    BACKGROUND_SCREEN_PROBE_FAILED,
+    BACKGROUND_SCREEN_CREATE_FAILED,
+}
+
+/** What the user can do from a step; none of these writes a setting. */
+internal enum class SetupAction {
+    OPEN_WIFI_SETTINGS,
+    OPEN_DEVICE_INFO,
+    OPEN_DEVELOPER_OPTIONS,
+    OPEN_ACCESSIBILITY_SETTINGS,
+
+    /** The app's page in the system settings, where restricted settings are allowed. */
+    OPEN_APP_INFO,
+
+    /** Launch the helper again now ([dev.phoneagent.app.adb.HelperAutoLaunch.retryNow]). */
+    RETRY_LAUNCH,
+
+    /** The page's own "copy diagnostics", on a card whose only way on is to report it. */
+    COPY_DIAGNOSTICS,
+}
+
+/** One step as shown: where it stands, what to tell the user, and what they can do. */
+internal data class StepView(
+    val step: SetupStep,
+    val status: StepStatus,
+    val issue: SetupIssue? = null,
+    val actions: List<SetupAction> = emptyList(),
+)
+
+/** Where tasks run. */
+internal enum class SetupMode {
+    BACKGROUND_SCREEN,
+    MAIN_SCREEN,
+}
+
+/** Why tasks run on the main screen, when the user should know. */
+internal enum class ModeReason {
+    API_TOO_OLD,
+    PROBE_FAILED,
+    CREATE_FAILED,
+}
+
+/** The setup as shown: every step in order ([SetupStep]), and where tasks run. */
+internal data class SetupView(
+    val steps: List<StepView>,
+    val mode: SetupMode,
+    val modeReason: ModeReason?,
+) {
+    /** The first step that holds the setup up, or `null` when the setup is done. */
+    val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
+}
+
+/**
+ * Tunables of the setup, validated on construction (AGENTS §4).
+ *
+ * @property unauthorizedRepeats after this many searches in a row that adbd refused, counted across
+ *   processes by the pairing record ([SetupFacts.refusals]), the user is asked to pair again rather
+ *   than to try again: one refusal may be adbd going away right after the handshake (m2-notes,
+ *   WP13 r1 S1). 1..[MAX_REPEATS].
+ * @property wifiAnswerMs how long after the setup starts watching the system gets to report a
+ *   connected Wi-Fi network before none counts as no Wi-Fi (until then Wi-Fi is unknown, and its
+ *   step in progress). 1..[MAX_WAIT_MS].
+ * @property keepWatchingMs how long the setup keeps watching the system after its last observer
+ *   left (a configuration change, a quick switch to another app). 0..[MAX_WAIT_MS].
+ */
+internal data class SetupConfig(
+    val unauthorizedRepeats: Int = 2,
+    val wifiAnswerMs: Long = 1_000,
+    val keepWatchingMs: Long = 5_000,
+) {
+    init {
+        require(unauthorizedRepeats in 1..MAX_REPEATS) {
+            "unauthorizedRepeats must be 1..$MAX_REPEATS, got $unauthorizedRepeats"
+        }
+        require(wifiAnswerMs in 1..MAX_WAIT_MS) { "wifiAnswerMs must be 1..$MAX_WAIT_MS, got $wifiAnswerMs" }
+        require(keepWatchingMs in 0..MAX_WAIT_MS) { "keepWatchingMs must be 0..$MAX_WAIT_MS, got $keepWatchingMs" }
+    }
+
+    companion object {
+        const val MAX_REPEATS: Int = 10
+        const val MAX_WAIT_MS: Long = 60_000
+    }
+}
+
+/**
+ * The steps from the facts, a pure function (design §2):
+ * - Android 14 and later go the whole way: Wi-Fi, developer options, wireless debugging, pairing,
+ *   the helper, the permission, accessibility, the background screen. Below 14 only accessibility
+ *   is part of it (main screen only, phase1 D2), turned on by hand.
+ * - While a helper is connected, the steps that only serve to launch one (Wi-Fi to pairing) are
+ *   met when they hold and not needed when they do not: switching wireless debugging off does not
+ *   stop a running helper.
+ * - The helper step reads the last launch ([SetupFacts.launch]) for why there is none.
+ * - Until the app grants itself WRITE_SECURE_SETTINGS, the permission is only needed for
+ *   accessibility: not once accessibility is on.
+ */
+internal class SetupSteps(
+    private val config: SetupConfig,
+) {
+    fun evaluate(facts: SetupFacts): SetupView {
+        val accessibility = accessibility(facts)
+        if (facts.sdk < BACKGROUND_SCREEN_SDK) {
+            val steps =
+                SetupStep.entries.map { step ->
+                    if (step == SetupStep.ACCESSIBILITY) accessibility else StepView(step, StepStatus.NOT_NEEDED)
+                }
+            return SetupView(steps, SetupMode.MAIN_SCREEN, ModeReason.API_TOO_OLD)
+        }
+        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
+        val pairingIssue = if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED
+        val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
+        val steps =
+            listOf(
+                wifi(facts),
+                launchPath(SetupStep.DEVELOPER_OPTIONS, facts, facts.developerOptions, developerOptions, null),
+                launchPath(
+                    SetupStep.WIRELESS_DEBUGGING,
+                    facts,
+                    facts.wirelessDebugging,
+                    SetupIssue.WIRELESS_DEBUGGING_OFF,
+                    SetupIssue.WIRELESS_DEBUGGING_UNREADABLE,
+                ),
+                launchPath(SetupStep.PAIRING, facts, facts.notPaired == null, pairingIssue, null),
+                helper(facts),
+                permission(facts, accessibility.status == StepStatus.DONE),
+                accessibility,
+                backgroundScreen(facts.capability),
+            )
+        val capability = facts.capability
+        val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
+        val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
+        return SetupView(steps, mode, reason)
+    }
+
+    /**
+     * Wi-Fi. While the system has not answered yet ([SetupFacts.wifiPending]) the app is at it,
+     * which holds the setup up, so the current step does not move on and come back. Unknown while
+     * nothing watches: then no answer is coming, and it holds nothing up.
+     */
+    private fun wifi(facts: SetupFacts): StepView =
+        if (facts.wifiPending && !facts.helperConnected) {
+            StepView(SetupStep.WIFI, StepStatus.WORKING)
+        } else {
+            launchPath(SetupStep.WIFI, facts, facts.wifi, SetupIssue.NO_WIFI, null)
+        }
+
+    /** A step on the way to a helper: [met] (`null`: cannot be told), or not needed while a helper runs. */
+    private fun launchPath(
+        step: SetupStep,
+        facts: SetupFacts,
+        met: Boolean?,
+        issue: SetupIssue,
+        unknown: SetupIssue?,
+    ): StepView =
+        when {
+            met == true -> StepView(step, StepStatus.DONE)
+            facts.helperConnected -> StepView(step, StepStatus.NOT_NEEDED)
+            met == null -> view(step, StepStatus.UNKNOWN, unknown)
+            else -> view(step, StepStatus.TODO, issue)
+        }
+
+    private fun helper(facts: SetupFacts): StepView {
+        val step = SetupStep.HELPER
+        return when {
+            facts.helperConnected -> {
+                StepView(step, StepStatus.DONE)
+            }
+
+            // Nothing is launched before a pairing; the pairing step says so.
+            facts.notPaired != null -> {
+                StepView(step, StepStatus.TODO)
+            }
+
+            else -> {
+                val issue = launchIssue(facts)
+                if (issue == null) {
+                    val refusedBefore = facts.launch == null && facts.refusals > 0
+                    val hint = if (refusedBefore) SetupIssue.UNAUTHORIZED_RETRYING else null
+                    StepView(step, StepStatus.WORKING, hint)
+                } else {
+                    view(step, StepStatus.TODO, issue)
+                }
+            }
+        }
+    }
+
+    /** What the last launch tells the user, or `null` when there was none yet or another one follows it. */
+    private fun launchIssue(facts: SetupFacts): SetupIssue? {
+        val launch = facts.launch ?: return null
+        return when (launch.kind) {
+            // A helper ran (and went away since), or a pairing came after: a launch follows by itself.
+            LaunchKind.LAUNCHED,
+            LaunchKind.ALREADY_CONNECTED,
+            LaunchKind.NEVER_PAIRED,
+            LaunchKind.IDENTITY_REPLACED,
+            -> {
+                null
+            }
+
+            LaunchKind.WIRELESS_DEBUGGING_OFF -> {
+                if (facts.wirelessDebugging == true) SetupIssue.HELPER_STOPPED else SetupIssue.WIRELESS_DEBUGGING_OFF
+            }
+
+            // Counted by the pairing record, across processes: each process starts a run of
+            // reports over (the launch's repeats, for the diagnostics only).
+            LaunchKind.UNAUTHORIZED -> {
+                val persists = facts.refusals >= config.unauthorizedRepeats
+                if (persists) SetupIssue.UNAUTHORIZED_PERSISTENT else SetupIssue.UNAUTHORIZED_RETRY
+            }
+
+            LaunchKind.NO_CONNECTION,
+            LaunchKind.CONNECTION_ERROR,
+            LaunchKind.NO_NONCE,
+            LaunchKind.COMMAND_TOO_LONG,
+            LaunchKind.COMMAND_REFUSED,
+            LaunchKind.COMMAND_UNFINISHED,
+            LaunchKind.COMMAND_EXIT_STATUS,
+            LaunchKind.NO_HANDOFF,
+            LaunchKind.TOO_MANY_EARLY_EXITS,
+            LaunchKind.IDENTITY_UNREADABLE,
+            LaunchKind.UNEXPECTED_FAILURE,
+            -> {
+                REPORTED.getValue(launch.kind)
+            }
+        }
+    }
+
+    private fun permission(
+        facts: SetupFacts,
+        accessibilityOn: Boolean,
+    ): StepView {
+        val step = SetupStep.PERMISSION
+        return when {
+            facts.permissionGranted -> StepView(step, StepStatus.DONE)
+
+            accessibilityOn -> StepView(step, StepStatus.NOT_NEEDED)
+
+            // Only a connected helper can grant it.
+            !facts.helperConnected -> StepView(step, StepStatus.TODO)
+
+            else -> view(step, StepStatus.TODO, SetupIssue.PERMISSION_MISSING)
+        }
+    }
+
+    private fun accessibility(facts: SetupFacts): StepView {
+        val step = SetupStep.ACCESSIBILITY
+        return when {
+            facts.accessibilityListed && facts.accessibilityConnected -> StepView(step, StepStatus.DONE)
+            facts.accessibilityListed -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
+            facts.sdk >= RESTRICTED_SETTINGS_SDK -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF_RESTRICTED)
+            else -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF)
+        }
+    }
+
+    private fun backgroundScreen(capability: SurfaceCapability?): StepView {
+        val step = SetupStep.BACKGROUND_SCREEN
+        return when (capability) {
+            null -> {
+                StepView(step, StepStatus.NOT_NEEDED)
+            }
+
+            SurfaceCapability.Unknown -> {
+                StepView(step, StepStatus.WORKING)
+            }
+
+            is SurfaceCapability.Available -> {
+                StepView(step, StepStatus.DONE)
+            }
+
+            is SurfaceCapability.Unavailable -> {
+                when (capability.reason) {
+                    SurfaceUnavailableReason.API_TOO_OLD -> {
+                        StepView(step, StepStatus.NOT_NEEDED)
+                    }
+
+                    // The helper or accessibility is not there yet; their steps say so.
+                    SurfaceUnavailableReason.PRIVILEGE_NOT_READY -> {
+                        StepView(step, StepStatus.WORKING)
+                    }
+
+                    SurfaceUnavailableReason.PROBE_FAILED -> {
+                        StepView(step, StepStatus.DONE, SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED)
+                    }
+
+                    SurfaceUnavailableReason.CREATE_FAILED -> {
+                        StepView(step, StepStatus.DONE, SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun view(
+        step: SetupStep,
+        status: StepStatus,
+        issue: SetupIssue?,
+    ): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
+}
+
+/** What the launch kinds that only report themselves tell the user. */
+private val REPORTED: Map<LaunchKind, SetupIssue> =
+    mapOf(
+        LaunchKind.NO_CONNECTION to SetupIssue.NO_CONNECTION,
+        LaunchKind.CONNECTION_ERROR to SetupIssue.CONNECTION_ERROR,
+        LaunchKind.NO_NONCE to SetupIssue.NO_NONCE,
+        LaunchKind.COMMAND_TOO_LONG to SetupIssue.COMMAND_TOO_LONG,
+        LaunchKind.COMMAND_REFUSED to SetupIssue.COMMAND_REFUSED,
+        LaunchKind.COMMAND_UNFINISHED to SetupIssue.COMMAND_UNFINISHED,
+        LaunchKind.COMMAND_EXIT_STATUS to SetupIssue.COMMAND_EXIT_STATUS,
+        LaunchKind.NO_HANDOFF to SetupIssue.NO_HANDOFF,
+        LaunchKind.TOO_MANY_EARLY_EXITS to SetupIssue.TOO_MANY_EARLY_EXITS,
+        LaunchKind.IDENTITY_UNREADABLE to SetupIssue.IDENTITY_UNREADABLE,
+        LaunchKind.UNEXPECTED_FAILURE to SetupIssue.UNEXPECTED_FAILURE,
+    )
+
+/** Why the main screen, for an agent display that is [reason]. */
+private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
+    when (reason) {
+        SurfaceUnavailableReason.API_TOO_OLD -> ModeReason.API_TOO_OLD
+
+        SurfaceUnavailableReason.PROBE_FAILED -> ModeReason.PROBE_FAILED
+
+        SurfaceUnavailableReason.CREATE_FAILED -> ModeReason.CREATE_FAILED
+
+        // Not a reason the user acts on here: the helper's or accessibility's step is.
+        SurfaceUnavailableReason.PRIVILEGE_NOT_READY -> null
+    }
+
+/** What the user can do about [issue]. */
+internal fun actions(issue: SetupIssue): List<SetupAction> =
+    when (issue) {
+        SetupIssue.NO_WIFI -> {
+            listOf(SetupAction.OPEN_WIFI_SETTINGS)
+        }
+
+        SetupIssue.DEVELOPER_OPTIONS_OFF -> {
+            listOf(SetupAction.OPEN_DEVICE_INFO)
+        }
+
+        SetupIssue.WIRELESS_DEBUGGING_OFF, SetupIssue.WIRELESS_DEBUGGING_UNREADABLE -> {
+            listOf(SetupAction.OPEN_DEVELOPER_OPTIONS)
+        }
+
+        SetupIssue.NO_CONNECTION -> {
+            listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH)
+        }
+
+        SetupIssue.UNAUTHORIZED_RETRY,
+        SetupIssue.UNAUTHORIZED_PERSISTENT,
+        SetupIssue.HELPER_STOPPED,
+        SetupIssue.CONNECTION_ERROR,
+        SetupIssue.COMMAND_REFUSED,
+        SetupIssue.COMMAND_UNFINISHED,
+        SetupIssue.COMMAND_EXIT_STATUS,
+        SetupIssue.NO_HANDOFF,
+        SetupIssue.TOO_MANY_EARLY_EXITS,
+        SetupIssue.IDENTITY_UNREADABLE,
+        SetupIssue.UNEXPECTED_FAILURE,
+        -> {
+            listOf(SetupAction.RETRY_LAUNCH)
+        }
+
+        // Our own bug, or a phone without a boot count: nothing to retry, only to report.
+        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG -> {
+            listOf(SetupAction.COPY_DIAGNOSTICS)
+        }
+
+        SetupIssue.PERMISSION_MISSING, SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
+            listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        SetupIssue.ACCESSIBILITY_OFF_RESTRICTED -> {
+            listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
+        }
+
+        // Pairing comes with the pairing notification (WP15 B), a refusal from before waits for the
+        // launch under way, and the background screen is the app's to settle.
+        SetupIssue.NOT_PAIRED,
+        SetupIssue.UNAUTHORIZED_RETRYING,
+        SetupIssue.IDENTITY_REPLACED,
+        SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
+        SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
+        -> {
+            emptyList()
+        }
+    }

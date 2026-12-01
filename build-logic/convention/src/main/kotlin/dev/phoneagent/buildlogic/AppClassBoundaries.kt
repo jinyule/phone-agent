@@ -11,13 +11,35 @@ private const val SELF_CHECK = "dev.phoneagent.app.debug.AdbSelfCheck"
 /** The classes compiled from the debug adb self-check, `AdbSelfCheck.kt`, that use the adb client. */
 private val SELF_CHECK_CLASSES = listOf(SELF_CHECK, "${SELF_CHECK}Kt")
 
+private const val SETUP = "dev.phoneagent.app.setup"
+
+private const val SETUP_SCREENS = "dev.phoneagent.app.ui.setup"
+
 /**
- * `:app`'s boundaries around the built-in adb client, which is setup code that must never be
- * reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest keeps core's
- * side):
+ * The classes compiled from `MainActivity.kt`, the activity that shows the setup screens: its own,
+ * the file's, and the file's Compose singletons, where Kotlin puts the composable lambdas that
+ * capture nothing. Compose singletons of any other file are not among them.
+ */
+private val ACTIVITY_CLASSES =
+    listOf(
+        "dev.phoneagent.app.MainActivity",
+        "dev.phoneagent.app.MainActivityKt",
+        "dev.phoneagent.app.ComposableSingletons\$MainActivityKt",
+    )
+
+/**
+ * `:app`'s boundaries around the built-in adb client and the phone setup, which is setup code that
+ * must never be reachable from a tool or the agent (AGENTS.md §3.4; core's PackageDependencyTest
+ * keeps core's side):
  * - `core.adb` only from the launch package `app.adb` and the debug self-check;
- * - `app.adb` only from the application class (it starts automatic launches) and the self-check,
- *   so a third package that hands on what `app.adb` gives must be added here too.
+ * - `app.adb` only from the application class (it starts automatic launches), the setup package
+ *   `app.setup` (it reads the pairing and the launches, and asks for a launch) and the self-check,
+ *   so a further package that hands on what `app.adb` gives must be added here too;
+ * - `app.setup` only from the setup screens `ui.setup` and the activity that shows them (ADR
+ *   2026-11-14-onboarding): it will write secure settings;
+ * - `ui.setup` only from that activity, so no other class reaches the setup through a named class
+ *   of the screens either. A capability handed on as a function value, an interface or a
+ *   CompositionLocal names no class of the setup: review keeps that out (code-review skill).
  */
 internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
     listOf(
@@ -28,8 +50,18 @@ internal val APP_CLASS_BOUNDARIES: List<ClassBoundary> =
         ),
         ClassBoundary(
             target = "dev.phoneagent.app.adb",
-            packages = emptyList(),
+            packages = listOf(SETUP),
             classes = listOf("dev.phoneagent.app.PhoneAgentApplication") + SELF_CHECK_CLASSES,
+        ),
+        ClassBoundary(
+            target = SETUP,
+            packages = listOf(SETUP_SCREENS),
+            classes = ACTIVITY_CLASSES,
+        ),
+        ClassBoundary(
+            target = SETUP_SCREENS,
+            packages = emptyList(),
+            classes = ACTIVITY_CLASSES,
         ),
     )
 

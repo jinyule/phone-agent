@@ -127,6 +127,8 @@ class ClassBoundariesTest {
                 compiled("dev/phoneagent/app/debug/HelperSelfCheck", "dev/phoneagent/app/adb/BuiltinAdb"),
                 compiled("dev/phoneagent/app/debug/AdbSelfCheckReceiver", "dev/phoneagent/app/adb/BuiltinAdb"),
                 compiled("dev/phoneagent/app/tools/Relay", "dev/phoneagent/app/adb/BuiltinAdb"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
+                compiled("dev/phoneagent/app/ui/setup/SetupViewModel", "dev/phoneagent/app/setup/SetupMonitor"),
             )
         assertEquals(
             listOf(
@@ -141,7 +143,89 @@ class ClassBoundariesTest {
     }
 
     @Test
-    fun `in javac output a direct use, a relay through the launch package and a constant are caught`() {
+    fun `the setup reads the launch package, the screens and activity use the setup, the activity the screens`() {
+        val classes =
+            listOf(
+                compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
+                compiled("dev/phoneagent/app/setup/SetupMonitor\$1", "dev/phoneagent/app/adb/HelperAutoLaunch"),
+                compiled("dev/phoneagent/app/ui/setup/SetupScreenKt", "dev/phoneagent/app/setup/SetupView"),
+                compiled(
+                    "dev/phoneagent/app/MainActivityKt\$AppRoot\$1",
+                    "dev/phoneagent/app/setup/SetupView",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+                compiled(
+                    "dev/phoneagent/app/MainActivity",
+                    "dev/phoneagent/app/setup/SetupView",
+                    "dev/phoneagent/app/ui/setup/SetupViewModel",
+                ),
+                compiled("dev/phoneagent/app/setup/Leak", "dev/phoneagent/core/adb/PairingCode"),
+                compiled("dev/phoneagent/app/ui/setup/Shortcut", "dev/phoneagent/app/adb/HelperAutoLaunch"),
+                compiled("dev/phoneagent/app/ui/chat/ChatScreenKt", "dev/phoneagent/app/setup/SetupView"),
+                compiled("dev/phoneagent/app/tools/Writer", "dev/phoneagent/app/setup/SetupSteps"),
+                compiled("dev/phoneagent/app/setupx/Lookalike", "dev/phoneagent/app/setup/SetupSteps"),
+                // A relay: it names only the screens, which name the setup.
+                compiled("dev/phoneagent/app/adapters/screen/Relay", "dev/phoneagent/app/ui/setup/SetupViewModel"),
+                compiled("dev/phoneagent/app/setup/Back", "dev/phoneagent/app/ui/setup/SetupScreenKt"),
+                compiled("dev/phoneagent/app/ui/setupx/Lookalike", "dev/phoneagent/app/ui/setup/SetupViewModel"),
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.adapters.screen.Relay references dev.phoneagent.app.ui.setup",
+                "dev.phoneagent.app.setup.Back references dev.phoneagent.app.ui.setup",
+                "dev.phoneagent.app.setup.Leak references dev.phoneagent.core.adb",
+                "dev.phoneagent.app.setupx.Lookalike references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.tools.Writer references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ui.chat.ChatScreenKt references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ui.setup.Shortcut references dev.phoneagent.app.adb",
+                "dev.phoneagent.app.ui.setupx.Lookalike references dev.phoneagent.app.ui.setup",
+            ),
+            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+        )
+    }
+
+    @Test
+    fun `the activity file's Compose singletons may use the screens and the setup, another file's may not`() {
+        // Kotlin compiles a composable lambda that captures nothing into ComposableSingletons$<File>Kt.
+        val classes =
+            listOf(
+                compiled("dev/phoneagent/app/adb/BuiltinAdb", "dev/phoneagent/core/adb/AdbClient"),
+                compiled("dev/phoneagent/app/setup/SetupFacts", "dev/phoneagent/app/adb/LaunchReport"),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKt\$lambda-1\$1",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                    "dev/phoneagent/app/setup/SetupView",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$OtherKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ComposableSingletons\$MainActivityKtx",
+                    "dev/phoneagent/app/setup/SetupView",
+                ),
+                compiled(
+                    "dev/phoneagent/app/ui/chat/ComposableSingletons\$MainActivityKt",
+                    "dev/phoneagent/app/ui/setup/SetupScreenKt",
+                ),
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.ComposableSingletons\$MainActivityKtx references dev.phoneagent.app.setup",
+                "dev.phoneagent.app.ComposableSingletons\$OtherKt references dev.phoneagent.app.ui.setup",
+                "dev.phoneagent.app.ui.chat.ComposableSingletons\$MainActivityKt references dev.phoneagent.app.ui.setup",
+            ),
+            ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
+        )
+    }
+
+    @Test
+    fun `in javac output a direct use, a relay through the launch package or the screens and a constant are caught`() {
         val sources =
             mapOf(
                 "dev/phoneagent/core/adb/AdbClient.java" to
@@ -163,16 +247,38 @@ class ClassBoundariesTest {
                 "dev/phoneagent/app/ui/Constant.java" to
                     "package dev.phoneagent.app.ui;\n" +
                     "class Constant { int port = dev.phoneagent.core.adb.AdbClient.PORT; }\n",
+                "dev/phoneagent/app/setup/Steps.java" to
+                    "package dev.phoneagent.app.setup;\n" +
+                    "public class Steps { Object adb = new dev.phoneagent.app.adb.BuiltinAdb(); }\n",
+                "dev/phoneagent/app/ui/Shortcut.java" to
+                    "package dev.phoneagent.app.ui;\n" +
+                    "class Shortcut { Object steps = new dev.phoneagent.app.setup.Steps(); }\n",
+                "dev/phoneagent/app/setup/Monitor.java" to
+                    "package dev.phoneagent.app.setup;\npublic class Monitor { public void retry() {} }\n",
+                "dev/phoneagent/app/ui/setup/Screen.java" to
+                    "package dev.phoneagent.app.ui.setup;\npublic class Screen {\n" +
+                    "    private final dev.phoneagent.app.setup.Monitor monitor =\n" +
+                    "        new dev.phoneagent.app.setup.Monitor();\n" +
+                    "    public void retry() { monitor.retry(); }\n}\n",
+                "dev/phoneagent/app/MainActivity.java" to
+                    "package dev.phoneagent.app;\n" +
+                    "public class MainActivity { void tap(dev.phoneagent.app.ui.setup.Screen s) { s.retry(); } }\n",
+                // Reaches the setup's retry through the screens, naming no class of the setup.
+                "dev/phoneagent/app/adapters/screen/SetupRelay.java" to
+                    "package dev.phoneagent.app.adapters.screen;\n" +
+                    "class SetupRelay { void run(dev.phoneagent.app.ui.setup.Screen s) { s.retry(); } }\n",
             )
         val out = javac(sources)
         val classes = ClassBoundaries.read(listOf(out), emptyList())
         assertEquals(
             listOf(
                 // javac copies the constant's value but keeps its class in the constant pool.
+                "dev.phoneagent.app.adapters.screen.SetupRelay references dev.phoneagent.app.ui.setup",
                 "dev.phoneagent.app.ui.Constant references dev.phoneagent.core.adb",
                 "dev.phoneagent.app.ui.Direct references dev.phoneagent.core.adb",
                 "dev.phoneagent.app.ui.Relay references dev.phoneagent.app.adb",
                 "dev.phoneagent.app.ui.Relay references dev.phoneagent.core.adb",
+                "dev.phoneagent.app.ui.Shortcut references dev.phoneagent.app.setup",
             ),
             ClassBoundaries.violations(classes, APP_CLASS_BOUNDARIES),
         )

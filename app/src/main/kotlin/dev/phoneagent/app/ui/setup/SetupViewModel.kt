@@ -1,0 +1,70 @@
+package dev.phoneagent.app.ui.setup
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.SetupMonitor
+import dev.phoneagent.app.setup.SetupState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The setup screens' state: the phone's setup as a [SetupMonitor] made in [viewModelScope] reads
+ * it ([monitorIn]), watched while a screen shows it.
+ */
+internal class SetupViewModel(
+    monitorIn: (CoroutineScope) -> SetupMonitor,
+) : ViewModel() {
+    private val monitor = monitorIn(viewModelScope)
+
+    /** The setup now, or `null` before the first read. */
+    val state: StateFlow<SetupState?> = monitor.state
+
+    /** Reads again, for the permission, which has no callback: when a screen comes back. */
+    fun refresh() {
+        monitor.refresh()
+    }
+
+    /** The user asked for a helper launch now. */
+    fun retry() {
+        monitor.retry()
+    }
+
+    /** "Copy diagnostics" now, or `null` before the first read. */
+    fun diagnostics(): String? = monitor.diagnostics()
+
+    companion object {
+        /** Builds the view model on this phone's setup. */
+        val Factory: ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                    SetupViewModel { scope -> SetupMonitor.of(app, scope) }
+                }
+            }
+    }
+}
+
+/**
+ * Puts the diagnostics [text] on the clipboard, only there (AGENTS §6), marked sensitive from
+ * Android 13 so the system does not show it in its clipboard preview.
+ */
+internal fun copyDiagnostics(
+    context: Context,
+    text: String,
+) {
+    val clip = ClipData.newPlainText(context.getString(R.string.setup_diagnostics_label), text)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+}

@@ -1,0 +1,51 @@
+package dev.phoneagent.app.setup
+
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.adb.LaunchReport
+
+/** A phone on Android 16 with everything set up, the helper running, in a build without a background screen. */
+internal val SET_UP =
+    SetupFacts(
+        sdk = 36,
+        wifi = true,
+        wifiPending = false,
+        developerOptions = true,
+        wirelessDebugging = true,
+        notPaired = null,
+        refusals = 0,
+        helperConnected = true,
+        launch = null,
+        permissionGranted = false,
+        accessibilityListed = true,
+        accessibilityConnected = true,
+        capability = null,
+    )
+
+/** [SET_UP] with no helper connected, everything else in place. */
+internal val NO_HELPER = SET_UP.copy(helperConnected = false)
+
+internal val STEPS = SetupSteps(SetupConfig())
+
+/** The view of [step] in [facts]. */
+internal fun SetupFacts.step(step: SetupStep): StepView = STEPS.evaluate(this).steps.single { it.step == step }
+
+internal fun report(
+    kind: LaunchKind,
+    repeats: Int = 1,
+    atMs: Long = 0,
+) = LaunchReport(kind, atMs, repeats, 0)
+
+/**
+ * Checks every row of [rows] (a label, what came out, what should have) before failing, so one
+ * wrong row does not hide the others.
+ */
+internal fun <T> assertRows(rows: List<Triple<String, T, T>>) {
+    val wrong =
+        rows
+            .filter { (_, actual, expected) ->
+                actual != expected
+            }.map { (label, actual, expected) ->
+                "$label: $actual, want $expected"
+            }
+    org.junit.Assert.assertEquals(emptyList<String>(), wrong)
+}

@@ -2,28 +2,37 @@ package dev.phoneagent.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.view.WindowManager
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.setup.SetupStep
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.ui.chat.ChatTags
+import dev.phoneagent.app.ui.setup.SetupTags
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
@@ -69,6 +78,42 @@ class MainActivityTest {
             scenario.onActivity { activity -> assertFalse(activity.isFinishing) }
         }
     }
+
+    @Test
+    fun theBannerOnTheChatOpensThePhoneSetupAndBackReturnsToTheChat() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            compose.waitUntil(WAIT_MS) { exists(hasTestTag(SetupTags.BANNER)) }
+            compose.onNodeWithTag(SetupTags.BANNER).performClick()
+            compose.onNodeWithText(context.getString(R.string.setup_intro)).assertExists()
+            scenario.onActivity { activity -> activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText(context.getString(R.string.chat_empty)).assertExists()
+            scenario.onActivity { activity -> assertFalse(activity.isFinishing) }
+        }
+    }
+
+    @Test
+    fun thePhoneSetupIsATabAndReadsThePermissionAgainWhenTheAppComesBack() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.onNodeWithText(context.getString(R.string.nav_setup)).performClick()
+            val todo = context.getString(R.string.setup_status_todo)
+            // Wi-Fi is the last fact that changes by itself: once it is settled, only a refresh reads again.
+            compose.waitUntil(WAIT_MS) { exists(hasText(todo) and inCard(SetupStep.WIFI)) }
+            compose.onNodeWithTag(SetupTags.LIST).performScrollToNode(hasTestTag(SetupTags.step(SetupStep.PERMISSION)))
+            val done = hasText(context.getString(R.string.setup_status_done)) and inCard(SetupStep.PERMISSION)
+            compose.onNode(hasText(todo) and inCard(SetupStep.PERMISSION)).assertExists()
+            shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
+            compose.waitForIdle()
+            compose.onNode(done).assertDoesNotExist()
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(WAIT_MS) { exists(done) }
+        }
+    }
+
+    private fun inCard(step: SetupStep) = hasAnyAncestor(hasTestTag(SetupTags.step(step)))
+
+    private fun exists(matcher: SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun backFromTheChatLeavesTheApp() {

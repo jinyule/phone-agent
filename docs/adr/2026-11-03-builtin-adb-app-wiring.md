@@ -22,7 +22,7 @@
 
 ## 决定
 
-1. **只在 Android 12（API 31）及以上提供内置 ADB。** 配对要的 TLS 1.3 exporter 在 Android 上只有 `android.net.ssl.SSLSockets.exportKeyingMaterial`，它从 API 31 才有（`SSLSockets` 类本身从 29 就有）。Android 11 走兜底：Shizuku 或 USB 脚本。`BuiltinAdb` 标了 `@RequiresApi(S)`，调用方先判断 `SDK_INT`。
+1. **只在 Android 12（API 31）及以上提供内置 ADB。** 配对要的 TLS 1.3 exporter 在 Android 上只有 `android.net.ssl.SSLSockets.exportKeyingMaterial`，它从 API 31 才有（`SSLSockets` 类本身从 29 就有）。Android 11 走兜底：Shizuku 或 USB 脚本（已被 2026-11-14-onboarding 决定 4 修订：M2 不做 Shizuku）。`BuiltinAdb` 标了 `@RequiresApi(S)`，调用方先判断 `SDK_INT`。
 2. **身份私钥封存在 App 私有存储里。** PKCS#8 私钥用 AndroidKeyStore 里的 AES-256-GCM 密钥加密（别名 `phoneagent_adb_key_wrap`），写进 `noBackupFilesDir/adb/adbkey.sealed`：
    - 文件格式是一个格式字节加上 IV 和密文，经 AtomicFile 写入；
    - 只有确定打不开的才当作不可用，`AdbIdentity.loadOrCreate` 会换新身份并报 `REPLACED`。确定打不开的有三种，各打一行 Log.w，只说是哪一种，不带文件内容和异常：
@@ -70,7 +70,7 @@
 
 - **Android 11 上反射调用 Conscrypt 的隐藏 exporter**：
   - 要用非 SDK 接口，受 hidden API 限制，版本之间也不稳定；
-  - Android 11 的用户可以走 Shizuku 或 USB 脚本；
+  - Android 11 的用户可以走 Shizuku 或 USB 脚本（已被 2026-11-14-onboarding 决定 4 修订：M2 不做 Shizuku）；
   - 所以不选。
 - **私钥明文放在 `noBackupFilesDir`**：
   - 只有 App 自己读得到，但 core 的 `AdbKeyStore` 约定要求宿主加密存放；

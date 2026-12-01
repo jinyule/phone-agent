@@ -1,0 +1,156 @@
+package dev.phoneagent.app.ui.setup
+
+import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.provider.Settings
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.R
+import dev.phoneagent.app.adb.LaunchKind
+import dev.phoneagent.app.setup.FactSource
+import dev.phoneagent.app.setup.LaunchMark
+import dev.phoneagent.app.setup.NO_HELPER
+import dev.phoneagent.app.setup.SetupAction
+import dev.phoneagent.app.setup.SetupConfig
+import dev.phoneagent.app.setup.SetupFacts
+import dev.phoneagent.app.setup.SetupMonitor
+import dev.phoneagent.app.setup.SetupStep
+import dev.phoneagent.app.setup.report
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.Executor
+
+/** The setup page over a view model: what its buttons and "copy diagnostics" do. */
+@RunWith(AndroidJUnit4::class)
+class SetupDestinationTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    private class FakeSource(
+        var facts: SetupFacts,
+    ) : FactSource {
+        var reads = 0
+
+        override fun read(): SetupFacts {
+            reads++
+            return facts
+        }
+
+        override fun launches(): LaunchMark = LaunchMark(facts.launch, 0)
+
+        override val changes: Flow<Unit> = MutableSharedFlow()
+    }
+
+    private val source = FakeSource(NO_HELPER.copy(launch = report(LaunchKind.NO_CONNECTION)))
+    private var launches = 0
+
+    /** Runs the monitor's reads where they are asked for, so the page has them at once. */
+    private val inline = Executor(Runnable::run).asCoroutineDispatcher()
+
+    private val viewModel =
+        SetupViewModel { scope ->
+            SetupMonitor(source, scope, inline, SetupConfig(), { launches++ }, { "diagnostics ${it.facts.sdk}" })
+        }
+
+    private fun show() {
+        compose.setContent { SetupDestination(viewModel) }
+        compose.waitForIdle()
+    }
+
+    private fun scrollTo(tag: String) {
+        compose.onNodeWithTag(SetupTags.LIST).performScrollToNode(hasTestTag(tag))
+    }
+
+    @Test
+    fun `retry asks the monitor for a launch`() {
+        show()
+        val retry = SetupTags.action(SetupStep.HELPER, SetupAction.RETRY_LAUNCH)
+        scrollTo(retry)
+        compose.onNodeWithTag(retry).performClick()
+        compose.waitForIdle()
+        assertEquals(1, launches)
+    }
+
+    @Test
+    fun `a settings button opens that settings page`() {
+        show()
+        val open = SetupTags.action(SetupStep.HELPER, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        scrollTo(open)
+        compose.onNodeWithTag(open).performClick()
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(Settings.ACTION_SETTINGS, started.action)
+        assertEquals(0, launches)
+    }
+
+    @Test
+    fun `a settings button whose page cannot be opened at all says so`() {
+        shadowOf(app).checkActivities(true)
+        show()
+        val open = SetupTags.action(SetupStep.HELPER, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        scrollTo(open)
+        compose.onNodeWithTag(open).performClick()
+        assertEquals(app.getString(R.string.setup_settings_unavailable), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `copy diagnostics puts them on the clipboard, marked sensitive, and says so`() {
+        show()
+        scrollTo(SetupTags.COPY)
+        compose.onNodeWithTag(SetupTags.COPY).performClick()
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("diagnostics 36", clip.getItemAt(0).text.toString())
+        assertEquals(app.getString(R.string.setup_diagnostics_label), clip.description.label.toString())
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        scrollTo(SetupTags.COPY)
+        compose.onNodeWithText(app.getString(R.string.setup_diagnostics_copied)).assertExists()
+    }
+
+    @Test
+    fun `a card's copy diagnostics copies just what the page's own does`() {
+        source.facts = NO_HELPER.copy(launch = report(LaunchKind.NO_NONCE))
+        show()
+        val card = SetupTags.action(SetupStep.HELPER, SetupAction.COPY_DIAGNOSTICS)
+        scrollTo(card)
+        compose.onNodeWithTag(card).performClick()
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        val fromCard = clipboard.primaryClip!!
+        scrollTo(SetupTags.COPY)
+        compose.onNodeWithText(app.getString(R.string.setup_diagnostics_copied)).assertExists()
+        clipboard.clearPrimaryClip()
+        compose.onNodeWithTag(SetupTags.COPY).performClick()
+        val fromPage = clipboard.primaryClip!!
+        assertEquals("diagnostics 36", fromCard.getItemAt(0).text.toString())
+        assertEquals(fromPage.getItemAt(0).text.toString(), fromCard.getItemAt(0).text.toString())
+        assertEquals(fromPage.description.label.toString(), fromCard.description.label.toString())
+        assertTrue(fromCard.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        assertEquals(0, launches)
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test
+    fun `a refresh reads the facts again`() {
+        show()
+        val before = source.reads
+        viewModel.refresh()
+        compose.waitForIdle()
+        assertEquals(before + 1, source.reads)
+    }
+}

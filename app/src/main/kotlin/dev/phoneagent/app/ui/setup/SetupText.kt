@@ -1,0 +1,88 @@
+package dev.phoneagent.app.ui.setup
+
+import androidx.annotation.StringRes
+import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.SetupAction
+import dev.phoneagent.app.setup.SetupIssue
+import dev.phoneagent.app.setup.SetupMode
+import dev.phoneagent.app.setup.SetupStep
+import dev.phoneagent.app.setup.StepStatus
+
+/** The setup screen's words (design §8.1): the shell-uid helper is the "enhanced service" here. */
+@StringRes
+internal fun stepTitle(step: SetupStep): Int =
+    when (step) {
+        SetupStep.WIFI -> R.string.setup_step_wifi
+        SetupStep.DEVELOPER_OPTIONS -> R.string.setup_step_developer_options
+        SetupStep.WIRELESS_DEBUGGING -> R.string.setup_step_wireless_debugging
+        SetupStep.PAIRING -> R.string.setup_step_pairing
+        SetupStep.HELPER -> R.string.setup_step_helper
+        SetupStep.PERMISSION -> R.string.setup_step_permission
+        SetupStep.ACCESSIBILITY -> R.string.setup_step_accessibility
+        SetupStep.BACKGROUND_SCREEN -> R.string.setup_step_background_screen
+    }
+
+/** How [status] reads, or `null` for a step that is not shown. */
+@StringRes
+internal fun statusText(status: StepStatus): Int? =
+    when (status) {
+        StepStatus.DONE -> R.string.setup_status_done
+        StepStatus.TODO -> R.string.setup_status_todo
+        StepStatus.WORKING -> R.string.setup_status_working
+        StepStatus.UNKNOWN -> R.string.setup_status_unknown
+        StepStatus.NOT_NEEDED -> null
+    }
+
+@StringRes
+internal fun issueText(issue: SetupIssue): Int = ISSUE_TEXT.getValue(issue)
+
+@StringRes
+internal fun actionText(action: SetupAction): Int =
+    when (action) {
+        SetupAction.OPEN_WIFI_SETTINGS -> R.string.setup_action_wifi
+        SetupAction.OPEN_DEVICE_INFO -> R.string.setup_action_device_info
+        SetupAction.OPEN_DEVELOPER_OPTIONS -> R.string.setup_action_developer_options
+        SetupAction.OPEN_ACCESSIBILITY_SETTINGS -> R.string.setup_action_accessibility
+        SetupAction.OPEN_APP_INFO -> R.string.setup_action_app_info
+        SetupAction.RETRY_LAUNCH -> R.string.setup_action_retry
+        SetupAction.COPY_DIAGNOSTICS -> R.string.setup_copy_diagnostics
+    }
+
+@StringRes
+internal fun modeText(mode: SetupMode): Int =
+    when (mode) {
+        SetupMode.BACKGROUND_SCREEN -> R.string.setup_mode_background_screen
+        SetupMode.MAIN_SCREEN -> R.string.setup_mode_main_screen
+    }
+
+/** Every issue's text; a map, as a `when` over all of them is too long a method for detekt. */
+private val ISSUE_TEXT: Map<SetupIssue, Int> =
+    mapOf(
+        SetupIssue.NO_WIFI to R.string.setup_issue_no_wifi,
+        SetupIssue.DEVELOPER_OPTIONS_OFF to R.string.setup_issue_developer_options_off,
+        SetupIssue.WIRELESS_DEBUGGING_OFF to R.string.setup_issue_wireless_debugging_off,
+        SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to R.string.setup_issue_wireless_debugging_unreadable,
+        SetupIssue.NOT_PAIRED to R.string.setup_issue_not_paired,
+        SetupIssue.IDENTITY_REPLACED to R.string.setup_issue_identity_replaced,
+        SetupIssue.UNAUTHORIZED_RETRYING to R.string.setup_issue_unauthorized_retrying,
+        SetupIssue.UNAUTHORIZED_RETRY to R.string.setup_issue_unauthorized_retry,
+        SetupIssue.UNAUTHORIZED_PERSISTENT to R.string.setup_issue_unauthorized_persistent,
+        SetupIssue.HELPER_STOPPED to R.string.setup_issue_helper_stopped,
+        SetupIssue.NO_CONNECTION to R.string.setup_issue_no_connection,
+        SetupIssue.CONNECTION_ERROR to R.string.setup_issue_connection_error,
+        SetupIssue.NO_NONCE to R.string.setup_issue_no_nonce,
+        SetupIssue.COMMAND_TOO_LONG to R.string.setup_issue_command_too_long,
+        SetupIssue.COMMAND_REFUSED to R.string.setup_issue_command_refused,
+        SetupIssue.COMMAND_UNFINISHED to R.string.setup_issue_command_unfinished,
+        SetupIssue.COMMAND_EXIT_STATUS to R.string.setup_issue_command_exit_status,
+        SetupIssue.NO_HANDOFF to R.string.setup_issue_no_handoff,
+        SetupIssue.TOO_MANY_EARLY_EXITS to R.string.setup_issue_too_many_early_exits,
+        SetupIssue.IDENTITY_UNREADABLE to R.string.setup_issue_identity_unreadable,
+        SetupIssue.UNEXPECTED_FAILURE to R.string.setup_issue_unexpected_failure,
+        SetupIssue.PERMISSION_MISSING to R.string.setup_issue_permission_missing,
+        SetupIssue.ACCESSIBILITY_OFF to R.string.setup_issue_accessibility_off,
+        SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to R.string.setup_issue_accessibility_off_restricted,
+        SetupIssue.ACCESSIBILITY_NOT_BOUND to R.string.setup_issue_accessibility_not_bound,
+        SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to R.string.setup_issue_background_screen_unavailable,
+        SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED to R.string.setup_issue_background_screen_unavailable,
+    )

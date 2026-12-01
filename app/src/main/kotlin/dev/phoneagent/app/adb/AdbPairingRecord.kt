@@ -9,6 +9,9 @@ import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortCache
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
+import java.util.WeakHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Why no pairing is on record ([AdbPairingRecord.notPaired]). */
 internal enum class NotPairedReason {
@@ -24,9 +27,12 @@ internal enum class NotPairedReason {
 
 /**
  * What the built-in adb client remembers between processes, in [prefs]: whether the current
- * identity is paired and, when not, why, and the fingerprint of the identity that paired; whether
- * adbd refused it the last time; and the port a helper last handed off through. All are written
- * with `apply`: a lost write only makes the next search longer, or asks for one pairing more.
+ * identity is paired and, when not, why, and the fingerprint of the identity that paired; how many
+ * times in a row adbd refused it; and the port a helper last handed off through. All are written
+ * with `apply`: a write lost with the process only makes the next search longer, asks for one
+ * pairing more, or counts one refusal less. Each change reads what it changes and writes it under
+ * one lock per [prefs], which every record on them shares: the preferences make a single read or
+ * `apply` safe, not the two together, and a search, a launch and a pairing may end at once.
  *
  * Anything on this device can pose as adbd (ADR 2026-11-03-adb-trust-model), so nothing it can
  * answer is taken as final: a refusal keeps the pairing, and a port is cached only after a helper,
@@ -35,6 +41,8 @@ internal enum class NotPairedReason {
 internal class AdbPairingRecord(
     private val prefs: SharedPreferences,
 ) {
+    private val lock: ReentrantLock = changeLockOf(prefs)
+
     /** Whether a pairing succeeded with the current identity. */
     val isPaired: Boolean get() = prefs.getBoolean(KEY_PAIRED, false)
 
@@ -50,10 +58,25 @@ internal class AdbPairingRecord(
         }
 
     /**
-     * Whether a search ended on UNAUTHORIZED, with no launch connecting and no pairing succeeding
-     * since. Searches that fail otherwise say nothing about our key and leave it.
+     * How many searches in a row ended on UNAUTHORIZED, with no launch connecting and no pairing
+     * succeeding since: 0 when none did. Searches that fail otherwise say nothing about our key and
+     * leave it. Kept across processes, where a launch report's run starts over (design §8.2).
      */
-    val lastRefused: Boolean get() = prefs.getBoolean(KEY_REFUSED, false)
+    val refusals: Int get() = prefs.getInt(KEY_REFUSALS, 0)
+
+    /** Whether the last search ended on UNAUTHORIZED, with nothing connecting since: [refusals] > 0. */
+    val lastRefused: Boolean get() = refusals > 0
+
+    /**
+     * Calls [changed] after each change written to the record (on the main thread), until the
+     * result is closed. The result holds the listener, which the preferences hold only weakly: it
+     * stops when the result is no longer reachable.
+     */
+    fun addListener(changed: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changed() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     /**
      * The cache `AdbConnectPort` reads; what it saves there (its first connection) is dropped, since
@@ -78,29 +101,31 @@ internal class AdbPairingRecord(
     fun identityLoaded(
         origin: IdentityLoad.Origin,
         fingerprint: String,
-    ) {
-        if (!isPaired) return
-        val paired = prefs.getString(KEY_FINGERPRINT, null)
-        val other = paired != null && paired != fingerprint
-        if (origin == IdentityLoad.Origin.STORED && !other) return
-        Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
-        prefs.edit {
-            putBoolean(KEY_PAIRED, false)
-            putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
+    ): Unit =
+        lock.withLock {
+            if (!isPaired) return
+            val paired = prefs.getString(KEY_FINGERPRINT, null)
+            val other = paired != null && paired != fingerprint
+            if (origin == IdentityLoad.Origin.STORED && !other) return
+            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
+            prefs.edit {
+                putBoolean(KEY_PAIRED, false)
+                putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
+            }
         }
-    }
 
     /** A pairing with the identity of [fingerprint] ended as [result]; success records it. */
     fun pairingEnded(
         result: PairingResult,
         fingerprint: String,
     ) {
-        if (result is PairingResult.Paired) {
+        if (result !is PairingResult.Paired) return
+        lock.withLock {
             prefs.edit {
                 putBoolean(KEY_PAIRED, true)
                 putString(KEY_FINGERPRINT, fingerprint)
                 remove(KEY_NOT_PAIRED)
-                putBoolean(KEY_REFUSED, false)
+                putRefusals(0)
             }
         }
     }
@@ -111,10 +136,12 @@ internal class AdbPairingRecord(
      * as adbd may hold it, and each later search would wait on it first. The next search then asks
      * mDNS and the scan; a port connected to is cached only by a handoff ([connectionEnded]).
      */
-    fun searchEnded(result: PortSearchResult) =
-        when (result) {
-            is PortSearchResult.Connected -> connectedThrough(result.source)
-            is PortSearchResult.Failed -> failed(result)
+    fun searchEnded(result: PortSearchResult): Unit =
+        lock.withLock {
+            when (result) {
+                is PortSearchResult.Connected -> connectedThrough(result.source)
+                is PortSearchResult.Failed -> failed(result)
+            }
         }
 
     /**
@@ -129,7 +156,7 @@ internal class AdbPairingRecord(
      * A failed search: one that tried the cached port forgets it. One that ended on UNAUTHORIZED
      * (already tried twice by `AdbConnectPort`): adbd no longer knows our key, or something posing
      * as adbd answered first. The pairing is kept and the next request tries again; the refusal is
-     * recorded, and the cached port is forgotten too.
+     * counted, and the cached port is forgotten too.
      */
     private fun failed(failed: PortSearchResult.Failed) {
         val cached = portCache.load()
@@ -138,7 +165,7 @@ internal class AdbPairingRecord(
         if (refused) Log.w(TAG, "adbd refused our key twice; the pairing is kept")
         if (triedCached || refused) {
             prefs.edit {
-                if (refused) putBoolean(KEY_REFUSED, true)
+                if (refused) putRefusals(refusals + 1)
                 remove(KEY_PORT)
             }
         }
@@ -146,35 +173,56 @@ internal class AdbPairingRecord(
 
     /**
      * A launch on a connection to [port] ended with [outcome]: something took our key, so the
-     * refusal is cleared. A handoff caches [port]; no handoff, or a command that failed, forgets the
+     * refusals start over. A handoff caches [port]; no handoff, or a command that failed, forgets the
      * cached port (something posing as adbd may hold it), so the next search asks mDNS and the
      * scan. Other outcomes leave the cache.
      */
     fun connectionEnded(
         port: Int,
         outcome: LaunchOutcome,
-    ) {
-        prefs.edit {
-            putBoolean(KEY_REFUSED, false)
-            when (outcome) {
-                is LaunchOutcome.Launched -> putInt(KEY_PORT, port)
+    ): Unit =
+        lock.withLock {
+            prefs.edit {
+                putRefusals(0)
+                when (outcome) {
+                    is LaunchOutcome.Launched -> putInt(KEY_PORT, port)
 
-                is LaunchOutcome.NoHandoff, is LaunchOutcome.CommandFailed -> remove(KEY_PORT)
+                    is LaunchOutcome.NoHandoff, is LaunchOutcome.CommandFailed -> remove(KEY_PORT)
 
-                // The first two handed nothing to the endpoint; the rest never come from a connection.
-                LaunchOutcome.AlreadyConnected, is LaunchOutcome.NoNonce, is LaunchOutcome.NotPaired,
-                LaunchOutcome.WirelessDebuggingOff, LaunchOutcome.Unauthorized, is LaunchOutcome.NoConnection,
-                is LaunchOutcome.TooManyEarlyExits,
-                -> Unit
+                    // The first two handed nothing to the endpoint; the rest never come from a connection.
+                    LaunchOutcome.AlreadyConnected, is LaunchOutcome.NoNonce, is LaunchOutcome.NotPaired,
+                    LaunchOutcome.WirelessDebuggingOff, LaunchOutcome.Unauthorized, is LaunchOutcome.NoConnection,
+                    is LaunchOutcome.TooManyEarlyExits,
+                    -> Unit
+                }
             }
         }
-    }
+}
+
+/**
+ * The lock of each preferences instance a record was made on. A context hands out one instance per
+ * preferences file in a process, so every record on the same file shares one lock. Weak keys: an
+ * entry goes once nothing holds its preferences any more.
+ */
+private val changeLocks = WeakHashMap<SharedPreferences, ReentrantLock>()
+
+private fun changeLockOf(prefs: SharedPreferences): ReentrantLock =
+    synchronized(changeLocks) { changeLocks.getOrPut(prefs) { ReentrantLock() } }
+
+/**
+ * Records [count] refusals in a row, none as no entry. The boolean that builds before the count
+ * kept (never released) is dropped here, not read.
+ */
+private fun SharedPreferences.Editor.putRefusals(count: Int) {
+    if (count == 0) remove(KEY_REFUSALS) else putInt(KEY_REFUSALS, count)
+    remove(KEY_REFUSED_BEFORE)
 }
 
 private const val TAG = "PhoneAgentBuiltinAdb"
 private const val KEY_PAIRED = "paired"
 private const val KEY_NOT_PAIRED = "not_paired"
 private const val KEY_FINGERPRINT = "fingerprint"
-private const val KEY_REFUSED = "refused"
+private const val KEY_REFUSALS = "refusals"
+private const val KEY_REFUSED_BEFORE = "refused"
 private const val KEY_PORT = "port"
 private const val MAX_PORT = 65_535

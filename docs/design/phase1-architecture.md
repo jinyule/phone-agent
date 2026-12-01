@@ -20,7 +20,7 @@
 |---|---|---|---|
 | D1 | **路线 A**：原生 Kotlin，自研 AgentCore，模型走云 API | 普通用户需要冷启动快、包体小；loop 要能针对 GUI 定制；不需要端侧 Linux | Mika |
 | D2 | 系统要求：**后台屏要求 Android 14+（API 34）**；minSdk 30，11–13 只提供"主屏模式"；只出 arm64-v8a 包（开发期另出 x86_64 给模拟器） | 14+ 才有 `OWN_FOCUS`，后台屏不抢用户的焦点和键盘；11+ 才有无线调试 | 三家共识 |
-| D3 | **特权通道：内置无线 ADB 客户端 → `app_process` 拉起 shell 助手**。已装 Shizuku 的用户可选 Shizuku；开发者可用 USB 启动脚本兜底 | 普通用户不必额外安装 Shizuku；配对一次，之后可以自动重开无线调试 | Mika（自研）/ dsh-Go（libadb） |
+| D3 | **特权通道：内置无线 ADB 客户端 → `app_process` 拉起 shell 助手**。开发者可用 USB 启动脚本兜底。Shizuku 不在 M2 范围，M3 以后再评估（`docs/adr/2026-11-14-onboarding.md` 决定 4） | 普通用户不必额外安装 Shizuku；配对一次，之后可以自动重开无线调试 | Mika（自研）/ dsh-Go（libadb） |
 | D4 | **无障碍服务由助手自动开启**：助手先 `pm grant WRITE_SECURE_SETTINGS`，App 再写 `enabled_accessibility_services` | 侧载 App 手动开无障碍，常被"受限制的设置"拦下；这样 onboarding 只剩"配对无线调试"一个手动步骤 | Mika |
 | D5 | **后台虚拟屏是默认操作面**；主屏模式用于降级（API &lt; 34、特权未就绪），或用户选"在我眼前做" | 产品要求 | 三家共识配方 |
 | D6 | 感知：无障碍树为主；ML Kit OCR 兜底；截图自适应附带，画 SoM 编号框；VLM 定位放到 M4 | 成本与可靠性的平衡 | 三家共识 |
@@ -60,7 +60,7 @@ phone-agent/
 │   protocol/    MCP / JSON-RPC 类型
 │   testFixtures FakeChatModel、ScriptedScreen、ReplayChatModel/ReplayScreen、金样工具
 ├─ privileged/   shell 助手：PrivilegedCore + HelperMain（经 app_process 加载，依赖尽量少）
-│                与传输无关：同一份 Core 由 Binder 交接，或作为 Shizuku UserService 运行
+│                与传输无关：同一份 Core 由 Binder 交接，或作为 Shizuku UserService 运行（M2 不做）
 ├─ app/          Android 宿主
 │   ui/          Compose：对话、轨迹、审批卡、接管、设置、onboarding 向导
 │   task/        进程里唯一的 TaskController：建会话、发命令、停止与继续；对话视图由日志记录折叠而成
@@ -98,7 +98,7 @@ phone-agent/
 │ App 死后不退出：超时后 releaseAll（释放屏、解除静音），等 App 回来重新交接     │
 └───────────────▲─────────────────────────────────────────────────────────────┘
                 │ 拉起方式：① 内置 ADB 客户端（Android 12+）经 adbd 的 shell,v2（没有时用 exec:）服务
-                │          ② Shizuku UserService  ③ 开发者在 USB 下运行启动脚本
+                │          ② Shizuku UserService（M2 不做）  ③ 开发者在 USB 下运行启动脚本
 ```
 
 **App 侧的任务**（M1，主屏模式）：
@@ -755,7 +755,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
         ⑤ 助手交接 Binder → grantSelf(WRITE_SECURE_SETTINGS)
         ⑥ 自动开启无障碍服务 → 能力探针（建小屏 + 注入一次无害点击）
         ⑦ 完成（失败时指出最可能要回去重做的一步）
-     → 兜底：已装 Shizuku → 走 Shizuku；有电脑 → USB 启动脚本
+     → 兜底：有电脑 → USB 启动脚本；Android 11 或没有无线调试 → 手动开无障碍，用主屏模式
 ```
 
 **断线恢复**：重启手机或换 Wi-Fi 后，系统会关掉无线调试。这时：
@@ -772,29 +772,39 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - **扫描只传回环地址** `127.0.0.1`：adbd 监听所有地址（AOSP `adb_wifi.cpp`），回环一定能连上，探测也不会发到局域网上。
 - **UNAUTHORIZED 是"可能未授权"**：TLS 握手刚完成时对端断开，和 adbd 拒绝我们的密钥分不清。所以：
   - 对同一个端点先重试一次（`AdbConnectPort` 已经这样做）；
-  - 仍然是 UNAUTHORIZED，才报 `Unauthorized`。本机进程也能这样回答，所以只记下"上次被拒"，配对保留；持续被拒时才请用户重新配对（`docs/adr/2026-11-03-adb-trust-model.md`）。
+  - 仍然是 UNAUTHORIZED，才报 `Unauthorized`。本机进程也能这样回答，所以只记下连续被拒的次数，配对保留；持续被拒时才请用户重新配对（`docs/adr/2026-11-03-adb-trust-model.md`）。
 
   我们自己的 TLS 栈按类型认出的错误（例如 bad_record_mac）算 TLS，不算 UNAUTHORIZED。对端发来的 alert 不在此列，但有时类型也是 `SSLProtocolException`，只能靠消息认出来：
   - Android 上 Conscrypt 收到任何 alert 都报成 `SSLProtocolException`（实测未配对的 key 收到 `SSLV3_ALERT_CERTIFICATE_UNKNOWN`）。认法是 BoringSSL 的原因：`SSLV3_*` / `TLSV1_*`（Android 12 起都是 `SSLV3_ALERT_*` / `TLSV1_ALERT_*`；Android 11 的表里 1110–1116 没有 `ALERT_`，例如 `TLSV1_CERTIFICATE_REQUIRED`），名字表里没有的写成 `SSL routines:OPENSSL_internal:reason(1NNN)`（例如 missing_extension 是 `reason(1109)`）。BoringSSL 自己的原因没有以这两个前缀开头的。不按原因码的数值判断：BoringSSL 自己的原因也有 1000 以上的（1122 `PAKE_AND_KEY_SHARE_NOT_ALLOWED`）。
   - JDK 收到 unexpected_message 或不认识的编号时报成 `SSLProtocolException`，消息里是 `Received fatal alert: ` / `Unknown alert description (`。
 
 **App 侧接线**（`app.adb`，取舍见 `docs/adr/2026-11-03-builtin-adb-app-wiring.md`）：
-- 需要 Android 12（API 31）：配对要用的 TLS exporter 只有 `SSLSockets.exportKeyingMaterial`，从 API 31 才有。Android 11 走兜底（Shizuku / USB 脚本）。
+- 需要 Android 12（API 31）：配对要用的 TLS exporter 只有 `SSLSockets.exportKeyingMaterial`，从 API 31 才有。Android 11 走兜底（USB 脚本，或手动开无障碍用主屏模式）。
 - 身份私钥用 AndroidKeyStore 里的 AES-256-GCM 密钥封存，放在 `noBackupFilesDir`。确定打不开（封存密钥丢了，例如清除凭据；密文认证不过；格式不对或空文件）才换新身份，要求重新配对，拉起报 `NotPaired(IDENTITY_REPLACED)`；Keystore 一时的失败只让这一次读失败，不换身份；只有用户主动配对时，读不出的旧身份会被改名留底、换成新身份。
-- 配对记录、"上次被拒"和端口缓存放在 SharedPreferences 里。新身份会清掉配对记录，在用户重新配对之前不再自动拉起（配对时记下身份指纹，加载时比对，所以换身份和清记录之间进程死了也认得出来）；两次 UNAUTHORIZED 只记下"上次被拒"，配对保留，下一次请求照样去连。端口缓存只在交接成功以后写；搜索试过缓存端口而没有在它上面连上就清掉，在它上面连上以后 `NoHandoff`、`CommandFailed` 也清掉，下一次搜索回到 mDNS 和扫描。重新配对成功以后，本进程立即请求一次拉起（`HelperAutoLaunch.startIfPaired`，仍受最小间隔约束），不用等进程重启。
+- 配对记录、连续被拒的次数和端口缓存放在 SharedPreferences 里。新身份会清掉配对记录，在用户重新配对之前不再自动拉起（配对时记下身份指纹，加载时比对，所以换身份和清记录之间进程死了也认得出来）；两次 UNAUTHORIZED 只把连续被拒的次数加一（`AdbPairingRecord.refusals`，有拉起连上或重新配对成功就清零），配对保留，下一次请求照样去连。端口缓存只在交接成功以后写；搜索试过缓存端口而没有在它上面连上就清掉，在它上面连上以后 `NoHandoff`、`CommandFailed` 也清掉，下一次搜索回到 mDNS 和扫描。重新配对成功以后，本进程立即请求一次拉起（`HelperAutoLaunch.startIfPaired`，仍受最小间隔约束），不用等进程重启。
 - 自动拉起（`HelperAutoLaunch`，只在已配对时开启）：
   - 进程启动时先等孤儿助手续接 `orphanResumeMs`（默认 5 s），之后还没连上才拉起；
   - 状态变成 NeedsLaunch（助手死了，或被判过期）就拉起，在协程里执行，不在监听者里；
   - 两次拉起的开始时间至少相隔 `minLaunchIntervalMs`（默认 10 s）；失败只记日志，等下一次请求。
   - 助手交接以后 `earlyExitWindowMs`（默认 30 s）之内就死，算一次早退。连续早退时，拉起间隔按 `earlyExitBackoffMs` 拉长（默认 10 s → 30 s → 2 min）；连续早退达到 `maxEarlyExits`（默认 5 次）就不再自己拉起，每次请求记成 `LaunchOutcome.TooManyEarlyExits`。有助手活过窗口、重新配对、进程重启，计数都清零。正在等间隔的拉起，在助手状态变化和重新配对时醒来，重新看上限、计数和间隔，所以等待期间到了上限就不再拉，重新配对以后按清零后的间隔拉。
 - 拉起命令和 `scripts/start-helper.sh` 同形，口令只走 stdin。
+- 每次拉起的结果发布在 `HelperAutoLaunch.reports`（`LaunchReport`：结果的种类、时间、同种结果连续几次、早退次数），读身份时的 IOException 也算一种（`IDENTITY_UNREADABLE`），拉起时抛出的其他异常（取消除外）也算一种（`UNEXPECTED_FAILURE`，日志只记异常的类名，不记 message）。到了早退上限，每次请求报一次 `TOO_MANY_EARLY_EXITS`；`HelperAutoLaunch.retryNow` 是用户的"重试"：清零早退计数，重新拉起。每一轮拉起结束（不论怎样结束，也不论有没有出报告）都计入 `HelperAutoLaunch.rounds`；设置页按了"重试"以后，等到出新报告、又有一轮结束或者助手连上，才不再显示"正在重试"。
+- `Application.onCreate` 不在主线程上读配对记录和身份：`startIfPaired` 在后台线程执行。
+- 设置界面（`app.setup`、`ui.setup`，WP15；取舍见 `docs/adr/2026-11-14-onboarding.md`）：
+  - `SetupSteps` 是纯函数，从系统现状（`SetupFacts`）推出每一步的状态，不存"走到第几步"。Android 14 起走完整路径；14 以下只看无障碍，用主屏模式。
+  - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，配对记录用它那份 SharedPreferences 的变化监听（监听者由 flow 强引用：SharedPreferences 只弱引用它），助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。读现状或者注册监听时抛了异常（取消除外），只记异常的类名，状态保持原样：读失败的，下一次变化或刷新再读；注册失败的（已经注册的会先注销），下一次刷新或者重新进入界面时再注册。
+  - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页、重试拉起，或者复制诊断信息（只能反馈的卡片上也有这个按钮）。设置页解析不到、或者启动时抛 ActivityNotFoundException 或 SecurityException，就退回设置首页；首页也打不开时，提示用户自己打开设置。
+  - "复制诊断信息"只放枚举名、版本号，以及含义固定的计数、相对秒数和布尔值；不放自由文本、码、端口、地址、名字。只进剪贴板。
+  - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；来自 `app.setup` 及其子包以外的引用，只能来自 `ui.setup` 和 `MainActivity`；来自 `ui.setup` 及其子包以外的引用，只能来自 `MainActivity`（类边界怎样认这几个类，见 ADR）。
 - App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），扫描时退回 30000..65535，覆盖 Linux 默认的 32768..60999。
 - 已知限制：
   - 缓存状态的 App 进程会被系统冻结（cached apps freezer），冻结期间收不到助手的死亡通知，重新拉起要等进程下次运行；
   - 无线调试从关到开，不会触发拉起。断线恢复里的重新拉起要由设置向导或 TaskService 触发（WP15）。
   - 到了早退上限以后，只有重新配对、进程重启，或者别的途径拉起的助手活过窗口，才会恢复自动拉起。
   - 本机冒充 adbd 的进程排在真 adbd 前面时（mDNS 先报它，或者扫描先碰到它），每一轮拉起都会报 `Unauthorized`；配对不会因此清掉，它停下或被卸载以后就恢复。抢占端口缓存最多拖住一次拉起。窗口的细节见 `docs/adr/2026-11-03-adb-trust-model.md`，按公钥做 TOFU 留给 WP15。
-  - 拉起结果（`TooManyEarlyExits`、`Unauthorized`、`NotPaired` 的原因）和"上次被拒"现在只进日志或 SharedPreferences，要由 WP15 接到界面上。
+  - 设置页（WP15 A 段）只显示拉起结果和连续被拒的次数（跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对），还不能在 App 里配对、授权和开无障碍（WP15 B 段）。
+  - 按 AOSP 源码（`AdbDebuggingManager`），无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期（默认 7 天）。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉密钥，拉起持续报 `Unauthorized`，"每天连一次"也续不上。打开"停用 adb 授权超时功能"可以避免。这一条待实测（WP15 B 段）。
+  - Android 12、13 上"默认手动开无障碍"的路径只有单测，没有设备验证。
 
 ### 7.2 一步执行
 
@@ -924,7 +934,7 @@ TaskRuntime 循环（每个 step，对应 §3.8 的拦截点）：
 |---|---|
 | 隐藏 API 反射跨版本、跨 ROM 失效（`createVirtualDisplay` flags、`setDisplayImePolicy`、`injectInputEvent`、`moveRootTaskToDisplay`、`startActivityAsUser`） | 每项都有能力探针和软降级（如退回 `am start --display`、`input -d`）；失败原因回传给模型和体检页；ROM 矩阵回归 |
 | 国产 ROM 杀后台、限制后台弹出界面 | 前台服务 + 厂商设置跳转表 + 体检页；助手进程独立存活 |
-| 无线调试在部分 ROM 上缺失或行为不同 | USB 启动脚本兜底；Shizuku 兜底；向导识别"系统没有无线调试"并给替代方案 |
+| 无线调试在部分 ROM 上缺失或行为不同 | USB 启动脚本兜底；向导识别"系统没有无线调试"并给替代方案（Shizuku 兜底 M2 不做） |
 | 第三方 App 风控、封号 | 人类化节奏、限流识别后停下、默认标准档、免责声明 |
 | 提示词注入 | 安全规则放在 PolicyEngine；不提供任意 shell 工具；untrusted 包裹 |
 | 借鉴代码的许可 | 只从 Apache-2.0 项目（Mika、DSH-Android）引入代码，保留 NOTICE；不复用 dsh-Go 的手机操控代码 |

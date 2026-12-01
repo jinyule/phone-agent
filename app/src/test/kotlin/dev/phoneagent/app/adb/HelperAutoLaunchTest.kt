@@ -39,7 +39,7 @@ class HelperAutoLaunchTest {
     private var launchMs = 0L
     private var inListener = false
     private var launchedInListener = false
-    private var failNext: Exception? = null
+    private var failNext: Throwable? = null
 
     /** What the next launches return, in order; then NoHandoff. */
     private val outcomes = ArrayDeque<LaunchOutcome>()
@@ -197,12 +197,27 @@ class HelperAutoLaunchTest {
         }
 
     @Test
-    fun `a launch that throws drops the requests queued behind it`() =
+    fun `a launch that throws an exception is a run like any other, the request queued behind it follows`() =
         runTest {
             launchMs = 3_000
             val helper = FakeHelperPort()
             autoLaunch(helper).start()
             failNext = IllegalStateException("bug")
+            helper.needsLaunch()
+            advanceTimeBy(1_000)
+            helper.needsLaunch()
+            advanceTimeBy(2 * INTERVAL_MS)
+            assertEquals(listOf(0L, INTERVAL_MS), starts)
+        }
+
+    @Test
+    fun `a launch that fails with an error drops the requests queued behind it`() =
+        runTest {
+            launchMs = 3_000
+            val helper = FakeHelperPort()
+            autoLaunch(helper).start()
+            // An error of the VM itself, which launchLogged does not catch.
+            failNext = StackOverflowError("deep")
             helper.needsLaunch()
             advanceTimeBy(1_000)
             helper.needsLaunch()
@@ -281,7 +296,7 @@ class HelperAutoLaunchTest {
             runCurrent()
             // Deaths at 2, 12, 32, 72 and 112 s; the fifth is the limit.
             assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 110_000L), starts)
-            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TooManyEarlyExits(exits=5)" })
+            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=5" })
             slot.startOrRequest { error("a second instance") }
             runCurrent()
             assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 110_000L, 130_000L), starts)
@@ -314,14 +329,14 @@ class HelperAutoLaunchTest {
             advanceTimeBy(5_000)
             // That helper's death 2 s after its handoff is the first early exit, and the limit.
             assertEquals(listOf(1_000L), starts)
-            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TooManyEarlyExits(exits=1)" })
+            assertTrue(ShadowLog.getLogs().any { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=1" })
         }
 
     @Test
     fun `an early exit that reaches the limit during the wait launches no more`() =
         runTest {
             // Codex r2: a handoff 1 s before the death, and both at once.
-            fun limits() = ShadowLog.getLogs().count { it.msg == "helper launch: TooManyEarlyExits(exits=1)" }
+            fun limits() = ShadowLog.getLogs().count { it.msg == "helper launch: TOO_MANY_EARLY_EXITS exits=1" }
             for (lived in listOf(1_000L, 0L)) {
                 starts.clear()
                 val before = limits()

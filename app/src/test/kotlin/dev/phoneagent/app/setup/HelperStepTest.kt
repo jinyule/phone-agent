@@ -1,0 +1,248 @@
+package dev.phoneagent.app.setup
+
+import dev.phoneagent.app.adb.LaunchKind
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The helper, permission and accessibility steps. */
+class HelperStepTest {
+    private fun helper(facts: SetupFacts): StepView = facts.step(SetupStep.HELPER)
+
+    @Test
+    fun `before the first launch the helper step is working, and says a refusal from before may be retried`() {
+        assertEquals(StepView(SetupStep.HELPER, StepStatus.WORKING), helper(NO_HELPER))
+        assertEquals(
+            StepView(SetupStep.HELPER, StepStatus.WORKING, SetupIssue.UNAUTHORIZED_RETRYING),
+            helper(NO_HELPER.copy(refusals = 1)),
+        )
+    }
+
+    @Test
+    fun `a launch in this process speaks for itself over the refusal from before`() {
+        val facts = NO_HELPER.copy(refusals = 1, launch = report(LaunchKind.NO_HANDOFF))
+        assertEquals(SetupIssue.NO_HANDOFF, helper(facts).issue)
+    }
+
+    @Test
+    fun `each launch kind tells the user its own thing`() {
+        val retry = listOf(SetupAction.RETRY_LAUNCH)
+        val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
+        val expected =
+            mapOf(
+                LaunchKind.LAUNCHED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.ALREADY_CONNECTED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.NEVER_PAIRED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.IDENTITY_REPLACED to StepView(SetupStep.HELPER, StepStatus.WORKING),
+                LaunchKind.WIRELESS_DEBUGGING_OFF to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.HELPER_STOPPED, retry),
+                LaunchKind.UNAUTHORIZED to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.UNAUTHORIZED_RETRY, retry),
+                LaunchKind.NO_CONNECTION to
+                    StepView(
+                        SetupStep.HELPER,
+                        StepStatus.TODO,
+                        SetupIssue.NO_CONNECTION,
+                        listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH),
+                    ),
+                LaunchKind.CONNECTION_ERROR to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.CONNECTION_ERROR, retry),
+                LaunchKind.NO_NONCE to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.NO_NONCE, copy),
+                LaunchKind.COMMAND_TOO_LONG to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_TOO_LONG, copy),
+                LaunchKind.COMMAND_REFUSED to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_REFUSED, retry),
+                LaunchKind.COMMAND_UNFINISHED to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_UNFINISHED, retry),
+                LaunchKind.COMMAND_EXIT_STATUS to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.COMMAND_EXIT_STATUS, retry),
+                LaunchKind.NO_HANDOFF to StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.NO_HANDOFF, retry),
+                LaunchKind.TOO_MANY_EARLY_EXITS to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.TOO_MANY_EARLY_EXITS, retry),
+                LaunchKind.IDENTITY_UNREADABLE to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.IDENTITY_UNREADABLE, retry),
+                LaunchKind.UNEXPECTED_FAILURE to
+                    StepView(SetupStep.HELPER, StepStatus.TODO, SetupIssue.UNEXPECTED_FAILURE, retry),
+            )
+        assertEquals(LaunchKind.entries.toSet(), expected.keys)
+        assertRows(
+            expected.map { (kind, view) ->
+                Triple("$kind", helper(NO_HELPER.copy(launch = report(kind))), view)
+            },
+        )
+    }
+
+    @Test
+    fun `wireless debugging off is said only while it is not on again`() {
+        val off = report(LaunchKind.WIRELESS_DEBUGGING_OFF)
+        assertRows(
+            listOf(
+                Triple("on again", helper(NO_HELPER.copy(launch = off)).issue, SetupIssue.HELPER_STOPPED),
+                Triple(
+                    "still off",
+                    helper(NO_HELPER.copy(launch = off, wirelessDebugging = false)).issue,
+                    SetupIssue.WIRELESS_DEBUGGING_OFF,
+                ),
+                Triple(
+                    "unreadable",
+                    helper(NO_HELPER.copy(launch = off, wirelessDebugging = null)).issue,
+                    SetupIssue.WIRELESS_DEBUGGING_OFF,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `a refusal asks to pair again only after the configured run of them on record`() {
+        fun issue(
+            refusals: Int,
+            config: SetupConfig = SetupConfig(),
+            repeats: Int = 1,
+        ) = SetupSteps(config)
+            .evaluate(NO_HELPER.copy(refusals = refusals, launch = report(LaunchKind.UNAUTHORIZED, repeats)))
+            .steps
+            .single { it.step == SetupStep.HELPER }
+            .issue
+        val three = SetupConfig(unauthorizedRepeats = 3)
+        assertRows(
+            listOf(
+                Triple("1 of 2", issue(1), SetupIssue.UNAUTHORIZED_RETRY),
+                Triple("2 of 2", issue(2), SetupIssue.UNAUTHORIZED_PERSISTENT),
+                Triple("3 of 2", issue(3), SetupIssue.UNAUTHORIZED_PERSISTENT),
+                Triple("2 of 3", issue(2, three), SetupIssue.UNAUTHORIZED_RETRY),
+                Triple("3 of 3", issue(3, three), SetupIssue.UNAUTHORIZED_PERSISTENT),
+                // The run in this process is only for the diagnostics.
+                Triple("1 of 2, 5 in this process", issue(1, repeats = 5), SetupIssue.UNAUTHORIZED_RETRY),
+                Triple("2 of 2, 1 in this process", issue(2, repeats = 1), SetupIssue.UNAUTHORIZED_PERSISTENT),
+            ),
+        )
+    }
+
+    @Test
+    fun `the permission is needed only for accessibility, and only a running helper can grant it`() {
+        val off = SET_UP.copy(accessibilityListed = false)
+        assertRows(
+            listOf(
+                Triple(
+                    "granted",
+                    SET_UP
+                        .copy(
+                            permissionGranted = true,
+                            accessibilityListed = false,
+                        ).step(SetupStep.PERMISSION)
+                        .status,
+                    StepStatus.DONE,
+                ),
+                Triple("accessibility on", SET_UP.step(SetupStep.PERMISSION).status, StepStatus.NOT_NEEDED),
+                Triple(
+                    "no helper",
+                    off.copy(helperConnected = false).step(SetupStep.PERMISSION),
+                    StepView(SetupStep.PERMISSION, StepStatus.TODO),
+                ),
+                Triple(
+                    "helper",
+                    off.step(SetupStep.PERMISSION),
+                    StepView(
+                        SetupStep.PERMISSION,
+                        StepStatus.TODO,
+                        SetupIssue.PERMISSION_MISSING,
+                        listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `accessibility is done only when listed and bound, and says which is missing`() {
+        val open = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        val restricted = listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
+
+        fun at(facts: SetupFacts) = facts.step(SetupStep.ACCESSIBILITY)
+        assertRows(
+            listOf(
+                Triple("on", at(SET_UP), StepView(SetupStep.ACCESSIBILITY, StepStatus.DONE)),
+                Triple(
+                    "not bound",
+                    at(SET_UP.copy(accessibilityConnected = false)),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND, open),
+                ),
+                Triple(
+                    "bound, no longer listed",
+                    at(SET_UP.copy(accessibilityListed = false)),
+                    StepView(
+                        SetupStep.ACCESSIBILITY,
+                        StepStatus.TODO,
+                        SetupIssue.ACCESSIBILITY_OFF_RESTRICTED,
+                        restricted,
+                    ),
+                ),
+                Triple(
+                    "off on 13",
+                    at(
+                        SET_UP.copy(
+                            sdk = RESTRICTED_SETTINGS_SDK,
+                            accessibilityListed = false,
+                            accessibilityConnected = false,
+                        ),
+                    ),
+                    StepView(
+                        SetupStep.ACCESSIBILITY,
+                        StepStatus.TODO,
+                        SetupIssue.ACCESSIBILITY_OFF_RESTRICTED,
+                        restricted,
+                    ),
+                ),
+                Triple(
+                    "off on 12L",
+                    at(
+                        SET_UP.copy(
+                            sdk = RESTRICTED_SETTINGS_SDK - 1,
+                            accessibilityListed = false,
+                            accessibilityConnected = false,
+                        ),
+                    ),
+                    StepView(SetupStep.ACCESSIBILITY, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF, open),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `every issue has its actions`() {
+        val retry = listOf(SetupAction.RETRY_LAUNCH)
+        val copy = listOf(SetupAction.COPY_DIAGNOSTICS)
+        val expected =
+            mapOf(
+                SetupIssue.NO_WIFI to listOf(SetupAction.OPEN_WIFI_SETTINGS),
+                SetupIssue.DEVELOPER_OPTIONS_OFF to listOf(SetupAction.OPEN_DEVICE_INFO),
+                SetupIssue.WIRELESS_DEBUGGING_OFF to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
+                SetupIssue.WIRELESS_DEBUGGING_UNREADABLE to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
+                SetupIssue.NOT_PAIRED to emptyList(),
+                SetupIssue.IDENTITY_REPLACED to emptyList(),
+                SetupIssue.UNAUTHORIZED_RETRYING to emptyList(),
+                SetupIssue.UNAUTHORIZED_RETRY to retry,
+                SetupIssue.UNAUTHORIZED_PERSISTENT to retry,
+                SetupIssue.HELPER_STOPPED to retry,
+                SetupIssue.NO_CONNECTION to listOf(SetupAction.OPEN_DEVELOPER_OPTIONS, SetupAction.RETRY_LAUNCH),
+                SetupIssue.CONNECTION_ERROR to retry,
+                SetupIssue.NO_NONCE to copy,
+                SetupIssue.COMMAND_TOO_LONG to copy,
+                SetupIssue.COMMAND_REFUSED to retry,
+                SetupIssue.COMMAND_UNFINISHED to retry,
+                SetupIssue.COMMAND_EXIT_STATUS to retry,
+                SetupIssue.NO_HANDOFF to retry,
+                SetupIssue.TOO_MANY_EARLY_EXITS to retry,
+                SetupIssue.IDENTITY_UNREADABLE to retry,
+                SetupIssue.UNEXPECTED_FAILURE to retry,
+                SetupIssue.PERMISSION_MISSING to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.ACCESSIBILITY_OFF to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.ACCESSIBILITY_OFF_RESTRICTED to
+                    listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO),
+                SetupIssue.ACCESSIBILITY_NOT_BOUND to listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS),
+                SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED to emptyList(),
+                SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED to emptyList(),
+            )
+        assertEquals(SetupIssue.entries.toSet(), expected.keys)
+        assertRows(expected.map { (issue, want) -> Triple("$issue", actions(issue), want) })
+    }
+}

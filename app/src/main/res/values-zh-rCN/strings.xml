@@ -7,6 +7,7 @@
     <!-- Navigation -->
     <string name="nav_chat">对话</string>
     <string name="nav_models">模型</string>
+    <string name="nav_setup">手机设置</string>
 
     <!-- Model settings: state -->
     <string name="settings_loading">正在读取模型设置…</string>
@@ -239,4 +240,61 @@
     <string name="task_waiting_handoff">轮到你在手机上操作</string>
     <string name="task_waiting_lock">等屏幕解锁</string>
     <string name="task_stop">停止</string>
+
+    <!-- Phone setup (WP15 A). The shell-uid helper is the "enhanced service" wherever the user reads it. -->
+    <string name="setup_banner">手机设置还没完成：%1$s</string>
+    <string name="setup_loading">正在读取手机设置…</string>
+    <string name="setup_intro">PhoneAgent 需要几项系统设置。这里的按钮只会打开系统设置，不会替你改任何设置。</string>
+    <string name="setup_step_wifi">Wi-Fi</string>
+    <string name="setup_step_developer_options">开发者选项</string>
+    <string name="setup_step_wireless_debugging">无线调试</string>
+    <string name="setup_step_pairing">配对</string>
+    <string name="setup_step_helper">增强服务</string>
+    <string name="setup_step_permission">修改安全设置的权限</string>
+    <string name="setup_step_accessibility">无障碍服务</string>
+    <string name="setup_step_background_screen">后台屏</string>
+    <string name="setup_status_done">已完成</string>
+    <string name="setup_status_todo">待完成</string>
+    <string name="setup_status_working">进行中</string>
+    <string name="setup_status_unknown">无法检测</string>
+    <string name="setup_issue_no_wifi">无线调试需要连着 Wi-Fi，随便哪个网络都行，手机热点也可以。</string>
+    <string name="setup_issue_developer_options_off">还没有打开开发者选项。在“关于手机”里连续点“版本号（Build 号）”，直到提示已处于开发者模式。</string>
+    <string name="setup_issue_wireless_debugging_off">无线调试没有打开；重启或换网络以后，系统也会自动关掉它。请在开发者选项里打开。系统弹框时请点“允许”，最好勾上“始终允许通过此网络进行调试”。</string>
+    <string name="setup_issue_wireless_debugging_unreadable">本 App 读不到无线调试是否打开，请在开发者选项里确认一下。</string>
+    <string name="setup_issue_not_paired">本 App 还没有和无线调试配对。</string>
+    <string name="setup_issue_identity_replaced">本 App 的配对密钥丢失了（例如清除了系统凭据），需要重新配对一次。</string>
+    <string name="setup_issue_unauthorized_retrying">无线调试可能没有授权本 App，正在重试。</string>
+    <string name="setup_issue_unauthorized_retry">系统可能没有授权本 App，请点“重试”。</string>
+    <string name="setup_issue_unauthorized_persistent">无线调试一直拒绝本 App 的密钥。最常见的原因是系统忘掉了这次配对：默认在无线配对 7 天以后就会忘掉，除非在开发者选项里打开了“停用 adb 授权超时功能”。也可能是在系统设置里取消了配对，或者有别的应用在冒充无线调试。请重新配对。</string>
+    <string name="setup_issue_helper_stopped">增强服务没有在运行。</string>
+    <string name="setup_issue_no_connection">连不上无线调试。它可能已经关了，或者刚换了网络。</string>
+    <string name="setup_issue_connection_error">连接无线调试时出错了。请再试一次；一直不行就复制诊断信息反馈。</string>
+    <string name="setup_issue_no_nonce">这台手机读不到开机计数，没法安全地启动增强服务。可以手动打开无障碍服务，在主屏上执行任务；也可以复制诊断信息反馈。</string>
+    <string name="setup_issue_command_too_long">启动命令超过了系统的长度限制，这通常是本 App 的问题。请复制诊断信息反馈；重新安装本 App 可能有用。</string>
+    <string name="setup_issue_command_refused">系统拒绝执行启动命令。请再试一次；一直不行就查看本机型的说明。</string>
+    <string name="setup_issue_command_unfinished">启动增强服务的命令没有正常结束，请再试一次。</string>
+    <string name="setup_issue_command_exit_status">启动增强服务的命令失败了，请再试一次。一直不行的话，可以复制诊断信息反馈给我们。</string>
+    <string name="setup_issue_no_handoff">增强服务启动了，但没有连上本 App。请再试一次；一直不行，可能是系统限制了后台进程，请查看本机型的说明。</string>
+    <string name="setup_issue_too_many_early_exits">增强服务连续几次启动后很快就退出了，已经暂停自动启动。可以点“重试”，并查看本机型的后台限制说明。</string>
+    <string name="setup_issue_identity_unreadable">读不出本 App 的配对密钥（系统密钥库出错）。这可能只是暂时的，请再试一次；一直不行就重新配对，重新配对会换一把新密钥。</string>
+    <string name="setup_issue_unexpected_failure">启动增强服务时出了意外的错误，请再试一次。一直不行的话，可以复制诊断信息反馈给我们。</string>
+    <string name="setup_issue_permission_missing">本 App 还没有修改安全设置的权限，没法自己打开无障碍服务。请在无障碍设置里手动打开。</string>
+    <string name="setup_issue_accessibility_off">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。</string>
+    <string name="setup_issue_accessibility_off_restricted">无障碍服务没有打开。请在无障碍设置里打开 PhoneAgent。如果系统提示这是受限制的设置，先打开本 App 的应用信息，在菜单里选“允许受限制的设置”。</string>
+    <string name="setup_issue_accessibility_not_bound">无障碍服务卡住了：设置里开着，但服务没有运行。请在无障碍设置里把 PhoneAgent 关掉再打开。</string>
+    <string name="setup_issue_background_screen_unavailable">这台手机暂时不能用后台屏，任务会在你眼前操作屏幕。</string>
+    <string name="setup_action_wifi">打开 Wi-Fi 设置</string>
+    <string name="setup_action_device_info">打开“关于手机”</string>
+    <string name="setup_action_developer_options">打开开发者选项</string>
+    <string name="setup_action_accessibility">打开无障碍设置</string>
+    <string name="setup_action_app_info">打开应用信息</string>
+    <string name="setup_action_retry">重试</string>
+    <string name="setup_retrying">正在重试…</string>
+    <string name="setup_settings_unavailable">打不开系统设置，请自己打开设置。</string>
+    <string name="setup_mode_background_screen">任务在后台屏上执行，不占用你眼前的屏幕。</string>
+    <string name="setup_mode_main_screen">任务在主屏上执行：你会看到它操作手机，执行时请不要同时使用手机。</string>
+    <string name="setup_mode_reason_api_too_old">后台屏需要 Android 14 或更高版本。</string>
+    <string name="setup_copy_diagnostics">复制诊断信息</string>
+    <string name="setup_diagnostics_copied">已复制。诊断信息里只有设置状态，没有配对码和密钥，可以粘贴到反馈里。</string>
+    <string name="setup_diagnostics_label">PhoneAgent 设置诊断</string>
 </resources>

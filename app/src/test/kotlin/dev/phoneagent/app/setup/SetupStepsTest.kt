@@ -1,0 +1,289 @@
+package dev.phoneagent.app.setup
+
+import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SetupStepsTest {
+    @Test
+    fun `a phone with everything on is set up, on the main screen where nothing provides the background screen`() {
+        val view = STEPS.evaluate(SET_UP)
+        assertNull(view.current)
+        assertEquals(
+            listOf(
+                StepView(SetupStep.WIFI, StepStatus.DONE),
+                StepView(SetupStep.DEVELOPER_OPTIONS, StepStatus.DONE),
+                StepView(SetupStep.WIRELESS_DEBUGGING, StepStatus.DONE),
+                StepView(SetupStep.PAIRING, StepStatus.DONE),
+                StepView(SetupStep.HELPER, StepStatus.DONE),
+                StepView(SetupStep.PERMISSION, StepStatus.NOT_NEEDED),
+                StepView(SetupStep.ACCESSIBILITY, StepStatus.DONE),
+                StepView(SetupStep.BACKGROUND_SCREEN, StepStatus.NOT_NEEDED),
+            ),
+            view.steps,
+        )
+        assertEquals(SetupMode.MAIN_SCREEN, view.mode)
+        assertNull(view.modeReason)
+    }
+
+    @Test
+    fun `from scratch the first step is Wi-Fi, and each step says what it needs`() {
+        val scratch =
+            NO_HELPER.copy(
+                wifi = false,
+                developerOptions = false,
+                wirelessDebugging = false,
+                notPaired = NotPairedReason.NEVER_PAIRED,
+                accessibilityListed = false,
+                accessibilityConnected = false,
+            )
+        val view = STEPS.evaluate(scratch)
+        assertEquals(
+            listOf(
+                StepView(SetupStep.WIFI, StepStatus.TODO, SetupIssue.NO_WIFI, listOf(SetupAction.OPEN_WIFI_SETTINGS)),
+                StepView(
+                    SetupStep.DEVELOPER_OPTIONS,
+                    StepStatus.TODO,
+                    SetupIssue.DEVELOPER_OPTIONS_OFF,
+                    listOf(SetupAction.OPEN_DEVICE_INFO),
+                ),
+                StepView(
+                    SetupStep.WIRELESS_DEBUGGING,
+                    StepStatus.TODO,
+                    SetupIssue.WIRELESS_DEBUGGING_OFF,
+                    listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
+                ),
+                StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.NOT_PAIRED),
+                StepView(SetupStep.HELPER, StepStatus.TODO),
+                StepView(SetupStep.PERMISSION, StepStatus.TODO),
+                StepView(
+                    SetupStep.ACCESSIBILITY,
+                    StepStatus.TODO,
+                    SetupIssue.ACCESSIBILITY_OFF_RESTRICTED,
+                    listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO),
+                ),
+                StepView(SetupStep.BACKGROUND_SCREEN, StepStatus.NOT_NEEDED),
+            ),
+            view.steps,
+        )
+        assertEquals(SetupStep.WIFI, view.current?.step)
+    }
+
+    /** Each way to launch a helper, missing alone. */
+    private val missing =
+        listOf(
+            "wifi" to NO_HELPER.copy(wifi = false),
+            "developer options" to NO_HELPER.copy(developerOptions = false),
+            "wireless debugging" to NO_HELPER.copy(wirelessDebugging = false),
+            "pairing" to NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED),
+        )
+
+    @Test
+    fun `without a helper the first missing way to launch one is the current step`() {
+        val expected =
+            listOf(SetupStep.WIFI, SetupStep.DEVELOPER_OPTIONS, SetupStep.WIRELESS_DEBUGGING, SetupStep.PAIRING)
+        assertRows(
+            missing.zip(expected) { (label, facts), step ->
+                Triple(label, STEPS.evaluate(facts).current?.let { it.step to it.status }, step to StepStatus.TODO)
+            },
+        )
+    }
+
+    @Test
+    fun `while a helper runs the ways to launch one are not needed, so the setup is done`() {
+        assertRows(
+            missing.map { (label, facts) ->
+                val running = STEPS.evaluate(facts.copy(helperConnected = true))
+                Triple(label, running.current to running.steps.count { it.status == StepStatus.NOT_NEEDED }, null to 3)
+            },
+        )
+    }
+
+    @Test
+    fun `the current step is the first that holds the setup up, not a later one`() {
+        val view = STEPS.evaluate(NO_HELPER.copy(developerOptions = false, accessibilityListed = false))
+        assertEquals(SetupStep.DEVELOPER_OPTIONS, view.current?.step)
+    }
+
+    @Test
+    fun `a working step holds the setup up too`() {
+        assertEquals(
+            SetupStep.HELPER to StepStatus.WORKING,
+            STEPS.evaluate(NO_HELPER).current?.let {
+                it.step to
+                    it.status
+            },
+        )
+    }
+
+    @Test
+    fun `wireless debugging that cannot be read is unknown and does not hold the setup up`() {
+        val facts = SET_UP.copy(wirelessDebugging = null, helperConnected = false)
+        val view = STEPS.evaluate(facts)
+        assertEquals(
+            StepView(
+                SetupStep.WIRELESS_DEBUGGING,
+                StepStatus.UNKNOWN,
+                SetupIssue.WIRELESS_DEBUGGING_UNREADABLE,
+                listOf(SetupAction.OPEN_DEVELOPER_OPTIONS),
+            ),
+            view.steps[2],
+        )
+        assertEquals(SetupStep.HELPER, view.current?.step)
+        assertEquals(
+            StepView(SetupStep.WIRELESS_DEBUGGING, StepStatus.NOT_NEEDED),
+            facts.copy(helperConnected = true).step(SetupStep.WIRELESS_DEBUGGING),
+        )
+    }
+
+    @Test
+    fun `Wi-Fi not answered yet is in progress, with nothing to do, and holds the setup up`() {
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = true, developerOptions = false)
+        assertEquals(StepView(SetupStep.WIFI, StepStatus.WORKING), facts.step(SetupStep.WIFI))
+        assertEquals(SetupStep.WIFI, STEPS.evaluate(facts).current?.step)
+        assertEquals(
+            StepView(SetupStep.WIFI, StepStatus.NOT_NEEDED),
+            facts.copy(helperConnected = true).step(SetupStep.WIFI),
+        )
+    }
+
+    @Test
+    fun `Wi-Fi unknown with no answer coming is unknown, and holds nothing up`() {
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = false, developerOptions = false)
+        assertEquals(StepView(SetupStep.WIFI, StepStatus.UNKNOWN), facts.step(SetupStep.WIFI))
+        assertEquals(SetupStep.DEVELOPER_OPTIONS, STEPS.evaluate(facts).current?.step)
+    }
+
+    @Test
+    fun `a replaced identity asks for a pairing in its own words`() {
+        val facts = NO_HELPER.copy(notPaired = NotPairedReason.IDENTITY_REPLACED)
+        assertEquals(
+            StepView(SetupStep.PAIRING, StepStatus.TODO, SetupIssue.IDENTITY_REPLACED),
+            facts.step(SetupStep.PAIRING),
+        )
+        assertEquals(StepView(SetupStep.HELPER, StepStatus.TODO), facts.step(SetupStep.HELPER))
+    }
+
+    @Test
+    fun `below Android 14 only accessibility is part of the setup, on the main screen`() {
+        val scratch =
+            NO_HELPER.copy(
+                wifi = false,
+                developerOptions = false,
+                wirelessDebugging = false,
+                notPaired = NotPairedReason.NEVER_PAIRED,
+                accessibilityListed = false,
+                capability = SurfaceCapability.Available(false),
+            )
+        val rows =
+            listOf(30, 31, 32, 33).flatMap { sdk ->
+                val view = STEPS.evaluate(scratch.copy(sdk = sdk))
+                val issue =
+                    if (sdk >=
+                        RESTRICTED_SETTINGS_SDK
+                    ) {
+                        SetupIssue.ACCESSIBILITY_OFF_RESTRICTED
+                    } else {
+                        SetupIssue.ACCESSIBILITY_OFF
+                    }
+                listOf(
+                    Triple(
+                        "$sdk steps",
+                        view.steps.filter { it.status != StepStatus.NOT_NEEDED }.map {
+                            it.step to
+                                it.issue
+                        },
+                        listOf(SetupStep.ACCESSIBILITY to issue),
+                    ),
+                    Triple("$sdk mode", view.mode to view.modeReason, SetupMode.MAIN_SCREEN to ModeReason.API_TOO_OLD),
+                    Triple("$sdk done", STEPS.evaluate(SET_UP.copy(sdk = sdk, helperConnected = false)).current, null),
+                )
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `from Android 14 the whole setup applies`() {
+        val view = STEPS.evaluate(NO_HELPER.copy(sdk = BACKGROUND_SCREEN_SDK, wifi = false))
+        assertEquals(SetupStep.WIFI, view.current?.step)
+    }
+
+    @Test
+    fun `the background screen step and the mode follow the capability`() {
+        fun unavailable(reason: SurfaceUnavailableReason) = SurfaceCapability.Unavailable(reason, "detail")
+
+        fun expect(
+            status: StepStatus,
+            issue: SetupIssue? = null,
+            mode: SetupMode = SetupMode.MAIN_SCREEN,
+            reason: ModeReason? = null,
+        ) = Triple(StepView(SetupStep.BACKGROUND_SCREEN, status, issue), mode, reason)
+        val rows =
+            listOf(
+                Triple("unknown", SurfaceCapability.Unknown, expect(StepStatus.WORKING)),
+                Triple(
+                    "available",
+                    SurfaceCapability.Available(true),
+                    expect(StepStatus.DONE, mode = SetupMode.BACKGROUND_SCREEN),
+                ),
+                Triple(
+                    "too old",
+                    unavailable(SurfaceUnavailableReason.API_TOO_OLD),
+                    expect(StepStatus.NOT_NEEDED, reason = ModeReason.API_TOO_OLD),
+                ),
+                Triple(
+                    "privilege",
+                    unavailable(SurfaceUnavailableReason.PRIVILEGE_NOT_READY),
+                    expect(StepStatus.WORKING),
+                ),
+                Triple(
+                    "probe",
+                    unavailable(SurfaceUnavailableReason.PROBE_FAILED),
+                    expect(
+                        StepStatus.DONE,
+                        SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
+                        reason = ModeReason.PROBE_FAILED,
+                    ),
+                ),
+                Triple(
+                    "create",
+                    unavailable(SurfaceUnavailableReason.CREATE_FAILED),
+                    expect(
+                        StepStatus.DONE,
+                        SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
+                        reason = ModeReason.CREATE_FAILED,
+                    ),
+                ),
+            )
+        assertRows(
+            rows.map { (label, capability, expected) ->
+                val view = STEPS.evaluate(SET_UP.copy(capability = capability))
+                Triple(label, Triple(view.steps.last(), view.mode, view.modeReason), expected)
+            },
+        )
+    }
+
+    @Test
+    fun `the setup tunables are validated`() {
+        val max = SetupConfig.MAX_WAIT_MS
+        SetupConfig(unauthorizedRepeats = 1, wifiAnswerMs = 1, keepWatchingMs = 0)
+        SetupConfig(unauthorizedRepeats = SetupConfig.MAX_REPEATS, wifiAnswerMs = max, keepWatchingMs = max)
+        val wrong =
+            listOf(
+                "repeats 0" to { SetupConfig(unauthorizedRepeats = 0) },
+                "repeats over" to { SetupConfig(unauthorizedRepeats = SetupConfig.MAX_REPEATS + 1) },
+                "wifi 0" to { SetupConfig(wifiAnswerMs = 0) },
+                "wifi over" to { SetupConfig(wifiAnswerMs = max + 1) },
+                "watching below 0" to { SetupConfig(keepWatchingMs = -1) },
+                "watching over" to { SetupConfig(keepWatchingMs = max + 1) },
+            )
+        assertRows(
+            wrong.map { (label, make) ->
+                Triple(label, runCatching(make).exceptionOrNull() is IllegalArgumentException, true)
+            },
+        )
+    }
+}
