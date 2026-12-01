@@ -98,6 +98,8 @@ internal class PairingError(
 internal class AdbPairing(
     private val tls: AdbTls,
     private val identity: AdbIdentity,
+    /** The TCP connect; [TCP_DIAL] but in tests. */
+    private val dial: Dial = TCP_DIAL,
 ) {
     /**
      * Pairs over the unconnected [plain] socket, which the caller closes, within [timeoutMs] (the
@@ -114,7 +116,7 @@ internal class AdbPairing(
         val address = InetSocketAddress(endpoint.host, endpoint.port)
         step(PairingFailure.UNREACHABLE) {
             plain.soTimeout = socketTimeoutBackstop(timeoutMs)
-            plain.connect(address, timeoutMs.toSocketTimeout())
+            dial.connect(plain, address, timeoutMs.toSocketTimeout())
         }
         val socket = step(PairingFailure.TLS) { tls.handshake(plain, endpoint) }
         val exported = step(PairingFailure.TLS) { tls.export(socket, EXPORT_LABEL, EXPORT_SIZE) }

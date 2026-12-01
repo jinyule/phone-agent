@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.testing.testKotlinFiles
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,13 +34,9 @@ class WireFixturesTest {
         val switch = "PA_UPDATE" + "_GOLDENS"
         val writer = "wireSource" + "("
         val offenders =
-            Files.walk(Path.of("src/test/kotlin")).use { files ->
-                files
-                    .filter { it.toString().endsWith(".kt") }
-                    .filter { file -> file.readText().let { switch in it || writer in it } }
-                    .map { it.fileName.toString() }
-                    .toList()
-            }
+            testKotlinFiles()
+                .filter { file -> file.readText().let { switch in it || writer in it } }
+                .map { it.fileName.toString() }
         assertEquals(emptyList<String>(), offenders, "tests only compare; generation is a separate step")
     }
 }

@@ -41,6 +41,7 @@ class FakeChatModel(
 ) : ChatModel {
     /** What one request does. */
     fun interface Script {
+        /** Answers [request], streaming deltas to [onDelta]: what it returns or throws is the model's reply. */
         suspend fun play(
             request: ChatRequest,
             onDelta: (Delta) -> Unit,
@@ -68,6 +69,7 @@ class FakeChatModel(
         return RequestSettings(reasoning?.clampTo(info.capabilities.reasoningLevels), wire, contextEdits)
     }
 
+    /** Plays [next] for the first request that has no script yet. */
     fun then(next: Script): FakeChatModel = apply { script.addLast(next) }
 
     /** Streams [response]'s text parts as deltas, then returns it. */
@@ -142,7 +144,9 @@ class FakeChatModel(
         return next.play(request, onDelta)
     }
 
+    /** The defaults of the constructor. */
     companion object {
+        /** The model's info unless another is given. */
         val INFO =
             ModelInfo(
                 ProviderId("fake"),

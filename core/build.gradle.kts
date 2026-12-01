@@ -3,6 +3,8 @@ plugins {
     id("phoneagent.coverage")
     id("phoneagent.session-format")
     id("phoneagent.session-replay")
+    // FakeChatModel and the other test doubles that app tests use too (src/testFixtures).
+    id("phoneagent.test-fixtures")
     // Applied per module, not in the convention: :core persists the session log and profiles, :app
     // its model settings file.
     alias(libs.plugins.kotlin.serialization)

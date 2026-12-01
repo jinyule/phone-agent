@@ -61,13 +61,7 @@ class GoldenTest {
     @Test
     fun `no test source writes goldens back`() {
         val switch = "PA_UPDATE" + "_GOLDEN"
-        val offenders =
-            Files.walk(Path.of("src/test/kotlin")).use { files ->
-                files
-                    .filter { it.toString().endsWith(".kt") && switch in it.readText() }
-                    .map { it.fileName.toString() }
-                    .toList()
-            }
+        val offenders = testKotlinFiles().filter { switch in it.readText() }.map { it.fileName.toString() }
         assertEquals(emptyList<String>(), offenders, "tests only compare; accepting a golden is a separate step")
     }
 }

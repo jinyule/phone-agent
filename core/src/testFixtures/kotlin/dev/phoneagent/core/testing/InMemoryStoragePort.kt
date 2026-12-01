@@ -32,6 +32,8 @@ class InMemoryStoragePort : StoragePort {
     var appendFailures = 0
     var beforeAppend: suspend () -> Unit = {}
     var beforeSync: suspend () -> Unit = {}
+
+    /** Syncs that succeeded so far (an injected failure does not count). */
     var syncCount = 0
         private set
 
@@ -39,6 +41,7 @@ class InMemoryStoragePort : StoragePort {
     var openAppenders = 0
         private set
 
+    /** What [path] holds, as UTF-8 text; fails when nothing was written there. */
     fun text(path: String): String = files.getValue(path).decodeToString()
 
     private fun consume(counter: kotlin.reflect.KMutableProperty0<Int>): Boolean {

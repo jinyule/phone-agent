@@ -53,6 +53,10 @@ gradlePlugin {
             id = "phoneagent.session-replay"
             implementationClass = "dev.phoneagent.buildlogic.SessionReplayConventionPlugin"
         }
+        register("testFixtures") {
+            id = "phoneagent.test-fixtures"
+            implementationClass = "dev.phoneagent.buildlogic.TestFixturesConventionPlugin"
+        }
         register("privilegedProtocol") {
             id = "phoneagent.privileged.protocol"
             implementationClass = "dev.phoneagent.buildlogic.PrivilegedProtocolConventionPlugin"

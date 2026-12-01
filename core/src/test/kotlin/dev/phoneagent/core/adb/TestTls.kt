@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.math.BigInteger
+import java.net.ConnectException
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -199,6 +200,15 @@ internal val testIo: CoroutineDispatcher =
     Executors
         .newCachedThreadPool { task -> Thread(task, "test-io").apply { isDaemon = true } }
         .asCoroutineDispatcher()
+
+/**
+ * A connect that is refused at once, as one to a port nothing listens on: the same
+ * [ConnectException], and no socket reaches the address, so nothing else listening there changes it.
+ */
+internal val REFUSING_DIAL: Dial = Dial { _, _, _ -> throw ConnectException("Connection refused") }
+
+/** An endpoint for [REFUSING_DIAL], which no socket reaches. */
+internal val REFUSED_ENDPOINT: AdbEndpoint = AdbEndpoint("127.0.0.1", 1)
 
 /** Waits for a barrier of a fake on an IO thread (real-time tests). */
 internal suspend fun <T> CompletableFuture<T>.awaitBarrier(): T = withContext(testIo) { get(10, TimeUnit.SECONDS) }

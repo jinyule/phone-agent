@@ -8,7 +8,8 @@ import org.gradle.kotlin.dsl.configure
 /**
  * detekt for every Kotlin module, plus reproducible dependency resolution.
  *
- * `check` runs the type-resolution tasks (`detektMain`, `detektTest`): rules such as
+ * `check` runs the type-resolution tasks (`detektMain`, `detektTest`, and `detektTestFixtures`
+ * in a module with test fixtures, [TestFixturesConventionPlugin]): rules such as
  * `SuspendFunSwallowedCancellation` and `ElseCaseInsteadOfExhaustiveWhen` are silently
  * skipped by the plain `detekt` task.
  */
@@ -27,6 +28,14 @@ class QualityConventionPlugin : Plugin<Project> {
             tasks.named("check") {
                 dependsOn("detektMain", "detektTest")
             }
+            checkTestFixturesWithDetekt()
             rejectNonReproducibleVersions()
         }
+}
+
+/** `check` runs `detektTestFixtures` once `java-test-fixtures` is applied, before or after this. */
+internal fun Project.checkTestFixturesWithDetekt() {
+    pluginManager.withPlugin(JAVA_TEST_FIXTURES) {
+        tasks.named("check") { dependsOn("detektTestFixtures") }
+    }
 }

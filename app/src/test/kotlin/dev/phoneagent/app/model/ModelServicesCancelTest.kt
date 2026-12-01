@@ -14,11 +14,12 @@ import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,11 +49,10 @@ class ModelServicesCancelTest {
     /** Threads for callers that are not on [io], like the UI. */
     private val elsewhere = Executors.newCachedThreadPool().asCoroutineDispatcher()
 
+    /** Closes the provider, then both dispatchers; each one even when closing an earlier one threw. */
     @After
     fun stop() {
-        provider.close()
-        io.close()
-        elsewhere.close()
+        elsewhere.use { io.use { provider.close() } }
     }
 
     private fun form(key: String) =
@@ -83,7 +83,7 @@ class ModelServicesCancelTest {
         val files = temp.newFolder()
         val services = ModelServices(files, temp.newFolder(), cipher, io = io)
         return runBlocking {
-            withTimeout(WAIT_MILLIS) {
+            withTimeout(HANG_MILLIS) {
                 val oldRef = refOf((services.testAndSave(form(OLD_KEY)) as SetupOutcome.Saved).settings)
                 val save = async(caller, start = CoroutineStart.LAZY) { services.testAndSave(form(NEW_KEY)) }
                 cipher.onSeal = { save.cancel() }
@@ -121,6 +121,20 @@ class ModelServicesCancelTest {
         )
     }
 
+    /** Cancels [save] once its trial waits in [hold]; fails with what [save] ended in if it ends first. */
+    private suspend fun cancelWhenHeld(
+        hold: FakeProvider.Hold,
+        save: Deferred<SetupOutcome>,
+    ) {
+        val held =
+            select {
+                hold.arrival.onAwait { true }
+                save.onAwait { false }
+            }
+        check(held) { "the save ended before its trial waited: ${save.await()}" }
+        save.cancel()
+    }
+
     @Test
     fun aSaveCancelledWhileItTestsWritesNothing() {
         val files = temp.newFolder()
@@ -129,14 +143,16 @@ class ModelServicesCancelTest {
         val settingsFile = File(files, ModelSettingsFile.NAME)
         val seen =
             runBlocking {
-                withTimeout(WAIT_MILLIS) {
+                withTimeout(HANG_MILLIS) {
                     val old = (services.testAndSave(form(OLD_KEY)) as SetupOutcome.Saved).settings
                     val before = settingsFile.readText()
                     val hold = provider.holdTrials()
                     val save = async(elsewhere) { services.testAndSave(form(NEW_KEY)) }
-                    check(withContext(elsewhere) { hold.arrived() }) { "the trial never came" }
-                    save.cancel()
-                    hold.release()
+                    try {
+                        cancelWhenHeld(hold, save)
+                    } finally {
+                        hold.release()
+                    }
                     save.join()
                     val ended = save.getCompletionExceptionOrNull()
                     listOf(
@@ -155,6 +171,8 @@ class ModelServicesCancelTest {
         val CUSTOM = ProviderId("custom")
         const val OLD_KEY = "sk-test-old-not-a-real-key"
         const val NEW_KEY = "sk-test-new-not-a-real-key"
-        const val WAIT_MILLIS = 20_000L
+
+        /** Ends only a run that hangs: the cancellations land at events, never at this. */
+        const val HANG_MILLIS = 120_000L
     }
 }

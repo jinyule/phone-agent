@@ -6,13 +6,19 @@ import kotlinx.kover.gradle.plugin.dsl.GroupingEntityType
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.provider.SetProperty
 import org.gradle.kotlin.dsl.configure
+import org.gradle.kotlin.dsl.getByType
 
 /**
  * Kover gates for `:core` (docs/design/engineering-baseline.md §3.1):
  * every class ≥ 90 % line coverage; classes under `core.policy`, `core.agent` and `core.protocol`
  * (with `core.protocol.http`) 100 % branch coverage, verified by the extra `critical` variant
  * (`koverVerifyCritical`).
+ *
+ * Test fixtures ([TestFixturesConventionPlugin]) are not counted: they are test code, measured by the
+ * tests that use them, and a fixture the module's own tests cover less than 90 % would fail
+ * `koverVerify` for no fault in the product.
  */
 class CoverageConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -53,6 +59,11 @@ class CoverageConventionPlugin : Plugin<Project> {
                     }
                 }
             }
+            leaveTestFixturesOut(
+                extensions
+                    .getByType<KoverProjectExtension>()
+                    .currentProject.sources.excludedSourceSets,
+            )
             tasks.named("check") {
                 dependsOn("koverVerify", "koverVerify${CRITICAL_VARIANT.replaceFirstChar(Char::uppercaseChar)}")
             }
@@ -65,3 +76,14 @@ class CoverageConventionPlugin : Plugin<Project> {
             arrayOf("dev.phoneagent.core.policy", "dev.phoneagent.core.agent", "dev.phoneagent.core.protocol")
     }
 }
+
+/**
+ * Kover's [excluded] source sets get the test fixtures once `java-test-fixtures` is applied, before
+ * or after this.
+ */
+internal fun Project.leaveTestFixturesOut(excluded: SetProperty<String>) {
+    pluginManager.withPlugin(JAVA_TEST_FIXTURES) { excluded.add(TEST_FIXTURES_SOURCE_SET) }
+}
+
+/** The source set of `java-test-fixtures`. */
+internal const val TEST_FIXTURES_SOURCE_SET = "testFixtures"

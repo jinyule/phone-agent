@@ -10,18 +10,22 @@ import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 /**
- * [BuiltinAdb.search] with the real `AdbConnectPort` and loopback scan, against ports nothing
- * listens on: every candidate is refused at once, so the endpoints tried show which sources ran.
+ * [BuiltinAdb.search] with the real `AdbConnectPort` and loopback scan, against ports this test holds,
+ * each hanging up on every connection at once: every candidate fails at once, as no adbd, whatever
+ * else runs on the machine, so the endpoints tried show which sources ran.
  */
 @RunWith(RobolectricTestRunner::class)
 class BuiltinAdbSearchTest {
@@ -31,10 +35,10 @@ class BuiltinAdbSearchTest {
             Context.MODE_PRIVATE,
         )
     private val record = AdbPairingRecord(prefs)
-    private val ports = freePorts()
-    private val cached = ports[0]
-    private val announced = ports[1]
-    private val scanned = ports[2]
+    private val ends = List(3) { HangingUp() }
+    private val cached = ends[0].port
+    private val announced = ends[1].port
+    private val scanned = ends[2].port
     private var finds = 0
 
     private val adb =
@@ -50,6 +54,11 @@ class BuiltinAdbSearchTest {
             scan = { LocalPortScan({ listOf(PortSearchConfig.LOOPBACK) }, scanned..scanned) },
             wirelessDebugging = { true },
         )
+
+    @After
+    fun close() {
+        ends.forEach(HangingUp::close)
+    }
 
     private fun search(): PortSearchResult.Failed =
         runBlocking { withTimeout(SEARCH_TIMEOUT_MS) { adb.search() } } as PortSearchResult.Failed
@@ -103,14 +112,36 @@ class BuiltinAdbSearchTest {
         /** Connections the silent port takes without anyone accepting them. */
         const val BACKLOG = 5
         const val HANDOFF_MS = 1_000L
-
-        /** Three ports that were free a moment ago; connections to them are refused. */
-        fun freePorts(): List<Int> {
-            val sockets = List(3) { ServerSocket(0) }
-            return sockets.map { it.localPort }.also { sockets.forEach(ServerSocket::close) }
-        }
     }
 }
+
+/** A loopback port held open that closes each connection as soon as it takes it. */
+private class HangingUp : AutoCloseable {
+    private val socket = ServerSocket(0, HANGING_UP_BACKLOG, InetAddress.getByName(PortSearchConfig.LOOPBACK))
+    val port: Int = socket.localPort
+    private val accepting =
+        thread(isDaemon = true, name = "hanging-up-$port") {
+            while (true) {
+                try {
+                    socket.accept().close()
+                } catch (ignoredAcceptFailure: IOException) {
+                    // Once close() closed the socket, accepting ends; any other failure drops one connection.
+                    if (socket.isClosed) break
+                }
+            }
+        }
+
+    override fun close() {
+        socket.close()
+        accepting.join(HANGING_UP_JOIN_MS)
+    }
+}
+
+/** Connections a [HangingUp] port queues before its thread takes them. */
+private const val HANGING_UP_BACKLOG = 16
+
+/** How long closing a [HangingUp] waits for its thread to see the socket closed. */
+private const val HANGING_UP_JOIN_MS = 5_000L
 
 /** An identity store in memory. */
 private class MemoryKeyStore : AsideKeyStore {

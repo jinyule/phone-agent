@@ -1,5 +1,7 @@
 package dev.phoneagent.app.model.setup
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -11,6 +13,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -35,10 +38,17 @@ internal class FakeProvider : AutoCloseable {
     /** Trials wait from now on, each until [Hold.release] lets it answer. */
     fun holdTrials(): Hold = Hold().also { hold = it }
 
-    /** Held trials: each one that starts waiting is reported once to [arrived]. */
+    /**
+     * Held trials: each one that starts waiting is reported once to [arrived]; the first one
+     * also completes [arrival].
+     */
     class Hold {
         private val arrivals = Semaphore(0)
         private val passes = Semaphore(0)
+        private val first = CompletableDeferred<Unit>()
+
+        /** Completes when the first trial starts waiting. */
+        val arrival: Deferred<Unit> get() = first
 
         /** Waits until one more trial waits; `false` when none does within [seconds]. */
         fun arrived(seconds: Long = WAIT_SECONDS): Boolean = arrivals.tryAcquire(seconds, TimeUnit.SECONDS)
@@ -48,6 +58,7 @@ internal class FakeProvider : AutoCloseable {
 
         internal fun await() {
             arrivals.release()
+            first.complete(Unit)
             passes.acquire()
         }
 
@@ -72,11 +83,11 @@ internal class FakeProvider : AutoCloseable {
             object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = answer(request)
             }
-        server.start()
+        server.start(InetAddress.getByName(LOOPBACK), 0)
     }
 
-    /** The base URL, `http://<loopback name>:port/v1` (the name MockWebServer reports). */
-    val baseUrl: String get() = server.url("/v1").toString().removeSuffix("/")
+    /** Dials the address the server bound, even if IPv6 loopback has a listener on the same port. */
+    val baseUrl: String get() = "http://$LOOPBACK:${server.port}/v1"
 
     private fun answer(request: RecordedRequest): MockResponse {
         val body = request.body?.utf8()
@@ -156,5 +167,9 @@ internal class FakeProvider : AutoCloseable {
 
     override fun close() {
         server.close()
+    }
+
+    private companion object {
+        const val LOOPBACK = "127.0.0.1"
     }
 }

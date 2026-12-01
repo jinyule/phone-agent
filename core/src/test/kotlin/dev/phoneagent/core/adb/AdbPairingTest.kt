@@ -88,9 +88,10 @@ class AdbPairingTest {
     }
 
     @Test
-    fun `a closed port is UNREACHABLE`() =
+    fun `a refused connection is UNREACHABLE`() =
         realTime {
-            assertFailure(PairingFailure.UNREACHABLE, client().pair(closedPort(), code))
+            val client = AdbClient(identity, TestTls.exporter, AdbConfig(), testIo, REFUSING_DIAL)
+            assertFailure(PairingFailure.UNREACHABLE, client.pair(REFUSED_ENDPOINT, code))
         }
 
     @Test
@@ -253,13 +254,5 @@ class AdbPairingTest {
         result: PairingResult,
     ) {
         assertTrue(result is PairingResult.Failed && result.reason == expected) { "expected $expected, got $result" }
-    }
-
-    companion object {
-        /** An endpoint where nothing listens (a port that was just released). */
-        fun closedPort(): AdbEndpoint {
-            val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-            return AdbEndpoint("127.0.0.1", port)
-        }
     }
 }

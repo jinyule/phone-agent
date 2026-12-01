@@ -58,7 +58,7 @@ phone-agent/
 │   adb/         无线调试配对与 ADB 连接，只跑 App 写死的命令（纯 Kotlin，可 JVM 测；隔离，见下）
 │   assembly/    产品装配：`assemble(model, ProductConfig)` 把各能力装成一个会话的 AgentSetup，App 和会话回放共用（见下）
 │   protocol/    MCP / JSON-RPC 类型
-│   testFixtures FakeChatModel、ScriptedScreen、ReplayChatModel/ReplayScreen、金样工具
+│   testFixtures FakeChatModel、FakeTool、InMemoryStoragePort 等 app 单测也用的测试替身（engineering-baseline §3.1）；ScriptedScreen、回放和金样工具在 core 的测试源集
 ├─ privileged/   shell 助手：PrivilegedCore + HelperMain（经 app_process 加载，依赖尽量少）
 │                与传输无关：同一份 Core 由 Binder 交接，或作为 Shizuku UserService 运行（M2 不做）
 ├─ app/          Android 宿主
