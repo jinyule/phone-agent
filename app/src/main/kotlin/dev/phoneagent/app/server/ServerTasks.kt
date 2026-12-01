@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** The server's [tasks], as the phone's task slot sees them. */
 internal class ServerTasks(
-    private val tasks: ClientTasks,
+    /** The computer's tasks of one start of the server. */
+    val tasks: ClientTasks,
 ) : ExternalTasks {
     override val latest: StateFlow<TaskRuntime?> get() = tasks.latest
 

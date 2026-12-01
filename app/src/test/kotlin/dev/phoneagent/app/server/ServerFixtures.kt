@@ -5,13 +5,20 @@ import dev.phoneagent.app.task.ExternalTasks
 import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.app.task.TaskSession
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.protocol.ClientLauncher
+import dev.phoneagent.core.protocol.JsonRpcId
+import dev.phoneagent.core.protocol.McpOutcome
+import dev.phoneagent.core.protocol.McpVersion
 import dev.phoneagent.core.protocol.http.TokenDigest
+import dev.phoneagent.core.protocol.http.ToolServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 import java.io.IOException
@@ -164,3 +171,40 @@ private const val POLL_MS = 10L
 private const val CONNECT_MS = 2_000
 private const val READ_MS = 5_000
 private const val HOLD_S = 10L
+
+/** The port a [FakeParts] server says it listens on: the settings' default. */
+internal val FAKE_PORT = ToolServerSettings().port
+
+/**
+ * Server parts that bind no socket: each start is counted and says it listens on [FAKE_PORT]. The
+ * computer's tasks open with what [launcherOf] makes of the app's launcher.
+ */
+internal open class FakeParts(
+    private val launcherOf: (AppClientLauncher) -> ClientLauncher = { it },
+) : ServerParts() {
+    @Volatile
+    var starts = 0
+
+    override fun launcher(launcher: AppClientLauncher): ClientLauncher = launcherOf(launcher)
+
+    override fun listen(
+        server: ToolServer,
+        scope: CoroutineScope,
+    ): InetSocketAddress {
+        starts++
+        return InetSocketAddress(InetAddress.getLoopbackAddress(), FAKE_PORT)
+    }
+
+    override fun close(server: ToolServer) = Unit
+}
+
+/** A modern `tools/call` of `phone_observe` as request [id]. */
+internal fun observeCall(id: Long = 1): McpOutcome.Call =
+    McpOutcome.Call(
+        JsonRpcId.Numeric(id),
+        McpVersion.V2026_07_28,
+        "phone_observe",
+        buildJsonObject { put("reason", "test-observe") },
+        null,
+        null,
+    )

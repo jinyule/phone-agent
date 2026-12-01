@@ -63,6 +63,7 @@ internal class ToolServerHub(
     private val slot: SharedTaskSlot,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val parts: ServerParts = ServerParts(),
 ) {
     private val shown = MutableStateFlow<ServerState>(ServerState.Starting)
     private val serveLock = Mutex()
@@ -167,7 +168,7 @@ internal class ToolServerHub(
         val audit = McpAudit(FileStoragePort(context.filesDir.toPath()))
         val launcher =
             AppClientLauncher(context, settings.client(), slot, unattended = { unattendedIn(store.state.value) })
-        val running = ClientTasks(launcher, work, audit, settings.client())
+        val running = ClientTasks(parts.launcher(launcher), work, audit, settings.client())
         val assembly = launcher.assembly
         val dispatcher = McpDispatcher(assembly.listed, assembly.instructions, implementation(context))
         val tokens = verifierFor(store, plan.pairing)
@@ -186,7 +187,7 @@ internal class ToolServerHub(
         } finally {
             withContext(NonCancellable) {
                 shown.value = ServerState.Starting
-                server.close()
+                parts.close(server)
                 bound = null
                 running.close()
                 tasks = null
@@ -208,7 +209,7 @@ internal class ToolServerHub(
         scope: CoroutineScope,
     ): InetSocketAddress? =
         try {
-            withContext(io) { server.start(scope) }
+            withContext(io) { parts.listen(server, scope) }
         } catch (taken: IOException) {
             // Shown as the port taken; only the class is logged.
             Log.w(TAG, "cannot listen (${taken.javaClass.name})")
