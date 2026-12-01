@@ -425,6 +425,85 @@ class PartialReadTouchTest {
             assertEquals(List(2) { made }, tapOn(windows) { point })
         }
 
+    private fun text(
+        name: String,
+        bounds: Rect,
+    ): AccessibilityNodeInfo = node("android.widget.TextView", bounds) { text = name }
+
+    private fun readOf(vararg windows: AccessibilityWindowInfo): TreeRead {
+        host.windows = mapOf(0 to windows.toList())
+        return ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
+    }
+
+    @Test
+    fun theNodeBudgetRunningOutMarksTheWindowItRanOutInAndEachAfterAsReadInPart() {
+        // Window 3 spends all of the budget but one node; window 4 runs out of it, window 5 gets none.
+        val spending = group(rowCorner, *Array(ScreenReader.MAX_NODES - 2) { text("Item", rowCorner) })
+        val late = group(GEOMETRY.pixels, button("保存", box))
+
+        val ranOut = readOf(window(spending, id = 3, layer = 3), window(late, id = 4, layer = 2), window(late, id = 5))
+        val filled = readOf(window(spending, id = 3, layer = 3), window(group(GEOMETRY.pixels), id = 4))
+
+        assertEquals(listOf(setOf(4, 5), emptySet()), listOf(ranOut.partial, filled.partial))
+    }
+
+    @Test
+    fun aMissInOneWindowLeavesTheWindowReadAfterItAndTheNextReadWhole() {
+        for (unreadable in listOf(false, true)) {
+            val row = group(rowCorner, text("Row", rowCorner), missed(unreadable, box))
+            val other = group(GEOMETRY.pixels, button("Other", box))
+
+            val page = group(GEOMETRY.pixels, list(rowCorner, row), button("保存", box))
+            val first = readOf(window(page, id = 4, layer = 2), window(other, id = 8))
+            val next = readOf(window(other, id = 4, layer = 2), window(other, id = 8))
+
+            assertEquals("unreadable=$unreadable", listOf(setOf(4), emptySet()), listOf(first.partial, next.partial))
+        }
+    }
+
+    @Test
+    fun anEmptyPointOfAWholeWindowBelowOneReadInPartIsTapped() =
+        runTest {
+            // The window read in part takes touches over the top half of the display only.
+            for (unreadable in listOf(false, true)) {
+                val windows = {
+                    val half = Rect(0, 0, 1000, 1000)
+                    val lost = missed(unreadable, Rect(100, 300, 900, 500))
+                    val upper = window(group(half, text("顶部", Rect(100, 100, 900, 200)), lost), id = 2, layer = 5)
+                    shadowOf(upper).setBoundsInScreen(half)
+                    val lower = group(GEOMETRY.pixels, text("底部", Rect(100, 1700, 900, 1800)))
+                    listOf(upper, window(lower, id = 1, layer = 1))
+                }
+
+                assertEquals("unreadable=$unreadable", List(2) { made }, tapOn(windows) { Target.Point(500, 700) })
+            }
+        }
+
+    @Test
+    fun aTouchTakenByAWholeButtonFirstAndARowWithAMissAfterGetsNoGesture() =
+        runTest {
+            // The "详情" comes first in reading order; the clickable row after it holds a strip one
+            // item of which the read missed.
+            for (unreadable in listOf(false, true)) {
+                val windows = {
+                    val strip =
+                        node("androidx.recyclerview.widget.RecyclerView", Rect(0, 500, 1000, 600)) {
+                            isScrollable = true
+                            collectionInfo = AccessibilityNodeInfo.CollectionInfo(1, -1, false)
+                        }.with(button("收藏", Rect(0, 500, 400, 600), viewId = "fav"))
+                    strip.with(missed(unreadable, Rect(600, 500, 1000, 600)))
+                    val row =
+                        node("android.widget.FrameLayout", Rect(0, 200, 1000, 600)) { isClickable = true }
+                            .with(text("推荐", Rect(20, 220, 600, 300)), strip)
+                    val details = button("详情", Rect(700, 250, 950, 350), viewId = "det")
+                    val feed = list(Rect(0, 200, 1000, 1600), row)
+                    listOf(window(group(GEOMETRY.pixels, details, text("Feed", Rect(20, 20, 600, 120)), feed)))
+                }
+
+                assertEquals("unreadable=$unreadable", List(2) { covered }, tapOn(windows) { Target.Point(825, 150) })
+            }
+        }
+
     /**
      * Who gets the down of a touch at [pixel] among views named [names], laid out on [box] in this
      * order, each drawn over the one before, as the platform dispatches it.
