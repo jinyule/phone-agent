@@ -57,6 +57,15 @@ class ComputerViewModelTest {
 
     private fun page() = model.page.value
 
+    /**
+     * The page once the main looper has run: each flow the page combines yields after a value, on
+     * the main looper, and takes the next one only after that.
+     */
+    private fun shown(): ComputerPage {
+        shadowOf(Looper.getMainLooper()).idle()
+        return page()
+    }
+
     private fun settings(): ToolServerSettings? = (store.state.value as? ToolServerState.Loaded)?.settings
 
     private fun digest(): String? = ((store.state.value as? ToolServerState.Loaded)?.pairing as? Pairing.Paired)?.digest
@@ -144,7 +153,7 @@ class ComputerViewModelTest {
     fun theNextChangeClearsTheProblem() {
         read()
         model.choosePort("port")
-        assertEquals(ComputerProblem.PORT, page().problem)
+        assertEquals(ComputerProblem.PORT, shown().problem)
         model.chooseScreenshots(false)
         awaitSettings(ToolServerSettings(screenshots = false))
         assertNull(page().problem)
@@ -169,7 +178,7 @@ class ComputerViewModelTest {
         val token = requireNotNull(page().token)
         assertEquals(digestOf(token), digest())
         model.tokenSeen()
-        assertNull(page().token)
+        assertNull(shown().token)
         assertEquals(digestOf(token), digest())
     }
 
