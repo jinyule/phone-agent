@@ -103,6 +103,12 @@ class BearerGapTest {
         SPACE_AFTER_THE_QUOTE_AFTER_A_RUN("\"Bearer Bearer \" here", "\"Bearer *** \" here"),
         HTML_ANY_CASE_SPACE_AFTER_THE_QUOTE("missing &QUOT;Bearer &quot; prefix", "missing &QUOT;Bearer &quot; prefix"),
 
+        /** Any White_Space after the quote, not only ASCII. */
+        IDEOGRAPHIC_SPACE_AFTER_THE_QUOTE(
+            "scheme \"Bearer \"${text(0x3000)}is not accepted",
+            "scheme \"Bearer \"${text(0x3000)}is not accepted",
+        ),
+
         /** Backslashes before the quote are not part of how it is written. */
         ESCAPED_QUOTE_AFTER_A_PLAIN_ONE("missing \"Bearer $BS\" prefix", "missing \"Bearer $BS\" prefix"),
 
@@ -133,6 +139,9 @@ class BearerGapTest {
         DOUBLED_SINGLE("Bearer ''tok'' rejected", "Bearer ***'' rejected"),
         CSV_FIELD("\"Authorization: Bearer \"\"tok\"\"\",next", "\"Authorization: Bearer ***\"\"\",next"),
 
+        /** Only the same quote opens with it: another quote right after it is where the token starts. */
+        OTHER_QUOTE_AFTER_THE_OPENING_ONE("Bearer \"' tok\" rest", "Bearer ***\" rest"),
+
         /** An HTML entity for a quote is a quote, in any case; it is closed by the same entity. */
         HTML_QUOT("Bearer &quot;tok&quot; rejected", "Bearer ***&quot; rejected"),
         HTML_DECIMAL_DOUBLE("Bearer &#34;tok&#34; rejected", "Bearer ***&#34; rejected"),
@@ -142,6 +151,9 @@ class BearerGapTest {
         HTML_HEX_SINGLE("Bearer &#x27;tok&#x27; rejected", "Bearer ***&#x27; rejected"),
         HTML_ANY_CASE("Bearer &QUOT;tok&quot; rejected", "Bearer ***&quot; rejected"),
         HTML_OTHER_QUOTE_INSIDE("Bearer &quot;to\"k en&quot; rejected", "Bearer ***&quot; rejected"),
+
+        /** The closing quote is the whole entity, not an `&` that starts another. */
+        HTML_OTHER_ENTITY_INSIDE("Bearer &quot;to&amp;k&quot; rejected", "Bearer ***&quot; rejected"),
         HTML_REPEATED("Bearer &quot;&QUOT;tok&quot;&quot; rejected", "Bearer ***&quot;&quot; rejected"),
         HTML_NOT_CLOSED("rejected Bearer &quot;tok and the rest", "rejected Bearer ***"),
         HTML_SPACE_AFTER_THE_QUOTE("missing &quot;Bearer &quot; prefix", "missing &quot;Bearer &quot; prefix"),
@@ -271,6 +283,10 @@ class BearerGapTest {
             "Bearer Bearer${text(0x200B)}${BS}Bearer${text(0x200B)} tok rest",
             "Bearer *** rest",
         ),
+
+        /** Inside a word that is no bearer word such a quote is part of the word, the token. */
+        ESCAPED_QUOTE_INSIDE_A_WORD("Bearer tok$BS\"en$BS\" rest", "Bearer ***\"en$BS\" rest"),
+        HTML_QUOTE_INSIDE_A_WORD("Bearer tok&quot;en&quot; rest", "Bearer ***;en&quot; rest"),
 
         /** Model-layer §2, known gaps: with no gap characters before it, the bearer word is the token. */
         NO_GAP_BEFORE_THE_ESCAPED_QUOTE("Bearer Bearer$BS\"tok$BS\" rest", "Bearer ***\"tok$BS\" rest"),
