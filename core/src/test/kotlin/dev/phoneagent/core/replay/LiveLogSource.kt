@@ -423,7 +423,8 @@ class LiveLogSource private constructor(
          * Why an outcome of [attempt], at [seq], is refused after the step's outcomes up to attempt
          * [attempts]: it skips an attempt, or it is a second outcome of one ([afterPrefix]: but for
          * the failure of the attempt whose interrupted prefix was the step's last outcome, which is
-         * refused only when other records came between the two, unless [adjacent]).
+         * refused only when other records came between the two, unless [adjacent]). The reasons
+         * name [seq], which the log reader checked, and not [attempt], the input's number.
          */
         private fun outcomeRefusals(
             seq: Long,
@@ -433,13 +434,13 @@ class LiveLogSource private constructor(
             adjacent: Boolean,
         ): List<String> {
             val skipped =
-                "seq $seq: attempt $attempt of the step, but attempt ${attempt - 1} got nothing back: a steer cut it " +
-                    "off before anything came back; $UNPLACED"
+                "seq $seq: an attempt of the step after one that got nothing back: a steer cut that one off before " +
+                    "anything came back; $UNPLACED"
             val twice =
-                "seq $seq: a second outcome of attempt $attempt of the step: the runtime writes one per attempt, a " +
-                    "failure after its own prefix aside"
+                "seq $seq: a second outcome of an attempt of the step: the runtime writes one per attempt, a failure " +
+                    "after its own prefix aside"
             val between =
-                "seq $seq: the failure of attempt $attempt of the step, with records between it and its interrupted " +
+                "seq $seq: the failure of an attempt of the step, with records between it and its interrupted " +
                     "prefix: $BETWEEN"
             return listOfNotNull(
                 skipped.takeIf { attempt > attempts + 1 },

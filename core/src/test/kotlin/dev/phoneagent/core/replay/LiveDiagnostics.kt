@@ -31,11 +31,12 @@ import kotlinx.serialization.serializer
 
 /**
  * The live import's reasons, made of three things only: a fixed reason, a place
- * the import's own code found (a line and column, a seq, a path of [LiveManifest]'s own field
- * names, list items and map entries by number, a blob by number) and counts. Never the input's
- * text, its field names, or anything of an exception's message or cause, a place found in one
- * included: another code's message may quote the input, and a seq or a request number in it may
- * be the input too.
+ * the import's own code found (a line and column it counted, a seq the log reader checked the
+ * order of, a path of [LiveManifest]'s own field names, list items and map entries by number, a
+ * blob by number) and counts. Never the input's text, its field names, a value of it no check
+ * stands behind (a seq not checked yet, a version, an attempt number, or one worked out from
+ * them), or anything of an exception's message or cause, a place found in one included: another
+ * code's message may quote the input, and a seq or a request number in it may be the input too.
  */
 object LiveDiagnostics {
     /** Why a live import's test fails when its installed fixture does not replay ([installedReplay]). */
@@ -56,7 +57,11 @@ object LiveDiagnostics {
         return "${LiveLogSource.MANIFEST}: $problem"
     }
 
-    /** Why `session.jsonl` did not decode ([failure]): its line, seq or version. */
+    /**
+     * Why `session.jsonl` did not decode ([failure]): the line the reader counted, and for a
+     * version, the ones this build reads. The record's seq and the header's version are the
+     * input's: the reader refused the log before it checked them.
+     */
     fun log(failure: SessionLogException): String =
         when (failure) {
             is SessionCorruptedException -> {
@@ -65,11 +70,12 @@ object LiveDiagnostics {
             }
 
             is UnknownEventTypeException -> {
-                "${ReplayFiles.SESSION} seq ${failure.seq}: a record of a type this build does not know"
+                "${ReplayFiles.SESSION} line ${failure.line}: a record of a type this build does not know"
             }
 
             is UnsupportedSessionVersionException -> {
-                "${ReplayFiles.SESSION} format version ${failure.version}; this build reads ${failure.supported}"
+                "${ReplayFiles.SESSION} line 1, the header: a format version this build does not read; this " +
+                    "build reads ${failure.supported}"
             }
 
             // Thrown by writing and flushing, which an import does not do.

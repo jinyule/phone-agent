@@ -75,9 +75,10 @@ class SessionCodecTest {
     }
 
     @Test
-    fun `an unknown record that is not ignorable refuses the log and names seq and type`() {
+    fun `an unknown record that is not ignorable refuses the log and names line, seq and type`() {
         val unknown = """{"seq":2,"time":0,"type":"future/thing","data":{}}"""
         val error = assertThrows<UnknownEventTypeException> { codec.read(log(headerLine, line(1), unknown)) }
+        assertEquals(3, error.line, "the header is line 1")
         assertEquals(2, error.seq)
         assertEquals("future/thing", error.type)
         assertTrue("seq 2" in error.message.orEmpty() && "future/thing" in error.message.orEmpty())

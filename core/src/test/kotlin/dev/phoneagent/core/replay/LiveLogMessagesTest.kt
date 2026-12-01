@@ -167,7 +167,7 @@ class LiveLogMessagesTest {
                         pulled(session = { it + record(next, "user/message", data) + "\n" })
                     },
                 "a record of an unknown type" to
-                    Cell("seq $next: a record of a type this build does not know") {
+                    Cell("session.jsonl line $line: a record of a type this build does not know") {
                         pulled(session = { it + record(next, "x/$MARK", "{}") + "\n" })
                     },
                 "a record written otherwise" to
@@ -202,6 +202,49 @@ class LiveLogMessagesTest {
             )
         assertEquals(emptyMap<String, String>(), missed(cells))
     }
+
+    @Test
+    fun `a refusal of the log holds no number of it the reader has not checked, nor one worked out from it`() {
+        val log = Tokens.materializeSession(observeTap.resolve(ReplayFiles.SESSION).readText())
+        val records = SessionCodec().read(log.toByteArray()).records
+        val line = records.last().seq + 2
+        val reply = records.first { it.event is AssistantMessage }.seq
+        // Each value is one the reader takes as it is written: a seq before the order is checked, the
+        // header's version, a reply's attempt.
+        val cells =
+            mapOf(
+                SEQ_MARK to
+                    Cell("session.jsonl line $line: a record of a type this build does not know") {
+                        pulled(session = { it + record(SEQ_MARK, "x/unknown", "{}") + "\n" })
+                    },
+                VERSION_MARK to
+                    Cell("session.jsonl line 1, the header: a format version this build does not read") {
+                        pulled(session = { it.replaceFirst("\"version\":1,", "\"version\":$VERSION_MARK,") })
+                    },
+                ATTEMPT_MARK to
+                    Cell("seq $reply: an attempt of the step after one that got nothing back") {
+                        pulled(session = { text ->
+                            edited(text, reply) { (it as AssistantMessage).copy(attempt = ATTEMPT_MARK.toInt()) }
+                        })
+                    },
+            )
+        val failures = cells.mapValues { (_, cell) -> refused(cell.dir()) }
+        val missed =
+            failures.filter { (mark, failure) ->
+                val message = failure.message.orEmpty()
+                cells.getValue(mark).want !in message ||
+                    listOf(mark, mark - 1, mark + 1).any { it.toString() in message } ||
+                    failure.cause != null ||
+                    failure.suppressed.isNotEmpty()
+            }
+        assertEquals(emptyMap<Long, String>(), missed.mapValues { (_, failure) -> failure.toString() })
+    }
+
+    /** The refusal [LiveLogSource.load] throws for [dir]. */
+    private fun refused(dir: Path): IllegalArgumentException =
+        assertThrows<IllegalArgumentException> {
+            LiveLogSource.load(dir, NAME, KEYS, SAME_BUILD, unclassified = emptyList())
+        }
 
     @Test
     fun `no piece of a long key spelled in the log comes back`() {
@@ -261,6 +304,11 @@ class LiveLogMessagesTest {
         const val NAME = "web-cart"
         const val KEY = "not-a-real-key"
         val KEYS = listOf(KEY)
+
+        /** A record's seq, an unsupported format version and a reply's attempt, each its own number. */
+        const val SEQ_MARK = 59_162_407_318L
+        const val VERSION_MARK = 761_208_349L
+        const val ATTEMPT_MARK = 671_493_827L
 
         /** Letters and hyphens, so that it can be a record type too. */
         const val MARK = "synthetic-marker-qz"

@@ -360,7 +360,7 @@ class LiveLogRequestsTest {
                     (stepWith(header, failure(1), retry(2), steer, reply(2), *done()) to emptyList()),
                 "a steer that cut a retry off before anything came back" to (
                     stepWith(header, failure(1), retry(2), steer, reply(3), *done()) to
-                        listOf("seq 12: attempt 3 of the step, but attempt 2 got nothing back: $CUT")
+                        listOf("seq 12: $SKIPPED")
                 ),
                 "a second step counts its attempts from 1" to
                     (stepWith(header, reply(1), *nextStep, reply(1), *done(2)) to emptyList()),
@@ -447,22 +447,22 @@ class LiveLogRequestsTest {
         val failed = arrayOf(StepEnded(1, 1, StepOutcome.FAILED), TurnEnded(1, TurnEndReason.FAILED))
         val cells =
             mapOf(
-                "a reply twice" to (stepWith(header, reply(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                "a reply twice" to (stepWith(header, reply(1), reply(1), *done()) to listOf("seq 10: $TWICE")),
                 "a failure twice" to
-                    (stepWith(header, failure(1), failure(1), *failed) to listOf("seq 10: ${twice(1)}")),
+                    (stepWith(header, failure(1), failure(1), *failed) to listOf("seq 10: $TWICE")),
                 "a reply after its attempt's failure" to
-                    (stepWith(header, failure(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                    (stepWith(header, failure(1), reply(1), *done()) to listOf("seq 10: $TWICE")),
                 "a prefix, then a reply of its attempt" to
-                    (stepWith(header, prefix(1), reply(1), *done()) to listOf("seq 10: ${twice(1)}")),
+                    (stepWith(header, prefix(1), reply(1), *done()) to listOf("seq 10: $TWICE")),
                 "a failure, then a prefix of its attempt" to
-                    (stepWith(header, failure(1), prefix(1), *failed) to listOf("seq 10: ${twice(1)}")),
+                    (stepWith(header, failure(1), prefix(1), *failed) to listOf("seq 10: $TWICE")),
                 "an earlier attempt after a later one" to (
                     stepWith(header, failure(1), retry(2), failure(2), retry(3), reply(1), *done()) to
-                        listOf("seq 13: ${twice(1)}")
+                        listOf("seq 13: $TWICE")
                 ),
                 "a prefix and its failure" to (stepWith(header, prefix(1), failure(1), *failed) to emptyList()),
                 "a prefix, an input, then its failure" to
-                    (stepWith(header, prefix(1), input, failure(1), *failed) to listOf("seq 11: ${between(1)}")),
+                    (stepWith(header, prefix(1), input, failure(1), *failed) to listOf("seq 11: $BETWEEN")),
                 "runtime context after a failed attempt" to
                     (stepWith(header, failure(1), context, *failed) to listOf("seq 10: $BEYOND")),
                 "runtime context after a reply, in its step" to
@@ -519,19 +519,18 @@ class LiveLogRequestsTest {
         val failureAt = seqOf(log) { it is AssistantAttempt }
         val written = log.records.filter { it.seq in prefixAt + 1 until failureAt }.map { it.event::class }
         assertEquals(listOf(InboxSpliced::class), written, "the intake's record, between the two")
-        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $failureAt: ${between(1)}", refusal(pulled(log)))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $failureAt: $BETWEEN", refusal(pulled(log)))
     }
 
     @Test
     fun `observe-tap with its last reply twice is refused when loaded`() {
         val close = observeTap.indexOfLast { it.event is StepEnded }
         val reply = observeTap[close - 1]
-        val attempt = (reply.event as AssistantMessage).attempt
         val records =
             observeTap.take(close) + reply.copy(seq = reply.seq + 1) +
                 observeTap.drop(close).map { it.copy(seq = it.seq + 1) }
         val dir = pulled(observeTapLog.copy(records = records))
-        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${reply.seq + 1}: ${twice(attempt)}", refusal(dir))
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${reply.seq + 1}: $TWICE", refusal(dir))
     }
 
     @Test
@@ -601,10 +600,10 @@ class LiveLogRequestsTest {
         /** The fixed reason of every refusal here. */
         const val UNPLACED = "whether it was sent cannot be told from the log"
 
-        const val CUT = "a steer cut it off before anything came back; $UNPLACED"
+        const val CUT = "a steer cut that one off before anything came back; $UNPLACED"
 
         /** The refusal of an attempt a steer cut off in a step's first attempt. */
-        const val SKIPPED = "attempt 2 of the step, but attempt 1 got nothing back: $CUT"
+        const val SKIPPED = "an attempt of the step after one that got nothing back: $CUT"
 
         const val STEERING =
             "a stop while a steer was cutting the request off, before the runtime took it: replay gives a stop " +
@@ -625,14 +624,14 @@ class LiveLogRequestsTest {
             "the inbox cleared between turns is not followed by task/stopped: the runtime stopped writing (a crash, " +
                 "or a stop past its deadline), and replay cannot end a run so"
 
-        /** The refusal of a failure of [attempt] with records between it and its interrupted prefix. */
-        fun between(attempt: Int): String =
-            "the failure of attempt $attempt of the step, with records between it and its interrupted prefix: the " +
+        /** The refusal of a failure with records between it and its interrupted prefix. */
+        const val BETWEEN =
+            "the failure of an attempt of the step, with records between it and its interrupted prefix: the " +
                 "log is valid, but current replay does not support records between a prefix and its failure"
 
-        /** The refusal of a second outcome of [attempt]. */
-        fun twice(attempt: Int): String =
-            "a second outcome of attempt $attempt of the step: the runtime writes one per attempt, " +
+        /** The refusal of a second outcome of an attempt. */
+        const val TWICE =
+            "a second outcome of an attempt of the step: the runtime writes one per attempt, " +
                 "a failure after its own prefix aside"
     }
 }

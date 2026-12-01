@@ -27,13 +27,15 @@ public class SessionCorruptedException(
  * A record has a type this build does not know and is not marked ignorable, so the model view
  * cannot be derived safely (written by a newer app version).
  *
- * @property seq the record.
+ * @property line 1-based line number of the record, as the reader counts lines (line 1 is the header).
+ * @property seq the record's seq as written: thrown before the reader checks the log's order.
  * @property type its type.
  */
 public class UnknownEventTypeException(
+    public val line: Int,
     public val seq: Long,
     public val type: String,
-) : SessionLogException("unknown event type '$type' at seq $seq (not ignorable)")
+) : SessionLogException("session log line $line: unknown event type '$type' at seq $seq (not ignorable)")
 
 /**
  * The log's format version cannot be handled here: newer than this build, older than the oldest

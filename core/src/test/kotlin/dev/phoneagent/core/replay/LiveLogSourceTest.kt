@@ -330,7 +330,7 @@ class LiveLogSourceTest {
                         }),
                     )
                 },
-                "session.jsonl seq 32: a record of a type this build does not know" to
+                "session.jsonl line 33: a record of a type this build does not know" to
                     { refusal(pulled(observeTap, session = { it + unknown + "\n" })) },
                 "session.jsonl is not as this build writes it, at record seq 3 (inbox/spliced), its layout" to {
                     refusal(pulled(observeTap, session = { it.replace("{\"seq\":3,", "{\"seq\": 3,") }))
