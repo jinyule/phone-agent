@@ -12,6 +12,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -126,7 +127,7 @@ class ComputerTaskTest {
             tasks.newTask()
             runCurrent()
             assertEquals("the done task is stopped and waited for", listOf(StopCause.USER), phone.run.stops)
-            assertFalse(tasks.claim())
+            assertRefusedAtOnce(tasks)
 
             phone.run.phase.value = Phase.Stopped(StopCause.USER)
             runCurrent()
@@ -143,13 +144,25 @@ class ComputerTaskTest {
                     gate.await()
                     phone.started
                 }
+            tasks.serve(external)
             tasks.send("open settings")
             runCurrent()
             assertTrue(tasks.view.value.starting)
-            assertFalse(tasks.claim())
+            assertRefusedAtOnce(tasks)
             gate.complete(Unit)
             runCurrent()
         }
+
+    /**
+     * Asks [tasks] for the slot while the controller holds its lock: the answer comes before
+     * anything else runs (a claim never waits for the lock), and it is no.
+     */
+    private fun TestScope.assertRefusedAtOnce(tasks: TaskController) {
+        val claim = async { tasks.claim() }
+        runCurrent()
+        assertTrue("answered while the lock is held", claim.isCompleted)
+        assertFalse(claim.getCompleted())
+    }
 
     @Test
     fun aComputersTaskHasWorkOnlyWhileItHasACall() =
