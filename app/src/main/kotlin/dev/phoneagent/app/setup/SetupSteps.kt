@@ -48,6 +48,29 @@ internal enum class SetupIssue {
     NOT_PAIRED,
     IDENTITY_REPLACED,
 
+    /** The pairing the user asked for did not pair ([PairingProblem], one each). */
+    PAIRING_NO_SERVICE,
+    PAIRING_UNREACHABLE,
+    PAIRING_REJECTED,
+    PAIRING_WRONG_CODE,
+    PAIRING_TIMEOUT,
+    PAIRING_ERROR,
+    PAIRING_KEY_STORE_FAILED,
+
+    /** What was typed is no pairing code: said next to where it was typed, never on a step. */
+    PAIRING_CODE_INVALID,
+
+    /**
+     * The pairing notification cannot show, as this app's notifications are off or its channel was
+     * turned off, and the code is typed in it (design §3.3, decisions 11-21 02:2x): on the pairing
+     * step once the user went to pair, with what turns it on; else on the pairing panel.
+     */
+    PAIRING_NOTIFICATIONS_OFF,
+    PAIRING_CHANNEL_OFF,
+
+    /** The pairing notification may not pop up, as its channel was made quiet (design §3.1): on the panel. */
+    PAIRING_CHANNEL_QUIET,
+
     /**
      * adbd refused our key last time, and the launch this process has asked for has no outcome yet:
      * a hint on a step the app is at.
@@ -79,8 +102,17 @@ internal enum class SetupIssue {
     /** The launch failed in a way this app did not foresee: try again, or report it with the diagnostics. */
     UNEXPECTED_FAILURE,
 
-    /** The helper runs but the app may not write secure settings: accessibility must be turned on by hand. */
+    /**
+     * The helper runs but the app may not write secure settings, and the user has not agreed to
+     * the automatic steps: they start them, or turn accessibility on by hand.
+     */
     PERMISSION_MISSING,
+
+    /** The helper could not grant the permission ([GrantStage.FAILED]): a ROM that blocks it, or by hand. */
+    PERMISSION_GRANT_FAILED,
+
+    /** The helper may not grant the permission ([GrantStage.NOT_ALLOWED]): our bug, only to report. */
+    PERMISSION_GRANT_REFUSED,
     ACCESSIBILITY_OFF,
 
     /** [ACCESSIBILITY_OFF] where the system may first ask to allow restricted settings. */
@@ -88,15 +120,69 @@ internal enum class SetupIssue {
 
     /** Listed in the setting, but the system has not bound the service. */
     ACCESSIBILITY_NOT_BOUND,
+
+    /**
+     * Listed, and the app's repair could not get the system to bind it (design §4.3): the user
+     * turns it off and on again by hand.
+     */
+    ACCESSIBILITY_STUCK,
+
+    /**
+     * Listed and not bound, and the app spent its repairs of the last while
+     * ([RepairStage.KEEPS_STOPPING]): the user turns it off and on again by hand, or reports it.
+     */
+    ACCESSIBILITY_KEEPS_STOPPING,
+
+    /**
+     * The app's write of the accessibility settings did not hold ([SwitchStage.NOT_KEPT]), or was
+     * refused after the helper was asked for the permission again ([SwitchStage.REFUSED]).
+     */
+    ACCESSIBILITY_NOT_SAVED,
+
+    /**
+     * Ours is not listed though the app may write the settings and the user agreed, with no write
+     * of this process that failed: the user turned it off (design §4.2), and it stays off until
+     * they turn it on again.
+     */
+    ACCESSIBILITY_OFF_BY_USER,
     BACKGROUND_SCREEN_PROBE_FAILED,
     BACKGROUND_SCREEN_CREATE_FAILED,
 }
 
-/** What the user can do from a step; none of these writes a setting. */
+/**
+ * What the user can do from a step. Only [START_AUTO_SETUP] leads to settings written: it is the
+ * user's agreement to the automatic steps, which write them (design §2.5).
+ */
 internal enum class SetupAction {
+    /**
+     * Pair: search for the pairing dialog, post the pairing notification and open the developer
+     * options, where wireless debugging has it (design §2.3 step 3).
+     */
+    START_PAIRING,
+
+    /**
+     * Pair again while the pairing record says paired (design §8.1, §8.2): as [START_PAIRING]. A
+     * pairing that succeeds starts the count of refusals over.
+     */
+    RE_PAIR,
+
     OPEN_WIFI_SETTINGS,
     OPEN_DEVICE_INFO,
     OPEN_DEVELOPER_OPTIONS,
+
+    /** This app's notification settings. */
+    OPEN_NOTIFICATION_SETTINGS,
+
+    /** The pairing notification's channel settings. */
+    OPEN_CHANNEL_SETTINGS,
+
+    /**
+     * "Open wireless debugging" while the pairing notification cannot show (design §3.3): pairs as
+     * [START_PAIRING] does all the same, for a phone whose dialog stays open once the user leaves
+     * the settings to type the code in the app.
+     */
+    PAIR_IN_APP,
+
     OPEN_ACCESSIBILITY_SETTINGS,
 
     /** The app's page in the system settings, where restricted settings are allowed. */
@@ -107,6 +193,21 @@ internal enum class SetupAction {
 
     /** The page's own "copy diagnostics", on a card whose only way on is to report it. */
     COPY_DIAGNOSTICS,
+
+    /**
+     * "Start": the user agrees to the automatic steps, the grant and accessibility ([AutoSetup]),
+     * from now on and across processes.
+     */
+    START_AUTO_SETUP,
+
+    /** "Turn on again" (design §4.2): accessibility is written on again; the user's agreement too. */
+    REOPEN_ACCESSIBILITY,
+
+    /**
+     * "Probe again" (decisions 11-20 02:4x): the helper is asked for the permission anew, and after
+     * a write of this process that failed, accessibility is written on again.
+     */
+    REPROBE,
 }
 
 /** One step as shown: where it stands, what to tell the user, and what they can do. */
@@ -130,11 +231,39 @@ internal enum class ModeReason {
     CREATE_FAILED,
 }
 
-/** The setup as shown: every step in order ([SetupStep]), and where tasks run. */
+/**
+ * The pairing step's panel, where the user types the code in the app (design §3.3): shown while that
+ * step is the current one ([SetupView.current]). [busy] while a code is paired with. Once the user went to pair,
+ * [notice] says why the pairing notification may not show ([SetupIssue.PAIRING_NOTIFICATIONS_OFF],
+ * [SetupIssue.PAIRING_CHANNEL_OFF], [SetupIssue.PAIRING_CHANNEL_QUIET]), with what to do in
+ * [noticeActions]. [withoutNotifications] when the step itself asks to turn the notification on: the
+ * panel is then the way left ([SetupAction.PAIR_IN_APP]), and [notice] is the last try's problem.
+ */
+internal data class PairingView(
+    val busy: Boolean,
+    val notice: SetupIssue? = null,
+    val noticeActions: List<SetupAction> = notice?.let(::actions).orEmpty(),
+    val withoutNotifications: Boolean = false,
+)
+
+/**
+ * The setup as shown: every step in order ([SetupStep]), where tasks run, and the pairing panel
+ * ([pairing], `null` when it is not shown). [askAgreement] while the page asks the user to agree to
+ * the automatic steps ([SetupAction.START_AUTO_SETUP], design §2.5): on the whole setup (Android 14
+ * on), before they agreed, while the permission or accessibility is to do. [pageActions] are the
+ * page's own, at its foot beside "copy diagnostics" (decisions 11-20 08:4x): from Android 14,
+ * [SetupAction.REPROBE] always and [SetupAction.RE_PAIR] while the pairing record says paired; none
+ * below 14. [automatic]: this phone has the pairing and the automatic steps (Android 14 on), so the
+ * page says what the app changes itself once the user agrees.
+ */
 internal data class SetupView(
     val steps: List<StepView>,
     val mode: SetupMode,
     val modeReason: ModeReason?,
+    val pairing: PairingView? = null,
+    val askAgreement: Boolean = false,
+    val pageActions: List<SetupAction> = emptyList(),
+    val automatic: Boolean = false,
 ) {
     /** The first step that holds the setup up, or `null` when the setup is done. */
     val current: StepView? get() = steps.firstOrNull { it.status == StepStatus.TODO || it.status == StepStatus.WORKING }
@@ -152,11 +281,47 @@ internal data class SetupView(
  *   step in progress). 1..[MAX_WAIT_MS].
  * @property keepWatchingMs how long the setup keeps watching the system after its last observer
  *   left (a configuration change, a quick switch to another app). 0..[MAX_WAIT_MS].
+ * @property pairingSearchMs how long the search for the pairing dialog's port goes on after the
+ *   user's last action on the way to pairing (design §3.2). 1..[MAX_SEARCH_MS].
+ * @property pairingPortWaitMs how long a code that comes with no port found yet waits for one
+ *   (design §3.2). 1..[MAX_WAIT_MS].
+ * @property replyBudgetMs how long the receiver of a code replied to the notification holds its
+ *   broadcast at most (design §3.1); the pairing goes on after. 1..[MAX_REPLY_MS], as a broadcast
+ *   must end within 10 s.
+ * @property pairedNoticeMs how long the notification that says it paired stays. 1..[MAX_WAIT_MS].
+ * @property pairingNoticeMs how long the notification that says a code is being paired with stays
+ *   at most, should nothing replace it (the process went): longer than a pairing takes, the port
+ *   wait and adb's pairing timeout (15 s). 1..[MAX_WAIT_MS].
+ * @property a11yConnectTimeoutMs how long the system gets to bind our accessibility service once the
+ *   app turned it on (design §4.1). 1..[MAX_WAIT_MS].
+ * @property a11yRepairAttempts how often a repair of our accessibility service, listed but not
+ *   bound, takes it out and puts it back (design §4.3). 1..[MAX_REPAIRS].
+ * @property a11yRepairGapMs how long a repair leaves it out before putting it back. 1..[MAX_WAIT_MS].
+ * @property a11yRepairBackoffMs how long a repair waits between two tries. 1..[MAX_WAIT_MS].
+ * @property a11yStuckGraceMs how long our accessibility service may be listed but not bound before
+ *   it is repaired, from the watch's start or the last change of the settings or of the binding
+ *   (design §4.3). 1..[MAX_WAIT_MS].
+ * @property a11yRepairLimit how many repairs may start within [a11yRepairWindowMs], counted across
+ *   processes ([RepairBudget]); past that the service keeps stopping and the user handles it
+ *   (decisions 11-21 02:3x). 1..[MAX_REPAIR_LIMIT].
+ * @property a11yRepairWindowMs the while [a11yRepairLimit] counts over. 1..[MAX_REPAIR_WINDOW_MS].
  */
 internal data class SetupConfig(
     val unauthorizedRepeats: Int = 2,
     val wifiAnswerMs: Long = 1_000,
     val keepWatchingMs: Long = 5_000,
+    val pairingSearchMs: Long = 600_000,
+    val pairingPortWaitMs: Long = 5_000,
+    val replyBudgetMs: Long = 8_000,
+    val pairedNoticeMs: Long = 5_000,
+    val pairingNoticeMs: Long = 30_000,
+    val a11yConnectTimeoutMs: Long = 10_000,
+    val a11yRepairAttempts: Int = 2,
+    val a11yRepairGapMs: Long = 1_000,
+    val a11yRepairBackoffMs: Long = 5_000,
+    val a11yStuckGraceMs: Long = 5_000,
+    val a11yRepairLimit: Int = 3,
+    val a11yRepairWindowMs: Long = 600_000,
 ) {
     init {
         require(unauthorizedRepeats in 1..MAX_REPEATS) {
@@ -164,11 +329,44 @@ internal data class SetupConfig(
         }
         require(wifiAnswerMs in 1..MAX_WAIT_MS) { "wifiAnswerMs must be 1..$MAX_WAIT_MS, got $wifiAnswerMs" }
         require(keepWatchingMs in 0..MAX_WAIT_MS) { "keepWatchingMs must be 0..$MAX_WAIT_MS, got $keepWatchingMs" }
+        require(pairingSearchMs in 1..MAX_SEARCH_MS) {
+            "pairingSearchMs must be 1..$MAX_SEARCH_MS, got $pairingSearchMs"
+        }
+        require(pairingPortWaitMs in 1..MAX_WAIT_MS) {
+            "pairingPortWaitMs must be 1..$MAX_WAIT_MS, got $pairingPortWaitMs"
+        }
+        require(replyBudgetMs in 1..MAX_REPLY_MS) { "replyBudgetMs must be 1..$MAX_REPLY_MS, got $replyBudgetMs" }
+        require(pairedNoticeMs in 1..MAX_WAIT_MS) { "pairedNoticeMs must be 1..$MAX_WAIT_MS, got $pairedNoticeMs" }
+        require(pairingNoticeMs in 1..MAX_WAIT_MS) { "pairingNoticeMs must be 1..$MAX_WAIT_MS, got $pairingNoticeMs" }
+        require(a11yConnectTimeoutMs in 1..MAX_WAIT_MS) {
+            "a11yConnectTimeoutMs must be 1..$MAX_WAIT_MS, got $a11yConnectTimeoutMs"
+        }
+        require(a11yRepairAttempts in 1..MAX_REPAIRS) {
+            "a11yRepairAttempts must be 1..$MAX_REPAIRS, got $a11yRepairAttempts"
+        }
+        require(a11yRepairGapMs in 1..MAX_WAIT_MS) { "a11yRepairGapMs must be 1..$MAX_WAIT_MS, got $a11yRepairGapMs" }
+        require(a11yRepairBackoffMs in 1..MAX_WAIT_MS) {
+            "a11yRepairBackoffMs must be 1..$MAX_WAIT_MS, got $a11yRepairBackoffMs"
+        }
+        require(a11yStuckGraceMs in 1..MAX_WAIT_MS) {
+            "a11yStuckGraceMs must be 1..$MAX_WAIT_MS, got $a11yStuckGraceMs"
+        }
+        require(a11yRepairLimit in 1..MAX_REPAIR_LIMIT) {
+            "a11yRepairLimit must be 1..$MAX_REPAIR_LIMIT, got $a11yRepairLimit"
+        }
+        require(a11yRepairWindowMs in 1..MAX_REPAIR_WINDOW_MS) {
+            "a11yRepairWindowMs must be 1..$MAX_REPAIR_WINDOW_MS, got $a11yRepairWindowMs"
+        }
     }
 
     companion object {
         const val MAX_REPEATS: Int = 10
         const val MAX_WAIT_MS: Long = 60_000
+        const val MAX_SEARCH_MS: Long = 3_600_000
+        const val MAX_REPLY_MS: Long = 9_000
+        const val MAX_REPAIRS: Int = 5
+        const val MAX_REPAIR_LIMIT: Int = 20
+        const val MAX_REPAIR_WINDOW_MS: Long = 86_400_000
     }
 }
 
@@ -182,23 +380,26 @@ internal data class SetupConfig(
  *   stop a running helper.
  * - The helper step reads the last launch ([SetupFacts.launch]) for why there is none.
  * - Until the app grants itself WRITE_SECURE_SETTINGS, the permission is only needed for
- *   accessibility: not once accessibility is on.
+ *   accessibility: not once accessibility is on. Once the user agreed, the helper is asked for it
+ *   ([SetupFacts.grant]); before, the permission and accessibility offer to start the automatic
+ *   steps, or to turn accessibility on by hand, and the page asks for the agreement
+ *   ([SetupView.askAgreement]). Below 14 there are no automatic steps.
  */
 internal class SetupSteps(
     private val config: SetupConfig,
 ) {
     fun evaluate(facts: SetupFacts): SetupView {
-        val accessibility = accessibility(facts)
         if (facts.sdk < BACKGROUND_SCREEN_SDK) {
+            val accessibility = accessibility(facts, whole = false)
             val steps =
                 SetupStep.entries.map { step ->
                     if (step == SetupStep.ACCESSIBILITY) accessibility else StepView(step, StepStatus.NOT_NEEDED)
                 }
             return SetupView(steps, SetupMode.MAIN_SCREEN, ModeReason.API_TOO_OLD)
         }
-        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
-        val pairingIssue = if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED
         val developerOptions = SetupIssue.DEVELOPER_OPTIONS_OFF
+        val accessibility = accessibility(facts, whole = true)
+        val permission = permission(facts, accessibility.status == StepStatus.DONE)
         val steps =
             listOf(
                 wifi(facts),
@@ -210,16 +411,43 @@ internal class SetupSteps(
                     SetupIssue.WIRELESS_DEBUGGING_OFF,
                     SetupIssue.WIRELESS_DEBUGGING_UNREADABLE,
                 ),
-                launchPath(SetupStep.PAIRING, facts, facts.notPaired == null, pairingIssue, null),
+                pairing(facts),
                 helper(facts),
-                permission(facts, accessibility.status == StepStatus.DONE),
+                permission,
                 accessibility,
                 backgroundScreen(facts.capability),
             )
         val capability = facts.capability
         val mode = if (capability is SurfaceCapability.Available) SetupMode.BACKGROUND_SCREEN else SetupMode.MAIN_SCREEN
         val reason = (capability as? SurfaceCapability.Unavailable)?.reason?.let(::modeReason)
-        return SetupView(steps, mode, reason)
+        val toDo = permission.status == StepStatus.TODO || accessibility.status == StepStatus.TODO
+        val view =
+            SetupView(
+                steps,
+                mode,
+                reason,
+                askAgreement = !facts.autoSetupAgreed && toDo,
+                pageActions = pageActions(facts),
+                automatic = true,
+            )
+        return if (view.current?.step == SetupStep.PAIRING) view.copy(pairing = pairingPanel(facts)) else view
+    }
+
+    /**
+     * The pairing panel, for the pairing step as the current one. What keeps the notification from
+     * showing is said once the user went to pair: before that, the permission is still to be asked
+     * for. While the step asks to turn the notification on ([notificationsFirst]), the panel is
+     * the way left, with the last try's problem.
+     */
+    private fun pairingPanel(facts: SetupFacts): PairingView {
+        val busy = facts.pairing.stage == PairingStage.PAIRING
+        if (notificationsFirst(facts) != null) {
+            val problem = facts.pairing.problem?.let(PAIRING_PROBLEMS::getValue)
+            return PairingView(busy, problem, noticeActions = emptyList(), withoutNotifications = true)
+        }
+        val asked = facts.pairing.stage != PairingStage.IDLE || facts.pairing.problem != null
+        val quiet = SetupIssue.PAIRING_CHANNEL_QUIET.takeIf { facts.pairingChannelQuiet }
+        return PairingView(busy, if (asked) notificationsBlocked(facts) ?: quiet else null)
     }
 
     /**
@@ -249,6 +477,56 @@ internal class SetupSteps(
             else -> view(step, StepStatus.TODO, issue)
         }
 
+    /**
+     * Pairing, a step on the way to a helper: under way while a code is paired with
+     * ([PairingStage.PAIRING]); else the last try's problem, or why there is no pairing.
+     *
+     * Paired, or with a helper running, it holds the setup up only while the user pairs again
+     * (decisions 11-20 08:5x): while the dialog is searched for, it is to do, with this search's
+     * problem if any, so the panel shows. Once that ends it is as before, whatever problem the
+     * last try left; the helper step says when the old pairing no longer works, except for an
+     * identity a launch cannot use ([identityUnusable]): pairing again is the way on, so this step
+     * says so. Whether paired or not, while it asks to turn the notification on first
+     * ([notificationsFirst]) it is to do with that.
+     */
+    private fun pairing(facts: SetupFacts): StepView {
+        val step = SetupStep.PAIRING
+        val first = notificationsFirst(facts)
+        val problem = facts.pairing.problem
+        val replaced = facts.notPaired == NotPairedReason.IDENTITY_REPLACED
+        val paired = facts.notPaired == null || facts.helperConnected
+        return when {
+            facts.pairing.stage == PairingStage.PAIRING -> {
+                StepView(step, StepStatus.WORKING)
+            }
+
+            // The code is typed in the notification, which cannot show: first turn it on.
+            first != null -> {
+                view(step, StepStatus.TODO, first)
+            }
+
+            paired && facts.pairing.stage == PairingStage.SEARCHING -> {
+                view(step, StepStatus.TODO, problem?.let(PAIRING_PROBLEMS::getValue))
+            }
+
+            identityUnusable(facts) -> {
+                view(step, StepStatus.TODO, SetupIssue.IDENTITY_REPLACED)
+            }
+
+            paired -> {
+                launchPath(step, facts, facts.notPaired == null, SetupIssue.NOT_PAIRED, null)
+            }
+
+            problem != null -> {
+                view(step, StepStatus.TODO, PAIRING_PROBLEMS.getValue(problem))
+            }
+
+            else -> {
+                view(step, StepStatus.TODO, if (replaced) SetupIssue.IDENTITY_REPLACED else SetupIssue.NOT_PAIRED)
+            }
+        }
+    }
+
     private fun helper(facts: SetupFacts): StepView {
         val step = SetupStep.HELPER
         return when {
@@ -256,8 +534,9 @@ internal class SetupSteps(
                 StepView(step, StepStatus.DONE)
             }
 
-            // Nothing is launched before a pairing; the pairing step says so.
-            facts.notPaired != null -> {
+            // Nothing is launched before a pairing, nor with an identity a launch cannot use; the
+            // pairing step says so.
+            facts.notPaired != null || identityUnusable(facts) -> {
                 StepView(step, StepStatus.TODO)
             }
 
@@ -279,10 +558,12 @@ internal class SetupSteps(
         val launch = facts.launch ?: return null
         return when (launch.kind) {
             // A helper ran (and went away since), or a pairing came after: a launch follows by itself.
+            // An identity a launch cannot use is the pairing step's to tell (helper() stops before).
             LaunchKind.LAUNCHED,
             LaunchKind.ALREADY_CONNECTED,
             LaunchKind.NEVER_PAIRED,
             LaunchKind.IDENTITY_REPLACED,
+            LaunchKind.IDENTITY_UNUSABLE,
             -> {
                 null
             }
@@ -328,17 +609,9 @@ internal class SetupSteps(
             // Only a connected helper can grant it.
             !facts.helperConnected -> StepView(step, StepStatus.TODO)
 
-            else -> view(step, StepStatus.TODO, SetupIssue.PERMISSION_MISSING)
-        }
-    }
+            !facts.autoSetupAgreed -> view(step, StepStatus.TODO, SetupIssue.PERMISSION_MISSING)
 
-    private fun accessibility(facts: SetupFacts): StepView {
-        val step = SetupStep.ACCESSIBILITY
-        return when {
-            facts.accessibilityListed && facts.accessibilityConnected -> StepView(step, StepStatus.DONE)
-            facts.accessibilityListed -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_NOT_BOUND)
-            facts.sdk >= RESTRICTED_SETTINGS_SDK -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF_RESTRICTED)
-            else -> view(step, StepStatus.TODO, SetupIssue.ACCESSIBILITY_OFF)
+            else -> permissionAsGranted(facts.grant)
         }
     }
 
@@ -379,13 +652,123 @@ internal class SetupSteps(
             }
         }
     }
-
-    private fun view(
-        step: SetupStep,
-        status: StepStatus,
-        issue: SetupIssue?,
-    ): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
 }
+
+/** [step] with [issue]'s actions. */
+private fun view(
+    step: SetupStep,
+    status: StepStatus,
+    issue: SetupIssue?,
+): StepView = StepView(step, status, issue, issue?.let(::actions).orEmpty())
+
+/**
+ * Accessibility. On the [whole] setup (Android 14 on), a service that is off offers to start the
+ * automatic steps too, until the user agreed; below, it is turned on by hand only. Once the user
+ * agreed and the app holds the permission, a service that is not listed is a write that failed,
+ * when this process has one, or else one the user turned off (decisions 11-20 02:4x); one that is
+ * listed is the user's choice still, whatever `accessibility_enabled` says (decisions 11-21
+ * 02:3x). While the helper is asked for the permission again after a refused write, or a repair
+ * runs (when ours is out of the list for a moment too), the app is at it; a repair that got stuck,
+ * or none left to start, says so.
+ */
+private fun accessibility(
+    facts: SetupFacts,
+    whole: Boolean,
+): StepView {
+    val step = SetupStep.ACCESSIBILITY
+    return when {
+        facts.accessibilityListed && facts.accessibilityConnected -> {
+            StepView(step, StepStatus.DONE)
+        }
+
+        accessibilityUnderWay(facts) -> {
+            StepView(step, StepStatus.WORKING)
+        }
+
+        facts.accessibilityListed -> {
+            view(step, StepStatus.TODO, NOT_BOUND[facts.accessibilityRepair] ?: SetupIssue.ACCESSIBILITY_NOT_BOUND)
+        }
+
+        whole && facts.autoSetupAgreed && facts.permissionGranted -> {
+            val failed = facts.accessibilitySwitch in FAILED_WRITES
+            val issue = if (failed) SetupIssue.ACCESSIBILITY_NOT_SAVED else SetupIssue.ACCESSIBILITY_OFF_BY_USER
+            view(step, StepStatus.TODO, issue)
+        }
+
+        else -> {
+            val restricted = facts.sdk >= RESTRICTED_SETTINGS_SDK
+            val issue = if (restricted) SetupIssue.ACCESSIBILITY_OFF_RESTRICTED else SetupIssue.ACCESSIBILITY_OFF
+            val start = if (whole && !facts.autoSetupAgreed) listOf(SetupAction.START_AUTO_SETUP) else emptyList()
+            StepView(step, StepStatus.TODO, issue, start + actions(issue))
+        }
+    }
+}
+
+/**
+ * The permission step as the grant asked of the helper connected now stands. Not asked yet, not
+ * answered (the helper's step says it went away), or granted and since taken back: nothing to show
+ * but that it is to do.
+ */
+private fun permissionAsGranted(stage: GrantStage?): StepView {
+    val issue =
+        when (stage) {
+            GrantStage.FAILED -> SetupIssue.PERMISSION_GRANT_FAILED
+            GrantStage.NOT_ALLOWED -> SetupIssue.PERMISSION_GRANT_REFUSED
+            GrantStage.GRANTING, GrantStage.GRANTED, GrantStage.NO_ANSWER, null -> null
+        }
+    val status = if (stage == GrantStage.GRANTING) StepStatus.WORKING else StepStatus.TODO
+    return StepView(SetupStep.PERMISSION, status, issue, issue?.let(::actions).orEmpty())
+}
+
+/** The page's own actions from Android 14 ([SetupView.pageActions]). */
+private fun pageActions(facts: SetupFacts): List<SetupAction> =
+    listOfNotNull(SetupAction.REPROBE, SetupAction.RE_PAIR.takeIf { facts.notPaired == null })
+
+/**
+ * The app is at accessibility: turning it on; asking the helper for the permission again after a
+ * refused write, while it answers; or repairing it.
+ */
+private fun accessibilityUnderWay(facts: SetupFacts): Boolean {
+    val regranting = facts.accessibilitySwitch == SwitchStage.REFUSED && facts.grant == GrantStage.GRANTING
+    return facts.accessibilitySwitch == SwitchStage.SWITCHING ||
+        regranting ||
+        facts.accessibilityRepair == RepairStage.REPAIRING
+}
+
+/** What a service that is listed and not bound tells the user, by the last repair; any other is not bound. */
+private val NOT_BOUND: Map<RepairStage, SetupIssue> =
+    mapOf(
+        RepairStage.STUCK to SetupIssue.ACCESSIBILITY_STUCK,
+        RepairStage.KEEPS_STOPPING to SetupIssue.ACCESSIBILITY_KEEPS_STOPPING,
+    )
+
+/**
+ * The last launch found the stored identity unusable (its sealing key gone, damaged, or no usable
+ * key), which a launch does not replace (decisions 11-21 02:4x, 03:1x): with a pairing on record
+ * and no helper, the user is to pair again. The record is left as it was, so only the launch says
+ * so; the next launch reads the identity again.
+ */
+private fun identityUnusable(facts: SetupFacts): Boolean =
+    facts.notPaired == null && !facts.helperConnected && facts.launch?.kind == LaunchKind.IDENTITY_UNUSABLE
+
+/** What keeps the pairing notification from showing at all, or `null` when it can show (design §3.3). */
+private fun notificationsBlocked(facts: SetupFacts): SetupIssue? =
+    when {
+        !facts.notificationsOn -> SetupIssue.PAIRING_NOTIFICATIONS_OFF
+        facts.pairingChannelOff -> SetupIssue.PAIRING_CHANNEL_OFF
+        else -> null
+    }
+
+/**
+ * What the pairing step asks to turn on first (decisions 11-21 02:4x): the notification cannot
+ * show ([notificationsBlocked]) and the user went to pair without it, or a pairing is under way;
+ * `null` otherwise. The code is typed in the notification, as leaving the settings closes the
+ * dialog.
+ */
+private fun notificationsFirst(facts: SetupFacts): SetupIssue? =
+    notificationsBlocked(facts)?.takeIf {
+        facts.pairing.withoutNotifications || facts.pairing.stage != PairingStage.IDLE
+    }
 
 /** What the launch kinds that only report themselves tell the user. */
 private val REPORTED: Map<LaunchKind, SetupIssue> =
@@ -403,6 +786,18 @@ private val REPORTED: Map<LaunchKind, SetupIssue> =
         LaunchKind.UNEXPECTED_FAILURE to SetupIssue.UNEXPECTED_FAILURE,
     )
 
+/** What each pairing problem tells the user on the pairing step. */
+private val PAIRING_PROBLEMS: Map<PairingProblem, SetupIssue> =
+    mapOf(
+        PairingProblem.NO_SERVICE to SetupIssue.PAIRING_NO_SERVICE,
+        PairingProblem.UNREACHABLE to SetupIssue.PAIRING_UNREACHABLE,
+        PairingProblem.REJECTED to SetupIssue.PAIRING_REJECTED,
+        PairingProblem.WRONG_CODE to SetupIssue.PAIRING_WRONG_CODE,
+        PairingProblem.TIMEOUT to SetupIssue.PAIRING_TIMEOUT,
+        PairingProblem.ERROR to SetupIssue.PAIRING_ERROR,
+        PairingProblem.KEY_STORE_FAILED to SetupIssue.PAIRING_KEY_STORE_FAILED,
+    )
+
 /** Why the main screen, for an agent display that is [reason]. */
 private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
     when (reason) {
@@ -417,6 +812,7 @@ private fun modeReason(reason: SurfaceUnavailableReason): ModeReason? =
     }
 
 /** What the user can do about [issue]. */
+@Suppress("LongMethod", "CyclomaticComplexMethod") // One flat branch per issue, kept exhaustive by the compiler.
 internal fun actions(issue: SetupIssue): List<SetupAction> =
     when (issue) {
         SetupIssue.NO_WIFI -> {
@@ -436,7 +832,6 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         }
 
         SetupIssue.UNAUTHORIZED_RETRY,
-        SetupIssue.UNAUTHORIZED_PERSISTENT,
         SetupIssue.HELPER_STOPPED,
         SetupIssue.CONNECTION_ERROR,
         SetupIssue.COMMAND_REFUSED,
@@ -444,30 +839,87 @@ internal fun actions(issue: SetupIssue): List<SetupAction> =
         SetupIssue.COMMAND_EXIT_STATUS,
         SetupIssue.NO_HANDOFF,
         SetupIssue.TOO_MANY_EARLY_EXITS,
-        SetupIssue.IDENTITY_UNREADABLE,
         SetupIssue.UNEXPECTED_FAILURE,
         -> {
             listOf(SetupAction.RETRY_LAUNCH)
         }
 
+        // Refused again and again while paired: only pairing again helps (design §8.2).
+        SetupIssue.UNAUTHORIZED_PERSISTENT -> {
+            listOf(SetupAction.RE_PAIR)
+        }
+
+        // Shown the first time already, which may be the key store failing for a moment: the
+        // cheap way first; pairing again sets the key aside for a new one (decisions 11-20 09:0x).
+        SetupIssue.IDENTITY_UNREADABLE -> {
+            listOf(SetupAction.RETRY_LAUNCH, SetupAction.RE_PAIR)
+        }
+
         // Our own bug, or a phone without a boot count: nothing to retry, only to report.
-        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG -> {
+        SetupIssue.NO_NONCE, SetupIssue.COMMAND_TOO_LONG, SetupIssue.PERMISSION_GRANT_REFUSED -> {
             listOf(SetupAction.COPY_DIAGNOSTICS)
         }
 
-        SetupIssue.PERMISSION_MISSING, SetupIssue.ACCESSIBILITY_OFF, SetupIssue.ACCESSIBILITY_NOT_BOUND -> {
+        // Not agreed yet: start the automatic steps, or turn accessibility on by hand.
+        SetupIssue.PERMISSION_MISSING -> {
+            listOf(SetupAction.START_AUTO_SETUP, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        SetupIssue.ACCESSIBILITY_OFF,
+        SetupIssue.ACCESSIBILITY_NOT_BOUND,
+        SetupIssue.ACCESSIBILITY_STUCK,
+        SetupIssue.ACCESSIBILITY_KEEPS_STOPPING,
+        -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        // By hand, or report it: the ROM's own switch for it is not a page this app can open.
+        SetupIssue.PERMISSION_GRANT_FAILED -> {
+            listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.COPY_DIAGNOSTICS)
         }
 
         SetupIssue.ACCESSIBILITY_OFF_RESTRICTED -> {
             listOf(SetupAction.OPEN_ACCESSIBILITY_SETTINGS, SetupAction.OPEN_APP_INFO)
         }
 
-        // Pairing comes with the pairing notification (WP15 B), a refusal from before waits for the
-        // launch under way, and the background screen is the app's to settle.
+        // Try the write once more, or turn it on by hand.
+        SetupIssue.ACCESSIBILITY_NOT_SAVED -> {
+            listOf(SetupAction.REPROBE, SetupAction.OPEN_ACCESSIBILITY_SETTINGS)
+        }
+
+        // Only the user turns it on again.
+        SetupIssue.ACCESSIBILITY_OFF_BY_USER -> {
+            listOf(SetupAction.REOPEN_ACCESSIBILITY)
+        }
+
+        // Pairing anew: the dialog gives a new code each time it opens.
         SetupIssue.NOT_PAIRED,
-        SetupIssue.UNAUTHORIZED_RETRYING,
         SetupIssue.IDENTITY_REPLACED,
+        SetupIssue.PAIRING_NO_SERVICE,
+        SetupIssue.PAIRING_UNREACHABLE,
+        SetupIssue.PAIRING_REJECTED,
+        SetupIssue.PAIRING_WRONG_CODE,
+        SetupIssue.PAIRING_TIMEOUT,
+        SetupIssue.PAIRING_ERROR,
+        SetupIssue.PAIRING_KEY_STORE_FAILED,
+        -> {
+            listOf(SetupAction.START_PAIRING)
+        }
+
+        SetupIssue.PAIRING_NOTIFICATIONS_OFF -> {
+            listOf(SetupAction.OPEN_NOTIFICATION_SETTINGS)
+        }
+
+        SetupIssue.PAIRING_CHANNEL_OFF,
+        SetupIssue.PAIRING_CHANNEL_QUIET,
+        -> {
+            listOf(SetupAction.OPEN_CHANNEL_SETTINGS)
+        }
+
+        // A refusal from before waits for the launch under way, the background screen is the
+        // app's to settle, and a code that is no code is typed again where it was typed.
+        SetupIssue.UNAUTHORIZED_RETRYING,
+        SetupIssue.PAIRING_CODE_INVALID,
         SetupIssue.BACKGROUND_SCREEN_PROBE_FAILED,
         SetupIssue.BACKGROUND_SCREEN_CREATE_FAILED,
         -> {

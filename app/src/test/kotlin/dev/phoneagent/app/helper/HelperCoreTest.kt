@@ -1,11 +1,13 @@
 package dev.phoneagent.app.helper
 
+import android.Manifest
 import android.content.Intent
 import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.os.DeadObjectException
 import android.view.Surface
 import dev.phoneagent.privileged.ArrivalKeys
+import dev.phoneagent.privileged.GrantResult
 import dev.phoneagent.privileged.IPrivilegedCore
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.PrivilegedProtocol
@@ -99,6 +101,7 @@ class HelperCoreTest {
         var probeReply: Bundle? = null
         var arrivalsReply: Bundle? = Bundle()
         val arrivalsAsked = ArrayList<Long>()
+        val granted = ArrayList<String?>()
         var fail: Exception? = null
 
         private fun <T> answer(value: T): T {
@@ -169,7 +172,18 @@ class HelperCoreTest {
             muted: Boolean,
         ): Boolean = answer(pkg == "com.example" && muted)
 
-        override fun grantSelf(permission: String?): Int = answer(0)
+        override fun grantSelf(permission: String?): Int {
+            granted += permission
+            return answer(
+                if (permission ==
+                    Manifest.permission.WRITE_SECURE_SETTINGS
+                ) {
+                    GrantResult.GRANTED
+                } else {
+                    GrantResult.NOT_ALLOWED
+                },
+            )
+        }
     }
 
     @Test
@@ -190,6 +204,16 @@ class HelperCoreTest {
         assertEquals(11, helper.strokes.single()[0])
         assertArrayEquals(longArrayOf(0, 50), helper.strokes.single()[3] as LongArray)
         core.releaseDisplay(11)
+    }
+
+    @Test
+    fun aGrantReachesTheHelperWithThePermissionAndReturnsItsAnswer() {
+        val helper = AnsweringHelper()
+        val grant = AidlSelfGrant(helper)
+
+        assertEquals(GrantResult.GRANTED, grant.grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS))
+        assertEquals(GrantResult.NOT_ALLOWED, grant.grantSelf("android.permission.CAMERA"))
+        assertEquals(listOf(Manifest.permission.WRITE_SECURE_SETTINGS, "android.permission.CAMERA"), helper.granted)
     }
 
     /** A `mainArrivals` reply with two tasks; [drop] leaves out that key, [short] that key's last entry. */
@@ -363,6 +387,7 @@ class HelperCoreTest {
     fun aHelperThatDiedOrThrewEndsTheCallWithOneException() {
         val helper = AnsweringHelper()
         val core = AidlHelperCore(helper, pid = 31)
+        val grant = AidlSelfGrant(helper)
         val calls: List<Pair<String, () -> Any>> =
             listOf(
                 "probe" to { core.probe() },
@@ -376,6 +401,7 @@ class HelperCoreTest {
                 "setAudioMuted" to { core.setAudioMuted("com.example", true) },
                 "watchMainScreen" to { core.watchMainScreen(6_000) },
                 "mainArrivals" to { core.mainArrivals(0) },
+                "grantSelf" to { grant.grantSelf(Manifest.permission.WRITE_SECURE_SETTINGS) },
             )
         val failures =
             listOf(

@@ -52,6 +52,9 @@ class LaunchReportTest {
     private val next = ArrayDeque<() -> LaunchOutcome>()
     private var launches = 0
 
+    /** How long each launch takes, in virtual ms, before it ends as [next] says. */
+    private var launchMs = 0L
+
     /** What reached the scope's handler: failures no report says anything about. */
     private val crashes = mutableListOf<Throwable>()
 
@@ -60,6 +63,7 @@ class LaunchReportTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler) + crashed)
         val launch: suspend () -> LaunchOutcome = {
             launches++
+            delay(launchMs)
             (next.removeFirstOrNull() ?: { LaunchOutcome.NoHandoff(0) })()
         }
         return HelperAutoLaunch(helper, launch, scope, config, reports, rounds) { testScheduler.currentTime }
@@ -79,6 +83,7 @@ class LaunchReportTest {
                 LaunchOutcome.NotPaired(NotPairedReason.NEVER_PAIRED) to LaunchKind.NEVER_PAIRED,
                 LaunchOutcome.NotPaired(NotPairedReason.IDENTITY_REPLACED) to LaunchKind.IDENTITY_REPLACED,
                 LaunchOutcome.WirelessDebuggingOff to LaunchKind.WIRELESS_DEBUGGING_OFF,
+                LaunchOutcome.IdentityUnusable to LaunchKind.IDENTITY_UNUSABLE,
                 LaunchOutcome.Unauthorized to LaunchKind.UNAUTHORIZED,
                 failed(null) to LaunchKind.NO_CONNECTION,
                 failed(ConnectFailure.UNREACHABLE) to LaunchKind.NO_CONNECTION,
@@ -121,6 +126,7 @@ class LaunchReportTest {
                 LaunchOutcome.AlreadyConnected to "ALREADY_CONNECTED",
                 LaunchOutcome.NotPaired(NotPairedReason.NEVER_PAIRED) to "NEVER_PAIRED",
                 LaunchOutcome.WirelessDebuggingOff to "WIRELESS_DEBUGGING_OFF",
+                LaunchOutcome.IdentityUnusable to "IDENTITY_UNUSABLE",
                 LaunchOutcome.Unauthorized to "UNAUTHORIZED",
                 noConnection to "CONNECTION_ERROR",
                 LaunchOutcome.NoNonce("boot count unknown at $ADDRESS") to "NO_NONCE",
@@ -376,6 +382,60 @@ class LaunchReportTest {
             assertTrue(slot.retry())
             runCurrent()
             assertEquals(1, launches)
+        }
+
+    @Test
+    fun `pairing again clears a report of an identity a launch cannot use, and no other kind`() =
+        runTest {
+            next += { LaunchOutcome.IdentityUnusable }
+            next += { LaunchOutcome.Unauthorized }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            runCurrent()
+            val unusable = reports.value
+            // The pairing replaced the identity: until the launch it requests ends, nothing is said.
+            auto.paired()
+            val cleared = reports.value
+            advanceTimeBy(INTERVAL_MS)
+            runCurrent()
+            val refused = reports.value
+            auto.paired()
+            assertEquals(
+                listOf(
+                    LaunchReport(LaunchKind.IDENTITY_UNUSABLE, 0, 1, 0),
+                    null,
+                    LaunchReport(LaunchKind.UNAUTHORIZED, INTERVAL_MS, 1, 0),
+                    LaunchReport(LaunchKind.UNAUTHORIZED, INTERVAL_MS, 1, 0),
+                ),
+                listOf(unusable, cleared, refused, reports.value),
+            )
+        }
+
+    @Test
+    fun `an identity a launch could not use is not reported once a pairing came while it ran`() =
+        runTest {
+            // Decisions 11-21 03:1x: it read the identity before the pairing replaced it.
+            launchMs = 5_000
+            next += { LaunchOutcome.IdentityUnusable }
+            next += { LaunchOutcome.WirelessDebuggingOff }
+            val auto = autoLaunch(FakeHelperPort())
+            auto.start()
+            auto.requestLaunch()
+            advanceTimeBy(1_000)
+            auto.paired()
+            advanceTimeBy(4_000)
+            runCurrent()
+            val late = reports.value
+            val ended = rounds.value
+            // The launch the pairing asked for: the interval after the first start, then 5 s.
+            advanceTimeBy(INTERVAL_MS)
+            runCurrent()
+            assertEquals(
+                listOf(null, 0L, LaunchReport(LaunchKind.WIRELESS_DEBUGGING_OFF, INTERVAL_MS + 5_000, 1, 0)),
+                listOf(late, ended, reports.value),
+            )
+            assertEquals(2, launches)
         }
 
     @Test

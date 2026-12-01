@@ -51,3 +51,23 @@ internal fun elseBranch(light: Light): Int = when (light) {
     Light.RED -> 1
     else -> 2
 }
+
+// Outside app.setup, no code writes a secure or global setting (design §10.3): each way to, one
+// finding each (expected-rules.txt names them one by one). The last is the settings provider's
+// own call, under Settings.*.put*.
+internal fun secureWrites(resolver: android.content.ContentResolver): List<Any?> =
+    listOf(
+        android.provider.Settings.Secure.putString(resolver, "enabled_accessibility_services", "x"),
+        android.provider.Settings.Secure.putInt(resolver, "accessibility_enabled", 1),
+        android.provider.Settings.Secure.putLong(resolver, "accessibility_enabled", 1L),
+        android.provider.Settings.Secure.putFloat(resolver, "accessibility_enabled", 1f),
+        resolver.call("settings", "PUT_secure", "accessibility_enabled", null),
+    )
+
+internal fun globalWrites(resolver: android.content.ContentResolver): List<Boolean> =
+    listOf(
+        android.provider.Settings.Global.putString(resolver, "adb_wifi_enabled", "1"),
+        android.provider.Settings.Global.putInt(resolver, "adb_wifi_enabled", 1),
+        android.provider.Settings.Global.putLong(resolver, "adb_wifi_enabled", 1L),
+        android.provider.Settings.Global.putFloat(resolver, "adb_wifi_enabled", 1f),
+    )

@@ -108,6 +108,16 @@ class HelperLauncherTest {
         }
 
     @Test
+    fun `an identity a launch cannot use is IdentityUnusable, with no nonce and the pairing as it was`() =
+        runTest {
+            adb.connection = { HelperLauncher.Connection.IdentityUnusable }
+            assertEquals(LaunchOutcome.IdentityUnusable, launcher().launch())
+            assertEquals(1, adb.connects)
+            assertEquals(0, helper.nonces)
+            assertEquals(null, adb.notPaired)
+        }
+
+    @Test
     fun `a search that loaded a new identity is NotPaired, whatever adbd answered`() =
         runTest {
             for (reason in listOf(ConnectFailure.UNAUTHORIZED, ConnectFailure.UNREACHABLE)) {
@@ -288,6 +298,7 @@ class HelperLauncherTest {
                 LaunchOutcome.CommandFailed.of(CommandResult.Failed(CommandFailure.TIMEOUT, "after $nonce")),
                 LaunchOutcome.NoHandoff(HANDOFF_MS),
                 LaunchOutcome.TooManyEarlyExits(5),
+                LaunchOutcome.IdentityUnusable,
             )
         assertEquals(OUTCOMES, outcomes.map(::kind).toSet().size)
         for (outcome in outcomes) assertFalse("$outcome", nonce in "$outcome")
@@ -308,6 +319,7 @@ class HelperLauncherTest {
             is LaunchOutcome.CommandFailed -> "CommandFailed"
             is LaunchOutcome.NoHandoff -> "NoHandoff"
             is LaunchOutcome.TooManyEarlyExits -> "TooManyEarlyExits"
+            LaunchOutcome.IdentityUnusable -> "IdentityUnusable"
         }
 
     @Test
@@ -321,4 +333,4 @@ class HelperLauncherTest {
 private const val HANDOFF_MS = 15_000L
 
 /** The kinds of [LaunchOutcome]. */
-private const val OUTCOMES = 10
+private const val OUTCOMES = 11

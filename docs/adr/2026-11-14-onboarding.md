@@ -42,7 +42,7 @@ WP15 分三段交付：
    - 这时状态页和对话页的横幅只提示，并给一个"重新打开"按钮。用户按了，就算同意，App 再写设置。
    - 如果设置里还开着、服务却一直没绑上（Crashed），那是系统坏了，用户的选择没变。这种情况允许有限次自动修复：
      - 最多 2 次，两次之间退避；
-     - 修不好就恢复修复前的列表，再引导用户手动关一次再开。
+     - 修不好就只把我们这一项放回列表，别的服务照当前的样子（修复期间用户可能改过），再引导用户手动关一次再开。
 2. **自动重开无线调试要用户同意，每个 Wi-Fi 连接最多自动写一次（D6、D7）。**
    - 同意项：
      - 放在向导最后一步，默认勾上；
@@ -58,7 +58,7 @@ WP15 分三段交付：
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里（D13）。**
-   - `Settings.Secure.put*` 和 `Settings.Global.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 的文件放开（B 段加，带 canary）。
+   - `Settings.Secure.put*` 和 `Settings.Global.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 的文件放开（B 段加，带 canary）。设置 provider 自己的 `ContentResolver.call` 也禁掉；canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。已知缺口：`ContentResolver.insert/update` 没禁，规则按方法名匹配，分不出写的是不是设置的 URI，这一类只能靠评审。
    - `APP_CLASS_BOUNDARIES` 规定：
      - `app.setup` 可以引用 `app.adb`，但不直接引用 `core.adb`；
      - 来自 `app.setup` 及其子包以外的引用，只能是设置的界面（`ui.setup`）、`MainActivity`，以及之后登记的启动点；
@@ -77,10 +77,11 @@ WP15 分三段交付：
    - 以后要做的话：
      - 在第一次交接成功的那次连接上钉住；
      - 对不上时只把那个端点排到后面，不拦死。
-6. **无线配对的授权 7 天过期，重连续不上（D19，读源码的结论，待实测）。**
+6. **无线配对的授权 7 天过期，重连续不上（D19；TLS 不续期、和主机密钥在同一个 keystore 里，实测确认；到期以后删除和被拒，依据源码）。**
    - 读 AOSP 源码（[AdbDebuggingManager，android-14.0.0_r1](https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/adb/AdbDebuggingManager.java)；Codex 的 r1 复审另外核对了 main 和 Android 11，结论相同）：无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期，默认 7 天。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉这把密钥，拉起持续报 `Unauthorized`。
-   - 所以"每天连一次 adbd"续不上授权，不拿它当缓解。A 段的状态页在持续被拒时把它列为最常见的原因，并提到用户可以自己打开"停用 adb 授权超时功能"。这是用户自己的设置，App 不代写。状态页要不要更主动地提示，等 B 段实测以后再定。
-   - B 段在模拟器上把这个期限设短，实测一次。结论不同，就修订这一条。
+   - 实测（2026-11-21，WP15 B，API 36 模拟器）：App 经 TLS 拉起新助手前后，AdbKeyStore 里我们这把密钥的最后连接时间没变，还是配对那一刻；它和主机的 USB 密钥在同一个 keystore 里。到期以后删除、拉起被拒这一半没有实测：把期限设短会让系统马上清理过期的密钥，主机那把也可能被删，删了要有人在模拟器上点"允许"。持续被拒时状态页给"要重新配对"和 [重新配对]，由单测钉住（`HelperStepTest`、`RefusalsAcrossProcessesTest`、`SetupTextTest`）。
+   - 所以"每天连一次 adbd"续不上授权，不拿它当缓解。状态页在持续被拒时把它列为最常见的原因，并提到用户可以自己打开"停用 adb 授权超时功能"。这是用户自己的设置，App 不代写。
+   - 真机上也不改这个期限，只读出原值记下。哪天实测到期以后的行为和源码不同，就修订这一条。
 
 ## Alternatives considered
 
@@ -111,7 +112,7 @@ WP15 分三段交付：
   - 收益只有两项：搜索这一层的拒绝服务，以及伪造命令输出。信任 ADR 已经接受了这两项；
   - 公钥在重启和撤销授权以后是否稳定还不知道，误报会把用户关在门外；
   - 要做就要改 `core.adb` 的连接结果和搜索顺序。
-- **D19 的备选：助手活着时也每天连一次 adbd，什么都不执行，给授权续期**（design §13 列的缓解之一）。没选的原因：按源码，无线 TLS 连接不刷新最后连接时间，连了也续不上。
+- **D19 的备选：助手活着时也每天连一次 adbd，什么都不执行，给授权续期**（design §13 列的缓解之一）。没选的原因：按源码，无线 TLS 连接不刷新最后连接时间（模拟器上实测确认，见决定 6），连了也续不上。
 
 ## 后果
 

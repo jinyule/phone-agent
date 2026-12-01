@@ -4,7 +4,8 @@
  * Modified by PhoneAgent contributors: English documentation; the key pair is private and never
  * printed; storage is a port without file paths (the host encrypts); loading reports whether the
  * key was stored, created or replaced; a stored key that parses but cannot sign is replaced too;
- * key names are sanitized and their length checked on load; certificate subject PhoneAgent.
+ * a launch loads without replacing an unusable key; key names are sanitized and their length
+ * checked on load; certificate subject PhoneAgent.
  */
 package dev.phoneagent.core.adb
 
@@ -112,7 +113,8 @@ public class AdbIdentity private constructor(
          * replacement the device must be paired again). Usable means PKCS#8 that parses, exponent
          * 65537, and a key pair that signs and verifies. [name] must not be blank and must fit
          * [MAX_NAME_BYTES]; both are checked before the store is read. Runs on [io]; store
-         * failures propagate as [IOException].
+         * failures propagate as [IOException]. A launch uses [loadStoredOrCreate] instead, which
+         * leaves an unusable key in place.
          */
         public suspend fun loadOrCreate(
             store: AdbKeyStore,
@@ -130,13 +132,45 @@ public class AdbIdentity private constructor(
                     }
 
                     else -> {
-                        val created = generate(name)
-                        store.write(created.keyPair.private.encoded)
                         val origin = if (stored == null) IdentityLoad.Origin.CREATED else IdentityLoad.Origin.REPLACED
-                        IdentityLoad(created, origin)
+                        create(store, name, origin)
                     }
                 }
             }
+        }
+
+        /**
+         * For a launch, which does not replace the stored identity: the identity stored in [store],
+         * or a new one written to it when nothing is stored ([IdentityLoad.Origin.CREATED]); `null`
+         * when the stored bytes are not a usable RSA-2048 key (as [loadOrCreate] judges it), and
+         * then nothing is written. Only pairing again replaces such an identity, with
+         * [loadOrCreate], since the device knows the stored key and no new one; each later call
+         * reads the store again. [name], [io] and store failures as for [loadOrCreate].
+         */
+        public suspend fun loadStoredOrCreate(
+            store: AdbKeyStore,
+            name: String,
+            io: CoroutineDispatcher = Dispatchers.IO,
+        ): IdentityLoad? {
+            require(name.isNotBlank()) { "adb key name must not be blank" }
+            requireNameFits(sanitize(name))
+            return withContext(io) {
+                when (val stored = store.read()) {
+                    null -> create(store, name, IdentityLoad.Origin.CREATED)
+                    else -> fromPkcs8(stored, name)?.let { IdentityLoad(it, IdentityLoad.Origin.STORED) }
+                }
+            }
+        }
+
+        /** A new identity, written to [store], loaded as [origin]. */
+        private fun create(
+            store: AdbKeyStore,
+            name: String,
+            origin: IdentityLoad.Origin,
+        ): IdentityLoad {
+            val created = generate(name)
+            store.write(created.keyPair.private.encoded)
+            return IdentityLoad(created, origin)
         }
 
         internal fun generate(name: String): AdbIdentity {
@@ -213,7 +247,7 @@ public class AdbIdentity private constructor(
     }
 }
 
-/** Result of [AdbIdentity.loadOrCreate]. */
+/** Result of [AdbIdentity.loadOrCreate] and [AdbIdentity.loadStoredOrCreate]. */
 public data class IdentityLoad(
     /** The identity to use. */
     val identity: AdbIdentity,

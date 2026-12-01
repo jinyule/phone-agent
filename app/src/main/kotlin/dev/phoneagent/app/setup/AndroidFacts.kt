@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import dev.phoneagent.app.adb.HelperAutoLaunch
 import dev.phoneagent.app.adb.HelperLauncher
 import dev.phoneagent.app.adb.LaunchReport
@@ -19,6 +20,7 @@ import dev.phoneagent.app.helper.HelperClient
 import dev.phoneagent.app.helper.HelperState
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.app.service.AgentAccessibilityService
+import dev.phoneagent.core.ports.SurfaceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -26,6 +28,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onCompletion
@@ -39,29 +43,41 @@ import java.util.concurrent.ConcurrentHashMap
  *   switch), by ContentObserver;
  * - Wi-Fi networks, with or without internet (wireless debugging needs none), by NetworkCallback:
  *   none reported within [SetupConfig.wifiAnswerMs] counts as no Wi-Fi, before that it is unknown;
- * - the pairing record, by its preferences' change listener;
- * - the helper, the launch reports and rounds, and the accessibility connection.
- * WRITE_SECURE_SETTINGS has no callback; the screens [SetupMonitor.refresh] when they come back.
+ * - the pairing record, by its preferences' change listener, and the pairing the user asked for;
+ * - the helper, the launch reports and rounds, and the accessibility connection;
+ * - the automatic steps: the user's agreement and the grant ([AutoSetup]);
+ * - the background screens' capability, when there are any ([surfaces]).
+ * WRITE_SECURE_SETTINGS has no callback, nor has the note that the system asked for notifications
+ * (written as it asks); the screens [SetupMonitor.refresh] when they come back.
  * A registration that fails undoes those made before it, and the failure ends [changes]. Until
  * [changes] is collected again nothing watches: Wi-Fi reads as unknown, not as awaiting the
  * system's answer, and no network seen before counts. Each watch keeps what it saw of Wi-Fi on its
  * own ([WifiWatch]): a network callback the system dispatched before a watch ended, or its answer
  * timer, changes only that watch's, which nothing reads any more.
  *
- * Making one touches no disk, as the screens make it on the main thread: the pairing record and
- * the [helper] (whose client reads its own preferences) are first reached by [read] and [changes],
- * which run on the monitor's io dispatcher.
+ * Making one touches no disk, as the screens make it on the main thread: the pairing record, the
+ * setup's preferences and the [helper] (whose client reads its own preferences) are first reached
+ * by [read] and [changes], which run on the monitor's io dispatcher.
  */
+@Suppress("LongParameterList") // The feeds [of] wires, one each; the lazy ones read the disk on first use.
 internal class AndroidFacts(
     private val app: Context,
     private val helper: Lazy<HelperLauncher.Helper>,
     private val reports: StateFlow<LaunchReport?>,
     private val rounds: StateFlow<Long>,
     private val accessibility: StateFlow<Any?>,
+    /** Its first read may read the disk: only where [read] and [changes] run. */
+    private val pairingState: Lazy<StateFlow<PairingState>>,
+    /** Its first read may read the disk too. */
+    private val autoSetup: Lazy<StateFlow<AutoSetupState>>,
+    /** `null` in a build where nothing provides them. */
+    private val surfaces: Lazy<SurfaceManager?>,
     private val config: SetupConfig,
 ) : FactSource {
     private val resolver = app.contentResolver
+    private val notifications by lazy { NotificationManagerCompat.from(app) }
     private val pairing by lazy { pairingRecordOf(app) }
+    private val asked = PrefsNotificationsAsked(app)
 
     /** What [read] reads of Wi-Fi: the watch under way, or one that saw nothing while none is. */
     @Volatile
@@ -79,6 +95,10 @@ internal class AndroidFacts(
                 watch.answered -> false
                 else -> null
             }
+        val connected = helper.value.state as? HelperState.Connected
+        val auto = autoSetup.value.value
+        val channel = notifications.getNotificationChannelCompat(PairingNotifier.CHANNEL)?.importance
+        val channelOff = channel == NotificationManagerCompat.IMPORTANCE_NONE
         return SetupFacts(
             sdk = Build.VERSION.SDK_INT,
             wifi = wifi,
@@ -86,29 +106,46 @@ internal class AndroidFacts(
             developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
+            pairing = pairingState.value.value,
+            notificationsOn = notifications.areNotificationsEnabled(),
+            pairingChannelQuiet = !channelOff && channel != null && channel < NotificationManagerCompat.IMPORTANCE_HIGH,
+            pairingChannelOff = channelOff,
+            notificationsAsked = asked.read(),
             refusals = pairing.refusals,
-            helperConnected = helper.value.state is HelperState.Connected,
+            helperConnected = connected != null,
             launch = reports.value,
             permissionGranted =
                 app.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED,
+            autoSetupAgreed = auto.agreed,
+            // Only the helper connected now: one asked before it says nothing about it.
+            grant = auto.grant?.takeIf { it.pid == connected?.pid }?.stage,
+            // As the watch for a stuck service reads it (StuckWatch).
             accessibilityListed =
-                Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1 &&
-                    AccessibilityList.contains(
-                        Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-                        app.packageName,
-                        AgentAccessibilityService::class.java.name,
-                    ),
+                serviceListed(
+                    AndroidSecureSettings(resolver),
+                    app.packageName,
+                    AgentAccessibilityService::class.java.name,
+                ),
             accessibilityConnected = accessibility.value != null,
-            // No build provides the background screen to the setup yet (WP15 B wires WP14's).
-            capability = null,
+            accessibilitySwitch = auto.accessibility,
+            accessibilityRepair = auto.repair,
+            capability = surfaces.value?.capability?.value,
         )
     }
 
     override fun launches(): LaunchMark = LaunchMark(reports.value, rounds.value)
 
     override val changes: Flow<Unit> =
-        merge(system(), pairingChanges(), reports.map {}, rounds.map {}, accessibility.map {})
-            .onStart { unwatched = false }
+        merge(
+            system(),
+            pairingChanges(),
+            flow { emitAll(pairingState.value.map {}) },
+            flow { emitAll(autoSetup.value.map {}) },
+            flow { surfaces.value?.capability?.let { emitAll(it.map {}) } },
+            reports.map {},
+            rounds.map {},
+            accessibility.map {},
+        ).onStart { unwatched = false }
             .onCompletion { ended -> if (ended != null && ended !is CancellationException) unwatchWifi() }
 
     /**
@@ -195,7 +232,10 @@ internal class AndroidFacts(
     }
 
     companion object {
-        /** The app's facts: its helper client, launch reports and rounds, and accessibility connection. */
+        /**
+         * The app's facts: its helper client, launch reports and rounds, accessibility connection,
+         * and the coordinator's pairing, automatic steps and background screens.
+         */
         fun of(
             app: Context,
             config: SetupConfig,
@@ -206,6 +246,9 @@ internal class AndroidFacts(
                 HelperAutoLaunch.reports,
                 HelperAutoLaunch.rounds,
                 AgentAccessibility.host,
+                lazy { SetupCoordinator.of(app).pairingState },
+                lazy { SetupCoordinator.of(app).autoSetup.state },
+                lazy { SetupCoordinator.of(app).surfaces },
                 config,
             )
     }

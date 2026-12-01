@@ -2,8 +2,14 @@ package dev.phoneagent.app.setup
 
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.LaunchReport
+import dev.phoneagent.core.ports.SurfaceManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
-/** A phone on Android 16 with everything set up, the helper running, in a build without a background screen. */
+/**
+ * A phone on Android 16 with everything set up, the helper running, in a build without a background
+ * screen; the user agreed to the automatic steps.
+ */
 internal val SET_UP =
     SetupFacts(
         sdk = 36,
@@ -12,14 +18,56 @@ internal val SET_UP =
         developerOptions = true,
         wirelessDebugging = true,
         notPaired = null,
+        pairing = PairingState.IDLE,
+        notificationsOn = true,
+        pairingChannelQuiet = false,
+        pairingChannelOff = false,
+        notificationsAsked = false,
         refusals = 0,
         helperConnected = true,
         launch = null,
         permissionGranted = false,
+        autoSetupAgreed = true,
+        grant = null,
         accessibilityListed = true,
         accessibilityConnected = true,
+        accessibilitySwitch = null,
+        accessibilityRepair = null,
         capability = null,
     )
+
+/** A repair budget that never runs out: its log keeps nothing. */
+internal fun noRepairLimit(): RepairBudget =
+    RepairBudget(
+        object : RepairLog {
+            override fun read(): List<Long> = emptyList()
+
+            override fun write(times: List<Long>) = Unit
+        },
+        clock = { 0L },
+        limit = 1,
+        windowMs = 1,
+    )
+
+/** [RepairLog] in memory: what a process after this one would read. */
+internal class MemoryRepairLog : RepairLog {
+    var times: List<Long> = emptyList()
+
+    override fun read(): List<Long> = times
+
+    override fun write(times: List<Long>) {
+        this.times = times
+    }
+}
+
+/** Automatic steps the user has not agreed to, as the facts read them; a new one each time. */
+internal fun noAutoSetup(): Lazy<StateFlow<AutoSetupState>> = lazyOf(MutableStateFlow(AutoSetupState(agreed = false)))
+
+/** No background screens, as in a build where nothing provides them. */
+internal fun noSurfaces(): Lazy<SurfaceManager?> = lazyOf(null)
+
+/** A pairing the user never asked for, as the facts read it; a new one each time. */
+internal fun idlePairing(): Lazy<StateFlow<PairingState>> = lazyOf(MutableStateFlow(PairingState.IDLE))
 
 /** [SET_UP] with no helper connected, everything else in place. */
 internal val NO_HELPER = SET_UP.copy(helperConnected = false)

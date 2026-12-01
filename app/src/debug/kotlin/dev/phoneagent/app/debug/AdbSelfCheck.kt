@@ -133,7 +133,9 @@ internal object AdbSelfCheck {
 
         private suspend fun identity(generate: Boolean) {
             val (load, ms) = timed { adb.identity() }
-            steps.check("identity", true, "${load.origin} in $ms ms, ${load.identity}")
+            // A stored identity a launch cannot use stays as it is: only pairing again replaces it.
+            val loaded = load?.let { "${it.origin} in $ms ms, ${it.identity}" } ?: "stored but not usable, in $ms ms"
+            steps.check("identity", load != null, loaded)
             if (generate) {
                 val (fresh, genMs) = timed { AdbIdentity.loadOrCreate(MemoryKeyStore(), "phoneagent-selfcheck") }
                 steps.check("generate", fresh.origin.name == "CREATED", "RSA-2048 created in $genMs ms")
@@ -175,6 +177,10 @@ internal object AdbSelfCheck {
                 is PortSearchResult.Failed -> {
                     steps.fail("connect", "in $ms ms: $search")
                 }
+
+                null -> {
+                    steps.fail("connect", "the stored identity is not usable: pair again")
+                }
             }
         }
 
@@ -197,6 +203,7 @@ internal object AdbSelfCheck {
                 when (val search = adb.search()) {
                     is PortSearchResult.Connected -> search.session.use { search.endpoint }
                     is PortSearchResult.Failed -> return run { steps.fail("connect", "$search") }
+                    null -> return run { steps.fail("connect", "the stored identity is not usable: pair again") }
                 }
             val stranger = AdbIdentity.loadOrCreate(MemoryKeyStore(), "phoneagent-selfcheck-unpaired").identity
             val result = AdbClient(stranger, ConscryptKeyExporter).connect(endpoint)

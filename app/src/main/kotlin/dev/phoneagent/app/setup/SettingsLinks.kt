@@ -7,9 +7,11 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.AndroidRuntimeException
 import android.util.Log
+import dev.phoneagent.app.service.AgentAccessibility
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -41,10 +43,25 @@ internal object SettingsLinks {
                 Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
             }
 
-            SetupAction.OPEN_DEVELOPER_OPTIONS -> {
+            // Pairing is under wireless debugging, in the developer options (design §2.3 step 3).
+            SetupAction.OPEN_DEVELOPER_OPTIONS,
+            SetupAction.START_PAIRING,
+            SetupAction.RE_PAIR,
+            SetupAction.PAIR_IN_APP,
+            -> {
                 Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                     .putExtra(FRAGMENT_ARGS_KEY, WIRELESS_DEBUGGING_KEY)
                     .putExtra(SHOW_FRAGMENT_ARGS, highlighted())
+            }
+
+            SetupAction.OPEN_NOTIFICATION_SETTINGS -> {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+
+            SetupAction.OPEN_CHANNEL_SETTINGS -> {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, PairingNotifier.CHANNEL)
             }
 
             SetupAction.OPEN_ACCESSIBILITY_SETTINGS -> {
@@ -55,7 +72,12 @@ internal object SettingsLinks {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             }
 
-            SetupAction.RETRY_LAUNCH, SetupAction.COPY_DIAGNOSTICS -> {
+            SetupAction.RETRY_LAUNCH,
+            SetupAction.COPY_DIAGNOSTICS,
+            SetupAction.START_AUTO_SETUP,
+            SetupAction.REOPEN_ACCESSIBILITY,
+            SetupAction.REPROBE,
+            -> {
                 null
             }
         }
@@ -80,10 +102,42 @@ internal object SettingsLinks {
     }
 
     /**
-     * Starts [intent] for [action]; `false` when the system cannot or will not. The three failures
-     * are unrelated classes (each a RuntimeException of its own), so their order changes nothing.
+     * Starts [intent] for [action]; `false` when the system cannot or will not. The start is this
+     * app's for the user ([vouch]), taken back when it fails.
      */
     private fun started(
+        context: Context,
+        intent: Intent,
+        action: SetupAction,
+    ): Boolean {
+        val revoke = vouch(context, intent)
+        val opened = attempted(context, intent, action)
+        if (!opened) revoke()
+        return opened
+    }
+
+    /**
+     * Tells the accessibility service connected now that this app starts [intent]'s app for the
+     * user ([dev.phoneagent.app.adapters.screen.UserTaps.ownLaunch]), timed before the start, so
+     * that a task on the background display does not take the page for a spill and move it away.
+     * Returns what takes that back. Nothing is told with no service connected, or for an intent
+     * no app resolves.
+     */
+    private fun vouch(
+        context: Context,
+        intent: Intent,
+    ): () -> Unit {
+        val taps = AgentAccessibility.host.value?.userTaps ?: return {}
+        val app = intent.resolveActivity(context.packageManager)?.packageName
+        val launch = app?.let { taps.ownLaunch(SystemClock.uptimeMillis(), it) }
+        return { launch?.let(taps::revoke) }
+    }
+
+    /**
+     * Starts [intent] for [action] as [started] does, without the vouching. The three failures are
+     * unrelated classes (each a RuntimeException of its own), so their order changes nothing.
+     */
+    private fun attempted(
         context: Context,
         intent: Intent,
         action: SetupAction,

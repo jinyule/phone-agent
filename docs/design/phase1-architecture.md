@@ -782,7 +782,7 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 
 **App 侧接线**（`app.adb`，取舍见 `docs/adr/2026-11-03-builtin-adb-app-wiring.md`）：
 - 需要 Android 12（API 31）：配对要用的 TLS exporter 只有 `SSLSockets.exportKeyingMaterial`，从 API 31 才有。Android 11 走兜底（USB 脚本，或手动开无障碍用主屏模式）。
-- 身份私钥用 AndroidKeyStore 里的 AES-256-GCM 密钥封存，放在 `noBackupFilesDir`。确定打不开（封存密钥丢了，例如清除凭据；密文认证不过；格式不对或空文件）才换新身份，要求重新配对，拉起报 `NotPaired(IDENTITY_REPLACED)`；Keystore 一时的失败只让这一次读失败，不换身份；只有用户主动配对时，读不出的旧身份会被改名留底、换成新身份。
+- 身份私钥用 AndroidKeyStore 里的 AES-256-GCM 密钥封存，放在 `noBackupFilesDir`。确定打不开（封存密钥丢了，例如清除凭据；密文认证不过；格式不对或空文件），或者存的不是可用的密钥时，拉起不换身份、不连 adbd，报 `IdentityUnusable`，状态页在配对那一步请用户重新配对；配对记录不动，结果不缓存，下一次拉起重新读，封存密钥又能用了就照常用旧身份。Keystore 一时的失败只让这一次读失败，不换身份。只有用户主动配对时，读不出或不可用的旧身份会被改名留底（只留最近一份）、换成新身份。
 - 配对记录、连续被拒的次数和端口缓存放在 SharedPreferences 里。新身份会清掉配对记录，在用户重新配对之前不再自动拉起（配对时记下身份指纹，加载时比对，所以换身份和清记录之间进程死了也认得出来）；两次 UNAUTHORIZED 只把连续被拒的次数加一（`AdbPairingRecord.refusals`，有拉起连上或重新配对成功就清零），配对保留，下一次请求照样去连。端口缓存只在交接成功以后写；搜索试过缓存端口而没有在它上面连上就清掉，在它上面连上以后 `NoHandoff`、`CommandFailed` 也清掉，下一次搜索回到 mDNS 和扫描。重新配对成功以后，本进程立即请求一次拉起（`HelperAutoLaunch.startIfPaired`，仍受最小间隔约束），不用等进程重启。
 - 自动拉起（`HelperAutoLaunch`，只在已配对时开启）：
   - 进程启动时先等孤儿助手续接 `orphanResumeMs`（默认 5 s），之后还没连上才拉起；
@@ -795,7 +795,10 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
 - 设置界面（`app.setup`、`ui.setup`，WP15；取舍见 `docs/adr/2026-11-14-onboarding.md`）：
   - `SetupSteps` 是纯函数，从系统现状（`SetupFacts`）推出每一步的状态，不存"走到第几步"。Android 14 起走完整路径；14 以下只看无障碍，用主屏模式。
   - `SetupMonitor` 在后台线程读现状：设置用 ContentObserver，Wi-Fi 用 NetworkCallback，配对记录用它那份 SharedPreferences 的变化监听（监听者由 flow 强引用：SharedPreferences 只弱引用它），助手、拉起结果和无障碍用现有的监听。只在界面可见时看，界面回来时再读一次（权限没有回调）。读现状或者注册监听时抛了异常（取消除外），只记异常的类名，状态保持原样：读失败的，下一次变化或刷新再读；注册失败的（已经注册的会先注销），下一次刷新或者重新进入界面时再注册。
-  - "手机设置"标签页和对话页的横幅只读：按钮只打开系统设置页、重试拉起，或者复制诊断信息（只能反馈的卡片上也有这个按钮）。设置页解析不到、或者启动时抛 ActivityNotFoundException 或 SecurityException，就退回设置首页；首页也打不开时，提示用户自己打开设置。
+  - "手机设置"标签页的按钮：打开系统设置页、重试拉起、复制诊断信息（只能反馈的卡片上也有这个按钮）、去配对或重新配对、"开始"（同意自动设置）、"重新打开"无障碍、"重新探测"。页底一行（能折行）是页面自己的操作（`SetupView.pageActions`，Android 14 起："重新探测"一直有，"重新配对"只在配对记录显示已配对时有）和"复制诊断信息"。对话页的横幅只显示卡住设置的那一步，点一下打开设置页。设置页解析不到、启动时抛 ActivityNotFoundException 或 SecurityException、或者系统没有启动它（START_CANCELED 一类，抛 AndroidRuntimeException），就退回设置首页；首页也打不开时，提示用户自己打开设置。打开设置页（包括退回的首页）算本 App 替用户的启动：启动以前按解析出来的 Activity 的包名记一笔 `UserTaps.ownLaunch`，启动失败就撤销，所以后台屏上有任务在执行时，用户从这里打开的设置不会被当成跳出挪走；无障碍没连上时不记。
+  - 配对（`Pairing`、`PairingSearch`、`PairingNotifier`、`PairingReplyReceiver`）：用户点"去配对"或"重新配对"以后，用 mDNS 找"使用配对码配对设备"对话框的端口，从用户最后一次操作起找 `SetupConfig.pairingSearchMs`；发现自己结束了（启动失败或出错），搜索随之结束，下一次操作重新开始；对话框关掉、mDNS 报服务丢失以后，不再用它的端口；同时发一条能直接回复配对码的通知（Android 13 起，第一次先说明再请求通知权限），它和搜索同时到期、跟着续期（不再提醒），"正在配对"那条最多留 `SetupConfig.pairingNoticeMs`，进程没了也会自己消失；搜索结束或配对成功时撤掉回复用的 PendingIntent，设置页的第 3 步也有填码面板（可以手填端口）。配对码只在内存里，不进日志。配对成功以后结束搜索、清掉上一次的问题和连续被拒的次数，立即请求一次拉起。已配对时，重新配对的搜索进行中第 3 步算未完成，结束以后回到完成。
+  - 自动设置（`AutoSetup`、`AccessibilitySwitch`、`AccessibilityRepair`、`StuckWatch`，由 `SetupCoordinator` 持有，进程内一个）：用户点"开始"才算同意，同意跨进程保留。同意以后，每个连上的助手（按 pid）请求一次 grantSelf（WRITE_SECURE_SETTINGS）。只在授权成功、用户点"开始"或"重新打开"时写无障碍设置，然后等系统在 `a11yConnectTimeoutMs` 内绑定；写入被拒时，每个助手 pid 最多再请求一次授权。有权限、服务却不在列表里、本进程也没有写失败，就当作用户关掉了，不再自动打开。用户的选择只看 `enabled_accessibility_services` 这个列表：`accessibility_enabled` 由系统按"有没有服务绑着或正在绑"维护，我们的服务崩溃时系统会把它清成 0，所以不拿它判断。服务在列表里却没绑定，过了 `a11yStuckGraceMs` 就修复（拿掉再放回，同时把 `accessibility_enabled` 写回 1，最多 `a11yRepairAttempts` 次；任何时候都只写我们这一项，修复期间用户对别的服务的改动照留，修不好或被取消时，只把修复自己拿掉的我们放回列表末尾，放回并读回以后又不见的算用户关掉，不再放回），只在已同意、有权限、用户已解锁时做；修复卡住以后，系统绑定之前不再修。修复次数跨进程累计（`RepairBudget`，记在设置页自己的 prefs 里，按开机以来的时间算）：`a11yRepairWindowMs` 内最多开始 `a11yRepairLimit` 次，用完了就显示"无障碍服务反复停止"，引导用户自己在无障碍设置里关掉再打开。"重新探测"重新请求授权、重新探测后台屏，本进程写失败过时再写一次无障碍。
+  - 后台屏那一步读 `SetupCoordinator.surfaces`；这个构建里还没有，WP14 D10 接上。
   - "复制诊断信息"只放枚举名、版本号，以及含义固定的计数、相对秒数和布尔值；不放自由文本、码、端口、地址、名字。只进剪贴板。
   - `APP_CLASS_BOUNDARIES`：`app.setup` 可以引用 `app.adb`，不引用 `core.adb`；来自 `app.setup` 及其子包以外的引用，只能来自 `ui.setup` 和 `MainActivity`；来自 `ui.setup` 及其子包以外的引用，只能来自 `MainActivity`（类边界怎样认这几个类，见 ADR）。
 - App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），扫描时退回 30000..65535，覆盖 Linux 默认的 32768..60999。
@@ -804,8 +807,10 @@ screen s12 · com.tencent.mm/.ui.chatting.ChattingUI · agent 屏 · 坐标 0–
   - 无线调试从关到开，不会触发拉起。断线恢复里的重新拉起要由设置向导或 TaskService 触发（WP15）。
   - 到了早退上限以后，只有重新配对、进程重启，或者别的途径拉起的助手活过窗口，才会恢复自动拉起。
   - 本机冒充 adbd 的进程排在真 adbd 前面时（mDNS 先报它，或者扫描先碰到它），每一轮拉起都会报 `Unauthorized`；配对不会因此清掉，它停下或被卸载以后就恢复。抢占端口缓存最多拖住一次拉起。窗口的细节见 `docs/adr/2026-11-03-adb-trust-model.md`，按公钥做 TOFU 留给 WP15。
-  - 设置页（WP15 A 段）只显示拉起结果和连续被拒的次数（跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对），还不能在 App 里配对、授权和开无障碍（WP15 B 段）。
-  - 按 AOSP 源码（`AdbDebuggingManager`），无线配对的密钥和 USB 授权存在同一个 AdbKeyStore 里，按 `adb_allowed_connection_time` 过期（默认 7 天）。无线 TLS 连接不刷新最后连接时间，所以配对 7 天以后系统会忘掉密钥，拉起持续报 `Unauthorized`，"每天连一次"也续不上。打开"停用 adb 授权超时功能"可以避免。这一条待实测（WP15 B 段）。
+  - 连续被拒的次数跨进程累计，到 `SetupConfig.unauthorizedRepeats` 次才请用户重新配对。读不出配对密钥第一次就显示，先给"重试"，再给"重新配对"（设计 §8.1 写的是连续两次才显示、只给重新配对）。
+  - 没有 `SetupCoordinator` 的进程（只在用到设置时才创建）不授权、不修复、也不盯无障碍设置；App 启动时的触发点留给 WP15 C 段。
+  - 重新配对的搜索进行中，对话页的横幅会照第 3 步出现，搜索结束就消失。
+  - 无线配对的授权会过期，重连续不上（D19，ADR 2026-11-14-onboarding 决定 6）。无线配对的密钥和主机的 USB 授权存在同一个 AdbKeyStore 里，无线 TLS 重连不刷新最后连接时间，这两点在 API 36 模拟器上实测确认（2026-11-21，WP15 B）。按 `adb_allowed_connection_time` 到期以后系统删掉密钥、拉起持续报 `Unauthorized`，这一半依据 AOSP 源码（`AdbDebuggingManager`），没有实测。期限默认 7 天，可以配置；打开"停用 adb 授权超时功能"可以避免。"每天连一次"续不上，不拿它当缓解。
   - Android 12、13 上"默认手动开无障碍"的路径只有单测，没有设备验证。
 
 ### 7.2 一步执行

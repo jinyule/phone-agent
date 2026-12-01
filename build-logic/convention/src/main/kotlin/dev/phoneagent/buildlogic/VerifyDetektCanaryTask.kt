@@ -14,7 +14,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 /**
  * Reads detekt's checkstyle report for the canary sources and fails if any expected rule
  * produced no finding, i.e. the configuration (or the classpath it resolves types against)
- * silently stopped enforcing it.
+ * silently stopped enforcing it. A rule given with text must have a finding whose message holds
+ * that text: one rule with several entries (each forbidden method, say) is checked entry by entry.
  */
 @CacheableTask
 abstract class VerifyDetektCanaryTask : DefaultTask() {
@@ -22,7 +23,10 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val report: RegularFileProperty
 
-    /** One rule id per line; blank lines and `#` comments are ignored. */
+    /**
+     * One rule id per line, optionally followed by a space and text one of its findings' messages
+     * must hold; blank lines and `#` comments are ignored.
+     */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val expectedRules: RegularFileProperty
@@ -32,7 +36,7 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val expected =
+        val lines =
             expectedRules
                 .get()
                 .asFile
@@ -40,7 +44,7 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
                 .map { it.substringBefore('#').trim() }
                 .filter { it.isNotEmpty() }
                 .toSortedSet()
-        if (expected.isEmpty()) throw GradleException("expected-rules.txt lists no rules")
+        if (lines.isEmpty()) throw GradleException("expected-rules.txt lists no rules")
 
         val errors =
             DocumentBuilderFactory
@@ -49,17 +53,15 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
                 .parse(report.get().asFile)
                 .getElementsByTagName("error")
         val fired =
-            (0 until errors.length)
-                .map {
-                    errors
-                        .item(it)
-                        .attributes
-                        .getNamedItem("source")
-                        .nodeValue
-                        .substringAfterLast('.')
-                }.toSet()
+            (0 until errors.length).map {
+                val attributes = errors.item(it).attributes
+                Finding(
+                    rule = attributes.getNamedItem("source").nodeValue.substringAfterLast('.'),
+                    message = attributes.getNamedItem("message")?.nodeValue.orEmpty(),
+                )
+            }
 
-        val missing = expected - fired
+        val missing = lines.filter { line -> fired.none { it.matches(line) } }
         if (missing.isNotEmpty()) {
             val canary =
                 expectedRules
@@ -71,6 +73,18 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
                     "so every listed rule is enforced.",
             )
         }
-        marker.get().asFile.writeText(expected.joinToString("\n", postfix = "\n"))
+        marker.get().asFile.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
+
+    /** One finding of the report: its rule id and message. */
+    private data class Finding(
+        val rule: String,
+        val message: String,
+    ) {
+        /** Whether this is what [line] of expected-rules.txt expects: its rule, and its text when given. */
+        fun matches(line: String): Boolean {
+            val text = line.substringAfter(' ', "").trim()
+            return rule == line.substringBefore(' ') && text in message
+        }
     }
 }

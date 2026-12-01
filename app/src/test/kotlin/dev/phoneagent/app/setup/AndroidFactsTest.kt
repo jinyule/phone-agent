@@ -2,12 +2,15 @@ package dev.phoneagent.app.setup
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adb.FakeHelperPort
 import dev.phoneagent.app.adb.HelperLauncher
@@ -22,8 +25,16 @@ import dev.phoneagent.core.adb.ConnectResult
 import dev.phoneagent.core.adb.PairedDevice
 import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortSearchResult
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.ports.HandoffTicket
+import dev.phoneagent.core.ports.SurfaceAllocation
+import dev.phoneagent.core.ports.SurfaceCapability
+import dev.phoneagent.core.ports.SurfaceManager
+import dev.phoneagent.core.ports.SurfaceRef
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -49,8 +60,20 @@ class AndroidFactsTest {
     private val reports = MutableStateFlow<LaunchReport?>(null)
     private val rounds = MutableStateFlow(0L)
     private val accessibility = MutableStateFlow<Any?>(null)
+    private val auto = MutableStateFlow(AutoSetupState(agreed = false))
     private val config = SetupConfig(wifiAnswerMs = 1_000)
-    private val facts = AndroidFacts(app, lazyOf(helper), reports, rounds, accessibility, config)
+    private val facts =
+        AndroidFacts(
+            app,
+            lazyOf(helper),
+            reports,
+            rounds,
+            accessibility,
+            idlePairing(),
+            lazyOf(auto),
+            noSurfaces(),
+            config,
+        )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val ours = "${app.packageName}/${AgentAccessibilityService::class.java.name}"
     private val watchedUris =
@@ -70,12 +93,14 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `making one does not reach the helper, reading does`() {
+    fun `making one reaches neither the helper nor the background screens, reading does`() {
         val later = lazy<HelperLauncher.Helper> { helper }
-        val made = AndroidFacts(app, later, reports, rounds, accessibility, config)
-        assertFalse(later.isInitialized())
+        val screens = lazy<SurfaceManager?> { null }
+        val made =
+            AndroidFacts(app, later, reports, rounds, accessibility, idlePairing(), noAutoSetup(), screens, config)
+        assertFalse(later.isInitialized() || screens.isInitialized())
         made.read()
-        assertTrue(later.isInitialized())
+        assertTrue(later.isInitialized() && screens.isInitialized())
     }
 
     @Test
@@ -89,12 +114,22 @@ class AndroidFactsTest {
                 developerOptions = false,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
+                pairing = PairingState.IDLE,
+                // Robolectric lets an app notify by default; no pairing notification was posted yet.
+                notificationsOn = true,
+                pairingChannelQuiet = false,
+                pairingChannelOff = false,
+                notificationsAsked = false,
                 refusals = 0,
                 helperConnected = false,
                 launch = null,
                 permissionGranted = false,
+                autoSetupAgreed = false,
+                grant = null,
                 accessibilityListed = false,
                 accessibilityConnected = false,
+                accessibilitySwitch = null,
+                accessibilityRepair = null,
                 capability = null,
             ),
             facts.read(),
@@ -131,6 +166,71 @@ class AndroidFactsTest {
     }
 
     @Test
+    fun `the agreement and the switch are read, and the grant only for the helper connected now`() {
+        fun read(
+            grant: GrantMark?,
+            connected: Int?,
+        ): Pair<Boolean, GrantStage?> {
+            auto.value = AutoSetupState(agreed = true, grant)
+            helper.set(connected?.let { FakeHelperPort.connected(it) } ?: FakeHelperPort.died(PID))
+            return facts.read().let { it.autoSetupAgreed to it.grant }
+        }
+        val failed = GrantMark(PID, GrantStage.FAILED)
+        assertRows(
+            listOf(
+                Triple("this helper's", read(failed, PID), true to GrantStage.FAILED),
+                Triple("another helper's", read(failed, PID + 1), true to null),
+                Triple("no helper", read(failed, null), true to null),
+                Triple("none asked", read(null, PID), true to null),
+            ),
+        )
+        auto.value = AutoSetupState(agreed = false, accessibility = SwitchStage.NOT_BOUND, repair = RepairStage.STUCK)
+        assertEquals(
+            Triple(false, SwitchStage.NOT_BOUND, RepairStage.STUCK),
+            facts.read().let { Triple(it.autoSetupAgreed, it.accessibilitySwitch, it.accessibilityRepair) },
+        )
+    }
+
+    @Test
+    fun `whether notifications show, and the pairing channel's importance, are read from the system`() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(facts.read().notificationsOn)
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(facts.read().notificationsOn)
+        val none = facts.read()
+        assertEquals("no channel yet", false to false, none.pairingChannelQuiet to none.pairingChannelOff)
+        manager.createNotificationChannel(
+            NotificationChannel(PairingNotifier.CHANNEL, "pairing", NotificationManager.IMPORTANCE_HIGH),
+        )
+        val channel = checkNotNull(manager.getNotificationChannel(PairingNotifier.CHANNEL))
+        // Quiet, then off (decisions 11-21 02:4x: turned off is not quiet, it shows nothing).
+        val rows =
+            listOf(
+                NotificationManager.IMPORTANCE_HIGH to (false to false),
+                NotificationManager.IMPORTANCE_MAX to (false to false),
+                NotificationManager.IMPORTANCE_DEFAULT to (true to false),
+                NotificationManager.IMPORTANCE_LOW to (true to false),
+                NotificationManager.IMPORTANCE_MIN to (true to false),
+                NotificationManager.IMPORTANCE_NONE to (false to true),
+            ).map { (importance, want) ->
+                // As the user sets it: the app cannot lower its own channel.
+                channel.importance = importance
+                val read = facts.read()
+                Triple("importance $importance", read.pairingChannelQuiet to read.pairingChannelOff, want)
+            }
+        assertRows(rows)
+    }
+
+    @Test
+    fun `that the setup page had the system ask for notifications is read from the setup's preferences`() {
+        assertFalse("none there: never asked", facts.read().notificationsAsked)
+        // The key as decisions 11-21 04:0x name it, written as the page has it written.
+        setupPrefs(app).edit(commit = true) { putBoolean("notifications_asked", true) }
+        assertTrue(facts.read().notificationsAsked)
+    }
+
+    @Test
     fun `the launches are read from memory, as they are now`() {
         val launch = LaunchReport(LaunchKind.NO_HANDOFF, 1, 2, 3)
         reports.value = launch
@@ -154,7 +254,7 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `our service counts only while listed and with accessibility switched on`() {
+    fun `our service counts while listed, also with accessibility_enabled cleared by the system`() {
         fun listed(
             enabled: Int,
             services: String,
@@ -166,8 +266,10 @@ class AndroidFactsTest {
         assertRows(
             listOf(
                 Triple("on, listed", listed(1, ours), true),
-                Triple("switched off", listed(0, ours), false),
+                // Crashed: the system cleared it, ours is still the user's choice.
+                Triple("cleared, listed", listed(0, ours), true),
                 Triple("on, another service", listed(1, "com.other/.S"), false),
+                Triple("cleared, another service", listed(0, "com.other/.S"), false),
             ),
         )
     }
@@ -187,7 +289,7 @@ class AndroidFactsTest {
         }
 
     @Test
-    fun `the helper, a launch report, a round of launches and the accessibility connection report a change`() =
+    fun `the helper, the launches, the accessibility connection and the automatic steps report a change`() =
         runTest {
             watch()
             runCurrent()
@@ -197,6 +299,8 @@ class AndroidFactsTest {
                     "launch" to { reports.value = LaunchReport(LaunchKind.NO_HANDOFF, 1, 1, 0) },
                     "round" to { rounds.value = 1 },
                     "accessibility" to { accessibility.value = Any() },
+                    "agreed" to { auto.value = AutoSetupState(agreed = true) },
+                    "grant" to { auto.value = AutoSetupState(true, GrantMark(PID, GrantStage.GRANTING)) },
                 ).map { (label, change) ->
                     val before = changes
                     change()
@@ -264,8 +368,56 @@ class AndroidFactsTest {
         }
 
     @Test
+    fun `the background screens' capability is read as it is now, and each change of it is reported`() =
+        runTest {
+            val screen = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
+            val surfaces = lazyOf(CapabilityOnly(screen))
+            val withScreens =
+                AndroidFacts(
+                    app,
+                    lazyOf(helper),
+                    reports,
+                    rounds,
+                    accessibility,
+                    idlePairing(),
+                    lazyOf(auto),
+                    surfaces,
+                    config,
+                )
+            var seen = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { withScreens.changes.collect { seen++ } }
+            runCurrent()
+            val first = withScreens.read().capability
+            val before = seen
+            screen.value = SurfaceCapability.Available(concurrentTasks = false)
+            runCurrent()
+
+            assertEquals(SurfaceCapability.Unknown, first)
+            assertEquals(1, seen - before)
+            assertEquals(SurfaceCapability.Available(concurrentTasks = false), withScreens.read().capability)
+        }
+
+    @Test
     fun `the version code is the installed package's`() {
         val installed = app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
         assertEquals(installed.longVersionCode, versionCode(app as Context))
     }
 }
+
+/** Background screens whose [capability] is all the facts read; nothing else is asked of them. */
+private class CapabilityOnly(
+    override val capability: StateFlow<SurfaceCapability>,
+) : SurfaceManager {
+    override suspend fun agentDisplay(task: TaskId): SurfaceAllocation = error("not asked")
+
+    override suspend fun release(task: TaskId): Unit = error("not asked")
+
+    override suspend fun handToUser(
+        task: TaskId,
+        kind: HandoffKind,
+    ): HandoffTicket = error("not asked")
+
+    override suspend fun takeBack(ticket: HandoffTicket): SurfaceRef = error("not asked")
+}
+
+private const val PID = 4_321

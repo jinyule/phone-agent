@@ -24,6 +24,9 @@ internal enum class LaunchKind {
     /** [LaunchOutcome.WirelessDebuggingOff]. */
     WIRELESS_DEBUGGING_OFF,
 
+    /** [LaunchOutcome.IdentityUnusable]: pairing again replaces the identity. */
+    IDENTITY_UNUSABLE,
+
     /** [LaunchOutcome.Unauthorized]. */
     UNAUTHORIZED,
 
@@ -83,6 +86,7 @@ internal fun LaunchOutcome.kind(): LaunchKind =
         LaunchOutcome.AlreadyConnected -> LaunchKind.ALREADY_CONNECTED
         is LaunchOutcome.NotPaired -> notPairedKind(reason)
         LaunchOutcome.WirelessDebuggingOff -> LaunchKind.WIRELESS_DEBUGGING_OFF
+        LaunchOutcome.IdentityUnusable -> LaunchKind.IDENTITY_UNUSABLE
         LaunchOutcome.Unauthorized -> LaunchKind.UNAUTHORIZED
         is LaunchOutcome.NoConnection -> connectionKind(search.lastFailure?.reason)
         is LaunchOutcome.NoNonce -> LaunchKind.NO_NONCE
@@ -108,6 +112,7 @@ internal fun LaunchOutcome.logged(): String =
         LaunchOutcome.AlreadyConnected,
         is LaunchOutcome.NotPaired,
         LaunchOutcome.WirelessDebuggingOff,
+        LaunchOutcome.IdentityUnusable,
         LaunchOutcome.Unauthorized,
         is LaunchOutcome.NoConnection,
         is LaunchOutcome.NoNonce,

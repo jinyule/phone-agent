@@ -11,9 +11,10 @@ internal const val BACKGROUND_SCREEN_SDK = 34
 internal const val RESTRICTED_SETTINGS_SDK = 33
 
 /**
- * What the setup reads of the phone at one moment. The setup stores none of it: each fact comes from
- * the system or from another part of the app, and the steps are derived from it anew each time, so a
- * killed process, a reboot or a change in the system settings needs no migration.
+ * What the setup reads of the phone at one moment. The setup stores none of it but
+ * [notificationsAsked], a note of its page's: each other fact comes from the system or from another
+ * part of the app, and the steps are derived from it anew each time, so a killed process, a reboot
+ * or a change in the system settings needs no migration.
  *
  * @property sdk `Build.VERSION.SDK_INT`.
  * @property wifi whether a Wi-Fi network is connected (with or without internet); `null` when not
@@ -23,14 +24,35 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  * @property developerOptions `development_settings_enabled`.
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
+ * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
+ * @property notificationsOn this app may post notifications: from Android 13 its permission, and
+ *   its switch in the system settings.
+ * @property pairingChannelQuiet the pairing notification's channel ([PairingNotifier.CHANNEL]) was
+ *   turned below high importance but not off, so the notification may not pop up; `false` before
+ *   the channel exists (design §3.1).
+ * @property pairingChannelOff that channel was turned off (importance none): the notification does
+ *   not show at all, as with [notificationsOn] `false` (design §3.3); `false` before it exists.
+ * @property notificationsAsked the setup page had the system ask for the notification permission
+ *   before, in this app's data ([PrefsNotificationsAsked], decisions 11-21 04:0x): with no
+ *   rationale to show, the user denied it for good.
  * @property refusals how many searches in a row adbd refused our key, with no launch connecting and
  *   no pairing succeeding since (kept across processes, unlike [launch]'s run).
  * @property helperConnected a helper is connected.
  * @property launch the last automatic launch in this process, or `null` before the first.
  * @property permissionGranted this app holds WRITE_SECURE_SETTINGS.
- * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`
- *   and `accessibility_enabled` is 1.
+ * @property autoSetupAgreed the user agreed to the automatic steps, the grant and accessibility
+ *   (design §2.5; [AutoSetup]).
+ * @property grant where the grant asked of the helper connected now stands; `null` while none is
+ *   connected, or it was not asked.
+ * @property accessibilityListed our accessibility service is in `enabled_accessibility_services`,
+ *   whatever `accessibility_enabled` says: the system clears that one while no service is bound
+ *   ([serviceListed]). Not listed is the user's choice, or a write that failed.
  * @property accessibilityConnected the system has bound our accessibility service.
+ * @property accessibilitySwitch where the app's last turning on of that service in this process
+ *   stands ([AutoSetup]); `null` before any.
+ * @property accessibilityRepair where the app's last repair of that service in this process stands
+ *   ([AutoSetup], design §4.3); `null` before any, and again once the service was bound after one
+ *   that got stuck or was refused.
  * @property capability the background screen's, or `null` in a build where nothing provides it
  *   (tasks then run on the main screen).
  */
@@ -41,34 +63,20 @@ internal data class SetupFacts(
     val developerOptions: Boolean,
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,
+    val pairing: PairingState,
+    val notificationsOn: Boolean,
+    val pairingChannelQuiet: Boolean,
+    val pairingChannelOff: Boolean,
+    val notificationsAsked: Boolean,
     val refusals: Int,
     val helperConnected: Boolean,
     val launch: LaunchReport?,
     val permissionGranted: Boolean,
+    val autoSetupAgreed: Boolean,
+    val grant: GrantStage?,
     val accessibilityListed: Boolean,
     val accessibilityConnected: Boolean,
+    val accessibilitySwitch: SwitchStage?,
+    val accessibilityRepair: RepairStage?,
     val capability: SurfaceCapability?,
 )
-
-/**
- * `enabled_accessibility_services`, read as the system reads it: names separated by `:`, each
- * `package/class`, where a class that starts with `.` is in the package. Nothing is trimmed, as the
- * system trims nothing.
- */
-internal object AccessibilityList {
-    /** Whether [setting] (`null` when unset) names the class [className] of [packageName]. */
-    fun contains(
-        setting: String?,
-        packageName: String,
-        className: String,
-    ): Boolean =
-        setting.orEmpty().split(SEPARATOR).any { entry ->
-            val slash = entry.indexOf('/')
-            if (slash <= 0) return@any false
-            val owner = entry.substring(0, slash)
-            val named = entry.substring(slash + 1)
-            owner == packageName && (if (named.startsWith('.')) owner + named else named) == className
-        }
-
-    private const val SEPARATOR = ':'
-}

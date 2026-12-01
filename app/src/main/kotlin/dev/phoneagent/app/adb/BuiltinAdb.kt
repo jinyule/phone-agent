@@ -33,6 +33,7 @@ import dev.phoneagent.core.adb.PairingResult
 import dev.phoneagent.core.adb.PortSearchConfig
 import dev.phoneagent.core.adb.PortSearchResult
 import dev.phoneagent.core.adb.PortSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -79,39 +80,53 @@ internal class BuiltinAdb(
     override fun wirelessDebuggingOn(): Boolean? = wirelessDebugging()
 
     /**
-     * The identity, loaded (or created) once per process. A new identity, or one other than the
-     * identity that paired, drops the pairing record: the device does not know its key. One that
-     * cannot be read now fails with [IOException] and stays, so a later call may read it.
+     * The identity for a launch, loaded (or created, when nothing is stored) once per process. A
+     * launch does not replace the stored identity (decisions 11-21 02:4x): when it is not usable
+     * (its sealing key is gone, it does not authenticate, or it holds no usable key) this is `null`,
+     * nothing is written and the record is left as it is; nothing is kept either, so the next call
+     * reads the store again, and uses the identity should it open by then. Only [pair] replaces it.
+     * A new identity, or one other than the identity that paired, drops the pairing record: the
+     * device does not know its key. One that cannot be read now fails with [IOException] and stays,
+     * so a later call may read it.
      */
-    suspend fun identity(): IdentityLoad = identity { AdbIdentity.loadOrCreate(store, identityName) }
-
-    private suspend fun identity(load: suspend () -> IdentityLoad): IdentityLoad =
+    suspend fun identity(): IdentityLoad? =
         identityLock.withLock {
             identity?.let { return@withLock IdentityLoad(it, IdentityLoad.Origin.STORED) }
-            val loaded = load()
-            record.identityLoaded(loaded.origin, loaded.identity.fingerprint)
-            identity = loaded.identity
-            loaded
+            AdbIdentity.loadStoredOrCreate(store, identityName)?.also(::loaded)
         }
+
+    /** The identity for [pair]: the one loaded, or [loadOrSetAside]. */
+    private suspend fun pairingIdentity(): AdbIdentity =
+        identityLock.withLock { identity ?: loadOrSetAside().also(::loaded).identity }
+
+    /** Keeps [load] as this process's identity, once the record knows of it. Under [identityLock]. */
+    private fun loaded(load: IdentityLoad) {
+        record.identityLoaded(load.origin, load.identity.fingerprint)
+        identity = load.identity
+    }
 
     /**
-     * For [pair]: the stored identity, or, when it cannot be read now, a new one, with the old file
-     * set aside ([AsideKeyStore.setAside]). The user asked to pair, so an identity that may never
-     * be read again does not block it.
+     * For [pair]: the stored identity; or, when it is not usable or cannot be read now, a new one,
+     * with the old file set aside ([AsideKeyStore.setAside], which keeps only that one). The user
+     * asked to pair, so an identity that may never be read again does not block it.
      */
-    private suspend fun loadOrSetAside(): IdentityLoad =
-        try {
-            AdbIdentity.loadOrCreate(store, identityName)
-        } catch (unreadable: IOException) {
-            // Only the classes along the causes: the messages may come from the Keystore.
-            val classes = unreadable.causeClasses()
-            Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
-            store.setAside()
-            AdbIdentity.loadOrCreate(store, identityName)
-        }
+    private suspend fun loadOrSetAside(): IdentityLoad {
+        val stored =
+            try {
+                AdbIdentity.loadStoredOrCreate(store, identityName)
+            } catch (unreadable: IOException) {
+                // Only the classes along the causes: the messages may come from the Keystore.
+                val classes = unreadable.causeClasses()
+                Log.w(TAG, "cannot read the adb identity ($classes); pairing sets it aside for a new one")
+                null
+            }
+        if (stored != null) return stored
+        store.setAside()
+        return AdbIdentity.loadOrCreate(store, identityName)
+    }
 
-    /** A client for [identity]. */
-    suspend fun client(): AdbClient = AdbClient(identity().identity, ConscryptKeyExporter)
+    /** A client for [identity], or `null` when the stored identity is not usable. */
+    suspend fun client(): AdbClient? = identity()?.let { AdbClient(it.identity, ConscryptKeyExporter) }
 
     /** The port of Settings' open "Pair device with pairing code" dialog, by mDNS; null when none is announced. */
     suspend fun findPairingPort(): Int? =
@@ -119,28 +134,53 @@ internal class BuiltinAdb(
 
     /**
      * Pairs with the dialog at [port] on this device; success records the pairing and the identity's
-     * fingerprint. An identity that cannot be read now is set aside and a new one pairs.
+     * fingerprint. An identity that is not usable, or cannot be read now, is set aside and a new one
+     * pairs.
      */
     suspend fun pair(
         port: Int,
         code: PairingCode,
     ): PairingResult {
-        val identity = identity(::loadOrSetAside).identity
+        val identity = pairingIdentity()
         return pairAt(identity, AdbEndpoint(PortSearchConfig.LOOPBACK, port), code)
             .also { record.pairingEnded(it, identity.fingerprint) }
     }
 
     /**
-     * Connects to this device's adbd: cached port, mDNS, then the loopback scan. Caches nothing:
-     * only a launch that hands off does ([connect]).
+     * [pair] for the setup, whose code is [digits]: six ASCII digits, normalized from what the user
+     * typed. Its outcome, [PairingOutcome.KEY_STORE_FAILED] when the identity to pair with could
+     * not be stored. Only the outcome and the failure's classes are logged: never the code, the
+     * port or the device's detail.
      */
-    suspend fun search(): PortSearchResult =
-        AdbConnectPort(client(), record.portCache, finder, scan()).connect().also(record::searchEnded)
+    suspend fun pair(
+        port: Int,
+        digits: String,
+    ): PairingOutcome {
+        val outcome =
+            try {
+                outcomeOf(pair(port, PairingCode(digits)))
+            } catch (unstored: IOException) {
+                // Only the classes along the causes: the messages may come from the Keystore.
+                Log.w(TAG, "cannot store the adb identity to pair: ${unstored.causeClasses()}")
+                PairingOutcome.KEY_STORE_FAILED
+            }
+        Log.i(TAG, "pairing: $outcome")
+        return outcome
+    }
+
+    /**
+     * Connects to this device's adbd: cached port, mDNS, then the loopback scan. Caches nothing:
+     * only a launch that hands off does ([connect]). `null` when the stored identity is not usable
+     * ([identity]): nothing is searched.
+     */
+    suspend fun search(): PortSearchResult? =
+        client()?.let { AdbConnectPort(it, record.portCache, finder, scan()).connect().also(record::searchEnded) }
 
     override suspend fun connect(): HelperLauncher.Connection =
         when (val search = search()) {
             is PortSearchResult.Connected -> OpenSession(search.session, search.source, search.endpoint.port, record)
             is PortSearchResult.Failed -> HelperLauncher.Connection.Failed(search)
+            null -> HelperLauncher.Connection.IdentityUnusable
         }
 
     private class OpenSession(
@@ -209,6 +249,14 @@ private const val PAIRING_PREFS = "builtin_adb"
  */
 internal fun pairingRecordOf(context: Context): AdbPairingRecord =
     AdbPairingRecord(context.applicationContext.getSharedPreferences(PAIRING_PREFS, Context.MODE_PRIVATE))
+
+/**
+ * The ports the open "Pair device with pairing code" dialog announces, and withdraws once it is
+ * closed, while collected ([NsdAdbServiceFinder.ports]), from the process-wide finder: for the
+ * setup, which may not name `core.adb`'s service types.
+ */
+internal fun pairingPorts(context: Context): Flow<PortChange> =
+    NsdAdbServiceFinder.of(context).ports(AdbService.PAIRING)
 
 /** `Settings.Global.ADB_WIFI_ENABLED`, which is not public: whether wireless debugging is on. */
 internal object WirelessDebuggingSetting {

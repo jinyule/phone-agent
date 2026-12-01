@@ -6,7 +6,8 @@
  *
  * Modified by PhoneAgent contributors: English documentation; the wrap is an interface so the file
  * logic is tested without a keystore; a format byte and a fixed 12-byte IV instead of an IV length;
- * AtomicFile writes; an unopenable key reads as unusable (replaced) instead of absent.
+ * AtomicFile writes; an unopenable key reads as unusable (pairing replaces it) instead of absent,
+ * and a file there that cannot be opened fails the read instead of reading as absent.
  */
 package dev.phoneagent.app.adb
 
@@ -68,16 +69,19 @@ internal interface KeyWrap {
  * [KeyWrap.seal] returned, written through [AtomicFile], so a crash leaves the old key or the new
  * one.
  *
- * Only a file that can never be opened reads as unusable bytes: the sealing key is gone
- * ([WrapKeyLost]), the sealed key does not authenticate (`AEADBadTagException`), or the file is
- * empty or has another format byte. `AdbIdentity.loadOrCreate` then replaces the identity and
- * reports `REPLACED`, and the device has to be paired again. Any other failure to open, checked or
- * Keystore-internal, fails [read] with [IOException] and leaves the file, so a later read may open
- * it. A key that cannot be sealed fails [write] with [IOException] and leaves the file as it was. A
- * key that did not reach the disk fails [write] with [IOException] too, and leaves the file as it
- * was: the new file is synced before `AtomicFile.finishWrite`, which only logs a failed sync, and a
- * failed sync undoes the write; the file is read back afterwards, since `finishWrite` only logs a
- * failed close or rename as well.
+ * Nothing is stored ([read] is `null`) only when neither the file nor the backup [AtomicFile]
+ * restores in its place is there. Only a file that can never be opened reads as unusable bytes: the
+ * sealing key is gone ([WrapKeyLost]), the sealed key does not authenticate (`AEADBadTagException`),
+ * or the file is empty or has another format byte. A launch (`AdbIdentity.loadStoredOrCreate`) then
+ * leaves the file as it is and asks for pairing again (decisions 11-21 02:4x); pairing sets it aside
+ * ([setAside]) for a new identity. Any other failure to open, a file that is there but cannot be
+ * opened (no permission, not a file) or a checked or Keystore-internal failure to unseal it, fails
+ * [read] with [IOException] and leaves the file, so a later read may open it. A key that cannot be
+ * sealed fails [write] with [IOException] and leaves the file as it was. A key that did not reach
+ * the disk fails [write] with [IOException] too, and leaves the file as it was: the new file is
+ * synced before `AtomicFile.finishWrite`, which only logs a failed sync, and a failed sync undoes
+ * the write; the file is read back afterwards, since `finishWrite` only logs a failed close or
+ * rename as well.
  *
  * [setAside] renames the file to `<name>.unreadable-<ms since the epoch>` and deletes earlier ones:
  * pairing again sets an identity that cannot be read now aside instead of waiting for it.
@@ -143,13 +147,21 @@ internal class SealedFileKeyStore(
         if (!stored.contentEquals(bytes)) throw IOException("the adb key was not stored: the file holds other bytes")
     }
 
+    /**
+     * The stored bytes; `null` only when neither [file] nor the backup [AtomicFile] restores in its
+     * place is there, and the first identity is created and written.
+     */
     private fun readOrNull(): ByteArray? =
         try {
             atomicFile(file).readFully()
-        } catch (expectedAbsent: FileNotFoundException) {
-            // Nothing stored yet: the first identity is created and written.
+        } catch (cannotOpen: FileNotFoundException) {
+            // AtomicFile reports a file it cannot open as it does no file: one that is there is kept.
+            if (stored()) throw IOException("cannot open the stored adb key file now", cannotOpen)
             null
         }
+
+    /** Whether [file], or the backup [AtomicFile] restores in its place, is there. */
+    private fun stored(): Boolean = file.exists() || File(file.path + BACKUP).exists()
 
     private fun unseal(stored: ByteArray): ByteArray =
         if (stored.isEmpty() || stored[0] != FORMAT) {
@@ -176,7 +188,7 @@ internal class SealedFileKeyStore(
 
     /** Logs which way the stored key is unusable, nothing of the file, and reads as [UNUSABLE]. */
     private fun unusable(why: String): ByteArray {
-        Log.w(TAG, "$why; a new identity replaces it")
+        Log.w(TAG, "$why; only pairing again replaces it")
         return UNUSABLE
     }
 
@@ -199,7 +211,10 @@ internal class SealedFileKeyStore(
         /** Between the file's name and the time in the name of a key set aside. */
         const val ASIDE = ".unreadable-"
 
-        /** No PKCS#8 key is empty, so the identity is replaced. */
+        /** After the file's name, the backup [AtomicFile] restores in its place when it reads. */
+        const val BACKUP = ".bak"
+
+        /** No PKCS#8 key is empty, so the identity reads as not usable. */
         val UNUSABLE = ByteArray(0)
     }
 }

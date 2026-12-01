@@ -19,8 +19,9 @@ internal enum class NotPairedReason {
     NEVER_PAIRED,
 
     /**
-     * The paired identity was replaced: its key could not be opened (the keystore key was lost, or
-     * the file was damaged) or was gone. The device does not know the new one.
+     * The paired identity was replaced: its key was gone, or could not be used (the keystore key
+     * was lost, or the file was damaged) and pairing again set it aside. The device does not know
+     * the new one.
      */
     IDENTITY_REPLACED,
 }
@@ -107,7 +108,8 @@ internal class AdbPairingRecord(
             val paired = prefs.getString(KEY_FINGERPRINT, null)
             val other = paired != null && paired != fingerprint
             if (origin == IdentityLoad.Origin.STORED && !other) return
-            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"}); pair again")
+            // What happened only: pairing loads a new identity too, as the user pairs already.
+            Log.w(TAG, "the paired adb identity was replaced (${if (other) "another key" else "$origin"})")
             prefs.edit {
                 putBoolean(KEY_PAIRED, false)
                 putString(KEY_NOT_PAIRED, NotPairedReason.IDENTITY_REPLACED.name)
@@ -192,7 +194,7 @@ internal class AdbPairingRecord(
                     // The first two handed nothing to the endpoint; the rest never come from a connection.
                     LaunchOutcome.AlreadyConnected, is LaunchOutcome.NoNonce, is LaunchOutcome.NotPaired,
                     LaunchOutcome.WirelessDebuggingOff, LaunchOutcome.Unauthorized, is LaunchOutcome.NoConnection,
-                    is LaunchOutcome.TooManyEarlyExits,
+                    is LaunchOutcome.TooManyEarlyExits, LaunchOutcome.IdentityUnusable,
                     -> Unit
                 }
             }

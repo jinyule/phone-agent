@@ -71,7 +71,17 @@ class RefusalsAcrossProcessesTest {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(test.testScheduler))
         val auto = HelperAutoLaunch(helper, launch, scope, launches, reports) { test.testScheduler.currentTime }
         private val facts =
-            AndroidFacts(app, lazyOf(helper), reports, MutableStateFlow(0L), MutableStateFlow(null), config)
+            AndroidFacts(
+                app,
+                lazyOf(helper),
+                reports,
+                MutableStateFlow(0L),
+                MutableStateFlow(null),
+                idlePairing(),
+                noAutoSetup(),
+                noSurfaces(),
+                config,
+            )
 
         /** The helper step as the setup shows it now: its status and issue. */
         fun helper(): Pair<StepStatus, SetupIssue?> {
@@ -161,6 +171,31 @@ class RefusalsAcrossProcessesTest {
             assertEquals(3, connects)
             assertEquals(StepStatus.TODO to SetupIssue.UNAUTHORIZED_RETRY, process.helper())
             process.scope.cancel()
+        }
+
+    @Test
+    fun `pairing again starts the count over, so the refusal no longer persists, in this process and the next`() =
+        runTest {
+            paired()
+            val retry = StepStatus.TODO to SetupIssue.UNAUTHORIZED_RETRY
+            val persists = StepStatus.TODO to SetupIssue.UNAUTHORIZED_PERSISTENT
+            val first = AppProcess(this, SetupConfig(), refused)
+            firstLaunch(first)
+            retry(first)
+            assertEquals(persists, first.helper())
+            paired()
+            assertEquals("at once", retry, first.helper())
+            retry(first)
+            assertEquals("one refusal since", retry, first.helper())
+            first.scope.cancel()
+            paired()
+            val next = AppProcess(this, SetupConfig(), refused)
+            assertEquals("no refusal before", StepStatus.WORKING to null, next.helper())
+            firstLaunch(next)
+            assertEquals(retry, next.helper())
+            retry(next)
+            assertEquals(persists, next.helper())
+            next.scope.cancel()
         }
 }
 
