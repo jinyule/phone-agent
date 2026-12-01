@@ -155,7 +155,9 @@ class ClientClosingTest {
             val queued = rig.tasks.submit(call("test_read", 2))
             running.cancel()
             rig.tasks.close()
+            val closed = async { rig.tasks.awaitClosed() }
             runCurrent()
+            assertTrue(closed.isCompleted, "over once its run stopped, not kept for the next call")
             assertEquals(listOf(StopCause.USER), rig.stops(), "the first stop counts")
             assertFalse(rig.resumed(), "the closed task is not resumed")
             assertTrue(read.calls.isEmpty(), "the queued call never ran")
