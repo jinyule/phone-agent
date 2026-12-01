@@ -1,5 +1,7 @@
 package dev.phoneagent.app.ui.computer
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
@@ -238,6 +240,16 @@ class ComputerScreenTest {
         assertNotEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
         clickInDialog(text(R.string.computer_token_done))
         assertEquals(listOf("token seen"), asked)
+    }
+
+    @Test
+    fun theTokenIsCopiedMarkedSensitive() {
+        show(loaded(pairing = paired).copy(token = PAGE_TOKEN))
+        clickInDialog(text(R.string.computer_token_copy))
+        val clip = requireNotNull(context.getSystemService(ClipboardManager::class.java).primaryClip) { "copied" }
+        assertEquals(PAGE_TOKEN, clip.getItemAt(0).text.toString())
+        assertEquals(true, clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        assertEquals("still shown", listOf<String>(), asked)
     }
 
     @Test

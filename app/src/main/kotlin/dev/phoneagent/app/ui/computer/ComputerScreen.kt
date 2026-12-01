@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -40,12 +40,14 @@ import dev.phoneagent.app.server.Pairing
 import dev.phoneagent.app.server.ServerCounts
 import dev.phoneagent.app.server.ServerState
 import dev.phoneagent.app.server.ToolServerSettings
+import dev.phoneagent.app.ui.copySensitive
 
 /**
  * The computer page: the MCP server's switch with what turning it on allows, what the server does,
  * its settings (port, confirmations, screenshots), the pairing, and the connections it did not
  * serve. Settings that cannot be read show only a reset. A token made on the phone is shown once,
- * in a dialog the system keeps out of screenshots and screen recordings.
+ * in a dialog the system keeps out of screenshots and screen recordings; it is copied only with
+ * the dialog's button, marked sensitive ([copySensitive]).
  */
 @Composable
 internal fun ComputerScreen(
@@ -231,13 +233,19 @@ private fun TokenDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.computer_token_once))
-                SelectionContainer {
-                    Text(token, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag(ComputerTags.TOKEN))
-                }
+                // Not selectable: a copy made through text selection would not be marked sensitive.
+                Text(token, fontFamily = FontFamily.Monospace, modifier = Modifier.testTag(ComputerTags.TOKEN))
             }
         },
         confirmButton = {
             TextButton(onClick = actions::tokenSeen) { Text(stringResource(R.string.computer_token_done)) }
+        },
+        dismissButton = {
+            val context = LocalContext.current
+            val label = stringResource(R.string.computer_token_title)
+            TextButton(onClick = { copySensitive(context, label, token) }) {
+                Text(stringResource(R.string.computer_token_copy))
+            }
         },
         properties =
             DialogProperties(

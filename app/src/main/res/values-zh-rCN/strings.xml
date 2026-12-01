@@ -300,6 +300,7 @@
     <string name="computer_token_title">电脑的令牌</string>
     <string name="computer_token_once">现在把它填进电脑的 MCP 客户端。它只显示这一次，手机上不保存。</string>
     <string name="computer_token_done">完成</string>
+    <string name="computer_token_copy">复制</string>
     <string name="computer_counts">应用启动以来没有处理的连接。拒绝：%1$d · 丢弃：%2$d · 接受失败：%3$d</string>
     <string name="computer_storage">改动没能保存，请再试一次。</string>
 

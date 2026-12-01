@@ -302,6 +302,7 @@
     <string name="computer_token_title">The computer\'s token</string>
     <string name="computer_token_once">Put it into the computer\'s MCP client now. It is shown only this once and is not kept on the phone.</string>
     <string name="computer_token_done">Done</string>
+    <string name="computer_token_copy">Copy</string>
     <string name="computer_counts">Not served since the app started. Turned away: %1$d · dropped: %2$d · accepts failed: %3$d</string>
     <string name="computer_storage">The change could not be saved. Try again.</string>
 
