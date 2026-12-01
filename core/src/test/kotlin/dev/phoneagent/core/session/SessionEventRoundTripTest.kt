@@ -1,6 +1,7 @@
 package dev.phoneagent.core.session
 
 import dev.phoneagent.core.model.ContextEditPolicy
+import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ActionOutcome
@@ -38,6 +39,15 @@ class SessionEventRoundTripTest {
         val decoded = codec.decode(codec.encode(record), version = 1, lineNumber = 2)
         assertEquals(DecodedLine.Event(record), decoded)
         assertEquals(side.request, ((decoded as DecodedLine.Event).record.event as SideRequest).request)
+    }
+
+    @Test
+    fun `a request header of every protocol survives encode and decode, EXTERNAL included`() {
+        val sample = SessionSamples.events.filterIsInstance<RequestHeader>().first()
+        for (protocol in ModelProtocol.entries) {
+            val record = SessionRecord(2, 0, sample.copy(protocol = protocol), SurfaceOp.Append, emptyList())
+            assertEquals(DecodedLine.Event(record), codec.decode(codec.encode(record), version = 1, lineNumber = 2))
+        }
     }
 
     @Test

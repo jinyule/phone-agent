@@ -8,17 +8,26 @@ import java.io.IOException
 /**
  * In-memory [StoragePort] for tests, with fault injection. Shared by all core tests.
  *
- * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, or [syncFailures] /
+ * Set [failSync] / [failAppend] / [failWrite] to make the next calls throw, [failing] for the
+ * writes and appends of some paths only, or [syncFailures] /
  * [appendFailures] to make only the next n calls throw; [beforeAppend] runs inside every append
  * and [beforeSync] inside every sync (e.g. to suspend on a barrier, or to take virtual time).
- * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet.
+ * [writes] counts atomic writes per path, [openAppenders] the appenders not closed yet, [linesRead]
+ * the line ends [read] and [readFrom] returned per path.
+ *
+ * [readFrom] keeps nothing between calls, as the port's contract has it: it reads what [files] holds
+ * at the call. An append here is seen in part only when it is made to fail (half its bytes stay);
+ * a test stands for a line still being written, a file cut back or a file replaced by setting
+ * [files] itself.
  */
 class InMemoryStoragePort : StoragePort {
     val files = linkedMapOf<String, ByteArray>()
     val writes = mutableMapOf<String, Int>()
+    val linesRead = mutableMapOf<String, Int>()
     var failSync = false
     var failAppend = false
     var failWrite = false
+    val failing = mutableSetOf<String>()
     var syncFailures = 0
     var appendFailures = 0
     var beforeAppend: suspend () -> Unit = {}
@@ -38,7 +47,23 @@ class InMemoryStoragePort : StoragePort {
         return left > 0
     }
 
-    override suspend fun read(path: StoragePath): ByteArray? = files[path.value]?.copyOf()
+    override suspend fun read(path: StoragePath): ByteArray? = files[path.value]?.copyOf()?.also { counted(path, it) }
+
+    override suspend fun readFrom(
+        path: StoragePath,
+        offset: Long,
+    ): ByteArray? {
+        require(offset >= 0) { "offset must be >= 0, got $offset" }
+        val bytes = files[path.value] ?: return null
+        return bytes.copyOfRange(minOf(offset, bytes.size.toLong()).toInt(), bytes.size).also { counted(path, it) }
+    }
+
+    private fun counted(
+        path: StoragePath,
+        bytes: ByteArray,
+    ) {
+        linesRead.merge(path.value, bytes.count { it == '\n'.code.toByte() }, Int::plus)
+    }
 
     override suspend fun exists(path: StoragePath): Boolean = path.value in files
 
@@ -46,7 +71,7 @@ class InMemoryStoragePort : StoragePort {
         path: StoragePath,
         bytes: ByteArray,
     ) {
-        if (failWrite) throw IOException("injected write failure")
+        if (failWrite || path.value in failing) throw IOException("injected write failure")
         files[path.value] = bytes.copyOf()
         writes.merge(path.value, 1, Int::plus)
     }
@@ -57,7 +82,7 @@ class InMemoryStoragePort : StoragePort {
         return object : StorageAppender {
             override suspend fun append(bytes: ByteArray) {
                 beforeAppend()
-                if (failAppend || consume(::appendFailures)) {
+                if (failAppend || path.value in failing || consume(::appendFailures)) {
                     // A torn write: half of the bytes reach the file before the failure.
                     files[path.value] = files.getValue(path.value) + bytes.copyOf(bytes.size / 2)
                     throw IOException("injected append failure")

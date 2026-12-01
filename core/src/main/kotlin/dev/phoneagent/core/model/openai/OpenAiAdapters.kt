@@ -95,8 +95,9 @@ public class OpenAiAdapters internal constructor(
                 ResponsesModel(profile, own, wire, blobs, env)
             }
 
-            ModelProtocol.ANTHROPIC_MESSAGES -> {
-                throw IllegalArgumentException("Provider ${profile.id}: Anthropic Messages is not an OpenAI protocol")
+            // EXTERNAL never gets here (ProviderProfile refuses it); it shares the refusal.
+            ModelProtocol.ANTHROPIC_MESSAGES, ModelProtocol.EXTERNAL -> {
+                throw IllegalArgumentException("Provider ${profile.id}: ${profile.protocol} is not an OpenAI protocol")
             }
         }
     }

@@ -88,7 +88,7 @@ phone-agent/
 | L9 性能 | kotlinx-benchmark 测 core 的格式化和压缩；Macrobenchmark 测冷启动 | 主干 | P2 |
 
 **覆盖率（Kover）**：
-- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent` 两个包要求分支覆盖 100%（安全判定和主循环是最不能出错的地方）。
+- `core` 按类统计，行覆盖 ≥ 90%；`core.policy`、`core.agent`、`core.protocol`（含 `core.protocol.http`）要求分支覆盖 100%（安全判定、主循环和 ToolServer 的边界校验是最不能出错的地方）。
 - `app` 不设门槛，只出报告。
 - 豁免必须用注解 `@ExcludeFromCoverage(reason = "...")`，reason 不能为空，由测试检查。
 
@@ -160,6 +160,7 @@ core/src/test/resources/sessions/<scenario>/
 - 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
 - live 录制（真模型、真机）：WP11。
+- 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
 
 **原则**：修 fixture，不修归一化器。任何非平凡的、模型可见或用户可见的改动，**同一个 PR 里**就要更新相应的 fixture（`record-session` 技能列出要跑的命令）。
 
@@ -289,7 +290,7 @@ core/src/test/resources/sessions/<scenario>/
 | 版本号公式与单测 | ✅ | `AppVersion.kt`、`AppVersionTest` |
 | 静态检查 | ✅ Spotless + ktlint 1.8；detekt 2.0.0-alpha.6（带类型解析）；Android lint（警告即错误）；explicitApi + allWarningsAsErrors | `config/detekt/` |
 | "至少一个会被拒绝的反例" | ✅ `verifyDetektCanary`；手动验证过 explicitApi、Kover 两条规则、detekt 在真实模块里都会拦截。Android 模块的 detekt 类型解析要带上本模块 javac 的输出（AIDL 生成的 Java 只作为 Kotlin 的源码出现，不在编译任务的 libraries 里）；`:privileged:verifyDetektCanary` 在这一点失效时报错 | `config/detekt/canary/`、`config/detekt/canary-aidl/`、`AndroidConventions.kt` |
-| Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
+| Kover | ✅ 每类行覆盖 ≥ 90%；`critical` 变体校验 policy/agent/protocol 分支覆盖 100%；`@ExcludeFromCoverage` 的 reason 由测试检查 | `CoverageConventionPlugin.kt` |
 | 依赖可复现 | ✅ 校验文件 + 禁止动态版本 | `gradle/verification-metadata.xml` |
 | lefthook、gitleaks、.editorconfig、.gitattributes | ✅ | 仓库根目录 |
 | CI：`ci.yml` + `all-checks-passed`、Dependabot、PR 模板 | ✅ 2026-11-01 在 GitHub 上首次跑通（前两次失败暴露了校验文件的冷缓存和 aapt2 平台问题，见 ADR）；main 已设为必须通过 `all-checks-passed` | `.github/` |

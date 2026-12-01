@@ -13,6 +13,32 @@ public interface StoragePort {
     /** The whole content of [path], or `null` when it does not exist. */
     public suspend fun read(path: StoragePath): ByteArray?
 
+    /**
+     * The bytes of [path] from byte [offset] on, as the file holds them while this reads. [offset]
+     * counts bytes from the start of the file: a caller that reads a file on as it grows passes
+     * the number of bytes it has used so far. `null` when no file is at [path]; empty when the file
+     * is no longer than [offset]. Reads only those bytes, so a file read on as it grows costs what
+     * it grew. A negative [offset] is a caller's bug ([IllegalArgumentException]).
+     *
+     * Nothing is kept from one call to the next, so the port cannot tell how the file changed:
+     * - a file cut back to [offset] bytes or fewer reads empty, like one that did not grow;
+     * - a file cut back or replaced ([writeAtomically], or deleted and written again) and longer
+     *   than [offset] reads the new file's bytes from [offset], whether or not they go on from
+     *   what an earlier call returned.
+     * Reading a file on is right only while its writer leaves the bytes before the caller's
+     * offset as they were; the port does not check that.
+     *
+     * A read during a [StorageAppender.append] may return part of the bytes being appended, and an
+     * append that failed may leave part of its bytes in the file. The last bytes returned can so be
+     * a line still being written: a caller that reads lines takes only the bytes up to the last
+     * `\n`, neither decoding the rest nor counting it in its next [offset], so that a later call
+     * returns those bytes again, whole once their line has ended.
+     */
+    public suspend fun readFrom(
+        path: StoragePath,
+        offset: Long,
+    ): ByteArray?
+
     /** Whether a file exists at [path]. */
     public suspend fun exists(path: StoragePath): Boolean
 
