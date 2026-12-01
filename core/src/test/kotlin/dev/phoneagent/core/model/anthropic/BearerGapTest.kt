@@ -123,6 +123,32 @@ class BearerGapTest {
         HTML_NOT_CLOSED("rejected Bearer &quot;tok and the rest", "rejected Bearer ***"),
         HTML_SPACE_AFTER_THE_QUOTE("missing &quot;Bearer &quot; prefix", "missing &quot;Bearer &quot; prefix"),
 
+        /**
+         * A numeric reference is a quote with any leading zeros, decimal or hex in any case; any
+         * numeric reference to the same character closes it, but not that character or its name.
+         */
+        HTML_PADDED_DECIMAL_SINGLE("Bearer &#039;tok&#039; rejected", "Bearer ***&#039; rejected"),
+        HTML_PADDED_DECIMAL_DOUBLE("Bearer &#034;tok&#034; rejected", "Bearer ***&#034; rejected"),
+        HTML_TWO_ZEROS("Bearer &#0039;tok&#0039; rejected", "Bearer ***&#0039; rejected"),
+        HTML_PADDED_HEX_SINGLE("Bearer &#x0027;tok&#x0027; rejected", "Bearer ***&#x0027; rejected"),
+        HTML_PADDED_HEX_DOUBLE("Bearer &#x00022;tok&#x00022; rejected", "Bearer ***&#x00022; rejected"),
+        HTML_UPPER_CASE_HEX("Bearer &#X27;tok&#X27; rejected", "Bearer ***&#X27; rejected"),
+        HTML_CLOSED_BY_ANOTHER_NUMERIC(
+            "Bearer &#039;to'k&#39; and &#x27; rejected",
+            "Bearer ***&#39; and &#x27; rejected",
+        ),
+        HTML_HEX_CLOSED_BY_DECIMAL("Bearer &#x22;tok&#34; rejected", "Bearer ***&#34; rejected"),
+        HTML_NAME_NOT_CLOSED_BY_NUMBER("Bearer &quot;to&#34;k&quot; rejected", "Bearer ***&quot; rejected"),
+        HTML_REPEATED_NUMERIC("Bearer &#39;&#039;tok&#x27;&#39; rejected", "Bearer ***&#x27;&#39; rejected"),
+        HTML_AMPERSAND_RIGHT_BEFORE_THE_CLOSING_QUOTE("Bearer &quot;to&&quot; rejected", "Bearer ***&quot; rejected"),
+        HTML_PADDED_SPACE_AFTER_THE_QUOTE("missing &#039;Bearer &#039; prefix", "missing &#039;Bearer &#039; prefix"),
+
+        /** Only 34 and 39 (22 and 27 in hex) are quotes: the reference is part of the word. */
+        HTML_OTHER_NUMBER("Bearer &#340;tok rejected", "Bearer ***;tok rejected"),
+
+        /** Model-layer §2, known gaps: an entity that is no quote ends a word only at its `;`. */
+        NOT_A_QUOTE_ENTITY("Bearer &lt;tok&gt; rejected", "Bearer ***;tok&gt; rejected"),
+
         /** Only `"`, `'` and their entities are quotes: a backtick is part of a word. */
         BACKTICK("Bearer `tok en`", "Bearer *** en`"),
 

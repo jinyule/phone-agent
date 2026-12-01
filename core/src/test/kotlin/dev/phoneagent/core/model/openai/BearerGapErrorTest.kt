@@ -59,6 +59,9 @@ class BearerGapErrorTest {
         /** Quotes written as HTML entities, as a gateway's error page writes them. */
         HTML_QUOTED("Bearer &quot;$TOKEN&quot;", "Bearer ***&quot;"),
 
+        /** The same, as numeric references with a leading zero, as PHP's default escaping writes `'`. */
+        PADDED_HTML_QUOTED("Bearer &#039;$TOKEN&#039;", "Bearer ***&#039;"),
+
         /** A run of bearer words, the last ending in a format character: the token after it. */
         AFTER_A_RUN("Bearer Bearer${point(0x200B)} $TOKEN", "Bearer ***"),
 
@@ -100,6 +103,9 @@ class BearerGapErrorTest {
         REDIRECT_ZWSP(Place.REDIRECT, Shape.ZERO_WIDTH_SPACE),
         REDIRECT_FS(Place.REDIRECT, Shape.FILE_SEPARATOR),
         REDIRECT_QUOTED(Place.REDIRECT, Shape.QUOTED),
+        REDIRECT_PADDED_HTML_QUOTED(Place.REDIRECT, Shape.PADDED_HTML_QUOTED),
+        ERROR_PAGE_PADDED_HTML_QUOTED(Place.ERROR_PAGE, Shape.PADDED_HTML_QUOTED),
+        MESSAGE_PADDED_HTML_QUOTED(Place.MESSAGE, Shape.PADDED_HTML_QUOTED),
         STREAM_MESSAGE_QUOTED_AFTER_A_RUN(Place.STREAM_MESSAGE, Shape.QUOTED_AFTER_A_RUN),
         STREAM_NO_MESSAGE_QUOTED_AFTER_A_RUN(Place.STREAM_NO_MESSAGE, Shape.QUOTED_AFTER_A_RUN),
         CUT_JSON_QUOTED_AFTER_A_RUN(Place.CUT_JSON, Shape.QUOTED_AFTER_A_RUN),

@@ -45,11 +45,11 @@ class BearerRunTest {
 
     private companion object {
         /**
-         * Each spelling of a quote, as a regular expression: the characters and their HTML entities.
-         * Declared before [RULE], which reads it.
+         * Each spelling of a quote, as a regular expression: the characters, their named HTML entities,
+         * and for each character every numeric reference to it, with any leading zeros. Declared before
+         * [RULE], which reads it.
          */
-        val QUOTES =
-            listOf("\"", "'", "&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;").map { Regex.escape(it) }
+        val QUOTES = listOf("\"", "'", "&quot;", "&apos;", "&#(?:0*34|x0*22);", "&#(?:0*39|x0*27);")
 
         /** A quote after any backslashes: where it follows a bearer word's gap characters, the word ends. */
         val GLUED = "$BACKSLASHES*+(?:${QUOTES.joinToString("|")})"
@@ -81,6 +81,7 @@ class BearerRunTest {
                 listOf(" ", "  ", "\t", "\n", "\r", Char(VT).toString(), Char(FF).toString(), "\\n") +
                 listOf(Char(NBSP).toString(), Char(EM_SPACE).toString(), Char(NEL).toString(), "\"", "'", ",", ";") +
                 listOf("&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;", "&QUOT;", "&", "quot") +
+                listOf("&#039;", "&#0034;", "&#x0027;", "&#X00022;", "&#", "0", "39;") +
                 listOf(ZWSP, MVS, FS, NUL, TAG_SPACE, UNASSIGNED, BACKSLASH).map { String(Character.toChars(it)) }
 
         /** A character of a word: none of ASCII whitespace and `"',;`. */

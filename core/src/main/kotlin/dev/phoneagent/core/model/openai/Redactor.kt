@@ -200,9 +200,10 @@ private fun String.endsWithStartOf(
  * that opens with a quote, after any backslashes (`\"`), is quoted: it is masked, with the
  * backslashes and its opening quote, up to the next quote of the same spelling, which stays, or to
  * the end of the text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`,
- * `'` or an HTML entity for one
- * ([quoteAt], in any case), and more of the same spelling right after it open with it
- * (`""x""` reads as `"x"`). Quotes with the end of the text or White_Space right after them open no
+ * `'` or an HTML reference to one: `&quot;` and `&apos;` in any case, or a numeric reference with
+ * any leading zeros, decimal or hex (`&#039;`, `&#x22;`), which is the same spelling as every other
+ * numeric reference to the same character ([quoteAt]); more of the same spelling right after it
+ * open with it (`""x""` reads as `"x"`). Quotes with the end of the text or White_Space right after them open no
  * quoted token, and the word rule applies; a lone quote with White_Space right after it opens
  * nothing at all, and the word after it is no token either: no token starts with white space, and
  * that quote is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown whole). No
@@ -278,13 +279,16 @@ private fun String.gluedQuote(
 private fun String.quotedEnd(from: Int): Int {
     val open = runEnd(from, BACKSLASH)
     val quote = quoteAt(open) ?: return NO_TOKEN
-    val opened = open + quote.length
-    var content = opened
-    while (regionMatches(content, quote, 0, quote.length, ignoreCase = true)) content += quote.length
+    var content = quote.end
+    var next = quoteAt(content)
+    while (next != null && next.spelling == quote.spelling) {
+        content = next.end
+        next = quoteAt(content)
+    }
     return when {
         content == length -> NO_TOKEN
-        this[content].isUnicodeSpace() -> if (content == opened) OPENS_NOTHING else NO_TOKEN
-        else -> indexOf(quote, content, ignoreCase = true).takeIf { it >= 0 } ?: length
+        this[content].isUnicodeSpace() -> if (content == quote.end) OPENS_NOTHING else NO_TOKEN
+        else -> closingQuote(content, quote.spelling)
     }
 }
 
