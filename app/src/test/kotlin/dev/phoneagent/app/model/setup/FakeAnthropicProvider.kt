@@ -28,6 +28,11 @@ internal class FakeAnthropicProvider : AutoCloseable {
 
     @Volatile var trialStatus: Int = 200
 
+    /** As [FakeProvider.holdTrialEnds]: a trial's reply has its end held back until [close]. */
+    @Volatile var holdTrialEnds: Boolean = false
+
+    private val heldEnds = HeldEnds()
+
     @Volatile var listing: String =
         """{"data":[{"id":"gateway-main","max_input_tokens":200000,""" +
             """"capabilities":{"image_input":{"supported":true}}},""" +
@@ -117,11 +122,16 @@ internal class FakeAnthropicProvider : AutoCloseable {
                 "message_delta" to """{"type":"message_delta","delta":{"stop_reason":"tool_use"}}""",
                 "message_stop" to """{"type":"message_stop"}""",
             )
-        return MockResponse
-            .Builder()
-            .setHeader("Content-Type", "text/event-stream")
-            .body(events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" })
-            .build()
+        val sse = events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }
+        return if (holdTrialEnds) {
+            heldEnds.reply("text/event-stream", sse)
+        } else {
+            MockResponse
+                .Builder()
+                .setHeader("Content-Type", "text/event-stream")
+                .body(sse)
+                .build()
+        }
     }
 
     private fun error(
@@ -146,7 +156,10 @@ internal class FakeAnthropicProvider : AutoCloseable {
                 }.toString(),
             ).build()
 
-    override fun close() = server.close()
+    override fun close() {
+        heldEnds.close()
+        server.close()
+    }
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
