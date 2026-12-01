@@ -38,6 +38,8 @@ import org.junit.jupiter.params.provider.EnumSource
  * within it is dispatched, a terminal one ends the reply, and arguments it showed are checked for
  * an echoed key before the reply fails as too long. A line past the line limit fails the same way,
  * after the lines before it, and a reply past both limits fails on the one it passes first.
+ * Arguments that show the key only once leniently decoded are previewed as sent before the echo
+ * fails the reply; arguments that show it as sent are not previewed.
  */
 class ReplyBudgetTest {
     /** A body that arrives in exactly these pieces, one per read, whatever the read asks for. */
@@ -272,7 +274,18 @@ class ReplyBudgetTest {
     /** How the event that shows the key arrives: apart from what follows it, or in the same read. */
     enum class Arrival { APART, TOGETHER }
 
-    /** What a reply on [protocol] failed with, what it streamed, and whether its body was read and closed. */
+    /** The protocol of a cell and how the bytes past the limit arrive. */
+    enum class Cell(
+        val protocol: ModelProtocol,
+        val arrival: Arrival,
+    ) {
+        CHAT_APART(ModelProtocol.OPENAI_CHAT_COMPLETIONS, Arrival.APART),
+        CHAT_TOGETHER(ModelProtocol.OPENAI_CHAT_COMPLETIONS, Arrival.TOGETHER),
+        RESPONSES_APART(ModelProtocol.OPENAI_RESPONSES, Arrival.APART),
+        RESPONSES_TOGETHER(ModelProtocol.OPENAI_RESPONSES, Arrival.TOGETHER),
+    }
+
+    /** What a reply failed with, what it streamed, and whether its body was read and closed. */
     private class Outcome(
         val error: Throwable,
         val deltas: List<Delta>,
@@ -280,46 +293,62 @@ class ReplyBudgetTest {
         val closed: Boolean,
     )
 
+    /** A reply on [cell] whose events show [args] and end [ECHO_END_BEFORE_LIMIT] bytes before the limit. */
     private suspend fun exchange(
-        protocol: ModelProtocol,
-        arrival: Arrival,
+        cell: Cell,
+        args: String,
     ): Outcome {
-        val echo = echo(protocol)
+        val echo = echo(cell.protocol, args)
         val before = comments(LINE - ECHO_END_BEFORE_LIMIT - echo.length).chunked(PIECE)
         val after = comments(TAIL)
-        val feed = Feed(if (arrival == Arrival.APART) before + echo + after else before + (echo + after))
+        val feed = Feed(if (cell.arrival == Arrival.APART) before + echo + after else before + (echo + after))
         val client = OkHttpClient.Builder().addInterceptor { chain -> response(chain.request(), feed.buffer()) }.build()
         val model =
             Kit
                 .adapters(Keys(KEY), client, TIGHT)
-                .unprobed(Kit.profile(BASE, protocol), Kit.MODEL, Kit.capabilities(), Kit.blobs())
+                .unprobed(Kit.profile(BASE, cell.protocol), Kit.MODEL, Kit.capabilities(), Kit.blobs())
         val deltas = Deltas()
         // Any type: a failure message must not print an error before it is checked.
         val error = assertThrows<Throwable> { model.send(Kit.request(), deltas) }
         return Outcome(error, deltas.all.toList(), feed.read, feed.closed)
     }
 
-    @ParameterizedTest
-    @EnumSource(value = ModelProtocol::class, names = ["OPENAI_CHAT_COMPLETIONS", "OPENAI_RESPONSES"])
-    fun `arguments that show the key within the reply limit fail as the echo, however the bytes past it arrive`(
-        protocol: ModelProtocol,
-    ) = runTest {
-        val apart = exchange(protocol, Arrival.APART)
-        val together = exchange(protocol, Arrival.TOGETHER)
-        val id = ToolCallId(if (protocol == ModelProtocol.OPENAI_CHAT_COMPLETIONS) "call_1" else "c1")
-        val shown = listOf(Delta.ToolCallStarted(id, "get_weather"), Delta.ToolCallArgs(id, ARGS))
-        for ((arrival, outcome) in listOf(Arrival.APART to apart, Arrival.TOGETHER to together)) {
-            val trace = outcome.error.stackTraceToString()
-            assertFalse(KEY in trace || ESCAPED_KEY in trace, "$arrival: the error shows the key (not printed)")
-            assertTrue(outcome.error is ModelError.BadResponse, "$arrival: ${outcome.error.javaClass.name}")
-            assertEquals("bad response: ${CredentialEcho.DETAIL}", outcome.error.message, "$arrival")
-            assertTrue((outcome.error as ModelError).discardsStreamed, "$arrival: what was shown is taken back")
-            assertEquals(LINE + TAIL - ECHO_END_BEFORE_LIMIT.toLong(), outcome.read, "$arrival: bytes read")
-            assertTrue(outcome.closed, "$arrival: the body is closed")
-        }
-        assertEquals(shown, apart.deltas, "shown before the rejection")
-        assertEquals(apart.deltas, together.deltas, "the same shown however the bytes past the limit arrive")
+    /** Fails unless [outcome] is the echo's fixed failure, with the body closed. */
+    private fun assertEcho(outcome: Outcome) {
+        val error = outcome.error
+        val texts = generateSequence(error) { it.cause }.map { it.toString() } + error.stackTraceToString()
+        assertFalse(texts.any { KEY in it || ESCAPED_KEY in it }, "the error or a cause shows the key (not printed)")
+        assertTrue(error is ModelError.BadResponse, error.javaClass.name)
+        assertEquals("bad response: ${CredentialEcho.DETAIL}", error.message)
+        assertTrue((error as ModelError).discardsStreamed, "what was shown is taken back")
+        assertTrue(outcome.closed, "the body is closed")
     }
+
+    private fun callId(protocol: ModelProtocol) =
+        ToolCallId(if (protocol == ModelProtocol.OPENAI_CHAT_COMPLETIONS) "call_1" else "c1")
+
+    @ParameterizedTest
+    @EnumSource(Cell::class)
+    fun `arguments that show the key only once leniently decoded are previewed as sent, then fail as the echo`(
+        cell: Cell,
+    ) = runTest {
+        val outcome = exchange(cell, ARGS)
+        assertEcho(outcome)
+        val id = callId(cell.protocol)
+        val shown = listOf(Delta.ToolCallStarted(id, "get_weather"), Delta.ToolCallArgs(id, ARGS))
+        assertEquals(shown, outcome.deltas, "shown as sent, however the bytes past the limit arrive")
+        assertEquals(LINE + TAIL - ECHO_END_BEFORE_LIMIT.toLong(), outcome.read, "read to the bytes past the limit")
+    }
+
+    @ParameterizedTest
+    @EnumSource(Cell::class)
+    fun `arguments that show the key as sent fail as the echo before they are previewed`(cell: Cell) =
+        runTest {
+            val outcome = exchange(cell, AS_SENT_ARGS)
+            assertEcho(outcome)
+            val calls = outcome.deltas.filter { it is Delta.ToolCallStarted || it is Delta.ToolCallArgs }
+            assertEquals(listOf(Delta.ToolCallStarted(callId(cell.protocol), "get_weather")), calls)
+        }
 
     @Test
     fun `the data lines of one event share the reply limit`() =
@@ -383,7 +412,10 @@ class ReplyBudgetTest {
         const val KEY = "plain-placeholder-budget-0003"
         val ESCAPED_KEY = "~u0070lain-placeholder-budget-0003".replace('~', Char(BACKSLASH))
         const val BACKSLASH = 92
+
+        /** Arguments that show [KEY] only once leniently decoded, and arguments that show it as sent. */
         val ARGS = """{"city":"$ESCAPED_KEY"}"""
+        const val AS_SENT_ARGS = """{"city":"$KEY"}"""
 
         fun request(): Request = Request.Builder().url("$BASE/x").build()
 
@@ -411,9 +443,12 @@ class ReplyBudgetTest {
         /** The lines of [comments] of [bytes] bytes, without their ends. */
         fun commentLines(bytes: Int): List<String> = comments(bytes).split('\n').dropLast(1)
 
-        /** The events that start call `get_weather` on [protocol] and show [ARGS] in one delta. */
-        fun echo(protocol: ModelProtocol): String {
-            val args = JsonPrimitive(ARGS)
+        /** The events that start call `get_weather` on [protocol] and show [arguments] in one delta. */
+        fun echo(
+            protocol: ModelProtocol,
+            arguments: String,
+        ): String {
+            val args = JsonPrimitive(arguments)
             return if (protocol == ModelProtocol.OPENAI_CHAT_COMPLETIONS) {
                 Kit.sse(
                     """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1",""" +
