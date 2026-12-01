@@ -1,6 +1,7 @@
 package dev.phoneagent.core.protocol.http
 
 import dev.phoneagent.core.protocol.ClientRig
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -102,6 +104,42 @@ class ToolServerClosingTest {
             assertTrue(listening.isClosed)
             assertTrue(accepted.isClosed, "closed by the server")
         }
+
+    @Test
+    fun `a socket whose connection cannot be set up is closed all the same`() =
+        runTest(timeout = 10.seconds) {
+            val broken = BrokenSocket()
+            val failures = mutableListOf<Throwable>()
+            var handed = false
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    override fun accept(): Socket {
+                        if (handed) close()
+                        if (isClosed) throw IOException("test-closed")
+                        handed = true
+                        return broken
+                    }
+                }
+            val lane = StandardTestDispatcher(testScheduler)
+            val rig = HttpRig(this, ClientRig(this))
+            val host = ToolServer.Host(rig.time, lane, ToolServerEvents()) { listening }
+            val server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            val caught = CoroutineExceptionHandler { _, failure -> failures += failure }
+            server.start(CoroutineScope(lane + caught + SupervisorJob(backgroundScope.coroutineContext.job)))
+            runCurrent()
+            assertTrue(broken.isClosed, "closed by the server")
+            assertEquals(listOf("test-reset"), failures.map { it.message }, "the failure told, as before")
+        }
+
+    /** A client socket whose input cannot be had. */
+    private class BrokenSocket : Socket() {
+        override fun getInputStream(): InputStream = throw IOException("test-reset")
+
+        override fun setSoTimeout(timeout: Int) = Unit
+    }
 
     /** A client socket that sends nothing and keeps what it is sent. */
     private class FakeSocket : Socket() {
