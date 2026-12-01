@@ -147,9 +147,17 @@ internal class HttpReply(
      * terminator is) and the failure comes at the next call; no byte past the reply limit is handed
      * out. So what is handed out, and how the reply fails, do not depend on how the body is cut into
      * reads. A line that passes the line limit at a byte within the reply limit fails as too long a
-     * line, any other as too long a reply.
+     * line, any other as too long a reply. A caller cancelled by the time the read that fails returns
+     * ends with its cancellation instead: the reply is not judged for a caller that is gone.
      */
-    suspend fun lines(): List<String>? = blocking(io, READING) { readLines(response.body.source()) }
+    suspend fun lines(): List<String>? =
+        try {
+            blocking(io, READING) { readLines(response.body.source()) }
+        } catch (failed: ModelError.BadResponse) {
+            // A failure reaches a caller cancelled meanwhile too: withContext does not check for it.
+            currentCoroutineContext().ensureActive()
+            throw failed
+        }
 
     private fun readLines(source: BufferedSource): List<String>? {
         val lines = mutableListOf<String>()
