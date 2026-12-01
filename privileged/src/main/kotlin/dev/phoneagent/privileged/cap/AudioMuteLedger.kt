@@ -77,8 +77,15 @@ internal class AudioMuteLedger(
 
     companion object {
         private const val TAG = "PhoneAgentHelper"
-        private val LINE = Regex("""(\S+) (\S+)""")
-        private val PLAY_AUDIO_MODE = Regex("""PLAY_AUDIO:\s*([a-z_]+)""")
+
+        /**
+         * A ledger line: two fields of anything but ASCII whitespace, one space between. What
+         * counts is checked after ([entry]), so a field with other whitespace is dropped as before.
+         */
+        private val LINE = Regex("""([^ \t\n\x0B\f\r]+) ([^ \t\n\x0B\f\r]+)""")
+
+        /** The mode `appops get` prints after the op name, past ASCII whitespace (all it writes). */
+        private val PLAY_AUDIO_MODE = Regex("""PLAY_AUDIO:[ \t\n\x0B\f\r]*([a-z_]+)""")
 
         /** Mode reported when the package has no `PLAY_AUDIO` op set. */
         const val DEFAULT = "default"

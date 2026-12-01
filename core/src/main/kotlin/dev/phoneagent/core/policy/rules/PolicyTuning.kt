@@ -13,8 +13,8 @@ import dev.phoneagent.core.ports.ScreenCoordinates
  *
  * Construction fails with [IllegalArgumentException] naming the first value out of range.
  *
- * @property labelMax longest label in which a risk word counts, in normalized characters without
- *   its bracketed notes, amounts, counts and names that are no action ("支付宝").
+ * @property labelMax longest label in which a risk word counts, in normalized code points without
+ *   its bracketed notes, amounts, counts, digits of any script and names that are no action ("支付宝").
  * @property contextMax longest dialog text whose risk word decides what a generic button ("确定")
  *   does, counted as [labelMax].
  * @property shortText longest text read as a heading or a label when recognizing a page, in
@@ -109,8 +109,13 @@ public data class PolicyTuning(
          * ASCII ones and a non-spacing mark on a letter or digit, so on Android, whose regexes count
          * every letter and mark, a label with another letter or mark next to them can now ask
          * (policy-rules.md §8).
+         * 8: rules read text the same on every platform: whitespace is the 25 White_Space characters
+         * (U+0085 and the line and paragraph separators too, so "<NEL>Delete" asks), numbers and
+         * amounts are in ASCII digits, an amount in other digits is unclear, so an approval does not
+         * carry over, and digits of any script do not count towards [labelMax], so a short label with
+         * "删除" and Arabic-Indic digits asks (policy-rules.md §8).
          */
-        public const val RULES_VERSION: Int = 7
+        public const val RULES_VERSION: Int = 8
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

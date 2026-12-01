@@ -10,6 +10,11 @@ android {
         applicationId = "dev.phoneagent"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // One table of regex-read text, run on the JVM (unit tests) and on a device (ICU): PlatformTextTable.
+    sourceSets {
+        getByName("test").kotlin.directories.add("src/platformTest/kotlin")
+        getByName("androidTest").kotlin.directories.add("src/platformTest/kotlin")
+    }
 }
 
 dependencies {

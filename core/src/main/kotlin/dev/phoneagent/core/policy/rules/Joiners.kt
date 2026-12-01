@@ -1,13 +1,16 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.text.UNICODE_SPACES
+import dev.phoneagent.core.text.isUnicodeSpace
+
 /**
  * [text] split at each joiner: a [Words.ENGLISH_JOINERS] word that is a whole word, or an
- * [Words.ENGLISH_SIGNS] sign with a space (`[ \t\n\x0B\f\r]`) right before and right after it.
- * The joiners are left out; the parts keep everything else. The same parts as
- * `text.split(Regex("\\b(?:and|then)\\b|(?<=\\s)[&+/](?=\\s)"))` on the JVM, with its word
- * boundaries ([WordEdges]) and spaces, on every platform: Android, whose `\b` and `\s` are
- * Unicode, kept "Sendéand delete" and "发送and删除" whole (policy-rules.md §8). In time in
- * proportion to [text].
+ * [Words.ENGLISH_SIGNS] sign with a space (one of [UNICODE_SPACES]) right before and right after
+ * it. The joiners are left out; the parts keep everything else. The same parts as
+ * `text.split(Regex("\\b(?:and|then)\\b|(?<=\\s)[&+/](?=\\s)"))` with the word boundaries of the
+ * JVM ([WordEdges]) and the spaces of Android, on every platform: Android's `\b` is Unicode and
+ * kept "Sendéand delete" and "发送and删除" whole, the JVM's `\s` is ASCII and kept a sign between
+ * other spaces (policy-rules.md §8). In time in proportion to [text].
  */
 internal fun splitJoiners(text: String): List<String> {
     val edges = WordEdges(text)
@@ -42,11 +45,11 @@ private fun joinerEnd(
     }
 }
 
-/** Whether what `\s` is on the JVM is at [at] in [text]. */
+/** Whether one of [UNICODE_SPACES] is at [at] in [text]. */
 private fun spaceAt(
     text: String,
     at: Int,
-): Boolean = at in text.indices && (text[at] == ' ' || text[at] in '\t'..'\r')
+): Boolean = at in text.indices && text[at].isUnicodeSpace()
 
 /**
  * The word boundaries of [text] as `\b` reads them on the JVM: between a word character and

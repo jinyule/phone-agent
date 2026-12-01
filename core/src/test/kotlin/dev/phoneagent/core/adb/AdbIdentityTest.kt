@@ -58,6 +58,13 @@ class AdbIdentityTest {
     }
 
     @Test
+    fun `every White_Space character in the name becomes an underscore, on every platform`() {
+        val spaces = listOf(0x0B, 0x0C, 0x85, 0xA0, 0x1680, 0x2007, 0x2028, 0x2029, 0x202F, 0x3000)
+        val name = spaces.joinToString("") { "x" + String(Character.toChars(it)) } + "x"
+        assertEquals("x_".repeat(spaces.size) + "x", AdbIdentity.generate(name).name)
+    }
+
+    @Test
     fun `the certificate is self-signed over the identity's key`() {
         val certificate = identity.certificate
         certificate.verify(identity.rsaPublicKey)

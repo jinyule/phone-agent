@@ -1,6 +1,7 @@
 package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.IntentKind
+import dev.phoneagent.core.text.UNICODE_SPACES
 
 /**
  * The risk vocabulary (docs/design/policy-rules.md §3). Data only; [Lexicon] does the matching.
@@ -140,11 +141,11 @@ internal object Words {
     val ENGLISH_JOINERS: List<String> = listOf("and", "then")
 
     /**
-     * "," and ";" before a space, joining actions in a control's own label and in a dialog only
-     * ("Yes, delete", "Send; delete"): in the texts of a row they are a chat preview's ("Ok, send
-     * it"), which opens the chat.
+     * "," and ";" before a space (one of [UNICODE_SPACES]), joining actions in a control's own label
+     * and in a dialog only ("Yes, delete", "Send; delete"): in the texts of a row they are a chat
+     * preview's ("Ok, send it"), which opens the chat.
      */
-    val ENGLISH_PAUSES: Regex = Regex("[,;](?=\\s)")
+    val ENGLISH_PAUSES: Regex = Regex("[,;](?=[$UNICODE_SPACES])")
 
     /**
      * Signs that join two actions ("Send & delete", "Save + post", "Send / delete"; full-width
@@ -275,11 +276,12 @@ internal object Words {
         )
 
     /**
-     * Sizes in [Text.compact] form ("128mb", "1.5g"), which a harmless delete may show. A size
-     * starts only where no digit precedes and takes its digits without backtracking, so a match
-     * costs time in proportion to what it covers.
+     * Sizes in [Text.compact] form ("128mb", "1.5g"), which a harmless delete may show, in ASCII
+     * digits on every platform: a size in other digits stays in the label, so it is no harmless
+     * delete. A size starts only where no digit precedes and takes its digits without
+     * backtracking, so a match costs time in proportion to what it covers.
      */
-    val SIZES: Regex = Regex("(?<![\\d.,])\\d[\\d,.]*+(?:[kmgt]i?b?|b|字节)")
+    val SIZES: Regex = Regex("(?<![0-9.,])[0-9][0-9,.]*+(?:[kmgt]i?b?|b|字节)")
 
     /** Generic confirmations ([Text.bare] form): their risk comes from the dialog around them. */
     val GENERIC: Set<String> =

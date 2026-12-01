@@ -1,0 +1,7 @@
+# Regex constructs allowed in one file, which verifyRegexPortability would otherwise reject
+# (engineering-baseline §2). One per line:
+#
+#   <path from the repository root> <construct>  # <why this file needs it>
+#
+# The reason is required. An entry that no regex in its file needs fails the check, so remove
+# it together with the regex.

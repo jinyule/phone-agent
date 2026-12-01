@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.Locale
 
 // Robolectric: a restore that throws is logged.
 @RunWith(RobolectricTestRunner::class)
@@ -133,6 +134,24 @@ class AudioMuteLedgerTest {
     fun malformedLinesAreIgnored() {
         val parsed = AudioMuteLedger.parse("a.b allow\ngarbage\n\nc.d ignore\nx.y NOT_A_MODE\n")
         assertEquals(mapOf("a.b" to "allow", "c.d" to "ignore"), parsed)
+    }
+
+    @Test
+    fun whitespaceOutsideAsciiIsNoSeparatorOnAnyPlatform() {
+        // Android's regex classes are Unicode, the JVM's ASCII; the ledger and appops write ASCII only.
+        val wrong =
+            listOf(0x85, 0xA0, 0x2028, 0x3000).flatMap { code ->
+                val space = String(Character.toChars(code))
+                val name = "U+%04X".format(Locale.ROOT, code)
+                val parsed = AudioMuteLedger.parse("a.b${space}allow\nc.d ignore\ne.f${space}x allow\n")
+                val mode = AudioMuteLedger.parseMode("PLAY_AUDIO:${space}ignore")
+                listOfNotNull(
+                    "$name ledger: $parsed".takeIf { parsed != mapOf("c.d" to "ignore") },
+                    "$name mode: $mode".takeIf { mode != AudioMuteLedger.DEFAULT },
+                )
+            }
+        assertEquals(emptyList<String>(), wrong)
+        assertEquals("ignore", AudioMuteLedger.parseMode("PLAY_AUDIO:\tignore"))
     }
 
     @Test

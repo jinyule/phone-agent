@@ -39,14 +39,14 @@ internal class DeltaLedger(
 
     fun text(fragment: String) {
         if (fragment.isEmpty()) return
-        textWindow.next(fragment)
+        textWindow.feed(fragment)
         text.append(fragment)
         onDelta(Delta.Text(fragment))
     }
 
     fun reasoning(fragment: String) {
         if (fragment.isEmpty()) return
-        reasoningWindow.next(fragment)
+        reasoningWindow.feed(fragment)
         reasoning.append(fragment)
         onDelta(Delta.Reasoning(fragment))
     }
@@ -72,7 +72,7 @@ internal class DeltaLedger(
     ) {
         val shown = args[id]
         if (shown == null || fragment.isEmpty()) return
-        argsWindows.getValue(id).next(fragment)
+        argsWindows.getValue(id).feed(fragment)
         shown.append(fragment)
         onDelta(Delta.ToolCallArgs(id, fragment))
     }

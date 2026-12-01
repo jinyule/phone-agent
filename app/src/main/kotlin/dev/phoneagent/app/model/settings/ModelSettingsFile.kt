@@ -98,8 +98,11 @@ internal class ModelSettingsFile(
             return parts.joinToString(", ").ifEmpty { null }
         }
 
-        private val PATH = Regex("""at path:? (\$[\w.\[\]]*)""")
-        private val OFFSET = Regex("""offset (\d+)""")
+        /** The path after `$`: letters, marks, digits and `_` of any script, `.`, `[`, `]`, on every platform. */
+        private val PATH = Regex("""at path:? (\$[\p{L}\p{M}\p{N}\p{Pc}.\[\]]*)""")
+
+        /** The offset, in ASCII digits as kotlinx writes it. */
+        private val OFFSET = Regex("""offset ([0-9]+)""")
     }
 }
 

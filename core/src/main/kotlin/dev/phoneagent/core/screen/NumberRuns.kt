@@ -1,5 +1,8 @@
 package dev.phoneagent.core.screen
 
+import dev.phoneagent.core.text.UNICODE_SPACES
+import dev.phoneagent.core.text.isUnicodeSpace
+
 /**
  * The scanner behind [SensitiveNumbers]: where the digit runs of a text are, on a same-length
  * plain copy of it. A gap between digit groups is any run of spaces with at most

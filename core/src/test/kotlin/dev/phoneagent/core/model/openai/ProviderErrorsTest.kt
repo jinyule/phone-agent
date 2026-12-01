@@ -168,6 +168,23 @@ class ProviderErrorsTest {
         assertNull(wait("no hint", "retry-after", "soon"))
     }
 
+    @Test
+    fun `a wait in the message is read in ASCII spaces and digits, on every platform`() {
+        fun wait(message: String) = ProviderErrors.retryAfterMs(headersOf(), message, Kit.NOW_MS)
+        val nbsp = String(Character.toChars(0xA0))
+        val arabicTwo = String(Character.toChars(0x0662))
+        // ASCII whitespace; NBSP is no space and an Arabic-Indic digit no digit here; the unit ends the word.
+        val messages =
+            listOf(
+                "try again\tin\n2 s",
+                "try again${nbsp}in 2s",
+                "try again in ${arabicTwo}s",
+                "try again in 2sx",
+                "try again in 2s, please",
+            )
+        assertEquals(listOf(2000L, null, null, null, 2000L), messages.map(::wait))
+    }
+
     @ParameterizedTest(name = "429 \"{0}\" -> {1}")
     @CsvSource(
         delimiter = '|',

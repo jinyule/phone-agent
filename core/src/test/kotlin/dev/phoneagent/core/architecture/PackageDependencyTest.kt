@@ -20,9 +20,10 @@ import org.junit.jupiter.api.Test
  * - The [ASSEMBLY] package wires capabilities together: the product assembly the app and session
  *   replay share (phase1 §2.1). It may reference every contract and every capability but the
  *   isolated ones, and no other core package references it.
- * - The capabilities in [ISOLATED] reference no other core package at all, contracts included: the
- *   built-in adb client (`adb`, phase1 §2.1) is app setup code that must never become a tool
- *   (AGENTS.md §3.4), so it may not even implement a tool contract.
+ * - The capabilities in [ISOLATED] reference no other core package, contracts included, but
+ *   [ISOLATED_MAY_USE]: the built-in adb client (`adb`, phase1 §2.1) is app setup code that must
+ *   never become a tool (AGENTS.md §3.4), so it may not even implement a tool contract. `text`
+ *   (which characters are whitespace) holds no tool contract and uses nothing itself.
  *
  * References are imports (including wildcards) and fully qualified names in code, including code
  * inside string templates (`${…}`); names quoted with backticks (`` core.`assembly`.X ``) count as
@@ -48,6 +49,7 @@ class PackageDependencyTest {
             listOf(
                 "NoPackage.kt: no package declaration",
                 "adb/ImplementsTool.kt: isolated capability adb must not use contract tool",
+                "adb/UsesIds.kt: isolated capability adb must not use contract ids",
                 "agent/KnowsAdapter.kt: contract agent must not use capability model.openai",
                 "agent/KnowsAssembly.kt: contract agent must not use the assembly",
                 "agent/TemplateBypass.kt: contract agent must not use capability storage",
@@ -55,6 +57,7 @@ class PackageDependencyTest {
                 "model/openai/KnowsScreen.kt: capability model.openai must not use capability screen",
                 "ports/KnowsSession.kt: contract ports (layer 1) must not use session (layer 4)",
                 "screen/MarksRisk.kt: capability screen must not use capability policy.rules",
+                "text/UsesIds.kt: contract text (layer 0) must not use ids (layer 0)",
                 "tool/UsesAdb.kt: contract tool must not use capability adb",
                 "tools/BacktickApostrophe.kt: capability tools must not use the assembly",
                 "tools/BacktickImport.kt: capability tools must not use capability policy.rules",
@@ -92,7 +95,7 @@ class PackageDependencyTest {
             files
                 .filter { (own, _) -> own == adb }
                 .flatMap { it.second }
-                .filter { it != adb }
+                .filter { it != adb && it !in ISOLATED_MAY_USE }
                 .distinct()
         assertEquals(emptyList<Unit?>(), intoAdb, "packages using adb")
         assertEquals(emptyList<Unit>(), outOfAdb, "core packages adb uses")
@@ -279,9 +282,17 @@ class PackageDependencyTest {
         used: Unit,
     ): String? =
         when {
-            own.id in ISOLATED && used != own -> "isolated capability ${own.id} must not use ${used.description}"
-            used is Unit.Capability && used != own -> "capability ${own.id} must not use capability ${used.id}"
-            else -> null
+            own.id in ISOLATED && used != own && used !in ISOLATED_MAY_USE -> {
+                "isolated capability ${own.id} must not use ${used.description}"
+            }
+
+            used is Unit.Capability && used != own -> {
+                "capability ${own.id} must not use capability ${used.id}"
+            }
+
+            else -> {
+                null
+            }
         }
 
     private val Unit.description: String
@@ -300,16 +311,20 @@ class PackageDependencyTest {
     private companion object {
         const val BASE = "dev.phoneagent.core"
 
-        /** Capabilities that use no other core package (see the class comment). */
+        /** Capabilities that use no other core package (see the class comment) but [ISOLATED_MAY_USE]. */
         val ISOLATED = setOf("adb")
 
         /** The package that wires capabilities together (see the class comment). */
         const val ASSEMBLY = "assembly"
 
+        /** The one contract an isolated capability may use: whitespace, no tool contract in it. */
+        val ISOLATED_MAY_USE: Set<Unit> = setOf(Unit.Contract("text"))
+
         /** Contract packages and their layer; a package may only use strictly lower layers. */
         val CONTRACT_LAYERS =
             mapOf(
                 "ids" to 0,
+                "text" to 0,
                 "model" to 1,
                 "ports" to 1,
                 "tool" to 2,

@@ -80,7 +80,7 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 ### 6. 包结构与依赖测试
 
 - **契约包**及其层次：
-  - 第 0 层：`core` 根包、`ids`；
+  - 第 0 层：`core` 根包、`ids`、`text`（2026-11-13 加，见第 18 节）；
   - 第 1 层：`model`、`ports`；
   - 第 2 层：`tool`；
   - 第 3 层：`policy`；
@@ -94,7 +94,7 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 
   能力包只引用契约包和自己，能力之间互不引用，由装配包 `assembly` 组装（2026-11-13 修订，见 ADR `2026-11-13-product-assembly`；原来写的是由 app 组装）。
 - 规则写在 `core/src/test/kotlin/dev/phoneagent/core/architecture/PackageDependencyTest.kt`，用 **Konsist** 检查 import（含通配符），以及代码里的全限定类名和全限定函数调用。注释和字符串、字符字面量的文字不算，但字符串模板 `${…}` 里的代码照样检查（含原始字符串和模板里嵌套的字符串）。没有 package 声明的文件直接算违规。
-- `core/src/test/resources/architecture/counterexample/` 里放了九个会被拒绝的反例：契约用了能力、契约向上引用、能力互相引用（import、全限定类名、全限定函数调用、引用词表的实现）、藏在字符串模板和原始字符串模板里的引用，以及没有 package 声明的文件。两个模板反例作为生产代码能编译通过。其中 `screen/MarksRisk.kt` 演示第 9 节的词表用法：引用契约 `policy.RiskLexicon` 是允许的，引用实现 `policy.rules` 会被拒绝。
+- `core/src/test/resources/architecture/counterexample/` 里放了会被拒绝的反例（2026-11-13 第 18 节又加了两个）：契约用了能力、契约向上引用、能力互相引用（import、全限定类名、全限定函数调用、引用词表的实现）、藏在字符串模板和原始字符串模板里的引用，以及没有 package 声明的文件。两个模板反例作为生产代码能编译通过。其中 `screen/MarksRisk.kt` 演示第 9 节的词表用法：引用契约 `policy.RiskLexicon` 是允许的，引用实现 `policy.rules` 会被拒绝。
 
 ### 7. 依赖与插件位置
 
@@ -239,6 +239,14 @@ v1 未发布（第一个 M1 PR 才冻结），以上都不升版本；v1 fixture
 - 为什么是新事件，不放进 `task/start`：见 ADR `2026-11-13-product-assembly` 的 Alternatives considered。
 
 v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条记录是新样本，其余只是 seq 顺延），`format-names.txt` 跟着加。
+
+### 18. 共用的空白字符集：`core.text`（WP-ICU，2026-11-13 修订，协调者决定）
+
+正则在 JVM 和 Android 上要读法相同（engineering-baseline §2）。所以"哪些字符是空白"只定义一处：`core.text` 的 `UNICODE_SPACES`（Unicode White_Space 全部 25 个）和 `ASCII_SPACES`。policy、screen、tools、model 和 app 都引用它们，adb 也要用。
+
+- `text` 登记为**第 0 层契约包**，和 `ids` 同层。它自己不引用任何包，连同层的 `ids` 和根包也不引用，这样谁都能用它。
+- **隔离规则的唯一例外**：adb 可以用 `text`。adb 要隔离，是为了防止它被实现成工具；`text` 里没有工具契约，只有字符集，所以这条理由不受影响。adb 用别的契约包（包括第 0 层的 `ids`）仍然会被拒绝。
+- 反例：`adb/UsesIds.kt`（adb 用 `ids`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）。
 
 ## Alternatives considered
 

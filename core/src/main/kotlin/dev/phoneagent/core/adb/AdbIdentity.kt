@@ -8,6 +8,7 @@
  */
 package dev.phoneagent.core.adb
 
+import dev.phoneagent.core.text.UNICODE_SPACES
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,7 +95,9 @@ public class AdbIdentity private constructor(
         private const val KEY_BITS = 2048
         private const val FINGERPRINT_SHOWN = 16
         private const val PROBE_ALGORITHM = "SHA256withRSA"
-        private val WHITESPACE = Regex("\\s")
+
+        /** Replaced in names: every White_Space character, on every platform. */
+        private val WHITESPACE = Regex("[$UNICODE_SPACES]")
 
         /**
          * The longest [name], in UTF-8 bytes after sanitizing: pairing sends [adbPublicKey] (700

@@ -58,30 +58,57 @@ class TextTest {
 
     @Test
     fun `a note runs to the next closing bracket of any kind, and an opening one without a closing one stays`() {
-        assertEquals("ac", Text.words("a(b)c"))
-        assertEquals("b", Text.words("(a]b"))
-        assertEquals("b", Text.words("((a)b"))
-        assertEquals("a(b", Text.words("a(b"))
-        assertEquals("(y", Text.words("《x》(y"))
-        assertEquals("pay later", Text.phrase("Pay (now) later"))
-        assertEquals("(".repeat(5) + "x", Text.words("(".repeat(5) + "x"))
+        assertEquals("ac", Text.words("a(b)c", Digits.ASCII))
+        assertEquals("b", Text.words("(a]b", Digits.ASCII))
+        assertEquals("b", Text.words("((a)b", Digits.ASCII))
+        assertEquals("a(b", Text.words("a(b", Digits.ASCII))
+        assertEquals("(y", Text.words("《x》(y", Digits.ASCII))
+        assertEquals("pay later", Text.phrase("Pay (now) later", Digits.ASCII))
+        assertEquals("(".repeat(5) + "x", Text.words("(".repeat(5) + "x", Digits.ASCII))
     }
 
     @Test
     fun `a currency mark further than eight spaces from a number is not part of the amount`() {
-        assertEquals("", Text.words("¥" + " ".repeat(8) + "20元"))
-        assertEquals("¥", Text.words("¥" + " ".repeat(9) + "20元"))
-        assertEquals("x", Text.words(" ".repeat(100) + "x"))
+        assertEquals("", Text.words("¥" + " ".repeat(8) + "20元", Digits.ASCII))
+        assertEquals("¥", Text.words("¥" + " ".repeat(9) + "20元", Digits.ASCII))
+        assertEquals("x", Text.words(" ".repeat(100) + "x", Digits.ASCII))
     }
 
     @Test
     fun `words leave out notes, amounts and counts`() {
-        assertEquals("同意并支付", Text.words("同意《服务协议》并支付 ¥1,299.00"))
-        assertEquals("删除", Text.words("删除 3件"))
-        assertEquals("pay now", Text.phrase("Pay US$ 12.50 now"))
+        assertEquals("同意并支付", Text.words("同意《服务协议》并支付 ¥1,299.00", Digits.ASCII))
+        assertEquals("删除", Text.words("删除 3件", Digits.ASCII))
+        assertEquals("pay now", Text.phrase("Pay US$ 12.50 now", Digits.ASCII))
         assertEquals(listOf("iv", "clear", "btn"), Text.idWords("com.x:id/ivClear.btn"))
     }
+
+    @Test
+    fun `the ASCII reading keeps digits of other scripts, the other takes them out as well`() {
+        val three = String(Character.toChars(ARABIC_THREE))
+        assertEquals("删除${three}件", Text.words("删除 ${three}件", Digits.ASCII))
+        assertEquals("删除", Text.words("删除 ${three}件", Digits.ANY))
+        assertEquals("删除", Text.words("删除 3件", Digits.ANY))
+        assertEquals("订阅 ¥$three", Text.withoutMoney("订阅 ¥$three", Digits.ASCII).trim())
+        assertEquals("订阅", Text.withoutMoney("订阅 ¥$three", Digits.ANY).trim())
+        assertEquals("comment", Text.phrase("Comment ${three}3", Digits.ANY))
+    }
+
+    @Test
+    fun `the two digit readings differ only in what a digit is`() {
+        for ((ascii, any) in listOf(
+            Digits.ASCII.numbers to Digits.ANY.numbers,
+            Digits.ASCII.money to Digits.ANY.money,
+        )) {
+            assertEquals(ascii.pattern.replace("[0-9]", ND).replace("0-9", ND), any.pattern)
+        }
+    }
 }
+
+/** U+0663 ARABIC-INDIC DIGIT THREE. */
+private const val ARABIC_THREE = 0x0663
+
+/** The class of every decimal digit, as the patterns write it. */
+private const val ND = "\\p{Nd}"
 
 /**
  * Default-ignorable code points outside the format category: the grapheme joiner, a Khmer and a

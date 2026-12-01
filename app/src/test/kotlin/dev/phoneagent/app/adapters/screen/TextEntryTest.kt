@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 /** The fallback decisions of [TextEntry], against a scripted field. */
 class TextEntryTest {
@@ -245,6 +246,26 @@ class TextEntryTest {
         assertFalse(spaces.matches("5", "-5"))
         assertFalse(spaces.matches("(5)", "5"))
         assertFalse(spaces.matches(null, ""))
+    }
+
+    @Test
+    fun spacesAFormatterInsertsOutsideAsciiAreFormattingToo() {
+        // What the device does: its regex classes are Unicode. NBSP and the narrow NBSP of times, U+3000, U+2028.
+        val missed =
+            listOf(0xA0, 0x202F, 0x3000, 0x2028).flatMap { code ->
+                val space = String(Character.toChars(code))
+                val name = "U+%04X".format(Locale.ROOT, code)
+                listOfNotNull(
+                    "$name separator".takeUnless {
+                        TextEntry.Formatting.SEPARATORS.matches(
+                            "12:30${space}PM",
+                            "12:30 PM",
+                        )
+                    },
+                    "$name space".takeUnless { TextEntry.Formatting.SPACES.matches("1${space}000", "1000") },
+                )
+            }
+        assertEquals(emptyList<String>(), missed)
     }
 
     @Test

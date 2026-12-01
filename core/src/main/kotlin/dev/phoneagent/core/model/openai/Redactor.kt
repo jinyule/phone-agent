@@ -1,5 +1,7 @@
 package dev.phoneagent.core.model.openai
 
+import dev.phoneagent.core.text.UNICODE_SPACES
+import dev.phoneagent.core.text.isUnicodeSpace
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -178,9 +180,11 @@ private fun String.endsWithStartOf(
  * last word is the token. Case does not matter, and there is no word boundary before the word: an
  * escape a provider wrote as text right before it (`\nBearer`) ends in a letter and would leave
  * none. A word that ends in `bearer` (`forbearer x`) masks the word after it too, which only shows
- * less. A word is a run of characters other than whitespace (ASCII: space, tab, line feed, vertical
- * tab, form feed, carriage return), `"`, `'`, `,` and `;`. One pass, in constant stack depth
- * however long the run.
+ * less. The whitespace after a word is any of the 25 White_Space characters ([UNICODE_SPACES]), so
+ * `Bearer<NBSP>x` masks `x`; a word is a run of characters other than ASCII whitespace (space, tab,
+ * line feed, vertical tab, form feed, carriage return), `"`, `'`, `,` and `;`, so a token with other
+ * White_Space inside is masked whole: each the stricter reading of the two platforms (model-layer
+ * §2). One pass, in constant stack depth however long the run.
  */
 private fun maskBearer(text: String): String {
     val masked = StringBuilder(text.length)
@@ -228,13 +232,14 @@ private fun String.wordEnd(from: Int): Int {
 
 private fun String.spaceEnd(from: Int): Int {
     var end = from
-    while (end < length && this[end].isSpace()) end++
+    while (end < length && this[end].isUnicodeSpace()) end++
     return end
 }
 
-private fun Char.isSpace(): Boolean = this == ' ' || this in '\t'..'\r'
+/** ASCII whitespace, which ends a word: space, tab, line feed, vertical tab, form feed, carriage return. */
+private fun Char.isAsciiSpace(): Boolean = this == ' ' || this in '\t'..'\r'
 
-private fun Char.inWord(): Boolean = !isSpace() && this !in WORD_ENDS
+private fun Char.inWord(): Boolean = !isAsciiSpace() && this !in WORD_ENDS
 
 private const val SCHEME = "bearer"
 

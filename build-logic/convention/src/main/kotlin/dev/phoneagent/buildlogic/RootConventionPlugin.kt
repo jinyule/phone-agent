@@ -9,8 +9,8 @@ import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.register
 
 /**
- * Root project: repository-wide formatting (Spotless + ktlint) and the detekt canary,
- * which proves the detekt configuration still rejects each rule we rely on.
+ * Root project: repository-wide formatting (Spotless + ktlint), the detekt canary, which proves
+ * the detekt configuration still rejects each rule we rely on, and the regex portability check.
  */
 class RootConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -19,6 +19,7 @@ class RootConventionPlugin : Plugin<Project> {
             pluginManager.apply("base")
             configureSpotless()
             configureDetektCanary()
+            configureRegexPortability()
         }
 
     private fun Project.configureSpotless() {
@@ -101,7 +102,31 @@ class RootConventionPlugin : Plugin<Project> {
             }
         tasks.named("check") { dependsOn(verify) }
     }
+
+    /**
+     * `verifyRegexPortability` (part of `check`): every regex in shipped code reads text the same on
+     * the JVM, where tests run, and on Android ([RegexPortability]). Test sources run on the JVM only.
+     */
+    private fun Project.configureRegexPortability() {
+        val config = layout.projectDirectory.dir("config/regex-portability")
+        val verify =
+            tasks.register<VerifyRegexPortabilityTask>("verifyRegexPortability") {
+                description = "Fails when a regex in shipped code uses a construct Android reads differently."
+                group = "verification"
+                sources.from(sourceTree(*SHIPPED_SOURCES))
+                root.set(layout.projectDirectory)
+                exceptions.set(config.file("exceptions.txt"))
+                canary.set(config.file("canary/Canary.kt"))
+                canarySupport.set(config.file("canary/Support.kt"))
+                expected.set(config.file("canary/expected.txt"))
+                marker.set(layout.buildDirectory.file("regex-portability/verified"))
+            }
+        tasks.named("check") { dependsOn(verify) }
+    }
 }
+
+/** Kotlin sources that run on a device: every module's main code and its build-type variants. */
+private val SHIPPED_SOURCES = arrayOf("*/src/main/**/*.kt", "*/src/debug/**/*.kt", "*/src/release/**/*.kt")
 
 /** Generated or tool-owned directories that formatting never looks into. */
 private val PRUNED_DIRECTORIES = listOf("**/build/**", "**/.gradle/**", "**/.kotlin/**", ".git/**")

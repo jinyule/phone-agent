@@ -209,6 +209,8 @@ class AppsAndLaunchTest {
                         "jar:file:x!/",
                         "no-scheme",
                         "https://a b",
+                        // Whitespace outside ASCII too, on every platform (the JVM's `\S` let it in).
+                        "https://a.com/x${NBSP}y",
                     )
                 for (link in refused) {
                     assertEquals(listOf("- " + Links.REFUSED), problems(launch("""{"link":"$link"}""", screen)), link)
@@ -275,3 +277,6 @@ class AppsAndLaunchTest {
             }
     }
 }
+
+/** U+00A0 NO-BREAK SPACE, built from its code point so the test data has no escapes. */
+private val NBSP = String(Character.toChars(0xA0))

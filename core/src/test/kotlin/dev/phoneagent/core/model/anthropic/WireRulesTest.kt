@@ -185,6 +185,9 @@ class WireRulesTest {
     @Test
     fun `settings and snapshots refuse what cannot be sent`() {
         assertThrows<IllegalArgumentException> { AnthropicSettings(apiVersion = "v1") }
+        // Digits outside ASCII are no version on any platform: the header would be refused when sent.
+        val arabic = "2023-06-01".map { if (it.isDigit()) String(Character.toChars(0x0660 + (it - '0'))) else "-" }
+        assertThrows<IllegalArgumentException> { AnthropicSettings(apiVersion = arabic.joinToString("")) }
         assertThrows<IllegalArgumentException> { AnthropicSettings(adaptiveThinking = false) }
         assertThrows<IllegalArgumentException> {
             AnthropicSettings(adaptiveThinking = false, thinkingDisplay = null, prefixMismatch = PrefixMismatch.ERROR)

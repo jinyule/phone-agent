@@ -1,6 +1,7 @@
 package dev.phoneagent.core.model
 
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.text.UNICODE_SPACES
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -84,7 +85,8 @@ private fun parsed(url: String): URI? =
         null
     }
 
-private val BASE_URL = Regex("https?://[^\\s/?#]+(/[^\\s?#]*[^\\s?#/])?")
+/** `http(s)://host[/path]` without whitespace (any of [UNICODE_SPACES]) or a trailing `/`. */
+private val BASE_URL = Regex("https?://[^$UNICODE_SPACES/?#]+(/[^$UNICODE_SPACES?#]*[^$UNICODE_SPACES?#/])?")
 
 /** How a provider authenticates (model-layer §4). Secrets live in the credential store. */
 @Serializable

@@ -2,6 +2,7 @@ package dev.phoneagent.core.policy.rules
 
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.text.UNICODE_SPACES
 import java.util.EnumMap
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
@@ -22,13 +23,15 @@ internal data class Hit(
 /**
  * Matches one text against [Words] under the length limits of [tuning]; knows nothing about
  * screens. Lengths are measured on [Text.words]: amounts, counts and bracketed notes do not make
- * a pay button "content".
+ * a pay button "content". Each entry reads the text with the digits of its amounts and counts in
+ * ASCII and in every script ([Digits]) and keeps the more severe finding ([firstMax]), so no
+ * reading is laxer than the JVM's or Android's `\d` once was (policy-rules.md §3.2).
  */
 internal class Lexicon(
     private val tuning: PolicyTuning,
 ) {
     /** The risk a label names, or `null`. Strong words count in labels up to [PolicyTuning.labelMax]. */
-    fun classify(label: String): Hit? = match(label, tuning.labelMax, complete = true, pauses = false)
+    fun classify(label: String): Hit? = strictest { match(label, tuning.labelMax, complete = true, pauses = false, it) }
 
     /**
      * The risk a dialog text names, for the generic button in that dialog ([PolicyTuning.contextMax]).
@@ -36,7 +39,7 @@ internal class Lexicon(
      */
     fun inContext(text: String): Hit? {
         Work.dialog.increment()
-        return match(text, tuning.contextMax, complete = true, pauses = true)
+        return strictest { match(text, tuning.contextMax, complete = true, pauses = true, it) }
     }
 
     /**
@@ -47,11 +50,13 @@ internal class Lexicon(
      * strong word that pays ("Photos and send 立即支付全部款项").
      */
     fun ofControl(label: String): Hit? =
-        listOf(
-            classify(label),
-            Phrases.strong(label, complete = true),
-            Phrases.english(label, true, partMax = null, pauses = true),
-        ).fold(null, ::firstMax)
+        strictest { digits ->
+            listOf(
+                match(label, tuning.labelMax, complete = true, pauses = false, digits),
+                Phrases.strong(label, complete = true, digits),
+                Phrases.english(label, true, partMax = null, pauses = true, digits),
+            ).fold(null, ::firstMax)
+        }
 
     /**
      * The risk a control's label names as risk checks read it ([read]): the more severe of what
@@ -63,7 +68,9 @@ internal class Lexicon(
     fun ofLabel(label: String): Hit? {
         val read = read(label)
         val complete = whole(label)
-        return firstMax(match(read, tuning.labelMax, complete, pauses = false), Phrases.leading(read, complete))
+        return strictest {
+            firstMax(match(read, tuning.labelMax, complete, pauses = false, it), Phrases.leading(read, complete, it))
+        }
     }
 
     /** "确定", "OK" and the like: the dialog decides what they do. Reads [read] of [label]. */
@@ -105,6 +112,9 @@ internal class Lexicon(
         screen: ScreenSnapshot,
     ): Hit? = labels.of(label, screen)
 }
+
+/** The more severe of what [find] finds with each reading of digits ([Digits]), the ASCII one among equals. */
+private inline fun strictest(find: (Digits) -> Hit?): Hit? = firstMax(find(Digits.ASCII), find(Digits.ANY))
 
 /**
  * The [Words.ENGLISH_PREFIX] phrase [text] starts with at a word boundary, else, when [text] is
@@ -153,8 +163,8 @@ private fun signOnce(word: String): String {
     return if (sign in Words.ENGLISH_SIGNS && word.all { it == sign }) "$sign" else word
 }
 
-/** A run of characters other than spaces. */
-private val WORD = Regex("\\S+")
+/** A run of characters other than spaces ([UNICODE_SPACES]). */
+private val WORD = Regex("[^$UNICODE_SPACES]+")
 
 /** What is left out at the end of a word before its sign is looked for ([spacedSigns]). */
 private val WORD_ENDS: Set<Char> = Words.ENGLISH_WORD_WRAPPERS + Words.ENGLISH_WORD_STOPS
@@ -171,20 +181,25 @@ private fun latinAt(
 ): Boolean = at < text.length && Character.UnicodeScript.of(text[at].code) == Character.UnicodeScript.LATIN
 
 /**
- * What [text] names under the length limit [max]: strong words count only in a text that short,
- * English joined actions split only where each part is ([Phrases.english]), at [pauses] too
- * when told; exemptions only when [text] is [complete]. Every reading counts, the most severe
- * deciding, and it [Hit.sends] when any does: "发送 and delete" deletes, and sends; "删除 and pay" pays.
+ * What [text] names under the length limit [max], its numbers read in [digits]: strong words count
+ * only in a text that short, English joined actions split only where each part is
+ * ([Phrases.english]), at [pauses] too when told; exemptions only when [text] is [complete]. Every
+ * reading counts, the most severe deciding, and it [Hit.sends] when any does: "发送 and delete"
+ * deletes, and sends; "删除 and pay" pays.
  */
 private fun match(
     text: String,
     max: Int,
     complete: Boolean,
     pauses: Boolean,
+    digits: Digits,
 ): Hit? {
-    val strong = if (Phrases.length(text) <= max) Phrases.strong(text, complete) else null
-    return listOf(Phrases.exact(text), strong, Phrases.english(text, complete, partMax = max, pauses = pauses))
-        .fold(null, ::firstMax)
+    val strong = if (Phrases.length(text, digits) <= max) Phrases.strong(text, complete, digits) else null
+    return listOf(
+        Phrases.exact(text, digits),
+        strong,
+        Phrases.english(text, complete, partMax = max, pauses = pauses, digits),
+    ).fold(null, ::firstMax)
 }
 
 /**
@@ -203,9 +218,10 @@ private class TextMemo(
 }
 
 /**
- * The matching of [Words] lists, without length limits. Every function takes the raw text; one
- * that may find an exemption ([vetoed]) applies it only when told the text is complete, never
- * to a part of a label (policy-rules.md §0).
+ * The matching of [Words] lists, without length limits. Every function takes the raw text and the
+ * reading of the digits of its amounts and counts ([Digits]); one that may find an exemption
+ * ([vetoed]) applies it only when told the text is complete, never to a part of a label
+ * (policy-rules.md §0).
  *
  * Adapted from the label matching of Mika's `IrreversibleDetector` (strong words at each of
  * their occurrences unless they read as a status, whole words after prefixes, English phrases at
@@ -221,8 +237,11 @@ internal object Phrases {
      * amount with a currency mark around it does not count ("订阅 ¥20", "开通会员 ¥15/月"), a
      * count does ("评论(23)" is an entry).
      */
-    fun exact(label: String): Hit? {
-        val forms = setOf(Text.bare(label), Text.bare(Text.withoutMoney(label)))
+    fun exact(
+        label: String,
+        digits: Digits,
+    ): Hit? {
+        val forms = setOf(Text.bare(label), Text.bare(Text.withoutMoney(label, digits)))
         val first =
             forms
                 .flatMap { form ->
@@ -234,8 +253,20 @@ internal object Phrases {
     /** The place of each [Words.EXACT] word in its list: the first one listed wins. */
     private val EXACT_RANKS: Map<String, Int> = Words.EXACT.withIndex().associate { (i, entry) -> entry.first to i }
 
-    /** How long [label] is for the length limits: its [Text.words] without names that are not actions. */
-    fun length(label: String): Int = clean(Text.words(label)).length
+    /**
+     * How long [label] is for the length limits: the code points of its [Text.words] without names
+     * that are not actions, digits of any script not counted. [Text.words] in ASCII [digits] leaves
+     * other digits ("删除٣"), which would otherwise make a label too long to count.
+     */
+    fun length(
+        label: String,
+        digits: Digits,
+    ): Int =
+        clean(Text.words(label, digits))
+            .codePoints()
+            .filter { !Character.isDigit(it) }
+            .count()
+            .toInt()
 
     /**
      * The first [Words.STRONG] word that acts somewhere in [label] (not as a status), unless
@@ -245,9 +276,10 @@ internal object Phrases {
     fun strong(
         label: String,
         complete: Boolean,
+        digits: Digits,
     ): Hit? {
-        val text = clean(Text.words(label))
-        val vetoes = Vetoes(label)
+        val text = clean(Text.words(label, digits))
+        val vetoes = Vetoes(label, digits)
         val acting =
             Words.STRONG.filter { (word, kind) ->
                 generateSequence(text.indexOf(word)) { text.indexOf(word, it + 1) }
@@ -267,9 +299,10 @@ internal object Phrases {
     fun leading(
         label: String,
         complete: Boolean,
+        digits: Digits,
     ): Hit? {
-        val text = clean(Text.words(label))
-        val vetoes = Vetoes(label)
+        val text = clean(Text.words(label, digits))
+        val vetoes = Vetoes(label, digits)
         val found =
             Words.STRONG.firstOrNull { (word, kind) ->
                 Words.PREFIXES.any { text.startsWith(it + word) && isAction(text, word, it.length, kind) } &&
@@ -297,17 +330,18 @@ internal object Phrases {
         complete: Boolean,
         partMax: Int?,
         pauses: Boolean,
+        digits: Digits,
     ): Hit? {
-        val spaced = Text.phrase(label).trimEnd { !it.isLetterOrDigit() }
+        val spaced = Text.phrase(label, digits).trimEnd { !it.isLetterOrDigit() }
         val letters = spaced.split(' ')
         val text = if (letters.size > 1 && letters.all { it.length == 1 }) letters.joinToString("") else spaced
         val joined = splitJoiners(spacedSigns(text))
         val pieces =
             (if (pauses) joined.flatMap { it.split(Words.ENGLISH_PAUSES) } else joined)
                 .map { withoutFillers(trimmed(it)) }
-        val split = pieces.size > 1 && (partMax == null || pieces.all { length(it) <= partMax })
+        val split = pieces.size > 1 && (partMax == null || pieces.all { length(it, digits) <= partMax })
         val read = if (split) pieces else listOf(text.trimStart { it in Words.ENGLISH_WORD_WRAPPERS })
-        val vetoes = Vetoes(label)
+        val vetoes = Vetoes(label, digits)
         return read
             .map { part ->
                 englishPhrase(part, whole = read.size == 1)
@@ -351,10 +385,11 @@ internal object Phrases {
      */
     private class Vetoes(
         private val label: String,
+        private val digits: Digits,
     ) {
         private val known = EnumMap<IntentKind, Boolean>(IntentKind::class.java)
 
-        fun of(kind: IntentKind): Boolean = known.getOrPut(kind) { vetoed(label, kind) }
+        fun of(kind: IntentKind): Boolean = known.getOrPut(kind) { vetoed(label, kind, digits) }
     }
 
     /**
@@ -364,15 +399,16 @@ internal object Phrases {
     private fun vetoed(
         label: String,
         kind: IntentKind,
+        digits: Digits,
     ): Boolean =
         when {
             kind == IntentKind.OUTWARD -> {
-                Words.SELF_CODE.matches(Text.words(label).trimEnd { !it.isLetterOrDigit() }) ||
-                    Words.SELF_CODE_EN.matches(Text.phrase(label).trimEnd { !it.isLetterOrDigit() })
+                Words.SELF_CODE.matches(Text.words(label, digits).trimEnd { !it.isLetterOrDigit() }) ||
+                    Words.SELF_CODE_EN.matches(Text.phrase(label, digits).trimEnd { !it.isLetterOrDigit() })
             }
 
             kind == IntentKind.DELETE -> {
-                harmless(label)
+                harmless(label, digits)
             }
 
             else -> {
@@ -386,8 +422,11 @@ internal object Phrases {
      * sizes ("128MB") are taken out of its [Text.words], no letter or digit is left: "清空缓存", not
      * "删除聊天记录和缓存".
      */
-    private fun harmless(label: String): Boolean {
-        val words = Text.words(Words.SIZES.replace(Text.compact(label), " "))
+    private fun harmless(
+        label: String,
+        digits: Digits,
+    ): Boolean {
+        val words = Text.words(Words.SIZES.replace(Text.compact(label), " "), digits)
         val objects = Words.HARMLESS_DELETES.fold(words) { acc, word -> acc.replace(word, " ") }
         val rest = Words.DELETE_FILLERS.fold(objects) { acc, word -> acc.replace(word, " ") }
         return objects != words && rest.none(Char::isLetterOrDigit)

@@ -34,15 +34,18 @@ class ExactWordsTest {
                     }
                 }
             }
-        val exact = labels.filter { Phrases.exact(it) != null }
+        val exact = labels.filter { label -> Digits.entries.any { Phrases.exact(label, it) != null } }
         // Without vetoes ("complete = false") each reading finds the most it can.
         val overlaps =
             exact.mapNotNull { label ->
-                val english =
-                    listOf(tuning.labelMax, tuning.contextMax, null).flatMap { max ->
-                        listOf(false, true).map { pauses -> Phrases.english(label, false, max, pauses) }
+                val others =
+                    Digits.entries.flatMap { digits ->
+                        val english =
+                            listOf(tuning.labelMax, tuning.contextMax, null).flatMap { max ->
+                                listOf(false, true).map { pauses -> Phrases.english(label, false, max, pauses, digits) }
+                            }
+                        listOf(Phrases.strong(label, complete = false, digits)) + english
                     }
-                val others = listOf(Phrases.strong(label, complete = false)) + english
                 "$label: $others".takeIf { others.any { hit -> hit != null } }
             }
         assertEquals(emptyList<String>(), overlaps)

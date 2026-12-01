@@ -1,5 +1,6 @@
 package dev.phoneagent.core.policy.rules
 
+import dev.phoneagent.core.text.ASCII_SPACES
 import java.util.Locale
 
 /** Why an app is on the hard-refusal list. */
@@ -27,7 +28,9 @@ internal class BlockedApps private constructor(
     companion object {
         private const val RESOURCE = "blocked-apps.txt"
         private const val FIELDS = 3
-        private val SEPARATOR = Regex("\\s+")
+
+        /** Fields are separated by ASCII whitespace; the shipped file holds no other (PlatformTextTest). */
+        private val SEPARATOR = Regex("[$ASCII_SPACES]+")
 
         /** The list shipped with core. Fails loudly when the resource is missing or malformed. */
         val DEFAULT: BlockedApps by lazy { load(RESOURCE) }
