@@ -173,6 +173,58 @@ class BearerGapTest {
         TAG_SPACE_QUOTED("Bearer Bearer${text(0xE0020)}\"tok\" rest", "Bearer ***\" rest"),
         UNASSIGNED_PLANE_3_QUOTED("Bearer Bearer${text(0x3FFFD)}\"tok\" rest", "Bearer ***\" rest"),
         ZERO_WIDTH_SPACE_AND_A_SPACE_QUOTED("Bearer Bearer${text(0x200B)} \"tok\" rest", "Bearer ***\" rest"),
+
+        /**
+         * A quote that does not end a word, after the gap characters: written with backslashes before
+         * it or as an entity. The bearer word ends before it, and the token after it is quoted.
+         */
+        ESCAPED_QUOTE("Bearer Bearer${text(0x200B)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        HTML_QUOT("Bearer Bearer${text(0x200B)}&quot;tok&quot; rest", "Bearer ***&quot; rest"),
+        HTML_DECIMAL_SINGLE("Bearer Bearer${text(0x200B)}&#39;tok&#39; rest", "Bearer ***&#39; rest"),
+        HTML_DECIMAL_DOUBLE("Bearer Bearer${text(0x200B)}&#34;tok&#34; rest", "Bearer ***&#34; rest"),
+        HTML_HEX_DOUBLE("Bearer Bearer${text(0x200B)}&#x22;tok&#x22; rest", "Bearer ***&#x22; rest"),
+        HTML_APOS("Bearer Bearer${text(0x200B)}&apos;tok&apos; rest", "Bearer ***&apos; rest"),
+        HTML_HEX_SINGLE("Bearer Bearer${text(0x200B)}&#x27;tok&#x27; rest", "Bearer ***&#x27; rest"),
+        ESCAPED_SINGLE_QUOTE("Bearer Bearer${text(0x200B)}$BS'tok$BS' rest", "Bearer ***' rest"),
+        ESCAPED_HTML_QUOT("Bearer Bearer${text(0x200B)}$BS&quot;tok$BS&quot; rest", "Bearer ***&quot; rest"),
+        BACKSLASHES_BEFORE_THE_QUOTE("Bearer Bearer${text(0x200B)}$BS$BS$BS\"tok\" rest", "Bearer ***\" rest"),
+        NO_BREAK_SPACE_ESCAPED_QUOTE("Bearer Bearer${text(0x00A0)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        FILE_SEPARATOR_ESCAPED_QUOTE("Bearer Bearer${text(0x001C)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        TAG_SPACE_ESCAPED_QUOTE("Bearer Bearer${text(0xE0020)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        FORBEARER_ESCAPED_QUOTE("Bearer forbearer${text(0x200B)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        NO_BREAK_SPACE_HTML_QUOT("Bearer Bearer${text(0x00A0)}&quot;tok&quot; rest", "Bearer ***&quot; rest"),
+        FILE_SEPARATOR_HTML_QUOT("Bearer Bearer${text(0x001C)}&quot;tok&quot; rest", "Bearer ***&quot; rest"),
+        TAG_SPACE_HTML_QUOT("Bearer Bearer${text(0xE0020)}&quot;tok&quot; rest", "Bearer ***&quot; rest"),
+        UNASSIGNED_PLANE_3_HTML_QUOT("Bearer Bearer${text(0x3FFFD)}&quot;tok&quot; rest", "Bearer ***&quot; rest"),
+        FORBEARER_NO_BREAK_SPACE_HTML_QUOT(
+            "Bearer forbearer${text(0x00A0)}&quot;tok&quot; rest",
+            "Bearer ***&quot; rest",
+        ),
+        UNASSIGNED_GREEK_ESCAPED_QUOTE("Bearer Bearer${text(0x0378)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+        MONGOLIAN_VOWEL_SEPARATOR_HTML_QUOT(
+            "Bearer Bearer${text(0x180E)}&quot;tok&quot; rest",
+            "Bearer ***&quot; rest",
+        ),
+        LATER_IN_THE_WORD(
+            "Bearer Bearer${text(0x200B)}xBearer${text(0x200B)}&quot;tok&quot; rest",
+            "Bearer ***&quot; rest",
+        ),
+        AFTER_A_LONGER_RUN("Bearer Bearer Bearer${text(0x200B)}$BS\"tok$BS\" rest", "Bearer ***\" rest"),
+
+        /** A glued quote with White_Space after it opens nothing: the bearer word before it is the token. */
+        GLUED_QUOTE_OPENING_NOTHING("\"Bearer Bearer${text(0x200B)}$BS\" rest", "\"Bearer ***$BS\" rest"),
+
+        /** A glued quote at the end of the text opens nothing: the word from it on is the token. */
+        GLUED_QUOTE_AT_THE_END("rejected Bearer Bearer${text(0x200B)}&quot;", "rejected Bearer ***;"),
+
+        /** A backslash with no quote after it is part of the word: here, a word that goes on the run. */
+        BACKSLASH_BEFORE_A_BEARER_WORD(
+            "Bearer Bearer${text(0x200B)}${BS}Bearer${text(0x200B)} tok rest",
+            "Bearer *** rest",
+        ),
+
+        /** Model-layer §2, known gaps: with no gap characters before it, the bearer word is the token. */
+        NO_GAP_BEFORE_THE_ESCAPED_QUOTE("Bearer Bearer$BS\"tok$BS\" rest", "Bearer ***\"tok$BS\" rest"),
     }
 
     @ParameterizedTest
@@ -263,6 +315,18 @@ class BearerGapTest {
         ),
         WORD_OF_BEARERS_AND_GAPS_THEN_TEXT(
             { "Bearer " + ("bearer" + text(0x200B)).repeat(N) + "tok rest" },
+            { "Bearer *** rest" },
+        ),
+        GLUED_QUOTES(
+            { ("Bearer Bearer" + text(0x200B) + "&quot;tok&quot; ").repeat(N) },
+            { "Bearer ***&quot; ".repeat(N) },
+        ),
+        LONG_GAP_BEFORE_A_GLUED_QUOTE(
+            { "Bearer Bearer" + text(0x200B).repeat(N) + BS + "\"tok" + BS + "\" rest" },
+            { "Bearer ***\" rest" },
+        ),
+        BACKSLASHES_AFTER_BEARERS_AND_GAPS(
+            { "Bearer " + ("bearer" + text(0x200B) + BS).repeat(N) + " rest" },
             { "Bearer *** rest" },
         ),
     }

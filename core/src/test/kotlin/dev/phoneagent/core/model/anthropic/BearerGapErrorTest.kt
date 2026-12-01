@@ -2,6 +2,7 @@ package dev.phoneagent.core.model.anthropic
 
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.anthropic.Kit.enqueueError
+import dev.phoneagent.core.model.anthropic.Kit.enqueueSse
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.MockResponse
@@ -16,10 +17,12 @@ import org.junit.jupiter.params.provider.EnumSource
  * A token after a format or control character, or in quotes, as a provider's error shows it:
  * `Bearer`, then a format or control character or a quote, then a token this request did not send
  * (model-layer §2 rule 4); and a token after a run of bearer words whose last word ends in a format
- * character. In a message field, an error object without one (written back, its escapes escaped
- * again), an error page that is not JSON, and a redirect target: the test server's addHeader refuses
- * characters other than printable ASCII, so the target is added with addHeaderLenient, as a server
- * may send it. The token is masked; the words around it stay.
+ * character, quoted or not. In a message field, an error object without one (written back, its
+ * escapes escaped again), each of those in a stream's error event, an error body longer than the
+ * read (cut, so quoted as written, its quotes escaped), an error page that is not JSON, and a
+ * redirect target: the test server's addHeader refuses characters other than printable ASCII, so
+ * the target is added with addHeaderLenient, as a server may send it. The token is masked; the
+ * words around it stay.
  */
 class BearerGapErrorTest {
     private val server = Kit.loopbackServer()
@@ -33,6 +36,9 @@ class BearerGapErrorTest {
         NO_MESSAGE,
         ERROR_PAGE,
         REDIRECT,
+        STREAM_MESSAGE,
+        STREAM_NO_MESSAGE,
+        CUT_JSON,
     }
 
     /** How `Bearer` and the token are joined, and what is shown for them. */
@@ -53,6 +59,12 @@ class BearerGapErrorTest {
 
         /** The same, the token quoted right after the format character. */
         QUOTED_AFTER_A_RUN("Bearer Bearer${point(0x200B)}\"$TOKEN\"", "Bearer ***\""),
+
+        /** The same, the quote escaped with a backslash. */
+        ESCAPED_QUOTE_AFTER_A_RUN("Bearer Bearer${point(0x200B)}$BS\"$TOKEN$BS\"", "Bearer ***\""),
+
+        /** The same, the quotes written as HTML entities. */
+        HTML_QUOTED_AFTER_A_RUN("Bearer Bearer${point(0x200B)}&quot;$TOKEN&quot;", "Bearer ***&quot;"),
     }
 
     /** One case: [shape] in [place]. */
@@ -83,6 +95,23 @@ class BearerGapErrorTest {
         REDIRECT_ZWSP(Place.REDIRECT, Shape.ZERO_WIDTH_SPACE),
         REDIRECT_FS(Place.REDIRECT, Shape.FILE_SEPARATOR),
         REDIRECT_QUOTED(Place.REDIRECT, Shape.QUOTED),
+        STREAM_MESSAGE_QUOTED_AFTER_A_RUN(Place.STREAM_MESSAGE, Shape.QUOTED_AFTER_A_RUN),
+        STREAM_NO_MESSAGE_QUOTED_AFTER_A_RUN(Place.STREAM_NO_MESSAGE, Shape.QUOTED_AFTER_A_RUN),
+        CUT_JSON_QUOTED_AFTER_A_RUN(Place.CUT_JSON, Shape.QUOTED_AFTER_A_RUN),
+        MESSAGE_ESCAPED_QUOTE_AFTER_A_RUN(Place.MESSAGE, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        NO_MESSAGE_ESCAPED_QUOTE_AFTER_A_RUN(Place.NO_MESSAGE, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        ERROR_PAGE_ESCAPED_QUOTE_AFTER_A_RUN(Place.ERROR_PAGE, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        REDIRECT_ESCAPED_QUOTE_AFTER_A_RUN(Place.REDIRECT, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        STREAM_MESSAGE_ESCAPED_QUOTE_AFTER_A_RUN(Place.STREAM_MESSAGE, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        STREAM_NO_MESSAGE_ESCAPED_QUOTE_AFTER_A_RUN(Place.STREAM_NO_MESSAGE, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        CUT_JSON_ESCAPED_QUOTE_AFTER_A_RUN(Place.CUT_JSON, Shape.ESCAPED_QUOTE_AFTER_A_RUN),
+        MESSAGE_HTML_QUOTED_AFTER_A_RUN(Place.MESSAGE, Shape.HTML_QUOTED_AFTER_A_RUN),
+        NO_MESSAGE_HTML_QUOTED_AFTER_A_RUN(Place.NO_MESSAGE, Shape.HTML_QUOTED_AFTER_A_RUN),
+        ERROR_PAGE_HTML_QUOTED_AFTER_A_RUN(Place.ERROR_PAGE, Shape.HTML_QUOTED_AFTER_A_RUN),
+        REDIRECT_HTML_QUOTED_AFTER_A_RUN(Place.REDIRECT, Shape.HTML_QUOTED_AFTER_A_RUN),
+        STREAM_MESSAGE_HTML_QUOTED_AFTER_A_RUN(Place.STREAM_MESSAGE, Shape.HTML_QUOTED_AFTER_A_RUN),
+        STREAM_NO_MESSAGE_HTML_QUOTED_AFTER_A_RUN(Place.STREAM_NO_MESSAGE, Shape.HTML_QUOTED_AFTER_A_RUN),
+        CUT_JSON_HTML_QUOTED_AFTER_A_RUN(Place.CUT_JSON, Shape.HTML_QUOTED_AFTER_A_RUN),
     }
 
     /** The error of a call answered with [text] in [place]. */
@@ -113,6 +142,23 @@ class BearerGapErrorTest {
             Place.REDIRECT -> {
                 server.enqueue(redirect("https://proxy.example.com/v1?note=$text"))
             }
+
+            Place.STREAM_MESSAGE -> {
+                val event = """{"type":"error","error":{"type":"api_error","message":$quoted}}"""
+                server.enqueueSse(Kit.sse("error" to event))
+            }
+
+            Place.STREAM_NO_MESSAGE -> {
+                val event = """{"type":"error","error":{"type":"api_error","note":$quoted}}"""
+                server.enqueueSse(Kit.sse("error" to event))
+            }
+
+            Place.CUT_JSON -> {
+                server.enqueueError(
+                    500,
+                    """{"type":"error","error":{"type":"api_error","message":$quoted,"trace":"$TRACE"}}""",
+                )
+            }
         }
         return assertThrows<ModelError> { Kit.model(server).complete(Kit.request()) }
     }
@@ -129,8 +175,8 @@ class BearerGapErrorTest {
             )
             val masked = "upstream: " + cell.shape.masked + " rejected"
             // An error object without a message is shown written back: its escapes escaped again.
-            val shown =
-                if (cell.place == Place.NO_MESSAGE) JsonPrimitive(masked).toString().removeSurrounding("\"") else masked
+            val writtenBack = cell.place == Place.NO_MESSAGE || cell.place == Place.STREAM_NO_MESSAGE
+            val shown = if (writtenBack) JsonPrimitive(masked).toString().removeSurrounding("\"") else masked
             assertTrue(error.message.orEmpty().contains(shown), "$cell: ${error.message}")
         }
 
@@ -161,6 +207,12 @@ class BearerGapErrorTest {
         const val TOKEN = "gw-upstream-token-" + "placeholder-0123456789"
 
         const val TEMPORARY_REDIRECT = 307
+
+        /** A backslash, built from its code point. */
+        val BS = Char(92).toString()
+
+        /** What fills an error body past the read limit (64 KiB), so the read cuts it. */
+        val TRACE = "a".repeat(64 * 1024)
 
         fun point(code: Int): String = String(Character.toChars(code))
     }

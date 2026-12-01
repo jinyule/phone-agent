@@ -51,22 +51,28 @@ class BearerRunTest {
         val QUOTES =
             listOf("\"", "'", "&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;").map { Regex.escape(it) }
 
+        /** A quote after any backslashes: where it follows a bearer word's gap characters, the word ends. */
+        val GLUED = "$BACKSLASHES*+(?:${QUOTES.joinToString("|")})"
+
         /**
          * The rule as a regular expression: after a bearer word a [GAP], skipped whole; a word ends
          * at ASCII whitespace or `"',;` and is taken whole; a word of the run ends in `bearer` and
          * then gap characters ([WORD_GAP]), which are its gap, or in `bearer` right before ASCII
-         * whitespace; a token that opens with a quote ([QUOTES], and more of the same spelling), after
-         * any backslashes, runs to the next same spelling (kept) or the end, and is a token only when
+         * whitespace, and ends too where [GLUED] follows those gap characters, the token starting
+         * there (the word up to there is the token when that quote opens nothing); a token that opens
+         * with a quote ([QUOTES], and more of the same spelling), after any backslashes, runs to the
+         * next same spelling (kept) or the end, and is a token only when
          * something stands between; a lone quote with White_Space ([SPACE]) after it opens nothing,
          * and the word after it is no token. The stack it takes grows with the run.
          */
         val RULE =
             Regex(
                 "(?i)(bearer$GAP++)" +
-                    "(?:$WORD*?bearer(?:$WORD_GAP++(?!$WORD)|(?=[$ASCII_SPACES]))$GAP*+)*" +
+                    "(?:$WORD*?bearer(?:$WORD_GAP++(?:(?!$WORD)|(?=$GLUED))|(?=[$ASCII_SPACES]))$GAP*+)*" +
                     "(?:$BACKSLASHES*+(?:" +
                     QUOTES.joinToString("|") { quote -> "(?:$quote)++(?!$SPACE)(?:(?!$quote)[\\s\\S])++" } +
-                    ")|(?!$BACKSLASHES*+(?:${QUOTES.joinToString("|")})$SPACE)$WORD++)",
+                    ")|$WORD*?bearer$WORD_GAP++(?=$GLUED)" +
+                    "|(?!$BACKSLASHES*+(?:${QUOTES.joinToString("|")})$SPACE)$WORD++)",
             )
 
         /** Every way to spell the word, parts of it, each character that ends a word, each quote, and text. */

@@ -178,11 +178,14 @@ internal class Redactor(
  * return), `"`, `'`, `,` and `;`, so a token with other White_Space, format or control characters
  * inside is masked whole: each the stricter reading of the two platforms (model-layer §2). A
  * bearer word of a run may end in gap code points, as word ends are ASCII: they are its gap, so
- * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. A token that opens with a quote, after any
- * backslashes (`\"`), is quoted: it is masked, with the backslashes and its opening quote, up to
- * the next quote of the same spelling, which stays, or to the end of the text, whatever it holds
- * (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`, `'` or an HTML entity for one
- * ([QUOTE_ENTITIES], in any case), and more of the same spelling right after it open with it
+ * `Bearer Bearer<ZWSP> x` shows `Bearer ***`. It ends too where a quote follows those that would
+ * otherwise be inside the word, after backslashes or spelled as an entity, and the token starts
+ * there (`Bearer Bearer<ZWSP>\"x\"` and `Bearer Bearer<ZWSP>&quot;x&quot;` mask `x`). A token
+ * that opens with a quote, after any backslashes (`\"`), is quoted: it is masked, with the
+ * backslashes and its opening quote, up to the next quote of the same spelling, which stays, or to
+ * the end of the text, whatever it holds (`Bearer "x y"` shows `Bearer ***"`). A quote is `"`,
+ * `'` or an HTML entity for one
+ * ([quoteAt], in any case), and more of the same spelling right after it open with it
  * (`""x""` reads as `"x"`). Quotes with the end of the text or White_Space right after them open no
  * quoted token, and the word rule applies; a lone quote with White_Space right after it opens
  * nothing at all, and the word after it is no token either: no token starts with white space, and
@@ -207,18 +210,25 @@ private fun maskBearer(text: String): String {
 
 /**
  * The end of the token from [from] on, past the words ending in `bearer` before it; [NO_TOKEN] when
- * there is none. A run word never opens a quoted token: each spelling of a quote holds `"`, `'` or
- * `;`, which end a word, and backslashes alone do not end in `bearer`. After a quote that opens
- * nothing, the last word of the run is the token.
+ * there is none. A bearer word of the run also ends where a quote follows its gap code points
+ * ([gluedQuote]): `"` and `'` end a word, but backslashes before them do not, and an entity ends one
+ * only at its `;`, after the rest of it. After a quote that opens nothing, the last word of the run,
+ * up to such a quote, is the token.
  */
 private fun String.tokenEnd(from: Int): Int {
     var start = from
     var end = wordEnd(start)
     var lastOfRun = NO_TOKEN
-    while (isRunWord(start, end)) {
+    var glued = gluedQuote(start, end)
+    while (glued == NO_TOKEN && isRunWord(start, end)) {
         lastOfRun = end
         start = gapEnd(end)
         end = wordEnd(start)
+        glued = gluedQuote(start, end)
+    }
+    if (glued != NO_TOKEN) {
+        lastOfRun = glued
+        start = glued
     }
     val quoted = quotedEnd(start)
     return when {
@@ -230,14 +240,27 @@ private fun String.tokenEnd(from: Int): Int {
 }
 
 /**
+ * The first index in the word from [start] to [end] where a quote, after any backslashes, follows
+ * `bearer` and gap code points: the bearer word of the run ends there, and the token starts there.
+ * [NO_TOKEN] when there is none. Each run of gap code points is walked back once, from the
+ * backslash or `&` right after it.
+ */
+private fun String.gluedQuote(
+    start: Int,
+    end: Int,
+): Int =
+    (start until end).firstOrNull { at ->
+        this[at] in QUOTE_STARTS_IN_A_WORD && isRunWord(start, at) && quoteAt(runEnd(at, BACKSLASH)) != null
+    } ?: NO_TOKEN
+
+/**
  * Where a quoted token from [from] on ends: after any backslashes, a quote and any more of the same
  * spelling ([quoteAt]), then text up to the next same spelling (its index) or the end of the text.
  * [OPENS_NOTHING] when White_Space follows a lone quote; [NO_TOKEN] when no quote opens there, or
  * the end of the text or White_Space follows the quotes.
  */
 private fun String.quotedEnd(from: Int): Int {
-    var open = from
-    while (open < length && this[open] == BACKSLASH) open++
+    val open = runEnd(from, BACKSLASH)
     val quote = quoteAt(open) ?: return NO_TOKEN
     val opened = open + quote.length
     var content = opened
@@ -248,14 +271,6 @@ private fun String.quotedEnd(from: Int): Int {
         else -> indexOf(quote, content, ignoreCase = true).takeIf { it >= 0 } ?: length
     }
 }
-
-/** The quote at [at] as it is spelled there: `"`, `'` or one of [QUOTE_ENTITIES]; null when none is. */
-private fun String.quoteAt(at: Int): String? =
-    when {
-        at >= length -> null
-        this[at] in QUOTES -> this[at].toString()
-        else -> QUOTE_ENTITIES.firstOrNull { regionMatches(at, it, 0, it.length, ignoreCase = true) }
-    }
 
 /**
  * Whether the word from [start] to [end] is a bearer word of a run: it ends in `bearer` and then
@@ -310,13 +325,10 @@ private const val SCHEME = "bearer"
 /** Characters other than whitespace that end a word. */
 private const val WORD_ENDS = "\"',;"
 
-/** The characters that open and close a quoted token. */
-private const val QUOTES = "\"'"
-
-/** HTML entities for [QUOTES], as error pages write them: quotes too, in any case. */
-private val QUOTE_ENTITIES = listOf("&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;")
-
 private const val BACKSLASH = '\\'
+
+/** What starts a quote inside a word: a backslash before one, or the `&` of an entity. */
+private const val QUOTE_STARTS_IN_A_WORD = "\\&"
 
 private const val FORMAT = Character.FORMAT.toInt()
 private const val CONTROL = Character.CONTROL.toInt()
