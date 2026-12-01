@@ -39,7 +39,7 @@ class BearerRunTest {
         val random = Random(SEED)
         repeat(CASES) {
             val text = buildString { repeat(random.nextInt(MAX_PIECES)) { append(PIECES.random(random)) } }
-            assertEquals(RULE.replace(text, "$1***"), Redactor.SHAPES_ONLY.text(text), "for [$text]")
+            assertEquals(RULE.replace(text, "\${scheme}***"), Redactor.SHAPES_ONLY.text(text), "for [$text]")
         }
     }
 
@@ -51,6 +51,13 @@ class BearerRunTest {
          */
         val QUOTES = listOf("\"", "'", "&quot;", "&apos;", "&#(?:0*34|x0*22);", "&#(?:0*39|x0*27);")
 
+        /**
+         * [QUOTES] as one alternation for the look-behind before `bearer`, with at most [MAX_ZEROS]
+         * leading zeros: Java's look-behind needs a bounded length, and does not match `0*` inside an
+         * alternation.
+         */
+        val QUOTE_BEHIND = QUOTES.joinToString("|") { it.replace("0*", "0{0,$MAX_ZEROS}") }
+
         /** A quote after any backslashes: where it follows a bearer word's gap characters, the word ends. */
         val GLUED = "$BACKSLASHES*+(?:${QUOTES.joinToString("|")})"
 
@@ -61,16 +68,22 @@ class BearerRunTest {
          * whitespace, and ends too where [GLUED] follows those gap characters, the token starting
          * there (the word up to there is the token when that quote opens nothing); a token that opens
          * with a quote ([QUOTES], and more of the same spelling), after any backslashes, runs to the
-         * next same spelling (kept) or the end, and is a token only when
-         * something stands between; a lone quote with White_Space ([SPACE]) after it opens nothing,
-         * and the word after it is no token. The stack it takes grows with the run.
+         * next same spelling (kept) or the end, and is a token only when something stands between. A
+         * lone quote with White_Space ([SPACE]) after it opens a token too, unless the same quote, as
+         * written, stands right before the scheme's `bearer` (the group `before`, empty when no quote
+         * stands there: set at every `bearer`, as Java keeps what a look-behind captured in an attempt
+         * that failed): then it opens nothing, and the word after it is no token. The stack it takes
+         * grows with the run.
          */
         val RULE =
             Regex(
-                "(?i)(bearer$GAP++)" +
+                "(?i)(?<scheme>bearer(?<=(?<before>$QUOTE_BEHIND|(?<!$QUOTE_BEHIND))bearer)$GAP++)" +
                     "(?:$WORD*?bearer(?:$WORD_GAP++(?:(?!$WORD)|(?=$GLUED))|(?=[$ASCII_SPACES]))$GAP*+)*" +
                     "(?:$BACKSLASHES*+(?:" +
-                    QUOTES.joinToString("|") { quote -> "(?:$quote)++(?!$SPACE)(?:(?!$quote)[\\s\\S])++" } +
+                    QUOTES.joinToString("|") { quote ->
+                        "(?:$quote)++(?!$SPACE)(?:(?!$quote)[\\s\\S])++" +
+                            "|(?!\\k<before>$SPACE)(?:$quote)(?=$SPACE)(?:(?!$quote)[\\s\\S])++"
+                    } +
                     ")|$WORD*?bearer$WORD_GAP++(?=$GLUED)" +
                     "|(?!$BACKSLASHES*+(?:${QUOTES.joinToString("|")})$SPACE)$WORD++)",
             )
@@ -102,6 +115,9 @@ class BearerRunTest {
         const val SEED = 10
         const val CASES = 300_000
         const val MAX_PIECES = 14
+
+        /** More leading zeros than a text of [MAX_PIECES] pieces can hold. */
+        const val MAX_ZEROS = 3 * MAX_PIECES
 
         /** Words in a run; many more than an error body (64 KiB) holds. */
         const val RUN = 100_000

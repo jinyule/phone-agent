@@ -203,10 +203,12 @@ private fun String.endsWithStartOf(
  * `'` or an HTML reference to one: `&quot;` and `&apos;` in any case, or a numeric reference with
  * any leading zeros, decimal or hex (`&#039;`, `&#x22;`), which is the same spelling as every other
  * numeric reference to the same character ([quoteAt]); more of the same spelling right after it
- * open with it (`""x""` reads as `"x"`). Quotes with the end of the text or White_Space right after them open no
- * quoted token, and the word rule applies; a lone quote with White_Space right after it opens
- * nothing at all, and the word after it is no token either: no token starts with white space, and
- * that quote is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown whole). No
+ * open with it (`""x""` reads as `"x"`). Quotes with the end of the text right after them, or more
+ * than one with White_Space right after them, open no quoted token, and the word rule applies. A
+ * lone quote with White_Space right after it opens a token as any quote does (`Bearer " x"` shows
+ * `Bearer ***"`), unless the same quote, written the same way (case aside), stands right before
+ * `bearer`: then it is the closing one of a quoted scheme (`missing "Bearer " prefix` is shown
+ * whole), it opens nothing at all, and the word after it is no token either. No
  * gap, no token: `Bearer"x"` is shown. One pass, in constant stack depth however long the run.
  */
 private fun maskBearer(text: String): String {
@@ -215,7 +217,7 @@ private fun maskBearer(text: String): String {
     var at = text.indexOf(SCHEME, ignoreCase = true)
     while (at >= 0) {
         val scheme = text.gapEnd(at + SCHEME.length)
-        val end = if (scheme > at + SCHEME.length) text.tokenEnd(scheme) else NO_TOKEN
+        val end = if (scheme > at + SCHEME.length) text.tokenEnd(scheme, at) else NO_TOKEN
         if (end != NO_TOKEN) {
             masked.append(text, kept, scheme).append(Redactor.MASK)
             kept = end
@@ -226,13 +228,16 @@ private fun maskBearer(text: String): String {
 }
 
 /**
- * The end of the token from [from] on, past the words ending in `bearer` before it; [NO_TOKEN] when
- * there is none. A bearer word of the run also ends where a quote follows its gap code points
- * ([gluedQuote]): `"` and `'` end a word, but backslashes before them do not, and an entity ends one
- * only at its `;`, after the rest of it. After a quote that opens nothing, the last word of the run,
- * up to such a quote, is the token.
+ * The end of the token from [from] on, after the `bearer` at [bearer] and its gap, past the words
+ * ending in `bearer` before it; [NO_TOKEN] when there is none. A bearer word of the run also ends
+ * where a quote follows its gap code points ([gluedQuote]): `"` and `'` end a word, but backslashes
+ * before them do not, and an entity ends one only at its `;`, after the rest of it. After a quote
+ * that opens nothing, the last word of the run, up to such a quote, is the token.
  */
-private fun String.tokenEnd(from: Int): Int {
+private fun String.tokenEnd(
+    from: Int,
+    bearer: Int,
+): Int {
     var start = from
     var end = wordEnd(start)
     var lastOfRun = NO_TOKEN
@@ -247,7 +252,7 @@ private fun String.tokenEnd(from: Int): Int {
         lastOfRun = glued
         start = glued
     }
-    val quoted = quotedEnd(start)
+    val quoted = quotedEnd(start, bearer)
     return when {
         quoted == OPENS_NOTHING -> lastOfRun
         quoted != NO_TOKEN -> quoted
@@ -273,10 +278,14 @@ private fun String.gluedQuote(
 /**
  * Where a quoted token from [from] on ends: after any backslashes, a quote and any more of the same
  * spelling ([quoteAt]), then text up to the next same spelling (its index) or the end of the text.
- * [OPENS_NOTHING] when White_Space follows a lone quote; [NO_TOKEN] when no quote opens there, or
- * the end of the text or White_Space follows the quotes.
+ * [OPENS_NOTHING] when White_Space follows a lone quote and the same quote, written the same way,
+ * stands right before the `bearer` at [bearer]; [NO_TOKEN] when no quote opens there, or the end of
+ * the text, or White_Space after more than one quote, follows the quotes.
  */
-private fun String.quotedEnd(from: Int): Int {
+private fun String.quotedEnd(
+    from: Int,
+    bearer: Int,
+): Int {
     val open = runEnd(from, BACKSLASH)
     val quote = quoteAt(open) ?: return NO_TOKEN
     var content = quote.end
@@ -285,9 +294,12 @@ private fun String.quotedEnd(from: Int): Int {
         content = next.end
         next = quoteAt(content)
     }
+    val written = quote.end - open
     return when {
         content == length -> NO_TOKEN
-        this[content].isUnicodeSpace() -> if (content == quote.end) OPENS_NOTHING else NO_TOKEN
+        !this[content].isUnicodeSpace() -> closingQuote(content, quote.spelling)
+        content != quote.end -> NO_TOKEN
+        regionMatches(bearer - written, this, open, written, ignoreCase = true) -> OPENS_NOTHING
         else -> closingQuote(content, quote.spelling)
     }
 }
@@ -357,7 +369,10 @@ private const val UNASSIGNED = Character.UNASSIGNED.toInt()
 /** No token after `bearer` and its gap: nothing to mask there. */
 private const val NO_TOKEN = -1
 
-/** A quote that opens no token, and leaves the word after it none either (see [quotedEnd]). */
+/**
+ * A quote that closes a quoted scheme: it opens no token, and leaves the word after it none either
+ * (see [quotedEnd]).
+ */
 private const val OPENS_NOTHING = -2
 
 /** A credential shape [Redactor.text] masks wherever it stands (model-layer §2), by the characters it starts with. */

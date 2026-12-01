@@ -83,8 +83,8 @@ class BearerGapTest {
         EMPTY_AFTER_BACKSLASH("Bearer $BS\"\" here", "Bearer ***\"\" here"),
 
         /**
-         * A quote with White_Space after it opens nothing, and nothing after it is a token: a token
-         * does not start with white space, and this quote closes the scheme someone quoted.
+         * A quote with White_Space after it, and the same quote right before `bearer`, opens nothing,
+         * and nothing after it is a token: this quote closes the scheme someone quoted.
          */
         SPACE_AFTER_THE_QUOTE("invalid scheme \"Bearer \" given", "invalid scheme \"Bearer \" given"),
         SPACE_AFTER_A_SINGLE_QUOTE("scheme 'Bearer ' then key", "scheme 'Bearer ' then key"),
@@ -100,7 +100,30 @@ class BearerGapTest {
         ),
 
         /** After a run, its last word is the token, as with nothing after it. */
-        SPACE_AFTER_THE_QUOTE_AFTER_A_RUN("rejected Bearer Bearer \" here", "rejected Bearer *** \" here"),
+        SPACE_AFTER_THE_QUOTE_AFTER_A_RUN("\"Bearer Bearer \" here", "\"Bearer *** \" here"),
+        HTML_ANY_CASE_SPACE_AFTER_THE_QUOTE("missing &QUOT;Bearer &quot; prefix", "missing &QUOT;Bearer &quot; prefix"),
+
+        /** Backslashes before the quote are not part of how it is written. */
+        ESCAPED_QUOTE_AFTER_A_PLAIN_ONE("missing \"Bearer $BS\" prefix", "missing \"Bearer $BS\" prefix"),
+
+        /**
+         * Without the same quote, as written, right before `bearer`, a quote with White_Space after
+         * it opens a token as any quote does: the token starts with white space.
+         */
+        TOKEN_STARTING_WITH_A_SPACE("Bearer \" tok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_TAB("Bearer \"\ttok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_LINE_FEED("Bearer \"\ntok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_NO_BREAK_SPACE("Bearer \"${text(0x00A0)}tok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_AN_IDEOGRAPHIC_SPACE("Bearer \"${text(0x3000)}tok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_LINE_SEPARATOR("Bearer \"${text(0x2028)}tok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_NEXT_LINE("Bearer \"${text(0x0085)}tok\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_SPACE_NOT_CLOSED("rejected Bearer \" tok and the rest", "rejected Bearer ***"),
+        ESCAPED_TOKEN_STARTING_WITH_A_SPACE("Bearer $BS\" tok$BS\" here", "Bearer ***\" here"),
+        TOKEN_STARTING_WITH_A_SPACE_AFTER_A_RUN("rejected Bearer Bearer \" tok\" here", "rejected Bearer ***\" here"),
+        OTHER_QUOTE_BEFORE_THE_SCHEME("'Bearer \" tok\" here", "'Bearer ***\" here"),
+        OTHER_SPELLING_BEFORE_THE_SCHEME("&quot;Bearer \" tok\" here", "&quot;Bearer ***\" here"),
+        OTHER_PADDING_BEFORE_THE_SCHEME("&#39;Bearer &#039; tok&#39; here", "&#39;Bearer ***&#39; here"),
+        QUOTE_AFTER_THE_GAP_BEFORE_THE_SCHEME("\" Bearer \" tok\" here", "\" Bearer ***\" here"),
 
         /** Only White_Space: a format character after the quote can start a token. */
         FORMAT_CHARACTER_AFTER_THE_QUOTE("Bearer \"${text(0x200B)}tok\" here", "Bearer ***\" here"),
@@ -152,8 +175,8 @@ class BearerGapTest {
         /** Only `"`, `'` and their entities are quotes: a backtick is part of a word. */
         BACKTICK("Bearer `tok en`", "Bearer *** en`"),
 
-        /** Model-layer §2, known gaps: a quoted token that starts with white space is shown. */
-        TOKEN_STARTING_WITH_A_SPACE("Bearer \" tok\" here", "Bearer \" tok\" here"),
+        /** Model-layer §2, known gaps: after a quoted scheme, a quoted token that starts with white space is shown. */
+        TOKEN_STARTING_WITH_A_SPACE_AFTER_A_QUOTED_SCHEME("use \"Bearer \" tok\"", "use \"Bearer \" tok\""),
     }
 
     @ParameterizedTest
@@ -325,7 +348,8 @@ class BearerGapTest {
         QUOTED_TOKENS({ "Bearer 'tok' ".repeat(N) }, { "Bearer ***' ".repeat(N) }),
         RUN_WITH_FORMAT_GAPS({ ("Bearer " + text(0x200B)).repeat(N) + "tok" }, { "Bearer " + text(0x200B) + "***" }),
         RUN_THEN_QUOTE({ "Bearer ".repeat(N) + "\"tok\"" }, { "Bearer ***\"" }),
-        QUOTES_BEFORE_SPACES({ "Bearer \" ".repeat(N) + "tok" }, { "Bearer \" ".repeat(N) + "tok" }),
+        QUOTES_BEFORE_SPACES({ "Bearer \" ".repeat(N) + "tok" }, { "Bearer ***\" ".repeat(N / 2) + "tok" }),
+        QUOTED_SCHEMES({ "\"Bearer \" ".repeat(N) + "tok" }, { "\"Bearer \" ".repeat(N) + "tok" }),
         REPEATED_QUOTES({ "Bearer " + "\"".repeat(N) + "tok\" rest" }, { "Bearer ***\" rest" }),
         REPEATED_QUOTES_THEN_SPACE({ "Bearer " + "\"".repeat(N) + " tok" }, { "Bearer " + "\"".repeat(N) + " tok" }),
         ENTITY_QUOTED_TOKENS({ "Bearer &quot;tok&quot; ".repeat(N) }, { "Bearer ***&quot; ".repeat(N) }),
