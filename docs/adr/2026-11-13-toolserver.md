@@ -109,7 +109,7 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
   - annotations 由 `RiskClass` 推导：READ 只读，其他都标 destructive、非幂等；全部 openWorld；
   - 例外是 `hand_to_user`：标 `readOnlyHint=false`、`destructiveHint=false`、非幂等（`ToolAnnotations.INTERRUPTS_USER`）。它不改 App 里的东西，但会把任务挪到用户的屏上、打断用户；标只读的话，客户端可能不问用户就调。它的 `RiskClass` 不变，`RiskClass` 是给 policy 用的；
   - 结果不分页。现行版本还带 `ttlMs`（24 小时）和 `cacheScope: "private"`。
-- **暴露的工具**：PHONE 组的 10 个，加上 `hand_to_user`。
+- **暴露的工具**：PHONE 组的 10 个，加上 `hand_to_user`；App 的服务器还在它们后面列出任务级的 4 个（§8）。
 - **instructions**：MCP 引导块（`McpInstructions.INTRO`）加上 `SystemPrompt.SCREEN_FORMAT` 原块。这几块同时也是电脑任务的系统提示，所以 `request/header` 记下的就是电脑看到的东西。
 - **金样**：都在 `prompt-surface/mcp/`。
 
@@ -176,6 +176,36 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **半关闭就算离开**：客户端发完 `tools/call` 就关掉自己的发送方向（`shutdownOutput`），流上读到 EOF，这次调用按断流放弃，确认卡撤回。MCP 规范没有相关条文，这是本项目的兼容性决定。拒绝以后读 1 秒再关（§5）是服务器自己的做法，不说明客户端会半关闭。
 - **请求行前面有空行时回 400**：RFC 9112 §2.2 的原文是 "In the interest of robustness, a server that is expecting to receive and parse a request-line SHOULD ignore at least one empty line (CRLF) received prior to the request-line."。我们不跳过：实测的三个客户端都不这样发，服务器只服务本机的客户端，请求边界保持一种解析路径。实测（2026-11）用 MCP Inspector CLI 2.16.0、官方 Python SDK 2.3.0、Claude Code 2.1.330 的 `claude mcp list`，连本机 JVM 上的服务器，抓线上字节：同一连接上连发的请求，请求行前面都没有空行。其他客户端未实测。
 
+### 8. 任务级：把整件事交给手机上的模型
+
+- **工具**（`TaskTools`）：`task_run`、`task_status`、`task_wait`、`task_cancel`。
+  - 和 phone 工具在同一个 `/mcp`、同一个 `tools/list` 里，排在它们后面（`ToolServer` 构造时检查）；
+  - 由服务器自己回答（`TaskCalls`），不是电脑任务的步骤：不填 `reason`，不进电脑任务的队列，也不经过 ClientDriver。手机上的任务是 App 的普通任务，照常经过 PolicyEngine；
+  - 定义、拒绝文字（`TaskTexts`）和报告的格式都是模型可见的，金样在 `prompt-surface/mcp/`。
+- **手机这一侧**是 `PhoneTasks`：core 只调它，App 用任务槽实现（`AppPhoneTasks` 接 `TaskController`）。
+- **`task_run`**：参数 `prompt`（1–4000 个码点）、`unattended`、`maxSteps`（1–1000）。
+  - 用手机上设置的主模型和安全档位开一个新任务，和对话页的任务一样；prompt 就是第一条命令；
+  - `unattended` 只会往严里改：请求里是 true，或者电脑页设成"直接拒绝"，要确认的动作都直接拒绝，提问和转交也不等用户；
+  - `maxSteps` 只会往小里改：比手机上的每轮步数上限大时，按手机上的；
+  - 两项都在任务开始时定下（`task/started` 记下 unattended），之后每一轮都一样；
+  - 手机上没有工作的任务（做完了、停住了）让位，和在手机上开新任务一样；
+  - 开成了立刻回报告，这时任务可能还在打开；
+  - 开不了时回固定文字，先进审计文件：服务器暂停中（"已暂停"，和工具级同一句）；手机的任务有工作；电脑的工具任务还在（文字里带它的 taskId，让电脑先 `task_cancel` 它）；没设好主模型；主模型要重新输入 key；建不了任务的记录；其他错误。
+- **找任务**：`task_status`、`task_wait`、`task_cancel` 只认 `PhoneTasks.find` 给的任务：电脑开的（`task_run` 开的，或者 phone 工具调用所在的电脑任务），而且仍是手机上当前的任务。
+  - 用户在手机上开了新任务、别的任务占了槽，旧任务就查不到，回"没有这个任务。"；
+  - 等待和停止之后再查一次：等的时候任务被换掉了，也回"没有这个任务。"，不回别的任务的报告。
+- **报告**（`TaskReport`）：从 phase 和日志推出。一个紧凑的 JSON 对象，放在 structuredContent，序列化以后也放进 text。
+  - 有：state（running、waiting_for_user 和等什么、done、idle、stopped 和原因）、最后一轮怎么结束、最终回答（没做完时是它的说明）、步数、模型请求数、开始和更新的时间；
+  - 没有：屏幕文字、截图、工具结果、调用参数、reason、确认卡和问题的内容、用户在手机上的回复；
+  - 最终回答可能引用屏幕内容（"余额是…"），它就是电脑要的产出，所以给；
+  - 停止原因只报 user、shutdown、limit、error：`SERVER_CLOSED` 报成 shutdown。
+- **`task_wait`**：等到任务不再运行（做完、停住、被停止、在等手机上的用户），或者到了 `timeoutMs`（1 秒到 `maxWaitMs`，`maxWaitMs` 默认 1 分钟、最多 5 分钟；不填时是 30 秒，`maxWaitMs` 更短时取 `maxWaitMs`），到期时 `timedOut` 是 true。期限只管等待本身。
+- **`task_cancel`**：以 `StopCause.USER` 停止，等它停下再回报告。电脑的工具任务也能这样结束：服务器不暂停，下一个 phone 工具调用开新任务。这和手机上的用户停止它不同，那会暂停服务器。
+- **放弃**：电脑断流或取消时，只读的 `task_status`、`task_wait` 连同它们的工作一起结束；`task_run`、`task_cancel` 照常做完，电脑收不到结果，instructions 里让它用 `task_status` 核实。
+- **手机上**：`task_run` 的任务出现在对话页，轨迹卡、确认卡、停止按钮都和手机自己的任务一样。
+  - 用户点停止就是停止这个任务，不暂停服务器；
+  - 用户发命令时，先停掉它、等它停下，命令进手机自己的新任务；
+  - 有工作时服务拿 partial wake lock，时长是 App 任务等用户的三个上限（确认、提问、转交）中最长的，再加 10 分钟。
 ## Alternatives considered
 
 - **只做现行版本**：2026-11 还有不少客户端只会旧版握手，接不上。**只做旧版**：现行版本的客户端先发现行请求，旧版服务器回的 400 认不出来，客户端只能自己退回去，有的客户端不会退。所以两代都做。
@@ -196,6 +226,8 @@ core.protocol 里放一个 `ChatModel` 实现，它的每次"回复"就是电脑
 - **`hand_to_user` 按 RiskClass 标只读**：客户端会当它没有副作用，不问用户就调，可它会打断手机上的用户。**为它改 RiskClass**：会改变 policy 的判定，而 policy 只看它对 App 的影响。所以只在 annotations 映射里开一个例外。
 - **请求头每次读一个超时**：一秒一个字节的连接永远不会超时，一个连接槽就被一直占着。所以从第一个字节起算总期限。
 - **调用放弃后结束整个任务**：客户端断一次线任务就没了，接下来的调用落到新任务、新日志里，同一件事的记录被切成几段。所以保留任务，下一个调用来时 resume，记录还在同一份日志里。
+- **`task_run` 也进电脑任务的队列（`ClientTasks`）**：它要等手机上的模型做完整件事，排在队里会挡住后面的 phone 工具调用；它也不是电脑任务的一步，日志里没有它的位置。**由 ClientDriver 跑**：电脑任务的"模型"是电脑，`task_run` 的模型是手机上的，两种回复混在一个任务里，报告分不清是谁做的。所以任务级由服务器自己回答，任务走 App 的路径。
+- **`task_status` 这几个认任何 TaskId**：电脑就能读到用户在手机上自己开的任务的最终回答。所以只认电脑开的、仍是当前的任务。
 
 ## 后果
 
