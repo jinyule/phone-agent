@@ -40,7 +40,10 @@ internal class HttpTransport(
      * returned but before the caller resumed, or any failure, a reply past its limits too) the
      * call is cancelled first and the stored response closed after: closing the response of a call
      * still going would read the rest of its body, for a while, to keep the connection for reuse.
-     * A [read] that finishes closes the response as it is, and its connection can be reused.
+     * An HTTP/1.1 response still being read when [read] fails so leaves the pool with its
+     * connection. One whose body was read to its end, a fixed-length body that the read past a
+     * limit finished included, may have handed its connection back to the pool already. A [read]
+     * that finishes closes the response as it is, and its connection can be reused.
      */
     suspend fun <T> send(
         request: Request,

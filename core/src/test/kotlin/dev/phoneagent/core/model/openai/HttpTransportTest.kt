@@ -186,7 +186,7 @@ class HttpTransportTest {
         }
 
     @Test
-    fun `a reply read through keeps its connection for reuse, one past its limits does not`() =
+    fun `a reply read through keeps its connection for reuse, one still being read past its limits does not`() =
         runBlocking {
             val transport = HttpTransport(keeping, io, LIMITS)
             server.enqueue(MockResponse.Builder().body("ok").build())
@@ -198,6 +198,22 @@ class HttpTransportTest {
                 transport.send(request(), Redactor.SHAPES_ONLY) { reply -> while (true) reply.lines() ?: break }
             }
             assertEquals(0, keeping.connectionPool.connectionCount(), "the cancelled call's connection is not kept")
+        }
+
+    @Test
+    fun `a fixed-length reply that the read past the reply limit finishes still fails as too long`() =
+        runBlocking {
+            // Comment lines up to the limit, then one line past it: the last read takes the body to its end.
+            val line = ":" + "p".repeat(COMMENT - 2) + "\n"
+            val past = ":" + "p".repeat(PAST - 2) + "\n"
+            server.enqueue(MockResponse.Builder().body(line.repeat(LINE / COMMENT) + past).build())
+            val error =
+                assertThrows<ModelError.BadResponse> {
+                    HttpTransport(keeping, io, LIMITS).send(request(), Redactor.SHAPES_ONLY) { reply ->
+                        while (true) reply.lines() ?: break
+                    }
+                }
+            assertEquals("bad response: the reply is longer than $LINE bytes", error.message)
         }
 
     /** A dispatcher whose tasks run only when the test says so. */
@@ -250,6 +266,10 @@ class HttpTransportTest {
 
         /** The bytes of `: ping` and its line end. */
         const val PING = 7
+
+        /** The bytes of a comment line, and how far past the reply limit a body that ends past it goes. */
+        const val COMMENT = 1024
+        const val PAST = 32
 
         /** A remote value an error must not quote. */
         const val ECHOED = "plain-placeholder-remote-value-0001"
