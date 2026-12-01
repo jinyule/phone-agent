@@ -13,15 +13,21 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.server.ToolServerService.Shown
 import dev.phoneagent.app.task.FakeExternal
 import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.RunStart
 import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.app.task.command
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientConfig
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +49,8 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
 /**
- * The server's service keeps the phone awake while a computer's task has work, and its
- * notification says what that task waits for.
+ * The server's service keeps the phone awake while a task of the computer's has work (its tool
+ * task, or one it started), and its notification says what that task waits for.
  */
 @RunWith(AndroidJUnit4::class)
 class ToolServerWakeLockTest {
@@ -122,6 +128,13 @@ class ToolServerWakeLockTest {
         idle()
     }
 
+    /** A task the computer started with "open settings" is shown, its command not taken yet. */
+    private fun ranForTheComputer() {
+        val start = runBlocking { tasks.run("open settings", TaskOptions(unattended = true)) }
+        assertTrue("started: $start", start is RunStart.Started)
+        idle()
+    }
+
     @Test
     fun aCallQueuedOrRunningHoldsTheLockAndWaitingForTheNextCallDoesNot() {
         started()
@@ -156,6 +169,45 @@ class ToolServerWakeLockTest {
         assertTrue("the phone's task works", tasks.view.value.busy)
         assertFalse(lock().isHeld)
         assertEquals(listening(), text())
+    }
+
+    @Test
+    fun aTaskTheComputerStartedHoldsTheLockWhileItHasWorkAndItSaysWhatTheTaskWaitsFor() {
+        started()
+        ranForTheComputer()
+        assertTrue("its command is on its way", lock().isHeld)
+        assertEquals(working(), text())
+
+        phone.run.phase.value = Phase.Running(1, 1)
+        phone.append(TurnStarted(1))
+        phone.append(command("open settings"))
+        phone.run.phase.value = Phase.Waiting(WaitReason.USER, PromptId("prompt-1"))
+        idle()
+        assertTrue(lock().isHeld)
+        assertEquals(context.getString(R.string.task_waiting_user), text())
+
+        phone.append(TurnEnded(1, TurnEndReason.COMPLETED))
+        phone.run.phase.value = Phase.Done
+        idle()
+        assertFalse("done", lock().isHeld)
+        assertEquals(listening(), text())
+    }
+
+    @Test
+    fun aTaskTheComputerStartedKeepsTheLockAsLongAsTheAppsTasksWaitForTheUser() {
+        val longest =
+            maxOf(
+                LoopConfig.DEFAULT_CONFIRM_TIMEOUT_MS,
+                LoopConfig.DEFAULT_QUESTION_TIMEOUT_MS,
+                LoopConfig.DEFAULT_HANDOFF_TIMEOUT_MS,
+            )
+        assertTrue(ToolServerService.RUN_WAKE_MS > longest)
+        started()
+        ranForTheComputer()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ToolServerService.WAKE_MS + 1))
+        assertTrue("past a tool task's time", lock().isHeld)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(ToolServerService.RUN_WAKE_MS - ToolServerService.WAKE_MS))
+        assertFalse("lapsed", lock().isHeld)
     }
 
     @Test

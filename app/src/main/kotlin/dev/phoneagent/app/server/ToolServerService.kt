@@ -23,6 +23,7 @@ import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.protocol.ClientConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,12 +46,14 @@ import java.io.IOException
  * service says so. Whatever closes a start of the server (the setting turned off, the pairing
  * changed or removed, the port or the screenshots changed), the service holds its wake lock until
  * the start has closed. When it goes away for any reason, the server closes:
- * every connection is dropped and the computer's task ends as a shutdown.
+ * every connection is dropped and the computer's tool task ends as a shutdown.
  *
- * While the chat shows a computer's task that has work (a call queued or running, [TaskView.busy]),
- * the service holds a partial wake lock, renewed on every change of the task for [WAKE_MS], and the
- * notification says what the task waits for. A computer's task that waits for the computer's next
- * call has no work, and the phone may sleep meanwhile.
+ * While the chat shows a task of the computer's that has work ([TaskView.busy]: for its tool task,
+ * a call queued or running; for one it started with `task_run`, as for the chat's), the service
+ * holds a partial wake lock, renewed on every change of the task for [WAKE_MS] ([RUN_WAKE_MS] for
+ * one it started), and the notification says what the task waits for. A tool task that waits for
+ * the computer's next call has no work, and the phone may sleep meanwhile. The app's own tasks are
+ * [dev.phoneagent.app.service.TaskService]'s.
  *
  * The notification is posted again only when what it says changes.
  */
@@ -115,8 +118,8 @@ class ToolServerService : Service() {
             stopSelf()
             return
         }
-        if (settling || (view.origin == TaskOrigin.COMPUTER && view.busy)) {
-            wakeLock.acquire(WAKE_MS)
+        if (settling || (view.origin != TaskOrigin.CHAT && view.busy)) {
+            wakeLock.acquire(if (view.origin == TaskOrigin.RUN) RUN_WAKE_MS else WAKE_MS)
         } else if (wakeLock.isHeld) {
             wakeLock.release()
         }
@@ -185,15 +188,15 @@ class ToolServerService : Service() {
     ) {
         companion object {
             /**
-             * What it says for [state] while the chat shows [view]: what a computer's task waits
-             * for, or that it works, while the server listens; else what the server does.
+             * What it says for [state] while the chat shows [view]: what a task of the computer's
+             * waits for, or that it works, while the server listens; else what the server does.
              */
             fun of(
                 state: ServerState,
                 view: TaskView,
             ): Shown {
                 val listening = state as? ServerState.Listening
-                val text = if (view.origin == TaskOrigin.COMPUTER) taskText(view.status) else null
+                val text = if (view.origin != TaskOrigin.CHAT) taskText(view.status) else null
                 return when {
                     listening == null || listening.paused || text == null -> of(state)
                     text == R.string.toolserver_working -> Shown(text, listening.port, pause = true)
@@ -272,6 +275,17 @@ class ToolServerService : Service() {
          * a computer's call waits for the user on the phone.
          */
         internal const val WAKE_MS: Long = ClientConfig.DEFAULT_WAIT_FOR_USER_MS + MARGIN_MS
+
+        /**
+         * How long the wake lock is held from the last change of a task the computer started
+         * (`task_run`): longer than any wait of the app's tasks for the user ([LoopConfig] defaults).
+         */
+        internal val RUN_WAKE_MS: Long =
+            maxOf(
+                LoopConfig.DEFAULT_CONFIRM_TIMEOUT_MS,
+                LoopConfig.DEFAULT_QUESTION_TIMEOUT_MS,
+                LoopConfig.DEFAULT_HANDOFF_TIMEOUT_MS,
+            ) + MARGIN_MS
 
         private val FOREGROUND_TYPE =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
