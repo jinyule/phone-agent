@@ -95,6 +95,11 @@ class ServerClosingTest {
         }
 
         override fun close(server: ToolServer) = onClose()
+
+        /** Open until the closed server's connections have ended; ended at once unless replaced. */
+        var connections = CompletableDeferred(Unit)
+
+        override suspend fun closed(server: ToolServer) = connections.await()
     }
 
     private fun held(launch: ClientLaunch): ClientLaunch =
@@ -198,6 +203,35 @@ class ServerClosingTest {
                 assertTrue("its audit closed", answerNow(old, 3) is ClientAnswer.Failed)
             } finally {
                 release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun theNextStartWaitsUntilTheConnectionsBeforeHaveEnded() =
+        runTest(timeout = 20.seconds) {
+            val serving = serving()
+            try {
+                runCurrent()
+                val old = served()
+                val oldServed = slot.served
+                val connections = CompletableDeferred<Unit>()
+                parts.connections = connections
+                restart()
+                runCurrent()
+                val over = async { old.awaitClosed() }
+                runCurrent()
+                assertTrue("its tasks over", over.isCompleted)
+                assertEquals("not started anew", 1, parts.starts)
+                assertSame("still served", oldServed, slot.served)
+                assertEquals("refused, and audited", texts.notRun, answerNow(old, 1).text())
+
+                connections.complete(Unit)
+                runCurrent()
+                assertNotSame("the slot let go", oldServed, slot.served)
+                assertEquals("started anew", 2, parts.starts)
+                assertTrue("its audit closed", answerNow(old, 2) is ClientAnswer.Failed)
+            } finally {
                 serving.cancelAndJoin()
             }
         }
