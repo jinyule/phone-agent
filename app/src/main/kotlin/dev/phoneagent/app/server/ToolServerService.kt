@@ -41,8 +41,9 @@ import java.io.IOException
  *
  * Started from a visible screen of the app only ([start]): the computer page when the setting is
  * turned on, and the app when it opens with the setting on; never at boot. It stops itself once
- * the setting is off. When it goes away for any reason, the server closes: every connection is
- * dropped and the computer's task ends as a shutdown.
+ * the setting is off and the server has closed ([ToolServerHub.settling]); while it closes, the
+ * service holds its wake lock and says so. When it goes away for any reason, the server closes:
+ * every connection is dropped and the computer's task ends as a shutdown.
  *
  * While the chat shows a computer's task that has work (a call queued or running, [TaskView.busy]),
  * the service holds a partial wake lock, renewed on every change of the task for [WAKE_MS], and the
@@ -93,7 +94,9 @@ class ToolServerService : Service() {
             serving =
                 scope.launch {
                     launch { hub.serve() }
-                    combine(hub.state, tasks.view, ::Pair).collect { (state, view) -> shown(state, view) }
+                    combine(hub.state, tasks.view, hub.settling, ::Triple).collect { (state, view, settling) ->
+                        shown(state, view, settling)
+                    }
                 }
         }
         return START_NOT_STICKY
@@ -102,14 +105,15 @@ class ToolServerService : Service() {
     private fun shown(
         state: ServerState,
         view: TaskView,
+        settling: Boolean,
     ) {
-        if (state == ServerState.Off) {
+        if (state == ServerState.Off && !settling) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
-        if (view.origin == TaskOrigin.COMPUTER && view.busy) {
+        if (state == ServerState.Off || (view.origin == TaskOrigin.COMPUTER && view.busy)) {
             wakeLock.acquire(WAKE_MS)
         } else if (wakeLock.isHeld) {
             wakeLock.release()
@@ -207,8 +211,12 @@ class ToolServerService : Service() {
             /** What it says for [state]. */
             fun of(state: ServerState): Shown =
                 when (state) {
-                    ServerState.Starting, ServerState.Off -> {
+                    ServerState.Starting -> {
                         Shown(R.string.toolserver_starting)
+                    }
+
+                    ServerState.Off -> {
+                        Shown(R.string.toolserver_closing)
                     }
 
                     ServerState.SettingsBroken -> {

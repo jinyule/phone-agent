@@ -270,6 +270,7 @@
 
     <!-- MCP server (the computer page and the server's notification) -->
     <string name="toolserver_channel">Computer connection</string>
+    <string name="toolserver_closing">Closing the computer connection</string>
     <string name="toolserver_starting">Opening the computer connection</string>
     <string name="toolserver_listening">A computer can operate this phone over MCP · 127.0.0.1:%1$d</string>
     <string name="toolserver_paused">The computer is paused · 127.0.0.1:%1$d</string>

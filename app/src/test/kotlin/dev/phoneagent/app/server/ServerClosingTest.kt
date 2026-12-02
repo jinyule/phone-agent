@@ -257,6 +257,30 @@ class ServerClosingTest {
         }
 
     @Test
+    fun turnedOnAgainWhileTheTaskBeforeEndsItIsToldStartingAndStartsOnceItHasEnded() =
+        runTest(timeout = 20.seconds) {
+            val serving = serving()
+            try {
+                runCurrent()
+                holding(served())
+                store.save(ToolServerSettings(enabled = false))
+                runCurrent()
+                store.save(ToolServerSettings(enabled = true))
+                runCurrent()
+                assertEquals("told as about to start", ServerState.Starting, hub.stateFor(store.state.value))
+                assertEquals("not started before the task before has ended", 1, parts.starts)
+
+                release.complete(Unit)
+                runCurrent()
+                assertEquals("started anew", 2, parts.starts)
+                assertEquals(ServerState.Listening(FAKE_PORT, paused = false), hub.stateFor(store.state.value))
+            } finally {
+                release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
     fun aTaskThatDoesNotEndInTimeIsLeftBehindAndNothingQueuedInItRuns() =
         runTest(timeout = 20.seconds) {
             val serving = serving()

@@ -71,6 +71,7 @@ internal class ToolServerHub(
     private val parts: ServerParts = ServerParts(),
 ) {
     private val shown = MutableStateFlow<ServerState>(ServerState.Starting)
+    private val closing = MutableStateFlow(false)
     private val serveLock = Mutex()
     private val counted = MutableStateFlow(ServerCounts())
 
@@ -102,6 +103,12 @@ internal class ToolServerHub(
      */
     fun stateFor(loaded: ToolServerState): ServerState =
         if (planOf(loaded) == acting) shown.value else unservedState(loaded)
+
+    /**
+     * Whether a start of the server is closing: from its close until its task has ended (or was
+     * left behind), the slot let go and its audit closed. The service stays until then.
+     */
+    val settling: StateFlow<Boolean> = closing.asStateFlow()
 
     /** The connections not served and the accepts that failed, since the process started. */
     val counts: StateFlow<ServerCounts> = counted.asStateFlow()
@@ -197,6 +204,10 @@ internal class ToolServerHub(
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
+                closing.value = true
+                // No longer this plan's server: a store saved meanwhile is told as with no server,
+                // also the plan just closed saved again.
+                acting = null
                 shown.value = unservedState(store.state.value)
                 tasks = null
                 bound = null
@@ -211,6 +222,8 @@ internal class ToolServerHub(
                 withContext(main) { slot.serve(null) }
                 audit.close()
                 work.cancel()
+                shown.value = unservedState(store.state.value)
+                closing.value = false
             }
         }
     }

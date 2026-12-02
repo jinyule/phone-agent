@@ -175,7 +175,7 @@ class ToolServerServiceTest {
     fun eachStateHasItsText() {
         val shown = ToolServerService.Shown
         assertEquals(ToolServerService.Shown(R.string.toolserver_starting), shown.of(ServerState.Starting))
-        assertEquals(ToolServerService.Shown(R.string.toolserver_starting), shown.of(ServerState.Off))
+        assertEquals(ToolServerService.Shown(R.string.toolserver_closing), shown.of(ServerState.Off))
         assertEquals(ToolServerService.Shown(R.string.toolserver_settings_broken), shown.of(ServerState.SettingsBroken))
         assertEquals(ToolServerService.Shown(R.string.toolserver_unpaired), shown.of(ServerState.Unpaired))
         assertEquals(
