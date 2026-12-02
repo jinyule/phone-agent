@@ -31,6 +31,12 @@ class BareLiteralTest {
             "[{\"error\":{\"type\":\"x\"}},Bearer$NBSP***",
         ),
 
+        /** White space around the body is no part of the message. */
+        WITH_WHITE_SPACE_AROUND(" \n Bearer${NBSP}$TOKEN \n ", "Bearer$NBSP***"),
+
+        /** Only lower-case `true`, `false`, `null` are JSON values: `TRUE` is text, the body quoted as written. */
+        UPPER_CASE_TRUE(values("TRUE"), values("TRUE").replace(TOKEN, "***")),
+
         /** Controls: the key quoted is a string, masked where it stands. */
         QUOTED_KEY(
             "{\"error\":{\"type\":\"x\",\"note\":\"$KEY_TEXT\"}}",
