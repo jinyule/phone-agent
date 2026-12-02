@@ -74,9 +74,11 @@ internal class Redactor(
      * the escape hides and leave the rest readable (`\u0073k-…`, also inside a decoded field);
      * otherwise it is masked as [text] masks it, so a credential shape with nothing to decode is
      * masked in place and `Bearer …` masks only the token after it. That too is withheld when the
-     * lenient decoding of what it shows changes it and then shows a token after `Bearer` that masking
-     * left: the gap before it was written as an escape (`Bearer\tx`), as a body cut by the read limit
-     * is quoted as written. The OpenAI adapters' rule, word for word.
+     * decoding changed the text and what it shows, decoded, shows more than the decoded text masked
+     * as [text] masks it ([showsNoMore]): masked as written, a gap written as an escape hides the
+     * token after it (`Bearer\tx`), and an escape taken for the token leaves the token after it
+     * (`Bearer \n x`), as a body cut by the read limit is quoted as written. The OpenAI adapters'
+     * rule, word for word.
      */
     fun quote(raw: String): String {
         val masked = exact(raw)
@@ -86,8 +88,8 @@ internal class Redactor(
                 (exact(decoded) != decoded || Shape.entries.any { CredentialShapes.find(decoded, 0, it) != null })
         if (hidden) return WITHHELD
         val shown = text(masked)
-        val decodedShown = JsonEscapes.lenientDecode(shown)
-        return if (decodedShown != shown && maskBearer(decodedShown) != decodedShown) WITHHELD else shown
+        val showsMore = decoded != masked && !showsNoMore(JsonEscapes.lenientDecode(shown), text(decoded))
+        return if (showsMore) WITHHELD else shown
     }
 
     /**

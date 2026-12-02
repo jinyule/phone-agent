@@ -9,6 +9,7 @@ import mockwebserver3.MockResponse
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -23,7 +24,9 @@ import org.junit.jupiter.params.provider.ValueSource
  * read (cut, so quoted as written, its quotes escaped), an error page that is not JSON, and a
  * redirect target: the test server's addHeader refuses characters other than printable ASCII, so
  * the target is added with addHeaderLenient, as a server may send it. The token is masked; the
- * words around it stay.
+ * words around it stay. And a message whose escapes, as a JSON writer writes them by default, put
+ * an escape where masking text as written takes it for the token or hide the gap before the token
+ * ([Escaped]): a cut body is withheld, every other place masks the token in place.
  */
 class BearerGapErrorTest {
     private val server = Kit.loopbackServer()
@@ -121,12 +124,67 @@ class BearerGapErrorTest {
         CUT_JSON_HTML_QUOTED_AFTER_A_RUN(Place.CUT_JSON, Shape.HTML_QUOTED_AFTER_A_RUN),
     }
 
-    /** The error of a call answered with [text] in [place]. */
+    /** How a JSON writer escapes a string by default. */
+    enum class Writer {
+        /** kotlinx.serialization: control characters as escapes, every other character as it is. */
+        KOTLINX,
+
+        /** Go's encoding/json: `&`, `<` and `>` as escapes too. */
+        GO,
+
+        /** Python's json.dumps (ensure_ascii): every character past printable ASCII as an escape too. */
+        PYTHON,
+        ;
+
+        /** [text] as a JSON string, quotes included. */
+        fun write(text: String): String {
+            val json = JsonPrimitive(text).toString()
+            return when (this) {
+                KOTLINX -> json
+                GO -> json.replace("&", "${BS}u0026").replace("<", "${BS}u003c").replace(">", "${BS}u003e")
+                PYTHON -> json.map { if (it.code > LAST_PRINTABLE) escaped(it) else "$it" }.joinToString("")
+            }
+        }
+    }
+
+    /**
+     * A message whose escapes, as [writer] writes them, read as written put an escape where masking
+     * takes it for the token, or hide the gap before the token; decoded, it shows as [masked].
+     */
+    enum class Escaped(
+        val message: String,
+        val writer: Writer,
+        val masked: String,
+    ) {
+        HTML_QUOTED("upstream: Bearer &quot;$TOKEN&quot; rejected", Writer.GO, "upstream: Bearer ***&quot; rejected"),
+        HTML_APOSTROPHES("upstream: Bearer &#39;$TOKEN&#39; rejected", Writer.GO, "upstream: Bearer ***&#39; rejected"),
+        QUOTED_AFTER_A_RUN(
+            "Bearer Bearer${point(0x200B)}\"$TOKEN\" rejected",
+            Writer.PYTHON,
+            "Bearer ***\" rejected",
+        ),
+        AFTER_A_RUN("Bearer Bearer${point(0x200B)} $TOKEN rejected", Writer.PYTHON, "Bearer *** rejected"),
+        AFTER_A_WORD_ENDING_IN_BEARER(
+            "Bearer forbearer${point(0xA0)} $TOKEN rejected",
+            Writer.PYTHON,
+            "Bearer *** rejected",
+        ),
+        LINE_FEED_BETWEEN_SPACES("Bearer \n $TOKEN rejected", Writer.KOTLINX, "Bearer \n *** rejected"),
+        LINE_FEED_BEFORE_A_QUOTE("Bearer \n\"$TOKEN\" rejected", Writer.KOTLINX, "Bearer \n***\" rejected"),
+        LINE_FEED_BEFORE_AN_HTML_QUOTE(
+            "Bearer \n&quot;$TOKEN&quot; rejected",
+            Writer.KOTLINX,
+            "Bearer \n***&quot; rejected",
+        ),
+        CARRIAGE_RETURN_LINE_FEED("Bearer \r\n $TOKEN rejected", Writer.KOTLINX, "Bearer \r\n *** rejected"),
+    }
+
+    /** The error of a call answered with [text] in [place], written in JSON as [quoted]. */
     private suspend fun failure(
         place: Place,
         text: String,
+        quoted: String = JsonPrimitive(text).toString(),
     ): ModelError {
-        val quoted = JsonPrimitive(text)
         when (place) {
             Place.MESSAGE -> {
                 server.enqueueError(
@@ -221,6 +279,54 @@ class BearerGapErrorTest {
             assertTrue(error.message.orEmpty().contains(Redactor.WITHHELD), "$escape: ${error.message}")
         }
 
+    /**
+     * The same as a JSON writer escapes it, in an error body cut by the read limit and so quoted as
+     * written: masked as written, it would show the token, so the body is not quoted at all.
+     */
+    @ParameterizedTest
+    @EnumSource(Escaped::class)
+    fun `a token after an escape in a cut error body is withheld`(case: Escaped) =
+        runTest {
+            val error = failure(Place.CUT_JSON, case.message, case.writer.write(case.message))
+            val printed = "${error.message}\n${error.stackTraceToString()}"
+            assertFalse(
+                TOKEN in printed || TOKEN in JsonEscapes.lenientDecode(printed),
+                "$case: the error shows the token",
+            )
+            assertTrue(error.message.orEmpty().contains(Redactor.WITHHELD), "$case: ${error.message}")
+        }
+
+    /**
+     * The same message read decoded, in every other place (a redirect target only when it has no line
+     * break, which a header field cannot carry): the token is masked in place and the rest shown.
+     */
+    @ParameterizedTest
+    @EnumSource(Escaped::class)
+    fun `a token after an escape read decoded is masked in place`(case: Escaped) =
+        runTest {
+            val places =
+                Place.entries.filter {
+                    val lineBreak = case.message.any { c -> c == '\n' || c == '\r' }
+                    it != Place.CUT_JSON && (it != Place.REDIRECT || !lineBreak)
+                }
+            val errors = places.map { it to failure(it, case.message, case.writer.write(case.message)) }
+            assertAll(
+                errors.map { (place, error) ->
+                    {
+                        val printed = "${error.message}\n${error.stackTraceToString()}"
+                        assertFalse(
+                            TOKEN in printed || TOKEN in JsonEscapes.lenientDecode(printed),
+                            "$case in $place: the error shows the token",
+                        )
+                        val writtenBack = place == Place.NO_MESSAGE || place == Place.STREAM_NO_MESSAGE
+                        val rewritten = JsonPrimitive(case.masked).toString().removeSurrounding("\"")
+                        val shown = if (writtenBack) rewritten else case.masked
+                        assertTrue(error.message.orEmpty().contains(shown), "$case in $place: ${error.message}")
+                    }
+                },
+            )
+        }
+
     /** A temporary redirect to [target], which may hold characters a header field of addHeader refuses. */
     private fun redirect(target: String): MockResponse =
         MockResponse
@@ -240,6 +346,12 @@ class BearerGapErrorTest {
 
         /** What fills an error body past the read limit (64 KiB), so the read cuts it. */
         val TRACE = "a".repeat(64 * 1024)
+
+        /** The last code point Python's json.dumps writes as it is: `~`. */
+        const val LAST_PRINTABLE = 0x7E
+
+        /** [char] as a JSON escape: a backslash, `u` and four lower-case hex digits. */
+        fun escaped(char: Char): String = "${BS}u" + char.code.toString(16).padStart(4, '0')
 
         fun point(code: Int): String = String(Character.toChars(code))
     }
