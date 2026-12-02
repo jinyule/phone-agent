@@ -188,7 +188,7 @@ class ToolServerWakeLockTest {
         val reasons =
             listOf(
                 Phase.Waiting(WaitReason.USER, PromptId("test-prompt-1")),
-                Phase.Waiting(WaitReason.HANDOFF, PromptId("prompt-2")),
+                Phase.Waiting(WaitReason.HANDOFF, PromptId("test-prompt-2")),
                 Phase.Waiting(WaitReason.LOCK, null),
             )
         val shown =

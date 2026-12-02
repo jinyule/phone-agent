@@ -324,7 +324,6 @@ internal class TaskController(
      * ([StartQuestions.cancel]), as when the user cancels it, unless its session is being made
      * already: its question, if one is asked, is answered [StartOption.CANCEL], and none is asked
      * after the stop, and a command sent after the stop starts the task anew. Otherwise the next
-     * command continues the task.
      * command continues the task. A computer's task is not stopped but paused, whatever the cause:
      * the server stops it and refuses the computer's calls until the user allows them.
      */

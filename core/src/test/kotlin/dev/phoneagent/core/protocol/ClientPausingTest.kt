@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The user on the phone pausing the computer, and allowing it again before the paused run has
  * stopped: the paused task is over, whatever was queued in it never runs, and allowing is not taken
- * back. The orders are those of the review probes of the pause (moved here).
+ * back, whatever the order of pausing, allowing and the run stopping.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClientPausingTest {

@@ -32,8 +32,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The computer's tasks as their server closes: the calls queued are answered at once, nothing queued
- * runs, and [ClientTasks.awaitClosed] returns once the task has ended. The orders of closing and of
- * the connections giving their calls up are those of the review probes of the close (moved here).
+ * runs, and [ClientTasks.awaitClosed] returns once the task has ended, whatever the order of
+ * closing and of the connections giving their calls up.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClientClosingTest {

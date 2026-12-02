@@ -53,8 +53,7 @@ import kotlin.time.Duration.Companion.seconds
  * Each start of the server closing, on virtual time with no socket: the computer's tasks are closed
  * before the connections, the next start waits until the task has ended (or for [SHUTDOWN_MS]), and
  * the slot is served the next start's tasks before it listens. The task's tool is held until
- * released, whatever stops it, as one that does not answer cancelling. Written after the review
- * probe of a restart waiting for its old run (moved here).
+ * released, whatever stops it, as one that does not answer cancelling.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)

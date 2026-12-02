@@ -37,8 +37,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A server closing: when it is over ([ToolServer.awaitClosed]) every coroutine it served in has
- * ended, and every socket it accepted is closed. The cell of a socket accepted as it closes is the
- * review probe of the accept hand-off (moved here).
+ * ended, and every socket it accepted is closed, also one accepted as it closes.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @Suppress("InjectDispatcher") // A blocking accept needs a real thread.

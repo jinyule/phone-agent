@@ -17,8 +17,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The slot once the server that served the computer's tasks closes ([TaskController.serve] with
- * `null`), also when its last run has not stopped yet. The cells follow the review probes of the
- * slot (moved here).
+ * `null`), also when its last run has not stopped yet.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @RunWith(AndroidJUnit4::class)

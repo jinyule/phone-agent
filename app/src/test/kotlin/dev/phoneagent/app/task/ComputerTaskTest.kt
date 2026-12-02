@@ -210,7 +210,7 @@ class ComputerTaskTest {
         runTest {
             val tasks = controller()
             claimed(tasks)
-            val other = FakeRuntime(TaskId("pc-other"))
+            val other = FakeRuntime(TaskId("test-pc-other"))
             external.latest.value = other
             runCurrent()
             assertTrue(tasks.answer(prompt, UserReply.Approve))
@@ -325,8 +325,8 @@ class ComputerTaskTest {
             val run = claimed(tasks)
             run.phase.value = Phase.Done
             runCurrent()
-            val next = FakeTask(id = TaskId("pc-2"))
-            assertTrue(tasks.claim(TaskId("pc-2"), next))
+            val next = FakeTask(id = TaskId("test-pc-2"))
+            assertTrue(tasks.claim(TaskId("test-pc-2"), next))
             assertEquals(listOf(StopCause.USER), run.stops)
             external.latest.value = next.run
             runCurrent()
