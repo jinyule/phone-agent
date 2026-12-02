@@ -226,5 +226,10 @@ class TaskService : Service() {
     }
 }
 
-/** Whether the phone's own task has work: what [TaskService] runs for. */
-private val TaskView.phonesWork: Boolean get() = busy && origin == TaskOrigin.CHAT
+/**
+ * Whether the phone's own task has work: what [TaskService] runs for. A command the phone queued or
+ * handed while a computer's task is still shown (the phone taking the slot back) is the phone's
+ * work, though the view still shows the computer's task.
+ */
+private val TaskView.phonesWork: Boolean
+    get() = starting || queued > 0 || handed > 0 || (busy && origin == TaskOrigin.CHAT)
