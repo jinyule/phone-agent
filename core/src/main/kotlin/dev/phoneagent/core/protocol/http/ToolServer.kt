@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -116,7 +118,9 @@ public class ToolServer internal constructor(
                 CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)),
             )
         listening = started
-        started.scope.launch { accept(started) }
+        // On the server's IO: a socket accepted as the server closes is handed over without a
+        // dispatch to another thread, which a cancelled scope would never make.
+        started.scope.launch(io) { accept(started) }
         return socket.localSocketAddress as InetSocketAddress
     }
 
@@ -140,7 +144,8 @@ public class ToolServer internal constructor(
     }
 
     private suspend fun accept(listening: Listening) {
-        while (true) {
+        // Also stops once the scope is cancelled without a close: no blocking accept after that.
+        while (currentCoroutineContext().isActive) {
             val client = next(listening.socket) ?: break
             when {
                 slots.tryAcquire() -> {

@@ -95,14 +95,71 @@ class ToolServerClosingTest {
                         return accepted
                     }
                 }
+            // The server's scope and its IO on dispatchers of their own, as in the app.
             val lane = StandardTestDispatcher(testScheduler)
+            val io = StandardTestDispatcher(testScheduler)
             val rig = HttpRig(this, ClientRig(this))
-            val host = ToolServer.Host(rig.time, lane, ToolServerEvents()) { listening }
+            val host = ToolServer.Host(rig.time, io, ToolServerEvents()) { listening }
             server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
             server.start(CoroutineScope(lane + SupervisorJob(backgroundScope.coroutineContext.job)))
             runCurrent()
             assertTrue(listening.isClosed)
             assertTrue(accepted.isClosed, "closed by the server")
+        }
+
+    @Test
+    fun `a socket accepted as the server closes is closed, on the server's own threads`() =
+        runBlocking {
+            val accepted = FakeSocket()
+            lateinit var server: ToolServer
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    override fun accept(): Socket {
+                        if (isClosed) throw IOException("test-closed")
+                        server.close()
+                        return accepted
+                    }
+                }
+            // Started in a scope on Dispatchers.IO, its IO on the server host's own view of it.
+            server = HttpRig(scope, ClientRig(scope)).server(bind = { listening })
+            server.start(CoroutineScope(Dispatchers.IO + SupervisorJob(scope.coroutineContext.job)))
+            assertNotNull(withTimeoutOrNull(HOLD_S.seconds) { server.awaitClosed() }, "over")
+            assertTrue(accepted.closed.await(HOLD_S, TimeUnit.SECONDS), "closed by the server")
+        }
+
+    @Test
+    fun `a server whose scope is cancelled accepts no more, and closes what it accepted`() =
+        runTest(timeout = 10.seconds) {
+            val accepted = FakeSocket()
+            var accepts = 0
+            val lane = StandardTestDispatcher(testScheduler)
+            val parent = CoroutineScope(lane + SupervisorJob(backgroundScope.coroutineContext.job))
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    override fun accept(): Socket {
+                        accepts++
+                        if (accepts == 1) {
+                            parent.cancel()
+                            return accepted
+                        }
+                        close()
+                        throw IOException("test-closed")
+                    }
+                }
+            val io = StandardTestDispatcher(testScheduler)
+            val rig = HttpRig(this, ClientRig(this))
+            val host = ToolServer.Host(rig.time, io, ToolServerEvents()) { listening }
+            val server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            server.start(parent)
+            runCurrent()
+            assertTrue(accepted.isClosed, "closed by the server")
+            assertEquals(1, accepts, "no accept once the scope is cancelled")
         }
 
     @Test
@@ -144,6 +201,14 @@ class ToolServerClosingTest {
     /** A client socket that sends nothing and keeps what it is sent. */
     private class FakeSocket : Socket() {
         private val sent = ByteArrayOutputStream()
+
+        /** Counted down once closed. */
+        val closed = CountDownLatch(1)
+
+        override fun close() {
+            super.close()
+            closed.countDown()
+        }
 
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
 
