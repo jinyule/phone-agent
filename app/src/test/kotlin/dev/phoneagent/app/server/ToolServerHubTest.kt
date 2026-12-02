@@ -142,6 +142,17 @@ class ToolServerHubTest {
     }
 
     @Test
+    fun theSameTokenPairedAgainIsServedOnlyByTheNextStart() {
+        pairedAndListening()
+        serving.hold().use {
+            assertEquals(ShellKeys.OK, shell(ShellPairing.METHOD_PAIR, digestOf(TOKEN)).getString(ShellKeys.RESULT))
+            assertEquals("not served by the start of the pairing before", 401, status(TOKEN, port))
+            assertEquals("starting", status(hub).getString(ShellKeys.STATE))
+        }
+        awaitUntil("the pairing is served anew") { status(TOKEN, port) == 200 }
+    }
+
+    @Test
     fun theSettingTurnedOffTakesEffectOnceSavedBeforeTheServerCloses() {
         pairedAndListening()
         serving.hold().use {

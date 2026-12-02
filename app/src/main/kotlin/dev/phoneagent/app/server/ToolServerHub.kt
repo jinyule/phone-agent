@@ -368,7 +368,9 @@ private fun implementation(context: Context): Implementation {
 /**
  * The tokens a server listening for [pairing] takes: [pairing]'s, and only while [store] still has
  * [pairing] and the setting on. A revocation, a new pairing or the setting turned off takes effect
- * on the next request once it is saved, before the server is closed or started anew.
+ * on the next request once it is saved, before the server is closed or started anew. A pairing is
+ * the one saved, not its token: the same token paired again is a new pairing, served only by the
+ * start made for it, so no call lands on a start about to close.
  */
 internal fun verifierFor(
     store: ToolServerStore,
