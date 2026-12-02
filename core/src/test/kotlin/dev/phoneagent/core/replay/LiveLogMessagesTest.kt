@@ -2,13 +2,23 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.ports.AppEntry
+import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.InboxEntry
+import dev.phoneagent.core.session.InboxEntryKind
+import dev.phoneagent.core.session.InboxQueue
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.RequestHeader
 import dev.phoneagent.core.session.ScreenFrame
 import dev.phoneagent.core.session.SessionCodec
 import dev.phoneagent.core.session.SessionEvent
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.StepEnded
+import dev.phoneagent.core.session.StepOutcome
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -227,6 +237,25 @@ class LiveLogMessagesTest {
                             edited(text, reply) { (it as AssistantMessage).copy(attempt = ATTEMPT_MARK.toInt()) }
                         })
                     },
+                TWICE_MARK to
+                    Cell("seq ${OPENED + 2}: a second outcome of an attempt of the step") {
+                        pulled(session = { text ->
+                            firstStep(text) { header ->
+                                val answer = header.reply(TWICE_MARK, interrupted = false)
+                                listOf(answer, answer, StepEnded(1, 1, StepOutcome.COMPLETED))
+                            }
+                        })
+                    },
+                BETWEEN_MARK to
+                    Cell("seq ${OPENED + 3}: the failure of an attempt of the step, with records between it") {
+                        pulled(session = { text ->
+                            firstStep(text) { header ->
+                                val input = InboxSpliced(InboxQueue.NEXT_TURN, removed = 0, added = listOf(followup))
+                                val failed = AssistantAttempt(BETWEEN_MARK.toInt(), ModelErrorKind.NETWORK, "offline")
+                                listOf(header.reply(BETWEEN_MARK, interrupted = true), input, failed)
+                            }
+                        })
+                    },
             )
         val failures = cells.mapValues { (_, cell) -> refused(cell.dir()) }
         val missed =
@@ -239,6 +268,32 @@ class LiveLogMessagesTest {
             }
         assertEquals(emptyMap<Long, String>(), missed.mapValues { (_, failure) -> failure.toString() })
     }
+
+    /** The log [text] up to its first step's request header, seq [OPENED], then the events of [tail]. */
+    private fun firstStep(
+        text: String,
+        tail: (RequestHeader) -> List<SessionEvent>,
+    ): String {
+        val log = SessionCodec().read(text.toByteArray())
+        val opened = log.records.filter { it.seq <= OPENED }
+        val header = opened.last().event as RequestHeader
+        val events = tail(header).mapIndexed { i, event -> SessionRecord(OPENED + 1 + i, 0, event) }
+        return FixtureTexts.canonical(log.copy(records = opened + events))
+    }
+
+    private fun RequestHeader.reply(
+        attempt: Long,
+        interrupted: Boolean,
+    ) = AssistantMessage(
+        attempt.toInt(),
+        provider,
+        model,
+        listOf(Part.Text("好的")),
+        StopReason.END_TURN.takeUnless { interrupted },
+        interrupted = interrupted,
+    )
+
+    private val followup = InboxEntry(InboxEntryKind.FOLLOWUP, listOf(Part.Text("再看看李四")))
 
     /** The refusal [LiveLogSource.load] throws for [dir]. */
     private fun refused(dir: Path): IllegalArgumentException =
@@ -305,10 +360,15 @@ class LiveLogMessagesTest {
         const val KEY = "not-a-real-key"
         val KEYS = listOf(KEY)
 
-        /** A record's seq, an unsupported format version and a reply's attempt, each its own number. */
+        /** A record's seq, an unsupported format version and replies' attempts, each its own number. */
         const val SEQ_MARK = 59_162_407_318L
         const val VERSION_MARK = 761_208_349L
         const val ATTEMPT_MARK = 671_493_827L
+        const val TWICE_MARK = 682_514_937L
+        const val BETWEEN_MARK = 693_725_041L
+
+        /** The seq of observe-tap's first request header, after its first step's start. */
+        const val OPENED = 8L
 
         /** Letters and hyphens, so that it can be a record type too. */
         const val MARK = "synthetic-marker-qz"
