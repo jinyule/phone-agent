@@ -25,6 +25,9 @@ ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putString`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putInt`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putLong`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putConfiguration`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.setShowGTalkServiceStatus`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.Secure.setLocationProviderEnabled`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.NameValueTable.putString`
 ForbiddenMethodCall/secureSettings `android.content.ContentResolver.call`
 ForbiddenMethodCall/secureSettings `android.content.ContentProviderClient.call`

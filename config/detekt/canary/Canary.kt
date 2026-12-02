@@ -77,8 +77,9 @@ internal fun globalWrites(resolver: android.content.ContentResolver): List<Boole
         android.provider.Settings.Global.putFloat(resolver, "adb_wifi_enabled", 1f),
     )
 
-// A system setting needs no grant of its own once the app holds WRITE_SECURE_SETTINGS; the table
-// all three extend writes any of them by its URI.
+// A system setting needs no grant of its own once the app holds WRITE_SECURE_SETTINGS (a
+// configuration is written as system settings too); the table all three extend writes any of them
+// by its URI.
 internal fun otherWrites(resolver: android.content.ContentResolver): List<Boolean> =
     listOf(
         android.provider.Settings.System.putString(resolver, "screen_brightness", "10"),
@@ -86,4 +87,11 @@ internal fun otherWrites(resolver: android.content.ContentResolver): List<Boolea
         android.provider.Settings.System.putLong(resolver, "screen_off_timeout", 1L),
         android.provider.Settings.System.putFloat(resolver, "font_scale", 1f),
         android.provider.Settings.NameValueTable.putString(resolver, "content://settings/secure", "x", "1"),
+        android.provider.Settings.System.putConfiguration(resolver, null),
     )
+
+// The two deprecated writers, which return nothing.
+internal fun deprecatedWrites(resolver: android.content.ContentResolver) {
+    android.provider.Settings.System.setShowGTalkServiceStatus(resolver, true)
+    android.provider.Settings.Secure.setLocationProviderEnabled(resolver, "gps", true)
+}

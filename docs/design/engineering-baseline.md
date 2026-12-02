@@ -51,7 +51,7 @@ phone-agent/
 | 公开 API 必须有 KDoc，写清不明显的契约（前置条件、失败方式、线程/协程语义） | detekt `UndocumentedPublicClass/Function/Property`（仅 core、privileged） |
 | 禁用 `!!` | detekt `UnsafeCallOnNullableType` |
 | 禁用 `GlobalScope`；core 里禁用 `runBlocking` 和 `Thread.sleep`；协程必须结构化 | detekt `GlobalCoroutineUsage`、`ForbiddenMethodCall` |
-| App 拿到 WRITE_SECURE_SETTINGS 以后，只有 `app.setup` 的 `SecureSettings.kt` 能写 `Settings.Secure`、`Settings.Global` 和 `Settings.System`（ADR 2026-11-14-onboarding 决定 3） | detekt `ForbiddenMethodCall/secureSettings`（三张表的各个 `put*`，它们父类 `Settings.NameValueTable` 的 `putString`，`ContentResolver.call` 和 `ContentProviderClient.call`；通用的 `insert/update/delete/bulkInsert/applyBatch` 分不出 URI，加上反射和 JNI，是已知缺口）：查 app 的 main、debug、release 源码，只有 `SecureSettings.kt` 除外；测试照样能布置设置。detekt 只读 Kotlin，`:app:verifyKotlinOnly` 拒绝 app 的 Java 源文件 |
+| App 拿到 WRITE_SECURE_SETTINGS 以后，只有 `app.setup` 的 `SecureSettings.kt` 能写 `Settings.Secure`、`Settings.Global` 和 `Settings.System`（ADR 2026-11-14-onboarding 决定 3） | detekt `ForbiddenMethodCall/secureSettings`（`Settings` 上全部公开的静态写入口：三张表的各个 `put*`、`System.putConfiguration` 和两个已废弃的 `set*`，它们父类 `Settings.NameValueTable` 的 `putString`，`ContentResolver.call` 和 `ContentProviderClient.call`；通用的 `insert/update/delete/bulkInsert/applyBatch` 分不出 URI，加上反射和 JNI，是已知缺口）：查 app 的 main、debug、release 源码，只有 `SecureSettings.kt` 除外；测试照样能布置设置。detekt 只读 Kotlin，`:app:verifyKotlinOnly` 拒绝 app 的 Java 源文件 |
 | 判别分支用 sealed + 穷尽的 `when`，不写 `else` 兜底 | 编译器 + detekt `ElseCaseInsteadOfExhaustiveWhen` |
 | 跨边界的 id 用 `@JvmInline value class`（`TaskId`、`SessionId`、`SnapshotId`、`ToolCallId`），不用裸 `String` | 人工 review；code-review 技能列为必查项 |
 | **只在边界做校验**：模型输出的工具 JSON、配置、文件、Binder/IPC、网络。同进程内有类型的值信任编译器 | 人工 review |

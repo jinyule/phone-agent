@@ -59,7 +59,7 @@ WP15 分三段交付：
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里（D13）。**
-   - `Settings.Secure.put*`、`Settings.Global.put*` 和 `Settings.System.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - `Settings` 上全部公开的静态写入口用 detekt 的 ForbiddenMethodCall 禁掉：`Settings.Secure.put*`、`Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、`Settings.Secure.setLocationProviderEnabled`；只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
      - `Settings.System` 也禁：App 拿到 WRITE_SECURE_SETTINGS 以后，写 system 表不用再另外授权；App 自己用不到它。
      - 三张表共同的父类 `Settings.NameValueTable` 有一个 protected 的静态 `putString`，按 URI 写任何一张表，子类里就能调到，一起禁掉。它只属于设置，按名字禁不会误伤别的 provider。
    - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。

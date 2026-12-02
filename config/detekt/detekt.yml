@@ -49,8 +49,10 @@ style:
   # Once the app holds WRITE_SECURE_SETTINGS, any of its code could change secure settings, and
   # system ones with no grant of their own: only the setup may (design §10.3), and only through
   # SecureSettings.kt (AndroidSecureSettings), the one file exempt. Its tests set the settings up
-  # as the system would. Forbidden: the put methods of Settings.Secure, Global and System, the
-  # protected putString of the table all three extend, and the settings provider's own call, on a
+  # as the system would. Forbidden: every public static method of Settings that writes (the put
+  # methods of Settings.Secure, Global and System, System.putConfiguration, and the deprecated
+  # System.setShowGTalkServiceStatus and Secure.setLocationProviderEnabled), the protected
+  # putString of the table all three extend, and the settings provider's own call, on a
   # ContentResolver and on a ContentProviderClient, for any authority. detekt reads only Kotlin:
   # :app:verifyKotlinOnly rejects any Java source under app/src. Known gap: the generic provider
   # methods (insert, update, delete, bulkInsert, applyBatch, on either) are not forbidden, as this
@@ -86,6 +88,12 @@ style:
         reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
       - value: 'android.provider.Settings.System.putFloat'
         reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.System.putConfiguration'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.System.setShowGTalkServiceStatus'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.Secure.setLocationProviderEnabled'
+        reason: 'Only SecureSettings.kt in app.setup writes secure settings.'
       - value: 'android.provider.Settings.NameValueTable.putString'
         reason: 'Secure, global and system settings are written through this table too; only SecureSettings.kt writes settings.'
       - value: 'android.content.ContentResolver.call'

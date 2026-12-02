@@ -16,6 +16,10 @@ public class Settings {
 
         public fun putFloat(resolver: Any?, name: String, value: Float): Boolean =
             resolver != null && value > name.length
+
+        public fun setLocationProviderEnabled(resolver: Any?, provider: String, enabled: Boolean) {
+            check(resolver != null || provider.isEmpty() || !enabled)
+        }
     }
 
     public object Global {
@@ -44,6 +48,12 @@ public class Settings {
 
         public fun putFloat(resolver: Any?, name: String, value: Float): Boolean =
             resolver != null && value > name.length
+
+        public fun putConfiguration(resolver: Any?, config: Any?): Boolean = resolver != config
+
+        public fun setShowGTalkServiceStatus(resolver: Any?, show: Boolean) {
+            check(resolver != null || !show)
+        }
     }
 
     // The platform's is a class with a protected static method, reached from a subclass; an object
