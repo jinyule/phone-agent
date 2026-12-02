@@ -50,6 +50,12 @@ internal class PairingNotifier(
     /** Guarded by this: the reply was taken back ([withdraw], [paired]), and no ask was posted since. */
     private var takenBack = false
 
+    /**
+     * Guarded by this: a reply was sent from the notification ([replied]), which the system shows
+     * in it until it is posted again; the next post posts even what is up.
+     */
+    private var replyShown = false
+
     /** One notification as posted; equal ones are not posted again. */
     private sealed interface Shown {
         data class Ask(
@@ -90,7 +96,7 @@ internal class PairingNotifier(
 
     @Synchronized
     override fun replied() {
-        shown = null
+        replyShown = true
     }
 
     override fun available(): Boolean = pairingNotificationShows(manager)
@@ -115,7 +121,7 @@ internal class PairingNotifier(
 
     @Synchronized
     private fun post(next: Shown) {
-        if (next != shown) show(next)
+        if (replyShown || next != shown) show(next)
     }
 
     /** Posts [next], also when it is up already. */
@@ -132,6 +138,7 @@ internal class PairingNotifier(
         @Suppress("MissingPermission") // Checked just above; without it the user pairs in the app.
         manager.notify(NotificationIds.PAIRING, notification(next))
         shown = next
+        replyShown = false
         if (next is Shown.Ask) takenBack = false
     }
 

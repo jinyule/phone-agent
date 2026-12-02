@@ -12,12 +12,14 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -27,6 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Around the end of a search, with the notification as the system gets it: once a search ended,
@@ -319,6 +322,48 @@ class PairingSearchEndTest {
             search.stop()
         }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun `a late reply another pairing came before leaves the next search's ask to go on as the search does`() =
+        runTest {
+            var tries = 0
+            answer = {
+                tries++
+                PairingOutcome.PAIRED
+            }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            val scheduled = ArrayDeque<Runnable>()
+            val later =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        scheduled.addLast(block)
+                    }
+                }
+            // Replied to the first search's ask; its coroutine runs once a code typed in the app paired and
+            // a new search asks.
+            PairingFlow(pairing, notifier, CoroutineScope(later), BUDGET_MS).reply(code.digits) {}
+            assertEquals(null, pairing.submit(code, PORT))
+            flow.start()
+            runCurrent()
+            repeat(LATE_STEPS) { scheduled.removeFirstOrNull()?.run() }
+            check(scheduled.isEmpty()) { "work left on the late reply" }
+            val asked = displayed()
+
+            advanceTimeBy(WINDOW_MS / 2)
+            flow.touch()
+            runCurrent()
+
+            assertEquals(
+                listOf(1, true, context.getString(R.string.pairing_ask_title), true, WINDOW_MS),
+                listOf(tries, search.searching, title(), displayed() !== asked, displayed()?.timeoutAfter),
+            )
+            search.stop()
+        }
+
     private fun title(): String? = displayed()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
     /** A stop of [search] on another thread, once it ended or waits for a lock. */
@@ -340,5 +385,6 @@ class PairingSearchEndTest {
         const val WINDOW_MS = 600_000L
         const val WAIT_MS = 5_000L
         const val BUDGET_MS = 8_000L
+        const val LATE_STEPS = 8
     }
 }
