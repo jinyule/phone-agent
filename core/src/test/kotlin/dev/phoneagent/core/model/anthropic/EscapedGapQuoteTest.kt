@@ -53,6 +53,9 @@ class EscapedGapQuoteTest {
 
         /** An escaped quote before a space opens a token once decoded; as written, it is the token. */
         ESCAPED_QUOTE_BEFORE_A_SPACE("Bearer ${BS}u0022 $TOKEN${BS}u0022 rejected"),
+
+        /** The token after the escape also shown before `Bearer`: that one does not cover it. */
+        TOKEN_ALSO_SHOWN_BEFORE_BEARER("key $TOKEN rejected: Bearer ${BS}n $TOKEN"),
     }
 
     @ParameterizedTest

@@ -28,6 +28,9 @@ class ShowsNoMoreTest {
         /** In the same run of [ideal], the next run is searched after the last one, not over it. */
         SAME_RUN_AFTER_THE_LAST_ONE("ab***ab", "ab", false),
 
+        /** And after the whole of the last one, not inside it: `ab` and `ba` overlap in `aba`. */
+        NOT_INSIDE_THE_LAST_ONE("ab***ba", "aba", false),
+
         /** Found after a partial match whose end is a start of the run: `""x` in `"""x`. */
         AFTER_A_PARTIAL_MATCH("***\"\"x", "***\"\"\"x", true),
 
