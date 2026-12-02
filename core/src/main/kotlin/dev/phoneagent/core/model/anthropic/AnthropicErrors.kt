@@ -126,7 +126,9 @@ internal data class AnthropicError(
          * error event, which has no text of its own to quote, takes it for a string ([whole]). Only
          * `true`, `false`, `null` and numbers are values, a number as kotlinx's own serializer reads
          * a literal it writes back: one that toDoubleOrNull reads (toLongOrNull and toULongOrNull,
-         * which it tries first, read a part of those).
+         * which it tries first, read a part of those). So `NaN`, `Infinity`, `1e400`, `1f` and `0x1p0`
+         * are numbers too, written back as they are: none is a credential shape, and the request's
+         * own secrets are masked in their exact forms ([Redactor.exact]) all the same.
          */
         private fun JsonPrimitive.isBareText(): Boolean =
             !isString && content !in JSON_WORDS && content.toDoubleOrNull() == null
