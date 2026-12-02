@@ -1,5 +1,6 @@
 package dev.phoneagent.app.service
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -11,7 +12,12 @@ import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.WaitReason
+import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.ports.HandoffKind
+import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +86,13 @@ class TaskServiceTakeoverTest {
 
     private fun lockHeld() = ShadowPowerManager.getLatestWakeLock()?.isHeld == true
 
+    private fun handoffNotices() =
+        shadowOf(context.getSystemService(NotificationManager::class.java))
+            .allNotifications
+            .filter { it.channelId == HANDOFF_CHANNEL }
+
+    private fun stopAction() = Intent(context, TaskService::class.java).setAction(TaskService.ACTION_STOP)
+
     @Test
     fun aCommandAfterTheComputersTaskIsDoneKeepsTheServiceAndItsLock() {
         computerShown(Phase.Done)
@@ -125,5 +138,34 @@ class TaskServiceTakeoverTest {
         computerStops()
         assertEquals("the queued command dropped", emptyList<String>(), phone.run.followups)
         assertFalse(lockHeld())
+    }
+
+    @Test
+    fun theComputersHandoffIsNotTheServicesToNotifyWhileThePhoneTakesTheSlotBack() {
+        val prompt = PromptId("test-handoff")
+        computerShown(Phase.Running(1, 1))
+        computer.append(HandoffStarted(prompt, HandoffKind.LOGIN, "do step", ToolCallId("test-call-1")))
+        computer.run.phase.value = Phase.Waiting(WaitReason.HANDOFF, prompt)
+        idle()
+        commandDuringTakeover()
+        assertEquals("no handoff notice for the computer's task", emptyList<Any>(), handoffNotices())
+    }
+
+    @Test
+    fun aStopWhileTheComputersTaskWorksAndThePhoneHasNoCommandPausesNothing() {
+        computerShown(Phase.Running(1, 1))
+        server.working.value = true
+        idle()
+        started(stopAction())
+        assertEquals("the computer's task not paused", 0, server.pauses)
+    }
+
+    @Test
+    fun aStopWhileTheCommandWaitsDropsTheCommand() {
+        computerShown(Phase.Running(1, 1))
+        commandDuringTakeover()
+        started(stopAction())
+        computerStops()
+        assertEquals("the queued command dropped", emptyList<String>(), phone.run.followups)
     }
 }
