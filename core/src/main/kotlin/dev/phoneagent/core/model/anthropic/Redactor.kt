@@ -29,7 +29,7 @@ import java.util.IdentityHashMap
  * whole ([guard], [EchoGuard]).
  *
  * A copy of the OpenAI adapters' redactor: capabilities may not use each other's code (package
- * rules), so the two are kept in step by hand; [reach] and [openEnd] match WP03's.
+ * rules), so the two are kept in step by hand, [reach] and [openEnd] included.
  */
 internal class Redactor(
     secrets: Iterable<String>,
@@ -76,7 +76,7 @@ internal class Redactor(
      * masked in place and `Bearer …` masks only the token after it. That too is withheld when the
      * lenient decoding of what it shows changes it and then shows a token after `Bearer` that masking
      * left: the gap before it was written as an escape (`Bearer\tx`), as a body cut by the read limit
-     * is quoted as written. The OpenAI adapters' rule, word for word (WP03).
+     * is quoted as written. The OpenAI adapters' rule, word for word.
      */
     fun quote(raw: String): String {
         val masked = exact(raw)
