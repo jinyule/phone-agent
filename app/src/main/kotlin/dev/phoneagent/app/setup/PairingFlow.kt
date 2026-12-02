@@ -109,9 +109,10 @@ internal class PairingFlow(
      * again at once, unless that reply was taken back since ([PairingNotices.ask]). A code is sent
      * now, as this is called: once its submit's turn comes ([Pairing.submit]) it replaces the
      * notification, then says it paired or, while a search runs, asks again with why not
-     * ([Pairing.askIfSearching]). A code another one paired before is not tried, and posts nothing
-     * more: that pairing's notices are up. [done] is called once that is over, or after
-     * [replyBudgetMs] at most (a receiver's time is short): the pairing goes on.
+     * ([replyNotices]; under the locks its submit holds, so a start or the next submit comes after
+     * it). A code another one paired before is not tried, and posts nothing more: that pairing's
+     * notices are up. [done] is called once that is over, or after [replyBudgetMs] at most (a
+     * receiver's time is short): the pairing goes on.
      */
     fun reply(
         typed: CharSequence,
@@ -125,17 +126,7 @@ internal class PairingFlow(
                 if (code == null) {
                     notices.ask(problem = null, invalid = true)
                 } else {
-                    var accepted = false
-                    val problem =
-                        pairing.submit(code, port = null, after) {
-                            accepted = true
-                            notices.pairing()
-                        }
-                    when {
-                        !accepted -> Unit
-                        problem == null -> notices.paired()
-                        else -> pairing.askIfSearching { kept -> notices.ask(kept, invalid = false) }
-                    }
+                    pairing.submit(code, port = null, after, replyNotices)
                 }
             }
         scope.launch {
@@ -146,6 +137,19 @@ internal class PairingFlow(
             }
         }
     }
+
+    /**
+     * How a code replied to the notification shows there as its submit goes ([SubmitListener]):
+     * pairing, paired, or asked for again with why not.
+     */
+    private val replyNotices =
+        object : SubmitListener {
+            override fun accepted() = notices.pairing()
+
+            override fun paired() = notices.paired()
+
+            override fun failed(problem: PairingProblem?) = notices.ask(problem, invalid = false)
+        }
 
     /**
      * [code] typed in the app, with the [port] the user typed or `null`; sent now, as this is

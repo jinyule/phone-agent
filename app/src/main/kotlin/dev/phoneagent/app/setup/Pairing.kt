@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -70,6 +71,28 @@ internal fun interface PairingClient {
         port: Int,
         code: PairingDigits,
     ): PairingOutcome
+}
+
+/**
+ * What a [Pairing.submit] tells the one who sent it, each under a lock as it says: none may suspend
+ * or wait for another thread. Lock order: the submits', the search's, then whatever these take.
+ */
+internal interface SubmitListener {
+    /** It is this submit's turn, before it tries; under the submits' lock. */
+    fun accepted() {}
+
+    /**
+     * It paired: under the search's lock, once the search stopped and the stage is IDLE, so a
+     * [Pairing.start] comes wholly after it.
+     */
+    fun paired() {}
+
+    /**
+     * It did not pair, or did not end (cancelled, or an [Error] went through), and the search runs:
+     * under the search's lock, as the stage is written SEARCHING with [problem], so the next submit
+     * comes after it. Not called with no search.
+     */
+    fun failed(problem: PairingProblem?) {}
 }
 
 /** The last [PairingProblem], kept across processes (design §2.4: `last_pairing_failure`). */
@@ -183,22 +206,24 @@ internal class Pairing(
      * Pairs [code] with the dialog at [port], or, for `null`, at the port the search found or
      * finds within its wait. `null` when it paired, or when another submit paired since [after]
      * (the [pairings] the caller took as the code was sent): then nothing is tried, searched for
-     * or changed, and [accepted] is not called. Else [accepted] is, once it is this submit's turn
-     * and before it tries; then the problem, which [state] shows too. A try that is cancelled, or
-     * that throws an [Error] (one the client lets out, such as a class the ROM lacks), leaves the
-     * stage where the search stands, and that goes on to the caller; nothing is kept in [note] for
-     * it. Paired, the search's end and the stage IDLE are written under the search's lock: a
-     * [start] comes wholly before them (its search ends with this one) or wholly after (a new one).
+     * or changed, and [listener] hears nothing. Else it hears [SubmitListener.accepted] once it is
+     * this submit's turn and before it tries; then the problem, which [state] shows too. A try
+     * that is cancelled, or that throws an [Error] (one the client lets out, such as a class the
+     * ROM lacks), leaves the stage where the search stands, and that goes on to the caller; nothing
+     * is kept in [note] for it. Paired, the search's end and the stage IDLE are written under the
+     * search's lock: a [start] comes wholly before them (its search ends with this one) or wholly
+     * after (a new one). [successes] counts it before any of that shows: a code sent once the
+     * pairing shows as done is sent after it, and is tried.
      */
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
         after: Int = successes,
-        accepted: () -> Unit = {},
+        listener: SubmitListener = SILENT,
     ): PairingProblem? =
         oneAtATime.withLock {
             if (successes != after) return@withLock null
-            accepted()
+            listener.accepted()
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
             var ended = false
             val problem =
@@ -206,7 +231,7 @@ internal class Pairing(
                     tried(code, port).also { ended = true }
                 } finally {
                     // Cancelled, or an Error went through: this try did not end, and none is under way any more.
-                    if (!ended) endStage { copy(stage = it) }
+                    if (!ended) endStage(listener) { copy(stage = it) }
                 }
             if (problem == null) {
                 successes++
@@ -215,11 +240,12 @@ internal class Pairing(
                     search.stop()
                     beforeStageWrite()
                     current.value = PairingState.IDLE
+                    listener.paired()
                 }
                 paired()
             } else {
                 note.write(problem)
-                endStage { copy(stage = it, problem = problem) }
+                endStage(listener) { copy(stage = it, problem = problem) }
             }
             problem
         }
@@ -240,17 +266,22 @@ internal class Pairing(
         }
 
     /**
-     * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write].
-     * The search's state is read and the stage written under the search's lock
-     * ([PairingSearch.whileSearching]), which its end takes to call [searchEnded]: an end before
-     * the write reads as no search; one after it finds SEARCHING, and [searchEnded] makes it IDLE.
-     * Lock order: the search's, then [current]'s, whose update calls no collector.
+     * Writes where a [submit] that did not pair leaves the search, searching or idle, with [write],
+     * and tells [listener] it failed while searching. The search's state is read and the stage
+     * written under the search's lock ([PairingSearch.whileSearching]), which its end takes to call
+     * [searchEnded]: an end before the write reads as no search; one after it finds SEARCHING, and
+     * [searchEnded] makes it IDLE. Lock order: the search's, then [current]'s, whose update calls no
+     * collector.
      */
-    private fun endStage(write: PairingState.(PairingStage) -> PairingState) {
+    private fun endStage(
+        listener: SubmitListener,
+        write: PairingState.(PairingStage) -> PairingState,
+    ) {
         search.whileSearching { searching ->
             val stage = if (searching) PairingStage.SEARCHING else PairingStage.IDLE
             beforeStageWrite()
-            current.update { it.write(stage) }
+            val now = current.updateAndGet { it.write(stage) }
+            if (searching) listener.failed(now.problem)
         }
     }
 
@@ -282,3 +313,6 @@ internal fun problemOf(outcome: PairingOutcome): PairingProblem? =
     }
 
 private const val TAG = "PhoneAgentSetup"
+
+/** Hears nothing: a submit from the app, whose page shows how it ended. */
+private val SILENT = object : SubmitListener {}

@@ -144,7 +144,7 @@ class PairingErrorTest {
         }
 
     @Test(timeout = TIMEOUT_MS)
-    fun `a reply the client answers with an error ends in time, and the next code pairs`() =
+    fun `a reply the client answers with an error asks again, ends in time, and the next code pairs`() =
         runTest {
             val flow = flow()
             flow.start()
@@ -176,7 +176,7 @@ class PairingErrorTest {
                         afterError,
                         listOf(
                             listOf(NoClassDefFoundError::class.java.name),
-                            listOf("replied", "pairing"),
+                            listOf("replied", "pairing", "ask(null, false)"),
                             1,
                             PairingStage.SEARCHING,
                         ),
@@ -185,7 +185,7 @@ class PairingErrorTest {
                     Triple(
                         "the next code",
                         listOf(shown.toList(), done, pairing.state.value),
-                        listOf(listOf("replied", "pairing", "withdraw", "launches", "paired"), 2, PairingState.IDLE),
+                        listOf(listOf("replied", "pairing", "withdraw", "paired", "launches"), 2, PairingState.IDLE),
                     ),
                 ),
             )

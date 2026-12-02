@@ -12,8 +12,11 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.PairingOutcome
 import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -258,6 +262,64 @@ class PairingSearchEndTest {
             assertEquals(false, shadowOf(checkNotNull(displayed()).actions.single().actionIntent).isCanceled)
             search.stop()
         }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `pair tapped as a replied code's pairing writes its end asks after the paired notice`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            val taps = mutableListOf<Thread>()
+            onStageWrite = {
+                onStageWrite = {}
+                // "Pair" on another IO thread, as the pairing stopped the search and has not written IDLE.
+                taps += waited(thread { pairing.start { notifier.ask(problem = null, invalid = false) } })
+            }
+            // The tap's search asked before the pairing's caller goes on.
+            onPaired = { taps.single().join(TIMEOUT_MS) }
+
+            flow.reply(code.digits) {}
+            runCurrent()
+
+            assertEquals(
+                listOf(true, PairingStage.SEARCHING, context.getString(R.string.pairing_ask_title), false),
+                listOf(search.searching, pairing.state.value.stage, title(), reply()?.let { shadowOf(it).isCanceled }),
+            )
+            search.stop()
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a replied code that fails asks again before a code typed in the app meanwhile takes its turn`() =
+        runTest {
+            val answers = ArrayDeque(List(2) { CompletableDeferred<PairingOutcome>() })
+            val (replied, typed) = answers.toList()
+            answer = { answers.removeFirst().await() }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            flow.reply(code.digits) {}
+            runCurrent()
+            // The app's submit on a thread that runs it once it may, before the reply's coroutine goes on.
+            val app = CoroutineScope(Executor(Runnable::run).asCoroutineDispatcher())
+            app.launch { pairing.submit(code, PORT) }
+
+            replied.complete(PairingOutcome.UNREACHABLE)
+            runCurrent()
+            val whileTyped = listOf(pairing.state.value.stage, title(), displayed()?.actions?.size)
+            typed.complete(PairingOutcome.UNREACHABLE)
+            runCurrent()
+            val afterBoth = listOf(search.searching, pairing.state.value.stage, title(), displayed()?.actions?.size)
+
+            val asking = listOf(context.getString(R.string.pairing_ask_title), 1)
+            assertEquals(
+                listOf(listOf(PairingStage.PAIRING) + asking, listOf(true, PairingStage.SEARCHING) + asking),
+                listOf(whileTyped, afterBoth),
+            )
+            search.stop()
+        }
+
+    private fun title(): String? = displayed()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
     /** A stop of [search] on another thread, once it ended or waits for a lock. */
     private fun stopping(): Thread = waited(thread { search.stop() })
