@@ -59,13 +59,16 @@ WP15 分三段交付：
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里（D13）。**
-   - `Settings.Secure.put*` 和 `Settings.Global.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - `Settings.Secure.put*`、`Settings.Global.put*` 和 `Settings.System.put*` 用 detekt 的 ForbiddenMethodCall 禁掉，只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+     - `Settings.System` 也禁：App 拿到 WRITE_SECURE_SETTINGS 以后，写 system 表不用再另外授权；App 自己用不到它。
+     - 三张表共同的父类 `Settings.NameValueTable` 有一个 protected 的静态 `putString`，按 URI 写任何一张表，子类里就能调到，一起禁掉。它只属于设置，按名字禁不会误伤别的 provider。
    - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。
-   - 已知缺口：通用的 provider 方法（`insert`、`update`、`delete`、`bulkInsert`、`applyBatch`，`ContentResolver` 和 `ContentProviderClient` 上的都算）没禁。规则按方法名匹配，分不出写的是不是设置的 URI。经反射的调用也拦不住。这两类只能靠评审。
+   - detekt 只读 Kotlin，所以 app 不许有 Java 源文件：`:app:verifyKotlinOnly`（在 `check` 里）拒绝 `app/src` 下任何 `.java`。AIDL 生成的 Java 在 `build` 下，不受影响。
+   - 已知缺口：通用的 provider 方法（`insert`、`update`、`delete`、`bulkInsert`、`applyBatch`，`ContentResolver` 和 `ContentProviderClient` 上的都算）没禁。规则按方法名匹配，分不出写的是不是设置的 URI。运行时按名字的调用（反射、JNI）也拦不住。这两类只能靠评审。
    - `APP_CLASS_BOUNDARIES` 规定：
      - `app.setup` 可以引用 `app.adb`，但不直接引用 `core.adb`；
      - 来自 `app.setup` 及其子包以外的引用，只能是设置的界面（`ui.setup`）、`MainActivity`，以及之后登记的启动点；
-     - 来自 `ui.setup` 及其子包以外的引用，只能是 `MainActivity`。类边界按类名认这三个类，连同它们的嵌套类：`MainActivity`、`MainActivityKt`，以及 Compose 放不捕获变量的 lambda 的 `ComposableSingletons$MainActivityKt`。这些名字只能来自 `MainActivity.kt`：别的文件不能用 `@file:JvmName`、Java 源文件或者反引号名字去取，这一点由评审把关。`MainActivity.kt` 里另外声明的类不算，它们引用 `ui.setup` 会被拒。
+     - 来自 `ui.setup` 及其子包以外的引用，只能是 `MainActivity`。类边界按类名认这三个类，连同它们的嵌套类：`MainActivity`、`MainActivityKt`，以及 Compose 放不捕获变量的 lambda 的 `ComposableSingletons$MainActivityKt`。这些名字只能来自 `MainActivity.kt`：别的文件不能用 `@file:JvmName` 或者反引号名字去取，这一点由评审把关；Java 源文件由 `:app:verifyKotlinOnly` 拒绝。`MainActivity.kt` 里另外声明的类不算，它们引用 `ui.setup` 会被拒。
    - 所以工具和 agent 不能按名字引用写设置的能力：直接引用不行，经过 `ui.setup` 的类中转也不行。
    - `MainActivity` 是最后一个中转点。谁都可以引用它（`TaskService` 的通知要打开它），类边界也管不到单个类被谁引用。所以 `MainActivity.kt` 里的声明由评审把关（code-review 必查项），上面三个类都算在内：
      - 生命周期方法（`onCreate` 这类由系统调用的 override）可以装配界面，设置页也在内；

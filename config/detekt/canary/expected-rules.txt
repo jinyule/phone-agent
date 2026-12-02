@@ -21,5 +21,10 @@ ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putString`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putInt`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putLong`
 ForbiddenMethodCall/secureSettings `android.provider.Settings.Global.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putString`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putInt`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putLong`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.System.putFloat`
+ForbiddenMethodCall/secureSettings `android.provider.Settings.NameValueTable.putString`
 ForbiddenMethodCall/secureSettings `android.content.ContentResolver.call`
 ForbiddenMethodCall/secureSettings `android.content.ContentProviderClient.call`

@@ -46,14 +46,17 @@ style:
         reason: 'core has no stdout; record a session event or use the logger port.'
       - value: 'kotlin.io.println'
         reason: 'core has no stdout; record a session event or use the logger port.'
-  # Once the app holds WRITE_SECURE_SETTINGS, any of its code could change secure settings: only
-  # the setup may (design §10.3), and only through SecureSettings.kt (AndroidSecureSettings), the
-  # one file exempt. Its tests set the settings up as the system would. The settings provider's
-  # own call is forbidden too, on a ContentResolver and on a ContentProviderClient, for any
-  # authority. Known gap: the generic provider methods (insert, update, delete, bulkInsert,
-  # applyBatch, on either) are not, as this rule matches a method's name and cannot tell a
-  # settings URI from another provider's (ADR 2026-11-14-onboarding, decision 3); nor is a call
-  # made by reflection. canary/expected-rules.txt lists each method on its own.
+  # Once the app holds WRITE_SECURE_SETTINGS, any of its code could change secure settings, and
+  # system ones with no grant of their own: only the setup may (design §10.3), and only through
+  # SecureSettings.kt (AndroidSecureSettings), the one file exempt. Its tests set the settings up
+  # as the system would. Forbidden: the put methods of Settings.Secure, Global and System, the
+  # protected putString of the table all three extend, and the settings provider's own call, on a
+  # ContentResolver and on a ContentProviderClient, for any authority. detekt reads only Kotlin:
+  # :app:verifyKotlinOnly rejects any Java source under app/src. Known gap: the generic provider
+  # methods (insert, update, delete, bulkInsert, applyBatch, on either) are not forbidden, as this
+  # rule matches a method's name and cannot tell a settings URI from another provider's (ADR
+  # 2026-11-14-onboarding, decision 3); nor is a call made by name at run time (reflection, JNI).
+  # canary/expected-rules.txt lists each method on its own.
   ForbiddenMethodCall/secureSettings:
     active: true
     includes: ['**/app/src/main/**', '**/app/src/debug/**', '**/app/src/release/**', '**/config/detekt/canary/**']
@@ -75,6 +78,16 @@ style:
         reason: 'Only SecureSettings.kt in app.setup writes global settings.'
       - value: 'android.provider.Settings.Global.putFloat'
         reason: 'Only SecureSettings.kt in app.setup writes global settings.'
+      - value: 'android.provider.Settings.System.putString'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.System.putInt'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.System.putLong'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.System.putFloat'
+        reason: 'Only SecureSettings.kt in app.setup writes settings, system ones too.'
+      - value: 'android.provider.Settings.NameValueTable.putString'
+        reason: 'Secure, global and system settings are written through this table too; only SecureSettings.kt writes settings.'
       - value: 'android.content.ContentResolver.call'
         reason: 'The settings provider is written through call; only SecureSettings.kt writes settings.'
       - value: 'android.content.ContentProviderClient.call'
