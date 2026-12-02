@@ -392,6 +392,7 @@ class LiveLogRequestsTest {
             )
         val cleared = InboxSpliced(InboxQueue.NEXT_STEP, removed = 1)
         val ended = "the step ended before its last request got anything back; $UNPLACED"
+        val stopWithSteer = arrayOf(spliced, cleared, prefix(2), *stopped())
         val cells =
             mapOf(
                 "a stop after the steer's cut" to
@@ -409,6 +410,10 @@ class LiveLogRequestsTest {
                 "a stop after a steer's cut of a retry, its clear after the retry's reply" to (
                     stepWith(header, failure(1), retry(2), spliced, prefix(2), cleared, *stopped()) to
                         listOf("seq 16: $STEERING")
+                ),
+                "a steer in a retry's backoff taken, then a stop with a steer in the next attempt" to (
+                    stepWith(header, failure(1), retry(2), spliced, cleared, steer, *stopWithSteer) to
+                        listOf("seq 19: $STEERING")
                 ),
             )
         assertEquals(cells.mapValues { it.value.second }, cells.mapValues { LiveLogSource.refusals(it.value.first) })

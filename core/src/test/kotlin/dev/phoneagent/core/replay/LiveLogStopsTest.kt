@@ -29,6 +29,8 @@ import dev.phoneagent.core.session.StepEnded
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TaskStopped
+import dev.phoneagent.core.session.UserMessage
+import dev.phoneagent.core.session.UserMessageKind
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import kotlinx.coroutines.CompletableDeferred
@@ -363,6 +365,30 @@ class LiveLogStopsTest {
         val ended = seqOf(log) { it is StepEnded }
         val dir = pulled(log)
         assertEquals("${LiveLogSource.NOT_IMPORTED}: seq $ended: $ENDED", refusal(dir))
+    }
+
+    @Test
+    fun `a steer taken in a retry's backoff, then a steer and a stop in the next attempt, is the steer's cut`() {
+        lateinit var log: SessionLog
+        runTest(timeout = 30.seconds) {
+            val model = FakeChatModel(scenario.model).fails(ModelError.RateLimited(30_000), "我先").hangs("再看")
+            val inBackoff: suspend () -> Unit = {
+                model.awaitStarted(1)
+                testScheduler.runCurrent()
+            }
+            log =
+                run(model, ready = inBackoff) { runtime ->
+                    model.awaitStarted(2)
+                    runtime.steer(input("算了，看看李四"))
+                    runtime.stop(StopCause.USER)
+                }
+        }
+        val retry = seqOf(log) { it is RequestRetry }
+        val taken = seqOf(log) { it is UserMessage && it.kind == UserMessageKind.USER }
+        val steer = seqOf(log) { it is InboxSpliced && it.added.any { e -> e.kind == InboxEntryKind.STEER } }
+        assertTrue(retry < taken && taken < steer, "the first steer was taken after the retry, before the second")
+        val dir = pulled(log)
+        assertEquals("${LiveLogSource.NOT_IMPORTED}: seq ${seqOf(log) { it is TaskStopped }}: $CUT", refusal(dir))
     }
 
     private companion object {
