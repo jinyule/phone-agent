@@ -327,6 +327,30 @@ class BearerGapErrorTest {
             )
         }
 
+    /**
+     * A member value written without quotes that is no JSON value (a bare literal): an error body
+     * that holds one is not JSON and is quoted as written, a stream's error event takes it for a
+     * string. Either way the token after `Bearer` and the key are masked.
+     */
+    @ParameterizedTest
+    @EnumSource(Place::class, names = ["MESSAGE", "NO_MESSAGE", "STREAM_MESSAGE", "STREAM_NO_MESSAGE"])
+    fun `a bare literal in an error is masked`(place: Place) =
+        runTest {
+            val bearer = "Bearer${point(0xA0)}$TOKEN"
+            val key = "sk-" + "FAKE".repeat(4) + "0042"
+            val errors = listOf(bearer, key).map { it to failure(place, it, quoted = it) }
+            assertAll(
+                errors.map { (literal, error) ->
+                    {
+                        val printed = "${error.message}\n${error.stackTraceToString()}"
+                        assertFalse(TOKEN in printed || key in printed, "$place, $literal: ${error.message}")
+                        val masked = if (literal == bearer) "Bearer${point(0xA0)}***" else "***"
+                        assertTrue(error.message.orEmpty().contains(masked), "$place, $literal: ${error.message}")
+                    }
+                },
+            )
+        }
+
     /** A temporary redirect to [target], which may hold characters a header field of addHeader refuses. */
     private fun redirect(target: String): MockResponse =
         MockResponse

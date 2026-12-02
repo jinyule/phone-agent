@@ -32,11 +32,15 @@ internal data class ProviderError(
     companion object {
         private const val DETAIL_LIMIT = 500
 
+        /** The bare literals that are JSON values besides numbers. */
+        private val JSON_WORDS = setOf("true", "false", "null")
+
         /**
          * Parses an error body, read with the request's secrets masked in their exact forms
          * ([HttpReply.maskedText]). It is parsed before anything else is masked, so what the server
-         * wrote is checked decoded ([of]); a body that is not JSON becomes its own message as
-         * [Redactor.quote] shows it, and JSON that is not an error object as [whole] shows it.
+         * wrote is checked decoded ([of]); a body that is not JSON (a bare literal that is no JSON
+         * value included, [holdsBareText]) becomes its own message as [Redactor.quote] shows it, and
+         * JSON that is not an error object as [whole] shows it.
          */
         fun parse(
             body: String,
@@ -53,7 +57,11 @@ internal data class ProviderError(
                 }
             // Gemini's compatibility layer wraps the error object in an array.
             val obj = (if (root is JsonArray) root.firstOrNull() else root) as? JsonObject
-            return obj?.let { of(it, redactor) } ?: ProviderError(whole(root, redactor), null, null, null)
+            return when {
+                root.holdsBareText() -> ProviderError(redactor.quote(clean.trim()), null, null, null)
+                obj != null -> of(obj, redactor)
+                else -> ProviderError(whole(root, redactor), null, null, null)
+            }
         }
 
         /**
@@ -113,20 +121,41 @@ internal data class ProviderError(
 
         /**
          * This element with each string in it (member names and string values, at any depth) masked
-         * as [Redactor.text] masks decoded text. Members whose names mask alike are kept as one, the
-         * later value: it only shows less.
+         * as [Redactor.text] masks decoded text, a bare literal that is no JSON value ([isBareText])
+         * as a string, written back quoted. Members whose names mask alike are kept as one, the later
+         * value: it only shows less.
          */
         private fun JsonElement.masked(redactor: Redactor): JsonElement =
             when (this) {
-                is JsonPrimitive -> if (isString) JsonPrimitive(redactor.text(content)) else this
+                is JsonPrimitive -> if (isString || isBareText()) JsonPrimitive(redactor.text(content)) else this
                 is JsonObject -> JsonObject(entries.associate { redactor.text(it.key) to it.value.masked(redactor) })
                 is JsonArray -> JsonArray(map { it.masked(redactor) })
             }
 
-        /** Every string in this element: member names and string values, at any depth. */
+        /** Whether this element holds a bare literal that is no JSON value ([isBareText]), at any depth. */
+        private fun JsonElement.holdsBareText(): Boolean =
+            when (this) {
+                is JsonPrimitive -> isBareText()
+                is JsonObject -> values.any { it.holdsBareText() }
+                is JsonArray -> any { it.holdsBareText() }
+            }
+
+        /**
+         * Whether this is a bare literal that is no JSON value. kotlinx reads text with no quotes,
+         * ASCII white space or `{}[],:` as a literal, alone or as a value (`sk-…`, `Bearer<NBSP>…`,
+         * `<p>…</p>`), and checks nothing in it: a body that holds one is not JSON, and a stream's
+         * error event, which has no text of its own to quote, takes it for a string ([whole]). Only
+         * `true`, `false`, `null` and numbers are values, a number as kotlinx's own serializer reads
+         * a literal it writes back: one that toDoubleOrNull reads (toLongOrNull and toULongOrNull,
+         * which it tries first, read a part of those).
+         */
+        private fun JsonPrimitive.isBareText(): Boolean =
+            !isString && content !in JSON_WORDS && content.toDoubleOrNull() == null
+
+        /** Every string in this element: member names, string values and [isBareText] literals, at any depth. */
         private fun JsonElement.strings(): Sequence<String> =
             when (this) {
-                is JsonPrimitive -> if (isString) sequenceOf(content) else emptySequence()
+                is JsonPrimitive -> if (isString || isBareText()) sequenceOf(content) else emptySequence()
                 is JsonObject -> keys.asSequence() + values.asSequence().flatMap { it.strings() }
                 is JsonArray -> asSequence().flatMap { it.strings() }
             }
