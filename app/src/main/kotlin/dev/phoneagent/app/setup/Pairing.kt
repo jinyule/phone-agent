@@ -211,8 +211,8 @@ internal class Pairing(
      * that is cancelled, or that throws an [Error] (one the client lets out, such as a class the
      * ROM lacks), leaves the stage where the search stands, and that goes on to the caller; nothing
      * is kept in [note] for it. Paired, the search's end and the stage IDLE are written under the
-     * search's lock: a [start] comes wholly before them (its search ends with this one) or wholly
-     * after (a new one). [successes] counts it before any of that shows: a code sent once the
+     * search's lock ([PairingSearch.stop]): a [start] comes wholly before them (its search ends with
+     * this one) or wholly after (a new one). [successes] counts it before any of that shows: a code sent once the
      * pairing shows as done is sent after it, and is tried.
      */
     suspend fun submit(
@@ -236,8 +236,7 @@ internal class Pairing(
             if (problem == null) {
                 successes++
                 note.write(null)
-                search.whileSearching {
-                    search.stop()
+                search.stop {
                     beforeStageWrite()
                     current.value = PairingState.IDLE
                     listener.paired()

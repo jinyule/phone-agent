@@ -399,6 +399,27 @@ class PairingSearchEndTest {
         }
 
     @Test(timeout = TIMEOUT_MS)
+    fun `a reader of the search as a pairing ends it finds the end and the stage IDLE together`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            flow().start()
+            runCurrent()
+            val readers = mutableListOf<Thread>()
+            val read = mutableListOf<Pair<Boolean, PairingStage>>()
+            onStageWrite = {
+                onStageWrite = {}
+                // Another thread reads the search and the stage, as the pairing ended the search and writes IDLE.
+                val reader = thread { search.whileSearching { on -> read += on to pairing.state.value.stage } }
+                readers += waited(reader)
+            }
+
+            assertEquals(null, pairing.submit(code, PORT))
+            readers.single().join(TIMEOUT_MS)
+
+            assertEquals(listOf(false to PairingStage.IDLE), read)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
     fun `a code sent as a pairing writes its end counts from after that pairing, and is tried`() =
         runTest {
             var tries = 0
