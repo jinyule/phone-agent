@@ -223,6 +223,27 @@ class PairingNotifierTest {
     }
 
     @Test
+    fun `the end of a search in a process made again takes back what an earlier one asked, also after a reply`() {
+        val reply = checkNotNull(asked().actions).single().actionIntent
+        val again = PairingNotifier(context, config) { now }
+        again.replied()
+        again.withdraw()
+        assertEquals(listOf(null, true), listOf(shown(), shadowOf(reply).isCanceled))
+    }
+
+    @Test
+    fun `taken back, a reply stays so through an ask while notifications are off, then no code posts nothing`() {
+        asked()
+        notifier.withdraw()
+        shadowOf(manager).setNotificationsEnabled(false)
+        notifier.ask(problem = null, invalid = false)
+        shadowOf(manager).setNotificationsEnabled(true)
+        notifier.replied()
+        notifier.ask(problem = null, invalid = true)
+        assertNull(shown())
+    }
+
+    @Test
     fun `a process made again while it asks leaves its reply working`() {
         val reply = checkNotNull(asked().actions).single().actionIntent
         val again = PairingNotifier(context, config) { now }

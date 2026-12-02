@@ -59,6 +59,9 @@ class PairingSearchEndTest {
     /** Runs as the pairing is about to write a stage, under the search's lock. */
     private var onStageWrite: () -> Unit = {}
 
+    /** Runs as the search ends, under its lock, before the pairing hears of it. */
+    private var onSearchEnd: () -> Unit = {}
+
     /** Runs as the flow asks again, before the notifier does. */
     private var onAskAgain: () -> Unit = {}
 
@@ -91,6 +94,7 @@ class PairingSearchEndTest {
                 clock,
                 notifier::extendTo,
             ) {
+                onSearchEnd()
                 pairing.searchEnded()
                 notifier.withdraw()
             }
@@ -360,6 +364,109 @@ class PairingSearchEndTest {
             assertEquals(
                 listOf(1, true, context.getString(R.string.pairing_ask_title), true, WINDOW_MS),
                 listOf(tries, search.searching, title(), displayed() !== asked, displayed()?.timeoutAfter),
+            )
+            search.stop()
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `pair tapped as a pairing's end stops the search waits until the stage is IDLE, and searches anew`() =
+        runTest {
+            answer = { PairingOutcome.PAIRED }
+            flow().start()
+            runCurrent()
+            val taps = mutableListOf<Thread>()
+            val seenByTap = mutableListOf<PairingStage>()
+            onSearchEnd = {
+                onSearchEnd = {}
+                // "Pair" on another IO thread, as the search stops; the stage it finds once it may go on.
+                onNoteWrite = { seenByTap += pairing.state.value.stage }
+                taps += waited(thread { pairing.start { notifier.ask(problem = null, invalid = false) } })
+            }
+            val tapAsIdleIsWritten = mutableListOf<Thread.State>()
+            onStageWrite = {
+                if (tapAsIdleIsWritten.isEmpty()) tapAsIdleIsWritten += taps.single().state
+            }
+
+            assertEquals(null, pairing.submit(code, PORT))
+            taps.single().join(TIMEOUT_MS)
+            runCurrent()
+
+            assertEquals(
+                listOf(listOf(Thread.State.BLOCKED), listOf(PairingStage.IDLE), true, PairingStage.SEARCHING),
+                listOf(tapAsIdleIsWritten, seenByTap, search.searching, pairing.state.value.stage),
+            )
+            search.stop()
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a code sent as a pairing writes its end counts from after that pairing, and is tried`() =
+        runTest {
+            var tries = 0
+            answer = {
+                tries++
+                PairingOutcome.PAIRED
+            }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            val taken = mutableListOf<Int>()
+            onStageWrite = {
+                if (taken.isEmpty() && pairing.state.value.stage == PairingStage.PAIRING) {
+                    taken += pairing.pairings
+                    flow.submit(code, PORT)
+                }
+            }
+
+            assertEquals(null, pairing.submit(code, PORT))
+            runCurrent()
+
+            assertEquals(listOf(listOf(1), 2, 2), listOf(taken, tries, pairing.pairings))
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a reply that is not tried leaves nothing up, as the search's end takes its notification back`() =
+        runTest {
+            val typed = CompletableDeferred<PairingOutcome>()
+            var tries = 0
+            answer = {
+                tries++
+                typed.await()
+            }
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            val sent = checkNotNull(reply())
+            flow.submit(code, PORT)
+            runCurrent()
+            var done = 0
+            // The reply's work runs, and posts that a reply was sent, while the code typed in the app pairs.
+            flow.reply(code.digits) { done++ }
+            runCurrent()
+
+            typed.complete(PairingOutcome.PAIRED)
+            runCurrent()
+
+            assertEquals(
+                listOf(null, true, PairingStage.IDLE, 1, 1),
+                listOf(displayed(), shadowOf(sent).isCanceled, pairing.state.value.stage, tries, done),
+            )
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `back at the pairing step half way, the ask is posted again to go with the longer search`() =
+        runTest {
+            val flow = flow()
+            flow.start()
+            runCurrent()
+            val asked = displayed()
+
+            advanceTimeBy(WINDOW_MS / 2)
+            flow.touch()
+            runCurrent()
+
+            assertEquals(
+                listOf(true, true, WINDOW_MS),
+                listOf(search.searching, displayed() !== asked, displayed()?.timeoutAfter),
             )
             search.stop()
         }
