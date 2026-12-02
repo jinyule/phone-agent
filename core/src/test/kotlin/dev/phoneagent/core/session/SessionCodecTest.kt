@@ -81,7 +81,7 @@ class SessionCodecTest {
         assertEquals(3, error.line, "the header is line 1")
         assertEquals(2, error.seq)
         assertEquals("future/thing", error.type)
-        assertTrue("seq 2" in error.message.orEmpty() && "future/thing" in error.message.orEmpty())
+        assertEquals("session log line 3: unknown event type 'future/thing' at seq 2 (not ignorable)", error.message)
     }
 
     @Test

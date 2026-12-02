@@ -121,12 +121,42 @@ class SessionFollowerTest {
         }
 
     @Test
+    fun `a record of an unknown type is named by the line counted across reads, an ignored record included`() =
+        runTest {
+            val store = store()
+            val follower = SessionFollower(files)
+            assertEquals(1, follower.next().size, "header, task/start")
+            store.append(TurnStarted(1))
+            assertEquals(1, follower.next().size, "turn/start, line 3")
+            val ignorable = """{"seq":3,"time":102,"type":"future/ignorable","ignorable":true,"data":{}}""" + "\n"
+            storage.files[log] = storage.files.getValue(log) + ignorable.take(20).encodeToByteArray()
+            assertEquals(emptyList<SessionRecord>(), follower.next(), "half a line, not counted yet")
+            storage.files[log] = storage.files.getValue(log) + ignorable.drop(20).encodeToByteArray()
+            assertEquals(emptyList<SessionRecord>(), follower.next(), "the ignorable record, line 4, skipped")
+            val unknown = """{"seq":$UNCHECKED_SEQ,"time":103,"type":"future/required","data":{}}""" + "\n"
+            storage.files[log] = storage.files.getValue(log) + unknown.encodeToByteArray()
+            val error = assertThrows<UnknownEventTypeException> { follower.next() }
+            assertEquals(5, error.line)
+            assertEquals(UNCHECKED_SEQ, error.seq)
+            assertEquals(
+                "session log line 5: unknown event type 'future/required' at seq $UNCHECKED_SEQ (not ignorable)",
+                error.message,
+            )
+            assertSame(error, assertThrows<UnknownEventTypeException> { follower.next() }, "broken for good")
+        }
+
+    @Test
     fun `the header comes first, checked`() =
         runTest {
             val header = SessionCodec().encodeHeader(SessionSamples.header.copy(version = 99))
             storage.files[log] = "$header\n".encodeToByteArray()
             assertThrows<UnsupportedSessionVersionException> { SessionFollower(files).next() }
         }
+
+    private companion object {
+        /** A seq far from the log's order, as the record has it: decoded before the order is checked. */
+        const val UNCHECKED_SEQ = 59_162_407_318L
+    }
 
     /** [storage], whose reads from an offset fail while [fail]; [offsets] has the offset of each. */
     private class Watched(
