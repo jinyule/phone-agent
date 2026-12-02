@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskController
@@ -97,7 +98,7 @@ class TaskService : Service() {
         // Every start through startForegroundService must reach startForeground, even a stop.
         val view = tasks.view.value
         val text = textOf(view.status)
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(text), FOREGROUND_TYPE)
+        ServiceCompat.startForeground(this, NotificationIds.TASK, notification(text), FOREGROUND_TYPE)
         posted = text
         if (watching == null) watching = scope.launch { tasks.view.collect(::shown) }
         return START_NOT_STICKY
@@ -136,7 +137,7 @@ class TaskService : Service() {
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
             @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
-            manager.notify(NOTIFICATION_ID, notification(text))
+            manager.notify(NotificationIds.TASK, notification(text))
             posted = text
         }
     }
@@ -194,7 +195,6 @@ class TaskService : Service() {
         const val ACTION_HANDOFF_DECLINE: String = "dev.phoneagent.action.HANDOFF_DECLINE"
 
         private const val CHANNEL = "task"
-        private const val NOTIFICATION_ID = 1
         private const val WAKE_TAG = "PhoneAgent:task"
         private const val MARGIN_MS = 10 * 60_000L
         private val WAKE_MS =

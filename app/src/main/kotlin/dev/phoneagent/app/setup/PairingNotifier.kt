@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 
 /**
@@ -70,7 +71,7 @@ internal class PairingNotifier(
 
     @Synchronized
     override fun withdraw() {
-        manager.cancel(NOTIFICATION_ID)
+        manager.cancel(NotificationIds.PAIRING)
         shown = null
         takeBackReply(app)
     }
@@ -95,7 +96,7 @@ internal class PairingNotifier(
 
     @Synchronized
     override fun askAgain(problem: PairingProblem?) {
-        if (manager.activeNotifications.any { it.id == NOTIFICATION_ID }) return
+        if (manager.activeNotifications.any { it.id == NotificationIds.PAIRING }) return
         shown = null
         post(Shown.Ask(problem, invalid = false))
     }
@@ -117,7 +118,7 @@ internal class PairingNotifier(
         )
         if (!manager.areNotificationsEnabled()) return
         @Suppress("MissingPermission") // Checked just above; without it the user pairs in the app.
-        manager.notify(NOTIFICATION_ID, notification(next))
+        manager.notify(NotificationIds.PAIRING, notification(next))
         shown = next
     }
 
@@ -167,9 +168,6 @@ internal class PairingNotifier(
 
         /** The RemoteInput key of the code, for the receiver ([PairingReplyReceiver]). */
         const val KEY: String = "pairing_code"
-
-        /** The task notification is 1 (TaskService). */
-        const val NOTIFICATION_ID: Int = 2
     }
 }
 

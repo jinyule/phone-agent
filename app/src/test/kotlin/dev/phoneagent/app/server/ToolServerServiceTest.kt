@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -61,7 +62,7 @@ class ToolServerServiceTest {
     }
 
     private fun shown(): Notification? =
-        shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(NOTIFICATION_ID)
+        shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(NotificationIds.TOOL_SERVER)
 
     private fun text(): String? = shown()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
@@ -192,5 +193,4 @@ class ToolServerServiceTest {
     }
 }
 
-private const val NOTIFICATION_ID = 2
 private const val PORT = 29_470

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.FakeExternal
 import dev.phoneagent.app.task.FakeTask
@@ -70,7 +71,7 @@ class TaskServiceTest {
     private fun Notification.text(): String? = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
     private fun shown(): Notification? =
-        shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(1)
+        shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(NotificationIds.TASK)
 
     private val prompt = PromptId("prompt-1")
 

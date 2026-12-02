@@ -8,6 +8,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +33,7 @@ class PairingNotifierTest {
     private var now = 1_000_000L
     private val notifier = PairingNotifier(context, config) { now }
 
-    private fun shown(): Notification? = shadowOf(manager).getNotification(PairingNotifier.NOTIFICATION_ID)
+    private fun shown(): Notification? = shadowOf(manager).getNotification(NotificationIds.PAIRING)
 
     private fun Notification.title(): String? = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
@@ -283,7 +284,7 @@ class PairingNotifierTest {
         notifier.askAgain(problem = null)
         assertSame("one is up", first, shown())
         // Gone without the app knowing, as one the system did not show, or the user swiped away.
-        manager.cancel(PairingNotifier.NOTIFICATION_ID)
+        manager.cancel(NotificationIds.PAIRING)
         notifier.askAgain(problem = null)
         assertEquals(context.getString(R.string.pairing_ask_text), shown()?.text())
     }

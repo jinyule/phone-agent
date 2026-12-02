@@ -10,6 +10,7 @@ import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.ui.chat.kindText
@@ -20,7 +21,6 @@ import dev.phoneagent.core.ports.HandoffKind
 /** The channel of the notifications that ask the user to do a step on the phone (a handoff). */
 internal const val HANDOFF_CHANNEL: String = "handoff"
 
-private const val HANDOFF_NOTIFICATION_ID = 2
 private const val PROMPT_SCHEME = "phoneagent-prompt"
 private const val TAG = "PhoneAgentHandoff"
 
@@ -89,11 +89,11 @@ internal class HandoffNotice(
         shown = true
         val manager = NotificationManagerCompat.from(context)
         if (next == null) {
-            manager.cancel(HANDOFF_NOTIFICATION_ID)
+            manager.cancel(NotificationIds.HANDOFF)
             posted = null
         } else if (manager.areNotificationsEnabled()) {
             @Suppress("MissingPermission") // Checked just above; without it the chat still asks.
-            manager.notify(HANDOFF_NOTIFICATION_ID, notification(next))
+            manager.notify(NotificationIds.HANDOFF, notification(next))
             posted = next
         }
     }

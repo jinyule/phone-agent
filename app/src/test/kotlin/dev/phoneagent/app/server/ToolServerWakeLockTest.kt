@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.server.ToolServerService.Shown
 import dev.phoneagent.app.task.FakeExternal
@@ -92,7 +93,7 @@ class ToolServerWakeLockTest {
 
     private fun text(): String? =
         shadowOf(context.getSystemService(NotificationManager::class.java))
-            .getNotification(NOTIFICATION_ID)
+            .getNotification(NotificationIds.TOOL_SERVER)
             ?.extras
             ?.getCharSequence(Notification.EXTRA_TEXT)
             ?.toString()
@@ -103,7 +104,7 @@ class ToolServerWakeLockTest {
 
     private fun actions(): List<String> =
         shadowOf(context.getSystemService(NotificationManager::class.java))
-            .getNotification(NOTIFICATION_ID)
+            .getNotification(NotificationIds.TOOL_SERVER)
             ?.actions
             .orEmpty()
             .map { it.title.toString() }
@@ -271,5 +272,4 @@ class ToolServerWakeLockTest {
     }
 }
 
-private const val NOTIFICATION_ID = 2
 private const val PORT = 29_470

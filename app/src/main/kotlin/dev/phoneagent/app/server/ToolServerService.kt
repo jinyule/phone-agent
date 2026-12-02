@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
+import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskStatus
@@ -86,7 +87,7 @@ class ToolServerService : Service() {
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
         val shown = Shown.of(hub.state.value, tasks.view.value)
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(shown), FOREGROUND_TYPE)
+        ServiceCompat.startForeground(this, NotificationIds.TOOL_SERVER, notification(shown), FOREGROUND_TYPE)
         posted = shown
         if (serving == null) {
             serving =
@@ -118,7 +119,7 @@ class ToolServerService : Service() {
         val manager = NotificationManagerCompat.from(this)
         if (manager.areNotificationsEnabled()) {
             @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
-            manager.notify(NOTIFICATION_ID, notification(next))
+            manager.notify(NotificationIds.TOOL_SERVER, notification(next))
             posted = next
         }
     }
@@ -248,7 +249,6 @@ class ToolServerService : Service() {
 
         private const val TAG = "PhoneAgentServer"
         private const val CHANNEL = "toolserver"
-        private const val NOTIFICATION_ID = 2
 
         /** The request codes of the notification's actions, one each so their intents stay apart. */
         private const val ALLOW_REQUEST = 1
