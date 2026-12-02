@@ -97,6 +97,9 @@ class EscapedGapQuoteTest {
             "<p>Bearer &quot;$TOKEN&quot; rejected</p><script>var u = \"https:$BS/$BS/example.test\";</script>",
             "<p>Bearer ***&quot; rejected</p><script>var u = \"https:$BS/$BS/example.test\";</script>",
         ),
+
+        /** Every escape inside the masked token: decoded, the same token is masked. */
+        ESCAPE_INSIDE_THE_MASKED_TOKEN("Bearer &quot;$TOKEN${BS}n$TOKEN&quot; rejected", "Bearer ***&quot; rejected"),
     }
 
     @ParameterizedTest

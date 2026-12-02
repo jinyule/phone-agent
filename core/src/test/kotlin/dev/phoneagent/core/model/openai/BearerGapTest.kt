@@ -131,6 +131,12 @@ class BearerGapTest {
         OTHER_PADDING_BEFORE_THE_SCHEME("&#39;Bearer &#039; tok&#39; here", "&#39;Bearer ***&#39; here"),
         QUOTE_AFTER_THE_GAP_BEFORE_THE_SCHEME("\" Bearer \" tok\" here", "\" Bearer ***\" here"),
 
+        /** Repeated quotes before white space read as a word after a quoted scheme too: the first is the token. */
+        REPEATED_QUOTES_AFTER_A_QUOTED_SCHEME(
+            "missing &quot;Bearer &quot;&quot; prefix",
+            "missing &quot;Bearer ***;&quot; prefix",
+        ),
+
         /** Only White_Space: a format character after the quote can start a token. */
         FORMAT_CHARACTER_AFTER_THE_QUOTE("Bearer \"${text(0x200B)}tok\" here", "Bearer ***\" here"),
 
