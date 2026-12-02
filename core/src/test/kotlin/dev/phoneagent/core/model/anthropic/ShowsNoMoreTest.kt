@@ -34,9 +34,18 @@ class ShowsNoMoreTest {
         /** The same with a longer border: `abac` in `ababac`. */
         AFTER_A_PARTIAL_MATCH_WITH_A_LONGER_BORDER("abac", "ababac", true),
 
-        /** A partial match that falls back more than once: `aab` in `aaaab`. */
+        /** Found after partial matches that each fall back one step: `aab` in `aaaab`. */
         AFTER_PARTIAL_MATCHES("aab", "aaaab", true),
         PARTIAL_MATCHES_ONLY("aab", "aaaa***b", false),
+
+        /** Not there, though building the run's table falls back twice at `c` (`aba` to `a` to nothing). */
+        NOT_THERE_WITH_A_BORDER_OF_A_BORDER("ababacbx", "ababacbabacbx", false),
+
+        /** Not there, though the search falls back twice at `x` (`aba` to `a` to nothing). */
+        NOT_THERE_AFTER_FALLING_BACK_TWICE("abac", "abaxbac", false),
+
+        /** The next run is searched in each later run of [ideal], past every run without it. */
+        PAST_TWO_RUNS_WITHOUT_IT("a***c", "a***b***c", true),
     }
 
     @ParameterizedTest
