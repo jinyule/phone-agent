@@ -330,7 +330,7 @@ class BearerGapErrorTest {
     /**
      * A member value written without quotes that is no JSON value (a bare literal): an error body
      * that holds one is not JSON and is quoted as written, a stream's error event takes it for a
-     * string. Either way the token after `Bearer` and the key are masked.
+     * string and writes it back quoted. Either way the token after `Bearer` and the key are masked.
      */
     @ParameterizedTest
     @EnumSource(Place::class, names = ["MESSAGE", "NO_MESSAGE", "STREAM_MESSAGE", "STREAM_NO_MESSAGE"])
@@ -344,7 +344,9 @@ class BearerGapErrorTest {
                     {
                         val printed = "${error.message}\n${error.stackTraceToString()}"
                         assertFalse(TOKEN in printed || key in printed, "$place, $literal: ${error.message}")
-                        val masked = if (literal == bearer) "Bearer${point(0xA0)}***" else "***"
+                        val bare = if (literal == bearer) "Bearer${point(0xA0)}***" else "***"
+                        val stream = place == Place.STREAM_MESSAGE || place == Place.STREAM_NO_MESSAGE
+                        val masked = if (stream) "\"$bare\"" else bare
                         assertTrue(error.message.orEmpty().contains(masked), "$place, $literal: ${error.message}")
                     }
                 },
