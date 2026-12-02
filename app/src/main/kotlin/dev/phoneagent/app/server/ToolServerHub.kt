@@ -167,7 +167,10 @@ internal class ToolServerHub(
                 store.state.map(::planOf).distinctUntilChanged().collectLatest { plan ->
                     acting = plan
                     when (plan) {
-                        is ServerPlan.Idle -> shown.value = plan.state
+                        // A plan taken up only once the start before has closed may be stale by
+                        // then: the newer one follows at once, and the stale one is not told.
+                        is ServerPlan.Idle -> if (planOf(store.state.value) == plan) shown.value = plan.state
+
                         is ServerPlan.Listen -> listen(plan)
                     }
                 }

@@ -15,6 +15,7 @@ import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.protocol.ClientLauncher
+import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.testing.InMemoryStoragePort
@@ -56,8 +57,12 @@ class ToolServerServiceClosingTest {
             withContext(NonCancellable) { release.await() }
             ToolResult.ok("test-observed")
         }
+
+    /** Open until the closed server's connections have ended; ended at once unless replaced. */
+    private var connections = CompletableDeferred(Unit)
+
     private val parts =
-        FakeParts({ app ->
+        object : FakeParts({ app ->
             ClientLauncher { model ->
                 app.launch(model)?.let { launch ->
                     launch.copy(
@@ -72,7 +77,9 @@ class ToolServerServiceClosingTest {
                     )
                 }
             }
-        })
+        }) {
+            override suspend fun closed(server: ToolServer) = connections.await()
+        }
     private val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tasks = TaskController(taskScope) { FakeTask(id = TaskId("test-phone")).started }
     private var served: ServerTasks? = null
@@ -98,8 +105,7 @@ class ToolServerServiceClosingTest {
         taskScope.cancel()
     }
 
-    @Test
-    fun turnedOffWhileACallRunsItStaysUntilTheServerHasClosed() {
+    private fun started() {
         store.save(ToolServerSettings(enabled = true, port = FAKE_PORT))
         store.pair(digestOf(TOKEN))
         ToolServerHub.install(context, hub)
@@ -110,6 +116,29 @@ class ToolServerServiceClosingTest {
                 .create()
                 .startCommand(0, 1)
         idle()
+    }
+
+    @Test
+    fun turnedOffWithNoCallItHoldsItsLockUntilTheConnectionsHaveEnded() {
+        started()
+        val gate = CompletableDeferred<Unit>()
+        connections = gate
+        val shadow = shadowOf(service.get())
+        store.save(ToolServerSettings(enabled = false, port = FAKE_PORT))
+        idle()
+        assertFalse("no call runs", tasks.view.value.busy)
+        assertFalse("not stopped while the server closes", shadow.isStoppedBySelf)
+        assertTrue("its lock held while the server closes", ShadowPowerManager.getLatestWakeLock().isHeld)
+
+        gate.complete(Unit)
+        idle()
+        assertTrue("stopped once the server has closed", shadow.isStoppedBySelf)
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+    }
+
+    @Test
+    fun turnedOffWhileACallRunsItStaysUntilTheServerHasClosed() {
+        started()
         runBlocking { checkNotNull(served).tasks.submit(observeCall(1)) }
         idle()
         assertEquals("the call runs", 1, observed)

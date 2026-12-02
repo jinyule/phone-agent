@@ -30,10 +30,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -268,9 +270,15 @@ class ServerClosingTest {
                 runCurrent()
                 assertEquals("told as about to start", ServerState.Starting, hub.stateFor(store.state.value))
                 assertEquals("not started before the task before has ended", 1, parts.starts)
+                // Each state and closing told, as the server's service sees them.
+                val told = mutableListOf<Pair<ServerState, Boolean>>()
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    combine(hub.state, hub.settling, ::Pair).collect { told += it }
+                }
 
                 release.complete(Unit)
                 runCurrent()
+                assertFalse("never off with nothing closing: $told", (ServerState.Off to false) in told)
                 assertEquals("started anew", 2, parts.starts)
                 assertEquals(ServerState.Listening(FAKE_PORT, paused = false), hub.stateFor(store.state.value))
             } finally {
