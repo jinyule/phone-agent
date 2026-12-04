@@ -42,7 +42,9 @@ import java.io.IOException
  * Started from a visible screen of the app only ([start]): the computer page when the setting is
  * turned on, and the app when it opens with the setting on; never at boot. It stops itself once
  * the setting is off and the server has closed ([ToolServerHub.settling]); while it closes, the
- * service holds its wake lock and says so. When it goes away for any reason, the server closes:
+ * service says so. Whatever closes a start of the server (the setting turned off, the pairing
+ * changed or removed, the port or the screenshots changed), the service holds its wake lock until
+ * the start has closed. When it goes away for any reason, the server closes:
  * every connection is dropped and the computer's task ends as a shutdown.
  *
  * While the chat shows a computer's task that has work (a call queued or running, [TaskView.busy]),
@@ -113,7 +115,7 @@ class ToolServerService : Service() {
             stopSelf()
             return
         }
-        if (state == ServerState.Off || (view.origin == TaskOrigin.COMPUTER && view.busy)) {
+        if (settling || (view.origin == TaskOrigin.COMPUTER && view.busy)) {
             wakeLock.acquire(WAKE_MS)
         } else if (wakeLock.isHeld) {
             wakeLock.release()

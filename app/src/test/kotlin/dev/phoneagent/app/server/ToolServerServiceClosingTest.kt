@@ -137,6 +137,26 @@ class ToolServerServiceClosingTest {
     }
 
     @Test
+    fun unpairedWithNoCallItHoldsItsLockUntilTheServerHasClosed() {
+        started()
+        val gate = CompletableDeferred<Unit>()
+        connections = gate
+        val shadow = shadowOf(service.get())
+        store.unpair()
+        idle()
+        assertEquals(ServerState.Unpaired, hub.state.value)
+        assertTrue("closing", hub.settling.value)
+        assertFalse("no call runs", tasks.view.value.busy)
+        assertTrue("its lock held while the server closes", ShadowPowerManager.getLatestWakeLock().isHeld)
+
+        gate.complete(Unit)
+        idle()
+        assertFalse("closed", hub.settling.value)
+        assertFalse("its lock let go once the server has closed", ShadowPowerManager.getLatestWakeLock().isHeld)
+        assertFalse("not stopped: the setting is on", shadow.isStoppedBySelf)
+    }
+
+    @Test
     fun turnedOffWhileACallRunsItStaysUntilTheServerHasClosed() {
         started()
         runBlocking { checkNotNull(served).tasks.submit(observeCall(1)) }
