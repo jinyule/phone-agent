@@ -311,6 +311,34 @@ class ServerClosingTest {
         }
 
     @Test
+    fun turnedOffItIsToldClosingFromTheFirstAndOffWithNothingClosingOnlyAtTheEnd() =
+        runTest(timeout = 20.seconds) {
+            val serving = serving()
+            try {
+                runCurrent()
+                holding(served())
+                // Each state and closing told, as the server's service sees them, from before the close.
+                val told = mutableListOf<Pair<ServerState, Boolean>>()
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    combine(hub.state, hub.settling, ::Pair).collect { told += it }
+                }
+                store.save(ToolServerSettings(enabled = false))
+                runCurrent()
+                assertTrue("closing while the task ends", hub.settling.value)
+                release.complete(Unit)
+                runCurrent()
+                assertEquals("off at last", ServerState.Off to false, told.last())
+                assertFalse(
+                    "never off with nothing closing before the end: $told",
+                    (ServerState.Off to false) in told.dropLast(1),
+                )
+            } finally {
+                release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
     fun turnedOnAgainWhileTheTaskBeforeEndsItIsToldStartingAndStartsOnceItHasEnded() =
         runTest(timeout = 20.seconds) {
             val serving = serving()
