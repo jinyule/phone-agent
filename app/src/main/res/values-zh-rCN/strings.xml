@@ -130,6 +130,7 @@
     <string name="task_problem_no_model">请先设置模型。</string>
     <string name="task_problem_key_missing">请在模型设置里重新填写模型的 key。</string>
     <string name="task_problem_storage">任务记录无法保存或读取。请检查存储空间后再试。</string>
+    <string name="task_problem_still_saving">上一次运行还没退出、还在保存记录。稍后再发；一直这样，就新开任务或重启 App。</string>
     <string name="task_problem_unexpected">出了点问题，任务没有开始。</string>
     <string name="start_main_title">在主屏上执行这个任务？</string>
     <string name="start_main_body">现在用不了后台屏。在主屏上执行时，任务会在你眼前操作手机，执行期间请不要同时使用手机。</string>

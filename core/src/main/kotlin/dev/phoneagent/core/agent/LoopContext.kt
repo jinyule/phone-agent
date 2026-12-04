@@ -8,6 +8,7 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.SessionStore
+import dev.phoneagent.core.session.SessionWriters
 import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.TurnEndReason
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -99,7 +100,9 @@ internal fun phaseAfter(reason: TurnEndReason?): Phase =
  * The task's session store, as the loop writes it: every append is published as
  * [LoopEvent.Recorded]. After a write or flush failure the store refuses writes; [reopen] replaces
  * it with a freshly opened one (which repairs a torn last line) so the failure can be recorded.
- * Once given up ([abandon]) it writes nothing more, through this store or any it opens later.
+ * Every store it opens writes as the first one's writer generation (`SessionWriters`): once that
+ * generation is fenced, given up ([abandon]) or taken over by a later run, nothing more is written
+ * through any of them.
  */
 internal class LoopLog(
     private val setup: AgentSetup,
@@ -108,9 +111,6 @@ internal class LoopLog(
 ) {
     @Volatile
     private var store: SessionStore = store
-
-    @Volatile
-    private var abandoned = false
 
     /** Seq of the last record. */
     val lastSeq: Long get() = store.lastSeq
@@ -130,44 +130,52 @@ internal class LoopLog(
 
     /** Closes the store; a failure to close is ignored because the log is being given up anyway. */
     suspend fun close() {
+        closeQuietly(store)
+    }
+
+    private suspend fun closeQuietly(closing: SessionStore) {
         try {
-            store.close()
+            closing.close()
         } catch (ignored: IOException) {
             // Closing only releases the handle; everything appended is already with the OS.
         }
     }
 
     /**
-     * Gives the log up (`SessionStore.abandon`): the write under way ends, nothing written after
-     * this call reaches the log, and [reopen] opens it no more. Never waits.
+     * Gives the log up (`SessionStore.abandon`): its writer generation is fenced, so the write in
+     * flight ends, nothing written after this call reaches the log, and [reopen] opens it no more.
+     * Never waits.
      */
     fun abandon() {
-        abandoned = true
         store.abandon()
     }
 
     /**
-     * Closes the current store and opens the log again; `false` when it cannot be opened or the
-     * log was given up. A store opened while the log was given up is given up too.
+     * Closes the current store and opens the log again in its writer generation; `false` when it
+     * cannot be opened or the generation was fenced before or while it opened (a store opened
+     * meanwhile is closed, not used; any write through it would be refused anyway).
      */
     suspend fun reopen(): Boolean {
-        val opened = if (abandoned) null else openAgain()
-        if (opened == null) return false
-        store = opened
-        // Read after the store is in place: a later [abandon] gives up the store it finds then.
-        val givenUp = abandoned
-        if (givenUp) opened.abandon()
-        return !givenUp
+        val writer = store.writer
+        if (writer.revoked != null) return false
+        close()
+        val opened = openAgain(writer)
+        val fenced = writer.revoked != null
+        when {
+            opened == null -> Unit
+            fenced -> closeQuietly(opened)
+            else -> store = opened
+        }
+        return opened != null && !fenced
     }
 
-    /** Closes the current store and opens the log again; `null` when it cannot be opened. */
-    private suspend fun openAgain(): SessionStore? {
-        close()
-        return try {
-            SessionStore.open(setup.files, setup.clock).store
+    /** Opens the log again as [writer]; `null` when it cannot be opened. */
+    private suspend fun openAgain(writer: SessionWriters.Writer): SessionStore? =
+        try {
+            SessionStore.reopen(writer, setup.files, setup.clock).store
         } catch (ignored: IOException) {
-            // Storage itself is failing: nothing more can be recorded; the next open repairs the log.
+            // Storage itself is failing, or the generation was fenced: nothing more can be
+            // recorded; the next open repairs the log.
             null
         }
-    }
 }

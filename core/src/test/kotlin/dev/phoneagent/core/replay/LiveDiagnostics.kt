@@ -4,6 +4,7 @@ package dev.phoneagent.core.replay
 
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.ports.AppEntry
+import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.SessionCorruptedException
 import dev.phoneagent.core.session.SessionFlushException
 import dev.phoneagent.core.session.SessionLogException
@@ -78,8 +79,8 @@ object LiveDiagnostics {
                     "build reads ${failure.supported}"
             }
 
-            // Thrown by writing and flushing, which an import does not do.
-            is SessionWriteException, is SessionFlushException -> {
+            // Thrown by writing, flushing and taking a log over, which an import does not do.
+            is SessionWriteException, is SessionFlushException, is SessionBusyException -> {
                 "${ReplayFiles.SESSION} does not decode"
             }
         }

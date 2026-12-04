@@ -44,10 +44,11 @@ import dev.phoneagent.core.ports.ConfirmCard
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
  * runs or waits; "new task" once the task has no work. A question before a task starts shows
  * above the status; a task on the main display says so at the top; a command whose start the user
- * cancelled comes back to an empty composer. Once the task's agent display is lost
- * ([TaskView.displayLost]), its stops say only why, also after another problem is shown or while
- * the next message is on its way: the problem of the loss says that the next message starts a new
- * task.
+ * cancelled comes back to an empty composer. Commands given back because the run before still
+ * saved the task's log ([TaskView.unsent]) go back into the composer, before what is typed there.
+ * Once the task's agent display is lost ([TaskView.displayLost]), its stops say only why, also
+ * after another problem is shown or while the next message is on its way: the problem of the loss
+ * says that the next message starts a new task.
  */
 @Composable
 internal fun ChatScreen(
@@ -274,6 +275,10 @@ private fun Composer(
     actions: ChatActions,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(view.unsent) {
+        val back = actions.takeUnsent()
+        if (back.isNotEmpty()) text = (back + text).filter { it.isNotBlank() }.joinToString("\n")
+    }
     val answering = view.chat?.waitingFor is PendingPrompt.Ask
     LaunchedEffect(view.returned) {
         val back = view.returned

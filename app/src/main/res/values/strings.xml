@@ -132,6 +132,7 @@
     <string name="task_problem_no_model">Set up a model first.</string>
     <string name="task_problem_key_missing">Enter the model\'s key again in the model settings.</string>
     <string name="task_problem_storage">The task\'s records could not be saved or read. Check the free storage and try again.</string>
+    <string name="task_problem_still_saving">The last run has not exited yet and is still saving its records. Send again in a moment; if this keeps happening, start a new task or restart the app.</string>
     <string name="task_problem_unexpected">Something went wrong, and the task did not start.</string>
     <string name="start_main_title">Run this task on the main screen?</string>
     <string name="start_main_body">The background screen cannot be used now. On the main screen the task operates the phone in front of you; do not use the phone while it works.</string>

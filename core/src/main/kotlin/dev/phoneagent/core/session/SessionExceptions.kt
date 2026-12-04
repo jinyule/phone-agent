@@ -63,3 +63,12 @@ public class SessionFlushException(
     message: String,
     cause: Throwable? = null,
 ) : SessionLogException(message, cause)
+
+/**
+ * The log cannot be opened or created yet: a write of the run before (one given up at its stop
+ * deadline, say) is still under way in this process (`SessionWriters`). Nothing was changed;
+ * opening it again once that write ended succeeds and reads the file as the write left it.
+ */
+public class SessionBusyException(
+    message: String,
+) : SessionLogException(message)

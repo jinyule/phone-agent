@@ -27,8 +27,17 @@ import java.io.IOException
  * from the storage while writing, the store is failed and every later [append] / [flush] throws
  * [SessionWriteException]; reopen with [open], which repairs a torn last line. Arguments that
  * break a rule ([append]'s [IllegalArgumentException]) are rejected before anything is written
- * and do not fail the store. One store per session at a time; methods are safe to call from any
- * coroutine and are serialized internally.
+ * and do not fail the store. Methods are safe to call from any coroutine and are serialized
+ * internally.
+ *
+ * Ownership: in this process one writer generation of a session writes its log at a time
+ * (`SessionWriters`, held by [SessionFiles]). [open] and [create] take the log over for a new
+ * generation, fencing every store of the one before; they are refused with [SessionBusyException]
+ * while a write of it is still in flight. An append, from the store's checks to the end of its
+ * system calls, and an open, from reading the log to opening the appender (the rewrite that drops
+ * a torn line included), are such writes. A flush is not (it adds no bytes): it is refused once the
+ * store's generation was fenced, and one that returns after the fence throws
+ * [SessionFlushException], so its caller sends and does nothing on it.
  *
  * Cancellation: an [append] or [flush] that is cancelled while it waits for the store, or that
  * is called from an already cancelled coroutine, writes nothing and throws
@@ -39,26 +48,27 @@ import java.io.IOException
  * the exception, and writes after cancellation (stop handling) inside
  * `withContext(NonCancellable)`.
  *
- * Giving up ([abandon]): a runtime that stops waiting for its own writes fences the store. The
- * write that holds the store at that moment runs to its end; every later [append] and [flush],
- * those already waiting for the store included, throws [SessionWriteException] and writes nothing.
+ * Giving up ([abandon]): a runtime that stops waiting for its own writes fences its generation,
+ * and only that one. The write in flight at that moment runs to its end; every later [append] and
+ * [flush], those already waiting for the store included, throws [SessionWriteException] and writes
+ * nothing, through this store or any other of the generation.
  */
 public class SessionStore private constructor(
     private val codec: SessionCodec,
     private val clock: Clock,
-    /** The session's header. */
-    public val header: SessionHeader,
+    loaded: SessionLog,
     private val appender: StorageAppender,
-    initial: List<SessionRecord>,
-    private var lastSeqValue: Long,
+    /** The writer generation this store writes as; a reopen of the log in the same run keeps it. */
+    internal val writer: SessionWriters.Writer,
 ) {
+    /** The session's header. */
+    public val header: SessionHeader = loaded.header
+    private var lastSeqValue = loaded.lastSeq
     private val mutex = Mutex()
-    private val recordList = initial.toMutableList()
-    private val invariants = SessionInvariants.after(initial)
+    private val recordList = loaded.records.toMutableList()
+    private val invariants = SessionInvariants.after(loaded.records)
     private var failure: String? = null
-
-    @Volatile
-    private var abandoned = false
+    private var closed = false
 
     /** Seq of the last record in the log, including skipped ignorable records; 1 (`task/start`) after [create]. */
     public val lastSeq: Long get() = lastSeqValue
@@ -70,8 +80,8 @@ public class SessionStore private constructor(
      * Appends [event] as the next record, stamped with the clock. [sources] and a
      * [SurfaceOp.Replace] range must point to earlier records, and the record must keep the
      * rules of [SessionInvariants] (else [IllegalArgumentException], nothing written). Throws
-     * [SessionWriteException] when the store is failed or the write fails. See the class
-     * comment for cancellation.
+     * [SessionWriteException] when the store is failed, its generation fenced, or the write
+     * fails. See the class comment for cancellation.
      */
     public suspend fun append(
         event: SessionEvent,
@@ -79,55 +89,77 @@ public class SessionStore private constructor(
         sources: List<Long> = emptyList(),
     ): SessionRecord =
         locked {
-            val record = SessionRecord(lastSeqValue + 1, clock.epochMillis(), event, surfaceOp, sources)
-            invariants.violation(record)?.let { throw IllegalArgumentException("seq ${record.seq}: $it") }
-            val line = (codec.encode(record) + "\n").encodeToByteArray()
-            withContext(NonCancellable) {
-                writing("append of seq ${record.seq}", ::SessionWriteException) { appender.append(line) }
-                lastSeqValue = record.seq
-                recordList += record
-                invariants.accept(record)
-            }
-            record
-        }
-
-    /** Forces every appended record to the device. Throws [SessionFlushException] on failure. */
-    public suspend fun flush(): Unit =
-        locked {
-            withContext(NonCancellable) {
-                writing("flush after seq $lastSeqValue", ::SessionFlushException) { appender.sync() }
+            writer.inFlight("append to session ${header.sessionId}") {
+                val record = SessionRecord(lastSeqValue + 1, clock.epochMillis(), event, surfaceOp, sources)
+                invariants.violation(record)?.let { throw IllegalArgumentException("seq ${record.seq}: $it") }
+                val line = (codec.encode(record) + "\n").encodeToByteArray()
+                withContext(NonCancellable) {
+                    writing("append of seq ${record.seq}", ::SessionWriteException) { appender.append(line) }
+                    lastSeqValue = record.seq
+                    recordList += record
+                    invariants.accept(record)
+                }
+                record
             }
         }
 
     /**
-     * Gives the store up (see the class comment): nothing written after this call reaches the
-     * file, except the write that holds the store now. Never waits; [records] and [close] work as
-     * before.
+     * Forces every appended record to the device. Throws [SessionWriteException] when the store
+     * is failed or its generation fenced, [SessionFlushException] when the flush fails or returns
+     * after the generation was fenced (the records may be on the device; the caller still sends
+     * and does nothing on it).
+     */
+    public suspend fun flush(): Unit =
+        locked {
+            fenced()?.let { reason ->
+                throw SessionWriteException("session ${header.sessionId} is not writable: the log was $reason")
+            }
+            withContext(NonCancellable) {
+                writing("flush after seq $lastSeqValue", ::SessionFlushException) { appender.sync() }
+                fenced()?.let { reason ->
+                    failure = "flush after seq $lastSeqValue ended after the log was $reason"
+                    throw SessionFlushException("session ${header.sessionId}: $failure")
+                }
+            }
+        }
+
+    /**
+     * Gives the store's generation up (see the class comment): nothing written after this call
+     * reaches the file, except the write in flight now. Never waits; [records] and [close] work
+     * as before.
      */
     internal fun abandon() {
-        abandoned = true
+        writer.revoke()
     }
 
-    /** Closes the file without flushing. Later appends throw [SessionWriteException]. */
+    /** Why this store's generation may write no more, or `null` while it may. */
+    private fun fenced(): String? = writer.revoked
+
+    /**
+     * Closes the file without flushing. Later appends throw [SessionWriteException]. Closing a
+     * closed store does nothing.
+     */
     public suspend fun close(): Unit =
         withContext(NonCancellable) {
             mutex.withLock {
                 if (failure == null) failure = "store closed"
-                appender.close()
+                if (!closed) {
+                    closed = true
+                    appender.close()
+                }
             }
         }
 
     /**
-     * Runs [block] holding the lock, if the store is usable. Waiting for the lock is cancellable,
-     * and a caller cancelled by the time it holds the lock does not run [block]. Whether the store
-     * was given up is read holding the lock: a write that waited for it while the store was given
-     * up does not run either.
+     * Runs [block] holding the lock, if the store is not failed. Waiting for the lock is
+     * cancellable, and a caller cancelled by the time it holds the lock does not run [block].
+     * Whether the generation was fenced is checked in [block], holding the lock: a write that
+     * waited for it meanwhile does not run either.
      */
     private suspend fun <T> locked(block: suspend () -> T): T {
         mutex.lock()
         try {
             currentCoroutineContext().ensureActive()
-            if (abandoned) throw SessionWriteException("session ${header.sessionId} is not writable: given up")
             failure?.let { throw SessionWriteException("session ${header.sessionId} is not writable: $it") }
             return block()
         } finally {
@@ -173,8 +205,9 @@ public class SessionStore private constructor(
          * Starts a new session log in [files], in the current format version: the header and
          * [start] as record 1, in one atomic and durable write, so every log names its task
          * settings from the start. Acquiring the appender is the last step, so no later failure
-         * can leak it. Throws [SessionWriteException] if a log already exists there or the write
-         * fails.
+         * can leak it. Takes the log over (see the class comment) only once no log exists there, so
+         * creating an existing session fences none of its writers. Throws [SessionWriteException]
+         * if a log already exists there or the write fails.
          */
         public suspend fun create(
             files: SessionFiles,
@@ -193,17 +226,22 @@ public class SessionStore private constructor(
             if (writing(path, "create") { storage.exists(path) }) {
                 throw SessionWriteException("session log $path already exists")
             }
-            writing(path, "create") { storage.writeAtomically(path, lines) }
-            val appender = writing(path, "create") { storage.openAppender(path) }
-            return SessionStore(codec, clock, header, appender, listOf(first), 1)
+            val writer = files.writers.acquire()
+            return writer.inFlight("create of $path") {
+                writing(path, "create") { storage.writeAtomically(path, lines) }
+                val appender = writing(path, "create") { storage.openAppender(path) }
+                SessionStore(codec, clock, SessionLog(header, listOf(first)), appender, writer)
+            }
         }
 
         /**
-         * Reopens the log in [files] for appending. A torn last line is removed from the file
-         * (atomic rewrite of the valid prefix) and reported in [Opened.log]. Acquiring the appender
-         * is the last step. Throws what [read]
-         * throws, [UnsupportedSessionVersionException] for a log not in [SessionCodec.currentVersion],
-         * and [SessionWriteException] when the repair or opening fails.
+         * Reopens the log in [files] for appending, taking it over for a new writer generation
+         * first (see the class comment). A torn last line is removed from the file (atomic rewrite
+         * of the valid prefix) and reported in [Opened.log]. Acquiring the appender is the last
+         * step. Throws [SessionBusyException] while a write of the generation before is in flight
+         * (nothing changed, nothing read), what [read] throws, [UnsupportedSessionVersionException]
+         * for a log not in [SessionCodec.currentVersion], and [SessionWriteException] when the
+         * repair or opening fails.
          *
          * No stop is final: every readable log can be continued. The store continues from the state
          * the log left, under the rules of `SessionInvariants` (`RunRules`): after a log that ends
@@ -233,19 +271,39 @@ public class SessionStore private constructor(
             files: SessionFiles,
             clock: Clock,
             codec: SessionCodec = SessionCodec(),
-        ): Opened {
-            val (storage, path) = files.storage to files.log
-            val bytes = readBytes(storage, path)
-            val log = codec.read(bytes)
-            if (log.header.version != codec.currentVersion) {
-                throw UnsupportedSessionVersionException(log.header.version, codec.currentVersion..codec.currentVersion)
+        ): Opened = openAs(files.writers.acquire(), files, clock, codec)
+
+        /**
+         * Opens the log in [files] again as [writer], the generation of the store that failed (as
+         * [open] does otherwise): its stores stay fenced together. Throws [SessionWriteException]
+         * when that generation was fenced, and what [open] throws.
+         */
+        internal suspend fun reopen(
+            writer: SessionWriters.Writer,
+            files: SessionFiles,
+            clock: Clock,
+        ): Opened = openAs(writer, files, clock, SessionCodec())
+
+        /** Reads, repairs and opens the log as one write of [writer]. */
+        private suspend fun openAs(
+            writer: SessionWriters.Writer,
+            files: SessionFiles,
+            clock: Clock,
+            codec: SessionCodec,
+        ): Opened =
+            writer.inFlight("open of ${files.log}") {
+                val (storage, path) = files.storage to files.log
+                val bytes = readBytes(storage, path)
+                val log = codec.read(bytes)
+                val version = log.header.version
+                val current = codec.currentVersion
+                if (version != current) throw UnsupportedSessionVersionException(version, current..current)
+                log.truncatedTail?.let { tail ->
+                    writing(path, "repair") { storage.writeAtomically(path, bytes.copyOf(bytes.size - tail.bytes)) }
+                }
+                val appender = writing(path, "reopen") { storage.openAppender(path) }
+                Opened(SessionStore(codec, clock, log, appender, writer), log)
             }
-            log.truncatedTail?.let { tail ->
-                writing(path, "repair") { storage.writeAtomically(path, bytes.copyOf(bytes.size - tail.bytes)) }
-            }
-            val appender = writing(path, "reopen") { storage.openAppender(path) }
-            return Opened(SessionStore(codec, clock, log.header, appender, log.records, log.lastSeq), log)
-        }
 
         /**
          * Reads the log in [files] without modifying it; older versions are migrated in memory.

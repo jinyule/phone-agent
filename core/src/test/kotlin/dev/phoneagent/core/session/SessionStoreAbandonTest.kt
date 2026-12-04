@@ -18,8 +18,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * A store given up ([SessionStore.abandon]) lets the write that holds it finish, then writes
  * nothing more: later appends and flushes, and those that were waiting for the store, throw
- * [SessionWriteException] and leave the file as it is. Reading and closing work as before. Bounded:
- * a mutation that leaves a wait hanging fails the test instead of the build.
+ * [SessionWriteException] and leave the file as it is; a flush under way ends but fails. Reading
+ * and closing work as before. Bounded: a mutation that leaves a wait hanging fails the test
+ * instead of the build.
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class SessionStoreAbandonTest {
@@ -33,7 +34,7 @@ class SessionStoreAbandonTest {
         SessionStore.create(files, SessionSamples.session, SessionSamples.task, SessionSamples.start, clock)
 
     @Test
-    fun `a flush under way when the store is given up ends, and nothing is written after it`() =
+    fun `a flush under way when the store is given up ends but fails, and nothing is written after it`() =
         runTest(timeout = TIMEOUT) {
             val store = newStore()
             store.append(TurnStarted(1))
@@ -43,12 +44,22 @@ class SessionStoreAbandonTest {
                 entered.complete(Unit)
                 release.await()
             }
-            val flush = async(start = CoroutineStart.UNDISPATCHED) { store.flush() }
+            // The failure is caught inside: an async that fails would fail the test's scope.
+            val flush =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        store.flush()
+                        null
+                    } catch (failed: SessionFlushException) {
+                        failed
+                    }
+                }
             entered.await()
             store.abandon()
             storage.beforeSync = {}
             release.complete(Unit)
-            flush.await()
+            val failed = flush.await()
+            assertTrue(failed?.message.orEmpty().endsWith("given up"), "the flush reports the fence: $failed")
             assertEquals(1, storage.syncCount, "the flush under way ended")
 
             val bytes = storage.text(logPath)

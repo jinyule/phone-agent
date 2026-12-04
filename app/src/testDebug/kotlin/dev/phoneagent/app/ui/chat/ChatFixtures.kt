@@ -45,6 +45,9 @@ internal class RecordingChatActions : ChatActions {
     var newTasks = 0
     var models = 0
 
+    /** The commands [takeUnsent] gives back next; it empties them. */
+    var unsent = emptyList<String>()
+
     override fun send(text: String) {
         sent += text
     }
@@ -70,6 +73,8 @@ internal class RecordingChatActions : ChatActions {
     override fun newTask() {
         newTasks++
     }
+
+    override fun takeUnsent(): List<String> = unsent.also { unsent = emptyList() }
 
     /** The chat's way to the model settings. */
     fun openModels() {

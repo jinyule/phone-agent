@@ -158,6 +158,9 @@ internal class FakeTask(
 
     /** Holds [resume] until completed. */
     var resumeGate: CompletableDeferred<Unit>? = null
+
+    /** What [resume] throws, after [resumeGate]; `null` opens the next run. */
+    var resumeFailure: Exception? = null
     var readFailure: Exception? = null
     var reads = 0
 
@@ -168,6 +171,7 @@ internal class FakeTask(
 
     override suspend fun resume(scope: CoroutineScope): FakeRuntime {
         resumeGate?.await()
+        resumeFailure?.let { throw it }
         return FakeRuntime(id).also { runs += it }
     }
 
