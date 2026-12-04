@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import dev.phoneagent.app.R
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.RoleModels
 import dev.phoneagent.app.model.SettingsState
@@ -71,7 +72,8 @@ internal fun productConfig(context: Context): ProductConfig {
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
- *   analyzer;
+ *   analyzer, each screen call under its display's lease in [leases] (the process's,
+ *   [SurfaceLeases]);
  * - the task at [level], attended; its session directory is made here, by the first run.
  *
  * The planner runs no task on an agent display yet: every task runs on the main display, and is
@@ -83,6 +85,7 @@ internal class AppTaskLauncher(
     private val level: SecurityLevel = SecurityLevel.STANDARD,
     private val work: CoroutineDispatcher = Dispatchers.Default,
     private val steps: StartSteps = StartSteps(),
+    private val leases: SurfaceLeases = SurfaceLeases.PROCESS,
 ) : TaskLauncher {
     private val adapters = OpenAiAdapters(services.credentials)
     private val storage = sessionStorage(context)
@@ -129,7 +132,7 @@ internal class AppTaskLauncher(
         val session = NewSession.of(storage)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val assembly = assemble(model, taskConfig(retries))
-        val device = TaskDevice.of(context, plan, task, assembly.analyzer)
+        val device = TaskDevice.of(context, plan, task, assembly.analyzer, leases)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
         val started = AppTaskSession(setup, work, plan)
         return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))
@@ -192,6 +195,7 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
  * keep counting up within the task. [close] gives back what the plan holds.
  */
 internal class AppTaskSession(
+    /** What every run of the task runs with. */
     val setup: AgentSetup,
     private val work: CoroutineDispatcher,
     override val plan: SurfacePlan,

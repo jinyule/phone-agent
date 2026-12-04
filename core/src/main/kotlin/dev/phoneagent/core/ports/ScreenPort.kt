@@ -13,7 +13,11 @@ import kotlinx.serialization.Serializable
  * end (the call has its `tool/started`): a stop gives CANCELLED with a text that it may have taken
  * effect and must be observed first; the call's timeout gives TIMEOUT, likewise; a crash leaves no
  * result, and repair writes OUTCOME_UNKNOWN.
- * Calls are serialized by the caller: the screen is a shared resource (`Tool.concurrencySafe`).
+ * Calls are serialized by the caller: the screen is a shared resource. A run makes at most one
+ * call at a time, also through tools that are `Tool.concurrencySafe` (that flag does not allow two
+ * calls into one port at once; a reply's first tool call runs, the others are skipped). A host
+ * whose surfaces outlive a run, so that a call of a run given up at its stop deadline may still be
+ * under way, keeps later calls out of that surface itself (the app leases each display).
  */
 public interface ScreenPort {
     /** The display this port drives. */

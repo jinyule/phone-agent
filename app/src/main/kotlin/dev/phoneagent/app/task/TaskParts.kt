@@ -2,6 +2,8 @@ package dev.phoneagent.app.task
 
 import android.content.Context
 import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
+import dev.phoneagent.app.adapters.screen.LeasedScreen
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.AppCatalog
@@ -41,8 +43,8 @@ internal class NewSession private constructor(
 /**
  * What a task drives on this device, built the same way for every task the app runs: the plan's
  * ScreenPort ([screenPort]), built with the task's analyzer so its fingerprints and diffs follow
- * what the task's model reads; on an agent display, its manager for the runtime's handoffs; and the
- * app catalog.
+ * what the task's model reads, each of its calls under its display's lease ([LeasedScreen]); on an
+ * agent display, its manager for the runtime's handoffs; and the app catalog.
  *
  * @property screen the ScreenPort.
  * @property surfaces where hand-offs go; `null` on the main display.
@@ -54,15 +56,20 @@ internal class TaskDevice(
     val apps: AppCatalog,
 ) {
     companion object {
-        /** The parts of [task] where [plan] puts it, its screen text analysed by [analyzer]. */
+        /**
+         * The parts of [task] where [plan] puts it, its screen text analysed by [analyzer] and its
+         * screen calls under the leases of [leases] (the process's: the app's tasks and the
+         * computer's share the displays).
+         */
         fun of(
             context: Context,
             plan: SurfacePlan,
             task: TaskId,
             analyzer: SnapshotAnalyzer,
+            leases: SurfaceLeases = SurfaceLeases.PROCESS,
         ): TaskDevice =
             TaskDevice(
-                screenPort(context, plan, task, analyzer),
+                LeasedScreen(screenPort(context, plan, task, analyzer), leases),
                 surfaces = (plan as? SurfacePlan.Agent)?.surfaces,
                 apps = AndroidAppCatalog(context),
             )

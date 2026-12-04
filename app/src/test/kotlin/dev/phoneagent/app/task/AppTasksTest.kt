@@ -2,8 +2,10 @@ package dev.phoneagent.app.task
 
 import android.content.Context
 import android.content.res.Configuration
+import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.SoftwareCipher
@@ -19,6 +21,8 @@ import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.rules.PolicyTuning
+import dev.phoneagent.core.ports.ScreenPort
+import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.session.PolicyRulesRecorded
 import dev.phoneagent.core.session.SessionFiles
@@ -175,5 +179,39 @@ class AppTasksTest {
             assertArrayEquals(bytes, sessionBlobs(mine).bytes(ref))
             // An IOException: the adapter turns it into InvalidRequest.
             assertThrows(FileNotFoundException::class.java) { runBlocking { sessionBlobs(other).bytes(ref) } }
+        }
+
+    /** Why a snapshot of [screen] failed. */
+    private suspend fun refusal(screen: ScreenPort): String? =
+        try {
+            screen.snapshot()
+            null
+        } catch (unavailable: ScreenUnavailableException) {
+            unavailable.message
+        }
+
+    @Test
+    fun everyTasksScreenCallsHoldTheMainDisplaysLeaseOfTheProcess() =
+        runBlocking {
+            save(keyless)
+            val job = SupervisorJob()
+            val launcher = AppTaskLauncher(context, services)
+            val screens =
+                List(2) {
+                    val started = launcher.start(CoroutineScope(job))
+                    checkNotNull((started.session as AppTaskSession).setup.screen)
+                }
+            for (screen in screens) {
+                assertEquals("the call reaches the port", "the accessibility service is not connected", refusal(screen))
+            }
+            assertTrue(SurfaceLeases.PROCESS.take(Display.DEFAULT_DISPLAY))
+            try {
+                for (screen in screens) {
+                    assertEquals("display 0 is in use by another call", refusal(screen))
+                }
+            } finally {
+                SurfaceLeases.PROCESS.give(Display.DEFAULT_DISPLAY)
+            }
+            job.cancelAndJoin()
         }
 }
