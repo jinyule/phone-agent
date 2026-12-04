@@ -13,6 +13,7 @@ import dev.phoneagent.core.session.SurfaceOp
 import dev.phoneagent.core.session.TurnEndReason
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import java.io.IOException
 
@@ -21,7 +22,7 @@ internal class LoopContext(
     val setup: AgentSetup,
     val log: LoopLog,
     val inbox: Inbox,
-    val phase: MutableStateFlow<Phase>,
+    private val phaseFlow: MutableStateFlow<Phase>,
     private val events: MutableSharedFlow<LoopEvent>,
     /** No user is watching (from `task/start`, fixed for the task): prompts are unavailable. */
     val unattended: Boolean,
@@ -29,6 +30,9 @@ internal class LoopContext(
     val sessionId: SessionId get() = log.sessionId
     val config: LoopConfig get() = setup.config
     val texts: LoopTexts get() = setup.config.texts
+
+    /** The phase this runtime shows; the loop's parts change it only through [show]. */
+    val phase: StateFlow<Phase> = phaseFlow
 
     /** Publishes [event] to observers without ever suspending (slow collectors lose the oldest). */
     fun emit(event: LoopEvent) {
@@ -40,7 +44,7 @@ internal class LoopContext(
      * time shows it while the driver may still go on (see [AgentLoop]), and the phase stays.
      */
     fun show(shown: Phase) {
-        phase.update { if (it is Phase.Stopped) it else shown }
+        phaseFlow.update { if (it is Phase.Stopped) it else shown }
     }
 }
 

@@ -64,7 +64,9 @@ public interface TaskRuntime {
      * [phase] reaches [Phase.Stopped] within `LoopConfig.stopDeadlineMs`. When all that has not
      * ended by then (a tool that ignores its cancellation, a write that hangs), the runtime gives
      * it up: the write under way ends, nothing later is recorded (`task/stopped` neither), and the
-     * log ends as a crash leaves it, which the next instance repairs as it repairs a crash.
+     * log ends as a crash leaves it, with what was recorded until then (stop records included),
+     * which the next instance repairs as it repairs a crash. That instance cannot open the log
+     * while the write under way has not ended (`SessionBusyException`; trying again later works).
      *
      * Two levels: this runtime instance ends for good, appends nothing more, and ignores later
      * calls to any of its methods. No cause ends the session (D14): the task continues on a new
@@ -125,7 +127,8 @@ public sealed interface Phase {
      * This runtime stopped (by [TaskRuntime.stop], a shutdown or a session log failure). Terminal
      * for this runtime only; the task continues in a new one (see [TaskRuntime.stop]). Shown once
      * the stop ended, or once its deadline passed (`LoopConfig.stopDeadlineMs`); either way this
-     * runtime records nothing more after it is shown, except a write already under way.
+     * runtime records nothing more after it is shown, except a write already under way, which ends
+     * before the next instance can open the log.
      */
     public data class Stopped(
         /** Why. */

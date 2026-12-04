@@ -110,10 +110,13 @@ public data class AgentSetup(
  * an exception and nothing was claimed: [StopCause.SHUTDOWN]) or from the scope's cancellation,
  * whichever comes first, measured at that moment with [AgentSetup.timeSource] (a watch that runs
  * late waits only what is left). When the shutdown has not ended by then (a driver that ignores its cancellation, a
- * write or flush that hangs), the runtime gives up: the log takes no more writes (the one under
- * way ends; see `SessionStore.abandon`) and [phase] shows [Phase.Stopped] for good. The log then
- * ends as a crash leaves it, without `task/stopped`, and [resume] repairs it as it repairs a crash.
- * Whatever was stuck goes on to its end and writes nothing more.
+ * write or flush that hangs), the runtime gives up: its writer generation of the log is fenced
+ * (`SessionStore.abandon`), so the write under way, if any, ends and nothing later is written, and
+ * [phase] shows [Phase.Stopped] for good. The log then ends as a crash leaves it: the legal prefix
+ * the stuck point left, stop records already written (inbox cleared, `turn/end`) kept, without
+ * `task/stopped`; [resume] repairs it as it repairs a crash. The write under way stays this run's:
+ * a [resume] while it is under way is refused (`SessionBusyException`), a later one reads the log
+ * as it left it. Whatever was stuck goes on to its end and writes nothing more.
  */
 public class AgentLoop private constructor(
     setup: AgentSetup,

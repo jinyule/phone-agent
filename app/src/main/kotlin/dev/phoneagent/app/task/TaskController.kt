@@ -237,9 +237,10 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
  * within its stop deadline (`LoopConfig.stopDeadlineMs`), also when the run's work ignores its
  * cancellation or its log hangs: it then writes nothing more and leaves the log as a crash leaves
- * it, and the next command opens the next run as usual, which repairs the log first. Left open
- * (phase1 §3.7): a write already in a system call at the deadline may still land after the next
- * run read the log.
+ * it, and the next command opens the next run as usual, which repairs the log first. While a write
+ * of the run given up is still under way, the next run cannot open the log: the command is given
+ * back ([TaskProblem.STILL_SAVING]) and can be sent again. Left open (phase1 §3.7): the log is
+ * owned within this process only.
  *
  * Threading: [scope] runs on one thread (the main thread in the app), and every method is called
  * there but [claimForClient], which moves there; the controller's state is touched nowhere else.
