@@ -16,18 +16,20 @@ import dev.phoneagent.core.storage.FileStoragePort
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -55,6 +57,8 @@ import java.net.InetSocketAddress
  *   then stops serving the slot and closes the audit; the next start comes after. A task that does
  *   not end in time is left behind: nothing queued in it runs, and until its run has stopped the
  *   slot is not taken by a computer's task and a command on the phone waits for it.
+ * - once a start has closed, the store is read afresh: what is started and told next is what it
+ *   says then, whatever was saved while the start closed.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
  * and are [served][SharedTaskSlot.serve] while the server listens.
@@ -164,14 +168,25 @@ internal class ToolServerHub(
         serveLock.withLock {
             try {
                 store.stateLoaded(io)
-                store.state.map(::planOf).distinctUntilChanged().collectLatest { plan ->
+                while (true) {
+                    // Read afresh each time round, once the start before has closed: a plan is
+                    // taken up and told only as the store says it now, and the wait below is for a
+                    // store that differs from it, whatever was saved meanwhile.
+                    val plan = planOf(store.state.value)
                     acting = plan
                     when (plan) {
-                        // A plan taken up only once the start before has closed may be stale by
-                        // then: the newer one follows at once, and the stale one is not told.
-                        is ServerPlan.Idle -> if (planOf(store.state.value) == plan) shown.value = plan.state
+                        is ServerPlan.Idle -> {
+                            shown.value = plan.state
+                            store.state.first { planOf(it) != plan }
+                        }
 
-                        is ServerPlan.Listen -> listen(plan)
+                        is ServerPlan.Listen -> {
+                            coroutineScope {
+                                val listening = launch(start = CoroutineStart.UNDISPATCHED) { listen(plan) }
+                                store.state.first { planOf(it) != plan }
+                                listening.cancelAndJoin()
+                            }
+                        }
                     }
                 }
             } finally {

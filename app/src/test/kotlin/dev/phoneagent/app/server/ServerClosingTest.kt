@@ -3,6 +3,8 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.ExternalTasks
+import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.StoragePath
@@ -158,6 +160,57 @@ class ServerClosingTest {
 
     private fun restart() = store.save(ToolServerSettings(enabled = true, screenshots = false))
 
+    /**
+     * Serves a paired server and closes it with three writes to the store: [first] while it
+     * listens, [again] as the closing start lets the slot go, and [last] as soon as it has closed
+     * (its closing told over), before the hub takes up a plan again. Returns once all three are
+     * done; the caller cancels the job.
+     */
+    private fun TestScope.closedBetween(
+        first: () -> Unit,
+        again: () -> Unit,
+        last: () -> Unit,
+    ): Job {
+        store.save(ToolServerSettings(enabled = true))
+        store.pair(digestOf(TOKEN))
+        var letGo = false
+        val lettingGo =
+            object : SharedTaskSlot by slot {
+                override fun serve(tasks: ExternalTasks?) {
+                    slot.serve(tasks)
+                    if (tasks == null && !letGo) {
+                        letGo = true
+                        again()
+                    }
+                }
+            }
+        val lane = StandardTestDispatcher(testScheduler)
+        hub = ToolServerHub(context, store, lettingGo, lane, lane, parts)
+        val serving = launch(lane) { hub.serve() }
+        var closed = false
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.settling.collect { settling ->
+                if (settling) {
+                    closed = true
+                } else if (closed) {
+                    closed = false
+                    last()
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(ServerState.Listening(FAKE_PORT, paused = false), hub.state.value)
+        val connections = CompletableDeferred<Unit>()
+        parts.connections = connections
+        first()
+        runCurrent()
+        assertTrue("closing", hub.settling.value)
+        connections.complete(Unit)
+        runCurrent()
+        assertTrue("all three written", letGo && !closed)
+        return serving
+    }
+
     @Test
     fun theTasksAreClosedBeforeTheConnections() =
         runTest(timeout = 20.seconds) {
@@ -310,6 +363,47 @@ class ServerClosingTest {
                 assertEquals("the queued call never ran", 1, observed)
             } finally {
                 release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun turnedOffOnAndOffAgainAsItClosesItIsOffAtLast() =
+        runTest(timeout = 20.seconds) {
+            val serving =
+                closedBetween(
+                    first = { store.save(ToolServerSettings(enabled = false)) },
+                    again = { store.save(ToolServerSettings(enabled = true)) },
+                    last = { store.save(ToolServerSettings(enabled = false)) },
+                )
+            try {
+                assertEquals(ServerState.Off, hub.state.value)
+                assertEquals(ServerState.Off, hub.stateFor(store.state.value))
+                assertFalse(hub.settling.value)
+                assertEquals("not started anew", 1, parts.starts)
+            } finally {
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun unpairedPairedAndUnpairedAgainFromTheShellAsItClosesItIsUnpairedAtLast() =
+        runTest(timeout = 20.seconds) {
+            fun shell(
+                method: String,
+                arg: String?,
+            ) = ShellPairing(hub).answer(ShellPairing.SHELL_UID, method, arg)
+            val serving =
+                closedBetween(
+                    first = { shell(ShellPairing.METHOD_UNPAIR, null) },
+                    again = { shell(ShellPairing.METHOD_PAIR, digestOf(TOKEN)) },
+                    last = { shell(ShellPairing.METHOD_UNPAIR, null) },
+                )
+            try {
+                assertEquals(ServerState.Unpaired, hub.state.value)
+                assertEquals("unpaired", status(hub).getString(ShellKeys.STATE))
+                assertEquals("not started anew", 1, parts.starts)
+            } finally {
                 serving.cancelAndJoin()
             }
         }
