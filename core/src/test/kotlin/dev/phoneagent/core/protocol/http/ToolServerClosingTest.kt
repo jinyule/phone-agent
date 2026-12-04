@@ -19,6 +19,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
@@ -188,6 +189,35 @@ class ToolServerClosingTest {
             runCurrent()
             assertTrue(broken.isClosed, "closed by the server")
             assertEquals(listOf("test-reset"), failures.map { it.message }, "the failure told, as before")
+        }
+
+    @Test
+    fun `a server whose socket fails to close is closed all the same`() =
+        runTest(timeout = 10.seconds) {
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    // Open, a failed accept is waited out on virtual time; closed, accepting ends.
+                    override fun accept(): Socket = throw IOException("test-accept-failed")
+
+                    override fun close() {
+                        super.close()
+                        throw IOException("test-close-failed")
+                    }
+                }
+            val lane = StandardTestDispatcher(testScheduler)
+            val rig = HttpRig(this, ClientRig(this))
+            val host = ToolServer.Host(rig.time, lane, ToolServerEvents()) { listening }
+            val server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            server.start(CoroutineScope(lane + SupervisorJob(backgroundScope.coroutineContext.job)))
+            runCurrent()
+            val failed = runCatching { server.close() }.exceptionOrNull()
+            assertNull(failed, "close does not throw")
+            val closed = async { server.awaitClosed() }
+            runCurrent()
+            assertTrue(closed.isCompleted, "over: its scope cancelled all the same")
         }
 
     /** A client socket whose input cannot be had. */

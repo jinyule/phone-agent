@@ -124,11 +124,20 @@ public class ToolServer internal constructor(
         return socket.localSocketAddress as InetSocketAddress
     }
 
-    /** Stops listening and drops every connection. Nothing when not started. */
+    /**
+     * Stops listening and drops every connection, also when closing the socket fails: that is not
+     * thrown. Nothing when not started.
+     */
     @Synchronized
     public fun close() {
         listening?.let {
-            it.socket.close()
+            try {
+                it.socket.close()
+            } catch (
+                @Suppress("SwallowedException") failed: IOException,
+            ) {
+                // Nothing more to do with the socket; its connections are dropped all the same.
+            }
             it.scope.cancel()
         }
     }
