@@ -286,10 +286,19 @@ internal class AdapterEnv(
      * A ChatGPT plan's token is sent exactly as the resolver handed it out, so what goes back as
      * [rejected] is byte for byte what the resolver handed out: a token that is empty or holds
      * anything but printable ASCII without spaces fails as [ModelError.SignInExpired] instead of
-     * being changed. Any other secret is sent without surrounding whitespace, and an empty one
-     * sends no `Authorization` header.
+     * being changed, and so does no token at all (`null`): a plan request is never sent without
+     * one. Any other secret is sent without surrounding whitespace, and an empty one sends no
+     * `Authorization` header.
      */
     suspend fun secret(
+        credential: Credential,
+        rejected: SecretValue?,
+    ): SecretValue? =
+        handedOut(credential, rejected)
+            ?: if (credential is Credential.ChatGptPlan) throw ModelError.SignInExpired() else null
+
+    /** What the resolver hands out for [credential], checked and as sent ([secret]); `null` for nothing to send. */
+    private suspend fun handedOut(
         credential: Credential,
         rejected: SecretValue?,
     ): SecretValue? {
