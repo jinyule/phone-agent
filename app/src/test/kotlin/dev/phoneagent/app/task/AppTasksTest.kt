@@ -17,6 +17,7 @@ import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.ui.settings.settingsProblemText
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
@@ -73,7 +74,7 @@ class AppTasksTest {
         runBlocking {
             val job = SupervisorJob()
             try {
-                AppTaskLauncher(context, services).start(CoroutineScope(job))
+                AppTaskLauncher(context, services).start(CoroutineScope(job), TaskOptions())
                 null
             } catch (unavailable: TaskUnavailableException) {
                 unavailable.reason
@@ -166,8 +167,8 @@ class AppTasksTest {
             save(keyless)
             val job = SupervisorJob()
             val launcher = AppTaskLauncher(context, services)
-            val first = launcher.start(CoroutineScope(job))
-            val second = launcher.start(CoroutineScope(job))
+            val first = launcher.start(CoroutineScope(job), TaskOptions())
+            val second = launcher.start(CoroutineScope(job), TaskOptions())
 
             val dirs =
                 sessions
@@ -196,6 +197,39 @@ class AppTasksTest {
             )
             job.cancelAndJoin()
         }
+
+    @Test
+    fun aTaskForTheComputerIsUnattendedWhenAskedAndTakesNoMoreStepsThanTheProductAllows() =
+        runBlocking {
+            save(keyless)
+            val job = SupervisorJob()
+            val launcher = AppTaskLauncher(context, services)
+            val limit = launcher.start(CoroutineScope(job), TaskOptions()).limit()
+            val fewer = launcher.start(CoroutineScope(job), TaskOptions(unattended = true, maxSteps = limit - 1))
+            val more = launcher.start(CoroutineScope(job), TaskOptions(maxSteps = limit + 1))
+
+            assertEquals("the product's own", LoopConfig().maxStepsPerTurn, limit)
+            assertEquals(limit - 1, fewer.limit())
+            assertEquals("never above the product's limit", limit, more.limit())
+            assertEquals(
+                TaskStarted(SecurityLevel.STANDARD, unattended = true),
+                fewer.session
+                    .log()
+                    .records[0]
+                    .event,
+            )
+            assertEquals(
+                TaskStarted(SecurityLevel.STANDARD, unattended = false),
+                more.session
+                    .log()
+                    .records[0]
+                    .event,
+            )
+            job.cancelAndJoin()
+        }
+
+    /** The most steps a turn of the task may take. */
+    private fun StartedTask.limit(): Int = (session as AppTaskSession).setup.config.maxStepsPerTurn
 
     @Test
     fun aSessionsModelReadsTheImagesOfThatSessionOnly() =
@@ -228,7 +262,7 @@ class AppTasksTest {
             val launcher = AppTaskLauncher(context, services)
             val screens =
                 List(2) {
-                    val started = launcher.start(CoroutineScope(job))
+                    val started = launcher.start(CoroutineScope(job), TaskOptions())
                     checkNotNull((started.session as AppTaskSession).setup.screen)
                 }
             for (screen in screens) {

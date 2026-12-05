@@ -81,7 +81,7 @@ class ToolServerServiceClosingTest {
             override suspend fun closed(server: ToolServer) = connections.await()
         }
     private val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val tasks = TaskController(taskScope) { FakeTask(id = TaskId("test-phone")).started }
+    private val tasks = TaskController(taskScope) { _, _ -> FakeTask(id = TaskId("test-phone")).started }
     private var served: ServerTasks? = null
 
     /** The controller, keeping what it is served to hand. */

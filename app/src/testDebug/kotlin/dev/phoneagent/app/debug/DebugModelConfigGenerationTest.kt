@@ -12,6 +12,7 @@ import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.task.AppTaskLauncher
 import dev.phoneagent.app.task.StartedTask
+import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.TaskUnavailableException
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.UserInput
@@ -363,7 +364,7 @@ class DebugModelConfigGenerationTest {
                 },
             )
 
-        suspend fun start(): StartedTask = AppTaskLauncher(context, services).start(CoroutineScope(job))
+        suspend fun start(): StartedTask = AppTaskLauncher(context, services).start(CoroutineScope(job), TaskOptions())
 
         /** Runs [task] to the end of its turn while every model request meets a 429; the models it asked [on]. */
         fun rateLimited(

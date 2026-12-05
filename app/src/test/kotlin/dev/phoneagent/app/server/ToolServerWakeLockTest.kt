@@ -57,7 +57,7 @@ class ToolServerWakeLockTest {
     private val phone = FakeTask()
     private val computer = FakeTask(id = TaskId("test-pc-1"))
     private val external = FakeExternal()
-    private val tasks = TaskController(scope) { phone.started }
+    private val tasks = TaskController(scope) { _, _ -> phone.started }
     private var service: ServiceController<ToolServerService>? = null
 
     @Before

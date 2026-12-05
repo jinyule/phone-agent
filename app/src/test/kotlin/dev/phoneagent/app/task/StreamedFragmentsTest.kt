@@ -65,7 +65,7 @@ class StreamedFragmentsTest {
     @Test
     fun theTaskViewStaysAsItWasWhileFragmentsStream() =
         runTest {
-            val tasks = TaskController(backgroundScope) { task.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
             tasks.send("weather")
             runCurrent()
             task.append(TurnStarted(1))

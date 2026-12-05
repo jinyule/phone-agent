@@ -75,7 +75,7 @@ class AppTaskLauncherDirectoryTest {
             val made =
                 try {
                     val launcher = AppTaskLauncher(context, services, io = pool.asCoroutineDispatcher())
-                    seen.toList().also { launcher.start(CoroutineScope(job)) }
+                    seen.toList().also { launcher.start(CoroutineScope(job), TaskOptions()) }
                 } finally {
                     job.cancelAndJoin()
                     pool.shutdown()

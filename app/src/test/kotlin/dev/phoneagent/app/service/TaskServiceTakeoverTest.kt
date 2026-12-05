@@ -45,7 +45,8 @@ class TaskServiceTakeoverTest {
     private val phone = FakeTask(id = TaskId("test-phone"))
     private val computer = FakeTask(id = TaskId("test-computer"))
     private val server = FakeExternal()
-    private val tasks = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { phone.started }
+    private val tasks =
+        TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { _, _ -> phone.started }
 
     @Before
     fun install() {

@@ -62,7 +62,9 @@ class HandoffNoticeTest {
     private val later = FakeTask(id = TaskId("task-2"))
     private val launched = ArrayDeque(listOf(task, later))
     private val tasks =
-        TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { launched.removeFirst().started }
+        TaskController(
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        ) { _, _ -> launched.removeFirst().started }
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val first = PromptId("prompt-1")
     private val second = PromptId("prompt-2")
@@ -279,7 +281,8 @@ class HandoffNoticeTest {
         val oldAction = checkNotNull(handoffShown()).intentOf(0)
         // The process went without the service's onDestroy; the system kept the notification. The
         // new process has a controller of its own, with no task yet.
-        val fresh = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { later.started }
+        val fresh =
+            TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { _, _ -> later.started }
         Tasks.install(context, fresh)
         try {
             val recreated = started(oldAction)

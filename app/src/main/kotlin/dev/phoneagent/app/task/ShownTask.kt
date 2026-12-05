@@ -3,15 +3,21 @@ package dev.phoneagent.app.task
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The task the chat shows, for its [TaskController]: the task ([session]), its current run
  * ([runtime]), the run a stop was given to ([stopping]) and, while a computer's task holds the
- * slot, that task ([computer]). [watch] shows a run in [view] through a [ChatFollower], which also
- * tells [lost] once the task's agent display is lost; [forget] drops it all.
+ * slot, that task ([computer]); for a task the computer follows, that task as it follows it
+ * ([tracked]). [watch] shows a run in [view] through a [ChatFollower], which also tells [lost] once
+ * the task's agent display is lost; [forget] drops it all.
  *
- * Threading: touched on the controller's thread only, as [scope] runs.
+ * Threading: touched on the controller's thread only, as [scope] runs, but [tracked], which may be
+ * read on any thread.
  */
 internal class ShownTask(
     private val scope: CoroutineScope,
@@ -32,8 +38,21 @@ internal class ShownTask(
     var computer: TaskId? = null
 
     private var follower: ChatFollower? = null
+    private val following = MutableStateFlow<TrackedTask?>(null)
 
-    /** Forgets the task: nothing of it reaches the view any more. Waits for nothing and closes nothing. */
+    /** The task as the computer follows it, `null` for a task of the phone's own. */
+    val tracked: StateFlow<TrackedTask?> = following.asStateFlow()
+
+    /** The task is [task] as the computer follows it, from now on until [forget]. */
+    fun track(task: TrackedTask) {
+        following.value = task
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { task.follow(view, tracked) }
+    }
+
+    /**
+     * Forgets the task: nothing of it reaches the view any more, and the computer finds it no more.
+     * Waits for nothing and closes nothing.
+     */
     fun forget() {
         follower?.close()
         follower = null
@@ -41,6 +60,7 @@ internal class ShownTask(
         runtime = null
         stopping = null
         computer = null
+        following.value = null
     }
 
     /**
@@ -53,10 +73,11 @@ internal class ShownTask(
         next: TaskRuntime,
     ) {
         if (task !== session) follower?.close()
-        val following = follower?.takeIf { task === session } ?: ChatFollower(scope, task, view, problem, lost)
-        follower = following
+        val shown = follower?.takeIf { task === session } ?: ChatFollower(scope, task, view, problem, lost)
+        follower = shown
         session = task
         runtime = next
-        following.follow(next)
+        following.value?.ran(next)
+        shown.follow(next)
     }
 }

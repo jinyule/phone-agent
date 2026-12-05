@@ -85,7 +85,7 @@ class ChatStopLineTest {
         var tasks = 0
         runTest {
             val made = mutableListOf<FakeTask>()
-            val controller = TaskController(backgroundScope) { FakeTask().also(made::add).started }
+            val controller = TaskController(backgroundScope) { _, _ -> FakeTask().also(made::add).started }
             controller.send("a")
             runCurrent()
             val old = made.single()

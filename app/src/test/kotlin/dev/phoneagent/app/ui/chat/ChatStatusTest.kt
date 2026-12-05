@@ -43,7 +43,7 @@ class ChatStatusTest {
     private val task = FakeTask()
     private val scheduler = TestCoroutineScheduler()
     private val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-    private val tasks = TaskController(scope) { task.started }
+    private val tasks = TaskController(scope) { _, _ -> task.started }
     private val chat = ChatViewModel(tasks) {}
 
     @After

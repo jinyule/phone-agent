@@ -35,7 +35,7 @@ class ComputerTaskTest {
     private val prompt = PromptId("test-prompt-1")
 
     private fun TestScope.controller(): TaskController =
-        TaskController(backgroundScope) {
+        TaskController(backgroundScope) { _, _ ->
             starts++
             phone.started
         }.also {
@@ -181,7 +181,7 @@ class ComputerTaskTest {
         runTest {
             val gate = CompletableDeferred<Unit>()
             val tasks =
-                TaskController(backgroundScope) {
+                TaskController(backgroundScope) { _, _ ->
                     starts++
                     gate.await()
                     phone.started

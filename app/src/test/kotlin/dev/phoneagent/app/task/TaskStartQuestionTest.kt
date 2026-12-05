@@ -44,7 +44,7 @@ class TaskStartQuestionTest {
 
     /** Tasks whose launcher asks [ask] before each start, as the app's does for want of an agent display. */
     private fun TestScope.controller(): TaskController =
-        TaskController(backgroundScope, questions) {
+        TaskController(backgroundScope, questions) { _, _ ->
             if (questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
             FakeTask(plan = plan).also(made::add).started
         }
@@ -115,7 +115,7 @@ class TaskStartQuestionTest {
         runTest(timeout = 10.seconds) {
             val prepared = CompletableDeferred<Unit>()
             val tasks =
-                TaskController(backgroundScope, questions) {
+                TaskController(backgroundScope, questions) { _, _ ->
                     prepared.await()
                     if (questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
                     FakeTask(plan = plan).also(made::add).started
@@ -156,7 +156,7 @@ class TaskStartQuestionTest {
             val prepared = CompletableDeferred<Unit>()
             var starts = 0
             val tasks =
-                TaskController(backgroundScope, questions) {
+                TaskController(backgroundScope, questions) { _, _ ->
                     if (++starts == 1) prepared.await()
                     questions.ensureGoing()
                     FakeTask(plan = SurfacePlan.Main(reason = null)).also(made::add).started

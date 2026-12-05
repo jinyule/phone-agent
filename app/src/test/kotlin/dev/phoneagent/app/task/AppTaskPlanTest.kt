@@ -90,7 +90,7 @@ class AppTaskPlanTest {
         runTest {
             val surfaces = surfaces()
 
-            val session = onAgentDisplays(surfaces).start(CoroutineScope(job)).session as AppTaskSession
+            val session = onAgentDisplays(surfaces).start(CoroutineScope(job), TaskOptions()).session as AppTaskSession
 
             val plan = session.plan as SurfacePlan.Agent
             assertEquals(plan.task, session.setup.taskId)
@@ -123,7 +123,10 @@ class AppTaskPlanTest {
                         ),
                     leases = leases,
                 )
-            val screen = checkNotNull((launcher.start(CoroutineScope(job)).session as AppTaskSession).setup.screen)
+            val screen =
+                checkNotNull(
+                    (launcher.start(CoroutineScope(job), TaskOptions()).session as AppTaskSession).setup.screen,
+                )
             val free = refusal(screen)
 
             assertTrue(leases.take(Display.DEFAULT_DISPLAY))
@@ -140,7 +143,7 @@ class AppTaskPlanTest {
             val launcher =
                 AppTaskLauncher(context, services, steps = StartSteps(planner = { main }, checks = emptyList()))
 
-            val session = launcher.start(CoroutineScope(job)).session as AppTaskSession
+            val session = launcher.start(CoroutineScope(job), TaskOptions()).session as AppTaskSession
 
             assertSame(main, session.plan)
             assertEquals(SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN), session.setup.screen?.surface)
@@ -151,9 +154,50 @@ class AppTaskPlanTest {
     @Test
     fun noTaskRunsOnAnAgentDisplayYetNorIsToldItRunsOnTheMainOneAsAFallback() =
         runTest {
-            val session = AppTaskLauncher(context, services).start(CoroutineScope(job)).session as AppTaskSession
+            val session =
+                AppTaskLauncher(
+                    context,
+                    services,
+                ).start(CoroutineScope(job), TaskOptions()).session as AppTaskSession
 
             assertEquals(SurfacePlan.Main(reason = null), session.plan)
+            job.cancelAndJoin()
+        }
+
+    @Test
+    fun aStartTheComputerMadeIsNotPlannedRunsOnTheMainDisplayAndAsksNothing() =
+        runTest {
+            var prepared = 0
+            var planned = 0
+            var asked = 0
+            val check =
+                object : StartCheck {
+                    override suspend fun question(plan: SurfacePlan): StartAsk? {
+                        asked++
+                        return null
+                    }
+                }
+            val steps =
+                StartSteps(
+                    prepare = { prepared++ },
+                    planner = {
+                        planned++
+                        SurfacePlan.Main(SurfaceUnavailableReason.PRIVILEGE_NOT_READY)
+                    },
+                    checks = listOf(check),
+                )
+
+            val started =
+                AppTaskLauncher(
+                    context,
+                    services,
+                    steps = steps,
+                ).start(CoroutineScope(job), TaskOptions(planned = false))
+
+            val session = started.session as AppTaskSession
+            assertEquals(SurfacePlan.Main(reason = null), session.plan)
+            assertEquals(SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN), session.setup.screen?.surface)
+            assertEquals(listOf(0, 0, 0), listOf(prepared, planned, asked))
             job.cancelAndJoin()
         }
 
@@ -163,7 +207,7 @@ class AppTaskPlanTest {
             val surfaces = surfaces()
             File(context.filesDir, "sessions").writeText("a file where the sessions' directory goes")
 
-            val failure = runCatchingIo { onAgentDisplays(surfaces).start(CoroutineScope(job)) }
+            val failure = runCatchingIo { onAgentDisplays(surfaces).start(CoroutineScope(job), TaskOptions()) }
 
             assertTrue("$failure", failure is IOException)
             assertEquals(emptySet<TaskId>(), surfaces.holders)
@@ -189,7 +233,7 @@ class AppTaskPlanTest {
                         ),
                 )
 
-            val failure = runCatchingUnavailable { launcher.start(CoroutineScope(job)) }
+            val failure = runCatchingUnavailable { launcher.start(CoroutineScope(job), TaskOptions()) }
 
             assertEquals(TaskProblem.UNEXPECTED, failure?.reason)
             assertEquals(0, planned)
@@ -200,7 +244,7 @@ class AppTaskPlanTest {
     fun closingATaskGivesBackItsDisplay() =
         runTest {
             val surfaces = surfaces()
-            val session = onAgentDisplays(surfaces).start(CoroutineScope(job)).session
+            val session = onAgentDisplays(surfaces).start(CoroutineScope(job), TaskOptions()).session
 
             session.close()
 
@@ -221,7 +265,7 @@ class AppTaskPlanTest {
             val asked =
                 answering(questions, StartOption.CONTINUE) {
                     session =
-                        launcher.start(CoroutineScope(job)).session
+                        launcher.start(CoroutineScope(job), TaskOptions()).session
                 }
 
             assertEquals(
@@ -261,7 +305,7 @@ class AppTaskPlanTest {
             val asked =
                 answering(questions, StartOption.CANCEL) {
                     cancelled =
-                        runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+                        runCatchingCancelled { launcher.start(CoroutineScope(job), TaskOptions()) }
                 }
 
             assertEquals(1, asked.size)
@@ -283,7 +327,7 @@ class AppTaskPlanTest {
             val steps = StartSteps(planner = stoppedMeanwhile, questions = questions)
             val launcher = AppTaskLauncher(context, services, steps = steps)
 
-            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job), TaskOptions()) }
 
             assertTrue("$cancelled", cancelled is StartCancelledException)
             assertEquals(emptyList<String>(), sessions())
@@ -322,7 +366,7 @@ class AppTaskPlanTest {
                     }
                 }
 
-            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job)) }
+            val cancelled = runCatchingCancelled { launcher.start(CoroutineScope(job), TaskOptions()) }
             user.cancel()
 
             assertEquals("the user went on", listOf(StartOption.CONTINUE), check.answers)
@@ -351,7 +395,8 @@ class AppTaskPlanTest {
                         ),
                 )
 
-            val asked = answering(questions, StartOption.CONTINUE) { launcher.start(CoroutineScope(job)) }
+            val asked =
+                answering(questions, StartOption.CONTINUE) { launcher.start(CoroutineScope(job), TaskOptions()) }
 
             assertEquals(listOf(1L, 2L, 3L), asked.map { it.first.id })
             assertEquals(listOf(StartOption.CONTINUE, StartOption.CONTINUE), first.answers)

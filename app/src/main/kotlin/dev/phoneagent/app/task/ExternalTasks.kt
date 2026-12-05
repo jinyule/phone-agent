@@ -1,6 +1,7 @@
 package dev.phoneagent.app.task
 
 import dev.phoneagent.core.agent.TaskRuntime
+import dev.phoneagent.core.ids.TaskId
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -18,11 +19,24 @@ internal interface ExternalTasks {
     val working: StateFlow<Boolean>
 
     /**
+     * The computer's current task unless it ended: the one its next call goes to, `null` when that
+     * call opens a new one. Read on any thread; the task may end right after.
+     */
+    val open: TaskId?
+
+    /**
      * The user on the phone stops the computer: its task's run is stopped, and its calls are
      * refused until the user allows them again. Returns once the stop is given, not once the run is
      * stopped.
      */
     suspend fun pause()
+
+    /**
+     * The computer ends its task [id] (`task_cancel`): its run stops as for the user's stop, but
+     * the task ends for good and the computer's calls are not refused for it. Returns once it
+     * ended; `false`, doing nothing, when [id] is not the [open] task.
+     */
+    suspend fun end(id: TaskId): Boolean
 }
 
 /** The phone's task slot as the MCP server's owner shares it with the computer's tasks. */
@@ -43,4 +57,10 @@ internal enum class TaskOrigin {
 
     /** A computer, with its tool calls through the MCP server. */
     COMPUTER,
+
+    /**
+     * A computer, with a command through the MCP server (`task_run`): a task like the chat's, on
+     * the phone's model, which the computer follows.
+     */
+    RUN,
 }

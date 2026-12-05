@@ -77,7 +77,7 @@ class NewTaskReclaimTest {
                 }
             val assembly = assemble(CapabilitiesOnly, ProductConfig(setOf("dev.phoneagent"), setOf("PhoneAgent")))
             tasks =
-                TaskController(scope) { runScope ->
+                TaskController(scope) { runScope, _ ->
                     val n = runs.size + 1
                     val session =
                         AppTaskSession(

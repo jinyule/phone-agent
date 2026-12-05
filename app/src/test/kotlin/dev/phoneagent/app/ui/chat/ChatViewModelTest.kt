@@ -29,7 +29,7 @@ class ChatViewModelTest {
     @Test
     fun aCommandGoesToTheTaskAndStartsTheServiceOnceTheTaskIsBusy() =
         runTest {
-            val tasks = TaskController(backgroundScope) { task.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
             val busyAtStart = mutableListOf<Boolean>()
             val chat = ChatViewModel(tasks) { busyAtStart += tasks.view.value.busy }
 
@@ -44,7 +44,7 @@ class ChatViewModelTest {
     @Test
     fun whileTheTaskWaitsForAQuestionTheComposerAnswersIt() =
         runTest {
-            val tasks = TaskController(backgroundScope) { task.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
             var services = 0
             val chat = ChatViewModel(tasks) { services++ }
             chat.send("book a table")
@@ -66,7 +66,7 @@ class ChatViewModelTest {
     @Test
     fun aNewTaskStartsOverOnceTheOldOneHasNoWork() =
         runTest {
-            val tasks = TaskController(backgroundScope) { task.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
             val chat = ChatViewModel(tasks) {}
             chat.send("a")
             runCurrent()

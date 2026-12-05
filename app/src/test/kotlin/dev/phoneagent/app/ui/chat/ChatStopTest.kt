@@ -44,7 +44,7 @@ class ChatStopTest {
     private val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
     private val startGate = CompletableDeferred<Unit>()
     private val tasks =
-        TaskController(scope) {
+        TaskController(scope) { _, _ ->
             startGate.await()
             task.started
         }

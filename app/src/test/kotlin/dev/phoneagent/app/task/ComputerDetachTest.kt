@@ -30,7 +30,7 @@ class ComputerDetachTest {
     @Test
     fun noComputerWorkIsShownOnceTheServerIsNoLongerServed() =
         runTest(timeout = 10.seconds) {
-            val tasks = TaskController(backgroundScope) { phone.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> phone.started }
             tasks.serve(server)
             assertTrue(tasks.claimForClient(id, computer))
             server.latest.value = computer.run
@@ -46,7 +46,7 @@ class ComputerDetachTest {
     @Test
     fun aCommandOnceTheServerIsNoLongerServedWaitsForItsLatestRunToStop() =
         runTest(timeout = 10.seconds) {
-            val tasks = TaskController(backgroundScope) { phone.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> phone.started }
             tasks.serve(server)
             assertTrue(tasks.claimForClient(id, computer))
             val first = computer.run
@@ -76,7 +76,7 @@ class ComputerDetachTest {
     @Test
     fun aClaimIsRefusedUntilTheLatestRunOfAServerBeforeHasStopped() =
         runTest(timeout = 10.seconds) {
-            val tasks = TaskController(backgroundScope) { phone.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> phone.started }
             tasks.serve(server)
             assertTrue(tasks.claimForClient(id, computer))
             server.latest.value = computer.run
@@ -97,7 +97,7 @@ class ComputerDetachTest {
     @Test
     fun aClaimIsRefusedWhileNoServerIsServed() =
         runTest(timeout = 10.seconds) {
-            val tasks = TaskController(backgroundScope) { phone.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> phone.started }
             assertFalse(tasks.claimForClient(id, computer))
             tasks.serve(server)
             assertTrue(tasks.claimForClient(id, computer))

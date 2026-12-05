@@ -2,6 +2,7 @@ package dev.phoneagent.app.server
 
 import dev.phoneagent.app.task.ExternalTasks
 import dev.phoneagent.core.agent.TaskRuntime
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientTasks
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,5 +15,9 @@ internal class ServerTasks(
 
     override val working: StateFlow<Boolean> get() = tasks.working
 
+    override val open: TaskId? get() = tasks.openTask
+
     override suspend fun pause(): Unit = tasks.pause()
+
+    override suspend fun end(id: TaskId): Boolean = tasks.end(id)
 }
