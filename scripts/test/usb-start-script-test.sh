@@ -325,6 +325,20 @@ for setup in "reject_new status_reply=$reported" "reject_new status_after_launch
 done
 setup=""
 
+# A pid counts only as a whole word: the app may report a pid that is part of the running new
+# helper's, at either end (that helper is refused but stays); and a new helper's pid may be part of
+# one from before the launch.
+for part in "${NEW_PID%?}" "${NEW_PID#?}"; do
+  setup="reject_new refused_stays status_after_launch=Result:~Bundle[{helperPid=$part,~state=CONNECTED}]" \
+    run "the app reports $part while $NEW_PID runs" 1 "$script"
+  [[ "$output" == *"the app did not admit the helper after 40 checks"* ]] || fail "unexpected output: $output"
+done
+for setup in "old_pid=${NEW_PID}0" "old_pid=1$NEW_PID"; do
+  run "a helper from before has a pid around the new one's ($setup)" 0 "$script"
+  [[ "$output" == *"the app admitted helper pid $NEW_PID"* ]] || fail "unexpected output: $output"
+done
+setup=""
+
 setup="refuse_arm" run "the app refuses to arm" 1 "$script"
 [[ "$output" == *"refused by the fake app"* ]] || fail "the app's reason is not shown: $output"
 ran app_process && fail "launched although the app refused to arm"
