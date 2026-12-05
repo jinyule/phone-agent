@@ -74,6 +74,9 @@ class MainDisplaySampleTest {
     private val policy = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))
     private val held = UiAction.Swipe(Target.Point(50, 425), Target.Point(960, 425), 315)
 
+    /** Whether the service says how often its main display samples a gesture. */
+    private var sampleKnown = true
+
     init {
         show(MAIN_DISPLAY)
         show(HELPER_DISPLAY)
@@ -100,15 +103,31 @@ class MainDisplaySampleTest {
             val outcome = port.act(held, planned.id)
 
             assertEquals(IntentKind.NAVIGATE to null, decide(planned))
-            assertEquals(
-                ActionOutcome.Status.Failed(
-                    "the display now sends the moves of a swipe more slowly than when the screen was read, so " +
-                        "the swipe was not made",
-                ),
-                outcome.status,
-            )
+            assertEquals(ActionOutcome.Status.Failed(SAMPLED_SLOWER), outcome.status)
             assertEquals(emptyList<Pair<Int, List<Stroke>>>(), fake.gestures)
             assertEquals("the screen read after it", IntentKind.DELETE to ConfirmReason.DELETE, decide(outcome.after))
+        }
+
+    /**
+     * The policy judged the swipe by a frame at 30 Hz at least, whatever the snapshot says
+     * (`PressRules.frameOn`): a display that slows down within that still gets the swipe; one
+     * that slows down beyond it does not, also when the snapshot said nothing of its sample.
+     */
+    @Test(timeout = 60_000)
+    fun aSwipeIsMadeWhenTheDisplaySlowsDownWithinTheFrameThePolicyJudgedItBy() =
+        runTest {
+            val made = ActionOutcome.Status.Ok to 1
+
+            assertEquals(
+                listOf(made, made),
+                listOf(madeAfter(120f, 8, now = 60f), madeAfter(60f, 16, now = 30f)),
+            )
+        }
+
+    @Test(timeout = 60_000)
+    fun aSwipePlannedOnASnapshotThatSaysNoSampleIsNotMadeOnceTheDisplaySamplesAtFifteen() =
+        runTest {
+            assertEquals(ActionOutcome.Status.Failed(SAMPLED_SLOWER) to 0, madeAfter(60f, null, now = 15f))
         }
 
     @Test(timeout = 60_000)
@@ -142,6 +161,29 @@ class MainDisplaySampleTest {
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(1, helper.strokes.size)
         }
+
+    /**
+     * What becomes of [held] planned on a fresh port's snapshot of the main display at [planned]
+     * Hz, which says [plannedMs] (`null`: the service did not say), and made at [now] Hz: its
+     * status and how many gestures were sent.
+     */
+    private suspend fun TestScope.madeAfter(
+        planned: Float,
+        plannedMs: Int?,
+        now: Float,
+    ): Pair<ActionOutcome.Status, Int> {
+        refreshRate(planned)
+        sampleKnown = plannedMs != null
+        val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN))
+        val snapshot = port.snapshot(SnapshotOptions())
+        assertEquals(plannedMs, snapshot.touch?.gestureSampleMs)
+        assertEquals(IntentKind.NAVIGATE to null, decide(snapshot))
+        sampleKnown = true
+        refreshRate(now)
+        val gestures = fake.gestures.size
+        val outcome = port.act(held, snapshot.id)
+        return outcome.status to fake.gestures.size - gestures
+    }
 
     private fun refreshRate(hz: Float) {
         val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -183,6 +225,9 @@ class MainDisplaySampleTest {
             override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> = fake.windowsOn(displayId)
 
             override fun displaySize(displayId: Int): Size? = fake.displaySize(displayId)
+
+            override fun gestureSampleMs(displayId: Int): Int? =
+                if (sampleKnown) real.gestureSampleMs(displayId) else null
 
             override fun touchOf(
                 displayId: Int,
@@ -245,3 +290,8 @@ private const val MAIN_DISPLAY = Display.DEFAULT_DISPLAY
 
 /** A background display the helper injects into, which the service does not know. */
 private const val HELPER_DISPLAY = 11
+
+/** The port's reason for a swipe it did not make because the display now samples more slowly. */
+private const val SAMPLED_SLOWER =
+    "the display now sends the moves of a swipe more slowly than when the screen was read, so " +
+        "the swipe was not made"

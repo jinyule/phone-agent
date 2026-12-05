@@ -13,17 +13,27 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.UiAction
 
-/** What every run of one [AndroidScreen] shares. */
+/**
+ * What every run of one [AndroidScreen] shares.
+ *
+ * @param options the port's options: its [timings], its [injector], and the press rules the policy
+ *   judges swipes by ([AndroidScreen.Options.press]).
+ */
 internal class PortParts(
     val surface: SurfaceRef,
     val system: ScreenSystem,
     val analyzer: SnapshotAnalyzer,
     val observer: ScreenObserver,
-    val timings: ScreenTimings,
-    val injector: InputInjector?,
+    options: AndroidScreen.Options,
 ) {
+    /** Waits and gesture durations. */
+    val timings: ScreenTimings = options.timings
+
+    /** Privileged input, `null` without the helper ([AndroidScreen.Options.injector]). */
+    val injector: InputInjector? = options.injector
+
     /** How often the display samples a gesture, as far as this port has seen. */
-    val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN)
+    val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, options.press)
 }
 
 /**

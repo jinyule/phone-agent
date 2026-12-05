@@ -6,6 +6,7 @@ import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -62,12 +63,16 @@ internal class AndroidScreen(
      * @property injector privileged input: the last fallback on the main display, the only touch
      *   input on the agent display (WP14 D2); `null` without the helper.
      * @property io dispatcher for the blocking accessibility calls.
+     * @property press the press rules the policy judges swipes by (`PolicyTuning.press` of the
+     *   assembly's tuning): a swipe on the main display is not made when the display now samples
+     *   more slowly than they allowed for ([GestureSamples.slowerThan]). Must be the policy's own.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
         val snapshotIds: () -> SnapshotId = sequentialSnapshotIds(),
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
+        val press: PressRules = PressRules(),
     )
 
     private val displayId = surface.displayId
@@ -85,8 +90,7 @@ internal class AndroidScreen(
                     SnapshotHistory(options.timings.snapshotsKept),
                     SecureWindows(options.timings.screenshotWaitMs),
                 ),
-            timings = options.timings,
-            injector = options.injector,
+            options = options,
         )
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot =

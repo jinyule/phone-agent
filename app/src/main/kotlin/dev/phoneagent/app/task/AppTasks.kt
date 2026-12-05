@@ -42,6 +42,10 @@ private val NAME_LOCALES = listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)
  *
  * It reads the names in each language and changes no locale (lint's `AppBundleLocaleChanges` is
  * about app bundles split by language; PhoneAgent is a sideloaded APK with every language in it).
+ *
+ * Its policy tuning is the default, and [screenPort] builds the port with the default press rules
+ * (`AndroidScreen.Options.press`): the port checks a swipe on the main display against the rules
+ * the policy judged it by. A tuning set here has to give its `press` to the port as well.
  */
 @SuppressLint("AppBundleLocaleChanges")
 internal fun productConfig(context: Context): ProductConfig {

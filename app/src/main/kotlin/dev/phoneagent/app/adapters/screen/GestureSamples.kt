@@ -19,6 +19,7 @@ import kotlin.math.max
  */
 internal class GestureSamples(
     private val main: Boolean,
+    private val press: PressRules,
 ) {
     private val slowest = AtomicInteger()
 
@@ -47,9 +48,11 @@ internal class GestureSamples(
     }
 
     /**
-     * The main display now samples a gesture more slowly than [planned] says it did, than
-     * [PressRules.DEFAULT_GESTURE_FRAME_MS] when it says nothing: the policy judged a swipe there a
-     * sample too late, and it is not made. What [host] says about [displayId] now counts. Checked
+     * The main display now samples a gesture more slowly than the policy allowed for when it judged
+     * a swipe planned on [planned] ([PressRules.frameOn] of [press]: a frame at 30 Hz at least, or
+     * the sample [planned] says when that is longer): it judged the swipe a sample too late, and it
+     * is not made. A display that only slows down within that (120 to 60 Hz) still gets the swipe.
+     * What [host] says about [displayId] now counts. Checked
      * just before the gesture is sent; the system works its sample out again when it sends it, so
      * a rate that drops between the two is not caught. `false` on a background display and when
      * the host does not say.
@@ -61,7 +64,7 @@ internal class GestureSamples(
     ): Boolean {
         val now = if (main) host.gestureSampleMs(displayId) else null
         now?.let(::seen)
-        return now != null && now > (planned?.touch?.gestureSampleMs ?: PressRules.DEFAULT_GESTURE_FRAME_MS)
+        return now != null && now > press.frameOn(planned?.touch)
     }
 
     private fun seen(sampleMs: Int) {

@@ -287,6 +287,22 @@ class PressRulesTest {
     private fun sampled(sampleMs: Int?): TouchSurface = TouchSurface(1000, 1000, 22, 400, gestureSampleMs = sampleMs)
 
     @Test
+    fun `the frame on the main display is the display's sample when longer, else gestureFrameMs`() {
+        val custom = PressRules(gestureFrameMs = 20)
+        assertEquals(
+            listOf(34L, 34L, 34L, 66L, 20L, 33L),
+            listOf(
+                rules.frameOn(null),
+                rules.frameOn(sampled(null)),
+                rules.frameOn(sampled(33)),
+                rules.frameOn(sampled(66)),
+                custom.frameOn(sampled(16)),
+                custom.frameOn(sampled(33)),
+            ),
+        )
+    }
+
+    @Test
     fun `a swipe held for the long-press time may still be a tap where its last move is`() {
         assertAll(
             { assertEquals(BOTH, rules.on(swipe(50, 425, 95, 445, durationMs = 5000), button)) },

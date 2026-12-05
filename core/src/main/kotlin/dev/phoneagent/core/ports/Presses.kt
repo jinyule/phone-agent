@@ -147,9 +147,11 @@ public data class PressRules(
      * display, a display that takes touches as [touch] says: [gestureFrameMs], or the display's
      * [TouchSurface.gestureSampleMs] when that is longer. Without that (a log written before it was
      * recorded, a test's display) the system is taken to sample at 30 Hz or faster, which it need
-     * not: a display reading a lower refresh rate is judged as at 30 Hz.
+     * not: a display reading a lower refresh rate is judged as at 30 Hz. The port checks a swipe on
+     * the main display against this before it makes it: the display now sampling more slowly than
+     * this, the swipe was judged too late and is not made.
      */
-    private fun frameOn(touch: TouchSurface?): Long = max(gestureFrameMs, touch?.gestureSampleMs ?: 0).toLong()
+    public fun frameOn(touch: TouchSurface?): Long = max(gestureFrameMs, touch?.gestureSampleMs ?: 0).toLong()
 
     /** The slop on each axis on a display that takes touches as [touch] says ([withinSlop]). */
     private fun slopOn(touch: TouchSurface?): Slop =

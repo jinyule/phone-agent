@@ -220,7 +220,8 @@ class AgentDisplayInputTest {
         val surface = SurfaceRef(AGENT_DISPLAY, SurfaceKind.AGENT)
         val observer =
             ScreenObserver(surface, system, analyzer, AndroidScreen.sequentialSnapshotIds(), SnapshotHistory(keep = 8))
-        val parts = PortParts(surface, system, analyzer, observer, timings, injector = RecordingInjector())
+        val options = AndroidScreen.Options(timings, injector = RecordingInjector())
+        val parts = PortParts(surface, system, analyzer, observer, options)
         val element = UiElement(ElementRef("e1"), ElementRole.INPUT, bounds = Bounds(0, 100, 999, 150))
         val identity = ElementIdentity(1, ElementRole.INPUT, resourceId = null, name = "Amount", context = null)
         val read = ReadElement(element, NodeTarget(field, Rect(bounds)), NodePlace(1, APP, null, 0), true, identity)
