@@ -109,8 +109,9 @@ class HelperScreenSystemTest {
                     StartResult.Refused(
                         "this page of the app reuses its one task, which may be open outside the background display " +
                             "(on the user's screen or in their recent apps), so it was not opened here; " +
-                            "ask the user (ask_user) to close the app there if they have it open, " +
-                            "or hand this step to them (hand_to_user)",
+                            "ask the user (ask_user) to swipe the app away in their recent apps, " +
+                            "which closes it there, then try phone_launch again; " +
+                            "if they cannot, end_not_done(cause=blocked) with a summary of why",
                     ),
                 HelperStart.NOT_FOUND to StartResult.NotFound,
                 HelperStart.LOCKED to

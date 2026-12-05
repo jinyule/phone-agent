@@ -103,8 +103,8 @@ private val REFUSALS =
         HelperStart.TASK_ELSEWHERE to
             "this page of the app reuses its one task, which may be open outside the background display " +
             "(on the user's screen or in their recent apps), so it was not opened here; " +
-            "ask the user (ask_user) to close the app there if they have it open, " +
-            "or hand this step to them (hand_to_user)",
+            "ask the user (ask_user) to swipe the app away in their recent apps, which closes it there, " +
+            "then try phone_launch again; if they cannot, end_not_done(cause=blocked) with a summary of why",
         HelperStart.LOCKED to "the phone is locked; nothing is opened while the user is away",
         HelperStart.REFUSED to
             "the helper refused to open it (an internal page of the app, a permission the app lacks, " +
