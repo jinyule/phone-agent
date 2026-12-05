@@ -1,0 +1,202 @@
+package dev.phoneagent.app.model.credential
+
+import dev.phoneagent.app.model.writeAtomically
+import dev.phoneagent.core.model.SecretRef
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
+
+/**
+ * The ChatGPT sign-in records, one file per [SecretRef] in [dir], sealed by [cipher]: opaque bytes,
+ * which the sign-in code encodes and decodes. The app keeps [dir] in `noBackupFilesDir` apart from
+ * the API keys ([chatGptVaultDir], [credentialsDir]), so [CredentialStore.retainOnly] never sees
+ * these files and an API key file never opens as a record, nor a record as an API key.
+ *
+ * File format: [CredentialFormat] (version byte, IV, ciphertext with its tag) of at most
+ * [MAX_RECORD_BYTES] of record. The AAD is `phoneagent-chatgpt-v1:` plus the ref, so a file copied
+ * under another ref does not open. A file is named by the hex of its ref's UTF-8 bytes, so [refs]
+ * lists them without opening any, and is replaced atomically ([writeAtomically]).
+ *
+ * Records never reach logs or exception messages: failures name the ref and a cause's class only.
+ *
+ * [dir] is resolved when a record is first read, written, deleted or listed, not when this is made:
+ * making one does no disk I/O, so it may happen on the main thread. Every call blocks.
+ */
+internal class ChatGptVaultFiles(
+    private val directory: Lazy<File>,
+    private val cipher: SecretCipher,
+) {
+    /** Records in [dir], which is already known. */
+    constructor(
+        dir: File,
+        cipher: SecretCipher,
+    ) : this(lazyOf(dir), cipher)
+
+    private val dir: File get() = directory.value
+
+    /** The record under [ref]; see [VaultRead]. Never throws for a file it cannot use. */
+    fun load(ref: SecretRef): VaultRead =
+        try {
+            opened(bytesOf(fileOf(ref)), ref)
+        } catch (ignoredNoFile: NoSuchFileException) {
+            // Nothing stored under this ref.
+            VaultRead.Missing
+        } catch (unreadable: IOException) {
+            // The file is there but cannot be read now; it stays for a later try.
+            VaultRead.Unavailable(unreadable.javaClass.name)
+        }
+
+    /**
+     * Replaces the record under [ref] with [record], or throws [IOException] and leaves the old file:
+     * when it cannot be sealed (the Keystore failed) or written. [record] is consumed: it is all
+     * zeros once this returns or throws. Over [MAX_RECORD_BYTES] it is not stored at all.
+     */
+    fun store(
+        ref: SecretRef,
+        record: ByteArray,
+    ) {
+        try {
+            require(record.size <= MAX_RECORD_BYTES) { "a sign-in record is at most $MAX_RECORD_BYTES bytes" }
+            writeAtomically(fileOf(ref), CredentialFormat.encode(sealed(record, ref)))
+        } finally {
+            record.fill(0)
+        }
+    }
+
+    /** Deletes the record under [ref]; nothing when there is none. Throws [IOException] when it stays. */
+    fun remove(ref: SecretRef) {
+        val file = fileOf(ref)
+        if (!file.delete() && file.exists()) throw IOException("the sign-in record for $ref cannot be deleted")
+    }
+
+    /** The refs that have a record file, readable or not. */
+    fun refs(): Set<SecretRef> =
+        dir
+            .listFiles()
+            .orEmpty()
+            .mapNotNullTo(HashSet()) { refOf(it.name) }
+
+    /** [bytes] of a file opened as a record: `null` (too long) and a bad format are lost for good. */
+    private fun opened(
+        bytes: ByteArray?,
+        ref: SecretRef,
+    ): VaultRead {
+        val sealed = bytes?.let(CredentialFormat::decode) ?: return VaultRead.Lost(BAD_FORMAT)
+        return try {
+            VaultRead.Record(cipher.open(sealed, aad(ref)))
+        } catch (unreadable: CipherUnreadable) {
+            // Its class-only message is all that is said about it.
+            if (unreadable.permanent) VaultRead.Lost(unreadable.message) else VaultRead.Unavailable(unreadable.message)
+        }
+    }
+
+    private fun sealed(
+        record: ByteArray,
+        ref: SecretRef,
+    ): Sealed =
+        try {
+            cipher.seal(record, aad(ref))
+        } catch (
+            @Suppress("SwallowedException") refused: GeneralSecurityException,
+        ) {
+            // The Keystore did not seal it: a failed write, named by class only. Not the cause:
+            // crypto messages can quote key material.
+            throw IOException("the sign-in record for $ref cannot be sealed (${refused.javaClass.name})")
+        } catch (
+            @Suppress("SwallowedException") refused: ProviderException,
+        ) {
+            // Keystore-internal failures arrive unchecked; named by class only, as above.
+            throw IOException("the sign-in record for $ref cannot be sealed (${refused.javaClass.name})")
+        }
+
+    private fun fileOf(ref: SecretRef): File {
+        val name = ref.value.toByteArray(Charsets.UTF_8)
+        require(name.size <= MAX_REF_BYTES) { "a sign-in ref is at most $MAX_REF_BYTES bytes" }
+        return File(
+            dir,
+            name.joinToString("") { byte -> (byte.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') } + SUFFIX,
+        )
+    }
+
+    private fun aad(ref: SecretRef): ByteArray = (AAD_PREFIX + ref.value).toByteArray(Charsets.UTF_8)
+}
+
+/** What [ChatGptVaultFiles.load] found under a ref. Reasons name a cause's class, never content. */
+internal sealed interface VaultRead {
+    /** No record. */
+    data object Missing : VaultRead
+
+    /** A record that cannot be read now (the Keystore or the file failed for now); the file stays. */
+    data class Unavailable(
+        val reason: String?,
+    ) : VaultRead
+
+    /** A record that can never be read: its key is gone, or its bytes fail format or authentication. */
+    data class Lost(
+        val reason: String?,
+    ) : VaultRead
+
+    /** The record's bytes. */
+    class Record(
+        val bytes: ByteArray,
+    ) : VaultRead
+}
+
+/** The most bytes a sign-in record may have; the sign-in code never makes a larger one. */
+internal const val MAX_RECORD_BYTES: Int = 64 * 1024
+
+/**
+ * The bytes of [file], or `null` when it is longer than a record's file can be (read no further).
+ * Throws [NoSuchFileException] when there is none.
+ */
+private fun bytesOf(file: File): ByteArray? {
+    val path = file.toPath()
+    return if (Files.size(path) >
+        MAX_FILE_BYTES
+    ) {
+        null
+    } else {
+        Files.readAllBytes(path).takeIf { it.size <= MAX_FILE_BYTES }
+    }
+}
+
+/** The ref a file named [name] holds, or `null` for any other file (a temporary one among them). */
+private fun refOf(name: String): SecretRef? {
+    val hex = name.removeSuffix(SUFFIX)
+    if (hex == name || hex.length % 2 != 0 || !HEX_NAME.matches(hex)) return null
+    return utf8(ByteArray(hex.length / 2) { i -> hex.substring(2 * i, 2 * i + 2).toInt(HEX).toByte() })
+        ?.takeIf { it.isNotBlank() }
+        ?.let(::SecretRef)
+}
+
+/** [bytes] as UTF-8, or `null` when they are not: not a name this vault writes. */
+private fun utf8(bytes: ByteArray): String? =
+    try {
+        Charsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (ignoredNotText: CharacterCodingException) {
+        // Some other file in the directory.
+        null
+    }
+
+private const val AAD_PREFIX = "phoneagent-chatgpt-v1:"
+private const val BAD_FORMAT = "bad format"
+private const val SUFFIX = ".bin"
+private const val MAX_REF_BYTES = 100
+private const val BYTE_MASK = 0xff
+private const val HEX = 16
+
+/** Version byte, 12-byte IV, a record, 16-byte tag. */
+private const val MAX_FILE_BYTES = 1 + 12 + MAX_RECORD_BYTES + 16
+
+private val HEX_NAME = Regex("[0-9a-f]+")

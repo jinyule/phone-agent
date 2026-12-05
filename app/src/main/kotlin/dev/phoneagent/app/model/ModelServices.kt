@@ -1,10 +1,13 @@
 package dev.phoneagent.app.model
 
 import android.content.Context
+import dev.phoneagent.app.model.credential.ChatGptVaultFiles
 import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.CredentialStore
 import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.SecretCipher
+import dev.phoneagent.app.model.credential.chatGptVaultDir
+import dev.phoneagent.app.model.credential.credentialsDir
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
@@ -37,7 +40,8 @@ import java.io.IOException
  * save", and the current [state] that the UI and the debug injection share.
  *
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
- * when settings arrive without their keys). Keys nobody references are deleted only after the
+ * when settings arrive without their keys); ChatGPT sign-in records in a directory of their own
+ * there ([chatGptVault]), which nothing here deletes. Keys nobody references are deleted only after the
  * settings loaded successfully: while the file is broken, nothing is saved or deleted until an
  * explicit [reset]. Settings in which a provider's readable key is part of its address, a header
  * or a model name ([keyInFields], as "test and save" checks a form) are broken too
@@ -72,8 +76,11 @@ internal class ModelServices(
     ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, io, lock)
 
     /** The keys. */
-    val credentials: CredentialStore =
-        CredentialStore(lazy { File(noBackupDir.value, CREDENTIALS_DIR) }, cipher, io)
+    val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
+
+    /** The ChatGPT sign-in records, apart from the keys. */
+    val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, cipher)
+
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
     private val setup = ModelSetup(credentials, file, checks, io)
     private val current = MutableStateFlow<SettingsState>(SettingsState.Loading)
@@ -182,8 +189,6 @@ internal class ModelServices(
     }
 
     companion object {
-        private const val CREDENTIALS_DIR = "credentials"
-
         @Volatile
         private var instance: Pair<Context, ModelServices>? = null
 

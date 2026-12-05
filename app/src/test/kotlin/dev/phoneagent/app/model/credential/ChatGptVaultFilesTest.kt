@@ -1,0 +1,305 @@
+package dev.phoneagent.app.model.credential
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.core.model.SecretRef
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.security.KeyStoreException
+import java.security.ProviderException
+
+@RunWith(AndroidJUnit4::class)
+class ChatGptVaultFilesTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val cipher = SoftwareCipher()
+    private val noBackup by lazy { temp.newFolder("no_backup") }
+    private val dir by lazy { File(noBackup, "chatgpt") }
+    private val vault by lazy { ChatGptVaultFiles(dir, cipher) }
+    private val ref = SecretRef("chatgpt-1")
+    private val other = SecretRef("chatgpt-2")
+
+    private fun record(text: String = RECORD): ByteArray = text.toByteArray(Charsets.UTF_8)
+
+    // Asserted before use, so a wrong outcome fails an assertion rather than a cast or a call.
+    private fun recordIn(read: VaultRead): ByteArray {
+        assertTrue("$read", read is VaultRead.Record)
+        return (read as VaultRead.Record).bytes
+    }
+
+    private fun loaded(
+        of: SecretRef = ref,
+        from: ChatGptVaultFiles = vault,
+    ): String = String(recordIn(from.load(of)), Charsets.UTF_8)
+
+    private fun stored(
+        of: SecretRef,
+        bytes: ByteArray,
+    ): Result<Unit> = runCatching { vault.store(of, bytes) }
+
+    private fun fileOf(of: SecretRef): File = File(dir, of.value.toByteArray(Charsets.UTF_8).toHex() + ".bin")
+
+    @Test
+    fun aStoredRecordComesBackAndIsNotInTheFile() {
+        vault.store(ref, record())
+
+        assertEquals(RECORD, loaded())
+        val file = dir.listFiles()!!.single()
+        assertEquals(File(noBackup, "chatgpt/636861746770742d31.bin"), file)
+        val bytes = file.readBytes()
+        assertFalse(String(bytes, Charsets.ISO_8859_1).contains(RECORD))
+        assertEquals(1.toByte(), bytes[0])
+        assertEquals(1 + 12 + RECORD.length + 16, bytes.size)
+    }
+
+    @Test
+    fun recordsLiveInNoBackupApartFromTheApiKeys() {
+        assertEquals(File(noBackup, "chatgpt"), chatGptVaultDir(noBackup))
+        assertEquals(File(noBackup, "credentials"), credentialsDir(noBackup))
+    }
+
+    @Test
+    fun theApiKeysCleanupNeverTouchesARecord() {
+        // A ref whose file name has as many hex digits as an API key file's.
+        val longRef = SecretRef("chatgpt/0123456789abcdef01234567")
+        val apiRef = SecretRef("api-key/test/0a1b2c3d")
+        val services = ModelServices(temp.newFolder("files"), noBackup, cipher)
+        services.chatGptVault.store(longRef, record())
+        services.credentials.put(apiRef, KEY)
+
+        services.credentials.retainOnly(emptySet())
+
+        assertEquals(CredentialStatus.MISSING, services.credentials.status(apiRef))
+        assertEquals(RECORD, loaded(longRef, services.chatGptVault))
+        assertTrue(
+            File(noBackup, "chatgpt")
+                .listFiles()!!
+                .single()
+                .name
+                .matches(Regex("[0-9a-f]{64}\\.bin")),
+        )
+    }
+
+    @Test
+    fun aFileCopiedUnderAnotherRefIsLost() {
+        vault.store(ref, record())
+        vault.store(other, record("another record"))
+
+        fileOf(ref).copyTo(fileOf(other), overwrite = true)
+
+        assertTrue(vault.load(other) is VaultRead.Lost)
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
+    fun anApiKeyFileAndARecordFileDoNotOpenAsEachOther() {
+        val keys = CredentialStore(credentialsDir(noBackup), cipher)
+        vault.store(ref, record())
+        keys.put(ref, KEY)
+        val recordFile = fileOf(ref)
+        val keyFile = credentialsDir(noBackup).listFiles()!!.single()
+        val recordBytes = recordFile.readBytes()
+
+        recordFile.writeBytes(keyFile.readBytes())
+        keyFile.writeBytes(recordBytes)
+
+        assertTrue(vault.load(ref) is VaultRead.Lost)
+        assertEquals(CredentialStatus.UNREADABLE, keys.status(ref))
+    }
+
+    @Test
+    fun aRecordUpToTheLimitIsStoredAndALargerOneIsNotAndIsWiped() {
+        val largest = ByteArray(MAX_RECORD_BYTES) { 'a'.code.toByte() }
+        assertEquals(Result.success(Unit), stored(ref, largest.copyOf()))
+        assertArrayEquals(largest, recordIn(vault.load(ref)))
+
+        val larger = ByteArray(MAX_RECORD_BYTES + 1) { 'b'.code.toByte() }
+        assertThrows(IllegalArgumentException::class.java) { vault.store(ref, larger) }
+
+        assertTrue(larger.all { it == 0.toByte() })
+        assertArrayEquals(largest, recordIn(vault.load(ref)))
+    }
+
+    @Test
+    fun aFileLongerThanARecordCanBeIsLostUnopened() {
+        vault.store(ref, record())
+        val longest = 1 + 12 + MAX_RECORD_BYTES + 16
+        fileOf(ref).writeBytes(byteArrayOf(1) + ByteArray(longest))
+
+        assertEquals(VaultRead.Lost("bad format"), vault.load(ref))
+        assertTrue(fileOf(ref).exists())
+    }
+
+    @Test
+    fun anUnknownVersionATruncatedFileAndATamperedOneAreLost() {
+        vault.store(ref, record())
+        val bytes = fileOf(ref).readBytes()
+
+        fileOf(ref).writeBytes(byteArrayOf(2) + bytes.copyOfRange(1, bytes.size))
+        assertEquals(VaultRead.Lost("bad format"), vault.load(ref))
+
+        fileOf(ref).writeBytes(bytes.copyOf(1 + 12 + 15))
+        assertEquals(VaultRead.Lost("bad format"), vault.load(ref))
+
+        fileOf(ref).writeBytes(bytes.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        val tampered = vault.load(ref)
+        assertTrue("$tampered", tampered is VaultRead.Lost)
+        assertTrue("$tampered", (tampered as VaultRead.Lost).reason!!.contains("AEADBadTagException"))
+    }
+
+    @Test
+    fun aKeystoreKeyGoneOrReplacedIsLostAndTheFileStays() {
+        vault.store(ref, record())
+        cipher.forget()
+        assertTrue(vault.load(ref) is VaultRead.Lost)
+
+        vault.store(ref, record())
+        cipher.lose()
+        assertTrue(vault.load(ref) is VaultRead.Lost)
+        assertTrue(fileOf(ref).exists())
+    }
+
+    @Test
+    fun aKeystoreFailingForNowIsUnavailableAndTheRecordOpensLater() {
+        vault.store(ref, record())
+        cipher.openFailure = KeyStoreException()
+
+        val read = vault.load(ref)
+
+        assertTrue("$read", read is VaultRead.Unavailable)
+        assertTrue("$read", (read as VaultRead.Unavailable).reason!!.contains("KeyStoreException"))
+        cipher.openFailure = null
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
+    fun aFileThatCannotBeReadNowIsUnavailableAndStays() {
+        vault.store(ref, record())
+        val file = fileOf(ref)
+        assertTrue(file.setReadable(false))
+        try {
+            assertTrue(vault.load(ref) is VaultRead.Unavailable)
+        } finally {
+            file.setReadable(true)
+        }
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
+    fun nothingStoredIsMissingAndRemovingNothingDoesNothing() {
+        assertEquals(VaultRead.Missing, vault.load(ref))
+        assertEquals(emptySet<SecretRef>(), vault.refs())
+        vault.remove(ref)
+
+        vault.store(other, record())
+        assertEquals(VaultRead.Missing, vault.load(ref))
+        vault.remove(ref)
+        assertEquals(RECORD, loaded(other))
+    }
+
+    @Test
+    fun removeDeletesTheRecordAndThrowsWhenTheFileStays() {
+        vault.store(ref, record())
+        vault.remove(ref)
+        assertEquals(VaultRead.Missing, vault.load(ref))
+
+        vault.store(ref, record())
+        assertTrue(dir.setWritable(false))
+        val error =
+            try {
+                assertThrows(IOException::class.java) { vault.remove(ref) }
+            } finally {
+                dir.setWritable(true)
+            }
+
+        assertTrue(error.message!!.contains(ref.value))
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
+    fun aKeystoreThatDoesNotSealKeepsTheOldRecordAndWipesTheNewOne() {
+        vault.store(ref, record())
+
+        cipher.refuseSeal = true
+        val refused = record("a newer record")
+        val error = assertThrows(IOException::class.java) { vault.store(ref, refused) }
+        assertTrue(error.message!!, error.message!!.contains("java.security.GeneralSecurityException"))
+        assertTrue(refused.all { it == 0.toByte() })
+
+        cipher.refuseSeal = false
+        cipher.sealFailure = ProviderException("keystore failed")
+        val failed = record("a newer record")
+        val unchecked = assertThrows(IOException::class.java) { vault.store(ref, failed) }
+        assertTrue(unchecked.message!!, unchecked.message!!.contains("java.security.ProviderException"))
+        assertTrue(failed.all { it == 0.toByte() })
+
+        for (message in listOf(error.message!!, unchecked.message!!)) {
+            assertTrue(message, message.contains(ref.value))
+            assertFalse(message, message.contains("newer record"))
+        }
+        assertEquals(RECORD, loaded())
+        assertEquals(setOf(fileOf(ref).name), dir.list()!!.toSet())
+    }
+
+    @Test
+    fun theRecordGivenToStoreIsWipedOnceItIsSealed() {
+        val given = mutableListOf<ByteArray>()
+        val watching =
+            object : SecretCipher by cipher {
+                override fun seal(
+                    plain: ByteArray,
+                    aad: ByteArray,
+                ): Sealed = cipher.seal(plain, aad).also { given += plain }
+            }
+        val bytes = record()
+
+        ChatGptVaultFiles(dir, watching).store(ref, bytes)
+
+        assertTrue(given.single().all { it == 0.toByte() })
+        assertTrue(bytes.all { it == 0.toByte() })
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
+    fun refsListEveryRecordFileReadableOrNotAndNothingElse() {
+        vault.store(ref, record())
+        vault.store(other, record())
+        val lost = SecretRef("chatgpt-3")
+        vault.store(lost, record())
+        fileOf(lost).writeBytes(byteArrayOf(9))
+        // A temporary file, no suffix, odd length, not hex, upper case, not UTF-8, blank, empty.
+        val others =
+            listOf("636861746770742d34.bin.tmp", "6162", "616.bin", "zz.bin", "4A.bin", "ff.bin", "20.bin", ".bin")
+        for (name in others) {
+            File(dir, name).writeBytes(byteArrayOf(1))
+        }
+
+        assertEquals(Result.success(setOf(ref, other, lost)), runCatching { vault.refs() })
+    }
+
+    @Test
+    fun aRefTooLongForAFileNameIsRefused() {
+        val longest = SecretRef("c".repeat(100))
+        assertEquals(Result.success(Unit), stored(longest, record()))
+        assertEquals(RECORD, loaded(longest))
+
+        val tooLong = SecretRef("c".repeat(101))
+        assertThrows(IllegalArgumentException::class.java) { vault.load(tooLong) }
+        assertThrows(IllegalArgumentException::class.java) { vault.store(tooLong, record()) }
+    }
+}
+
+private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+private const val RECORD = "{\"synthetic\":\"sign-in record\"}"
+private const val KEY = "sk-test-not-a-real-key"
