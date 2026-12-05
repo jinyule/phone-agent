@@ -138,7 +138,7 @@ class TaskReportTest {
     }
 
     @Test
-    fun `a stopped run names its cause, each of the four`() {
+    fun `a stopped run names its cause, the server closing as a shutdown`() {
         val log = log(TaskStarted(SecurityLevel.STANDARD, unattended = false))
         val causes =
             listOf(
@@ -146,7 +146,9 @@ class TaskReportTest {
                 StopCause.SHUTDOWN to TaskReport.Stop.SHUTDOWN,
                 StopCause.LIMIT to TaskReport.Stop.LIMIT,
                 StopCause.ERROR to TaskReport.Stop.ERROR,
+                StopCause.SERVER_CLOSED to TaskReport.Stop.SHUTDOWN,
             )
+        assertEquals(StopCause.entries.toSet(), causes.map { it.first }.toSet(), "every cause")
         for ((cause, stop) in causes) {
             assertEquals(stop, TaskReport.of(log, Phase.Stopped(cause)).stopCause, "$cause")
         }

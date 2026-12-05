@@ -165,10 +165,12 @@
     <string name="stopped_shutdown">Stopped because the app was closed. Send a message to continue.</string>
     <string name="stopped_limit">Stopped at a limit. Send a message to continue.</string>
     <string name="stopped_error">Stopped by an error. Send a message to continue.</string>
+    <string name="stopped_server_closed">Stopped because the computer\'s connection was closed. Send a message to continue.</string>
     <string name="stopped_user_short">Stopped.</string>
     <string name="stopped_shutdown_short">Stopped because the app was closed.</string>
     <string name="stopped_limit_short">Stopped at a limit.</string>
     <string name="stopped_error_short">Stopped by an error.</string>
+    <string name="stopped_server_closed_short">Stopped because the computer\'s connection was closed.</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">In progress</string>

@@ -457,7 +457,7 @@ interface TaskRuntime {
     fun steer(input: UserInput)              // 进 nextStep：在下一个 step 边界被取走；排队期间普通最终回答不结束本 turn
     fun inject(context: ContextInput)        // 进 nextStep，不唤醒驱动器（例如定时结果、通知）
     fun changeLevel(level: SecurityLevel)    // 写 task/level-changed，之后判定的调用按新级别；级别只能这样改
-    fun stop(cause: StopCause)               // USER / SHUTDOWN / LIMIT / ERROR（StopCause 在 core.session）；只停这个任务的当前运行；清空 inbox；最后写 task/stopped(cause)；没有终态
+    fun stop(cause: StopCause)               // USER / SHUTDOWN / LIMIT / ERROR / SERVER_CLOSED（StopCause 在 core.session）；只停这个任务的当前运行；清空 inbox；最后写 task/stopped(cause)；没有终态
     fun answer(promptId: PromptId, reply: UserReply): Boolean   // Approve / Reject / Answer / Decline / HandoffDone；提示已失效或回复不匹配时返回 false
 }
 ```
@@ -507,7 +507,7 @@ interface TaskRuntime {
   2. 需要答复、还没有结果的调用补 `tool/result`（派发过也一样），是否执行过只看落盘的 `tool/started`，不变量保证两者不会写反。有的（执行已经开始）：停止时记 `CANCELLED`，失败或恢复时记 `OUTCOME_UNKNOWN`；只对可能改变手机的调用（上一条的口径）附"可能已经生效，先 `phone_observe` 核实再决定"，READ 调用状态照旧，只是不附这句。没有的（没执行过）：停止时记 `CANCELLED`，正文明确写没有执行，否则记 `NOT_STARTED`。已经有 `tool/result` 的调用不追加第二条；
   3. 写 `step/end` 和 `turn/end`：停止时是 `CANCELLED` / `STOPPED`，否则是 `FAILED`；
   4. 日志停在 `turn/end(STOPPED)`（半截停止，只在恢复时遇到，见下）就补 `task/stopped(ERROR)`。
-- **停止只结束当前这次运行**（D14），没有终态，`USER`、`LIMIT`、`SHUTDOWN`、`ERROR` 都一样。停止的顺序（`stop` 和外部 scope 被取消（`SHUTDOWN`）相同，收尾都在 `NonCancellable` 里进行）：
+- **停止只结束当前这次运行**（D14），没有终态，`USER`、`LIMIT`、`SHUTDOWN`、`ERROR`、`SERVER_CLOSED` 都一样。停止的顺序（`stop` 和外部 scope 被取消（`SHUTDOWN`）相同，收尾都在 `NonCancellable` 里进行）：
   1. 取消驱动协程（在途请求、正在执行的工具、待答提示的等待都随之取消），停止接受输入，取消并 join 录入协程。录入协程停在两条记录之间（每条命令先完整记录、再移除）。从这里起，收尾者是唯一还会写日志的协程；
   2. 收尾者自己记录剩下已接受的命令，再清空 inbox（停止前已接受的输入先记录、再记为移除，不会丢；继续要用停止之后新收到的用户命令）；
   3. 补完上面的修复：中断前缀、`prompt/withdrawn`、缺结果调用的 `CANCELLED`、`step/end(CANCELLED)`、`turn/end(STOPPED)`；

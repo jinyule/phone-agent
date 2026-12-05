@@ -119,7 +119,7 @@ public data class TaskReport(
         @SerialName("user")
         USER,
 
-        /** `StopCause.SHUTDOWN`. */
+        /** `StopCause.SHUTDOWN`, and `StopCause.SERVER_CLOSED`: the server the task came through shut down. */
         @SerialName("shutdown")
         SHUTDOWN,
 
@@ -210,7 +210,7 @@ public data class TaskReport(
         private fun stopOf(cause: StopCause): Stop =
             when (cause) {
                 StopCause.USER -> Stop.USER
-                StopCause.SHUTDOWN -> Stop.SHUTDOWN
+                StopCause.SHUTDOWN, StopCause.SERVER_CLOSED -> Stop.SHUTDOWN
                 StopCause.LIMIT -> Stop.LIMIT
                 StopCause.ERROR -> Stop.ERROR
             }

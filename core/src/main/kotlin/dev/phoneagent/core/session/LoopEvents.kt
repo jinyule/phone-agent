@@ -105,6 +105,13 @@ public enum class StopCause {
      * `task/stopped` was never written (recovery of an unfinished stop).
      */
     ERROR,
+
+    /**
+     * The MCP server through which a computer started the task (`task_run`) closed: it was turned
+     * off, started anew (its port, its screenshots or its pairing changed), or its service ended.
+     * The computer can no longer follow the task; the user's next input continues it.
+     */
+    SERVER_CLOSED,
 }
 
 /**
