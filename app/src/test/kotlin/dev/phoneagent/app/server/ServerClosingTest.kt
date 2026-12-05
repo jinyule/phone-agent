@@ -176,12 +176,13 @@ class ServerClosingTest {
         var letGo = false
         val lettingGo =
             object : SharedTaskSlot by slot {
-                override fun serve(tasks: ExternalTasks?) {
+                override fun serve(tasks: ExternalTasks?): Job? {
                     slot.serve(tasks)
                     if (tasks == null && !letGo) {
                         letGo = true
                         again()
                     }
+                    return null
                 }
             }
         val lane = StandardTestDispatcher(testScheduler)

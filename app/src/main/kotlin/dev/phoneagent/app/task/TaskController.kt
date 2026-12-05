@@ -279,6 +279,11 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  * alone, by its id ([find]). The phone wins there too: [stop] stops it, and a command stops it,
  * waits for its run to stop and goes to a new task of the phone's own.
  *
+ * The computer's tasks end with the server that served them ([serve]): once it closes, the
+ * computer finds none of them any more, and a task it started becomes the phone's own, its run
+ * stopped ([StopCause.SERVER_CLOSED]) when it has work. A server started anew counts as closed, so
+ * pairing another computer stops the task the first one started.
+ *
  * Waits for a stop: [newTask], a command sent while a stop takes effect, and a run stopped as it
  * opens all wait under the lock until the stopped run is [Phase.Stopped]. The runtime gets there
  * within its stop deadline (`LoopConfig.stopDeadlineMs`), also when the run's work ignores its
@@ -315,6 +320,9 @@ internal class TaskController(
 
     /** The computer's tasks while the MCP server runs ([serve]). */
     private var served: ExternalTasks? = null
+
+    /** Counts the servers that closed; a task [run] starts for one that closed meanwhile is not followed. */
+    private var closings = 0
 
     /** The latest run of the computer's tasks served before [served] ([serve]). */
     private var before: TaskRuntime? = null
@@ -485,10 +493,18 @@ internal class TaskController(
      * server before; `null` while the MCP server does not run. Shows the runs of the computer's task
      * that holds the slot, and whether it has work, as [tasks] tell them. Called by the server's
      * owner, on the controller's thread.
+     *
+     * When a server was served until now, it closed: from this call on, [find] gives none of the
+     * tasks the computer followed. Then, under the lock (after a [run] under way), a task the
+     * computer started becomes the phone's own ([TaskOrigin.CHAT]) and, when it has work, its run
+     * is stopped with [StopCause.SERVER_CLOSED]; the commands on their way are kept. Returns the job
+     * that does it, which ends once that stop is recorded ([Phase.Stopped]); `null` when no server
+     * was served.
      */
-    override fun serve(tasks: ExternalTasks?) {
+    override fun serve(tasks: ExternalTasks?): Job? {
         observing?.cancel()
-        served?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
+        val closed = served
+        closed?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
         served = tasks
         if (current.value.origin == TaskOrigin.COMPUTER) {
             current.update { it.copy(working = tasks?.working?.value == true) }
@@ -515,6 +531,10 @@ internal class TaskController(
                     }
                 }
             }
+        if (closed == null) return null
+        closings++
+        showing.untrack()
+        return scope.launch { lock.withLock { showing.serverClosed() }?.phase?.first { it is Phase.Stopped } }
     }
 
     /**
@@ -559,8 +579,9 @@ internal class TaskController(
      * Starts a task the computer asked for (`task_run`) with [command], opened with [options],
      * unless the slot is taken:
      * - [RunStart.Busy] while the phone's task (or one the computer started) has work, a command is
-     *   on its way, the controller is busy with one, or the latest run of the computer's tasks
-     *   served before has not stopped (as for [claimForClient], this never waits for the slot);
+     *   on its way, the controller is busy with one, no computer's tasks are served (the server
+     *   closed), or the latest run of those served before has not stopped (as for
+     *   [claimForClient], this never waits for the slot);
      * - [RunStart.ClientBusy] while the computer's own tool task is open ([ExternalTasks.open]).
      *
      * Else the task shown gives way as for [newTask] (the computer's tool task, which has ended,
@@ -571,7 +592,8 @@ internal class TaskController(
      * computer is told).
      *
      * It runs on the controller's thread under the lock, in [scope], so cancelling the call does
-     * not cut it short: the slot is left whole, the task started or the slot as it was.
+     * not cut it short: the slot is left whole, the task started or the slot as it was. A task
+     * started for a server that closed meanwhile is not followed, and is stopped as [serve] says.
      */
     override suspend fun run(
         command: String,
@@ -581,11 +603,12 @@ internal class TaskController(
             .async {
                 if (!lock.tryLock()) return@async RunStart.Busy
                 try {
+                    val since = closings
                     val view = current.value
                     val open = served?.open
                     val phones = view.origin != TaskOrigin.COMPUTER && view.busy
                     when {
-                        view.queued > 0 || phones || holding != null -> {
+                        served == null || view.queued > 0 || phones || holding != null -> {
                             RunStart.Busy
                         }
 
@@ -606,7 +629,7 @@ internal class TaskController(
                             } else {
                                 val task = TrackedTask(run.id, session, commanded = true)
                                 task.ran(run)
-                                showing.track(task)
+                                if (closings == since) showing.track(task)
                                 if (sentAfter == stops) {
                                     current.update { it.copy(handed = it.handed + 1) }
                                     run.followup(UserInput(listOf(Part.Text(command))))
@@ -622,8 +645,8 @@ internal class TaskController(
 
     /**
      * The task [id] when the computer follows it ([run]'s, or the computer's tool task) and the chat
-     * shows it; `null` for a task of the phone's own, and once another task took the slot or the
-     * user opened a new task. Called on any thread.
+     * shows it; `null` for a task of the phone's own, once another task took the slot or the user
+     * opened a new task, and once the server that served it closed ([serve]). Called on any thread.
      */
     override fun find(id: TaskId): TrackedTask? = showing.tracked.value?.takeIf { it.id == id }
 

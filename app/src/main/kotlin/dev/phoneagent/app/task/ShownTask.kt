@@ -2,11 +2,13 @@ package dev.phoneagent.app.task
 
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -47,6 +49,26 @@ internal class ShownTask(
     fun track(task: TrackedTask) {
         following.value = task
         scope.launch(start = CoroutineStart.UNDISPATCHED) { task.follow(view, tracked) }
+    }
+
+    /** The computer finds the task no more ([tracked] is `null`); it stays shown. */
+    fun untrack() {
+        following.value = null
+    }
+
+    /**
+     * The server that shared the slot closed: a task the computer started becomes the phone's own
+     * ([TaskOrigin.CHAT]) and, when it has work, its run is stopped ([StopCause.SERVER_CLOSED]) and
+     * returned; `null` when there was nothing to stop.
+     */
+    fun serverClosed(): TaskRuntime? {
+        val shown = view.value
+        if (shown.origin != TaskOrigin.RUN) return null
+        view.update { it.copy(origin = TaskOrigin.CHAT) }
+        return runtime?.takeIf { shown.busy }?.also { run ->
+            stopping = run
+            run.stop(StopCause.SERVER_CLOSED)
+        }
     }
 
     /**

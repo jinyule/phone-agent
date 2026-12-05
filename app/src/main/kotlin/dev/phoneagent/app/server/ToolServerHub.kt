@@ -43,8 +43,10 @@ import java.net.InetSocketAddress
  * runs (in its foreground service, [ToolServerService]):
  * - it listens while the settings are on and valid and a computer is paired, on their port;
  * - a change of the port, of screenshots or of the pairing starts it anew: every connection is
- *   dropped and the computer's task ends as a shutdown; [state] is [ServerState.Starting] until it
- *   listens again. The confirmation setting needs no restart:
+ *   dropped, the computer's tool task ends as a shutdown and a task it started with `task_run`
+ *   that still works stops ([SharedTaskSlot.serve]), so pairing another computer stops the task the
+ *   first one started; [state] is [ServerState.Starting] until it listens again. The confirmation
+ *   setting needs no restart:
  *   each computer's task reads it as it opens ([AppClientLauncher]), each `task_run` as it comes;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]);
@@ -54,10 +56,12 @@ import java.net.InetSocketAddress
  * - closing a start: [state] says at once what the store asks for now ([ServerState.Starting]
  *   only to start anew). The tasks are closed before the server, so the calls queued are answered
  *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
- *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the task to end, and only
- *   then stops serving the slot and closes the audit; the next start comes after. A task that does
- *   not end in time is left behind: nothing queued in it runs, and until its run has stopped the
- *   slot is not taken by a computer's task and a command on the phone waits for it.
+ *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the tool task to end, then
+ *   stops serving the slot and, in the same time, for the stop that asks of a task the computer
+ *   started ([SharedTaskSlot.serve]); only then does it close the audit, and the next start comes
+ *   after. A task that does not end in time is left behind: nothing queued in it runs, and until
+ *   its run has stopped the slot is not taken by a computer's task and a command on the phone
+ *   waits for it.
  * - once a start has closed, the store is read afresh: what is started and told next is what it
  *   says then, whatever was saved while the start closed.
  *
@@ -238,13 +242,18 @@ internal class ToolServerHub(
                 bound = null
                 running.close()
                 parts.close(server)
+                var unserved = false
                 val ended =
                     withTimeoutOrNull(SHUTDOWN_MS) {
                         parts.closed(server)
                         running.awaitClosed()
+                        val stopping = withContext(main) { slot.serve(null) }
+                        unserved = true
+                        stopping?.join()
                     }
-                if (ended == null) Log.w(TAG, "the task did not end within $SHUTDOWN_MS ms; left behind")
-                withContext(main) { slot.serve(null) }
+                if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
+                // Cut short before the slot was told: told now, its stops not waited for.
+                if (!unserved) withContext(main) { slot.serve(null) }
                 audit.close()
                 work.cancel()
                 shown.value = unservedState(store.state.value)
@@ -421,7 +430,10 @@ internal fun unattendedIn(state: ToolServerState): Boolean =
 private const val TAG = "PhoneAgentServer"
 private const val SERVER_NAME = "PhoneAgent"
 
-/** How long, in all, a closing start waits for its connections and the computer's task to end. */
+/**
+ * How long, in all, a closing start waits for its connections and the computer's tool task to end,
+ * and for the stop of a task the computer started with `task_run` to be recorded.
+ */
 internal const val SHUTDOWN_MS = 10_000L
 
 /** A connection or a run that failed past its own handling: logged by class only (a message may quote a screen). */

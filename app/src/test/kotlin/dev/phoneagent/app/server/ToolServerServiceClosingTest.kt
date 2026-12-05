@@ -25,6 +25,7 @@ import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -87,9 +88,9 @@ class ToolServerServiceClosingTest {
     /** The controller, keeping what it is served to hand. */
     private val slot =
         object : SharedTaskSlot by tasks {
-            override fun serve(tasks: ExternalTasks?) {
+            override fun serve(tasks: ExternalTasks?): Job? {
                 served = tasks as? ServerTasks
-                this@ToolServerServiceClosingTest.tasks.serve(tasks)
+                return this@ToolServerServiceClosingTest.tasks.serve(tasks)
             }
         }
     private val hub = ToolServerHub(context, store, slot, Dispatchers.Main.immediate, Dispatchers.Main.immediate, parts)

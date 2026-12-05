@@ -2,6 +2,7 @@ package dev.phoneagent.app.task
 
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -46,8 +47,11 @@ internal interface SharedTaskSlot : TaskSlot {
      * server before; `null` while the MCP server does not run. Called on the slot's thread. The
      * latest run of the tasks before, until it has stopped, still holds the slot: no computer's
      * task takes it, and a command on the phone waits for it.
+     *
+     * A server served until now closed: what that asks of the slot ([TaskController.serve]) is
+     * done by the job returned, `null` when there is nothing to do.
      */
-    fun serve(tasks: ExternalTasks?)
+    fun serve(tasks: ExternalTasks?): Job?
 
     /**
      * Starts a task the computer asked for (`task_run`) with [command], opened with [options],

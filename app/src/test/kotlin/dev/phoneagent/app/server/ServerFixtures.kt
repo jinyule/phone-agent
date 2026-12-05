@@ -182,8 +182,9 @@ internal class RecordingSlot : SharedTaskSlot {
         shown: TaskSession,
     ): Boolean = claims
 
-    override fun serve(tasks: ExternalTasks?) {
+    override fun serve(tasks: ExternalTasks?): Job? {
         served = tasks
+        return null
     }
 
     override suspend fun run(
