@@ -132,8 +132,8 @@ class UsbStartScriptTest {
     fun theCommandCopiesTheScriptFromTheAppAndRunsTheCopyOnlyWhenItIsWhole() {
         val copy = "/data/local/tmp/pa-start.sh"
         assertEquals(
-            "adb shell \"content read --uri content://$OTHER_PACKAGE.helper/${UsbStartScript.SCRIPT_PATH} > $copy; " +
-                "if grep -qxF '$LAST_LINE' $copy; then sh $copy; " +
+            "adb shell \"if content read --uri content://$OTHER_PACKAGE.helper/${UsbStartScript.SCRIPT_PATH} > $copy " +
+                "&& grep -qxF '$LAST_LINE' $copy; then sh $copy; " +
                 "else echo 'start-helper: copying the script failed' >&2; exit 1; fi\"",
             UsbStartScript.command(commandTemplate, OTHER_PACKAGE),
         )

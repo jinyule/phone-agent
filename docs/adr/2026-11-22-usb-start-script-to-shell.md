@@ -26,15 +26,15 @@
 2. **界面给的命令**（`UsbStartScript.command`，手机上那部分在 `res/raw/start_helper_command.txt`）：
 
    ```
-   adb shell "content read --uri content://dev.phoneagent.helper/start-helper.sh > /data/local/tmp/pa-start.sh; if grep -qxF 'start_helper; }' /data/local/tmp/pa-start.sh; then sh /data/local/tmp/pa-start.sh; else echo 'start-helper: copying the script failed' >&2; exit 1; fi"
+   adb shell "if content read --uri content://dev.phoneagent.helper/start-helper.sh > /data/local/tmp/pa-start.sh && grep -qxF 'start_helper; }' /data/local/tmp/pa-start.sh; then sh /data/local/tmp/pa-start.sh; else echo 'start-helper: copying the script failed' >&2; exit 1; fi"
    ```
 
    - `/data/local/tmp` 只有 shell 和 root 能写。从复制到执行这段时间，能改这份副本的只有本来就是 shell 的进程，不构成提权；
-   - 副本里有脚本的最后一行才执行。AOSP 的 `Content.java` 失败时（比如找不到 provider）接住异常、打印 "Error while accessing provider" 后照样以 0 退出【读源码推理】，重定向已经把副本建成了空文件或半截，所以不能靠 `&&`；这时命令说明复制失败，以 1 退出；
+   - 复制成功、副本里有脚本的最后一行才执行。AOSP 的 `Content.java` 失败时（比如找不到 provider）接住异常、打印 "Error while accessing provider" 后照样以 0 退出【读源码推理】，重定向已经把副本建成了空文件或半截：`&&` 拦不住这种假的 0，要靠查最后一行。`&&` 拦的是重定向本身失败：副本已经存在、shell 能读不能写时（比如 root 留下的），shell 不运行 `content`，旧副本原样留着，查最后一行也会通过，所以两道检查都要。这些情况下命令都说明复制失败，以 1 退出；
    - 双引号在 cmd.exe、PowerShell、bash/zsh 里都能用：引号里没有 `"`、`$`、反引号、`%`、`!`、`^`、`\`（`UsbStartScriptTest` 钉住）；
    - 副本留在 `/data/local/tmp`，里面没有秘密，下次执行时覆盖。
 
-3. **复制断在半截时一条命令也不跑**：命令不执行缺了最后一行的副本；副本被直接拿去跑也一样：整个脚本是一个 `{ … }` 命令组，从模板开头的 `{` 到最后一行 `start_helper; }`，shell 读完整个组才执行，断在任何地方都是语法错误。命令都在函数里，最后一行才调用（`UsbStartScriptTest` 钉住这种布局，以及只有最后一行是 `start_helper; }`）。主机测试 `scripts/test/usb-start-script-test.sh` 在假命令上跑：在每一行末尾、每一行中间、最后一行的每个字节截断副本，经命令跑时只执行了 `content` 和 `grep`、以 1 退出并说明复制失败，直接跑时一条命令也没执行（假命令里有每个函数名和最后一行的每个前缀）；`content` 失败但以 0 退出（空副本）时同样以 1 退出。
+3. **复制断在半截时一条命令也不跑**：命令不执行缺了最后一行的副本；副本被直接拿去跑也一样：整个脚本是一个 `{ … }` 命令组，从模板开头的 `{` 到最后一行 `start_helper; }`，shell 读完整个组才执行，断在任何地方都是语法错误。命令都在函数里，最后一行才调用（`UsbStartScriptTest` 钉住这种布局，以及只有最后一行是 `start_helper; }`）。主机测试 `scripts/test/usb-start-script-test.sh` 在假命令上跑：在每一行末尾、每一行中间、最后一行的每个字节截断副本，经命令跑时只执行了 `content` 和 `grep`、以 1 退出并说明复制失败，直接跑时一条命令也没执行（假命令里有每个函数名和最后一行的每个前缀）；`content` 失败但以 0 退出（空副本）时同样以 1 退出；已有一份完整的旧副本、shell 不能写它时，一条命令也不执行，以 1 退出。
 
    **只认这一次拉起的助手**：App 报的状态要正好是 `CONNECTED`，pid 要是不以 0 开头的数字；拉起前正在运行的同名进程的 pid、拉起前 App 报的 pid（那个助手可能已经退出、App 还没收到死亡通知）都不算；查状态时这个 pid 的同名进程要正在运行。否则接着等。认的是 pid，不是本次预约：拉起的助手恰好分到拉起前 App 报的那个 pid 时，脚本会报失败而不会误报成功。拉起的助手被 App 拒绝后会退出，第 6 次查状态起，已经没有新的助手进程就不再等。手机上缺 `sha256sum` 或 `pidof` 时，在预约之前就说明缺什么。主机测试覆盖这些情形。CI 装 mksh（Android 的 shell），用 `USB_START_SHELL` 指定它跑；装不上重试一次，还不行这一步失败。本机没有 mksh 时依次回落到 dash、sh，并打印用的是哪个；shell 不支持 `typeset -n` 时（dash），`typeset -x`、`typeset -n` 两份改过的副本不跑，打印一行说明。
 
@@ -45,7 +45,7 @@
    - `/data/local/tmp` 对 shell 可写，`sh <文件>` 能执行；
    - SELinux 让 shell 域收下并读 App 建的管道 fd（`openFile` 经 Binder 交回的读端）。被拒时和 `content read` 失败一样：副本为空，命令说明复制失败、以 1 退出。androidTest `HelperHandoffProviderDeviceTest` 以 shell 身份读到 EOF，跑它用的是 debuggable 的调试包；正式签名、非 debuggable 的包要在设备上另外确认；
    - 命令读的是 `<包名>.helper` 这个 authority 当前的持有者。同一用户里两个包不能声明同一个 authority，后装的那个装不上【读 AOSP 源码推理，未在设备上核实】，所以 PhoneAgent 装着时别的 App 占不了它；PhoneAgent 没装在这个用户里时，占了这个 authority 的别的 App 给出的脚本会以 shell 身份执行。信任假设是：用户只在装着 PhoneAgent 的时候照着它的界面执行这条命令；
-   - `content read` 失败时的退出码和输出（第 2 条按"以 0 退出、副本为空或半截"处理；退出码非 0 时结果一样）。
+   - `content read` 失败时的退出码和输出（第 2 条按"以 0 退出、副本为空或半截"处理；退出码非 0 时命令直接说明复制失败）。
 
 ## Alternatives considered
 

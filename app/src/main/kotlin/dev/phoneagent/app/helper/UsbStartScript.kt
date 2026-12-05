@@ -19,8 +19,9 @@ class UsbStartScript(
 
     /**
      * What the user runs on the computer: the shell copies the script out of the app's provider and
-     * runs the copy only when it ends in the script's last line. Otherwise it says that copying
-     * failed and exits with 1 (`content` exits with 0 when it fails, leaving the copy empty or cut).
+     * runs the copy only when the shell could write it and it ends in the script's last line.
+     * Otherwise it says that copying failed and exits with 1 (`content` exits with 0 when it fails,
+     * leaving the copy empty or cut; a copy the shell cannot write is an old one).
      */
     fun command(): String = command(raw(R.raw.start_helper_command), context.packageName)
 

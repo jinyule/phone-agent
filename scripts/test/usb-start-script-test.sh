@@ -195,7 +195,8 @@ fail() {
 
 # run <case> <expected exit status|any> <script text> [bin dir]: runs the command the app shows on
 # a fresh fake phone, the app giving it the script; with via=direct, runs the script itself. $setup
-# lists its state files: a name, or name=content with ~ for a space.
+# lists its state files: a name, or name=content with ~ for a space. $precopy, when set, is a copy
+# already where the command copies to, which the shell can read but not write.
 case_index=0
 run() {
   case_name="$1"
@@ -217,6 +218,14 @@ run() {
   else
     printf '%s' "$text" > "$dir/state/script"
     set -- -c "${command//"$PHONE_COPY"/$dir/pa-start.sh}"
+  fi
+  if [ -n "${precopy:-}" ]; then
+    printf '%s' "$precopy" > "$dir/pa-start.sh"
+    chmod 444 "$dir/pa-start.sh"
+    if [ -w "$dir/pa-start.sh" ]; then
+      echo "usb-start-script-test: cannot make a copy this user cannot write (run as root?)" >&2
+      exit 1
+    fi
   fi
   output="$(cd "$dir/home" && "$ENV_PATH" -i PATH="$bin" HOME="$dir/home" FAKE_BIN="$bin" FAKE_LOG="$dir/log" \
     FAKE_STATE="$dir/state" FAKE_PKG="$PKG" FAKE_AUTHORITY="$AUTHORITY" FAKE_PROCESS="$PROCESS" \
@@ -360,6 +369,14 @@ done
 setup="copy_fails" run "the copy from the app fails" 1 "$script"
 copy_refused
 [[ "$output" == *"Error while accessing provider"* ]] || fail "content's error is not shown: $output"
+
+# A whole copy from before that the shell can read but not write (root left it, say): the
+# redirection fails, so content does not run and the old copy stays; the command runs nothing.
+old_copy="head -n 0 /the-old-copy-ran"$'\n'"$script"
+precopy="$old_copy" setup="" run "an old copy the shell cannot write" 1 "$script"
+[[ "$output" == *"start-helper: copying the script failed"* ]] || fail "unexpected output: $output"
+[ "$(grep -c '^head \[-n\] \[0\] \[/the-old-copy-ran\]$' "$dir/log/argv")" -eq 0 ] || fail "the old copy ran"
+[ ! -s "$dir/log/argv" ] || fail "ran $(commands_run)"
 
 # Changed copies: each puts the nonce where other processes can read it, and must be caught.
 nonce_line="  nonce=\$(od -An -N32 -tx1 /dev/urandom | tr -d ' \\n')"
