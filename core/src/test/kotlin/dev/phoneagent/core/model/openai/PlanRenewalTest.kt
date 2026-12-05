@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.junit5.StartStop
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -104,7 +105,44 @@ class PlanRenewalTest {
             assertEquals(own, error.diagnostic)
         }
 
+    @Test
+    fun `after a renewal, an inference error masks the new token in its words and its diagnostic`() =
+        runTest {
+            server.enqueueError(401, "{}")
+            server.enqueueError(
+                400,
+                """{"error":{"message":"bad $RENEWED","code":"$RENEWED","param":"$RENEWED"}}""",
+                "x-request-id" to RENEWED,
+            )
+            val renewing = model(Keys("plan-token-a", RENEWED))
+            val error = assertThrows<ModelError.InvalidRequest> { renewing.send(Kit.request()) }
+            assertFalse(RENEWED in error.message.orEmpty(), error.message)
+            assertEquals(ErrorDiagnostic(400, BodyShape.ERROR_OBJECT), error.diagnostic)
+        }
+
+    @Test
+    fun `after a renewal, a failed stream masks the new token in its words and its diagnostic`() =
+        runTest {
+            server.enqueueError(401, "{}")
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/event-stream")
+                    .addHeader("x-request-id", RENEWED)
+                    .body(
+                        "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":" +
+                            "{\"code\":\"$RENEWED\",\"message\":\"bad $RENEWED\"}}}\n\n",
+                    ).build(),
+            )
+            val error = assertThrows<ModelError.Server> { model(Keys("plan-token-a", RENEWED)).send(Kit.request()) }
+            assertFalse(RENEWED in error.message.orEmpty(), error.message)
+            assertEquals(ErrorDiagnostic(null, BodyShape.ERROR_OBJECT), error.diagnostic)
+        }
+
     private companion object {
+        /** A renewed token that does not start with the first one, so masking the first cannot hide it. */
+        const val RENEWED = "renewed7value"
+
         const val COMPLETED =
             "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}"
 
