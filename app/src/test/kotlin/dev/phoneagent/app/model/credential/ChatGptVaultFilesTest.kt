@@ -16,6 +16,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyStoreException
 import java.security.ProviderException
 
@@ -323,6 +325,24 @@ class ChatGptVaultFilesTest {
         }
 
         assertEquals(Result.success(setOf(ref, other, lost)), runCatching { vault.refs() })
+    }
+
+    @Test
+    fun aDirectoryThatCannotBeListedIsAFailureNotAnEmptyVault() {
+        vault.store(ref, record())
+        val path = dir.toPath()
+        val before = Files.getPosixFilePermissions(path)
+        // Records can still be opened by name, but the directory cannot be listed.
+        Files.setPosixFilePermissions(path, setOf(PosixFilePermission.OWNER_EXECUTE))
+        val listed =
+            try {
+                runCatching { vault.refs() }
+            } finally {
+                Files.setPosixFilePermissions(path, before)
+            }
+
+        assertTrue("$listed", listed.exceptionOrNull() is IOException)
+        assertEquals(setOf(ref), vault.refs())
     }
 
     @Test

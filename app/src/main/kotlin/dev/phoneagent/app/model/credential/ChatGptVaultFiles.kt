@@ -7,6 +7,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.security.GeneralSecurityException
@@ -75,12 +76,22 @@ internal class ChatGptVaultFiles(
         if (!file.delete() && file.exists()) throw IOException("the sign-in record for $ref cannot be deleted")
     }
 
-    /** The refs that have a record file, readable or not. */
+    /**
+     * The refs that have a record file, readable or not; none when there is no directory yet.
+     * Throws [IOException] when the directory cannot be listed: an empty set always means no records.
+     */
     fun refs(): Set<SecretRef> =
-        dir
-            .listFiles()
-            .orEmpty()
-            .mapNotNullTo(HashSet()) { refOf(it.name) }
+        try {
+            Files.newDirectoryStream(dir.toPath()).use { entries ->
+                entries.mapNotNullTo(HashSet()) { refOf(it.fileName.toString()) }
+            }
+        } catch (ignoredNoDir: NoSuchFileException) {
+            // Nothing was ever stored.
+            emptySet()
+        } catch (failed: DirectoryIteratorException) {
+            // Listing failed part way; its cause is the I/O failure.
+            throw failed.cause ?: failed
+        }
 
     /** [bytes] of a file opened as a record: `null` (too long) and a bad format are lost for good. */
     private fun opened(
