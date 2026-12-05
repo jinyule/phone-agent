@@ -46,7 +46,8 @@ class AnthropicProbeTest {
     private fun probe(
         credentials: CredentialResolver = Keys(),
         client: OkHttpClient = AnthropicTimeouts().client(),
-    ): AnthropicProbe = Kit.adapters(credentials, client).probe()
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    ): AnthropicProbe = Kit.adapters(credentials, client, limits).probe()
 
     /** A client that sends every request to [server] whatever its address (for the Claude API's own profile). */
     private fun rerouting(): OkHttpClient {
@@ -376,6 +377,34 @@ class AnthropicProbeTest {
         }
 
     @Test
+    fun `a trial reply with a line past the line limit is a bad response, not an echoed key`() =
+        runTest {
+            // A key the trial request does not contain, but the fixed text of the failure does.
+            noListing()
+            server.enqueueSse("data: " + "x".repeat(LIMIT) + "\n\n")
+            val limits = AnthropicReplyLimits(LIMIT.toLong(), 2L * LIMIT)
+            val failed = probe(Keys("longer"), limits = limits).run() as AnthropicProbeResult.Failed
+            assertNull(failed.reason, "no reason")
+            assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
+            assertEquals(ModelErrorKind.BAD_RESPONSE, failed.kind)
+            assertEquals("bad response: a line of the reply is longer than $LIMIT bytes", failed.message)
+        }
+
+    @Test
+    fun `a trial reply past the reply limit is a bad response, not an echoed key`() =
+        runTest {
+            noListing()
+            // Short lines only, twice the line limit and more.
+            server.enqueueSse(PING.repeat(2 * LIMIT / PING.length + 1))
+            val limits = AnthropicReplyLimits(LIMIT.toLong(), 2L * LIMIT)
+            val failed = probe(Keys("longer"), limits = limits).run() as AnthropicProbeResult.Failed
+            assertNull(failed.reason, "no reason")
+            assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
+            assertEquals(ModelErrorKind.BAD_RESPONSE, failed.kind)
+            assertEquals("bad response: the reply is longer than ${2L * LIMIT} bytes", failed.message)
+        }
+
+    @Test
     fun `the Claude API's trial sends compaction, drop_block and the fallback with their betas`() =
         runTest {
             val official = Kit.profile()
@@ -502,6 +531,10 @@ class AnthropicProbeTest {
         const val CUT_BEFORE_KEY = 490
         val BS = 92.toChar().toString()
         const val LISTING_LIMIT = 8 * 1024 * 1024
+
+        /** The smallest line limit of [AnthropicReplyLimits]. */
+        const val LIMIT = 64 * 1024
+        const val PING = ": ping\n"
 
         val MESSAGE_START =
             "message_start" to

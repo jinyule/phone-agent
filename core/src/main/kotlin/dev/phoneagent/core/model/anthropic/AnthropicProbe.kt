@@ -76,7 +76,8 @@ public class AnthropicProbe internal constructor(
      * tool's name and schema, the prompts) fails the run before any request, with
      * [AnthropicProbeFailure.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
-     * [AnthropicProbeFailure.CREDENTIAL_ECHOED] and the fixed text, unmasked.
+     * [AnthropicProbeFailure.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
+     * adapters' [AnthropicReplyLimits] fails with its own fixed text, unmasked, and no reason.
      */
     public suspend fun testAndSave(
         profile: ProviderProfile,
@@ -185,6 +186,11 @@ public class AnthropicProbe internal constructor(
             return result(reply, listing)
         }
 
+        /**
+         * The trial call failed with [error]. Only the echo of a secret ([CredentialEcho]) is
+         * [AnthropicProbeFailure.CREDENTIAL_ECHOED]: a reply past the [AnthropicReplyLimits]
+         * discards what it streamed as well, and is a bad response of the provider, not of the key.
+         */
         private fun failed(error: ModelError): AnthropicProbeResult =
             if (error.discardsStreamed) {
                 // Fixed text without provider words: masking it would only garble it (a one-letter key).
@@ -192,7 +198,7 @@ public class AnthropicProbe internal constructor(
                     AnthropicProbeStep.TOOL_CALL,
                     error.kind,
                     error.message.orEmpty(),
-                    AnthropicProbeFailure.CREDENTIAL_ECHOED,
+                    AnthropicProbeFailure.CREDENTIAL_ECHOED.takeIf { error.message == ECHOED },
                 )
             } else {
                 AnthropicProbeResult.Failed(AnthropicProbeStep.TOOL_CALL, error.kind, masked(error.message.orEmpty()))
@@ -342,6 +348,9 @@ private fun String.shows(redactor: Redactor): Boolean = Redactor.MASK !in this &
 
 /** Statuses of an endpoint without a listing: the trial goes on without one. */
 private val NO_LISTING = setOf(Status.NOT_FOUND, 405, 501)
+
+/** The message of the trial's failure when the reply echoed a secret ([CredentialEcho.error]). */
+private val ECHOED: String? = CredentialEcho.error().message
 
 /** What the listing request got, read before the response is closed. */
 private sealed interface Fetched {
