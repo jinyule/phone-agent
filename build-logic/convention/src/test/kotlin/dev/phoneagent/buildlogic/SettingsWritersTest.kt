@@ -106,6 +106,24 @@ class SettingsWritersTest {
     }
 
     @Test
+    fun `a module's resource classes, which the app holds for it, do not show its classes were read`() {
+        val resources =
+            listOf(
+                caller("dev/phoneagent/privileged/R", "java/lang/Object", "hashCode"),
+                caller("dev/phoneagent/privileged/R\$string", "java/lang/Object", "hashCode"),
+            )
+        assertEquals(
+            listOf("no class under dev.phoneagent.privileged; were the classes read?"),
+            SettingsWriters.violations(listOf(present.first()) + resources, REQUIRED),
+        )
+        val read = caller("dev/phoneagent/privileged/Rx", "java/lang/Object", "hashCode")
+        assertEquals(
+            emptyList<String>(),
+            SettingsWriters.violations(listOf(present.first()) + resources + read, REQUIRED),
+        )
+    }
+
+    @Test
     fun `in javac output only AndroidSecureSettings and its nested classes may write, and reading is not writing`() {
         val sources =
             STUBS +

@@ -33,8 +33,8 @@ object SettingsWriters {
      * reference compiles to), so a string that only names a method is not one. A reference through
      * a subclass among [classes] (javac and Kotlin name the class they call through) counts as
      * through the class it extends; a subclass from a library is not followed. Also a violation:
-     * no class at all under one of [required] (dotted packages), as the scan most likely missed
-     * that module's output.
+     * no class under one of [required] (dotted packages) but resource classes, as the scan most
+     * likely missed that module's output.
      */
     fun violations(
         classes: List<CompiledClass>,
@@ -61,10 +61,18 @@ object SettingsWriters {
         }
         for (pkg in required) {
             val prefix = pkg.replace('.', '/') + "/"
-            if (classes.none { it.name.startsWith(prefix) }) found += "no class under $pkg; were the classes read?"
+            if (classes.none { it.name.startsWith(prefix) && !isResourceClass(it.name) }) {
+                found += "no class under $pkg; were the classes read?"
+            }
         }
         return found.toList()
     }
+
+    /**
+     * Whether [name] is a generated resource class (`R`, `R$string`): the app's own classes hold
+     * one for each library's namespace, so it shows nothing of that library's code was read.
+     */
+    private fun isResourceClass(name: String): Boolean = name.substringAfterLast('/').substringBefore('$') == "R"
 
     private fun dotted(name: String): String = name.replace('/', '.')
 }
