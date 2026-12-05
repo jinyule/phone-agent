@@ -34,7 +34,7 @@ public class AnthropicAdapters internal constructor(
     private val credentials: CredentialResolver,
     clock: Clock,
     io: CoroutineDispatcher,
-    limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    internal val limits: AnthropicReplyLimits = AnthropicReplyLimits(),
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
@@ -201,7 +201,33 @@ public data class AnthropicReplyLimits(
     /** What a reply longer than [maxReplyBytes] fails with: fixed text, nothing of the reply. */
     internal fun replyTooLong(): ModelError.BadResponse =
         ModelError.BadResponse("the reply is longer than $maxReplyBytes bytes", discardsStreamed = true)
+
+    /** The limit [error] says a reply went past ([lineTooLong], [replyTooLong]), or `null`. */
+    internal fun pastLimit(error: ModelError): AnthropicPastLimit? =
+        when (error.message) {
+            lineTooLong().message -> AnthropicPastLimit(AnthropicReplyLimit.LINE, maxLineBytes)
+            replyTooLong().message -> AnthropicPastLimit(AnthropicReplyLimit.REPLY, maxReplyBytes)
+            else -> null
+        }
 }
+
+/** The two limits of [AnthropicReplyLimits]. */
+public enum class AnthropicReplyLimit {
+    /** [AnthropicReplyLimits.maxLineBytes]: a line. */
+    LINE,
+
+    /** [AnthropicReplyLimits.maxReplyBytes]: the whole reply. */
+    REPLY,
+}
+
+/**
+ * A reply went past [limit] of its [AnthropicReplyLimits], which was [bytes] long
+ * ([AnthropicProbeResult.Failed.pastLimit]).
+ */
+public data class AnthropicPastLimit(
+    val limit: AnthropicReplyLimit,
+    val bytes: Long,
+)
 
 private const val MIN_LINE_BYTES = 64L * 1024
 private const val DEFAULT_MAX_LINE_BYTES = 16L * 1024 * 1024

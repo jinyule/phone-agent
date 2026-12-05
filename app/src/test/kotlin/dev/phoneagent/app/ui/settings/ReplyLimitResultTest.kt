@@ -9,12 +9,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.FakeAnthropicProvider
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeResult
@@ -50,14 +52,22 @@ class ReplyLimitResultTest {
 
     private val provider = FakeProvider()
 
+    private val anthropic = FakeAnthropicProvider()
+
     @After
     fun stop() {
         provider.close()
+        anthropic.close()
     }
 
-    /** The end of "test and save" against a trial reply with a line one byte past the default line limit. */
-    private fun pastTheLineLimit(): RunState {
-        provider.trialBody = "data: " + "x".repeat(DEFAULT_LINE_BYTES - "data: ".length + 1) + "\n\n"
+    /**
+     * The end of "test and save" against a trial reply with a line one byte past the default line
+     * limit, on an OpenAI protocol or on Anthropic Messages.
+     */
+    private fun pastTheLineLimit(onAnthropic: Boolean = false): RunState {
+        val body = "data: " + "x".repeat(DEFAULT_LINE_BYTES - "data: ".length + 1) + "\n\n"
+        provider.trialBody = body
+        anthropic.trialBody = body
         Dispatchers.setMain(UnconfinedTestDispatcher())
         try {
             val services =
@@ -68,7 +78,17 @@ class ReplyLimitResultTest {
                     io = UnconfinedTestDispatcher(),
                 )
             val model = ModelSettingsViewModel(services)
-            val form = ProviderForm.start(null).copy(baseUrl = provider.baseUrl, apiKey = KEY, mainModel = "main-model")
+            val form =
+                if (onAnthropic) {
+                    ProviderForm.start(null).copy(
+                        baseUrl = anthropic.baseUrl,
+                        protocol = ModelProtocol.ANTHROPIC_MESSAGES,
+                        apiKey = KEY,
+                        mainModel = "gateway-main",
+                    )
+                } else {
+                    ProviderForm.start(null).copy(baseUrl = provider.baseUrl, apiKey = KEY, mainModel = "main-model")
+                }
             model.edit(form)
             model.testAndSave()
             return runBlocking { withTimeout(WAIT_MILLIS) { model.run.first { it is RunState.Done } } }
@@ -90,6 +110,24 @@ class ReplyLimitResultTest {
     @Config(qualifiers = "zh-rCN")
     fun aTrialReplyWithALinePastTheLimitSaysWhichLimitInChinese() {
         val run = pastTheLineLimit()
+        compose.setContent { RunResult(run) }
+        compose.onAllNodesWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertCountEquals(1)
+        compose.onAllNodes(hasText("bytes", substring = true)).assertCountEquals(0)
+    }
+
+    @Test
+    fun anAnthropicTrialReplyWithALinePastTheLimitSaysWhichLimitInEnglish() {
+        val run = pastTheLineLimit(onAnthropic = true)
+        compose.setContent { RunResult(run) }
+        val hint = "A line of the reply is longer than the 16 MiB this app reads, so the reply was not used."
+        compose.onAllNodesWithText(hint).assertCountEquals(1)
+        compose.onAllNodes(hasText("$DEFAULT_LINE_BYTES", substring = true)).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun anAnthropicTrialReplyWithALinePastTheLimitSaysWhichLimitInChinese() {
+        val run = pastTheLineLimit(onAnthropic = true)
         compose.setContent { RunResult(run) }
         compose.onAllNodesWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertCountEquals(1)
         compose.onAllNodes(hasText("bytes", substring = true)).assertCountEquals(0)

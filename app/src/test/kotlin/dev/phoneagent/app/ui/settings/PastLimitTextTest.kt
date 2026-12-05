@@ -2,6 +2,8 @@ package dev.phoneagent.app.ui.settings
 
 import dev.phoneagent.app.R
 import dev.phoneagent.app.model.setup.CheckReport
+import dev.phoneagent.app.model.setup.PastReplyLimit
+import dev.phoneagent.app.model.setup.ReplyLimitKind
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeResult
@@ -15,8 +17,8 @@ import org.junit.Test
 class PastLimitTextTest {
     @Test
     fun eachLimitHasItsOwnText() {
-        assertEquals(R.string.result_line_too_long, pastLimitText(ReplyLimit.LINE))
-        assertEquals(R.string.result_reply_too_long, pastLimitText(ReplyLimit.REPLY))
+        assertEquals(R.string.result_line_too_long, pastLimitText(ReplyLimitKind.LINE))
+        assertEquals(R.string.result_reply_too_long, pastLimitText(ReplyLimitKind.REPLY))
     }
 
     @Test
@@ -31,7 +33,8 @@ class PastLimitTextTest {
     fun theFailedStepCarriesTheLimitItsResultNames() {
         val past = PastLimit(ReplyLimit.LINE, 16L * MIB)
         val failed = ProbeResult.Failed(ProbeStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "bad", pastLimit = past)
-        assertEquals(listOf(null, past), stepsOf(CheckReport.of(failed)).map { it.pastLimit })
+        val shown = PastReplyLimit(ReplyLimitKind.LINE, 16L * MIB)
+        assertEquals(listOf(null, shown), stepsOf(CheckReport.of(failed)).map { it.pastLimit })
         val other = stepsOf(CheckReport.of(failed.copy(pastLimit = null)))
         assertNull(other.last().pastLimit)
     }

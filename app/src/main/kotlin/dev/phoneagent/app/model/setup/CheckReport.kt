@@ -4,15 +4,18 @@ import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.StopReason
+import dev.phoneagent.core.model.anthropic.AnthropicPastLimit
 import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
 import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
+import dev.phoneagent.core.model.anthropic.AnthropicReplyLimit
 import dev.phoneagent.core.model.anthropic.AnthropicTrialProblem
 import dev.phoneagent.core.model.openai.PastLimit
 import dev.phoneagent.core.model.openai.ProbeFailureReason
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProbeStep
 import dev.phoneagent.core.model.openai.ProbeTrialProblem
+import dev.phoneagent.core.model.openai.ReplyLimit
 
 /**
  * What core's "test and save" found for one model, whatever the protocol: what the settings page
@@ -55,7 +58,7 @@ internal sealed interface CheckReport {
         val reason: KeyFailure? = null,
         val window: ShortWindow? = null,
         val trial: TrialProblem? = null,
-        val pastLimit: PastLimit? = null,
+        val pastLimit: PastReplyLimit? = null,
     ) : CheckReport
 
     companion object {
@@ -75,7 +78,7 @@ internal sealed interface CheckReport {
                 result.message,
                 result.reason?.let(::keyFailureOf),
                 trial = result.trial?.let(::trialOf),
-                pastLimit = result.pastLimit,
+                pastLimit = result.pastLimit?.let(::pastOf),
             )
 
         /** The report of an Anthropic Messages result. */
@@ -101,7 +104,14 @@ internal sealed interface CheckReport {
                             AnthropicProbeFailure.CREDENTIAL_IN_TRIAL -> KeyFailure.CREDENTIAL_IN_TRIAL
                             null -> null
                         }
-                    Failed(step, result.kind, result.message, reason, trial = result.trial?.let(::trialOf))
+                    Failed(
+                        step,
+                        result.kind,
+                        result.message,
+                        reason,
+                        trial = result.trial?.let(::trialOf),
+                        pastLimit = result.pastLimit?.let(::pastOf),
+                    )
                 }
             }
 
@@ -131,7 +141,43 @@ internal sealed interface CheckReport {
                 is AnthropicTrialProblem.NoToolCall -> TrialProblem.NoToolCall(problem.textChars)
                 AnthropicTrialProblem.WrongArguments -> TrialProblem.WrongArguments
             }
+
+        private fun pastOf(past: PastLimit): PastReplyLimit =
+            PastReplyLimit(
+                when (past.limit) {
+                    ReplyLimit.LINE -> ReplyLimitKind.LINE
+                    ReplyLimit.REPLY -> ReplyLimitKind.REPLY
+                },
+                past.bytes,
+            )
+
+        private fun pastOf(past: AnthropicPastLimit): PastReplyLimit =
+            PastReplyLimit(
+                when (past.limit) {
+                    AnthropicReplyLimit.LINE -> ReplyLimitKind.LINE
+                    AnthropicReplyLimit.REPLY -> ReplyLimitKind.REPLY
+                },
+                past.bytes,
+            )
     }
+}
+
+/**
+ * The trial reply went past [limit] of the adapters' reply limits, whatever the protocol; that
+ * limit was [bytes] long ([CheckReport.Failed.pastLimit]).
+ */
+internal data class PastReplyLimit(
+    val limit: ReplyLimitKind,
+    val bytes: Long,
+)
+
+/** Which reply limit a [PastReplyLimit] is. */
+internal enum class ReplyLimitKind {
+    /** The longest line. */
+    LINE,
+
+    /** The whole reply. */
+    REPLY,
 }
 
 /**

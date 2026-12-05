@@ -77,7 +77,8 @@ public class AnthropicProbe internal constructor(
      * [AnthropicProbeFailure.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
      * [AnthropicProbeFailure.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
-     * adapters' [AnthropicReplyLimits] fails with its own fixed text, unmasked, and no reason.
+     * adapters' [AnthropicReplyLimits] fails with its own fixed text, unmasked, no reason, and the
+     * limit it went past ([AnthropicProbeResult.Failed.pastLimit]).
      */
     public suspend fun testAndSave(
         profile: ProviderProfile,
@@ -189,7 +190,8 @@ public class AnthropicProbe internal constructor(
         /**
          * The trial call failed with [error]. Only the echo of a secret ([CredentialEcho]) is
          * [AnthropicProbeFailure.CREDENTIAL_ECHOED]: a reply past the [AnthropicReplyLimits]
-         * discards what it streamed as well, and is a bad response of the provider, not of the key.
+         * discards what it streamed as well, and is a bad response of the provider, not of the key;
+         * it names the limit instead ([AnthropicProbeResult.Failed.pastLimit]).
          */
         private fun failed(error: ModelError): AnthropicProbeResult =
             if (error.discardsStreamed) {
@@ -199,6 +201,7 @@ public class AnthropicProbe internal constructor(
                     error.kind,
                     error.message.orEmpty(),
                     AnthropicProbeFailure.CREDENTIAL_ECHOED.takeIf { error.message == ECHOED },
+                    pastLimit = adapters.limits.pastLimit(error),
                 )
             } else {
                 AnthropicProbeResult.Failed(AnthropicProbeStep.TOOL_CALL, error.kind, masked(error.message.orEmpty()))
@@ -541,6 +544,8 @@ public sealed interface AnthropicProbeResult {
      *   `null` for every other failure.
      * @property trial what was wrong with a trial reply that came back (no [kind], no [reason]), for
      *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
+     * @property pastLimit the limit of the adapters' [AnthropicReplyLimits] the trial reply went
+     *   past, for the UI to say so without reading [message]; `null` for every other failure.
      */
     public data class Failed(
         val step: AnthropicProbeStep,
@@ -548,6 +553,7 @@ public sealed interface AnthropicProbeResult {
         val message: String,
         val reason: AnthropicProbeFailure? = null,
         val trial: AnthropicTrialProblem? = null,
+        val pastLimit: AnthropicPastLimit? = null,
     ) : AnthropicProbeResult
 }
 

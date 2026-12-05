@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * An Anthropic Messages server on loopback for "test and save": `GET /v1/models`, and a trial that
  * calls the tool with the token it was asked for. [listingStatus] and [trialStatus] make either
- * step fail with an Anthropic error body.
+ * step fail with an Anthropic error body; [trialBody] answers the trial with a body of its own.
  */
 internal class FakeAnthropicProvider : AutoCloseable {
     private val server = MockWebServer()
@@ -27,6 +27,9 @@ internal class FakeAnthropicProvider : AutoCloseable {
     @Volatile var listingStatus: Int = 200
 
     @Volatile var trialStatus: Int = 200
+
+    /** The event stream that answers a trial instead of the tool call, or `null`. */
+    @Volatile var trialBody: String? = null
 
     /** As [FakeProvider.holdTrialEnds]: a trial's reply has its end held back until [close]. */
     @Volatile var holdTrialEnds: Boolean = false
@@ -122,7 +125,7 @@ internal class FakeAnthropicProvider : AutoCloseable {
                 "message_delta" to """{"type":"message_delta","delta":{"stop_reason":"tool_use"}}""",
                 "message_stop" to """{"type":"message_stop"}""",
             )
-        val sse = events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }
+        val sse = trialBody ?: events.joinToString("") { (name, data) -> "event: $name\ndata: $data\n\n" }
         return if (holdTrialEnds) {
             heldEnds.reply("text/event-stream", sse)
         } else {

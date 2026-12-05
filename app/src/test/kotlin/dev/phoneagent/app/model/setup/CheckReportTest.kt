@@ -7,9 +7,11 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.AnthropicListedModel
+import dev.phoneagent.core.model.anthropic.AnthropicPastLimit
 import dev.phoneagent.core.model.anthropic.AnthropicProbeFailure
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
 import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
+import dev.phoneagent.core.model.anthropic.AnthropicReplyLimit
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
 import dev.phoneagent.core.model.anthropic.AnthropicTrialProblem
 import dev.phoneagent.core.model.openai.ListedModel
@@ -86,12 +88,38 @@ class CheckReportTest {
     }
 
     @Test
-    fun anOpenAiFailurePastAReplyLimitKeepsTheLimit() {
-        val past = PastLimit(ReplyLimit.LINE, LINE_BYTES)
+    fun aFailurePastAReplyLimitKeepsWhichLimitAndItsSizeOnEitherProtocol() {
+        val openAi =
+            listOf(PastLimit(ReplyLimit.LINE, LINE_BYTES), PastLimit(ReplyLimit.REPLY, REPLY_BYTES)).map {
+                CheckReport.of(ProbeResult.Failed(ProbeStep.TOOL_CALL, null, "too long", pastLimit = it)).pastLimit
+            }
+        val anthropic =
+            listOf(
+                AnthropicPastLimit(AnthropicReplyLimit.LINE, LINE_BYTES),
+                AnthropicPastLimit(AnthropicReplyLimit.REPLY, REPLY_BYTES),
+            ).map {
+                val failed =
+                    AnthropicProbeResult.Failed(
+                        AnthropicProbeStep.TOOL_CALL,
+                        ModelErrorKind.BAD_RESPONSE,
+                        "too long",
+                        pastLimit = it,
+                    )
+                (CheckReport.of(failed) as CheckReport.Failed).pastLimit
+            }
+        val expected =
+            listOf(PastReplyLimit(ReplyLimitKind.LINE, LINE_BYTES), PastReplyLimit(ReplyLimitKind.REPLY, REPLY_BYTES))
+        assertEquals(expected, openAi)
+        assertEquals(expected, anthropic)
         assertEquals(
-            CheckReport.Failed(CheckStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "too long", pastLimit = past),
+            CheckReport.Failed(CheckStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "too long", pastLimit = expected[0]),
             CheckReport.of(
-                ProbeResult.Failed(ProbeStep.TOOL_CALL, ModelErrorKind.BAD_RESPONSE, "too long", pastLimit = past),
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.TOOL_CALL,
+                    ModelErrorKind.BAD_RESPONSE,
+                    "too long",
+                    pastLimit = AnthropicPastLimit(AnthropicReplyLimit.LINE, LINE_BYTES),
+                ),
             ),
         )
     }
@@ -206,3 +234,4 @@ class CheckReportTest {
 }
 
 private const val LINE_BYTES = 16L * 1024 * 1024
+private const val REPLY_BYTES = 32L * 1024 * 1024

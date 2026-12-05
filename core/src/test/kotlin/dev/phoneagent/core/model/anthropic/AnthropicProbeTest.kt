@@ -374,10 +374,11 @@ class AnthropicProbeTest {
                 "bad response: the reply contained a credential this request sent and was discarded",
                 failed.message,
             )
+            assertNull(failed.pastLimit, "no limit")
         }
 
     @Test
-    fun `a trial reply with a line past the line limit is a bad response, not an echoed key`() =
+    fun `a trial reply with a line past the line limit is a bad response that names the limit, not an echoed key`() =
         runTest {
             // A key the trial request does not contain, but the fixed text of the failure does.
             noListing()
@@ -388,10 +389,11 @@ class AnthropicProbeTest {
             assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
             assertEquals(ModelErrorKind.BAD_RESPONSE, failed.kind)
             assertEquals("bad response: a line of the reply is longer than $LIMIT bytes", failed.message)
+            assertEquals(AnthropicPastLimit(AnthropicReplyLimit.LINE, LIMIT.toLong()), failed.pastLimit)
         }
 
     @Test
-    fun `a trial reply past the reply limit is a bad response, not an echoed key`() =
+    fun `a trial reply past the reply limit is a bad response that names the limit, not an echoed key`() =
         runTest {
             noListing()
             // Short lines only, twice the line limit and more.
@@ -402,6 +404,7 @@ class AnthropicProbeTest {
             assertEquals(AnthropicProbeStep.TOOL_CALL, failed.step)
             assertEquals(ModelErrorKind.BAD_RESPONSE, failed.kind)
             assertEquals("bad response: the reply is longer than ${2L * LIMIT} bytes", failed.message)
+            assertEquals(AnthropicPastLimit(AnthropicReplyLimit.REPLY, 2L * LIMIT), failed.pastLimit)
         }
 
     @Test

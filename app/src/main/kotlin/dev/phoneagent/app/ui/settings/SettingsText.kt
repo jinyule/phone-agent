@@ -8,12 +8,12 @@ import dev.phoneagent.app.model.setup.CheckReport
 import dev.phoneagent.app.model.setup.CheckStep
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.KeyFailure
+import dev.phoneagent.app.model.setup.PastReplyLimit
+import dev.phoneagent.app.model.setup.ReplyLimitKind
 import dev.phoneagent.app.model.setup.SaveFailure
 import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.app.model.setup.TrialProblem
 import dev.phoneagent.core.model.ModelErrorKind
-import dev.phoneagent.core.model.openai.PastLimit
-import dev.phoneagent.core.model.openai.ReplyLimit
 
 /** How one "test and save" step went. */
 internal enum class StepState {
@@ -39,7 +39,7 @@ internal data class StepLine(
     val message: String? = null,
     val window: ShortWindow? = null,
     val trial: TrialProblem? = null,
-    val pastLimit: PastLimit? = null,
+    val pastLimit: PastReplyLimit? = null,
 )
 
 /** The two steps of [result], each with its own outcome: a failure says which step it was. */
@@ -121,10 +121,10 @@ internal fun reasonText(reason: KeyFailure): Int =
 
 /** What a trial reply past [limit] says; its argument is the limit's size ([sizeText]). */
 @StringRes
-internal fun pastLimitText(limit: ReplyLimit): Int =
+internal fun pastLimitText(limit: ReplyLimitKind): Int =
     when (limit) {
-        ReplyLimit.LINE -> R.string.result_line_too_long
-        ReplyLimit.REPLY -> R.string.result_reply_too_long
+        ReplyLimitKind.LINE -> R.string.result_line_too_long
+        ReplyLimitKind.REPLY -> R.string.result_reply_too_long
     }
 
 /** A size as shown: [text] with [count] as its argument. */
