@@ -294,21 +294,22 @@ internal class AdapterEnv(
         credential: Credential,
         rejected: SecretValue?,
     ): SecretValue? =
-        handedOut(credential, rejected)
+        sendable(credential, credentials.secret(credential, rejected))
             ?: if (credential is Credential.ChatGptPlan) throw ModelError.SignInExpired() else null
 
-    /** What the resolver hands out for [credential], checked and as sent ([secret]); `null` for nothing to send. */
-    private suspend fun handedOut(
+    /**
+     * What the resolver [handed] out for [credential], as the request sends it ([secret]), and
+     * recorded ([known]); `null` for nothing to send: no value, an empty one, or a ChatGPT plan
+     * token that would have to be changed.
+     */
+    private fun sendable(
         credential: Credential,
-        rejected: SecretValue?,
+        handed: SecretValue?,
     ): SecretValue? {
-        val handed = credentials.secret(credential, rejected) ?: return null
+        if (handed == null) return null
         val secret =
             if (credential is Credential.ChatGptPlan) {
-                if (handed.value.isEmpty() || handed.value.any { it <= ' ' || it > '~' }) {
-                    throw ModelError.SignInExpired()
-                }
-                handed
+                handed.takeIf { it.value.none { c -> c <= ' ' || c > '~' } }
             } else {
                 val trimmed = handed.value.trim()
                 if (trimmed.any { it < ' ' || it > '~' }) {
@@ -316,7 +317,7 @@ internal class AdapterEnv(
                 }
                 SecretValue(trimmed)
             }
-        return secret.takeIf { it.value.isNotEmpty() }?.also { record?.secrets?.add(it.value) }
+        return secret?.takeIf { it.value.isNotEmpty() }?.also { record?.secrets?.add(it.value) }
     }
 
     /**
@@ -327,10 +328,12 @@ internal class AdapterEnv(
      *
      * The token is refused for good ([CredentialResolver.refused], told once, with [sent]) when the
      * failure is worth a fresh token but the request already had one, and when the renewal hands
-     * back [sent] itself or nothing: then nothing more is sent and the request ends as
-     * [ModelError.SignInExpired] with the refused request's diagnostic. A [ModelError] the renewal
-     * throws keeps that diagnostic too when it has none of its own, so the user can still report
-     * the reply that caused it.
+     * back no token the request can send: nothing, [sent] itself, or a value [secret] refuses to
+     * send (empty, or one it would have to change). Then nothing more is sent and the request ends
+     * as [ModelError.SignInExpired] with the refused request's diagnostic; the value the renewal
+     * handed back is not passed on. A [ModelError] the renewal throws ends the request as it is,
+     * with that diagnostic added when it has none of its own, so the user can still report the
+     * reply that caused it; the resolver is not told the token is refused.
      */
     suspend fun afterPlanFailure(
         credential: Credential,
@@ -343,14 +346,15 @@ internal class AdapterEnv(
         record?.statuses?.put(classified.error, failure.status)
         if (!classified.renewsToken) throw classified.error
         if (renewed) credentials.endRefused(credential, sent, classified.error)
-        val fresh =
+        val handed =
             try {
-                handedOut(credential, rejected = sent)
+                credentials.secret(credential, rejected = sent)
             } catch (renewal: ModelError) {
                 // The renewal ends the request: what the refused reply said is all there is to report.
                 renewal.diagnostic = renewal.diagnostic ?: classified.error.diagnostic
                 throw renewal
             }
+        val fresh = sendable(credential, handed)
         if (fresh == null || fresh == sent) {
             val expired = ModelError.SignInExpired().also { it.diagnostic = classified.error.diagnostic }
             credentials.endRefused(credential, sent, expired)

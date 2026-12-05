@@ -45,14 +45,23 @@ public interface CredentialResolver {
 
     /**
      * [value], which this handed out for [credential], is refused for good: a ChatGPT plan request
-     * sent it and got a 401 that a fresh token should have fixed, after its one fresh token, or the
-     * renewal gave back [value] itself or nothing. A renewing resolver does not hand [value] out
-     * again (it renews first, unless it has already replaced it); a key store ignores it.
+     * sent it and got a 401 that a fresh token should have fixed, and either
+     * - that was after the request's one fresh token (the request ends with that 401's error), or
+     * - the renewal ([secret] with [value] as `rejected`) handed back no token the request can
+     *   send: nothing, [value] itself, or a value the adapter would have to change to send it
+     *   (empty, or holding anything but printable ASCII without spaces). Then nothing more is sent,
+     *   the request ends as [ModelError.SignInExpired] with the first 401's diagnostic, and the
+     *   value handed back is not passed here.
+     *
+     * A renewing resolver does not hand [value] out again (it renews first, unless it has already
+     * replaced it); a key store ignores it.
      *
      * It is called once per request, with the last value the request sent, and for nothing else:
-     * not for the first 401 (that one asks for a fresh token through [secret]), a refusal a new
-     * token cannot fix (a grant that does not authorize the request), a network or server failure,
-     * a rate limit, or an API key. It does not throw: the request ends with its own error.
+     * not for the first 401 (that one asks for a fresh token through [secret]), a [ModelError] the
+     * renewal throws (that error ends the request as it is, with the first 401's diagnostic when it
+     * has none), a refusal a new token cannot fix (a grant that does not authorize the request), a
+     * network or server failure, a rate limit, or an API key. It does not throw: the request ends
+     * with its own error.
      */
     public suspend fun refused(
         credential: Credential,

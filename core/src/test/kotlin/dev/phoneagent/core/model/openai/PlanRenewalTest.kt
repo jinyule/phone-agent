@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A ChatGPT plan's token around a refused request: what is sent, what the resolver hears and what
@@ -34,7 +35,7 @@ class PlanRenewalTest {
     private fun model(credentials: CredentialResolver) =
         adapters(credentials).unprobed(profile(), Kit.MODEL, Kit.capabilities(), Kit.blobs())
 
-    /** Hands out [first], then fails the renewal with [failure]. */
+    /** Hands out [first], then fails the renewal with [failure]; records what it is told is [refused]. */
     private class FailingRenewal(
         private val first: String,
         private val failure: () -> ModelError,
@@ -44,10 +45,14 @@ class PlanRenewalTest {
             rejected: SecretValue?,
         ): SecretValue = if (rejected == null) SecretValue(first) else throw failure()
 
+        val refused: MutableList<Pair<Credential, SecretValue>> = CopyOnWriteArrayList()
+
         override suspend fun refused(
             credential: Credential,
             value: SecretValue,
-        ) = Unit
+        ) {
+            refused += credential to value
+        }
     }
 
     private fun enqueueRefusedToken() {
@@ -83,6 +88,7 @@ class PlanRenewalTest {
             val error = assertThrows<ModelError.SignInExpired> { adapters(resolver).probe().listModels(profile()) }
             assertEquals(REFUSED_TOKEN, error.diagnostic)
             assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
         }
 
     @Test
@@ -93,6 +99,7 @@ class PlanRenewalTest {
             val error = assertThrows<ModelError.SignInExpired> { model(resolver).send(Kit.request()) }
             assertEquals(REFUSED_TOKEN, error.diagnostic)
             assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
         }
 
     @Test
@@ -103,6 +110,8 @@ class PlanRenewalTest {
             val resolver = FailingRenewal("plan-token-a") { ModelError.Overloaded(null).also { it.diagnostic = own } }
             val error = assertThrows<ModelError.Overloaded> { model(resolver).send(Kit.request()) }
             assertEquals(own, error.diagnostic)
+            assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
         }
 
     @Test

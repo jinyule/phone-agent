@@ -19,13 +19,16 @@ import mockwebserver3.junit5.StartStop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A ChatGPT plan token refused for good ([CredentialResolver.refused]): a 401 a fresh token was
- * meant to fix that came back after the fresh token, or a renewal that gave back the refused value
- * or nothing. The resolver hears of it once, with the last value sent, and the next request does
- * not send it; nothing else tells it so.
+ * meant to fix that came back after the fresh token, or a renewal that gave back no token the
+ * request can send (nothing, the refused value, or a value that would have to be changed). The
+ * resolver hears of it once, with the last value sent, and the next request does not send it;
+ * nothing else tells it so.
  */
 class PlanRefusedTest {
     @StartStop
@@ -149,6 +152,33 @@ class PlanRefusedTest {
     fun `an inference renewal that hands out nothing sends nothing more`() =
         runTest {
             val resolver = Renewing("plan-a", null)
+            refusedToken()
+            completed()
+            val error = assertThrows<ModelError.SignInExpired> { model(resolver).send(Kit.request()) }
+            assertEquals(1, server.requestCount)
+            assertEquals(listOf(Kit.PLAN to SecretValue("plan-a")), resolver.refused)
+            assertEquals(REFUSED, error.diagnostic)
+        }
+
+    // Renewed tokens a plan request cannot send as handed out: empty, a space, a control character, not ASCII.
+    @ParameterizedTest
+    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9"])
+    fun `a catalog renewal that hands out a token it cannot send sends nothing more`(renewed: String) =
+        runTest {
+            val resolver = Renewing("plan-a", renewed)
+            refusedToken()
+            listing()
+            val error = assertThrows<ModelError.SignInExpired> { adapters(resolver).probe().listModels(profile()) }
+            assertEquals(1, server.requestCount)
+            assertEquals(listOf(Kit.PLAN to SecretValue("plan-a")), resolver.refused)
+            assertEquals(REFUSED, error.diagnostic)
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9"])
+    fun `an inference renewal that hands out a token it cannot send sends nothing more`(renewed: String) =
+        runTest {
+            val resolver = Renewing("plan-a", renewed)
             refusedToken()
             completed()
             val error = assertThrows<ModelError.SignInExpired> { model(resolver).send(Kit.request()) }
