@@ -1,5 +1,6 @@
 package dev.phoneagent.app.debug
 
+import android.os.Build
 import dev.phoneagent.app.model.credential.CipherUnreadable
 import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.Sealed
@@ -11,8 +12,9 @@ import java.security.SecureRandom
 /**
  * Checks [KeystoreCipher] on the device, under a test alias of its own (the credential key is
  * never touched): a sealed secret opens again, a wrong AAD, a tampered ciphertext and a deleted
- * key all fail as a [CipherUnreadable.permanent] one. Returns `PASS`, or `FAIL: <step>` naming
- * exception classes only. The test key is deleted afterwards.
+ * key all fail as a [CipherUnreadable.permanent] one, except a deleted key on API 30, which fails
+ * as one that may pass ([KeystoreCipher]). Returns `PASS`, or `FAIL: <step>` naming exception
+ * classes only. The test key is deleted afterwards.
  */
 @ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; run on a device through the debug provider")
 internal object KeystoreSelfCheck {
@@ -41,29 +43,33 @@ internal object KeystoreSelfCheck {
         val plain = ByteArray(SECRET_BYTES).also { SecureRandom().nextBytes(it) }
         val aad = "selfcheck".toByteArray()
         val sealed = cipher.seal(plain, aad)
+        val missingKeyIsPermanent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         val tampered = Sealed(sealed.iv, sealed.ciphertext.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() })
         val failures =
             listOfNotNull(
                 "round trip".takeUnless { cipher.open(sealed, aad).contentEquals(plain) },
                 "IV length ${sealed.iv.size}".takeUnless { sealed.iv.size == IV_BYTES },
-                "wrong AAD".takeUnless { refusesForGood { cipher.open(sealed, "other".toByteArray()) } },
-                "tampered ciphertext".takeUnless { refusesForGood { cipher.open(tampered, aad) } },
+                "wrong AAD".takeUnless { refuses(forGood = true) { cipher.open(sealed, "other".toByteArray()) } },
+                "tampered ciphertext".takeUnless { refuses(forGood = true) { cipher.open(tampered, aad) } },
                 "deleted key".takeUnless {
                     cipher.delete()
-                    refusesForGood { cipher.open(sealed, aad) }
+                    refuses(forGood = missingKeyIsPermanent) { cipher.open(sealed, aad) }
                 },
             )
         return if (failures.isEmpty()) "PASS" else "FAIL: ${failures.joinToString()}"
     }
 
-    /** Whether [open] fails as a permanent [CipherUnreadable]; opening, or a failure that may pass, fails the step. */
-    private inline fun refusesForGood(open: () -> ByteArray): Boolean =
+    /** Whether [open] fails as a [CipherUnreadable], permanent exactly when [forGood]; opening fails the step. */
+    private inline fun refuses(
+        forGood: Boolean,
+        open: () -> ByteArray,
+    ): Boolean =
         try {
             open()
             false
         } catch (e: CipherUnreadable) {
-            // What this step expects, if it is permanent.
-            e.permanent
+            // What this step expects, if it is as permanent as expected.
+            e.permanent == forGood
         }
 
     private const val IV_BYTES = 12

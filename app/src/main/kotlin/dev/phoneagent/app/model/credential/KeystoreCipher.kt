@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.credential
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.phoneagent.core.ExcludeFromCoverage
@@ -12,22 +13,27 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * [SecretCipher] on one AES-256-GCM key in the Android Keystore under [alias]. The key needs
+ * [SecretCipher] on one AES-256-GCM key in [slot], the Android Keystore under [alias]. The key needs
  * neither user authentication nor an unlocked device (tasks run in the background) and is not in
  * StrongBox. [seal] creates it when it is missing; [open] never does, so a cleared Keystore or a
  * restore onto another device reads as a permanent [CipherUnreadable], never as an empty secret.
- * Which Keystore exceptions are permanent is [cipherUnreadable]'s.
+ *
+ * [open] translates each Keystore call where it is made: what the provider throws goes through
+ * [cipherUnreadable], and a Keystore service that is not running ([IllegalStateException]) may
+ * pass. A missing key is permanent from API 31 (keystore2 reports only a key that is not there as
+ * missing). On API 30 the Keystore also reports a key it failed to reach as missing, so there it
+ * may pass: the record is kept, and the user can reset it explicitly.
  */
-@ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; checked by the debug keystore self-check")
 internal class KeystoreCipher(
-    private val alias: String = ALIAS,
+    val alias: String = ALIAS,
+    private val slot: KeySlot = AndroidKeySlot(alias),
 ) : SecretCipher {
     override fun seal(
         plain: ByteArray,
         aad: ByteArray,
     ): Sealed {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key() ?: create())
+        cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: slot.create())
         cipher.updateAAD(aad)
         val ciphertext = cipher.doFinal(plain)
         return Sealed(cipher.iv, ciphertext)
@@ -37,16 +43,10 @@ internal class KeystoreCipher(
         sealed: Sealed,
         aad: ByteArray,
     ): ByteArray {
-        val key = keyOrUnreadable()
-        return try {
-            decrypt(key, sealed, aad)
-        } catch (e: GeneralSecurityException) {
-            // Wrong key, AAD or tag, or a Keystore failing for now: unreadable, named by class only.
-            throw cipherUnreadable(e)
-        } catch (e: ProviderException) {
-            // Keystore-internal failures arrive unchecked; the file is kept for a later try.
-            throw cipherUnreadable(e)
-        }
+        val key =
+            keystore { slot.key() }
+                ?: throw CipherUnreadable(null, permanent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        return keystore { decrypt(key, sealed, aad) }
     }
 
     private fun decrypt(
@@ -62,20 +62,38 @@ internal class KeystoreCipher(
 
     /** Deletes the key; every secret sealed with it becomes unreadable. */
     fun delete() {
-        keyStore().deleteEntry(alias)
+        slot.delete()
     }
 
-    private fun keyOrUnreadable(): SecretKey =
-        try {
-            key() ?: throw CipherUnreadable(null, permanent = true)
-        } catch (e: GeneralSecurityException) {
-            // The Keystore itself cannot be read, or the key entry cannot be recovered.
-            throw cipherUnreadable(e)
-        }
+    companion object {
+        /** The API keys' key. */
+        const val ALIAS: String = "phoneagent.credentials.v1"
+    }
+}
 
-    private fun key(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
+/**
+ * The one key a [KeystoreCipher] uses. Each call throws what the Keystore throws; the cipher
+ * translates it.
+ */
+internal interface KeySlot {
+    /** The key, or `null` when the Keystore says there is none. */
+    fun key(): SecretKey?
 
-    private fun create(): SecretKey {
+    /** Makes a new key, replacing any. */
+    fun create(): SecretKey
+
+    /** Deletes the key; nothing when there is none. */
+    fun delete()
+}
+
+/** [KeySlot] in the Android Keystore under [alias]. */
+@ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; checked by the debug keystore self-check")
+internal class AndroidKeySlot(
+    private val alias: String,
+) : KeySlot {
+    override fun key(): SecretKey? = keyStore().getKey(alias, null) as? SecretKey
+
+    override fun create(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
         generator.init(
             KeyGenParameterSpec
@@ -88,14 +106,29 @@ internal class KeystoreCipher(
         return generator.generateKey()
     }
 
-    private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
-
-    companion object {
-        /** The credential store's key. */
-        const val ALIAS: String = "phoneagent.credentials.v1"
-        private const val PROVIDER = "AndroidKeyStore"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val TAG_BITS = 128
-        private const val KEY_BITS = 256
+    override fun delete() {
+        keyStore().deleteEntry(alias)
     }
+
+    private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 }
+
+/** [call] into the Keystore, its failures thrown as a [CipherUnreadable]. */
+private inline fun <T> keystore(call: () -> T): T =
+    try {
+        call()
+    } catch (e: GeneralSecurityException) {
+        // Wrong key, AAD or tag, or a Keystore failing for now: unreadable, named by class only.
+        throw cipherUnreadable(e)
+    } catch (e: ProviderException) {
+        // Keystore-internal failures arrive unchecked; the file is kept unless the cause says otherwise.
+        throw cipherUnreadable(e)
+    } catch (e: IllegalStateException) {
+        // The Keystore service is not running (not started yet, or crashed): for now.
+        throw CipherUnreadable(e, permanent = false)
+    }
+
+private const val PROVIDER = "AndroidKeyStore"
+private const val TRANSFORMATION = "AES/GCM/NoPadding"
+private const val TAG_BITS = 128
+private const val KEY_BITS = 256

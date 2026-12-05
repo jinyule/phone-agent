@@ -1,10 +1,12 @@
 package dev.phoneagent.app.model.credential
 
+import android.os.Build
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.KeyStoreException
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
+import android.security.KeyStoreException as AndroidKeystoreError
 
 /**
  * Authenticated encryption of stored secrets under one device-bound key. [KeystoreCipher] is the
@@ -20,7 +22,8 @@ internal interface SecretCipher {
     /**
      * Decrypts [sealed] bound to [aad]. Never creates a key: a missing or replaced key, a wrong
      * [aad] and a failed tag throw a [CipherUnreadable.permanent] one; a Keystore failing for now
-     * throws one that is not ([cipherUnreadable]).
+     * throws one that is not ([cipherUnreadable]), as does a missing key that the Keystore cannot
+     * tell from a failure ([KeystoreCipher]).
      */
     fun open(
         sealed: Sealed,
@@ -50,16 +53,32 @@ internal class CipherUnreadable(
     )
 
 /**
- * [failure] of the Keystore while opening a secret. Permanent only for a key invalidated for good
- * ([KeyPermanentlyInvalidatedException]), a key entry that cannot be recovered
- * ([UnrecoverableKeyException]) and a failed tag ([AEADBadTagException]); every other failure,
- * [KeyStoreException] and [ProviderException] among them, may pass, so the file is kept.
+ * [failure] of the Keystore while opening a secret: permanent when it says the key or the data is
+ * gone for good, otherwise one that may pass, so the file is kept.
+ * - Permanent: a key invalidated for good ([KeyPermanentlyInvalidatedException]), a failed tag
+ *   ([AEADBadTagException]), and an [UnrecoverableKeyException] with no cause (what the Keystore's
+ *   key lookup makes of an invalidated key).
+ * - A Keystore error wrapped as the direct cause ([AndroidKeystoreError], under an
+ *   [UnrecoverableKeyException], an [java.security.InvalidKeyException] or a [ProviderException]):
+ *   from API 33, permanent only when its public code says the key does not exist or is corrupted;
+ *   a service, Binder or lock failure may pass. Before API 33 there is no public code, so it may
+ *   pass.
+ * - Anything else, [KeyStoreException] and a wrapper with another cause among them, may pass.
  */
 internal fun cipherUnreadable(failure: Exception): CipherUnreadable =
-    CipherUnreadable(
-        failure,
-        permanent =
-            failure is KeyPermanentlyInvalidatedException ||
-                failure is UnrecoverableKeyException ||
-                failure is AEADBadTagException,
-    )
+    CipherUnreadable(failure, permanent = goneForGood(failure))
+
+private fun goneForGood(failure: Exception): Boolean =
+    when (failure) {
+        is KeyPermanentlyInvalidatedException, is AEADBadTagException -> true
+        is UnrecoverableKeyException -> failure.cause == null || keystoreSaysGone(failure.cause)
+        else -> keystoreSaysGone(failure.cause)
+    }
+
+/** Whether [cause] is a Keystore error whose public code says the key does not exist or is corrupted. */
+private fun keystoreSaysGone(cause: Throwable?): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        cause is AndroidKeystoreError &&
+        cause.numericErrorCode.let {
+            it == AndroidKeystoreError.ERROR_KEY_DOES_NOT_EXIST || it == AndroidKeystoreError.ERROR_KEY_CORRUPTED
+        }

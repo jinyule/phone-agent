@@ -8,6 +8,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.NoSuchAlgorithmException
@@ -24,7 +25,62 @@ class CipherUnreadableTest {
     }
 
     @Test
-    fun aKeyThatCannotBeRecoveredIsPermanent() {
+    fun aKeyLookupFailureWithNoCauseIsPermanent() {
+        // What the Keystore's key lookup makes of a key invalidated for good.
+        assertTrue(cipherUnreadable(UnrecoverableKeyException()).permanent)
+    }
+
+    @Test
+    fun aKeystoreServiceOrLockErrorWrappedByTheKeyLookupMayPass() {
+        val permanent =
+            listOf("SYSTEM_ERROR", "UNINITIALIZED", "LOCKED").associateWith {
+                permanentWrapped(it, ::lookupFailure)
+            }
+
+        assertEquals(mapOf("SYSTEM_ERROR" to ok(false), "UNINITIALIZED" to ok(false), "LOCKED" to ok(false)), permanent)
+    }
+
+    @Test
+    fun aKeyTheKeystoreSaysIsCorruptedOrGoneIsPermanentWhateverWrapsIt() {
+        val permanent =
+            mapOf(
+                "lookup VALUE_CORRUPTED" to permanentWrapped("VALUE_CORRUPTED", ::lookupFailure),
+                "lookup KEY_PERMANENTLY_INVALIDATED" to
+                    permanentWrapped(
+                        "KEY_PERMANENTLY_INVALIDATED",
+                        ::lookupFailure,
+                    ),
+                "init VALUE_CORRUPTED" to permanentWrapped("VALUE_CORRUPTED", ::initFailure),
+                "provider VALUE_CORRUPTED" to permanentWrapped("VALUE_CORRUPTED", ::providerFailure),
+            )
+
+        assertEquals(permanent.mapValues { ok(true) }, permanent)
+    }
+
+    @Test
+    fun aKeystoreServiceErrorWrappedByCipherInitMayPass() {
+        assertEquals(ok(false), permanentWrapped("SYSTEM_ERROR", ::initFailure))
+        assertEquals(ok(false), permanentWrapped("SYSTEM_ERROR", ::providerFailure))
+    }
+
+    @Test
+    fun aLookupFailureWrappingSomethingElseMayPass() {
+        assertFalse(
+            cipherUnreadable(UnrecoverableKeyException().apply { initCause(IllegalStateException()) }).permanent,
+        )
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun beforeApi33EveryWrappedKeystoreErrorMayPass() {
+        val permanent =
+            mapOf(
+                "lookup SYSTEM_ERROR" to permanentWrapped("SYSTEM_ERROR", ::lookupFailure),
+                "lookup VALUE_CORRUPTED" to permanentWrapped("VALUE_CORRUPTED", ::lookupFailure),
+                "init VALUE_CORRUPTED" to permanentWrapped("VALUE_CORRUPTED", ::initFailure),
+            )
+
+        assertEquals(permanent.mapValues { ok(false) }, permanent)
         assertTrue(cipherUnreadable(UnrecoverableKeyException()).permanent)
     }
 
@@ -83,6 +139,23 @@ class CipherUnreadableTest {
         cipher.openFailure = null
         assertEquals(listOf<Byte>(1, 2, 3), cipher.open(sealed, AAD).toList())
     }
+
+    // A failure (a missing method on an old API among them) fails the comparison, not the test run.
+    private fun permanentWrapped(
+        code: String,
+        wrap: (Throwable) -> Exception,
+    ): Result<Boolean> = runCatching { cipherUnreadable(wrap(keystoreError(code))).permanent }
+
+    private fun ok(permanent: Boolean): Result<Boolean> = Result.success(permanent)
+
+    private fun lookupFailure(cause: Throwable): Exception =
+        UnrecoverableKeyException("lookup refused").apply {
+            initCause(cause)
+        }
+
+    private fun initFailure(cause: Throwable): Exception = InvalidKeyException("Keystore operation failed", cause)
+
+    private fun providerFailure(cause: Throwable): Exception = ProviderException("Keystore operation failed", cause)
 
     private companion object {
         const val MARKER = "cipher-message-marker"
