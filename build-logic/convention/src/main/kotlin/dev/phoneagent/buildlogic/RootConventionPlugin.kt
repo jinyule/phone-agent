@@ -10,7 +10,8 @@ import org.gradle.kotlin.dsl.register
 
 /**
  * Root project: repository-wide formatting (Spotless + ktlint), the detekt canary, which proves
- * the detekt configuration still rejects each rule we rely on, and the regex portability check.
+ * the detekt configuration still rejects each rule we rely on, the regex portability check, and the
+ * check that CI runs every verify task of `check` ([verifyCiRunsChecks]).
  * Formatting and detekt tasks never run at the same time ([InJvmIntellijLock]).
  */
 class RootConventionPlugin : Plugin<Project> {
@@ -21,6 +22,7 @@ class RootConventionPlugin : Plugin<Project> {
             configureSpotless()
             configureDetektCanary()
             configureRegexPortability()
+            verifyCiRunsChecks()
         }
 
     private fun Project.configureSpotless() {

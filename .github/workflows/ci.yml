@@ -24,8 +24,10 @@ jobs:
           fetch-depth: 0 # gitleaks scans the full history
           persist-credentials: false
       - uses: ./.github/actions/setup-build
-      - name: Format, detekt (with type resolution), detekt canary, test fixtures wiring, regex portability, Android lint
-        run: ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:lintDebug :privileged:lintDebug --continue
+      # verifyKotlinOnly reads the source tree only. verifyCiRunsChecks fails when a verify task that
+      # some module's check depends on is named by no run command here.
+      - name: Format, detekt (with type resolution), detekt canary, test fixtures wiring, regex portability, Kotlin only, CI runs the checks, Android lint
+        run: ./gradlew spotlessCheck detektMain detektTest detektTestFixtures verifyDetektCanary verifyTestFixturesWiring verifyRegexPortability :app:verifyKotlinOnly :privileged:verifyKotlinOnly verifyCiRunsChecks :app:lintDebug :privileged:lintDebug --continue
       - name: start-helper.sh against a fake adb
         run: bash scripts/test/start-helper-test.sh
       - name: toolserver.sh against a fake adb
@@ -104,8 +106,11 @@ jobs:
       # point ships, see the app convention's filter); every other test runs on debug. The local
       # `check` runs both already. The class boundaries check who references the built-in adb
       # client, in the classes of both variants (ADR 2026-11-03-builtin-adb-app-wiring, decision 9).
-      - name: Assemble debug APK + Robolectric unit tests (debug and release) + class boundaries
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:testReleaseUnitTest :app:verifyDebugClassBoundaries :app:verifyReleaseClassBoundaries --continue
+      # The settings writers check that only AndroidSecureSettings writes settings, in the classes of
+      # both variants and of the modules they link (ADR 2026-11-14-onboarding, decision 3); a
+      # @Suppress silences detekt's rule for it, not this check.
+      - name: Assemble debug APK + Robolectric unit tests (debug and release) + class boundaries + settings writers
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:testReleaseUnitTest :app:verifyDebugClassBoundaries :app:verifyReleaseClassBoundaries :app:verifyDebugSettingsWriters :app:verifyReleaseSettingsWriters --continue
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

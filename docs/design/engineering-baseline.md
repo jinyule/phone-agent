@@ -43,6 +43,7 @@ phone-agent/
 
 原则（来自 dsh）：
 - **能机械检查的规则，必须接进 CI 门禁，并且至少有一个会被它拒绝的反例**。
+  - CI 不跑 `check`，只跑 ci.yml 列出的任务。约定插件挂在 `check` 上的 verify 任务，都要在 ci.yml 里有一条 run 命令点名：`verifyCiRunsChecks` 核对这一点（§5）。
 - 存量问题做成基线，**只能减少，不能增加**。
 
 | 规则 | 执行手段 |
@@ -214,7 +215,7 @@ core/src/test/resources/sessions/<scenario>/
 
 | Workflow | 触发 | Job | 优先级 |
 |---|---|---|---|
-| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries`）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
+| `ci.yml` | pull_request、push main、手动 | `static`（spotlessCheck、detektMain/detektTest/detektTestFixtures、detekt canary、`verifyTestFixturesWiring`、`verifyRegexPortability`、app 和 privileged 的 `verifyKotlinOnly`（没有 Java 源文件）、`verifyCiRunsChecks`（任何模块的 `check` 直接依赖的 verify 任务，都要有一条 run 命令点名）、Android lint、`scripts/test/start-helper-test.sh`（用假 adb 测 `start-helper.sh`）、`scripts/test/usb-start-script-test.sh`（用假的手机命令测 USB 兜底脚本和界面给的命令；CI 装 mksh、用 `USB_START_SHELL` 指定它跑，装不上重试一次，还不行这一步失败）、`scripts/test/protocol-base-ref-test.sh`（用临时 git 仓库测 `protocol-base-ref.sh`）、gitleaks 扫全历史）· `core`（core 和 eval 的 test、`koverVerify`、`koverVerifyCritical`，core 的会话回放，build-logic 测试）· `app`（assembleDebug + debug 变体的 Robolectric 单测 + release 变体只跑 `src/testRelease` 里 release 与 debug 差异的检查 + 两个变体的类边界检查 `verify<Variant>ClassBoundaries` + 两个变体的写设置检查 `verify<Variant>SettingsWriters`，含链进来的模块）· `privileged-build`（构建 dex + 单测，`verifyPrivilegedProtocol` 检查 AIDL 版本常量）· **`all-checks-passed`**（汇总以上 job：failure、cancelled、skipped 都判红；**唯一的必过检查**） | P0 |
 | `main.yml` | push main | ci.yml 的全部内容 + 模拟器端口契约测试（API 34/35/36，`reactivecircus/android-emulator-runner`）+ 构建未签名的 release 包 | P1 |
 | `e2e.yml` | 每日定时 + 手动 | 真实模型 API 测试；secret 为空时直接判红 | P1 |
 | `eval.yml` | 每日定时 + 手动 | 自建 runner 接 USB 真机跑保留池，产出 `summary.md` 和 `metrics.json`；成功率下降超过阈值就标红 | P1 |
