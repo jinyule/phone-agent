@@ -262,6 +262,23 @@ class ChatGptVaultFilesTest {
     }
 
     @Test
+    fun aRecordThatCannotBeWrittenIsWipedAndTheOldOneStays() {
+        vault.store(ref, record())
+        val newer = record("a newer record")
+        assertTrue(dir.setWritable(false))
+        val written =
+            try {
+                runCatching { vault.store(ref, newer) }
+            } finally {
+                dir.setWritable(true)
+            }
+
+        assertTrue("$written", written.exceptionOrNull() is IOException)
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
     fun theRecordGivenToStoreIsWipedOnceItIsSealed() {
         val given = mutableListOf<ByteArray>()
         val watching =
