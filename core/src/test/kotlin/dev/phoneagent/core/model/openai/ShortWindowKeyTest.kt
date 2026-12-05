@@ -1,7 +1,5 @@
 package dev.phoneagent.core.model.openai
 
-import dev.phoneagent.core.model.CredentialResolver
-import dev.phoneagent.core.model.SecretValue
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -42,7 +40,7 @@ class ShortWindowKeyTest {
         floor: Long,
     ): ProbeResult {
         val listing = """{"data":[{"id":"${Kit.MODEL.value}","context_length":$listed}]}"""
-        val probe = Kit.adapters(CredentialResolver { _, _ -> SecretValue(key) }, client(listing)).probe()
+        val probe = Kit.adapters(Keys(key), client(listing)).probe()
         return probe.testAndSave(
             Kit.profile("https://sample.invalid/v1"),
             Kit.MODEL,

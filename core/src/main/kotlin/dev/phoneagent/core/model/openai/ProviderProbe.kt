@@ -94,7 +94,7 @@ public class ProviderProbe internal constructor(
             // Classified first: only a refused token is worth a fresh one, and only once.
             sent = env.afterPlanFailure(profile.credential, sent, failure, redactor, refreshed)
             refreshed = true
-            redactor = redactor.with(sent?.value)
+            redactor = redactor.with(sent.value)
         }
     }
 

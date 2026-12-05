@@ -557,6 +557,28 @@ class AnthropicProbeTest {
             assertEquals(listOf("spaced-key"), recording.known())
         }
 
+    @Test
+    fun `the recording resolver passes a refused value on as it is`() =
+        runTest {
+            val refused = mutableListOf<Pair<Credential, SecretValue>>()
+            val inner =
+                object : CredentialResolver {
+                    override suspend fun secret(
+                        credential: Credential,
+                        rejected: SecretValue?,
+                    ): SecretValue? = null
+
+                    override suspend fun refused(
+                        credential: Credential,
+                        value: SecretValue,
+                    ) {
+                        refused += credential to value
+                    }
+                }
+            RecordingCredentials(inner).refused(Kit.KEY, SecretValue(" sent "))
+            assertEquals(listOf(Kit.KEY to SecretValue(" sent ")), refused)
+        }
+
     /** An Anthropic error body whose message is [message]. */
     private fun refusal(message: String) =
         """{"type":"error","error":{"type":"authentication_error","message":"$message"}}"""

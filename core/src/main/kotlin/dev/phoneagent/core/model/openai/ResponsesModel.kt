@@ -25,9 +25,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * fails before the token is fetched), it is cut to the plan channel's constraints ([PlanMode]), a
  * 401 that classifies as a refused token ([PlanErrors.fromHttp]) gets one fresh token from
  * the resolver and a second request, whose failure is reported as it classifies (a second 401 as
- * [ModelError.Auth]), and the errors carry an [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic]
- * with the reply's request id ([RequestId]). Every
- * other failure goes to the caller (`requestError`); a 400 about `include` is
+ * [ModelError.Auth], once the resolver is told the token is refused for good; see
+ * [AdapterEnv.afterPlanFailure]), and the errors carry an
+ * [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic] with the reply's request id
+ * ([RequestId]). Every other failure goes to the caller (`requestError`); a 400 about `include` is
  * [ModelError.InvalidRequest] with the provider's `param`. Create instances with
  * [OpenAiAdapters.model].
  */
@@ -68,7 +69,7 @@ public class ResponsesModel internal constructor(
             // Classified first: only a refused token is worth a fresh one, and only once.
             secret = env.afterPlanFailure(profile.credential, secret, failure, redactor, refreshed)
             refreshed = true
-            redactor = redactor.with(secret?.value)
+            redactor = redactor.with(secret.value)
         }
     }
 

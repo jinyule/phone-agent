@@ -16,6 +16,7 @@ import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.CredentialResolver
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.openai.OpenAiAdapters
 import kotlinx.coroutines.runBlocking
@@ -279,7 +280,18 @@ class ModelSetupTest {
     fun anIllegalArgumentFromTheProbeIsAFormProblemNotACrash() {
         // Core now refuses what OkHttp refuses before any request, so no form reaches this; a resolver
         // stands in for a disagreement between the two, at the point the probe builds its request.
-        val unsendable = CredentialResolver { _, _ -> throw IllegalArgumentException("refused like OkHttp refuses") }
+        val unsendable =
+            object : CredentialResolver {
+                override suspend fun secret(
+                    credential: Credential,
+                    rejected: SecretValue?,
+                ): SecretValue = throw IllegalArgumentException("refused like OkHttp refuses")
+
+                override suspend fun refused(
+                    credential: Credential,
+                    value: SecretValue,
+                ) = Unit
+            }
         val checks = ProviderChecks(openAi = { OpenAiAdapters(unsendable).probe() })
         val refusing = ModelServices(files, noBackup, cipher, checks = checks)
         val outcome =

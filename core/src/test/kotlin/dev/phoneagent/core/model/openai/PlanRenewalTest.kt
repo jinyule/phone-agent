@@ -42,6 +42,11 @@ class PlanRenewalTest {
             credential: Credential,
             rejected: SecretValue?,
         ): SecretValue = if (rejected == null) SecretValue(first) else throw failure()
+
+        override suspend fun refused(
+            credential: Credential,
+            value: SecretValue,
+        ) = Unit
     }
 
     private fun enqueueRefusedToken() {

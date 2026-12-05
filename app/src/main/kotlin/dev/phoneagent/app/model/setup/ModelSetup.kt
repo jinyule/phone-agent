@@ -406,6 +406,12 @@ private class TrialCredentials(
 
             else -> stored.secret(credential, rejected)
         }
+
+    /** Nothing to do: a trial hands out API keys only, and those are never refused for good. */
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ) = Unit
 }
 
 /**

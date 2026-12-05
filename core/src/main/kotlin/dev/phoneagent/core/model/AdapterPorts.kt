@@ -19,7 +19,7 @@ import dev.phoneagent.core.ids.BlobRef
  * - Diagnostic fields the server wrote (error bodies, refusal categories, metadata) are still
  *   rewritten to `***`, with a fallback by shape.
  */
-public fun interface CredentialResolver {
+public interface CredentialResolver {
     /**
      * The secret for [credential], or `null` for [Credential.None]. Throws [ModelError.Auth] or
      * [ModelError.SignInExpired] when no usable secret can be had.
@@ -42,6 +42,22 @@ public fun interface CredentialResolver {
         credential: Credential,
         rejected: SecretValue?,
     ): SecretValue?
+
+    /**
+     * [value], which this handed out for [credential], is refused for good: a ChatGPT plan request
+     * sent it and got a 401 that a fresh token should have fixed, after its one fresh token, or the
+     * renewal gave back [value] itself or nothing. A renewing resolver does not hand [value] out
+     * again (it renews first, unless it has already replaced it); a key store ignores it.
+     *
+     * It is called once per request, with the last value the request sent, and for nothing else:
+     * not for the first 401 (that one asks for a fresh token through [secret]), a refusal a new
+     * token cannot fix (a grant that does not authorize the request), a network or server failure,
+     * a rate limit, or an API key. It does not throw: the request ends with its own error.
+     */
+    public suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    )
 }
 
 /**

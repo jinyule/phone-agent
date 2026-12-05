@@ -19,21 +19,30 @@ class AdapterPortsTest {
             var current = SecretValue("token-0")
             var renewed = 0
             val resolver =
-                CredentialResolver { credential, rejected ->
-                    when (credential) {
-                        Credential.None -> {
-                            null
+                object : CredentialResolver {
+                    override suspend fun secret(
+                        credential: Credential,
+                        rejected: SecretValue?,
+                    ): SecretValue? =
+                        when (credential) {
+                            Credential.None -> {
+                                null
+                            }
+
+                            is Credential.ApiKey -> {
+                                SecretValue("sk-test-not-a-real-key")
+                            }
+
+                            is Credential.ChatGptPlan -> {
+                                if (rejected == current) current = SecretValue("token-${++renewed}")
+                                current
+                            }
                         }
 
-                        is Credential.ApiKey -> {
-                            SecretValue("sk-test-not-a-real-key")
-                        }
-
-                        is Credential.ChatGptPlan -> {
-                            if (rejected == current) current = SecretValue("token-${++renewed}")
-                            current
-                        }
-                    }
+                    override suspend fun refused(
+                        credential: Credential,
+                        value: SecretValue,
+                    ) = Unit
                 }
             val plan = Credential.ChatGptPlan(SecretRef("chatgpt"))
             assertEquals(null, resolver.secret(Credential.None, rejected = null))

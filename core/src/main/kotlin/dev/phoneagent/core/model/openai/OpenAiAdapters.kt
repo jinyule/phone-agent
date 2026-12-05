@@ -321,11 +321,16 @@ internal class AdapterEnv(
 
     /**
      * What a ChatGPT plan request does after the HTTP [failure] of a request that sent [sent], as
-     * [PlanErrors.fromHttp] classifies it ([redactor] masks what the body echoes): the fresh secret
+     * [PlanErrors.fromHttp] classifies it ([redactor] masks what the body echoes): the fresh token
      * to send once more, when the failure is worth one ([PlanFailure.renewsToken]) and [renewed]
-     * says this request has not had one yet; else the failure's error is thrown. A [ModelError]
-     * the renewal throws keeps the refused request's diagnostic when it has none of its own, so
-     * the user can still report the reply that caused it.
+     * says this request has not had one yet; else the failure's error is thrown.
+     *
+     * The token is refused for good ([CredentialResolver.refused], told once, with [sent]) when the
+     * failure is worth a fresh token but the request already had one, and when the renewal hands
+     * back [sent] itself or nothing: then nothing more is sent and the request ends as
+     * [ModelError.SignInExpired] with the refused request's diagnostic. A [ModelError] the renewal
+     * throws keeps that diagnostic too when it has none of its own, so the user can still report
+     * the reply that caused it.
      */
     suspend fun afterPlanFailure(
         credential: Credential,
@@ -333,17 +338,24 @@ internal class AdapterEnv(
         failure: HttpFailure,
         redactor: Redactor,
         renewed: Boolean,
-    ): SecretValue? {
+    ): SecretValue {
         val classified = PlanErrors.fromHttp(failure, clock.epochMillis(), redactor)
         record?.statuses?.put(classified.error, failure.status)
-        if (renewed || !classified.renewsToken) throw classified.error
-        return try {
-            secret(credential, rejected = sent)
-        } catch (renewal: ModelError) {
-            // The renewal ends the request: what the refused reply said is all there is to report.
-            renewal.diagnostic = renewal.diagnostic ?: classified.error.diagnostic
-            throw renewal
+        if (!classified.renewsToken) throw classified.error
+        if (renewed) credentials.endRefused(credential, sent, classified.error)
+        val fresh =
+            try {
+                handedOut(credential, rejected = sent)
+            } catch (renewal: ModelError) {
+                // The renewal ends the request: what the refused reply said is all there is to report.
+                renewal.diagnostic = renewal.diagnostic ?: classified.error.diagnostic
+                throw renewal
+            }
+        if (fresh == null || fresh == sent) {
+            val expired = ModelError.SignInExpired().also { it.diagnostic = classified.error.diagnostic }
+            credentials.endRefused(credential, sent, expired)
         }
+        return fresh
     }
 
     /** A JSON POST to [url] with the profile's [headers] and a bearer [secret]. */
@@ -384,6 +396,19 @@ internal class AdapterEnv(
                 clock.epochMillis(),
                 redactor,
             ).also { record?.statuses?.put(it, failure.status) }
+}
+
+/**
+ * Tells this resolver that [sent] is refused for good ([CredentialResolver.refused]), then ends the
+ * request with [error].
+ */
+private suspend fun CredentialResolver.endRefused(
+    credential: Credential,
+    sent: SecretValue?,
+    error: ModelError,
+): Nothing {
+    sent?.let { refused(credential, it) }
+    throw error
 }
 
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

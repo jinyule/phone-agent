@@ -153,6 +153,12 @@ internal class CredentialStore(
             }
         }
 
+    /** Nothing to do: a stored API key is never refused for good, only a ChatGPT plan token is. */
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ) = Unit
+
     private suspend fun key(ref: SecretRef): String =
         when (val read = withContext(io) { read(ref) }) {
             is Read.Key -> read.plain.toString(Charsets.UTF_8).also { read.plain.fill(0) }
@@ -185,8 +191,6 @@ internal class CredentialStore(
     }
 
     private fun fileOf(ref: SecretRef): File = File(dir, sha256Hex(ref.value) + SUFFIX)
-
-    private fun aad(ref: SecretRef): ByteArray = (AAD_PREFIX + ref.value).toByteArray(Charsets.UTF_8)
 
     private sealed interface Read {
         class Key(
@@ -262,6 +266,8 @@ private fun sha256Hex(text: String): String =
         .getInstance("SHA-256")
         .digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { byte -> (byte.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') }
+
+private fun aad(ref: SecretRef): ByteArray = (AAD_PREFIX + ref.value).toByteArray(Charsets.UTF_8)
 
 private const val BYTE_MASK = 0xff
 private const val HEX = 16

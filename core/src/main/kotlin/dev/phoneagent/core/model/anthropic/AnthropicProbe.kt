@@ -527,7 +527,7 @@ internal val NO_IMAGES: BlobSource = BlobSource { ref -> throw IOException("prob
 
 /**
  * A resolver that hands out [credentials]' secrets unchanged and keeps each one as sent (trimmed),
- * for masking what one "test and save" run shows.
+ * for masking what one "test and save" run shows. A refused value goes on to [credentials] as is.
  */
 internal class RecordingCredentials(
     private val credentials: CredentialResolver,
@@ -548,6 +548,11 @@ internal class RecordingCredentials(
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { handedOut += it }
         }
+
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ): Unit = credentials.refused(credential, value)
 }
 
 /**

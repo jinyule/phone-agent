@@ -348,6 +348,11 @@ internal class Keys(
         asked += credential to rejected
         return values[minOf(asked.size - 1, values.size - 1)]?.let(::SecretValue)
     }
+
+    override suspend fun refused(
+        credential: Credential,
+        value: SecretValue,
+    ) = Unit
 }
 
 /** Collects deltas and checks their invariants against the final reply. */
