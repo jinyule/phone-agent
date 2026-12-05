@@ -11,6 +11,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 
@@ -45,7 +46,7 @@ internal class ChatGptVaultFiles(
     /** The record under [ref]; see [VaultRead]. Never throws for a file it cannot use. */
     fun load(ref: SecretRef): VaultRead =
         try {
-            opened(bytesOf(fileOf(ref)), ref)
+            opened(recordFileBytes(fileOf(ref).toPath()), ref)
         } catch (ignoredNoFile: NoSuchFileException) {
             // Nothing stored under this ref.
             VaultRead.Missing
@@ -183,19 +184,21 @@ internal sealed interface VaultRead {
 internal const val MAX_RECORD_BYTES: Int = 64 * 1024
 
 /**
- * The bytes of [file], or `null` when it is longer than a record's file can be (read no further).
- * Throws [NoSuchFileException] when there is none.
+ * The bytes of the file at [path], or `null` when it is longer than a record's file can be: one
+ * read of at most one byte more than that, whatever size the file had a moment before. Throws
+ * [NoSuchFileException] when there is none. (Not `readNBytes`: it needs API 33.)
  */
-private fun bytesOf(file: File): ByteArray? {
-    val path = file.toPath()
-    return if (Files.size(path) >
-        MAX_FILE_BYTES
-    ) {
-        null
-    } else {
-        Files.readAllBytes(path).takeIf { it.size <= MAX_FILE_BYTES }
+internal fun recordFileBytes(path: Path): ByteArray? =
+    Files.newInputStream(path).use { input ->
+        val buffer = ByteArray(MAX_FILE_BYTES + 1)
+        var size = 0
+        while (size < buffer.size) {
+            val read = input.read(buffer, size, buffer.size - size)
+            if (read < 0) break
+            size += read
+        }
+        buffer.takeIf { size <= MAX_FILE_BYTES }?.copyOf(size)
     }
-}
 
 /**
  * The ref a file named [name] holds, or `null` for any other file (a temporary one among them, and
