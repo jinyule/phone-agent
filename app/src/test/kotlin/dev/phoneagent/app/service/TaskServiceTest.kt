@@ -192,6 +192,52 @@ class TaskServiceTest {
         assertEquals(emptyList<StopCause>(), task.run.stops)
     }
 
+    /**
+     * [start] meets a task that has no work, so the instance stops itself on the first change it
+     * sees; the next command then begins before the system destroys it. It does not follow that
+     * work: no wake lock, and its destruction stops nothing.
+     */
+    private fun stoppedAtOnceFollowsNoLaterWork(start: Intent) {
+        tasks.send("a")
+        idle()
+        finishTurn()
+        val old = started(start)
+        assertTrue("stopped itself at once", shadowOf(old.get()).isStoppedBySelf)
+        val stopsBefore = task.run.stops.toList()
+
+        tasks.send("b")
+        idle()
+        assertTrue("the next command is work", tasks.view.value.busy)
+        assertFalse("no wake lock for work it does not hold", ShadowPowerManager.getLatestWakeLock().isHeld)
+        old.destroy()
+        assertEquals(stopsBefore, task.run.stops)
+    }
+
+    @Test
+    fun anInstanceStartedWithoutWorkFollowsNoLaterWorkAndStopsNothingWhenDestroyed() =
+        stoppedAtOnceFollowsNoLaterWork(Intent(context, TaskService::class.java))
+
+    @Test
+    fun aStopStartOnATaskWithoutWorkFollowsNoLaterWorkAndStopsNothingWhenDestroyed() =
+        stoppedAtOnceFollowsNoLaterWork(Intent(context, TaskService::class.java).setAction(TaskService.ACTION_STOP))
+
+    @Test
+    fun anInstanceThatStoppedItselfFollowsTheNextWorkWhenStartedAgain() {
+        tasks.send("a")
+        idle()
+        val service = started()
+        finishTurn()
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        tasks.send("b")
+        idle()
+
+        service.startCommand(0, 2)
+        idle()
+        assertTrue("it keeps the CPU up for the work", ShadowPowerManager.getLatestWakeLock().isHeld)
+        service.destroy()
+        assertEquals("it holds the work it follows", listOf(StopCause.SHUTDOWN), task.run.stops)
+    }
+
     @Test
     fun theComputersTaskThatTookTheSlotIsNotItsToKeepOrStop() {
         val server = FakeExternal()

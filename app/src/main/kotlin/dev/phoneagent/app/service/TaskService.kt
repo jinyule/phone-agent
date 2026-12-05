@@ -32,6 +32,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 
 /**
@@ -109,7 +111,19 @@ class TaskService : Service() {
         val text = textOf(view.status)
         ServiceCompat.startForeground(this, NotificationIds.TASK, notification(text), FOREGROUND_TYPE)
         posted = text
-        if (watching == null) watching = scope.launch { tasks.view.collect(::shown) }
+        if (watching == null) {
+            // On the main thread the first change runs before launch returns: a task without work
+            // ends the watch at once, and a watch that already ended is not kept.
+            val watch =
+                scope.launch {
+                    try {
+                        tasks.view.takeWhile(::shown).collect()
+                    } finally {
+                        watching = null
+                    }
+                }
+            if (watch.isActive) watching = watch
+        }
         return START_NOT_STICKY
     }
 
@@ -129,7 +143,12 @@ class TaskService : Service() {
         if (view.task == named.task && waiting?.id == named.prompt) tasks.answer(named.prompt, reply)
     }
 
-    private fun shown(view: TaskView) {
+    /**
+     * Shows [view] and says whether to keep following the task: once the phone's task has no work,
+     * this instance stops itself and follows no more; the next work is the next start's to keep up,
+     * also when that start reaches this instance.
+     */
+    private fun shown(view: TaskView): Boolean {
         // A computer's task's handoff is not the phone's to notify, also while a command of the
         // phone waits for that task to stop.
         val handoff = if (view.origin == TaskOrigin.CHAT) view.chat?.waitingFor as? PendingPrompt.Handoff else null
@@ -139,20 +158,19 @@ class TaskService : Service() {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
-            // The next work is the next start's to keep up, also when that start reaches this instance.
-            watching?.cancel()
-            watching = null
-            return
+            return false
         }
         wakeLock.acquire(WAKE_MS)
         val text = textOf(view.status)
-        if (text == posted) return
-        val manager = NotificationManagerCompat.from(this)
-        if (manager.areNotificationsEnabled()) {
-            @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
-            manager.notify(NotificationIds.TASK, notification(text))
-            posted = text
+        if (text != posted) {
+            val manager = NotificationManagerCompat.from(this)
+            if (manager.areNotificationsEnabled()) {
+                @Suppress("MissingPermission") // Checked just above; without it the service runs unseen.
+                manager.notify(NotificationIds.TASK, notification(text))
+                posted = text
+            }
         }
+        return true
     }
 
     override fun onDestroy() {
