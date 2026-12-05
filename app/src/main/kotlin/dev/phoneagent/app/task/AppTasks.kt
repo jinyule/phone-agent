@@ -77,7 +77,9 @@ internal fun productConfig(context: Context): ProductConfig {
  * - the task at [level], attended; its session directory is made here, by the first run.
  *
  * The planner runs no task on an agent display yet: every task runs on the main display, and is
- * not told that as a fallback. Runtimes run on [work], under the scope they are given.
+ * not told that as a fallback. Runtimes run on [work], under the scope they are given. Blocking
+ * calls (storage, screen, catalog, helper, model) must not stay on [work]; each port moves them to
+ * the IO dispatcher. One left on [work] could hold up the watch that ends a stop at its deadline.
  */
 internal class AppTaskLauncher(
     private val context: Context,
