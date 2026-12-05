@@ -184,7 +184,10 @@ internal sealed interface VaultRead {
         val reason: String?,
     ) : VaultRead
 
-    /** The record's bytes. */
+    /**
+     * The record's [bytes]: plaintext that now belongs to the caller, which overwrites them with
+     * zeros once it has used them. Nothing else holds a copy.
+     */
     class Record(
         val bytes: ByteArray,
     ) : VaultRead
