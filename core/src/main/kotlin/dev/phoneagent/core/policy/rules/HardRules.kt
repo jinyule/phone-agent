@@ -144,6 +144,9 @@ internal class HardRules(
      * ([reached]), or its target, is a generic or deleting button ("确定", "删除") whose dialog
      * (its window, or the whole screen when the window is unknown) stops, clears, disables or
      * uninstalls an app. Each control is checked with its own risk; the target with the intent's.
+     * When the intent names no target because its risk comes from where the step may reach no
+     * element (a button only drawn), the riskiest control it may reach is checked with the
+     * intent's risk instead: what is drawn beside it is taken to be in its dialog.
      */
     private fun confirmsManaging(
         reached: Assessment?,
@@ -152,7 +155,7 @@ internal class HardRules(
     ): Boolean {
         val each =
             reached?.reached.orEmpty().map { it.element to it.risk?.kind } +
-                listOfNotNull(intent.target?.let { it to intent.kind })
+                listOfNotNull((intent.target ?: reached?.riskiest)?.let { it to intent.kind })
         return each.any { (element, kind) ->
             (kind == IntentKind.DELETE || reading.lexicon.isGeneric(Elements.label(element, screen))) &&
                 settings.dialogManages(element, screen)

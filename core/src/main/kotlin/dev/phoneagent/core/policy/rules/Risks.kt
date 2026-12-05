@@ -16,8 +16,13 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * What a touch activates and how risky that is.
  *
- * @property target the element activated: the riskiest one the touch may reach (the smallest
- *   among equals), or `null` when there is no element there.
+ * @property target the element [risk] comes from: the riskiest one the touch may reach (the
+ *   smallest among equals); `null` when there is no element there, or when touching where it may
+ *   reach none is more severe than activating any of them, so a spend is about what the page pays
+ *   rather than about a control beside where it pays (policy-rules.md §2, §4).
+ * @property riskiest the riskiest element the touch may reach (the smallest among equals), also
+ *   when [target] is `null` because [risk] comes from where there is no element; `null` when it
+ *   reaches none.
  * @property risk what the touch does, or `null` when ordinary: the most severe of what activating
  *   each element it may reach does and of touching where it may reach none.
  * @property reached every element the touch may reach with its own risk, smallest first; empty
@@ -29,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class Assessment(
     val target: UiElement?,
+    val riskiest: UiElement?,
     val risk: ElementRisk?,
     val reached: List<Reached>,
     val sends: Boolean,
@@ -216,8 +222,9 @@ internal class Risks(
 
     /**
      * What a touch that lands as [under] says does: each element it lands on judged at the cells
-     * where it does ([Judge.landing]), and the cells without any element ([Judge.bare]); the
-     * riskiest element is the target, and the most severe of all decides.
+     * where it does ([Judge.landing]), and the cells without any element ([Judge.bare]); the most
+     * severe of all decides, and the riskiest element is the target unless those cells are more
+     * severe than it.
      */
     private fun assess(
         under: Under,
@@ -228,9 +235,11 @@ internal class Risks(
         Work.judged.add(under.landings.size.toLong())
         val judged = under.landings.map { judge.landing(it, drawn, screen) }
         val riskiest = judged.maxWithOrNull(byRisk)
-        val hit = firstMax(riskiest?.hit, judge.bare(under.bare, drawn, screen))
+        val bare = judge.bare(under.bare, drawn, screen)
+        val hit = firstMax(riskiest?.hit, bare)
+        val target = riskiest?.element.takeIf { severity(riskiest?.hit?.kind) >= severity(bare?.kind) }
         val sends = judged.any(Reached::sends) || hit?.sends == true
-        return Assessment(riskiest?.element, hit?.let(::asRisk), judged, sends) {
+        return Assessment(target, riskiest?.element, hit?.let(::asRisk), judged, sends) {
             val shown = judged.flatMap { controls.shown(it.element, screen) + drawn.texts } + drawn.texts
             Work.gathered.add(shown.size.toLong())
             shown.distinct()

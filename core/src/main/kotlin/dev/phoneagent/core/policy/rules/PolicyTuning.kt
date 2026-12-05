@@ -181,7 +181,9 @@ public data class PolicyTuning(
          * gesture when it says that is longer), unless the swipe itself asks more (§2); a tap at a
          * point, and the start of a swipe, are judged by every cell the down may be in, by the
          * pixels the port sends it to on the display it is on, or [unknownReachCells] either way
-         * when the snapshot does not say the display (§2).
+         * when the snapshot does not say the display (§2); when cells without any element there ask
+         * more than every element it may reach, it names none, so a spend there is about the total
+         * the page pays and not a price beside it (§2, §4).
          */
         public const val RULES_VERSION: Int = 9
 
