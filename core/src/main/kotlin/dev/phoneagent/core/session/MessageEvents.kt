@@ -198,7 +198,9 @@ public data class AssistantMessage(
  * @property error failure class.
  * @property message the error's diagnostic message.
  * @property httpStatus HTTP status when there was one, else `null`.
- * @property retryAfterMs server-requested delay (>= 0), or `null`.
+ * @property retryAfterMs the wait before a retry that the error named (`ModelError.retryAfterMs`,
+ *   >= 0), or `null` when it named none: a wait the server stated, or one the client set itself,
+ *   such as what a ChatGPT plan sign-in's renewal pause has left. Not always the server's.
  * @property diagnostic a ChatGPT plan failure's diagnostic (`ModelError.diagnostic`): the reply's
  *   actual HTTP status, or `null` for an error inside a stream, the body's shape, the error code
  *   and the request id. `null` for every other failure.
