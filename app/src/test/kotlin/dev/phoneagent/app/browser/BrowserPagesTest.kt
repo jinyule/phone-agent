@@ -122,6 +122,19 @@ class BrowserPagesTest {
     }
 
     @Test
+    fun aBrowserThatALinkCannotStartIsNoDefault() {
+        // Its filter has no CATEGORY_DEFAULT, so no implicit intent starts it, named by package or not.
+        browser(FIREFOX, customTabs = false, startedByLinks = false)
+
+        val facts = BrowserPages(app).facts()
+
+        assertEquals(listOf(FIREFOX), facts.browsers)
+        assertNull(facts.default)
+        assertEquals(OpenResult.NO_DEFAULT_BROWSER, BrowserPages(app).open(activity, PAGE))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
     fun aCustomTabIsSentToTheDefaultBrowserOnly() {
         browser(CHROME, customTabs = true)
 
@@ -199,6 +212,7 @@ class BrowserPagesTest {
     private fun browser(
         pkg: String,
         customTabs: Boolean,
+        startedByLinks: Boolean = true,
     ) {
         val packages = shadowOf(app.packageManager)
         val component = ComponentName(pkg, "$pkg.Browser")
@@ -206,7 +220,7 @@ class BrowserPagesTest {
         packages.addIntentFilterForActivity(
             component,
             IntentFilter(Intent.ACTION_VIEW).apply {
-                addCategory(Intent.CATEGORY_DEFAULT)
+                if (startedByLinks) addCategory(Intent.CATEGORY_DEFAULT)
                 addCategory(Intent.CATEGORY_BROWSABLE)
                 addDataScheme("http")
                 addDataScheme("https")
