@@ -246,8 +246,15 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 正则在 JVM 和 Android 上要读法相同（engineering-baseline §2）。所以"哪些字符是空白"只定义一处：`core.text` 的 `UNICODE_SPACES`（Unicode White_Space 全部 25 个）和 `ASCII_SPACES`。policy、screen、tools、model 和 app 都引用它们，adb 也要用。
 
 - `text` 登记为**第 0 层契约包**，和 `ids` 同层。它自己不引用任何包，连同层的 `ids` 和根包也不引用，这样谁都能用它。
-- **隔离规则的唯一例外**：adb 可以用 `text`。adb 要隔离，是为了防止它被实现成工具；`text` 里没有工具契约，只有字符集，所以这条理由不受影响。adb 用别的契约包（包括第 0 层的 `ids`）仍然会被拒绝。
-- 反例：`adb/UsesIds.kt`（adb 用 `ids`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）。
+- **隔离能力包按能力登记许可**：隔离能力包不引用任何契约包，只有下表登记的例外（`PackageDependencyTest` 的 `ISOLATED_MAY_USE`）。
+
+  | 隔离能力包 | 许可的契约包 | 为什么许可 | 为什么别的不许 |
+  |---|---|---|---|
+  | `adb` | `text` | adb 要隔离，是为了防止它被实现成工具；`text` 里没有工具契约，只有字符集，这条理由不受影响 | `tool`、`agent`、`session` 会让它被接成工具或进入主循环；`ids`、`model` 它用不着，许可越少越好查 |
+  | `model.chatgpt` | `model` | 它保管套餐令牌，只经 `model` 的凭据契约（`Credential`、`CredentialResolver`、被拒绝的令牌怎么交回来）和 App 打交道 | `tool` 和装配会让工具碰到令牌；`text`、`ids` 它用不着；其余契约包和凭据无关 |
+
+  反过来，装配包和 core 里别的包都不能引用隔离能力包，只由 App 接进来（phase1 §2.1）。
+- 反例：`adb/UsesIds.kt`、`adb/UsesModel.kt`（adb 用 `ids`、`model`，被拒绝）、`model/chatgpt/UsesIds.kt`、`model/chatgpt/UsesText.kt`、`model/chatgpt/ImplementsTool.kt`（`model.chatgpt` 用 `ids`、`text`、`tool`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）；`model/chatgpt/Allowed.kt` 是许可的写法。
 
 ### 19. App 在哪、开在用户 App 里的页面（WP14 A 段，协调者决定 D7、D8）
 
