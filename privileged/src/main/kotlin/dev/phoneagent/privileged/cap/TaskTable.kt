@@ -27,7 +27,8 @@ internal class TaskTable(
     /**
      * Every task on every display, at most [MAX_TASKS], in the order the system returns them
      * (`RunningTasks.getTasks`): each display's focused visible task first, then the other visible
-     * ones, then the rest by display, and the list cut after that many. The system orders by
+     * ones, then the rest by display, and the list cut after that many; that is the order from
+     * Android 14, where agent displays start (before, by last active time). The system orders by
      * requested visibility (`Task.isVisibleRequested` from Android 15), while [TaskRow.visible] is
      * `TaskInfo.isVisible`, the actual one; the two differ only during a transition. Throws
      * [CapabilityUnavailable] when the task list cannot be read: callers must refuse to act rather
