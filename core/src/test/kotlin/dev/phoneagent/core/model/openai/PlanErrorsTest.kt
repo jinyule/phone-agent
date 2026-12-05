@@ -281,7 +281,8 @@ class PlanErrorsTest {
                 Triple(403, body("m", "invalid_api_key"), false),
             )
         for ((status, text, renews) in cases) {
-            val seen = PlanErrors.renewsToken(status, http(status, text))
+            val failure = HttpFailure(status, headersOf(), text)
+            val seen = PlanErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY).renewsToken
             if (seen != renews) mismatches += "$status $text: $seen"
         }
         assertEquals(emptyList<String>(), mismatches)

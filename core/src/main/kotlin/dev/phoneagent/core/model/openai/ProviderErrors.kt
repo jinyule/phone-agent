@@ -196,10 +196,10 @@ internal data class ProviderError(
  * phrases come from provider docs and the gateway fixtures under `core/src/test/resources/wire/`.
  *
  * ChatGPT plan sign-in (Sign in with ChatGPT, "Errors and recovery") reads no phrases at all: its
- * `detail` and messages are diagnostic text, not codes. Codes first, then the status alone
- * ([PlanErrors.status]); a wait comes from the headers only; and every plan error carries an
- * [ErrorDiagnostic]. A plan error quotes none of the reply ([PlanErrors.shown]): not its words, not
- * a redirect's target.
+ * `detail` and messages are diagnostic text, not codes. A redirect first (not followed), then the
+ * exact `error.code` alone ([PlanErrors.fromHttp]), then the status alone ([PlanErrors.status]); a wait
+ * comes from the headers only; and every plan error carries an [ErrorDiagnostic]. A plan error
+ * quotes none of the reply ([PlanErrors.shown]): not its words, not a redirect's target.
  */
 internal object ProviderErrors {
     /**
@@ -212,33 +212,14 @@ internal object ProviderErrors {
         nowMs: Long,
         redactor: Redactor,
     ): ModelError {
+        if (plan) return PlanErrors.fromHttp(failure, nowMs, redactor).error
         val error = ProviderError.parse(failure.body, redactor)
-        val mapped =
-            when {
-                failure.status in Status.REDIRECTS && plan -> {
-                    ModelError.InvalidRequest(null, "HTTP ${failure.status} redirect, not followed")
-                }
-
-                failure.status in Status.REDIRECTS -> {
-                    redirect(failure, redactor)
-                }
-
-                plan -> {
-                    val wait = retryAfterHeaders(failure.headers, nowMs)
-                    val shown = PlanErrors.shown(error)
-                    byCode(shown, wait) ?: PlanErrors.status(failure.status, shown, wait)
-                }
-
-                else -> {
-                    val retryAfter = retryAfterMs(failure.headers, error.message, nowMs)
-                    byCode(error, retryAfter) ?: fromStatus(failure.status, error, retryAfter)
-                }
-            }
-        if (plan) {
-            mapped.diagnostic =
-                PlanErrors.diagnostic(failure.status, error, RequestId.of(failure.headers, redactor))
+        return if (failure.status in Status.REDIRECTS) {
+            redirect(failure, redactor)
+        } else {
+            val retryAfter = retryAfterMs(failure.headers, error.message, nowMs)
+            byCode(error, retryAfter) ?: fromStatus(failure.status, error, retryAfter)
         }
-        return mapped
     }
 
     /**
@@ -273,7 +254,7 @@ internal object ProviderErrors {
         if (plan) {
             val shown = PlanErrors.shown(error)
             val mapped =
-                byCode(shown, null)
+                planByCode(shown, null)?.error
                     ?: status?.let { PlanErrors.status(it, shown, null) }
                     ?: ModelError.Server(Status.INTERNAL_ERROR, shown.detail)
             return mapped.also { it.diagnostic = PlanErrors.diagnostic(null, error, requestId) }
@@ -302,8 +283,8 @@ internal object ProviderErrors {
         nowMs: Long,
     ): Long? = retryAfterHeaders(headers, nowMs) ?: waitFromMessage(message)
 
-    /** [retryAfterMs] from the headers alone. */
-    private fun retryAfterHeaders(
+    /** [retryAfterMs] from the headers alone, the only wait a ChatGPT plan reads ([PlanErrors.fromHttp]). */
+    fun retryAfterHeaders(
         headers: Headers,
         nowMs: Long,
     ): Long? =
@@ -331,8 +312,8 @@ internal object ProviderErrors {
         retryAfter: Long?,
     ): ModelError? {
         val keys = listOfNotNull(error.code, error.type).map { it.lowercase(Locale.ROOT) }
-        val rule = CODE_RULES.firstOrNull { rule -> keys.any(rule.matches) } ?: return null
-        return rule.error(error, retryAfter, keys.first(rule.matches))
+        val rule = CODE_RULES.firstOrNull { rule -> keys.any(rule::matches) } ?: return null
+        return rule.error(error, retryAfter, keys.first(rule::matches))
     }
 
     private fun fromStatus(
@@ -399,26 +380,41 @@ internal object ProviderErrors {
             """(?:try again|retry)[$ASCII_SPACES]+(?:in|after)[$ASCII_SPACES]+([0-9]+(?:\.[0-9]+)?)""" +
                 """[$ASCII_SPACES]*(ms|milliseconds?|s|secs?|seconds?)(?![A-Za-z0-9_])""",
         )
-
-    /** First match wins, so the order is part of the mapping. */
-    private val CODE_RULES: List<CodeRule> =
-        listOf(
-            Codes.rule(Codes.CONTEXT) { e, _, _ -> ModelError.ContextOverflow(e.detail) },
-            Codes.rule(Codes.QUOTA) { e, _, _ -> ModelError.QuotaExceeded(e.detail) },
-            Codes.rule(Codes.PLAN) { e, _, _ -> ModelError.PlanNotEligible(e.detail) },
-            Codes.rule(Codes.REFUSAL) { _, _, key -> ModelError.Refusal(key) },
-            Codes.rule(Codes.OVERLOADED) { _, wait, _ -> ModelError.Overloaded(wait) },
-            CodeRule(Codes::isRateLimit) { _, wait, _ -> ModelError.RateLimited(wait) },
-            Codes.rule(Codes.SIGNED_OUT) { e, _, _ -> ModelError.Auth(e.detail) },
-            Codes.rule(Codes.UNSUPPORTED) { e, _, _ -> ModelError.InvalidRequest(e.param ?: "request", e.detail) },
-            Codes.rule(Codes.MODEL) { e, _, _ -> ModelError.InvalidRequest("model", e.detail) },
-        )
 }
 
 /** The ChatGPT plan's part of the mapping ([ProviderErrors]): status alone, token renewal, diagnostics. */
 internal object PlanErrors {
     /** What a plan error says in place of the reply's words. */
     const val WORDS_LEFT_OUT = "the reply's words are not kept for a ChatGPT plan; see the diagnostic"
+
+    /**
+     * A ChatGPT plan's HTTP failure: its error and whether one fresh token may help, both from the
+     * same reading. A redirect comes first, whatever its body says. Then the exact `error.code`
+     * ([planByCode]), then the status alone ([status]); a wait comes from the headers only. One
+     * fresh token is worth it for a 401 that classifies as [ModelError.Auth] (no code, an unknown
+     * one, or a code for a refused token), unless the code it classified by says the grant itself
+     * does not authorize the request, which a new token from the same grant cannot change.
+     */
+    fun fromHttp(
+        failure: HttpFailure,
+        nowMs: Long,
+        redactor: Redactor,
+    ): PlanFailure {
+        val error = ProviderError.parse(failure.body, redactor)
+        val wait = ProviderErrors.retryAfterHeaders(failure.headers, nowMs)
+        val shown = shown(error)
+        val redirect = failure.status in Status.REDIRECTS
+        val matched = if (redirect) null else planByCode(shown, wait)
+        val mapped =
+            when {
+                redirect -> ModelError.InvalidRequest(null, "HTTP ${failure.status} redirect, not followed")
+                matched != null -> matched.error
+                else -> status(failure.status, shown, wait)
+            }
+        mapped.diagnostic = diagnostic(failure.status, error, RequestId.of(failure.headers, redactor))
+        val renews = failure.status == Status.UNAUTHORIZED && mapped is ModelError.Auth && matched?.code !in Codes.GRANT
+        return PlanFailure(mapped, renews)
+    }
 
     /**
      * [error] as a plan error may show it: [WORDS_LEFT_OUT] for its words, which OpenAI treats as
@@ -456,20 +452,6 @@ internal object PlanErrors {
         }
 
     /**
-     * Whether a ChatGPT plan failure is worth one fresh token: a 401 that classifies as
-     * [ModelError.Auth] (no code, an unknown one, or a code for a refused token), unless its code
-     * says the grant itself does not authorize the request, which a new token from the same grant
-     * cannot change. Anything else a 401 classifies as is reported as it is.
-     */
-    fun renewsToken(
-        status: Int,
-        error: ModelError,
-    ): Boolean =
-        status == Status.UNAUTHORIZED &&
-            error is ModelError.Auth &&
-            error.diagnostic?.code?.lowercase(Locale.ROOT) !in Codes.GRANT
-
-    /**
      * The diagnostic of a plan failure with [status] (`null` inside a stream). A status HTTP does
      * not define is left out: the failure still maps (as [ModelError.BadResponse]) and keeps its
      * code and request id.
@@ -486,11 +468,58 @@ internal object PlanErrors {
     )
 }
 
-/** A code rule: which keys it matches and the error it makes (the matched key is the refusal category). */
-private class CodeRule(
-    val matches: (String) -> Boolean,
-    val error: (ProviderError, Long?, String) -> ModelError,
+/**
+ * A ChatGPT plan's HTTP failure as [PlanErrors.fromHttp] reads it: the [error] to report and
+ * whether one fresh token may help ([renewsToken]).
+ */
+internal class PlanFailure(
+    val error: ModelError,
+    val renewsToken: Boolean,
 )
+
+/** A plan code a [CodeRule] knows ([code], lowercase) and the [error] it made. */
+private class PlanMatch(
+    val error: ModelError,
+    val code: String,
+)
+
+/**
+ * A code rule: the keys it matches, exactly ([codes]) or by a prefix of other providers' code
+ * families ([prefixes]), and the error it makes (the matched key is the refusal category).
+ */
+private class CodeRule(
+    val codes: Set<String>,
+    val prefixes: List<String> = emptyList(),
+    val error: (ProviderError, Long?, String) -> ModelError,
+) {
+    fun matches(key: String): Boolean = key in codes || prefixes.any(key::startsWith)
+}
+
+/** First match wins, so the order is part of the mapping. */
+private val CODE_RULES: List<CodeRule> =
+    listOf(
+        Codes.rule(Codes.CONTEXT) { e, _, _ -> ModelError.ContextOverflow(e.detail) },
+        Codes.rule(Codes.QUOTA) { e, _, _ -> ModelError.QuotaExceeded(e.detail) },
+        Codes.rule(Codes.PLAN) { e, _, _ -> ModelError.PlanNotEligible(e.detail) },
+        Codes.rule(Codes.REFUSAL) { _, _, key -> ModelError.Refusal(key) },
+        Codes.rule(Codes.OVERLOADED) { _, wait, _ -> ModelError.Overloaded(wait) },
+        CodeRule(Codes.RATE_LIMIT, Codes.RATE_LIMIT_PREFIXES) { _, wait, _ -> ModelError.RateLimited(wait) },
+        Codes.rule(Codes.SIGNED_OUT) { e, _, _ -> ModelError.Auth(e.detail) },
+        Codes.rule(Codes.UNSUPPORTED) { e, _, _ -> ModelError.InvalidRequest(e.param ?: "request", e.detail) },
+        Codes.rule(Codes.MODEL) { e, _, _ -> ModelError.InvalidRequest("model", e.detail) },
+    )
+
+/**
+ * A plan's mapping by its exact `error.code` (lowercase), as the plan's docs say to classify:
+ * never by its `type`, a code's prefix, or another provider's numeric code.
+ */
+private fun planByCode(
+    error: ProviderError,
+    wait: Long?,
+): PlanMatch? {
+    val code = error.code?.lowercase(Locale.ROOT)?.takeUnless { it.all(Char::isDigit) } ?: return null
+    return CODE_RULES.firstOrNull { code in it.codes }?.let { PlanMatch(it.error(error, wait, code), code) }
+}
 
 /**
  * The `x-request-id` of a ChatGPT plan reply. OpenAI asks apps to keep it with plan errors
@@ -537,9 +566,7 @@ private object Codes {
     fun rule(
         codes: Set<String>,
         error: (ProviderError, Long?, String) -> ModelError,
-    ) = CodeRule({ it in codes }, error)
-
-    fun isRateLimit(key: String): Boolean = key in RATE_LIMIT || RATE_LIMIT_PREFIXES.any(key::startsWith)
+    ) = CodeRule(codes, error = error)
 
     val CONTEXT = setOf("context_length_exceeded", "context_window_exceeded")
     val QUOTA =
@@ -599,7 +626,7 @@ private object Codes {
             "chatpass_v2_invalid_authorization_context",
         )
 
-    /** The plan's codes for a grant that does not authorize the request ([PlanErrors.renewsToken]). */
+    /** The plan's codes for a grant that does not authorize the request ([PlanErrors.fromHttp]). */
     val GRANT = setOf("chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context")
     val UNSUPPORTED = setOf("subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported")
     val MODEL =

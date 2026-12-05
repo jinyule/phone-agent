@@ -266,8 +266,9 @@ internal class AdapterEnv(
     fun known(): List<String> = record?.secrets.orEmpty().toList()
 
     /**
-     * The HTTP status of the failure a [recording] env made [error] from with [AdapterEnv.error];
-     * `null` for any other error (a stream's error event, the adapter's own checks) or env.
+     * The HTTP status of the failure a [recording] env made [error] from ([AdapterEnv.error],
+     * [planError]); `null` for any other error (a stream's error event, the adapter's own checks)
+     * or env.
      */
     fun statusOf(error: ModelError): Int? = record?.statuses?.get(error)
 
@@ -347,6 +348,18 @@ internal class AdapterEnv(
                 clock.epochMillis(),
                 redactor,
             ).also { record?.statuses?.put(it, failure.status) }
+
+    /**
+     * A ChatGPT plan's HTTP failure ([PlanErrors.fromHttp]): its error, and whether one fresh
+     * token may help; [redactor] masks what the body echoes.
+     */
+    fun planError(
+        failure: HttpFailure,
+        redactor: Redactor,
+    ): PlanFailure =
+        PlanErrors
+            .fromHttp(failure, clock.epochMillis(), redactor)
+            .also { record?.statuses?.put(it.error, failure.status) }
 }
 
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

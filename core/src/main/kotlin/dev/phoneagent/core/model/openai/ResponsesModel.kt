@@ -23,7 +23,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
  * else ([WireRules]; no mutable state). The one exception keeps the request as it is: with
  * [Credential.ChatGptPlan] the request goes to the plan route only ([PlanRoute]; another base URL
  * fails before the token is fetched), it is cut to the plan channel's constraints ([PlanMode]), a
- * 401 that classifies as a refused token ([PlanErrors.renewsToken]) gets one fresh token from
+ * 401 that classifies as a refused token ([PlanErrors.fromHttp]) gets one fresh token from
  * the resolver and a second request, whose failure is reported as it classifies (a second 401 as
  * [ModelError.Auth]), and the errors carry an [ErrorDiagnostic][dev.phoneagent.core.model.ErrorDiagnostic]
  * with the reply's request id ([RequestId]). Every
@@ -64,9 +64,10 @@ public class ResponsesModel internal constructor(
             val exchange = env.exchange(post, redactor) { read(it, plan, redactor, onDelta) }
             if (exchange is Exchange.Done) return exchange.value
             val failure = (exchange as Exchange.Failed).failure
+            if (!plan) throw env.error(failure, plan = false, redactor)
             // Classified first: only a refused token is worth a fresh one, and only once.
-            val error = env.error(failure, plan, redactor)
-            if (!plan || refreshed || !PlanErrors.renewsToken(failure.status, error)) throw error
+            val classified = env.planError(failure, redactor)
+            if (refreshed || !classified.renewsToken) throw classified.error
             refreshed = true
             secret = env.secret(profile.credential, rejected = secret)
             redactor = redactor.with(secret?.value)
