@@ -30,7 +30,7 @@ import java.security.ProviderException
  */
 internal class ChatGptVaultFiles(
     private val directory: Lazy<File>,
-    private val cipher: SecretCipher,
+    val cipher: SecretCipher,
 ) {
     /** Records in [dir], which is already known. */
     constructor(

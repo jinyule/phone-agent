@@ -7,6 +7,7 @@ import dev.phoneagent.core.ExcludeFromCoverage
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -15,8 +16,9 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * [SecretCipher] on one AES-256-GCM key in [slot], the Android Keystore under [alias]. The key needs
  * neither user authentication nor an unlocked device (tasks run in the background) and is not in
- * StrongBox. [seal] creates it when it is missing; [open] never does, so a cleared Keystore or a
- * restore onto another device reads as a permanent [CipherUnreadable], never as an empty secret.
+ * StrongBox. [seal] creates it when it is missing, one seal at a time per alias; [open] never
+ * does, so a cleared Keystore or a restore onto another device reads as a permanent
+ * [CipherUnreadable], never as an empty secret.
  *
  * [open] translates each Keystore call where it is made: what the provider throws goes through
  * [cipherUnreadable], and a Keystore service that is not running ([IllegalStateException]) may
@@ -33,7 +35,7 @@ internal class KeystoreCipher(
         aad: ByteArray,
     ): Sealed {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: slot.create())
+        cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: created())
         cipher.updateAAD(aad)
         val ciphertext = cipher.doFinal(plain)
         return Sealed(cipher.iv, ciphertext)
@@ -48,6 +50,12 @@ internal class KeystoreCipher(
                 ?: throw CipherUnreadable(null, permanent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         return keystore { decrypt(key, sealed, aad) }
     }
+
+    /**
+     * A new key, unless another seal under [alias] made one meanwhile: creating replaces the key, so
+     * two first seals must not both create, or the first one's secret could never be opened again.
+     */
+    private fun created(): SecretKey = synchronized(creationLock(alias)) { slot.key() ?: slot.create() }
 
     private fun decrypt(
         key: SecretKey,
@@ -68,6 +76,9 @@ internal class KeystoreCipher(
     companion object {
         /** The API keys' key. */
         const val ALIAS: String = "phoneagent.credentials.v1"
+
+        /** The ChatGPT sign-in records' key, apart from the API keys'. */
+        const val CHATGPT_ALIAS: String = "phoneagent.chatgpt.v1"
     }
 }
 
@@ -127,6 +138,11 @@ private inline fun <T> keystore(call: () -> T): T =
         // The Keystore service is not running (not started yet, or crashed): for now.
         throw CipherUnreadable(e, permanent = false)
     }
+
+/** One lock per alias, for the whole process: every [KeystoreCipher] under an alias shares it. */
+private val creationLocks = ConcurrentHashMap<String, Any>()
+
+private fun creationLock(alias: String): Any = creationLocks.computeIfAbsent(alias) { Any() }
 
 private const val PROVIDER = "AndroidKeyStore"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"

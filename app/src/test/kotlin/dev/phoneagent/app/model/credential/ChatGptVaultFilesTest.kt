@@ -1,5 +1,6 @@
 package dev.phoneagent.app.model.credential
 
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.core.model.SecretRef
@@ -88,6 +89,16 @@ class ChatGptVaultFilesTest {
                 .single()
                 .name
                 .matches(Regex("[0-9a-f]{64}\\.bin")),
+        )
+    }
+
+    @Test
+    fun theAppSealsRecordsUnderAKeystoreKeyOfTheirOwn() {
+        val services = ModelServices.of(ApplicationProvider.getApplicationContext())
+
+        assertEquals(
+            listOf(KeystoreCipher.ALIAS, "phoneagent.chatgpt.v1"),
+            listOf(services.credentials.cipher, services.chatGptVault.cipher).map { (it as? KeystoreCipher)?.alias },
         )
     }
 

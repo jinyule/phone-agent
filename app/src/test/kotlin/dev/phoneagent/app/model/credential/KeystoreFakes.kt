@@ -16,9 +16,9 @@ internal fun keystoreError(name: String): Throwable {
 }
 
 /**
- * [KeySlot] with a software AES key, standing in for the Android Keystore on the JVM. [key] runs
- * [onLookup] first, then throws [lookupFailure] if set, then answers [current]. [creates] counts
- * the keys made.
+ * [KeySlot] with a software AES key, standing in for the Android Keystore on the JVM. [key] throws
+ * [lookupFailure] if set, else reads [current], runs [afterLookup] and answers what it read.
+ * [create] runs [beforeCreate] first. [creates] counts the keys made.
  */
 internal class SoftwareSlot : KeySlot {
     @Volatile
@@ -28,24 +28,31 @@ internal class SoftwareSlot : KeySlot {
     var lookupFailure: Exception? = null
 
     @Volatile
-    var onLookup: () -> Unit = {}
+    var afterLookup: () -> Unit = {}
+
+    @Volatile
+    var beforeCreate: () -> Unit = {}
 
     @Volatile
     var creates: Int = 0
         private set
 
     override fun key(): SecretKey? {
-        onLookup()
         lookupFailure?.let { throw it }
-        return current
+        val answer = current
+        afterLookup()
+        return answer
     }
 
-    @Synchronized
-    override fun create(): SecretKey =
-        KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also {
-            current = it
+    override fun create(): SecretKey {
+        beforeCreate()
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        synchronized(this) {
+            current = key
             creates++
         }
+        return key
+    }
 
     override fun delete() {
         current = null

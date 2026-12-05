@@ -41,10 +41,11 @@ import java.io.IOException
  *
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
  * when settings arrive without their keys); ChatGPT sign-in records in a directory of their own
- * there ([chatGptVault]), which nothing here deletes. Keys nobody references are deleted only after the
- * settings loaded successfully: while the file is broken, nothing is saved or deleted until an
- * explicit [reset]. Settings in which a provider's readable key is part of its address, a header
- * or a model name ([keyInFields], as "test and save" checks a form) are broken too
+ * there ([chatGptVault]), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
+ * which nothing here deletes. Keys nobody references are deleted only after the settings loaded
+ * successfully: while the file is broken, nothing is saved or deleted until an explicit [reset].
+ * Settings in which a provider's readable key is part of its address, a header or a model name
+ * ([keyInFields], as "test and save" checks a form) are broken too
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
@@ -57,11 +58,13 @@ import java.io.IOException
  * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
  * directory from a Context creates it when missing).
  */
+@Suppress("LongParameterList") // The directories and ciphers the app wires; tests replace the rest by name.
 internal class ModelServices(
     filesDir: Lazy<File>,
     noBackupDir: Lazy<File>,
     cipher: SecretCipher,
     checks: ProviderChecks = ProviderChecks(),
+    vaultCipher: SecretCipher = cipher,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val lock: Mutex = Mutex(),
 ) {
@@ -71,15 +74,16 @@ internal class ModelServices(
         noBackupDir: File,
         cipher: SecretCipher,
         checks: ProviderChecks = ProviderChecks(),
+        vaultCipher: SecretCipher = cipher,
         io: CoroutineDispatcher = Dispatchers.IO,
         lock: Mutex = Mutex(),
-    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, io, lock)
+    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, vaultCipher, io, lock)
 
     /** The keys. */
     val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
 
     /** The ChatGPT sign-in records, apart from the keys. */
-    val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, cipher)
+    val chatGptVault: ChatGptVaultFiles = ChatGptVaultFiles(lazy { chatGptVaultDir(noBackupDir.value) }, vaultCipher)
 
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
     private val setup = ModelSetup(credentials, file, checks, io)
@@ -198,7 +202,12 @@ internal class ModelServices(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: ModelServices(lazy { app.filesDir }, lazy { app.noBackupFilesDir }, KeystoreCipher()).also {
+                        ?: ModelServices(
+                            lazy { app.filesDir },
+                            lazy { app.noBackupFilesDir },
+                            KeystoreCipher(KeystoreCipher.ALIAS),
+                            vaultCipher = KeystoreCipher(KeystoreCipher.CHATGPT_ALIAS),
+                        ).also {
                             instance = app to it
                         }
                 }

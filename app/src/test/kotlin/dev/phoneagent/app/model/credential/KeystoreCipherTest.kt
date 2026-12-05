@@ -11,6 +11,11 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreCipherTest {
@@ -53,6 +58,61 @@ class KeystoreCipherTest {
         assertEquals(1, slot.creates)
         assertEquals(Result.success(true), runCatching { unreadable { cipher.open(sealed, OTHER_AAD) }.permanent })
         assertEquals(Result.success(true), runCatching { unreadable { cipher.open(tampered, AAD) }.permanent })
+    }
+
+    @Test
+    fun twoFirstSealsUnderOneAliasMakeOneKeyAndBothOpen() {
+        val sealers = ConcurrentHashMap.newKeySet<Thread>()
+        val creating = ConcurrentHashMap.newKeySet<Thread>()
+        val done = ConcurrentHashMap.newKeySet<Thread>()
+        // Both seals have looked the key up and found none before either goes on.
+        val bothLookedUp = CyclicBarrier(2)
+        val lookups = AtomicInteger()
+        slot.afterLookup = { if (lookups.incrementAndGet() <= 2) bothLookedUp.await(WAIT_SECONDS, TimeUnit.SECONDS) }
+        // A key is made only once the other seal waits for the lock, makes a key too, or is done:
+        // without the lock, both seals make one.
+        slot.beforeCreate = {
+            creating += Thread.currentThread()
+            awaitOthers(sealers) { it.state == Thread.State.BLOCKED || it in creating || it in done }
+        }
+        val another = KeystoreCipher(ALIAS, slot)
+        val pool = Executors.newFixedThreadPool(2)
+        val sealed =
+            try {
+                listOf(cipher, another)
+                    .mapIndexed { i, sealer ->
+                        pool.submit<Sealed> {
+                            sealers += Thread.currentThread()
+                            try {
+                                sealer.seal(byteArrayOf(i.toByte()), AAD)
+                            } finally {
+                                done += Thread.currentThread()
+                            }
+                        }
+                    }.map { it.get(WAIT_SECONDS, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+        slot.afterLookup = {}
+        slot.beforeCreate = {}
+
+        assertEquals(1, slot.creates)
+        assertEquals(
+            listOf(listOf<Byte>(0), listOf<Byte>(1)),
+            sealed.map { runCatching { cipher.open(it, AAD).toList() }.getOrNull() },
+        )
+    }
+
+    /** Returns once every thread in [threads] but this one is [stopped]. */
+    private fun awaitOthers(
+        threads: Set<Thread>,
+        stopped: (Thread) -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (!threads.all { it === Thread.currentThread() || stopped(it) }) {
+            check(System.nanoTime() < deadline) { "the other seal never stopped" }
+            Thread.onSpinWait()
+        }
     }
 
     @Test
@@ -141,6 +201,7 @@ class KeystoreCipherTest {
 
     private companion object {
         const val ALIAS = "phoneagent.test"
+        const val WAIT_SECONDS = 20L
         const val RECORD = "synthetic sign-in record"
         val AAD = "aad".toByteArray()
         val OTHER_AAD = "other".toByteArray()
