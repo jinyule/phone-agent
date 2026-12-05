@@ -115,6 +115,17 @@ class ResizedDisplayTest {
         }
 
     @Test
+    fun afterTheBackgroundDisplayChangedOnlyItsHeightOrOnlyItsWidthNothingIsInjected() =
+        runTest {
+            val moved = List(3) { StaleReason.MOVED }
+
+            assertEquals(
+                listOf(moved to 0, moved to 0),
+                listOf(resizedTo(Size(1080, 2000)), resizedTo(Size(1200, 2400))),
+            )
+        }
+
+    @Test
     fun aSnapshotThatDoesNotSayItsDisplaysSizeIsNotComparedAndTheTouchIsMade() =
         runTest {
             val host = FakeHost(sizes = mapOf(MAIN_DISPLAY to PORTRAIT))
@@ -175,6 +186,29 @@ class ResizedDisplayTest {
             analyzer = RefDiffAnalyzer(),
             options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
         )
+    }
+
+    /**
+     * A tap at coordinates, a swipe and a tap by ref made as a touch at the element's center,
+     * planned on the background display at [PORTRAIT] and made once it is [next]: why each is
+     * stale (`null` when it is not), and how many strokes the helper got for them.
+     */
+    private suspend fun TestScope.resizedTo(next: Size): Pair<List<StaleReason?>, Int> {
+        val host = FakeHost(sizes = mapOf(HELPER_DISPLAY to PORTRAIT))
+        val port = port(host, SurfaceRef(HELPER_DISPLAY, SurfaceKind.AGENT), HelperInput(helper))
+        host.showOn(HELPER_DISPLAY, PORTRAIT, page(PORTRAIT, clickable = false))
+        val planned = port.snapshot(SnapshotOptions())
+        val view = planned.elements.single { it.name == PAGE }
+        host.sizes = mapOf(HELPER_DISPLAY to next)
+        host.showOn(HELPER_DISPLAY, next, page(next, clickable = false))
+        val strokes = helper.strokes.size
+        val outcomes =
+            listOf(
+                UiAction.Tap(Target.Point(250, 436)),
+                UiAction.Swipe(Target.Point(500, 800), Target.Point(500, 200), 300),
+                UiAction.Tap(Target.Ref(view.ref)),
+            ).map { port.act(it, planned.id) }
+        return outcomes.map { (it.status as? ActionOutcome.Status.StaleRef)?.reason } to helper.strokes.size - strokes
     }
 
     /** Turns [displayId] of [host] to [LANDSCAPE], showing [content] there. */
