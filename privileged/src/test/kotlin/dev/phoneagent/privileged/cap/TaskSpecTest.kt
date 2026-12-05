@@ -91,6 +91,29 @@ class LaunchGateTest {
     }
 
     @Test
+    fun aColdStartCountsATaskElsewhereStartedWithTheAppThoughAnotherAppIsAtBothEnds() {
+        val other = "com.example.other"
+
+        fun startedWith(root: String) =
+            TaskRow(2, TaskRow.MAIN_DISPLAY, listOf(other), userId = user, realActivity = root)
+        assertEquals(
+            "started with its launcher activity, another of its activities, a longer package's, another app's",
+            listOf(
+                LaunchGate.ColdStart.KEEP_PROCESS,
+                LaunchGate.ColdStart.KEEP_PROCESS,
+                LaunchGate.ColdStart.RESTART,
+                LaunchGate.ColdStart.RESTART,
+            ),
+            listOf(
+                coldStart(startedWith("$target/$target.Main")),
+                coldStart(startedWith("$target/.Settings")),
+                coldStart(startedWith("$target.extra/.Main")),
+                coldStart(startedWith("$other/.Main")),
+            ),
+        )
+    }
+
+    @Test
     fun aColdStartIgnoresAnotherUsersCopy() {
         assertEquals(LaunchGate.ColdStart.RESTART, coldStart(task(1, TaskRow.MAIN_DISPLAY, userId = 10)))
     }
@@ -158,6 +181,16 @@ class LaunchGateTest {
             expected,
             placements(rooted(0, pkg = "com.example.other")),
         )
+        assertEquals(
+            "another package on top and at the base, started with another activity of the target's",
+            expected,
+            placements(rooted(0, "$target/.Other", pkg = "com.example.other")),
+        )
+        assertEquals(
+            "another package on top and at the base, started with a longer package's activity",
+            listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS),
+            placements(rooted(0, "$target.extra/.Main", pkg = "com.example.other")),
+        )
     }
 
     @Test
@@ -180,6 +213,14 @@ class LaunchGateTest {
         val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
         assertEquals("another activity", expected, placements(rooted(agent, "$target/.Other"), rooted(0)))
         assertEquals("unknown", expected, placements(rooted(agent, realActivity = null), rooted(0)))
+    }
+
+    @Test
+    fun aTaskOfThisDisplayStartedWithAnotherActivityOfTheAppIsNotATaskElsewhere() {
+        assertEquals(
+            listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS),
+            placements(rooted(agent, "$target/.Other")),
+        )
     }
 
     @Test

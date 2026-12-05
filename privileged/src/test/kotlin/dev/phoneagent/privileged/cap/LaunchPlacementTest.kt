@@ -233,6 +233,47 @@ class LaunchPlacementTest {
     }
 
     @Test
+    fun aColdStartWithATaskElsewhereStartedWithTheAppStopsNothingOnEitherPath() {
+        val answers =
+            StartPath.entries.map { path ->
+                path.start(folder, cold = true) { helper, _ ->
+                    val target = helper.install(MAIL.packageName)
+                    // Started with the app's activity, though another app's is on top and at its base now.
+                    val usersTask = CapabilityHarness.task(76, MAIN, VIDEO, visible = false)
+                    helper.bridge.atm.tasks += usersTask.startedWith(MAIL)
+                    StartPath.cold(target)
+                }
+            }
+        assertEquals(
+            "answer, force-stops and whether each intent handed to the system asks for a new task, per path",
+            StartPath.entries.map {
+                val each = if (it == StartPath.AM_AFTER_FAILURE) "[true, true]" else "[true]"
+                "${StartResult.COLD_IGNORED} 0 $each"
+            },
+            answers.map { "${it.answer} ${it.forceStops} ${it.with(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)}" },
+        )
+    }
+
+    @Test
+    fun aSingleTaskActivityTheUserHasOpenOnTheMainScreenIsInUseThereRatherThanElsewhere() {
+        val target = helper.install(MAIL.packageName, launchMode = ActivityInfo.LAUNCH_SINGLE_TASK)
+        tasks += CapabilityHarness.task(76, MAIN, MAIL)
+        assertEquals("${StartResult.IN_USE_ON_MAIN} [] 0", refused(warm(target)))
+    }
+
+    @Test
+    fun aTaskOfThisDisplayStartedWithAnotherActivityIsNoTaskElsewhere() {
+        val target = helper.install(MAIL.packageName)
+        val single = helper.install(MAIL.packageName, "com.mail.Single", launchMode = ActivityInfo.LAUNCH_SINGLE_TASK)
+        ownTask(root = ComponentName(MAIL.packageName, "com.mail.Inbox"))
+        assertEquals(
+            "the ordinary activity, then the single task one",
+            "$ok [false] $ok [false, false]",
+            "${started(warm(target))} ${started(warm(single))}",
+        )
+    }
+
+    @Test
     fun aDocumentIntoExistingAlwaysGetsANewTask() {
         val target =
             helper.install(MAIL.packageName, documentLaunchMode = ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING)

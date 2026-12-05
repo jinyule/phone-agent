@@ -76,7 +76,7 @@ internal object LaunchGate {
      * same activity first, and only then such a task on another display, which it moves here; an
      * activity that always reuses one ([TaskTarget.Kind.REUSES]) is not stopped by
      * [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]. A task elsewhere counts when a row
-     * there is of the target's package or was started with its activity, or when the read was cut.
+     * there is of the app ([ofApp]), or when the read was cut.
      *
      * This display's task is the target's own only when it was started with the activity and not
      * as a document ([TaskRow.document] false): the system skips a document task whose data the
@@ -96,10 +96,7 @@ internal object LaunchGate {
             mine.any { it.displayId == agentDisplay && it.realActivity == target.activity && it.document == false }
         val elsewhere =
             read.cut ||
-                mine.any { task ->
-                    task.displayId != agentDisplay &&
-                        (target.packageName in task.packages || task.realActivity == target.activity)
-                }
+                mine.any { task -> task.displayId != agentDisplay && ofApp(task, target.packageName) }
         val taken = !own && elsewhere
         return when (target.kind) {
             TaskTarget.Kind.DOCUMENT -> Placement.NEW_TASK
@@ -108,7 +105,11 @@ internal object LaunchGate {
         }
     }
 
-    /** What a cold start should really do for [target] on [agentDisplay], from one [read] of the task list. */
+    /**
+     * What a cold start should really do for [target] on [agentDisplay], from one [read] of the task
+     * list. A task elsewhere counts as for [placement]: a row of the app ([ofApp]) on another
+     * display, or a cut read.
+     */
     fun coldStart(
         read: TaskRead,
         target: String,
@@ -117,12 +118,23 @@ internal object LaunchGate {
     ): ColdStart {
         val elsewhere =
             read.rows.any { task ->
-                target in task.packages && sameUser(task, userId) && task.displayId != agentDisplay
+                ofApp(task, target) && sameUser(task, userId) && task.displayId != agentDisplay
             }
         // Killing the process would throw away state the user or another task still has on screen;
         // from a cut read a task of the app may be among those the system left out, anywhere.
         return if (read.cut || elsewhere) ColdStart.KEEP_PROCESS else ColdStart.RESTART
     }
+
+    /**
+     * Whether [task] is one of [pkg]'s, as far as the list shows: [pkg] is at its base or top, or
+     * it was started with one of [pkg]'s activities ([TaskRow.realActivity]) though other apps'
+     * pages are at both ends now. A page of [pkg] only in the middle of another app's task is not
+     * seen.
+     */
+    private fun ofApp(
+        task: TaskRow,
+        pkg: String,
+    ): Boolean = pkg in task.packages || task.realActivity?.substringBefore('/') == pkg
 
     /** Whether [task] belongs to the copy of the app installed for [userId]. */
     private fun sameUser(
