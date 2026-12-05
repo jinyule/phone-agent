@@ -110,13 +110,14 @@ class LaunchGateTest {
 
     private val root = "$target/$target.Main"
 
-    /** A task of [pkg] on [displayId] started with [realActivity]. */
+    /** A task of [pkg] on [displayId] started with [realActivity], as a [document] or not. */
     private fun rooted(
         displayId: Int,
         realActivity: String? = root,
         pkg: String = target,
         userId: Int = user,
-    ) = TaskRow(1, displayId, listOf(pkg), userId = userId, realActivity = realActivity)
+        document: Boolean? = false,
+    ) = TaskRow(1, displayId, listOf(pkg), userId = userId, realActivity = realActivity, document = document)
 
     /** [LaunchGate.placement] of the target as [kind] for [tasks]. */
     private fun placement(
@@ -179,6 +180,18 @@ class LaunchGateTest {
         val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
         assertEquals("another activity", expected, placements(rooted(agent, "$target/.Other"), rooted(0)))
         assertEquals("unknown", expected, placements(rooted(agent, realActivity = null), rooted(0)))
+    }
+
+    @Test
+    fun aTaskOfThisDisplayStartedAsADocumentOrByAnUnreportedIntentIsNotItsOwn() {
+        val expected = listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE)
+        assertEquals("a document", expected, placements(rooted(agent, document = true), rooted(0)))
+        assertEquals("unreported", expected, placements(rooted(agent, document = null), rooted(0)))
+        assertEquals(
+            "a document, with nothing elsewhere",
+            listOf(LaunchGate.Placement.AS_IS, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.AS_IS),
+            placements(rooted(agent, document = true)),
+        )
     }
 
     @Test

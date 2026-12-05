@@ -29,6 +29,11 @@ internal data class TaskRow(
      * system compares a start against when it looks for a task to reuse. `null` when unknown.
      */
     val realActivity: String? = null,
+    /**
+     * Whether the task was started as a document: its base intent (`TaskInfo.baseIntent`) asked for
+     * [android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT]. `null` when the system does not report it.
+     */
+    val document: Boolean? = null,
 ) {
     companion object {
         const val UNKNOWN_USER = -1
@@ -72,6 +77,13 @@ internal object LaunchGate {
      * activity that always reuses one ([TaskTarget.Kind.REUSES]) is not stopped by
      * [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]. A task elsewhere counts when a row
      * there is of the target's package or was started with its activity, or when the read was cut.
+     *
+     * This display's task is the target's own only when it was started with the activity and not
+     * as a document ([TaskRow.document] false): the system skips a document task whose data the
+     * start does not have, and the task list does not show the data. It also skips a task whose
+     * top activity is finishing, one with a voice session, and one of another activity type; the
+     * task list does not show these either, so for that moment a task elsewhere may still be
+     * taken. They last only while this display's task is closing or busy with a voice session.
      */
     fun placement(
         read: TaskRead,
@@ -80,7 +92,8 @@ internal object LaunchGate {
         userId: Int,
     ): Placement {
         val mine = read.rows.filter { sameUser(it, userId) }
-        val own = mine.any { it.displayId == agentDisplay && it.realActivity == target.activity }
+        val own =
+            mine.any { it.displayId == agentDisplay && it.realActivity == target.activity && it.document == false }
         val elsewhere =
             read.cut ||
                 mine.any { task ->

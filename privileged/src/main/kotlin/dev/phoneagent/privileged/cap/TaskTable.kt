@@ -10,6 +10,7 @@
 package dev.phoneagent.privileged.cap
 
 import android.content.ComponentName
+import android.content.Intent
 import android.util.Log
 import java.lang.reflect.Field
 
@@ -114,6 +115,7 @@ private class TaskFields(
     private val isVisible = optional(taskInfo, "isVisible")
     private val topActivityType = optional(taskInfo, "topActivityType")
     private val realActivity = optional(taskInfo, "realActivity")
+    private val baseIntent = optional(taskInfo, "baseIntent")
 
     /** [index] is the position in the order the system returned, used when visibility is missing. */
     fun read(
@@ -133,6 +135,7 @@ private class TaskFields(
             standard = topActivityType?.getInt(task)?.let { it in STANDARD_TYPES } ?: true,
             basePackage = base?.packageName,
             realActivity = (realActivity?.get(task) as? ComponentName)?.flattenToString(),
+            document = (baseIntent?.get(task) as? Intent)?.let { it.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0 },
         )
     }
 

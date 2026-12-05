@@ -394,7 +394,10 @@ internal class CapabilityHarness(
                 if (scheme != null) addDataScheme(scheme)
             }
 
-        /** A task row as `getTasks` reports it, started with its [base] activity (see [startedWith]). */
+        /**
+         * A task row as `getTasks` reports it, started with its [base] activity (see [startedWith])
+         * by an ordinary launch intent, not a document's (see [startedBy]).
+         */
         fun task(
             taskId: Int,
             displayId: Int,
@@ -408,6 +411,7 @@ internal class CapabilityHarness(
                 set("topActivity", top)
                 set("baseActivity", base)
                 set("realActivity", base)
+                set("baseIntent", Intent(Intent.ACTION_MAIN).setComponent(base).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 set("userId", 0)
                 set("isVisible", visible)
                 set("topActivityType", 1)
@@ -416,6 +420,10 @@ internal class CapabilityHarness(
         /** This task, as started with [root] (`realActivity`); null when the system does not say. */
         fun ActivityManager.RunningTaskInfo.startedWith(root: ComponentName?): ActivityManager.RunningTaskInfo =
             apply { set("realActivity", root) }
+
+        /** This task, as started by [intent] (`baseIntent`); null when the system does not say. */
+        fun ActivityManager.RunningTaskInfo.startedBy(intent: Intent?): ActivityManager.RunningTaskInfo =
+            apply { set("baseIntent", intent) }
 
         private fun TaskInfo.set(
             field: String,

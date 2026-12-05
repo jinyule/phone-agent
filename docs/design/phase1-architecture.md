@@ -380,7 +380,7 @@ interface IPrivilegedCore {
 - 锁屏时什么都不启动（`StartResult.LOCKED`）。锁屏状态读自 `IWindowManager.isKeyguardLocked()`，读不到就当作锁屏，`probe()` 的 lock 一项报出原因（协议 4 起）；不用 `KeyguardManager`，它在调用失败时会回答"没锁"。
 - 冷启动只在"这个 App 的任务全在这块屏上"时才 force-stop，否则降级为普通启动并返回 `COLD_IGNORED`。任务列表读满时（协议 14 起），没读到的任务里可能有这个 App 的，冷启动一律降级：不 force-stop，返回 `COLD_IGNORED`；读到的任务给出的拒绝（主屏上可见、别的后台屏在用）照旧生效。`FLAG_ACTIVITY_CLEAR_TASK`（App 给冷启动带上的清栈标记）协议 14 在读满时去掉，协议 15 起照 App 发来的交给系统：启动不再复用别的屏上的任务（下一条），这个标记只会清这块后台屏自己的任务，或者落在新建的任务上，什么都不清。所以冷启动不承诺清栈，降级时 App 里原来的状态可能还在。
 - 不拿别的屏上的任务（协议 15 起）。系统找可复用的任务时，先找首选屏（这块后台屏）上用同一个 Activity 启动的任务（`TaskInfo.realActivity`，alias 按它指向的 Activity 算），再找别的屏上的，找到就把它挪进后台屏（`RootWindowContainer.findTask`）；挪过来的是用户的任务，释放后台屏时随屏销毁。singleTask、singleInstance、`documentLaunchMode="never"` 的 Activity 不管带什么标记都复用（`ActivityStarter.resolveReusableTask`），找到的任务还会清到只剩它。助手用门禁那一次读到的列表决定怎么启动（`LaunchGate.placement`），别的用户的任务不算：
-  - 本屏有用这个 Activity 启动的任务（本屏自己的）：照原样启动，系统复用它；
+  - 本屏有用这个 Activity 启动、不是文档的任务（本屏自己的；任务的 `baseIntent` 带 `FLAG_ACTIVITY_NEW_DOCUMENT` 或者读不到时不算）：照原样启动，系统复用它。系统找任务时会跳过本屏带数据的文档任务，转去拿别的屏上用同一个 Activity 启动的任务，冷启动的 `FLAG_ACTIVITY_CLEAR_TASK` 还会当场清掉它的栈，所以文档任务不算本屏自己的（协议 16 起）。系统还会跳过顶层页面正在结束、带语音会话、Activity 类型不同的任务，列表里看不出这些，只在本屏任务正在关闭这类瞬间出现；
   - 本屏没有，而别的屏上有这个包的任务、或者用这个 Activity 启动的任务，或者列表读满（可能有）：普通 Activity 加 `FLAG_ACTIVITY_MULTIPLE_TASK`，系统新建任务；总要复用任务的那三类不启动，返回 `TASK_ELSEWHERE`，什么都不做，冷启动的 force-stop 也不做；
   - 文档（`documentLaunchMode` 为 intoExisting、always，或者 intent 带 `FLAG_ACTIVITY_NEW_DOCUMENT`）总加 `FLAG_ACTIVITY_MULTIPLE_TASK`：系统按数据找它的任务，列表里看不出数据。
 
