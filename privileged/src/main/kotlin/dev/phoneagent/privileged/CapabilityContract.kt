@@ -28,7 +28,8 @@ public object StartResult {
      * tasks the system left out. In protocol 14 the intent of the second case went without
      * `FLAG_ACTIVITY_CLEAR_TASK`; from protocol 15 it goes as the app sent it, as in the first
      * case: a start no longer reuses a task on another display (see [TASK_ELSEWHERE]), so the flag
-     * only clears a task of the app on this agent display, or a new one.
+     * can only clear a task of the app on this agent display. It is a request: a start that lands
+     * in a new task clears nothing.
      */
     public const val COLD_IGNORED: Int = 4
 
@@ -54,12 +55,15 @@ public object StartResult {
     public const val LOCKED: Int = 7
 
     /**
-     * Not started (protocol 15): the activity always reuses its task (`launchMode` singleTask or
-     * singleInstance, or `documentLaunchMode` never), and the app has a task on another display, or
-     * may have (a task list read at its limit). The system would move that task, the user's, onto
-     * the agent display and clear what is above the activity; nothing was done, not even a
-     * force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`) when the
-     * app's task may be elsewhere. The app's task on another agent display is [IN_USE_BY_AGENT]
+     * Not started (protocol 15): the activity is one the helper counts as always reusing its task,
+     * and the app has a task on another display, or may have (a task list read at its limit). The
+     * system would move that task, the user's, onto the agent display. `launchMode` singleTask and
+     * singleInstance always reuse a task, and the pages above the activity in it are cleared;
+     * `documentLaunchMode` never reuses one too, as the system drops `FLAG_ACTIVITY_MULTIPLE_TASK`
+     * for it, except with `launchMode` singleInstancePerTask, which keeps that flag. The helper
+     * counts every never activity all the same and refuses rather than starts it. Nothing was done,
+     * not even a force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`)
+     * when the app's task may be elsewhere. The app's task on another agent display is [IN_USE_BY_AGENT]
      * only when the read shows it; from a read at its limit it may be among the rows left out, and
      * the answer is this code.
      */

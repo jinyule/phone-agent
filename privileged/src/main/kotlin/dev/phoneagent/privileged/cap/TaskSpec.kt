@@ -190,8 +190,13 @@ internal data class TaskTarget(
         DOCUMENT,
 
         /**
-         * `launchMode` singleTask or singleInstance, or `documentLaunchMode` never: the system
-         * reuses a task whatever the intent's flags say.
+         * Counted by the helper as always reusing a task, whatever the intent's flags say.
+         * `launchMode` singleTask or singleInstance: the system reuses a task
+         * (`ActivityStarter.resolveReusableTask`) and clears the pages above the activity in it.
+         * `documentLaunchMode` never: the system drops [android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK]
+         * (`adjustLaunchFlagsToDocumentMode`), so it reuses one too, except with `launchMode`
+         * singleInstancePerTask, which keeps that flag; the helper counts those here as well, and
+         * refuses rather than starts them.
          */
         REUSES,
     }

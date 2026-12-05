@@ -256,8 +256,9 @@ internal class LaunchTargets(
          * [activity] as [LaunchGate.placement] needs it, started with [intent]: the activity a task
          * started with it records (the one an alias names, as `RootWindowContainer.findTask` compares
          * it), and how the system picks its task (`ActivityStarter.resolveReusableTask` and
-         * `adjustLaunchFlagsToDocumentMode`). The manifest attributes are those the package manager
-         * reports for [activity], the same the system reads; an alias reports its activity's.
+         * `adjustLaunchFlagsToDocumentMode`), as the helper classes it ([TaskTarget.Kind]). The
+         * manifest attributes are those the package manager reports for [activity], which the system
+         * reads too.
          */
         fun taskTarget(
             activity: ActivityInfo,
