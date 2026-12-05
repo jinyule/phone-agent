@@ -44,6 +44,14 @@ class BrowserPagesTest {
     }
 
     @Test
+    fun theCustomTabGoesToTheDefaultBrowserWhereverItIsListed() {
+        assertEquals(
+            BrowserRoute.CustomTab(FIREFOX),
+            routeOf(BrowserFacts(FIREFOX, listOf(CHROME, FIREFOX), setOf(CHROME, FIREFOX)), SELF),
+        )
+    }
+
+    @Test
     fun theDefaultBrowserWithoutCustomTabsGetsTheFullBrowserPinnedToIt() {
         assertEquals(
             BrowserRoute.FullBrowser(FIREFOX),
