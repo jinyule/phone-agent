@@ -180,6 +180,30 @@ class ModelServicesTest {
     }
 
     @Test
+    fun aResetThatCannotListTheKeysSaysKeysAreLeft() {
+        services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
+        services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
+        File(files, ModelSettingsFile.NAME).writeText("{ not json")
+        reload() as SettingsState.Broken
+        val path = keyDir.toPath()
+        val readable = Files.getPosixFilePermissions(path)
+        // Writable and searchable, so each key could be deleted, but the directory cannot be listed.
+        Files.setPosixFilePermissions(path, readable.filterNot { it.name.endsWith("_READ") }.toSet())
+        val reset =
+            try {
+                runBlocking { services.reset() }
+            } finally {
+                Files.setPosixFilePermissions(path, readable)
+            }
+        assertEquals(
+            listOf<Any>("Ready", setOf(ResetLeftover.KEYS), 2),
+            listOf(reset.state.javaClass.simpleName, reset.left, keyDir.listFiles()!!.size),
+        )
+        assertEquals(ResetResult(SettingsState.Ready(null, emptyMap()), emptySet()), runBlocking { services.reset() })
+        assertEquals(emptyList<File>(), keyDir.listFiles()!!.toList())
+    }
+
+    @Test
     fun aBrokenFileIsNotOverwrittenBySavingUntilTheUserResets() {
         services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
         val file = File(files, ModelSettingsFile.NAME)

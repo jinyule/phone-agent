@@ -138,7 +138,7 @@ class CredentialStoreTest {
 
     @Test
     fun retainOnlyWithoutADirectoryDoesNothing() {
-        store.retainOnly(emptySet())
+        assertTrue(store.retainOnly(emptySet()))
         assertFalse(dir.exists())
     }
 
