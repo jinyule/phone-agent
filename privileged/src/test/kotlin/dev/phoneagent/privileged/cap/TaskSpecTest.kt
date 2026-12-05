@@ -194,6 +194,26 @@ class LaunchGateTest {
     }
 
     @Test
+    fun aTaskElsewhereWithTheAppOnlyOnTopIsTheAppsForThePlacementAndTheColdStart() {
+        val other = "com.example.other"
+        // Another app's task with one of the app's pages opened on top of it, as a mail page over a browser.
+        val elsewhere =
+            TaskRow(
+                2,
+                TaskRow.MAIN_DISPLAY,
+                listOf(target, other),
+                userId = user,
+                basePackage = other,
+                realActivity = "$other/.Main",
+            )
+        assertEquals(
+            listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE),
+            placements(elsewhere),
+        )
+        assertEquals(LaunchGate.ColdStart.KEEP_PROCESS, coldStart(elsewhere))
+    }
+
+    @Test
     fun aCutReadCountsAsATaskElsewhere() {
         assertEquals(
             listOf(LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.NEW_TASK, LaunchGate.Placement.REFUSE),
