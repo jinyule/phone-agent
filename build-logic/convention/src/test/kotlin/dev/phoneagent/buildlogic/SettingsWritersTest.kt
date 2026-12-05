@@ -281,7 +281,7 @@ class SettingsWritersTest {
         val block = yml.drop(start + 1).takeWhile { it.startsWith("    ") }
         val forbidden =
             block
-                .mapNotNull { Regex("""- value: '([\w.]+)'""").find(it)?.groupValues?.get(1) }
+                .mapNotNull { Regex("""- value: '([\w.]+)'""").find(it.substringBefore('#'))?.groupValues?.get(1) }
                 .map { value ->
                     val owner = value.substringBeforeLast('.').split('.')
                     val outer = owner.indexOfFirst { it.first().isUpperCase() }

@@ -100,6 +100,15 @@ class VerifyDetektCanaryTaskTest {
     }
 
     @Test
+    fun anAbsentLinesPathThatIsADirectoryHoldsEveryFileUnderIt() {
+        val fired = assertThrows<GradleException> { verify("EmptyCatchBlock\n!ForbiddenMethodCall/s canary/\n") }
+        assertEquals(
+            "detekt canary: these rules fire where they must not: [!ForbiddenMethodCall/s canary/].",
+            fired.message,
+        )
+    }
+
+    @Test
     fun anAbsentLinesRuleWithNoFindingAnywhereFails() {
         val typo = assertThrows<GradleException> { verify("EmptyCatchBlock\n!ForbiddenMethodCall/z canary/app/\n") }
         assertEquals(

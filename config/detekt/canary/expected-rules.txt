@@ -15,9 +15,10 @@ TooGenericExceptionCaught
 SwallowedException
 ElseCaseInsteadOfExhaustiveWhen
 # secureSettings: the methods are spread over app/src/main (Secure, and the setup's other files:
-# ContentResolver.call), app/src/debug (Global), app/src/release (System) and privileged/src/main
-# (NameValueTable, ContentProviderClient), so the rule's includes and its one exempt file are
-# pinned too; it reads neither the app's tests nor anything else.
+# ContentResolver.call), app/src/debug (Global), app/src/release (System), privileged/src/main
+# (NameValueTable, ContentProviderClient), privileged/src/debug (Secure.putFloat) and
+# privileged/src/release (Secure.setLocationProviderEnabled), so the rule's includes and its one
+# exempt file are pinned too; it reads neither the app's tests nor anything else.
 !ForbiddenMethodCall/secureSettings app/src/main/kotlin/dev/phoneagent/app/setup/SecureSettings.kt
 !ForbiddenMethodCall/secureSettings app/src/test/
 !ForbiddenMethodCall/secureSettings canary/unscoped/
