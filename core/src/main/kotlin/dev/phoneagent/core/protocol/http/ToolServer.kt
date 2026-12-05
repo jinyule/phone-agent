@@ -152,8 +152,9 @@ public class ToolServer internal constructor(
     }
 
     /**
-     * Stops listening and drops every connection, also when closing the socket fails: that is not
-     * thrown. Nothing when not started.
+     * Stops listening and drops every connection, also when closing the socket fails. An
+     * [IOException] from the socket is not thrown; anything else is thrown after the connections
+     * are dropped. Nothing when not started.
      */
     @Synchronized
     public fun close() {
@@ -164,8 +165,9 @@ public class ToolServer internal constructor(
                 @Suppress("SwallowedException") failed: IOException,
             ) {
                 // Nothing more to do with the socket; its connections are dropped all the same.
+            } finally {
+                it.scope.cancel()
             }
-            it.scope.cancel()
         }
     }
 
