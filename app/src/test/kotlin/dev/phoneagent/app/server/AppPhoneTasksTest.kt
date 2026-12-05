@@ -11,6 +11,7 @@ import dev.phoneagent.core.protocol.TaskRunOutcome
 import dev.phoneagent.core.protocol.TaskRunOutcome.Unavailable.Reason
 import dev.phoneagent.core.protocol.TaskRunRequest
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -95,7 +96,10 @@ class AppPhoneTasksTest {
             val handle = (tasks.run(request()) as TaskRunOutcome.Started).handle
             assertEquals(RUN, handle.id)
             assertSame(task.phase, handle.phase)
-            assertEquals(RUN, handle.log().header.taskId)
+            session.append(TurnStarted(1))
+            val log = handle.log()
+            assertEquals(RUN, log.header.taskId)
+            assertEquals("its records too", TurnStarted(1), log.records.lastOrNull()?.event)
 
             val cancel = async { handle.cancel() }
             runCurrent()
