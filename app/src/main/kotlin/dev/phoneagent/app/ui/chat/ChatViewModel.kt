@@ -44,8 +44,8 @@ internal interface ChatActions {
     fun newTask()
 
     /**
-     * Takes the commands given back to the composer (`TaskView.unsent`, oldest first): the run
-     * before still wrote the task's log when they were sent.
+     * Takes the commands given back to the composer (`TaskView.unsent`, oldest first), once: the
+     * run before still wrote the task's log when they were sent, or their start was cancelled.
      */
     fun takeUnsent(): List<String>
 }

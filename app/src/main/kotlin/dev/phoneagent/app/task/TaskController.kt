@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -124,8 +125,6 @@ internal enum class TaskProblem {
  * @property question the question asked before the task starts, waiting for its answer.
  * @property mainDisplay where the current task runs when that is the main display, in front of
  *   the user; `null` on an agent display or without a task.
- * @property returned the command whose start the user cancelled, for the composer to take back,
- *   until the next command.
  * @property task the current task's id, `null` without a task; its prompts' ids count anew in each
  *   task, so a prompt is named by both.
  * @property displayLost whether the current task's agent display was lost, so that the next
@@ -133,9 +132,11 @@ internal enum class TaskProblem {
  * @property origin who opened the task.
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
- * @property unsent commands given back, oldest first, because the run before still wrote the
- *   task's log ([TaskProblem.STILL_SAVING]); kept, also across [TaskController.newTask] and a
- *   computer's task taking the slot, until [TaskController.takeUnsent] takes them.
+ * @property unsent commands given back for the composer, oldest first: one the next run could not
+ *   take because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one
+ *   whose start was cancelled (by the user at its question, or by a stop); kept, also across
+ *   [TaskController.newTask] and a computer's task taking the slot, until
+ *   [TaskController.takeUnsent] takes them, once.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -145,7 +146,6 @@ internal data class TaskView(
     val handed: Int = 0,
     val question: StartQuestion? = null,
     val mainDisplay: SurfacePlan.Main? = null,
-    val returned: String? = null,
     val task: TaskId? = null,
     val displayLost: Boolean = false,
     val origin: TaskOrigin = TaskOrigin.CHAT,
@@ -300,21 +300,21 @@ internal class TaskController(
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
      * opens the next run after a stop. [TaskView.busy] holds from this call on. A computer's task
      * does not take it: the computer is paused, and the command goes to a new task. A command the
-     * next run cannot take yet because the run before still writes the log is given back
-     * ([TaskView.unsent]), not dropped.
+     * next run cannot take yet because the run before still writes the log, or whose start is
+     * cancelled, is given back ([TaskView.unsent]), not dropped.
      */
     fun send(text: String) {
         val command = text.trim()
         if (command.isEmpty()) return
         val sentAfter = stops
-        current.update { it.copy(queued = it.queued + 1, problem = null, returned = null) }
+        current.update { it.copy(queued = it.queued + 1, problem = null) }
         scope.launch {
             lock.withLock {
-                var refused = false
+                var givenBack = false
                 try {
                     val target =
                         runtimeForCommand(sentAfter) { problem ->
-                            refused = problem == TaskProblem.STILL_SAVING
+                            givenBack = problem == TaskProblem.STILL_SAVING
                             shownProblem(problem)
                         }
                     if (target != null) {
@@ -322,10 +322,10 @@ internal class TaskController(
                         target.followup(UserInput(listOf(Part.Text(command))))
                     } else if (startCancelled) {
                         startCancelled = false
-                        current.update { it.copy(returned = command) }
+                        givenBack = true
                     }
                 } finally {
-                    val back = if (refused) listOf(command) else emptyList()
+                    val back = if (givenBack) listOf(command) else emptyList()
                     current.update { it.copy(queued = it.queued - 1, unsent = it.unsent + back) }
                 }
             }
@@ -338,12 +338,8 @@ internal class TaskController(
         option: StartOption,
     ): Boolean = questions.answer(id, option)
 
-    /** Takes the commands given back ([TaskView.unsent]), for the composer to show again. */
-    fun takeUnsent(): List<String> {
-        val back = current.value.unsent
-        current.update { it.copy(unsent = emptyList()) }
-        return back
-    }
+    /** Takes the commands given back ([TaskView.unsent]), for the composer to show again; once. */
+    fun takeUnsent(): List<String> = current.getAndUpdate { it.copy(unsent = emptyList()) }.unsent
 
     /** Answers prompt [id] with [reply]; `false` when the prompt no longer takes it. */
     fun answer(

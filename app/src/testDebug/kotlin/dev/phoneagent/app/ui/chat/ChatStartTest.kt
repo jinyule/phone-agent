@@ -3,16 +3,9 @@ package dev.phoneagent.app.ui.chat
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
@@ -32,7 +25,7 @@ import java.util.Locale
 
 /**
  * What the chat shows of where a task runs: the question before a task runs on the main display
- * for want of an agent display, the banner while it runs there, and a cancelled command given back.
+ * for want of an agent display, and the banner while it runs there.
  */
 @RunWith(AndroidJUnit4::class)
 class ChatStartTest {
@@ -108,24 +101,5 @@ class ChatStartTest {
         show(TaskView(chatOf(Phase.Running(1, 1), null)))
 
         compose.onNodeWithText(text(R.string.main_banner)).assertDoesNotExist()
-    }
-
-    @Test
-    fun aCancelledCommandComesBackToAnEmptyComposerAndLeavesTypedTextAlone() {
-        var view by mutableStateOf(TaskView())
-        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
-
-        view = TaskView(returned = "open the mail")
-        compose.waitForIdle()
-        val givenBack = compose.onNodeWithTag(ChatTags.INPUT)
-        givenBack.assertTextEquals("open the mail")
-        givenBack.performTextReplacement("")
-        givenBack.performTextInput("typed")
-        view = TaskView()
-        compose.waitForIdle()
-        view = TaskView(returned = "another")
-        compose.waitForIdle()
-
-        compose.onNodeWithTag(ChatTags.INPUT).assertTextEquals("typed")
     }
 }
