@@ -14,6 +14,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.security.KeyStoreException
 import java.security.ProviderException
 
@@ -138,6 +139,15 @@ class ChatGptVaultFilesTest {
 
         assertEquals(VaultRead.Lost("bad format"), vault.load(ref))
         assertTrue(fileOf(ref).exists())
+    }
+
+    @Test
+    fun aHugeFileIsLostWithoutReadingIt() {
+        vault.store(ref, record())
+        // Sparse: 3 GiB that take no space, more than one array can hold.
+        RandomAccessFile(fileOf(ref), "rw").use { it.setLength(3L shl 30) }
+
+        assertEquals(Result.success(VaultRead.Lost("bad format")), runCatching { vault.load(ref) })
     }
 
     @Test
