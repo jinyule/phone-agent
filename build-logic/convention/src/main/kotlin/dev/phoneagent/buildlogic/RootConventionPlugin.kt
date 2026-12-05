@@ -103,6 +103,8 @@ class RootConventionPlugin : Plugin<Project> {
                 group = "verification"
                 report.set(canary.flatMap { it.reports.checkstyle.outputLocation })
                 expectedRules.set(layout.projectDirectory.file("config/detekt/canary/expected-rules.txt"))
+                sources.set(layout.projectDirectory.dir("config/detekt/canary"))
+                sourcesPath.set("config/detekt/canary")
                 marker.set(layout.buildDirectory.file("detekt-canary/verified"))
             }
         tasks.named("check") { dependsOn(verify) }

@@ -2,8 +2,12 @@ package dev.phoneagent.buildlogic
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
@@ -17,7 +21,10 @@ import javax.xml.parsers.DocumentBuilderFactory
  * silently stopped enforcing it. A rule given with text must have a finding whose message holds
  * that text: one rule with several entries (each forbidden method, say) is checked entry by entry.
  * A line `!<rule> <path>` is the opposite: it fails if the rule has a finding in a file whose path
- * holds `<path>`, which pins where a rule must not look (its includes and excludes).
+ * holds `<path>`, which pins where a rule must not look (its includes and excludes). Such a line
+ * fails too when it could not catch anything: the rule has no finding anywhere in the report (a
+ * misspelt or empty name), or no file of [sources] has a path holding `<path>` (a misspelt path, or
+ * the file the line is about removed).
  */
 @CacheableTask
 abstract class VerifyDetektCanaryTask : DefaultTask() {
@@ -33,6 +40,15 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val expectedRules: RegularFileProperty
+
+    /** The canary sources detekt read; their paths are matched as the report names them ([sourcesPath]). */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: DirectoryProperty
+
+    /** [sources]'s path as the report's file names start: relative to detekt's base path, `/`-separated. */
+    @get:Input
+    abstract val sourcesPath: Property<String>
 
     @get:OutputFile
     abstract val marker: RegularFileProperty
@@ -71,11 +87,19 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
             }
 
         val (absent, present) = lines.partition { it.startsWith("!") }
+        val canary by lazy { canaryFiles() }
         val misplaced =
             absent.filter { line ->
                 val rule = line.removePrefix("!").substringBefore(' ')
                 val path = line.substringAfter(' ', "").trim()
                 if (path.isEmpty()) throw GradleException("expected-rules.txt: '$line' names no path")
+                if (rule.isEmpty()) throw GradleException("expected-rules.txt: '$line' names no rule")
+                if (fired.none { it.rule == rule }) {
+                    throw GradleException("expected-rules.txt: '$line': rule '$rule' has no finding in the canary")
+                }
+                if (canary.none { path in it }) {
+                    throw GradleException("expected-rules.txt: '$line': no canary file's path holds '$path'")
+                }
                 fired.any { it.rule == rule && path in it.file.replace('\\', '/') }
             }
         if (misplaced.isNotEmpty()) {
@@ -94,6 +118,16 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
             )
         }
         marker.get().asFile.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
+
+    /** Paths of the files under [sources], as the report would name them. */
+    private fun canaryFiles(): List<String> {
+        val dir = sources.get().asFile
+        return dir
+            .walkTopDown()
+            .filter { it.isFile }
+            .map { "${sourcesPath.get()}/${it.relativeTo(dir).invariantSeparatorsPath}" }
+            .toList()
     }
 
     /** One finding of the report: its rule id, message and file. */

@@ -22,12 +22,23 @@ class VerifyDetektCanaryTaskTest {
             <error line="3" message="The method `a.b.Settings.put` is out." source="detekt.ForbiddenMethodCall/s" />
             <error line="4" message="Empty catch block detected." source="detekt.EmptyCatchBlock" />
         </file>
+        <file name="config/detekt/canary/app/App.kt">
+            <error line="5" message="Not-null assertion." source="detekt.UnsafeCallOnNullableType" />
+        </file>
         </checkstyle>
         """.trimIndent()
 
-    /** Runs the task with [expected] as expected-rules.txt; the marker it wrote. */
-    private fun verify(expected: String): String {
+    /**
+     * Runs the task with [expected] as expected-rules.txt, over a canary of [sources] (paths under
+     * config/detekt/canary); the marker it wrote.
+     */
+    private fun verify(
+        expected: String,
+        sources: List<String> = listOf("Canary.kt", "app/App.kt", "Other.kt"),
+    ): String {
         val project = ProjectBuilder.builder().withProjectDir(dir).build()
+        val canary = File(dir, "config/detekt/canary").apply { deleteRecursively() }
+        for (source in sources) File(canary, source).apply { parentFile.mkdirs() }.writeText("// canary\n")
         val checkstyle = File(dir, "canary.xml").apply { writeText(findings) }
         val rules = File(dir, "canary/expected-rules.txt").apply { parentFile.mkdirs() }
         rules.writeText(expected)
@@ -37,6 +48,8 @@ class VerifyDetektCanaryTaskTest {
                 .register("verifyDetektCanary", VerifyDetektCanaryTask::class.java) {
                     report.set(checkstyle)
                     expectedRules.set(rules)
+                    this.sources.set(canary)
+                    sourcesPath.set("config/detekt/canary")
                     marker.set(verified)
                 }.get()
         task.verify()
@@ -79,16 +92,56 @@ class VerifyDetektCanaryTaskTest {
         )
         // Another rule's finding in that file does not count.
         assertEquals(
-            "!UnsafeCallOnNullableType canary/\nEmptyCatchBlock\n",
-            verify("EmptyCatchBlock\n!UnsafeCallOnNullableType canary/\n"),
+            "!EmptyCatchBlock canary/app/\nEmptyCatchBlock\n",
+            verify("EmptyCatchBlock\n!EmptyCatchBlock canary/app/\n"),
         )
         val pathless = assertThrows<GradleException> { verify("EmptyCatchBlock\n!EmptyCatchBlock\n") }
         assertEquals("expected-rules.txt: '!EmptyCatchBlock' names no path", pathless.message)
     }
 
     @Test
+    fun anAbsentLinesRuleWithNoFindingAnywhereFails() {
+        val typo = assertThrows<GradleException> { verify("EmptyCatchBlock\n!ForbiddenMethodCall/z canary/app/\n") }
+        assertEquals(
+            "expected-rules.txt: '!ForbiddenMethodCall/z canary/app/': rule 'ForbiddenMethodCall/z' has no finding in the canary",
+            typo.message,
+        )
+    }
+
+    @Test
+    fun anAbsentLineWithNoRuleFails() {
+        val empty = assertThrows<GradleException> { verify("EmptyCatchBlock\n! canary/app/\n") }
+        assertEquals("expected-rules.txt: '! canary/app/' names no rule", empty.message)
+    }
+
+    @Test
+    fun anAbsentLinesPathNoCanaryFileHoldsFails() {
+        val typo = assertThrows<GradleException> { verify("EmptyCatchBlock\n!EmptyCatchBlock canary/apps/\n") }
+        assertEquals(
+            "expected-rules.txt: '!EmptyCatchBlock canary/apps/': no canary file's path holds 'canary/apps/'",
+            typo.message,
+        )
+    }
+
+    @Test
+    fun anAbsentLineFailsOnceTheFileItIsAboutIsGone() {
+        assertEquals(
+            "!EmptyCatchBlock canary/Other.kt\nEmptyCatchBlock\n",
+            verify("EmptyCatchBlock\n!EmptyCatchBlock canary/Other.kt\n"),
+        )
+        val gone =
+            assertThrows<GradleException> {
+                verify("EmptyCatchBlock\n!EmptyCatchBlock canary/Other.kt\n", listOf("Canary.kt", "app/App.kt"))
+            }
+        assertEquals(
+            "expected-rules.txt: '!EmptyCatchBlock canary/Other.kt': no canary file's path holds 'canary/Other.kt'",
+            gone.message,
+        )
+    }
+
+    @Test
     fun aRuleWithNoFindingFailsAsDoesAnEmptyList() {
-        assertThrows<GradleException> { verify("UnsafeCallOnNullableType\n") }
+        assertThrows<GradleException> { verify("MagicNumber\n") }
         val empty = assertThrows<GradleException> { verify("# nothing\n") }
         assertEquals("expected-rules.txt lists no rules", empty.message)
     }
