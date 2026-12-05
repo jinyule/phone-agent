@@ -384,7 +384,7 @@ interface IPrivilegedCore {
   - 本屏没有，而别的屏上有这个包的任务、或者用这个 Activity 启动的任务，或者列表读满（可能有）：普通 Activity 加 `FLAG_ACTIVITY_MULTIPLE_TASK`，系统新建任务；总要复用任务的那三类不启动，返回 `TASK_ELSEWHERE`，什么都不做，冷启动的 force-stop 也不做；
   - 文档（`documentLaunchMode` 为 intoExisting、always，或者 intent 带 `FLAG_ACTIVITY_NEW_DOCUMENT`）总加 `FLAG_ACTIVITY_MULTIPLE_TASK`：系统按数据找它的任务，列表里看不出数据。
 
-  两条启动路径用同一份 intent，`am start` 回退的 `-f` 也带这个标记。`FLAG_ACTIVITY_LAUNCH_ADJACENT` 在启动检查时清掉：带着它，系统会在所有屏的所有任务里找这个 Activity。前提和已知的缺口：系统的理想匹配还认任务的 `affinityIntent`（带 `allowTaskReparenting` 的 Activity 被重挂进别的任务时留下的），TaskInfo 里看不到；这种任务的包和根都不是目标的时候，"别处没有"会判错，只出现在跨包重挂的 App 上。后台屏上正在跑的 App 自己发起的启动不经过助手，不在这条保证里。
+  两条启动路径用同一份 intent，`am start` 回退的 `-f` 也带这个标记。`FLAG_ACTIVITY_LAUNCH_ADJACENT` 在启动检查时清掉：带着它，系统会在所有屏的所有任务里找这个 Activity。后台屏上的启动也不做 task reset：`FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`（App 的普通启动带着它）在启动检查时清掉（协议 16 起），新建任务和复用本屏任务都一样。带着它，系统会从所有屏的任务里，把 affinity 和这个任务相同、允许重挂（`allowTaskReparenting`）的页面拉进来，或者把它们结束（`ResetTargetTaskHelper`），用户任务里的页面就会被拉进后台屏、随屏销毁。这一条早于协议 15 就存在，和任务挪不挪无关。前提和已知的缺口：系统的理想匹配还认任务的 `affinityIntent`（带 `allowTaskReparenting` 的 Activity 被重挂进别的任务时留下的），TaskInfo 里看不到；这种任务的包和根都不是目标的时候，"别处没有"会判错，只出现在跨包重挂的 App 上。后台屏上正在跑的 App 自己发起的启动不经过助手，不在这条保证里。
 - `moveTask` 只认 agent 自己启动的任务，以及盯主屏期间冒上来的任务（跳出回收；协议 8 起含窗口结束后 2 s 内 `mainArrivals` 最后一眼看到的）。助手发起的启动只会用这块后台屏自己的任务、新建任务或者拒绝（上一条），所以用户自己的任务不会被助手拉进后台屏；前提和缺口同上一条。
 - `injectKey` 只放行导航和编辑键；音量、电源、Home、最近任务、助手、相机、媒体键作用于整机，一律拒绝。
 - `injectStroke` 校验点数、时间单调、总时长和坐标是否在本屏内。

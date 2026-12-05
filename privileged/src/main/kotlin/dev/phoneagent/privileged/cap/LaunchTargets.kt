@@ -62,7 +62,10 @@ internal enum class LaunchRefusal(
  * And what it starts carries nothing of the shell's: the URI-grant flags are cleared, so neither
  * its data nor its ClipData is opened to the target with the shell's permissions. Nor does it ask
  * for an adjacent window ([Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT] is cleared): the agent display has
- * one, and with that flag the system looks for the activity in any task on any display.
+ * one, and with that flag the system looks for the activity in any task on any display. Nor does it
+ * ask for a task reset ([Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED] is cleared): with that flag the
+ * system goes through the tasks of every display and pulls the activities whose affinity is the
+ * task's into it, or finishes them, so pages of the user's tasks could end up on the agent display.
  * Whether the agent should send the intent at all is the PolicyEngine's call, not this one.
  */
 internal class LaunchTargets(
@@ -75,7 +78,8 @@ internal class LaunchTargets(
     sealed interface Target {
         /**
          * Start [intent]: the request with its component set to the activity that was checked, its
-         * URI-grant flags and [Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT] cleared, and
+         * URI-grant flags, [Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT] and
+         * [Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED] cleared, and
          * [Intent.FLAG_ACTIVITY_NEW_TASK] set (it goes into a task of its own, not the caller's:
          * whether that is a task already on the agent display or a new one is
          * [LaunchGate.placement]'s, from [task]). Only [LaunchTargets.check] makes one and every
@@ -180,7 +184,10 @@ internal class LaunchTargets(
         }
     }
 
-    /** A copy of [intent] that starts [activity] and nothing else, grants nothing and opens no adjacent window. */
+    /**
+     * A copy of [intent] that starts [activity] and nothing else, grants nothing, opens no adjacent
+     * window and resets no task.
+     */
     private fun pinned(
         intent: Intent,
         activity: ActivityInfo,
@@ -242,7 +249,8 @@ internal class LaunchTargets(
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
 
         /** Every flag [pinned] clears from the request. */
-        private const val DROPPED = URI_GRANTS or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        private const val DROPPED =
+            URI_GRANTS or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
 
         /**
          * [activity] as [LaunchGate.placement] needs it, started with [intent]: the activity a task
