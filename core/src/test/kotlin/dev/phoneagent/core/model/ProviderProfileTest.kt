@@ -131,6 +131,18 @@ class ProviderProfileTest {
     }
 
     @Test
+    fun `a plan profile's rule against extra headers reads the headers kept`() {
+        val plan =
+            base.copy(
+                protocol = ModelProtocol.OPENAI_RESPONSES,
+                baseUrl = "https://api.openai.com/v1",
+                credential = Credential.ChatGptPlan(SecretRef("chatgpt")),
+            )
+        val shifting = FirstReadDiffers(first = mapOf("X-Title" to "a"), later = emptyMap())
+        assertThrows<IllegalArgumentException> { plan.copy(headers = shifting) }
+    }
+
+    @Test
     fun `profiles differing in one field are not equal, and copy keeps the rest`() {
         val full = base.copy(headers = mapOf("X-Title" to "PhoneAgent"), reasoningField = "r", echoReasoning = true)
         val pairs =
