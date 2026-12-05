@@ -5,6 +5,7 @@ import dev.phoneagent.core.model.SecretRef
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.DirectoryIteratorException
@@ -126,16 +127,35 @@ internal class ChatGptVaultFiles(
             throw IOException("the sign-in record for $ref cannot be sealed (${refused.javaClass.name})")
         }
 
-    private fun fileOf(ref: SecretRef): File {
-        val name = ref.value.toByteArray(Charsets.UTF_8)
-        require(name.size <= MAX_REF_BYTES) { "a sign-in ref is at most $MAX_REF_BYTES bytes" }
-        return File(
+    private fun fileOf(ref: SecretRef): File =
+        File(
             dir,
-            name.joinToString("") { byte -> (byte.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') } + SUFFIX,
+            refBytes(ref).joinToString("") { byte -> (byte.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') } +
+                SUFFIX,
         )
-    }
 
-    private fun aad(ref: SecretRef): ByteArray = (AAD_PREFIX + ref.value).toByteArray(Charsets.UTF_8)
+    private fun aad(ref: SecretRef): ByteArray = AAD_PREFIX.toByteArray(Charsets.UTF_8) + refBytes(ref)
+}
+
+/**
+ * The UTF-8 bytes of [ref], which name its file and end its AAD. Refuses a ref that is not
+ * well-formed text (an unpaired surrogate would become the same bytes as a `?`, and two refs would
+ * share one record) or longer than [MAX_REF_BYTES].
+ */
+private fun refBytes(ref: SecretRef): ByteArray {
+    val encoded =
+        try {
+            Charsets.UTF_8
+                .newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .encode(CharBuffer.wrap(ref.value))
+        } catch (notText: CharacterCodingException) {
+            throw IllegalArgumentException("a sign-in ref must be well-formed text", notText)
+        }
+    val bytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
+    require(bytes.size <= MAX_REF_BYTES) { "a sign-in ref is at most $MAX_REF_BYTES bytes" }
+    return bytes
 }
 
 /** What [ChatGptVaultFiles.load] found under a ref. Reasons name a cause's class, never content. */
@@ -177,14 +197,21 @@ private fun bytesOf(file: File): ByteArray? {
     }
 }
 
-/** The ref a file named [name] holds, or `null` for any other file (a temporary one among them). */
+/**
+ * The ref a file named [name] holds, or `null` for any other file (a temporary one among them, and
+ * one whose ref the vault would refuse).
+ */
 private fun refOf(name: String): SecretRef? {
     val hex = name.removeSuffix(SUFFIX)
-    if (hex == name || hex.length % 2 != 0 || !HEX_NAME.matches(hex)) return null
+    if (hex == name || !isRefHex(hex)) return null
     return utf8(ByteArray(hex.length / 2) { i -> hex.substring(2 * i, 2 * i + 2).toInt(HEX).toByte() })
         ?.takeIf { it.isNotBlank() }
         ?.let(::SecretRef)
 }
+
+/** Whether [hex] is lower-case hex of 1 to [MAX_REF_BYTES] bytes. */
+private fun isRefHex(hex: String): Boolean =
+    hex.length % 2 == 0 && hex.length <= 2 * MAX_REF_BYTES && HEX_NAME.matches(hex)
 
 /** [bytes] as UTF-8, or `null` when they are not: not a name this vault writes. */
 private fun utf8(bytes: ByteArray): String? =

@@ -355,9 +355,50 @@ class ChatGptVaultFilesTest {
         assertThrows(IllegalArgumentException::class.java) { vault.load(tooLong) }
         assertThrows(IllegalArgumentException::class.java) { vault.store(tooLong, record()) }
     }
+
+    @Test
+    fun theRefLimitCountsUtf8Bytes() {
+        // Three bytes each in UTF-8, one UTF-16 unit each.
+        val longest = SecretRef(WIDE.repeat(33))
+        assertEquals(Result.success(Unit), stored(longest, record()))
+        assertEquals(RECORD, loaded(longest))
+
+        val tooLong = SecretRef(WIDE.repeat(34))
+        assertEquals(IllegalArgumentException::class.java, stored(tooLong, record()).exceptionOrNull()?.javaClass)
+    }
+
+    @Test
+    fun aRefThatIsNotWellFormedTextIsRefused() {
+        // An unpaired surrogate; a lenient encoder writes it as '?', the same bytes as this one.
+        val lookalike = SecretRef("synthetic-?")
+        val unpaired = SecretRef("synthetic-" + Char(0xD800))
+        vault.store(lookalike, record())
+
+        assertEquals(
+            IllegalArgumentException::class.java,
+            runCatching { vault.load(unpaired) }.exceptionOrNull()?.javaClass,
+        )
+        assertEquals(
+            IllegalArgumentException::class.java,
+            stored(unpaired, record("other")).exceptionOrNull()?.javaClass,
+        )
+        assertEquals(RECORD, loaded(lookalike))
+    }
+
+    @Test
+    fun aFileNamedForARefTooLongIsNoRecord() {
+        vault.store(ref, record())
+        File(dir, "61".repeat(101) + ".bin").writeBytes(byteArrayOf(1))
+        File(dir, "61".repeat(100) + ".bin").writeBytes(byteArrayOf(1))
+
+        assertEquals(Result.success(setOf(ref, SecretRef("a".repeat(100)))), runCatching { vault.refs() })
+    }
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
 private const val RECORD = "{\"synthetic\":\"sign-in record\"}"
 private const val KEY = "sk-test-not-a-real-key"
+
+// A CJK character: three UTF-8 bytes.
+private const val WIDE = "账"
