@@ -11,7 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * Where a ChatGPT plan sign-in may send its token (plan-r2 §3.1): `GET {base}/models` and
+ * Where a ChatGPT plan sign-in may send its token (model-layer §3.2, §4.2): `GET {base}/models` and
  * `POST {base}/responses`, nothing else. Production is OpenAI's API ([PRODUCTION_PLAN_ROUTE]);
  * only tests build another one. A profile's base URL decides nothing for the plan: it must name
  * [base] exactly (scheme, host, port and path), else the request fails before any secret is

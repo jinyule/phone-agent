@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * The bytes of a secret between the resolver and the wire (decisions 11-21 12:0x, Q4): a ChatGPT
+ * The bytes of a secret between the resolver and the wire (`CredentialResolver.secret`): a ChatGPT
  * plan's token goes out and comes back after a 401 exactly as the resolver handed it out, or not
  * at all; an API key is still sent without surrounding whitespace.
  */

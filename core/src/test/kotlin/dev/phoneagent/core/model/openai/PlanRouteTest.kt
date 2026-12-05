@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * Where a ChatGPT plan's token may go (plan-r2 §3.1, Codex plan review B1): the plan route only,
+ * Where a ChatGPT plan's token may go (model-layer §3.2, §4.2): the plan route only,
  * whatever base URL the profile names, and with no extra headers. Every refusal happens before the
  * token is fetched, so nothing is sent anywhere.
  */

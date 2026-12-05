@@ -31,7 +31,7 @@ import org.junit.jupiter.api.assertThrows
  * The model list of ChatGPT plan sign-in (Sign in with ChatGPT, "Models and inference", checked
  * 2026-11-21): a `models` array of `slug`, `display_name` and `visibility`, where only `"list"`
  * entries are meant for a picker, read with the plan's token and its error rules. Read strictly
- * (plan-r2 §3.2): nothing but that array, those slugs and that exact string, and no model outside
+ * (model-layer §4.2): nothing but that array, those slugs and that exact string, and no model outside
  * the shown entries is tried.
  */
 class PlanListingTest {
