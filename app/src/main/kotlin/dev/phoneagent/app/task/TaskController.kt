@@ -279,13 +279,8 @@ internal class TaskController(
 
     private val shownProblem: (TaskProblem) -> Unit = { problem -> current.update { it.copy(problem = problem) } }
 
-    private var session: TaskSession? = null
-    private var runtime: TaskRuntime? = null
-    private var stopping: TaskRuntime? = null
-    private var follower: ChatFollower? = null
-
-    /** The computer's task that holds the slot. */
-    private var computer: TaskId? = null
+    /** The task the chat shows. */
+    private val showing = ShownTask(scope, current, shownProblem, ::lost)
 
     /** The computer's tasks while the MCP server runs ([serve]). */
     private var served: ExternalTasks? = null
@@ -365,7 +360,7 @@ internal class TaskController(
     fun answer(
         id: PromptId,
         reply: UserReply,
-    ): Boolean = runtime?.answer(id, reply) ?: false
+    ): Boolean = showing.runtime?.answer(id, reply) ?: false
 
     /**
      * Stops the task's current run for [cause]: [StopCause.USER] by default, [StopCause.SHUTDOWN]
@@ -380,7 +375,7 @@ internal class TaskController(
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
-        val running = runtime
+        val running = showing.runtime
         when {
             current.value.origin == TaskOrigin.COMPUTER -> {
                 served?.let { tasks -> scope.launch { tasks.pause() } }
@@ -392,7 +387,7 @@ internal class TaskController(
             }
 
             running != null -> {
-                stopping = running
+                showing.stopping = running
                 running.stop(cause)
             }
         }
@@ -417,11 +412,11 @@ internal class TaskController(
 
     /** Stops the task's run, waits until it is [Phase.Stopped], closes the task and forgets it. */
     private suspend fun forget() {
-        runtime?.let { old ->
+        showing.runtime?.let { old ->
             if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
             old.phase.first { it is Phase.Stopped }
         }
-        val task = session
+        val task = showing.session
         dropShown()
         task?.close()
         // Commands sent meanwhile are counted outside the lock and go to the new task; commands
@@ -431,12 +426,7 @@ internal class TaskController(
 
     /** Stops following the task the chat shows and forgets it; waits for nothing and closes nothing. */
     private fun dropShown() {
-        follower?.close()
-        follower = null
-        session = null
-        runtime = null
-        stopping = null
-        computer = null
+        showing.forget()
         before = null
         displayLost = false
     }
@@ -450,7 +440,11 @@ internal class TaskController(
         if (displayLost) return
         displayLost = true
         current.update { it.copy(problem = TaskProblem.DISPLAY_LOST, displayLost = true) }
-        val running = runtime?.phase?.value?.let { it !is Phase.Stopped } == true
+        val running =
+            showing.runtime
+                ?.phase
+                ?.value
+                ?.let { it !is Phase.Stopped } == true
         if (opening || running) stop(StopCause.ERROR)
     }
 
@@ -480,8 +474,10 @@ internal class TaskController(
                     serving.latest.collect { run ->
                         if (run != null) {
                             lock.withLock {
-                                val task = session
-                                if (run.id == computer && run !== runtime && task != null) watch(task, run)
+                                val task = showing.session
+                                if (run.id == showing.computer && run !== showing.runtime && task != null) {
+                                    showing.watch(task, run)
+                                }
                             }
                         }
                     }
@@ -507,13 +503,13 @@ internal class TaskController(
                 val phones = view.origin == TaskOrigin.CHAT && view.busy
                 val taken = opening || view.queued > 0 || view.starting || phones || served == null || holding != null
                 if (!taken) {
-                    val old = session
-                    val run = runtime
+                    val old = showing.session
+                    val run = showing.runtime
                     run?.takeIf { it.phase.value !is Phase.Stopped }?.stop(StopCause.USER)
                     dropShown()
                     if (old != null) scope.launch { closeOnceStopped(old, run) }
-                    session = shown
-                    computer = task
+                    showing.session = shown
+                    showing.computer = task
                     val working = served?.working?.value == true
                     // Commands given back stay for the composer.
                     current.update { TaskView(origin = TaskOrigin.COMPUTER, working = working, unsent = it.unsent) }
@@ -535,10 +531,13 @@ internal class TaskController(
         problem: (TaskProblem) -> Unit,
     ): TaskRuntime? {
         if (current.value.origin == TaskOrigin.COMPUTER) leaveComputer()
-        stopping?.takeIf { it === runtime }?.phase?.first { it is Phase.Stopped }
+        showing.stopping
+            ?.takeIf { it === showing.runtime }
+            ?.phase
+            ?.first { it is Phase.Stopped }
         if (sentAfter != stops) return null
         if (displayLost) forget()
-        val running = runtime
+        val running = showing.runtime
         val target = if (running != null && running.phase.value !is Phase.Stopped) running else opened(problem)
         return target?.takeIf { sentAfter == stops }
     }
@@ -551,7 +550,7 @@ internal class TaskController(
      * sent meanwhile are dropped, when a stop cancelled it only those sent before the stop.
      */
     private suspend fun opened(problem: (TaskProblem) -> Unit): TaskRuntime? {
-        val known = session
+        val known = showing.session
         opening = true
         current.update { it.copy(starting = true) }
         try {
@@ -559,10 +558,10 @@ internal class TaskController(
                 guarded(problem) {
                     if (known != null) StartedTask(known, known.resume(scope)) else newTaskUnlessCancelled()
                 }
-            next?.let { watch(it.session, it.runtime) }
+            next?.let { showing.watch(it.session, it.runtime) }
             val cause = pendingStop
             if (next != null && cause != null) {
-                stopping = next.runtime
+                showing.stopping = next.runtime
                 next.runtime.stop(cause)
                 next.runtime.phase.first { it is Phase.Stopped }
             }
@@ -608,31 +607,12 @@ internal class TaskController(
     private suspend fun leaveComputer() {
         val tasks = served
         tasks?.pause()
-        val run = tasks?.latest?.value?.takeIf { it.id == computer } ?: holding ?: runtime
+        val run = tasks?.latest?.value?.takeIf { it.id == showing.computer } ?: holding ?: showing.runtime
         if (run != null) {
             if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)
             run.phase.first { it is Phase.Stopped }
         }
         forget()
-    }
-
-    /**
-     * Makes [next] the current run of [task] and shows it in place of the run before; the task's
-     * follower ([ChatFollower]) also follows the loss of its agent display. Returns without waiting
-     * for the view's read of the log (it runs in the follower, outside the command lock), so a stop
-     * reaches the run and shows while that read still hangs.
-     */
-    private fun watch(
-        task: TaskSession,
-        next: TaskRuntime,
-    ) {
-        if (task !== session) follower?.close()
-        val following =
-            follower?.takeIf { task === session } ?: ChatFollower(scope, task, current, shownProblem, ::lost)
-        follower = following
-        session = task
-        runtime = next
-        following.follow(next)
     }
 }
 
