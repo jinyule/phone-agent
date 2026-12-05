@@ -39,7 +39,10 @@ abstract class VerifySettingsWritersTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val classJars: ListProperty<RegularFile>
 
-    /** The class jars of the project modules on the variant's runtime classpath; no library's. */
+    /**
+     * The class jars of the project modules on the variant's runtime classpath; no library's. None
+     * of their classes may write settings, whatever its name.
+     */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val moduleJars: ConfigurableFileCollection
@@ -53,19 +56,16 @@ abstract class VerifySettingsWritersTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val classes =
-            ClassBoundaries.read(
-                classDirs.get().map { it.asFile },
-                classJars.get().map { it.asFile } + moduleJars.files,
-            )
-        val violations = SettingsWriters.violations(classes, required.get())
+        val app = ClassBoundaries.read(classDirs.get().map { it.asFile }, classJars.get().map { it.asFile })
+        val modules = ClassBoundaries.read(emptyList(), moduleJars.files.toList())
+        val violations = SettingsWriters.violations(app, modules, required.get())
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "Only AndroidSecureSettings writes settings (ADR 2026-11-14-onboarding, decision 3):\n" +
                     violations.joinToString("\n") { "  $it" },
             )
         }
-        marker.get().asFile.writeText("${classes.size} classes checked\n")
+        marker.get().asFile.writeText("${app.size + modules.size} classes checked\n")
     }
 }
 

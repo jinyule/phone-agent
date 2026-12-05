@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.lang.classfile.ClassFile
+import java.lang.classfile.attribute.SourceFileAttribute
 import java.lang.constant.ClassDesc
 import java.lang.constant.ConstantDescs
 import java.lang.constant.MethodTypeDesc
@@ -21,8 +22,10 @@ class SettingsWritersTest {
             caller("dev/phoneagent/privileged/Present", "java/lang/Object", "hashCode"),
         )
 
-    private fun violations(classes: List<CompiledClass>): List<String> =
-        SettingsWriters.violations(present + classes, REQUIRED)
+    private fun violations(
+        classes: List<CompiledClass>,
+        modules: List<CompiledClass> = emptyList(),
+    ): List<String> = SettingsWriters.violations(present + classes, modules, REQUIRED)
 
     @Test
     fun `a call of each method that writes settings is a violation`() {
@@ -101,7 +104,7 @@ class SettingsWritersTest {
     fun `a module that was not read is reported`() {
         assertEquals(
             listOf("no class under dev.phoneagent.privileged; were the classes read?"),
-            SettingsWriters.violations(listOf(present.first()), REQUIRED),
+            SettingsWriters.violations(listOf(present.first()), emptyList(), REQUIRED),
         )
     }
 
@@ -114,12 +117,91 @@ class SettingsWritersTest {
             )
         assertEquals(
             listOf("no class under dev.phoneagent.privileged; were the classes read?"),
-            SettingsWriters.violations(listOf(present.first()) + resources, REQUIRED),
+            SettingsWriters.violations(listOf(present.first()) + resources, emptyList(), REQUIRED),
         )
         val read = caller("dev/phoneagent/privileged/Rx", "java/lang/Object", "hashCode")
         assertEquals(
             emptyList<String>(),
-            SettingsWriters.violations(listOf(present.first()) + resources + read, REQUIRED),
+            SettingsWriters.violations(listOf(present.first()) + resources + read, emptyList(), REQUIRED),
+        )
+    }
+
+    /**
+     * The app's AndroidSecureSettings and a lambda of it, both compiled from SecureSettings.kt, each
+     * writing a setting.
+     */
+    private val writer =
+        listOf(
+            caller(SETTINGS_WRITER, "android/provider/Settings\$Secure", "putString", source = "SecureSettings.kt"),
+            caller(
+                "$SETTINGS_WRITER\$put\$1",
+                "android/provider/Settings\$Secure",
+                "putInt",
+                source = "SecureSettings.kt",
+            ),
+        )
+
+    @Test
+    fun `AndroidSecureSettings and its classes compiled from its source file may write`() {
+        assertEquals(emptyList<String>(), violations(writer))
+    }
+
+    @Test
+    fun `a class another file names into AndroidSecureSettings with JvmName may not write`() {
+        // @file:JvmName("AndroidSecureSettings\$Spoof") in Spoof.kt of the same package compiles to this.
+        val spoof =
+            caller("$SETTINGS_WRITER\$Spoof", "android/provider/Settings\$Global", "putInt", source = "Spoof.kt")
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.setup.AndroidSecureSettings\$Spoof calls android.provider.Settings\$Global.putInt",
+            ),
+            violations(writer + spoof),
+        )
+    }
+
+    @Test
+    fun `a class another file names into AndroidSecureSettings in backticks may not write`() {
+        // object `AndroidSecureSettings\$Tick` in Tick.kt of the same package compiles to this.
+        val tick =
+            caller("$SETTINGS_WRITER\$Tick", "android/provider/Settings\$System", "putInt", source = "Tick.kt")
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.setup.AndroidSecureSettings\$Tick calls android.provider.Settings\$System.putInt",
+            ),
+            violations(writer + tick),
+        )
+    }
+
+    @Test
+    fun `a class of AndroidSecureSettings's name with no source file may not write, nor any without the writer's`() {
+        val bare = caller("$SETTINGS_WRITER\$Bare", "android/provider/Settings\$Global", "putInt")
+        val line = "dev.phoneagent.app.setup.AndroidSecureSettings\$Bare calls android.provider.Settings\$Global.putInt"
+        assertEquals(listOf(line), violations(writer + bare))
+        // Neither the writer nor its class records a source file: the two are not known to be one file's.
+        val writerBare = caller(SETTINGS_WRITER, "java/lang/Object", "hashCode")
+        assertEquals(listOf(line), violations(listOf(writerBare, bare)))
+    }
+
+    @Test
+    fun `no class of a linked module may write, even one named and compiled as AndroidSecureSettings's`() {
+        // A file of the privileged module that declares package dev.phoneagent.app.setup and is named
+        // SecureSettings.kt too.
+        val linked =
+            listOf(
+                caller(SETTINGS_WRITER, "android/provider/Settings\$Secure", "putLong", source = "SecureSettings.kt"),
+                caller(
+                    "$SETTINGS_WRITER\$Priv",
+                    "android/provider/Settings\$Global",
+                    "putLong",
+                    source = "SecureSettings.kt",
+                ),
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.setup.AndroidSecureSettings calls android.provider.Settings\$Secure.putLong",
+                "dev.phoneagent.app.setup.AndroidSecureSettings\$Priv calls android.provider.Settings\$Global.putLong",
+            ),
+            violations(writer, linked),
         )
     }
 
@@ -142,7 +224,13 @@ class SettingsWritersTest {
                     "dev/phoneagent/app/setup/Other.java" to
                         "package dev.phoneagent.app.setup;\n" +
                         "class Other {\n" +
-                        "    void run() { android.provider.Settings.Secure.putString(null, \"a\", \"b\"); }\n}\n",
+                        "    void run() { android.provider.Settings.Secure.putString(null, \"a\", \"b\"); }\n}\n" +
+                        "class AndroidSecureSettings${'$'}Named {\n" +
+                        "    void run() { android.provider.Settings.Global.putInt(null, \"a\", 1); }\n}\n",
+                    "dev/phoneagent/app/ui/AndroidSecureSettings.java" to
+                        "package dev.phoneagent.app.ui;\n" +
+                        "class AndroidSecureSettings {\n" +
+                        "    void run() { android.provider.Settings.System.putInt(null, \"a\", 1); }\n}\n",
                     "dev/phoneagent/app/setup/AndroidSecureSettingsHelper.java" to
                         "package dev.phoneagent.app.setup;\n" +
                         "class AndroidSecureSettingsHelper {\n" +
@@ -167,16 +255,22 @@ class SettingsWritersTest {
                         "class Helper {\n" +
                         "    Object run(android.content.ContentResolver r) { return r.call(\"a\", \"b\", null, null); }\n}\n",
                 )
-        val classes = ClassBoundaries.read(listOf(javac(sources)), emptyList()).filter { it.name.startsWith("dev/") }
+        val classes = ClassBoundaries.read(listOf(javac(sources)), emptyList())
+        val (app, modules) =
+            classes
+                .filter { it.name.startsWith("dev/") }
+                .partition { it.name.startsWith("dev/phoneagent/app/") }
         assertEquals(
             listOf(
+                "dev.phoneagent.app.setup.AndroidSecureSettings\$Named calls android.provider.Settings\$Global.putInt",
                 "dev.phoneagent.app.setup.AndroidSecureSettingsHelper calls android.provider.Settings\$Secure.putInt",
                 "dev.phoneagent.app.setup.Other calls android.provider.Settings\$Secure.putString",
+                "dev.phoneagent.app.ui.AndroidSecureSettings calls android.provider.Settings\$System.putInt",
                 "dev.phoneagent.app.ui.Reference calls android.provider.Settings\$Secure.putString",
                 "dev.phoneagent.app.ui.Table calls android.provider.Settings\$NameValueTable.putString",
                 "dev.phoneagent.privileged.Helper calls android.content.ContentResolver.call",
             ),
-            SettingsWriters.violations(classes, REQUIRED),
+            SettingsWriters.violations(app, modules, REQUIRED),
         )
     }
 
@@ -246,7 +340,7 @@ private val STUBS =
 
 /**
  * A class [name] (internal form) extending [superclass] whose one method calls [owner]'s [method],
- * through an interface method reference when [iface].
+ * through an interface method reference when [iface]; compiled from [source] if not null.
  */
 private fun caller(
     name: String,
@@ -254,10 +348,12 @@ private fun caller(
     method: String,
     superclass: String = "java/lang/Object",
     iface: Boolean = false,
+    source: String? = null,
 ): CompiledClass {
     val bytes =
         ClassFile.of().build(ClassDesc.ofInternalName(name)) { cls ->
             cls.withSuperclass(ClassDesc.ofInternalName(superclass))
+            if (source != null) cls.with(SourceFileAttribute.of(source))
             cls.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_STATIC) { code ->
                 code.invokestatic(
                     ClassDesc.ofInternalName(owner),
