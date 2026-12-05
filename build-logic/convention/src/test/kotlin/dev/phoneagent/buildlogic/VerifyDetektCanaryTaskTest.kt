@@ -68,6 +68,25 @@ class VerifyDetektCanaryTaskTest {
     }
 
     @Test
+    fun aRuleMustNotFireInAFileWhosePathHoldsAnAbsentLinesPath() {
+        val marker = verify("EmptyCatchBlock\n!ForbiddenMethodCall/s canary/app/\n!EmptyCatchBlock canary/Other.kt\n")
+        assertEquals("!EmptyCatchBlock canary/Other.kt\n!ForbiddenMethodCall/s canary/app/\nEmptyCatchBlock\n", marker)
+        val fired =
+            assertThrows<GradleException> { verify("EmptyCatchBlock\n!ForbiddenMethodCall/s canary/Canary.kt\n") }
+        assertEquals(
+            "detekt canary: these rules fire where they must not: [!ForbiddenMethodCall/s canary/Canary.kt].",
+            fired.message,
+        )
+        // Another rule's finding in that file does not count.
+        assertEquals(
+            "!UnsafeCallOnNullableType canary/\nEmptyCatchBlock\n",
+            verify("EmptyCatchBlock\n!UnsafeCallOnNullableType canary/\n"),
+        )
+        val pathless = assertThrows<GradleException> { verify("EmptyCatchBlock\n!EmptyCatchBlock\n") }
+        assertEquals("expected-rules.txt: '!EmptyCatchBlock' names no path", pathless.message)
+    }
+
+    @Test
     fun aRuleWithNoFindingFailsAsDoesAnEmptyList() {
         assertThrows<GradleException> { verify("UnsafeCallOnNullableType\n") }
         val empty = assertThrows<GradleException> { verify("# nothing\n") }

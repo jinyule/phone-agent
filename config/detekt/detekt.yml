@@ -71,7 +71,6 @@ style:
       - '**/app/src/debug/**'
       - '**/app/src/release/**'
       - '**/privileged/src/main/**'
-      - '**/config/detekt/canary/**'
     excludes: ['**/app/src/main/kotlin/dev/phoneagent/app/setup/SecureSettings.kt']
     methods:
       - value: 'android.provider.Settings.Secure.putString'

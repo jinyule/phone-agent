@@ -16,6 +16,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * produced no finding, i.e. the configuration (or the classpath it resolves types against)
  * silently stopped enforcing it. A rule given with text must have a finding whose message holds
  * that text: one rule with several entries (each forbidden method, say) is checked entry by entry.
+ * A line `!<rule> <path>` is the opposite: it fails if the rule has a finding in a file whose path
+ * holds `<path>`, which pins where a rule must not look (its includes and excludes).
  */
 @CacheableTask
 abstract class VerifyDetektCanaryTask : DefaultTask() {
@@ -25,7 +27,8 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
 
     /**
      * One rule id per line, optionally followed by a space and text one of its findings' messages
-     * must hold; blank lines and `#` comments are ignored.
+     * must hold, or `!`, a rule id and a path none of its findings may be in; blank lines and `#`
+     * comments are ignored.
      */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -58,10 +61,27 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
                 Finding(
                     rule = attributes.getNamedItem("source").nodeValue.substringAfterLast('.'),
                     message = attributes.getNamedItem("message")?.nodeValue.orEmpty(),
+                    file =
+                        errors
+                            .item(it)
+                            .parentNode.attributes
+                            .getNamedItem("name")
+                            .nodeValue,
                 )
             }
 
-        val missing = lines.filter { line -> fired.none { it.matches(line) } }
+        val (absent, present) = lines.partition { it.startsWith("!") }
+        val misplaced =
+            absent.filter { line ->
+                val rule = line.removePrefix("!").substringBefore(' ')
+                val path = line.substringAfter(' ', "").trim()
+                if (path.isEmpty()) throw GradleException("expected-rules.txt: '$line' names no path")
+                fired.any { it.rule == rule && path in it.file.replace('\\', '/') }
+            }
+        if (misplaced.isNotEmpty()) {
+            throw GradleException("detekt canary: these rules fire where they must not: $misplaced.")
+        }
+        val missing = present.filter { line -> fired.none { it.matches(line) } }
         if (missing.isNotEmpty()) {
             val canary =
                 expectedRules
@@ -76,10 +96,11 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
         marker.get().asFile.writeText(lines.joinToString("\n", postfix = "\n"))
     }
 
-    /** One finding of the report: its rule id and message. */
+    /** One finding of the report: its rule id, message and file. */
     private data class Finding(
         val rule: String,
         val message: String,
+        val file: String,
     ) {
         /** Whether this is what [line] of expected-rules.txt expects: its rule, and its text when given. */
         fun matches(line: String): Boolean {
