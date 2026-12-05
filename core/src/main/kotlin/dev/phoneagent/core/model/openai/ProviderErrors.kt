@@ -384,6 +384,9 @@ internal object ProviderErrors {
 
 /** The ChatGPT plan's part of the mapping ([ProviderErrors]): status alone, token renewal, diagnostics. */
 internal object PlanErrors {
+    /** An index into `include` as OpenAI names it in `error.param` (`include[0]`), whole. */
+    private val INCLUDE_INDEX = Regex("""include\[[0-9]{1,9}]""")
+
     /** What a plan error says in place of the reply's words. */
     const val WORDS_LEFT_OUT = "the reply's words are not kept for a ChatGPT plan; see the diagnostic"
 
@@ -419,11 +422,15 @@ internal object PlanErrors {
     /**
      * [error] as a plan error may show it: [WORDS_LEFT_OUT] for its words, which OpenAI treats as
      * diagnostic text and which may hold private text no mask recognizes, and its `param` only
-     * when that is an identifier ([isDiagnosticIdentifier]). Its code, type and body shape still
-     * decide the mapping; the diagnostic is made from [error] itself.
+     * when that is an identifier ([isDiagnosticIdentifier]) or an index into `include`, which
+     * reads as `include` so "test and save" can still drop it ([WireNegotiation]). Its code, type
+     * and body shape still decide the mapping; the diagnostic is made from [error] itself.
      */
     fun shown(error: ProviderError): ProviderError =
-        error.copy(message = WORDS_LEFT_OUT, param = error.param?.takeIf(::isDiagnosticIdentifier))
+        error.copy(message = WORDS_LEFT_OUT, param = error.param?.let(::shownParam))
+
+    private fun shownParam(param: String): String? =
+        if (INCLUDE_INDEX.matches(param)) "include" else param.takeIf(::isDiagnosticIdentifier)
 
     /**
      * A plan failure without a code [ProviderErrors] knows: the status alone decides, never the
