@@ -221,12 +221,16 @@ class TaskServiceTest {
     fun aStopStartOnATaskWithoutWorkFollowsNoLaterWorkAndStopsNothingWhenDestroyed() =
         stoppedAtOnceFollowsNoLaterWork(Intent(context, TaskService::class.java).setAction(TaskService.ACTION_STOP))
 
-    @Test
-    fun anInstanceThatStoppedItselfFollowsTheNextWorkWhenStartedAgain() {
+    /**
+     * The instance stopped itself, after the task's work ended ([sawWork]) or at its first look
+     * (none yet); the next command's start reaching the same instance follows that work.
+     */
+    private fun followsTheNextWorkWhenStartedAgain(sawWork: Boolean) {
         tasks.send("a")
         idle()
+        if (!sawWork) finishTurn()
         val service = started()
-        finishTurn()
+        if (sawWork) finishTurn()
         assertTrue(shadowOf(service.get()).isStoppedBySelf)
         tasks.send("b")
         idle()
@@ -259,6 +263,14 @@ class TaskServiceTest {
         idle()
         assertEquals("not paused by the phone's service", 0, server.pauses)
     }
+
+    @Test
+    fun anInstanceThatStoppedItselfFollowsTheNextWorkWhenStartedAgain() =
+        followsTheNextWorkWhenStartedAgain(sawWork = true)
+
+    @Test
+    fun anInstanceThatStoppedAtItsFirstLookFollowsTheNextWorkWhenStartedAgain() =
+        followsTheNextWorkWhenStartedAgain(sawWork = false)
 
     @Test
     fun theNotificationSaysWhatTheTaskWaitsFor() {
