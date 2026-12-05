@@ -92,10 +92,8 @@ public class ProviderProbe internal constructor(
             if (failure.status in NO_LISTING && !plan) return null
             if (!plan) throw env.error(failure, plan = false, redactor)
             // Classified first: only a refused token is worth a fresh one, and only once.
-            val classified = env.planError(failure, redactor)
-            if (refreshed || !classified.renewsToken) throw classified.error
+            sent = env.afterPlanFailure(profile.credential, sent, failure, redactor, refreshed)
             refreshed = true
-            sent = env.secret(profile.credential, rejected = sent)
             redactor = redactor.with(sent?.value)
         }
     }

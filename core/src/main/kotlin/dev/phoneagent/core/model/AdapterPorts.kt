@@ -34,6 +34,9 @@ public fun interface CredentialResolver {
      * A renewing resolver hands out only a value it still holds usable (not expired, its sign-in
      * not ended), never one it has replaced. Requests that wait on the same renewal share its one
      * outcome, value or failure, instead of renewing again.
+     *
+     * A [ModelError] this throws belongs to the call that gets it: the adapter may add the refused
+     * request's diagnostic to it, so a resolver throws a new one each time, never a shared instance.
      */
     public suspend fun secret(
         credential: Credential,

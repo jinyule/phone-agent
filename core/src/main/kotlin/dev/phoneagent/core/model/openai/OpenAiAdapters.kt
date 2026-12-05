@@ -267,8 +267,8 @@ internal class AdapterEnv(
 
     /**
      * The HTTP status of the failure a [recording] env made [error] from ([AdapterEnv.error],
-     * [planError]); `null` for any other error (a stream's error event, the adapter's own checks)
-     * or env.
+     * [afterPlanFailure]); `null` for any other error (a stream's error event, the adapter's own
+     * checks) or env.
      */
     fun statusOf(error: ModelError): Int? = record?.statuses?.get(error)
 
@@ -319,6 +319,33 @@ internal class AdapterEnv(
         return secret.takeIf { it.value.isNotEmpty() }?.also { record?.secrets?.add(it.value) }
     }
 
+    /**
+     * What a ChatGPT plan request does after the HTTP [failure] of a request that sent [sent], as
+     * [PlanErrors.fromHttp] classifies it ([redactor] masks what the body echoes): the fresh secret
+     * to send once more, when the failure is worth one ([PlanFailure.renewsToken]) and [renewed]
+     * says this request has not had one yet; else the failure's error is thrown. A [ModelError]
+     * the renewal throws keeps the refused request's diagnostic when it has none of its own, so
+     * the user can still report the reply that caused it.
+     */
+    suspend fun afterPlanFailure(
+        credential: Credential,
+        sent: SecretValue?,
+        failure: HttpFailure,
+        redactor: Redactor,
+        renewed: Boolean,
+    ): SecretValue? {
+        val classified = PlanErrors.fromHttp(failure, clock.epochMillis(), redactor)
+        record?.statuses?.put(classified.error, failure.status)
+        if (renewed || !classified.renewsToken) throw classified.error
+        return try {
+            secret(credential, rejected = sent)
+        } catch (renewal: ModelError) {
+            // The renewal ends the request: what the refused reply said is all there is to report.
+            renewal.diagnostic = renewal.diagnostic ?: classified.error.diagnostic
+            throw renewal
+        }
+    }
+
     /** A JSON POST to [url] with the profile's [headers] and a bearer [secret]. */
     fun post(
         url: HttpUrl,
@@ -357,18 +384,6 @@ internal class AdapterEnv(
                 clock.epochMillis(),
                 redactor,
             ).also { record?.statuses?.put(it, failure.status) }
-
-    /**
-     * A ChatGPT plan's HTTP failure ([PlanErrors.fromHttp]): its error, and whether one fresh
-     * token may help; [redactor] masks what the body echoes.
-     */
-    fun planError(
-        failure: HttpFailure,
-        redactor: Redactor,
-    ): PlanFailure =
-        PlanErrors
-            .fromHttp(failure, clock.epochMillis(), redactor)
-            .also { record?.statuses?.put(it.error, failure.status) }
 }
 
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

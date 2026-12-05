@@ -66,10 +66,8 @@ public class ResponsesModel internal constructor(
             val failure = (exchange as Exchange.Failed).failure
             if (!plan) throw env.error(failure, plan = false, redactor)
             // Classified first: only a refused token is worth a fresh one, and only once.
-            val classified = env.planError(failure, redactor)
-            if (refreshed || !classified.renewsToken) throw classified.error
+            secret = env.afterPlanFailure(profile.credential, secret, failure, redactor, refreshed)
             refreshed = true
-            secret = env.secret(profile.credential, rejected = secret)
             redactor = redactor.with(secret?.value)
         }
     }
