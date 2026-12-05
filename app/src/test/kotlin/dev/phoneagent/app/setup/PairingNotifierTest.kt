@@ -300,6 +300,16 @@ class PairingNotifierTest {
     }
 
     @Test
+    fun `a reply has only the next notice posted again, and the same one after it is not`() {
+        val first = asked()
+        notifier.replied()
+        val again = asked()
+        assertNotSame(first, again)
+        notifier.ask(problem = null, invalid = false)
+        assertSame(again, shown())
+    }
+
+    @Test
     fun `withdrawn, it is gone, and the next notice is posted`() {
         asked()
         notifier.withdraw()
