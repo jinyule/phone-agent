@@ -17,6 +17,10 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // SettingsWritersTest compares the settings writers with detekt's list of them.
+    val detektConfig = "../../config/detekt/detekt.yml"
+    inputs.file(detektConfig).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("phoneagent.detektConfig", detektConfig)
 }
 
 gradlePlugin {

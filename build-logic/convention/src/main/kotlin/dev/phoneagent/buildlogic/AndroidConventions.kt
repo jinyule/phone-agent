@@ -22,8 +22,8 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
  * Android application (`:app`): Compose, version from gradle.properties, strict lint, and unit
  * tests for every build type: AGP only creates them for the tested one (debug) by default. The
  * release ones run only the release checks ([runOnlyReleaseChecksOnRelease]). Each variant's
- * classes are checked against [APP_CLASS_BOUNDARIES], and the sources are Kotlin only
- * ([verifyKotlinOnly]).
+ * classes are checked against [APP_CLASS_BOUNDARIES] and, with the project modules they link, for
+ * settings writers ([verifySettingsWriters]); the sources are Kotlin only ([verifyKotlinOnly]).
  */
 class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
@@ -52,7 +52,10 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 beforeVariants { variant ->
                     variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
                 }
-                onVariants { variant -> verifyClassBoundaries(variant) }
+                onVariants { variant ->
+                    verifyClassBoundaries(variant)
+                    verifySettingsWriters(variant)
+                }
             }
             configureKotlinAndroid(explicitApi = false)
             configureRobolectricJvm()

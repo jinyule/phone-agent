@@ -59,12 +59,16 @@ WP15 分三段交付：
      - 换一个 Wi-Fi 连接，或者用户按"重试"，才允许再写；
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里（D13）。**
-   - `Settings` 上全部公开的静态写入口用 detekt 的 ForbiddenMethodCall 禁掉：`Settings.Secure.put*`、`Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、`Settings.Secure.setLocationProviderEnabled`；只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - 门禁是编译后的 class 检查：`verify<Variant>SettingsWriters`（在 `check` 里）读 App 每个 variant 编出来的 class，以及链进 App 的项目模块（`:core`、`:privileged`）的 class，看常量池里的方法引用（Methodref、InterfaceMethodref）。指向下面方法表任何一项的就拒绝；经扫描范围里的子类去调，也按父类算。只放过 `AndroidSecureSettings` 和它的嵌套类、合成类（`$`），同一个包里的其他类不放过。第三方库不扫。Java 源文件、`@Suppress` 都绕不过它。
+   - detekt 的 ForbiddenMethodCall（`secureSettings`）用同一张方法表，是写代码时的早提示；build-logic 的测试断言两份一致。`@Suppress` 只压得住 detekt，压不住门禁。方法表：`Settings` 上全部公开的静态写入口：`Settings.Secure.put*`、`Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、`Settings.Secure.setLocationProviderEnabled`；只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
      - `Settings.System` 也禁：App 拿到 WRITE_SECURE_SETTINGS 以后，写 system 表不用再另外授权；App 自己用不到它。
      - 三张表共同的父类 `Settings.NameValueTable` 有一个 protected 的静态 `putString`，按 URI 写任何一张表，子类里就能调到，一起禁掉。它只属于设置，按名字禁不会误伤别的 provider。
    - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。
-   - detekt 只读 Kotlin，所以 app 不许有 Java 源文件：`:app:verifyKotlinOnly`（在 `check` 里）拒绝 `app/src` 下任何 `.java`。AIDL 生成的 Java 在 `build` 下，不受影响。
-   - 已知缺口：通用的 provider 方法（`insert`、`update`、`delete`、`bulkInsert`、`applyBatch`，`ContentResolver` 和 `ContentProviderClient` 上的都算）没禁。规则按方法名匹配，分不出写的是不是设置的 URI。运行时按名字的调用（反射、JNI）也拦不住。这两类只能靠评审。
+   - detekt 只读 Kotlin，为了让早提示也看得到，app 不许有 Java 源文件：`:app:verifyKotlinOnly`（在 `check` 里）拒绝 `app/src` 下任何 `.java`。AIDL 生成的 Java 在 `build` 下，不受影响。
+   - 已知缺口，只能靠评审：
+     - 通用的 provider 方法（`insert`、`update`、`delete`、`bulkInsert`、`applyBatch`，`ContentResolver` 和 `ContentProviderClient` 上的都算）没禁。检查按类和方法名匹配，分不出写的是不是设置的 URI；
+     - 运行时按名字的调用（反射、JNI）；
+     - 第三方库：它们的 class 不扫，经库里的子类（比如库里继承 `ContentResolver` 的类）去调也认不出。
    - `APP_CLASS_BOUNDARIES` 规定：
      - `app.setup` 可以引用 `app.adb`，但不直接引用 `core.adb`；
      - 来自 `app.setup` 及其子包以外的引用，只能是设置的界面（`ui.setup`）、`MainActivity`，以及之后登记的启动点；
