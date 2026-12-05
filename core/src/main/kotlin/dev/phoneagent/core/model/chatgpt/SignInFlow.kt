@@ -6,7 +6,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.security.SecureRandom
@@ -143,12 +142,15 @@ internal class SignInFlow(
         }
     }
 
-    /** Exchange, check and commit in [work]; the caller only waits, and its cancel stops the commit ([CommitClaim]). */
+    /**
+     * Exchange, check and commit in [work]; the caller only waits, and its cancel stops the commit
+     * ([CommitClaim]). A caller whose context has no Job cannot cancel, so nothing stops its commit.
+     */
     private suspend fun exchanged(
         attempt: Attempt,
         callback: Callback,
     ): Attempted {
-        val claim = CommitClaim(currentCoroutineContext().job)
+        val claim = CommitClaim(currentCoroutineContext()[Job] ?: Job())
         val result = work.async { finished(attempt, callback, claim) }.await()
         return Attempted(result, callback.clientId.takeIf { attempt.mode !is SignInMode.Again && !result.signedIn })
     }

@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.security.SecureRandom
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.startCoroutine
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -569,6 +571,21 @@ class SignInFlowTest {
             assertEquals("test-access-1", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
             assertEquals(emptyList<String>(), tokens.revoked)
             assertEquals("test-access-1", sessions.secret(ref, null).value)
+        }
+
+    @Test
+    fun `a caller whose context has no job still signs in`() =
+        runTest {
+            tokens.exchangeReplies += { grant() }
+            val flow = flow()
+            var outcome: Result<SignInResult>? = null
+            // Started by hand: the caller's context has a dispatcher and no Job.
+            suspend { flow.signIn().result }
+                .startCoroutine(Continuation(StandardTestDispatcher(testScheduler)) { outcome = it })
+            runCurrent()
+            assertEquals(Result.success(SignInResult.SIGNED_IN), outcome)
+            assertEquals("test-access-1", (vault.record(ref) as SessionRecord.SignedIn).tokens.accessToken)
+            assertEquals(emptyList<String>(), tokens.revoked)
         }
 
     @Test
