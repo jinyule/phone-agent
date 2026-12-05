@@ -21,18 +21,33 @@ import androidx.core.net.toUri
 internal class BrowserPages(
     private val context: Context,
 ) {
-    /** What this phone has: its browsers, the default one, and which of them support Custom Tabs. */
+    /**
+     * What this phone has: its browsers, the default one, and which of them support Custom Tabs. A
+     * browser opens `http` links as well as `https` ones, as the system's browser role requires: an
+     * app that opens only `https` links is no browser, even when it is the only one there.
+     */
     fun facts(): BrowserFacts {
         val packages = context.packageManager
-        val default = packages.resolveActivity(browse(), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        val browsers =
-            packages
-                .queryIntentActivities(browse(), PackageManager.MATCH_ALL)
-                .map { it.activityInfo.packageName }
-                .distinct()
+        val default = defaultFor(packages, HTTPS)?.takeIf { it == defaultFor(packages, HTTP) }
+        val httpHandlers = handlersOf(packages, HTTP).toHashSet()
+        val browsers = handlersOf(packages, HTTPS).filter { it in httpHandlers }
         val customTabs = browsers.filterTo(HashSet()) { hasCustomTabs(packages, it) }
         return BrowserFacts(default, browsers, customTabs)
     }
+
+    private fun defaultFor(
+        packages: PackageManager,
+        scheme: String,
+    ): String? = packages.resolveActivity(browse(scheme), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+
+    private fun handlersOf(
+        packages: PackageManager,
+        scheme: String,
+    ): List<String> =
+        packages
+            .queryIntentActivities(browse(scheme), PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName }
+            .distinct()
 
     /** Opens [page] from [activity] on the route [facts] give; see [OpenResult]. */
     fun open(
@@ -100,9 +115,9 @@ internal class BrowserPages(
 /**
  * What [BrowserPages.facts] found.
  *
- * @property default the package `https` links open in without asking, or `null`; when the user has
- *   chosen none, this is the system's chooser, which is no browser.
- * @property browsers the packages that open any `https` link.
+ * @property default the package `https` and `http` links both open in without asking, or `null`;
+ *   when the user has chosen none, this is the system's chooser, which is no browser.
+ * @property browsers the packages that open any `https` link and any `http` link.
  * @property customTabs the [browsers] with a Custom Tabs service.
  */
 internal class BrowserFacts(
@@ -164,9 +179,13 @@ internal enum class OpenResult {
 }
 
 /**
- * Any `https` link: what a browser opens and an app that claims only its own site does not.
+ * Any link of [scheme]: what a browser opens and an app that claims only its own site does not.
  * Resolving the page itself would let such an app count as a browser for that page.
  */
-private fun browse(): Intent = Intent(Intent.ACTION_VIEW, "https://".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+private fun browse(scheme: String): Intent =
+    Intent(Intent.ACTION_VIEW, "$scheme://".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+
+private const val HTTPS = "https"
+private const val HTTP = "http"
 
 private const val TAG = "PhoneAgentBrowser"

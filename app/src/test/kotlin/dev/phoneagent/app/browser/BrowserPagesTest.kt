@@ -135,6 +135,38 @@ class BrowserPagesTest {
     }
 
     @Test
+    fun aSoleAppThatOpensOnlyHttpsLinksIsNoBrowserAndGetsNothing() {
+        // No browser role: the system's browser role asks for http links too.
+        linkHandler(HTTPS_ONLY, "https")
+
+        assertEquals(OpenResult.NO_BROWSER, BrowserPages(app).open(activity, PAGE))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aSoleAppThatOpensHttpAndHttpsLinksIsTheBrowser() {
+        // On a phone it holds the browser role as its only candidate.
+        linkHandler(WEB, "http", "https")
+
+        assertEquals(OpenResult.OPENED, BrowserPages(app).open(activity, PAGE))
+        assertEquals(WEB, shadowOf(activity).nextStartedActivity?.`package`)
+    }
+
+    @Test
+    fun aBrowserThatHttpLinksDoNotOpenInIsNoDefault() {
+        // Registered first, so http links resolve to it and https links to the only browser.
+        linkHandler(HTTP_ONLY, "http")
+        browser(FIREFOX, customTabs = false)
+
+        val facts = BrowserPages(app).facts()
+
+        assertEquals(listOf(FIREFOX), facts.browsers)
+        assertNull(facts.default)
+        assertEquals(OpenResult.NO_DEFAULT_BROWSER, BrowserPages(app).open(activity, PAGE))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
     fun aCustomTabIsSentToTheDefaultBrowserOnly() {
         browser(CHROME, customTabs = true)
 
@@ -233,6 +265,24 @@ class BrowserPagesTest {
         }
     }
 
+    /** An app whose links filter takes [schemes] for any host, and links start it. */
+    private fun linkHandler(
+        pkg: String,
+        vararg schemes: String,
+    ) {
+        val packages = shadowOf(app.packageManager)
+        val component = ComponentName(pkg, "$pkg.Links")
+        packages.addActivityIfNotPresent(component)
+        packages.addIntentFilterForActivity(
+            component,
+            IntentFilter(Intent.ACTION_VIEW).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                schemes.forEach(::addDataScheme)
+            },
+        )
+    }
+
     private fun appLink(
         pkg: String,
         host: String,
@@ -268,6 +318,9 @@ class BrowserPagesTest {
         const val CHROME = "com.android.chrome"
         const val FIREFOX = "org.mozilla.firefox"
         const val RESOLVER = "android"
+        const val WEB = "com.example.web"
+        const val HTTPS_ONLY = "com.example.securelinks"
+        const val HTTP_ONLY = "com.example.plainlinks"
         const val TOKEN = "page-marker-7c1e"
         val PAGE: Uri = Uri.parse("https://auth.example.test/authorize?state=$TOKEN")
     }
