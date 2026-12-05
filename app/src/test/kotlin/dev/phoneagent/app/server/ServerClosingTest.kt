@@ -44,6 +44,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -390,6 +391,26 @@ class ServerClosingTest {
                 assertTrue("answered as its server closed", answer.isCompleted)
                 assertEquals(texts.notRun, answer.await().text())
                 assertEquals("the queued call never ran", 1, observed)
+            } finally {
+                release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun turnedOffWithATaskThatDoesNotEndInTimeTheSlotIsServedNothingAllTheSame() =
+        runTest(timeout = 20.seconds) {
+            val serving = serving()
+            try {
+                runCurrent()
+                holding(served())
+                store.save(ToolServerSettings(enabled = false))
+                runCurrent()
+                assertNotNull("served while its task ends", slot.served)
+                advanceTimeBy(SHUTDOWN_MS + 1)
+                runCurrent()
+                assertFalse("closed", hub.settling.value)
+                assertNull("the task left behind, the slot is served nothing", slot.served)
             } finally {
                 release.complete(Unit)
                 serving.cancelAndJoin()
