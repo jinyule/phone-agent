@@ -62,6 +62,9 @@ internal object BoundsProbe {
     /** The bound on all steps counted reading the empty screen: [POINT_TOUCHES] and the two points. */
     private const val EMPTY_TOTAL = 7L
 
+    /** What a call refused at the snapshot check says. */
+    private const val STALE = "call.stale_screen"
+
     /**
      * The bound on all steps counted reading a readable screen of `n` elements and OCR lines in
      * [drive] (policy-rules.md §8): with at most six touches whose texts are gathered and
@@ -391,8 +394,10 @@ internal object BoundsProbe {
 
     /**
      * Every public read of [s]: the lexicon on every element and every kind of call at every
-     * level. Returns how many touches the hard rules may gather the texts of: a tap on each ref,
-     * the tap and the swipe at [TOUCHED], and Enter (typing with submit presses the same control).
+     * level, each on [s] as its current snapshot, so none stops at the snapshot check
+     * (`call.stale_screen`) before the hard rules, the hand-offs and the card are read. Returns
+     * how many touches the hard rules may gather the texts of: a tap on each ref, the tap and the
+     * swipe at [TOUCHED], and Enter (typing with submit presses the same control).
      */
     private fun drive(s: ScreenSnapshot): Int {
         val policy = Fx.rules()
@@ -407,8 +412,8 @@ internal object BoundsProbe {
                 )
             } +
                 listOf(
-                    call("phone_tap", "x" to TOUCHED[0].x, "y" to TOUCHED[0].y),
-                    call("phone_type", "text" to "你好", "submit" to true),
+                    call("phone_tap", "screen" to s.id.value, "x" to TOUCHED[0].x, "y" to TOUCHED[0].y),
+                    call("phone_type", "screen" to s.id.value, "text" to "你好", "submit" to true),
                     call("phone_key", "key" to "enter"),
                     call(
                         "phone_swipe",
@@ -425,6 +430,7 @@ internal object BoundsProbe {
                 val intent = policy.resolver.resolve(c, RiskClass.WRITE, s)
                 val ctx = Fx.ctx(level, s)
                 val verdict = policy.engine.evaluate(c, intent, ctx)
+                check((verdict as? Verdict.Refuse)?.reason != STALE) { "${c.name} stopped at the snapshot check" }
                 if (verdict is Verdict.Confirm) policy.engine.evaluate(c, intent, ctx.copy(approved = verdict.card))
             }
         }
