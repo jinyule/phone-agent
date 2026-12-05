@@ -7,6 +7,7 @@ import dev.phoneagent.core.model.SecretValue
 import dev.phoneagent.core.model.openai.Kit.assertBearer
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueError
+import dev.phoneagent.core.model.openai.Kit.enqueueSse
 import dev.phoneagent.core.model.openai.Kit.next
 import dev.phoneagent.core.model.openai.Kit.send
 import kotlinx.coroutines.test.runTest
@@ -59,13 +60,18 @@ class SecretBytesTest {
                     "plan-t" + Char(0xF6) + "ken",
                 )
             for (token in refused) {
+                // Each call has its reply waiting: an adapter that sends anyway gets an answer and
+                // returns, so the assertions below see it instead of a test that never ends.
+                server.enqueue(MockResponse.Builder().body("""{"models":[]}""").build())
                 assertThrows<ModelError.SignInExpired>("listing, ${token.length}") {
                     adapters(Keys(token)).probe().listModels(profile())
                 }
+                server.enqueueSse(COMPLETED)
                 val model = adapters(Keys(token)).unprobed(profile(), Kit.MODEL, Kit.capabilities(), Kit.blobs())
                 assertThrows<ModelError.SignInExpired>("inference, ${token.length}") {
                     model.send(Kit.request())
                 }
+                server.enqueue(MockResponse.Builder().body("""{"models":[{"slug":"m","visibility":"list"}]}""").build())
                 val trial = adapters(Keys(token)).probe().testAndSave(profile(), Kit.MODEL, Kit.capabilities())
                 assertEquals(
                     ProbeResult.Failed(ProbeStep.LIST_MODELS, ModelError.SignInExpired().kind, "sign-in expired"),
@@ -87,4 +93,9 @@ class SecretBytesTest {
             adapters(Keys("   ")).probe().listModels(profile(Kit.KEY))
             assertNull(server.next().headers["Authorization"])
         }
+
+    private companion object {
+        val COMPLETED =
+            Kit.sse("{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}")
+    }
 }
