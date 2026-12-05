@@ -107,9 +107,10 @@ class HelperScreenSystemTest {
                 HelperStart.IN_USE_BY_AGENT to StartResult.Refused("another task is using this app"),
                 HelperStart.TASK_ELSEWHERE to
                     StartResult.Refused(
-                        "this app is already open, or may be, on the user's screen or in their recent apps, " +
-                            "and it runs in one place only, so it cannot be opened in the background; " +
-                            "ask the user (ask_user) to close it there first",
+                        "this page of the app reuses its one task, which may be open outside the background display " +
+                            "(on the user's screen or in their recent apps), so it was not opened here; " +
+                            "ask the user (ask_user) to close the app there if they have it open, " +
+                            "or hand this step to them (hand_to_user)",
                     ),
                 HelperStart.NOT_FOUND to StartResult.NotFound,
                 HelperStart.LOCKED to

@@ -59,7 +59,9 @@ public object StartResult {
      * may have (a task list read at its limit). The system would move that task, the user's, onto
      * the agent display and clear what is above the activity; nothing was done, not even a
      * force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`) when the
-     * app's task may be elsewhere.
+     * app's task may be elsewhere. The app's task on another agent display is [IN_USE_BY_AGENT]
+     * only when the read shows it; from a read at its limit it may be among the rows left out, and
+     * the answer is this code.
      */
     public const val TASK_ELSEWHERE: Int = 8
 }
