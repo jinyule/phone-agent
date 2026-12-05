@@ -114,11 +114,11 @@ class ComputerTaskTest {
             phone.resumeFailure = SessionBusyException("the run before still writes the log")
             tasks.send("go on")
             runCurrent()
-            assertEquals(listOf("go on"), tasks.view.value.unsent)
+            assertEquals(listOf("go on"), tasks.view.value.unsent.commands)
 
             assertTrue(tasks.claim())
             assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
-            assertEquals(listOf("go on"), tasks.view.value.unsent)
+            assertEquals(listOf("go on"), tasks.view.value.unsent.commands)
             assertEquals(listOf("go on"), tasks.takeUnsent())
         }
 

@@ -84,8 +84,8 @@ class TaskStartQuestionTest {
             runCurrent()
 
             assertEquals(emptyList<FakeTask>(), made)
-            assertEquals(TaskView(unsent = listOf("a")), cancelled)
-            assertEquals("kept until the composer takes it", listOf("a"), tasks.view.value.unsent)
+            assertEquals(TaskView(unsent = Unsent(listOf("a"), given = 1)), cancelled)
+            assertEquals("kept until the composer takes it", listOf("a"), tasks.view.value.unsent.commands)
             assertEquals(listOf("a"), tasks.takeUnsent())
             assertEquals("taken once", emptyList<String>(), tasks.takeUnsent())
             assertEquals(
@@ -107,7 +107,7 @@ class TaskStartQuestionTest {
             runCurrent()
 
             assertEquals(emptyList<FakeTask>(), made)
-            assertEquals(TaskView(unsent = listOf("a")), tasks.view.value)
+            assertEquals(TaskView(unsent = Unsent(listOf("a"), given = 1)), tasks.view.value)
         }
 
     @Test
@@ -138,7 +138,7 @@ class TaskStartQuestionTest {
             assertNull("not asked yet", beforeStop.question)
             assertEquals(
                 "no question left to answer; the command comes back",
-                TaskView(unsent = listOf("a")),
+                TaskView(unsent = Unsent(listOf("a"), given = 1)),
                 afterStop,
             )
             assertEquals("the next start asks", ask, next?.ask)
@@ -171,7 +171,7 @@ class TaskStartQuestionTest {
             runCurrent()
 
             assertEquals("b goes to the next task", listOf(listOf("b")), made.map { it.run.followups })
-            assertEquals("a, whose start the stop cancelled, comes back", listOf("a"), tasks.view.value.unsent)
+            assertEquals("a, whose start the stop cancelled, comes back", listOf("a"), tasks.view.value.unsent.commands)
         }
 
     @Test

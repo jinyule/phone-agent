@@ -113,6 +113,25 @@ internal enum class TaskProblem {
 }
 
 /**
+ * Commands given back for the composer.
+ *
+ * @property commands the commands, oldest first.
+ * @property given how many commands were given back so far, those taken included; it only grows,
+ *   so a command given back after the composer took the commands before is told apart from them,
+ *   also when the commands are equal to those taken.
+ */
+internal data class Unsent(
+    val commands: List<String> = emptyList(),
+    val given: Long = 0,
+) {
+    /** These with [command] given back after them. */
+    operator fun plus(command: String): Unsent = Unsent(commands + command, given + 1)
+
+    /** These taken: no commands, and the count kept. */
+    fun taken(): Unsent = copy(commands = emptyList())
+}
+
+/**
  * What the chat shows and what keeps the task's service up.
  *
  * @property chat the current task, `null` before its first command.
@@ -132,9 +151,9 @@ internal enum class TaskProblem {
  * @property origin who opened the task.
  * @property working for a computer's task, whether it has a call queued or running
  *   ([ExternalTasks.working]).
- * @property unsent commands given back for the composer, oldest first: one the next run could not
- *   take because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one
- *   whose start was cancelled (by the user at its question, or by a stop); kept, also across
+ * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
+ *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one whose
+ *   start was cancelled (by the user at its question, or by a stop); kept, also across
  *   [TaskController.newTask] and a computer's task taking the slot, until
  *   [TaskController.takeUnsent] takes them, once.
  */
@@ -150,7 +169,7 @@ internal data class TaskView(
     val displayLost: Boolean = false,
     val origin: TaskOrigin = TaskOrigin.CHAT,
     val working: Boolean = false,
-    val unsent: List<String> = emptyList(),
+    val unsent: Unsent = Unsent(),
 ) {
     /**
      * Whether the task has work: a command on its way, a turn open (not one a stopped run left
@@ -325,8 +344,9 @@ internal class TaskController(
                         givenBack = true
                     }
                 } finally {
-                    val back = if (givenBack) listOf(command) else emptyList()
-                    current.update { it.copy(queued = it.queued - 1, unsent = it.unsent + back) }
+                    current.update {
+                        it.copy(queued = it.queued - 1, unsent = if (givenBack) it.unsent + command else it.unsent)
+                    }
                 }
             }
         }
@@ -339,7 +359,7 @@ internal class TaskController(
     ): Boolean = questions.answer(id, option)
 
     /** Takes the commands given back ([TaskView.unsent]), for the composer to show again; once. */
-    fun takeUnsent(): List<String> = current.getAndUpdate { it.copy(unsent = emptyList()) }.unsent
+    fun takeUnsent(): List<String> = current.getAndUpdate { it.copy(unsent = it.unsent.taken()) }.unsent.commands
 
     /** Answers prompt [id] with [reply]; `false` when the prompt no longer takes it. */
     fun answer(

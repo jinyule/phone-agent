@@ -127,7 +127,7 @@ class TaskControllerLogBusyTest {
             runCurrent()
             val refused = tasks.view.value
             assertEquals(TaskProblem.STILL_SAVING, refused.problem)
-            assertEquals(listOf("go on"), refused.unsent)
+            assertEquals(listOf("go on"), refused.unsent.commands)
             assertFalse("the command given back is no work", refused.busy)
             assertEquals(Phase.Stopped(StopCause.USER), refused.chat?.phase)
 
@@ -135,7 +135,7 @@ class TaskControllerLogBusyTest {
             runCurrent()
             val back = tasks.takeUnsent()
             assertEquals(listOf("go on"), back)
-            assertEquals(emptyList<String>(), tasks.view.value.unsent)
+            assertEquals(emptyList<String>(), tasks.view.value.unsent.commands)
             tasks.send(back.single())
             runCurrent()
             assertNull(tasks.view.value.problem)
@@ -153,7 +153,7 @@ class TaskControllerLogBusyTest {
             tasks.send("one")
             tasks.send("two")
             runCurrent()
-            assertEquals(listOf("one", "two"), tasks.view.value.unsent)
+            assertEquals(listOf("one", "two"), tasks.view.value.unsent.commands)
             tasks.newTask()
             runCurrent()
             assertNull("the new task shows no chat yet", tasks.view.value.chat)

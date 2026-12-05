@@ -275,7 +275,9 @@ private fun Composer(
     actions: ChatActions,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(view.unsent) {
+    // Keyed by the count given back, not the commands: one given back as the composer takes an equal
+    // list leaves the commands as they were, and the composer must take it too.
+    LaunchedEffect(view.unsent.given) {
         val back = actions.takeUnsent()
         if (back.isNotEmpty()) text = (back + text).filter { it.isNotBlank() }.joinToString("\n")
     }

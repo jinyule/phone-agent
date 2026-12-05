@@ -28,14 +28,20 @@ import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Commands given back go into the composer once, oldest first, before what was typed there
@@ -71,15 +77,15 @@ class ChatGiveBackTest {
     @After
     fun cancel() = scope.cancel()
 
-    private fun showChat() =
+    private fun showChat(actions: ChatActions = chat) =
         compose.setContent {
             val view by tasks.view.collectAsState()
-            if (showing) ChatScreen(view, chat, onModels = {})
+            if (showing) ChatScreen(view, actions, onModels = {})
         }
 
-    /** Shows the chat on a task whose first run took a command and stopped. */
-    private fun showStoppedTask() {
-        showChat()
+    /** Shows the chat, acting through [actions], on a task whose first run took a command and stopped. */
+    private fun showStoppedTask(actions: ChatActions = chat) {
+        showChat(actions)
         chat.send("open settings")
         settle()
         task.run.phase.value = Phase.Stopped(StopCause.USER)
@@ -119,7 +125,7 @@ class ChatGiveBackTest {
         settle()
         assertEquals("go on", typed())
         compose.onNodeWithText(context.getString(R.string.task_problem_still_saving)).assertExists()
-        assertEquals("the composer took it", emptyList<String>(), tasks.view.value.unsent)
+        assertEquals("the composer took it", emptyList<String>(), tasks.view.value.unsent.commands)
 
         task.resumeFailure = null
         compose.onNodeWithTag(ChatTags.SEND).performClick()
@@ -147,7 +153,7 @@ class ChatGiveBackTest {
         showChat()
         cancelledAtItsQuestion("open settings")
         assertEquals("open settings", typed())
-        assertEquals("the composer took it", emptyList<String>(), tasks.view.value.unsent)
+        assertEquals("the composer took it", emptyList<String>(), tasks.view.value.unsent.commands)
     }
 
     @Test
@@ -168,12 +174,12 @@ class ChatGiveBackTest {
         settle()
         task.resumeFailure = null
         cancelledAtItsQuestion("two")
-        assertEquals("both wait for the composer", listOf("one", "two"), tasks.view.value.unsent)
+        assertEquals("both wait for the composer", listOf("one", "two"), tasks.view.value.unsent.commands)
 
         showing = true
         settle()
         assertEquals("one\ntwo", typed())
-        assertEquals(emptyList<String>(), tasks.view.value.unsent)
+        assertEquals(emptyList<String>(), tasks.view.value.unsent.commands)
     }
 
     @Test
@@ -187,4 +193,92 @@ class ChatGiveBackTest {
         settle()
         assertEquals("", typed())
     }
+
+    @Test
+    fun aCommandGivenBackAsTheComposerTakesAnEqualOneComesBackToo() {
+        var onTake: (() -> Unit)? = null
+        val taking =
+            object : ChatActions by chat {
+                override fun takeUnsent(): List<String> =
+                    chat.takeUnsent().also { taken ->
+                        val hook = onTake.takeIf { taken.isNotEmpty() }
+                        onTake = null
+                        hook?.invoke()
+                    }
+            }
+        showStoppedTask(taking)
+        chat.send("retry")
+        scheduler.runCurrent()
+        val resumeGate = CompletableDeferred<Unit>()
+        task.resumeGate = resumeGate
+        chat.send("retry")
+        scheduler.runCurrent()
+        // The second is given back while the composer takes the first, before the chat is composed
+        // again: the queue holds a list equal to the one just taken.
+        onTake = {
+            resumeGate.complete(Unit)
+            scheduler.runCurrent()
+        }
+        compose.waitForIdle()
+        assertEquals("retry\nretry", typed())
+        assertEquals(emptyList<String>(), tasks.view.value.unsent.commands)
+    }
+
+    @Test
+    fun commandsGivenBackWhileAnotherThreadTakesThemAreEachTakenOnceInOrder() {
+        val runs = FakeTask()
+        val own = Executors.newSingleThreadExecutor()
+        val ownScope = CoroutineScope(own.asCoroutineDispatcher() + Job())
+        val controller = TaskController(ownScope) { runs.started }
+        val reader = Executors.newSingleThreadExecutor()
+        try {
+            own.submit { controller.send("open settings") }.get(HANG_MS, TimeUnit.MILLISECONDS)
+            awaitTrue("the first run took the command") { runs.run.followups.isNotEmpty() }
+            runs.run.phase.value = Phase.Stopped(StopCause.USER)
+            val view = controller.view
+            awaitTrue("the run shown stopped") { view.value.chat?.phase is Phase.Stopped }
+            runs.resumeFailure = SessionBusyException("the run before still writes the log")
+
+            val taken = CopyOnWriteArrayList<String>()
+            val done = AtomicBoolean(false)
+            val taking =
+                reader.submit {
+                    while (!done.get()) {
+                        taken += controller.takeUnsent()
+                        Thread.yield()
+                    }
+                }
+            val commands = List(COMMANDS) { "command ${it + 1}" }
+            own.submit { commands.forEach(controller::send) }.get(HANG_MS, TimeUnit.MILLISECONDS)
+            awaitTrue("every command was given back") { view.value.queued == 0 }
+            done.set(true)
+            taking.get(HANG_MS, TimeUnit.MILLISECONDS)
+            taken += controller.takeUnsent()
+            assertEquals(commands, taken)
+        } finally {
+            ownScope.cancel()
+            reader.shutdownNow()
+            own.shutdownNow()
+        }
+    }
+
+    /** Waits, no longer than a hang, until [condition] holds; fails saying [what] when it does not. */
+    private fun awaitTrue(
+        what: String,
+        condition: () -> Boolean,
+    ) {
+        val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HANG_MS)
+        while (!condition()) {
+            assertTrue("$what in time", System.nanoTime() < end)
+            Thread.sleep(POLL_MS)
+        }
+    }
 }
+
+/** Commands given back in the test of taking them from another thread. */
+private const val COMMANDS = 100
+
+/** Longer than any wait of the test that does not hang. */
+private const val HANG_MS = 10_000L
+
+private const val POLL_MS = 5L
