@@ -53,9 +53,10 @@ abstract class VerifyKotlinOnlyTask : DefaultTask() {
 internal fun Project.javaSources(): ConfigurableFileTree = fileTree("src") { include("**/*.java") }
 
 /**
- * `verifyKotlinOnly` (part of `check`): `:app` has no Java sources ([javaSources]). detekt reads only
- * Kotlin, so a Java file would escape its rules, `ForbiddenMethodCall/secureSettings` among them:
- * only `SecureSettings.kt` may write settings.
+ * `verifyKotlinOnly` (part of `check`): the project has no Java sources ([javaSources]). Applied to
+ * `:app` and to `:privileged`, which is linked into the app and runs in its process. detekt reads
+ * only Kotlin, so a Java file would escape its rules, `ForbiddenMethodCall/secureSettings` among
+ * them: only `SecureSettings.kt` may write settings.
  */
 internal fun Project.verifyKotlinOnly() {
     val verify =

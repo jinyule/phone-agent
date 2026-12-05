@@ -56,15 +56,22 @@ style:
   # ContentResolver and on a ContentProviderClient, for any authority. This rule is the early
   # warning; the gate is :app:verify<Variant>SettingsWriters, which reads the compiled classes of
   # the app and of the project modules linked into it for the same methods (build-logic keeps the
-  # two lists equal). A @Suppress silences this rule, not the gate. detekt reads only Kotlin:
-  # :app:verifyKotlinOnly rejects any Java source under app/src. Known gaps of both: the generic
-  # provider methods (insert, update, delete, bulkInsert, applyBatch, on either), as a method's
-  # name cannot tell a settings URI from another provider's; a call made by name at run time
-  # (reflection, JNI); and third-party libraries (ADR 2026-11-14-onboarding, decision 3).
+  # two lists equal). A @Suppress silences this rule, not the gate. It reads the app's sources and
+  # privileged's main ones: that module is linked into the app and runs in its process. detekt
+  # reads only Kotlin: verifyKotlinOnly rejects any Java source under app/src and privileged/src.
+  # Known gaps of both: the generic provider methods (insert, update, delete, bulkInsert,
+  # applyBatch, on either), as a method's name cannot tell a settings URI from another provider's;
+  # a call made by name at run time (reflection, JNI); and third-party libraries (ADR
+  # 2026-11-14-onboarding, decision 3).
   # canary/expected-rules.txt lists each method on its own.
   ForbiddenMethodCall/secureSettings:
     active: true
-    includes: ['**/app/src/main/**', '**/app/src/debug/**', '**/app/src/release/**', '**/config/detekt/canary/**']
+    includes:
+      - '**/app/src/main/**'
+      - '**/app/src/debug/**'
+      - '**/app/src/release/**'
+      - '**/privileged/src/main/**'
+      - '**/config/detekt/canary/**'
     excludes: ['**/app/src/main/kotlin/dev/phoneagent/app/setup/SecureSettings.kt']
     methods:
       - value: 'android.provider.Settings.Secure.putString'

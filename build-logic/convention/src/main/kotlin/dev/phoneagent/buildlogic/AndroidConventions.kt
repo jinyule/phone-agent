@@ -87,7 +87,10 @@ private fun Project.runOnlyReleaseChecksOnRelease() {
 
 private const val RELEASE_UNIT_TESTS = "testReleaseUnitTest"
 
-/** Android library (`:privileged`): explicit API like `:core`, strict lint. */
+/**
+ * Android library (`:privileged`): explicit API like `:core`, strict lint. Its code is linked into
+ * the app and runs with the app's grants, so its sources are Kotlin only too ([verifyKotlinOnly]).
+ */
 class AndroidLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit =
         with(target) {
@@ -102,6 +105,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             configureKotlinAndroid(explicitApi = true)
             configureRobolectricJvm()
             resolveModuleJavaInDetekt()
+            verifyKotlinOnly()
         }
 }
 
