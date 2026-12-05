@@ -81,9 +81,11 @@ internal object LaunchGate {
      * This display's task is the target's own only when it was started with the activity and not
      * as a document ([TaskRow.document] false): the system skips a document task whose data the
      * start does not have, and the task list does not show the data. It also skips a task whose
-     * top activity is finishing, one with a voice session, and one of another activity type; the
-     * task list does not show these either, so for that moment a task elsewhere may still be
-     * taken. They last only while this display's task is closing or busy with a voice session.
+     * top activity is finishing and one with a voice session; the task list does not show these
+     * either, so for that moment a task elsewhere may still be taken. They last only while this
+     * display's task is closing or busy with a voice session. It skips a task of another activity
+     * type too: the list does show the top activity's type ([TaskRow.standard]), but the placement
+     * does not check it, as the task of an ordinary app on the agent display is of the standard type.
      */
     fun placement(
         read: TaskRead,

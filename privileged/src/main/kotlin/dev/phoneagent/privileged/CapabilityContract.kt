@@ -63,9 +63,10 @@ public object StartResult {
      * for it, except with `launchMode` singleInstancePerTask, which keeps that flag. The helper
      * counts every never activity all the same and refuses rather than starts it. Nothing was done,
      * not even a force-stop. Other activities get a new task instead (`FLAG_ACTIVITY_MULTIPLE_TASK`)
-     * when the app's task may be elsewhere. The app's task on another agent display is [IN_USE_BY_AGENT]
-     * only when the read shows it; from a read at its limit it may be among the rows left out, and
-     * the answer is this code.
+     * when the app's task may be elsewhere. A task on another agent display is [IN_USE_BY_AGENT] only
+     * when the read shows the app at its base or top. One known as the app's only by the activity it
+     * was started with (other apps' pages at both ends), and one left out of a read at its limit,
+     * are not: for them the answer is this code, and other activities get a new task.
      */
     public const val TASK_ELSEWHERE: Int = 8
 }
