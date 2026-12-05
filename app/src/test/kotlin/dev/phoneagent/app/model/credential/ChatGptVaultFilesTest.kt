@@ -250,6 +250,24 @@ class ChatGptVaultFilesTest {
     }
 
     @Test
+    fun aRecordInADirectoryThatCannotBeSearchedIsNotReportedDeleted() {
+        vault.store(ref, record())
+        val path = dir.toPath()
+        val before = Files.getPosixFilePermissions(path)
+        Files.setPosixFilePermissions(path, emptySet())
+        val removed =
+            try {
+                runCatching { vault.remove(ref) }
+            } finally {
+                Files.setPosixFilePermissions(path, before)
+            }
+
+        assertTrue("$removed", removed.exceptionOrNull() is IOException)
+        assertTrue("$removed", removed.exceptionOrNull()!!.message!!.contains(ref.value))
+        assertEquals(RECORD, loaded())
+    }
+
+    @Test
     fun aKeystoreThatDoesNotSealKeepsTheOldRecordAndWipesTheNewOne() {
         vault.store(ref, record())
 

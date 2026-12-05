@@ -72,10 +72,20 @@ internal class ChatGptVaultFiles(
         }
     }
 
-    /** Deletes the record under [ref]; nothing when there is none. Throws [IOException] when it stays. */
+    /**
+     * Deletes the record under [ref]; nothing when there is none. Throws [IOException] when it cannot
+     * be deleted or the directory cannot be reached, so it may still be there.
+     */
     fun remove(ref: SecretRef) {
-        val file = fileOf(ref)
-        if (!file.delete() && file.exists()) throw IOException("the sign-in record for $ref cannot be deleted")
+        val path = fileOf(ref).toPath()
+        try {
+            Files.deleteIfExists(path)
+        } catch (
+            @Suppress("SwallowedException") failed: IOException,
+        ) {
+            // Named by class only, like every failure here; the ref says which record.
+            throw IOException("the sign-in record for $ref cannot be deleted (${failed.javaClass.name})")
+        }
     }
 
     /**
