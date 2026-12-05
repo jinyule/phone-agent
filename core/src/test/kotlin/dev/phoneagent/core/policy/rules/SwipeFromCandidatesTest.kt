@@ -105,6 +105,27 @@ class SwipeFromCandidatesTest {
         )
     }
 
+    /**
+     * In the settings app a row that deletes and a toggle that sets may both take the down: the
+     * swipe deletes the row, whichever of the two is met first, and its card says so. A later,
+     * less severe candidate does not replace an earlier, more severe one.
+     */
+    @Test
+    fun `a swipe that may delete a row or set a toggle deletes the row, whichever is met first`() {
+        // The thin row is smaller than the toggle under it, so it is met first.
+        val thinRow = el("e1", "Inbox", bounds = box(301, 420, 999, 430))
+        val wideToggle = el("e2", bounds = box(290, 300, 999, 600), role = ElementRole.SWITCH)
+        // The small toggle is met first; the row also takes the down at cell 300, outside it.
+        val smallToggle = el("e2", bounds = box(301, 410, 400, 440), role = ElementRole.SWITCH)
+        val wideRow = el("e1", "Inbox", bounds = box(290, 300, 999, 600))
+        val first = screen(thinRow, wideToggle, pkg = Pages.SETTINGS).on(SurfaceKind.MAIN, main)
+        val after = screen(wideRow, smallToggle, pkg = Pages.SETTINGS).on(SurfaceKind.MAIN, main)
+        assertEquals(
+            List(2) { Triple(IntentKind.DELETE, "e1", ConfirmReason.DELETE) },
+            listOf(decide(swipe(301, 700), first), decide(swipe(301, 700), after)),
+        )
+    }
+
     @Test
     fun `when what a tap there activates is itself a row it stays the swipe's target, before a smaller row`() {
         // Two unrelated rows at the down; the larger one deletes when tapped, so a tap there is on it.
