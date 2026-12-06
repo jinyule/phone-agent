@@ -230,6 +230,36 @@ class ModelServicesTest {
     }
 
     @Test
+    fun aStoredKeyIsComparedAsItIsSentWithoutTheSpaceAroundIt() {
+        val ref = SecretRef("api-key/custom/saved")
+        val gateway = SettingsFixtures.gateway
+        val files =
+            mapOf(
+                "model" to gatewaySettings(ref, main = ModelId("model-$KEY")),
+                "address" to gatewaySettings(ref, profile = gateway.copy(baseUrl = "${gateway.baseUrl}/$KEY")),
+                "header" to gatewaySettings(ref, profile = gateway.copy(headers = mapOf("X-Team" to "team-$KEY"))),
+            )
+        services.credentials.put(ref, "  $KEY ")
+        val seen =
+            files.mapValues { (_, settings) ->
+                write(settings)
+                reload()
+            }
+        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[0]"))
+        assertEquals(files.mapValues { broken }, seen)
+    }
+
+    @Test
+    fun aStoredKeyOfOnlySpaceIsInNoFieldEvenWhereThatSpaceIsWritten() {
+        val ref = SecretRef("api-key/custom/saved")
+        val gateway = SettingsFixtures.gateway
+        val settings = gatewaySettings(ref, profile = gateway.copy(headers = mapOf("X-Team" to "team   blue")))
+        write(settings)
+        services.credentials.put(ref, "   ")
+        assertEquals(SettingsState.Ready(settings, mapOf(gateway.id to CredentialStatus.PRESENT)), reload())
+    }
+
+    @Test
     fun brokenSettingsPointAtTheProviderByItsPlaceNotByAnIdThatHoldsTheKey() {
         val ref = SecretRef("api-key/custom/saved")
         val gateway = SettingsFixtures.gateway
