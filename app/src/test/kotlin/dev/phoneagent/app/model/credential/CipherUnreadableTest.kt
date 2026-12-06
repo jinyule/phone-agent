@@ -16,6 +16,7 @@ import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.BadPaddingException
+import android.security.KeyStoreException as AndroidKeystoreError
 
 @RunWith(AndroidJUnit4::class)
 class CipherUnreadableTest {
@@ -55,6 +56,26 @@ class CipherUnreadableTest {
             )
 
         assertEquals(permanent.mapValues { ok(true) }, permanent)
+    }
+
+    @Test
+    fun aKeyMintFailureMayPassThoughItsPublicCodeAlsoCoversABadKeyBlob() {
+        // The public code lumps a busy or unreachable secure hardware in with a bad key blob.
+        val busy = keystoreError(KM_ERROR_SECURE_HW_BUSY)
+        val badBlob = keystoreError(KM_ERROR_INVALID_KEY_BLOB)
+        val permanent =
+            mapOf(
+                "lookup busy" to runCatching { cipherUnreadable(lookupFailure(busy)).permanent },
+                "init busy" to runCatching { cipherUnreadable(initFailure(busy)).permanent },
+                "lookup bad blob" to runCatching { cipherUnreadable(lookupFailure(badBlob)).permanent },
+                "init bad blob" to runCatching { cipherUnreadable(initFailure(badBlob)).permanent },
+            )
+
+        assertEquals(
+            listOf(AndroidKeystoreError.ERROR_KEYMINT_FAILURE, AndroidKeystoreError.ERROR_KEYMINT_FAILURE),
+            listOf(busy, badBlob).map { (it as AndroidKeystoreError).numericErrorCode },
+        )
+        assertEquals(permanent.mapValues { ok(false) }, permanent)
     }
 
     @Test
@@ -159,6 +180,10 @@ class CipherUnreadableTest {
 
     private companion object {
         const val MARKER = "cipher-message-marker"
+
+        // KeyMint's own error codes, which the Keystore passes on as they are.
+        const val KM_ERROR_SECURE_HW_BUSY = -48
+        const val KM_ERROR_INVALID_KEY_BLOB = -33
         val AAD = "aad".toByteArray()
         val OTHER_AAD = "other".toByteArray()
     }

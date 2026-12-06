@@ -8,12 +8,14 @@ import javax.crypto.SecretKey
  * (`SYSTEM_ERROR`, `VALUE_CORRUPTED`…), as the Keystore's provider wraps it. Both the constructor
  * and the codes are hidden, hence the reflection.
  */
-internal fun keystoreError(name: String): Throwable {
-    val code = Class.forName("android.system.keystore2.ResponseCode").getField(name).getInt(null)
-    return android.security.KeyStoreException::class.java
+internal fun keystoreError(name: String): Throwable =
+    keystoreError(Class.forName("android.system.keystore2.ResponseCode").getField(name).getInt(null))
+
+/** An [android.security.KeyStoreException] with the internal [code]: a negative one is KeyMint's. */
+internal fun keystoreError(code: Int): Throwable =
+    android.security.KeyStoreException::class.java
         .getConstructor(Int::class.javaPrimitiveType, String::class.java)
         .newInstance(code, "synthetic keystore error")
-}
 
 /**
  * [KeySlot] with a software AES key, standing in for the Android Keystore on the JVM. [key] throws
