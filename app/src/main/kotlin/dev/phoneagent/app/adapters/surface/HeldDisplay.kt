@@ -16,7 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * One task's agent display: created by [helper] (its pid owns it), drawn into [frames].
+ * One task's agent display: created by [helper] (its connection owns it, [HelperCore.connection]),
+ * drawn into [frames].
  *
  * [gone] once that helper went: the display went with it. [handed] is the Android task id with the
  * user while a handoff is open, [carried] what its app took along. The packages muted for the task

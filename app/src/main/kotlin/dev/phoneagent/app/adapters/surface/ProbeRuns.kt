@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.surface
 import android.util.Log
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.app.helper.isSameHelper
 import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.CancellationException
@@ -16,11 +17,11 @@ internal class Probe(
     val helper: HelperCore,
     val host: ScreenHost,
 ) {
-    /** Whether it was of [other]'s pid and of the very connection [connection]; never of no helper. */
+    /** Whether it was of [other] ([isSameHelper]) and of the very connection [connection]; never of no helper. */
     fun isFor(
         other: HelperCore?,
         connection: ScreenHost?,
-    ): Boolean = other?.pid == helper.pid && connection === host
+    ): Boolean = helper.isSameHelper(other) && connection === host
 }
 
 /**

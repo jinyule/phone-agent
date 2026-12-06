@@ -15,6 +15,9 @@ import java.util.IdentityHashMap
 internal class FakeHelperCore(
     override val pid: Int = 4242,
 ) : HelperCore {
+    /** This fake itself: another one is another connection, also with the same [pid]. */
+    override val connection: Any get() = this
+
     val calls = ArrayList<String>()
     var fail: String? = null
     var onCall: (String) -> Unit = {}

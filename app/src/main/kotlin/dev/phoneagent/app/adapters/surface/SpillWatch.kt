@@ -272,7 +272,7 @@ private class MainDisplayWatch(
     private fun launchedForUser(
         userTaps: UserTaps?,
         arrival: MainArrival,
-    ): Boolean = userTaps?.launchedForUser(arrival, held.helper.pid, launchValidMs) == true
+    ): Boolean = userTaps?.launchedForUser(arrival, held.helper, launchValidMs) == true
 
     /**
      * The user took an app of the agent display onto the main one: its sound comes back, for what

@@ -19,8 +19,16 @@ import java.io.IOException
  */
 @Suppress("TooManyFunctions") // One function per IPrivilegedCore capability the app uses.
 internal interface HelperCore {
-    /** The helper's process. Another pid is another helper: displays and tasks of this one are not its. */
+    /** The helper's process. */
     val pid: Int
+
+    /**
+     * The helper's connection, compared by identity ([isSameHelper]): every answer of
+     * [HelperSource.current] while this helper is connected has the same one, also when it hands
+     * off again, and a helper that replaces it has another, also with the same [pid]. Another
+     * connection is another helper: displays and tasks of this one are not its.
+     */
+    val connection: Any
 
     /** `probe()`: builds a small display of the helper's own, injects one tap there, releases it. */
     fun probe(): ProbeReport
@@ -169,6 +177,9 @@ internal data class ProbeReport(
     }
 }
 
+/** Whether [other] is this same helper: the same connection ([HelperCore.connection]); never no helper. */
+internal fun HelperCore.isSameHelper(other: HelperCore?): Boolean = other?.connection === connection
+
 /** [HelperSource] over the app's [HelperClient]. */
 internal class ClientHelperSource(
     private val client: HelperClient,
@@ -188,6 +199,12 @@ internal class AidlHelperCore(
     private val core: IPrivilegedCore,
     override val pid: Int,
 ) : HelperCore {
+    /**
+     * The helper's Binder, by which [HelperClient] tells a helper that replaces this one from this
+     * one handing off again: each handoff gives another interface over it ([IPrivilegedCore.asBinder]).
+     */
+    override val connection: Any get() = core.asBinder()
+
     override fun probe(): ProbeReport = ProbeReport.of(call("probe") { core.probe() } ?: Bundle())
 
     override fun createDisplay(

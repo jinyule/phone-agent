@@ -395,7 +395,7 @@ class SpillWatchMoveCancelTest {
             assertEquals(
                 "the start matched by the cut look",
                 true,
-                rig.host.userTaps.launchedForUser(another, rig.helper.pid, SurfaceConfig().ownLaunchValidMs),
+                rig.host.userTaps.launchedForUser(another, rig.helper, SurfaceConfig().ownLaunchValidMs),
             )
 
             // The start failed: the next look in the window judges task 7 again and moves it back.
@@ -446,18 +446,19 @@ class SpillWatchMoveCancelTest {
     fun aCallerCancelledAsTheSpillIsMatchedBeforeItsMoveDoesNotMoveIt() =
         runTest(timeout = 30.seconds) {
             // The caller is cancelled after the check before task 7 is matched with a start of this app,
-            // as the helper's pid is read for the match; the check before task 7 counts as tried sees it.
+            // as the helper's connection is read for the match; the check before task 7 counts as tried
+            // sees it.
             // Task 7 is neither moved nor muted, and the next look in the window moves it back.
             rig.inner.during = { rig.up(rig.spill) }
             var caller: Job? = null
-            var pidReads = 0
+            var connectionReads = 0
             val helper =
                 object : HelperCore by rig.helper {
-                    override val pid: Int
+                    override val connection: Any
                         get() {
-                            pidReads++
-                            if (pidReads == 2) caller?.cancel()
-                            return rig.helper.pid
+                            connectionReads++
+                            if (connectionReads == 2) caller?.cancel()
+                            return rig.helper.connection
                         }
                 }
             val watch = watch(rig.system, helper)
@@ -467,7 +468,7 @@ class SpillWatchMoveCancelTest {
             acting.join()
 
             assertEquals(true, acting.isCancelled)
-            assertEquals("the pid read for the verdicts, then before the move", 2, pidReads)
+            assertEquals("the connection read for the verdicts, then before the move", 2, connectionReads)
             assertEquals(emptyList<String>(), rig.moves)
             assertEquals(emptyMap<String, Boolean>(), rig.helper.muted)
 
@@ -482,7 +483,7 @@ class SpillWatchMoveCancelTest {
     fun aStartMatchedBeforeTheCancelIsSeenStaysMatchedWithTheSpillLeftToTheNextLook() =
         runTest(timeout = 30.seconds) {
             // The checks' bound: tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that
-            // fits both is made as the helper's pid is read for task 8's match, after the check
+            // fits both is made as the helper's connection is read for task 8's match, after the check
             // before it, and the caller is cancelled then. The check before task 8 counts as tried
             // sees it: task 8 is not moved, and the next look judges it again. The start stays
             // matched with task 8 and vouches for it: task 8 is left. Cancelled before the check
@@ -493,17 +494,17 @@ class SpillWatchMoveCancelTest {
                 rig.up(rig.spill.copy(taskId = 8, at = SINCE + 400))
             }
             var caller: Job? = null
-            var pidReads = 0
+            var connectionReads = 0
             val helper =
                 object : HelperCore by rig.helper {
-                    override val pid: Int
+                    override val connection: Any
                         get() {
-                            pidReads++
-                            if (pidReads == 4) {
+                            connectionReads++
+                            if (connectionReads == 4) {
                                 rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
                                 caller?.cancel()
                             }
-                            return rig.helper.pid
+                            return rig.helper.connection
                         }
                 }
             val watch = watch(rig.system, helper)
@@ -513,7 +514,7 @@ class SpillWatchMoveCancelTest {
             acting.join()
 
             assertEquals(true, acting.isCancelled)
-            assertEquals("the pid read for two verdicts, then before two moves", 4, pidReads)
+            assertEquals("the connection read for two verdicts, then before two moves", 4, connectionReads)
             assertEquals(listOf(moveFirst), rig.moves)
 
             rig.system.now = SINCE + 500
@@ -527,7 +528,7 @@ class SpillWatchMoveCancelTest {
     fun aSpillMatchedBeforeTheCancelIsSeenIsJudgedAgainOnceItsStartIsRevoked() =
         runTest(timeout = 30.seconds) {
             // As above: tasks 7 and 8 of CHAT; task 7 moved, a start of CHAT that fits both is made
-            // as the helper's pid is read for task 8's match, after the check before it, and the
+            // as the helper's connection is read for task 8's match, after the check before it, and the
             // caller is cancelled then. Task 8 did not count as tried, matched or not: once the
             // start failed and is revoked, the next look in the window judges task 8 again, with no
             // start to vouch for it, and moves it back.
@@ -537,17 +538,17 @@ class SpillWatchMoveCancelTest {
             }
             var caller: Job? = null
             var start: OwnLaunch? = null
-            var pidReads = 0
+            var connectionReads = 0
             val helper =
                 object : HelperCore by rig.helper {
-                    override val pid: Int
+                    override val connection: Any
                         get() {
-                            pidReads++
-                            if (pidReads == 4) {
+                            connectionReads++
+                            if (connectionReads == 4) {
                                 start = rig.host.userTaps.ownLaunch(SINCE + 100, CHAT)
                                 caller?.cancel()
                             }
-                            return rig.helper.pid
+                            return rig.helper.connection
                         }
                 }
             val watch = watch(rig.system, helper)
@@ -557,7 +558,7 @@ class SpillWatchMoveCancelTest {
             acting.join()
 
             assertEquals(true, acting.isCancelled)
-            assertEquals("the pid read for two verdicts, then before two moves", 4, pidReads)
+            assertEquals("the connection read for two verdicts, then before two moves", 4, connectionReads)
             assertEquals(listOf(moveFirst), rig.moves)
 
             rig.host.userTaps.revoke(checkNotNull(start))

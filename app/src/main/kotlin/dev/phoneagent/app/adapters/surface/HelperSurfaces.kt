@@ -4,6 +4,7 @@ import android.util.Log
 import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.HelperSource
+import dev.phoneagent.app.helper.isSameHelper
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
@@ -63,9 +64,11 @@ import java.util.concurrent.ConcurrentHashMap
  * PRIVILEGE_NOT_READY; it gives that too for a display whose helper changed while it was made,
  * whose frames it closes (the task is not sent on [lost]: it never had the display).
  *
- * Displays belong to the helper that made them: when it goes or another one comes, they are gone
- * with it; their frames are closed, their tasks sent on [lost], every later call for them fails as
- * unavailable, and [release] only forgets them. A service that goes leaves them alone.
+ * Displays belong to the helper that made them, told apart by its connection
+ * ([dev.phoneagent.app.helper.isSameHelper]: a new helper that got the old one's pid is another
+ * one): when it goes or another one comes, they are gone with it; their frames are closed, their
+ * tasks sent on [lost], every later call for them fails as unavailable, and [release] only forgets
+ * them. A service that goes leaves them alone.
  *
  * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
  * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
@@ -134,8 +137,8 @@ internal class HelperSurfaces(
 
     private val releaseLeft = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Guarded by [mutex]: the pid of the helper whose displays left [releaseLeft]; `null` when none did. */
-    private var releasedBy: Int? = null
+    /** Guarded by [mutex]: the helper whose displays left [releaseLeft]; `null` when none did. */
+    private var releasedBy: HelperCore? = null
 
     /**
      * Packages that may still be muted after their display was released ([HeldDisplay.maybeMuted]
@@ -242,7 +245,7 @@ internal class HelperSurfaces(
                 allocation
             }
 
-            source.current()?.pid != helper.pid -> {
+            !helper.isSameHelper(source.current()) -> {
                 // The helper changed while it was made: the display went with the old one.
                 display.frames.close()
                 NOT_READY
@@ -259,7 +262,7 @@ internal class HelperSurfaces(
         mutex.withLock {
             val display = held.remove(task) ?: return@withLock
             val helper = source.current()
-            val live = !display.gone && helper?.pid == display.helper.pid
+            val live = !display.gone && display.helper.isSameHelper(helper)
             if (live) released(display.helper, display.displayId)
             display.frames.close()
             if (live) display.unmuteAll()
@@ -274,7 +277,7 @@ internal class HelperSurfaces(
     private fun leftByRelease(display: HeldDisplay) {
         val left = display.maybeMuted()
         if (left.isEmpty()) return
-        releasedBy = display.helper.pid
+        releasedBy = display.helper
         releaseLeft.update { it + left }
     }
 
@@ -316,7 +319,7 @@ internal class HelperSurfaces(
             if (token == null || token != display.handed || ticket.from != display.ref) {
                 throw ScreenUnavailableException("this handoff is not open: taken back already, or not this task's")
             }
-            val connected = { source.current()?.pid == display.helper.pid }
+            val connected = { display.helper.isSameHelper(source.current()) }
             // Handed until the move back is over: an app of it that shows on the main display
             // meanwhile is still the handoff's (shownOnMain), and is muted again with the rest.
             try {
@@ -381,12 +384,12 @@ internal class HelperSurfaces(
         val helper = source.current()
         val host = device.accessibility.value
         mutex.withLock {
-            val gone = held.goneUnless(helper?.pid, lostTasks)
+            val gone = held.goneUnless(helper, lostTasks)
             // A helper that starts restores whatever an earlier one left muted. Asked only while
             // none is connected: a mute in flight on another thread holds its display's lock until
             // the old helper answers, and a new helper is not to wait for that.
             leftMuted.value = if (helper == null) leftMuted.value + gone.flatMap { it.maybeMuted() } else emptySet()
-            if (helper != null && helper.pid != releasedBy) {
+            if (helper != null && !helper.isSameHelper(releasedBy)) {
                 releasedBy = null
                 releaseLeft.value = emptySet()
             }
@@ -472,16 +475,16 @@ internal class HelperSurfaces(
 }
 
 /**
- * Marks the displays of every helper but [pid] gone: frames closed, tasks sent on [lost]. The
- * displays it marked; it does not take their locks.
+ * Marks the displays of every helper but [helper] gone ([isSameHelper]): frames closed, tasks sent
+ * on [lost]. The displays it marked; it does not take their locks.
  */
 private fun Map<TaskId, HeldDisplay>.goneUnless(
-    pid: Int?,
+    helper: HelperCore?,
     lost: MutableSharedFlow<TaskId>,
 ): List<HeldDisplay> {
     val marked = ArrayList<HeldDisplay>()
     for ((task, display) in this) {
-        if (display.gone || display.helper.pid == pid) continue
+        if (display.gone || display.helper.isSameHelper(helper)) continue
         display.gone = true
         display.frames.close()
         marked += display
@@ -496,7 +499,7 @@ private fun Map<TaskId, HeldDisplay>.live(
     source: HelperSource,
 ): HeldDisplay {
     val display = this[task] ?: throw ScreenUnavailableException("the task has no agent display")
-    if (display.gone || source.current()?.pid != display.helper.pid) {
+    if (display.gone || !display.helper.isSameHelper(source.current())) {
         throw ScreenUnavailableException("the helper that made the agent display is gone")
     }
     return display

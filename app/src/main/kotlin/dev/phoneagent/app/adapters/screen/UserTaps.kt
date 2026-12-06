@@ -11,6 +11,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import android.view.accessibility.AccessibilityEvent
+import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.MainArrival
 
 /**
@@ -111,32 +112,31 @@ internal class UserTaps(
     }
 
     /**
-     * Whether [arrival], numbered by the helper with pid [helper], came from one of this app's
+     * Whether [arrival], numbered by [helper], came from one of this app's
      * starts for the user ([ownLaunch]): one that fits it, matched with it already, or else the
      * oldest one not matched yet that fits it. A start fits an arrival whose package is its own
      * (the arrival's top page's or its task's: the caller records the package of the Activity that
      * shows the page, [ownLaunch]) and that came up ([MainArrival.at]: however late it is read) at
      * most [validMs] after it started. That one is matched with it from now on, by the
-     * helper and the arrival's number, so the same arrival read again is still answered yes, and
-     * any other arrival of that package no. Called for the arrivals oldest first, the first one is
-     * the one matched; the read again before a move asks for one spill at a time, an accepted gap
-     * (phase1 §3.8). An arrival with the number of one matched before that the start does not
-     * fit is another one, of a new helper that got the old one's pid: that start does not vouch for
-     * it, another one can, as for any arrival not matched yet. One the start still fits, the pid
-     * used again within the time the start is given, is taken for the one matched before: an
-     * accepted seam until the helper's connection is told apart (a todo).
+     * helper's connection ([HelperCore.connection]) and the arrival's number, so the same arrival
+     * read again is still answered yes, and any other arrival of that package no. Called for the
+     * arrivals oldest first, the first one is the one matched; the read again before a move asks
+     * for one spill at a time, an accepted gap (phase1 §3.8). An arrival of another helper is never
+     * taken for one matched before, also when that helper got the old one's pid and numbers its
+     * arrivals the same: that start does not vouch for it, another one can, as for any arrival not
+     * matched yet.
      */
     fun launchedForUser(
         arrival: MainArrival,
-        helper: Int,
+        helper: HelperCore,
         validMs: Long,
     ): Boolean {
-        val id = ArrivalId(helper, arrival.seq)
+        val id = ArrivalId(helper.connection, arrival.seq)
         val packages = setOfNotNull(arrival.packageName, arrival.basePackage)
         return synchronized(taps) {
             val again =
                 matched.entries.any { (launch, matchedId) ->
-                    matchedId == id &&
+                    matchedId.isSame(id) &&
                         launch.fits(arrival, packages, validMs)
                 }
             if (again) {
@@ -178,8 +178,11 @@ internal class OwnLaunch(
     ): Boolean = packageName in packages && arrival.at - at in 0..validMs
 }
 
-/** An arrival as [UserTaps] matches it: the helper's pid and the helper's number of it. */
-private data class ArrivalId(
-    val helper: Int,
-    val seq: Long,
-)
+/** An arrival as [UserTaps] matches it: the helper's connection and the helper's number of it. */
+private class ArrivalId(
+    private val connection: Any,
+    private val seq: Long,
+) {
+    /** Whether [other] is this arrival: the same connection, by identity, and the same number. */
+    fun isSame(other: ArrivalId): Boolean = other.connection === connection && other.seq == seq
+}

@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.app.adapters.screen.FakeHost
 import dev.phoneagent.app.adapters.screen.SpillJudge
 import dev.phoneagent.app.adapters.surface.SurfaceConfig
+import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.app.service.AgentAccessibility
 import org.junit.After
@@ -41,6 +42,9 @@ class SettingsLinksTest {
 
     /** The setup screens open the settings from their activity. */
     private val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+    /** The helper the arrivals are read from. */
+    private val helper = FakeHelperCore(pid = HELPER_PID)
 
     /** [activity] whose starts throw what [fail] makes of the intent, if anything; records each start's action. */
     private class Starts(
@@ -370,7 +374,7 @@ class SettingsLinksTest {
                 now = 0,
                 seq = seq,
             )
-        return userTaps.launchedForUser(arrival, HELPER_PID, SurfaceConfig().ownLaunchValidMs)
+        return userTaps.launchedForUser(arrival, helper, SurfaceConfig().ownLaunchValidMs)
     }
 
     /**
