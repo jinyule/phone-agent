@@ -310,6 +310,93 @@ class ToolServerPauseQueueTest {
     }
 
     @Test
+    fun aToolCallWaitingForTheLockIsRefusedOnceThePauseIsAskedForWithTheSlotAndTheTasksSeeingItAlike() {
+        val service = listening()
+        val held = Holding(beforeTheSlot = false).also { holding = it }
+        val holder = submitted(1)
+        idle()
+        assertTrue(held.entered.isCompleted)
+        assertEquals("the holder took the slot", 1, claims)
+        val waiting = submitted(2)
+        assertFalse("waits for the holder's lock", waiting.isCompleted)
+
+        service.onStartCommand(notificationAction(R.string.toolserver_pause), 0, 2)
+        val running = requireNotNull(served)
+        assertEquals("counted as asked for", 1L, running.pauseRequests)
+        assertTrue("the slot sees it", running.paused)
+        assertTrue("the tasks see the same pause", running.tasks.pausePending)
+        assertFalse("not through yet", running.tasks.paused.value)
+
+        held.release.complete(Unit)
+        awaitUntil(
+            "both calls and the pause crossed the lock",
+        ) { holder.isCompleted && waiting.isCompleted && paused() }
+        assertEquals(
+            "refused before it is queued in the task",
+            "Refusal",
+            runBlocking { waiting.await() }.javaClass.simpleName,
+        )
+        assertEquals(pausedText, answerOf(waiting).text())
+        assertFalse(running.tasks.pausePending)
+        assertEquals(1L, running.pauseRequests)
+    }
+
+    @Test
+    fun aPauseAskedForOfTheTasksThemselvesIsThePauseTheSlotSees() {
+        listening()
+        val held = Holding(beforeTheSlot = false).also { holding = it }
+        val holder = submitted(1)
+        idle()
+        assertTrue(held.entered.isCompleted)
+        val waiting = submitted(2)
+        val running = requireNotNull(served)
+
+        val pause = scope.async(start = CoroutineStart.UNDISPATCHED) { running.tasks.pause() }
+        assertFalse("waits for the holder's lock", pause.isCompleted)
+        assertTrue("one registration: the slot sees the tasks' pause", running.paused)
+        assertEquals(1L, running.pauseRequests)
+
+        held.release.complete(Unit)
+        awaitUntil(
+            "both calls and the pause crossed the lock",
+        ) { holder.isCompleted && waiting.isCompleted && paused() }
+        assertEquals(pausedText, answerOf(waiting).text())
+        assertTrue(running.paused)
+        assertEquals(1L, running.pauseRequests)
+    }
+
+    @Test
+    fun cancellingOneOfTwoPausesAskedForLeavesTheOtherInForce() {
+        listening()
+        val held = Holding(beforeTheSlot = false).also { holding = it }
+        val holder = submitted(1)
+        idle()
+        assertTrue(held.entered.isCompleted)
+        val waiting = submitted(2)
+        val running = requireNotNull(served)
+
+        val cancelled = scope.async(start = CoroutineStart.UNDISPATCHED) { running.pause() }
+        scope.async(start = CoroutineStart.UNDISPATCHED) { running.pause() }
+        cancelled.cancel()
+        idle()
+        assertTrue("the other pause still counts", running.paused)
+        assertTrue(running.tasks.pausePending)
+        assertEquals("both stay counted", 2L, running.pauseRequests)
+
+        held.release.complete(Unit)
+        awaitUntil(
+            "both calls and the pause crossed the lock",
+        ) { holder.isCompleted && waiting.isCompleted && paused() }
+        assertEquals(
+            "refused before it is queued in the task",
+            "Refusal",
+            runBlocking { waiting.await() }.javaClass.simpleName,
+        )
+        assertEquals(pausedText, answerOf(waiting).text())
+        assertFalse(running.tasks.pausePending)
+    }
+
+    @Test
     fun theOneCallHoldingTheLockBeforeTakingTheSlotAsThePauseIsAskedForWhileAnIdleTaskRunGivesWayOpensNothing() =
         theOneCallHoldingTheLockBeforeTakingTheSlot(phonesOwn = false)
 

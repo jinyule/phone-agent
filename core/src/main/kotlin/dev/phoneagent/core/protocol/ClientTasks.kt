@@ -226,6 +226,19 @@ public class ClientTasks(
     public val paused: StateFlow<Boolean> = pausedFlow.asStateFlow()
 
     /**
+     * How many pauses the user on the phone asked for ([pause]) so far: one counts as it is asked
+     * for, before it waits for the lock, and stays counted when it is cancelled or the computer is
+     * allowed again ([allow]). Read on any thread; changes together with [pausePending].
+     */
+    public val pauseRequests: Long get() = pauses.asked
+
+    /**
+     * Whether a pause asked for ([pause]) is pending: from before it waits for the lock until it
+     * went through ([paused] then) or was cancelled. Read on any thread.
+     */
+    public val pausePending: Boolean get() = pauses.pending
+
+    /**
      * Whether the computer's task has work: a call submitted and not answered yet, queued or
      * running (waiting on the phone's user included). `false` while the task waits for the
      * computer's next call, and with no task; a refused call is no work. The phone stays awake for

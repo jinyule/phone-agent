@@ -5,10 +5,12 @@ import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientTasks
 import kotlinx.coroutines.flow.StateFlow
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
-/** The server's [tasks], as the phone's task slot sees them. */
+/**
+ * The server's [tasks], as the phone's task slot sees them. Their pauses are the tasks' own
+ * ([ClientTasks.pauseRequests], [ClientTasks.pausePending]): one record, which the slot reads as
+ * the tasks' lock and their driver do, so a pause asked for is seen alike by all of them.
+ */
 internal class ServerTasks(
     /** The computer's tasks of one start of the server. */
     val tasks: ClientTasks,
@@ -21,25 +23,12 @@ internal class ServerTasks(
 
     override val opening: Boolean get() = tasks.opening
 
-    private val requests = AtomicLong()
+    override val paused: Boolean get() = tasks.pausePending || tasks.paused.value
 
-    /** The pauses asked for that have not gone through, nor been cancelled. */
-    private val waiting = AtomicInteger()
+    override val pauseRequests: Long get() = tasks.pauseRequests
 
-    override val paused: Boolean get() = waiting.get() > 0 || tasks.paused.value
-
-    override val pauseRequests: Long get() = requests.get()
-
-    /** Pauses [tasks] ([ClientTasks.pause]), which waits for their lock; counted at once. */
-    override suspend fun pause() {
-        requests.incrementAndGet()
-        waiting.incrementAndGet()
-        try {
-            tasks.pause()
-        } finally {
-            waiting.decrementAndGet()
-        }
-    }
+    /** Pauses [tasks] ([ClientTasks.pause]), which counts it at once and then waits for their lock. */
+    override suspend fun pause(): Unit = tasks.pause()
 
     /** Allows the computer's calls again ([ClientTasks.allow]); the pauses stay counted. */
     fun allow(): Unit = tasks.allow()

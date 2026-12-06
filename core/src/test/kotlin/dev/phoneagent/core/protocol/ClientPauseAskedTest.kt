@@ -123,6 +123,34 @@ class ClientPauseAskedTest {
         }
 
     @Test
+    fun `cancelling one of two pauses asked for leaves the other in force`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            val holder = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_second", 2)) }
+            val cancelled = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+            val remaining = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+            assertEquals(2L, rig.tasks.pauseRequests, "counted as they are asked for")
+            assertTrue(rig.tasks.pausePending)
+
+            cancelled.cancel()
+            runCurrent()
+            assertTrue(rig.tasks.pausePending, "the other one still pending")
+            assertEquals(2L, rig.tasks.pauseRequests, "a pause cancelled stays counted")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertInstanceOf(QueuedCall::class.java, holder.await())
+            assertFalse(waiting.await() is QueuedCall, "refused before it is queued in the task")
+            assertEquals(texts.paused, answeredNow(waiting.await()).text())
+            assertTrue(remaining.isCompleted)
+            assertFalse(rig.tasks.pausePending, "none pending once it went through")
+            assertTrue(rig.tasks.paused.value)
+            assertTrue(second.calls.isEmpty())
+        }
+
+    @Test
     fun `the launcher giving no task with no pause asked for is answered busy`() =
         runTest(timeout = 10.seconds) {
             val rig = rig()
