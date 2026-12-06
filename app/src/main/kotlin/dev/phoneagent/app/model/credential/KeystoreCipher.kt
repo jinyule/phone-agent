@@ -167,19 +167,28 @@ private inline fun <T> writing(call: () -> T): T =
         throw if (isServiceMissing(e)) ProviderException(SERVICE_NOT_RUNNING, e) else e
     }
 
+/** Whether [npe] is a Keystore service that is not registered, on this device's API. */
+private fun isServiceMissing(npe: NullPointerException): Boolean =
+    isServiceMissing(npe.stackTrace, Build.VERSION.SDK_INT)
+
 /**
- * Whether [npe] is how API 30 to 34 report a Keystore service that is not registered: the framework
- * calls the service through the `null` it looked up, so the failing frame, the top one, is the
- * framework's own. API 30's `android.security.KeyStore` keeps that `null` and fails at the first
- * call this cipher makes through it: a key lookup (`contains`), a cipher's start (`begin`), or
- * key creation and deletion, both of which first delete the alias's entries (`delete2`; creation
- * reaches `generateKeyInternal` only after that call went through the same service). From API
- * 31, `KeyStore2.getService` fails before every call. From API 35 the framework checks for it and
+ * Whether a NullPointerException thrown with [stack] on API [sdk] is how API 30 to 34 report a
+ * Keystore service that is not registered: the framework calls the service through the `null` it
+ * looked up, so the failing frame, the top one, is the framework's own; a frame of it further
+ * down means the NullPointerException came from something it called.
+ *
+ * API 30's `android.security.KeyStore` keeps that `null` and fails at the first call this cipher
+ * makes through it: a key lookup (`contains`), a cipher's start (`begin`), or key creation and
+ * deletion, both of which first delete the alias's entries (`delete2`; creation reaches
+ * `generateKeyInternal` only after that call went through the same service). From API 31,
+ * `KeyStore2.getService` fails before every call. From API 35 the framework checks for it and
  * throws an [IllegalStateException], so no NullPointerException is the service's.
  */
-private fun isServiceMissing(npe: NullPointerException): Boolean {
-    val top = npe.stackTrace.firstOrNull() ?: return false
-    val sdk = Build.VERSION.SDK_INT
+internal fun isServiceMissing(
+    stack: Array<StackTraceElement>,
+    sdk: Int,
+): Boolean {
+    val top = stack.firstOrNull() ?: return false
     return when {
         sdk <= Build.VERSION_CODES.R -> top.className == KEYSTORE1 && top.methodName in KEYSTORE1_SERVICE_CALLS
         sdk <= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> top.className == KEYSTORE2 && top.methodName == KEYSTORE2_LOOKUP
