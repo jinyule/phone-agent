@@ -340,6 +340,39 @@ class TrackedTaskTest {
             assertEquals("the run before is not the task's any more", Phase.Running(2, 1), task.phase.value)
         }
 
+    @Test
+    fun aRunAfterAStoppedOneShowsItsOwnPhase() =
+        runTest {
+            val first = computer.run
+            first.phase.value = Phase.Stopped(StopCause.USER)
+            val task = TrackedTask(RUN, computer, commanded = false).also { it.ran(first) }
+            following(task, MutableStateFlow(task))
+            assertEquals(Phase.Stopped(StopCause.USER), task.phase.value)
+
+            val next = FakeRuntime(RUN)
+            next.phase.value = Phase.Running(2, 1)
+            task.ran(next)
+            runCurrent()
+            assertEquals("the stop before is not the next run's", Phase.Running(2, 1), task.phase.value)
+        }
+
+    @Test
+    fun aRunAfterAStoppedOneThatStopsBeforeItIsReadShowsItsOwnStop() =
+        runTest {
+            val first = computer.run
+            first.phase.value = Phase.Stopped(StopCause.USER)
+            val task = TrackedTask(RUN, computer, commanded = false).also { it.ran(first) }
+            following(task, MutableStateFlow(task))
+            assertEquals(Phase.Stopped(StopCause.USER), task.phase.value)
+
+            val next = FakeRuntime(RUN)
+            next.phase.value = Phase.Running(2, 1)
+            task.ran(next)
+            next.phase.value = Phase.Stopped(StopCause.SHUTDOWN)
+            runCurrent()
+            assertEquals("the next run's own stop", Phase.Stopped(StopCause.SHUTDOWN), task.phase.value)
+        }
+
     /** [task] followed while [tracked] says so, with a view that never changes; the follow's job. */
     private fun TestScope.following(
         task: TrackedTask,

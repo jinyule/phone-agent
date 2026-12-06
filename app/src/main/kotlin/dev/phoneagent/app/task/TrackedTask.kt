@@ -111,9 +111,10 @@ internal class TrackedTask(
                 phase !is Phase.Stopped && current && commanded && !taken -> OPENING
                 else -> phase
             }
-        // A stop told meanwhile ([cancel]) is not put back by a phase read before it: kept while the
-        // run is still stopped.
-        shown.update { now -> if (now is Phase.Stopped && run?.phase?.value is Phase.Stopped) now else next }
+        // A stop told meanwhile ([cancel]) is not put back by a phase of the same run read before it:
+        // kept while it is that run's stop, the very phase the run holds. Another run's stop (one
+        // before it) is not kept.
+        shown.update { now -> if (now is Phase.Stopped && now === run?.phase?.value) now else next }
         return !current && (run == null || phase is Phase.Stopped)
     }
 }
