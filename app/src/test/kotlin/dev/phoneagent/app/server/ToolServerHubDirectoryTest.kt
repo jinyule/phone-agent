@@ -11,8 +11,9 @@ import java.io.File
 
 /**
  * Making the hub, as MainActivity's onStart does on the main thread, finds neither the files nor
- * the no-backup directory (finding one makes it): its store finds them on its first read or write.
- * A plain [Application] has made neither yet.
+ * the no-backup directory (finding one makes it): its store finds them on its first read or write,
+ * the settings in the one and the token's digest in the other. A plain [Application] has made
+ * neither yet.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -25,5 +26,20 @@ class ToolServerHubDirectoryTest {
         val before = dirs.map { it.exists() }
         ToolServerHub.of(app)
         assertEquals(listOf(listOf(false, false), listOf(false, false)), listOf(before, dirs.map { it.exists() }))
+    }
+
+    @Test
+    fun `the hub keeps its settings in files and the token's digest in no_backup`() {
+        val store = ToolServerHub.of(app).store
+        store.save(ToolServerSettings())
+        store.newToken()
+        val paths =
+            listOf("settings.json", "token.sha256").map { name ->
+                listOf("files", "no_backup").map { "$it/toolserver/$name" }
+            }
+        assertEquals(
+            listOf(listOf(true, false), listOf(false, true)),
+            paths.map { both -> both.map { File(app.dataDir, it).exists() } },
+        )
     }
 }
