@@ -163,8 +163,9 @@ public interface ClientCall {
  *   [ClientTexts.paused]; the call running as the pause is asked for goes on until the pause stops
  *   its run. Nor is a task kept for a call given up resumed from then on, also by its run's
  *   watcher that waited for the lock before the pause was asked for; a pause cancelled before it
- *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call;
- *   the computer ending the task ([end]) answers them [ClientTexts.notRun].
+ *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call,
+ *   which resumes it also when it is refused for a full queue. The computer ending such a task
+ *   ([end]) answers them [ClientTexts.notRun].
  *   Only the call holding the lock as the pause is asked for goes on: queued in the open task, or
  *   opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the launcher
  *   may see the pause too); queued, it does not run either, and the pause then ends that task as
@@ -369,15 +370,18 @@ public class ClientTasks(
         if (run != null) run.phase.first { it is Phase.Stopped }
     }
 
-    /** [call] queued in [task], or refused because the queue is full. */
+    /**
+     * [call] queued in [task], or refused because the queue is full; either way [task] is resumed
+     * when it was kept stopped ([revive]), so the calls queued already go on.
+     */
     private suspend fun offer(
         task: ClientTask,
         call: McpOutcome.Call,
     ): ClientCall {
         val queued = QueuedCall(call, task)
-        if (!task.driver.offer(queued)) return Refusal(this, call, RefusalText.QUEUE_FULL, task)
+        val accepted = task.driver.offer(queued)
         revive(task)
-        return queued
+        return if (accepted) queued else Refusal(this, call, RefusalText.QUEUE_FULL, task)
     }
 
     /**

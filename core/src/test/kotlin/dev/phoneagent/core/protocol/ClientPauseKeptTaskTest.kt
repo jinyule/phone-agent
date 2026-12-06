@@ -27,8 +27,9 @@ import kotlin.time.Duration.Companion.seconds
  * A task kept on the stop of a call given up, with a call queued behind it: its run's watcher
  * resumes it for that call, unless a pause is pending as the watcher settles the run (it may have
  * waited for the tasks' lock before the pause was asked for). Then the pause ends the task, or, if
- * it is cancelled before it has the lock, the queued call waits for the computer's next call. The
- * computer ending the task meanwhile answers the queued call not run.
+ * it is cancelled before it has the lock, the queued call waits for the computer's next call, which
+ * resumes the task also when it is refused for a full queue. The computer ending the task meanwhile
+ * answers the queued call not run.
  */
 class ClientPauseKeptTaskTest {
     private val texts = ClientTexts()
@@ -48,15 +49,24 @@ class ClientPauseKeptTaskTest {
 
     /**
      * The first call runs (and hangs), the second is queued behind it, and the first is given up:
-     * its run is stopping, for the task to be kept. [beforeTheWatcher] runs before the watcher
-     * settles the stopped run.
+     * its run is stopping, for the task to be kept; with [filled], more calls are queued until the
+     * queue is full. [beforeTheWatcher] runs before the watcher settles the stopped run.
      */
-    private suspend fun TestScope.keptWithACallQueued(beforeTheWatcher: suspend (ClientRig) -> Unit): Kept {
-        val rig = ClientRig(this, listOf(hang, tap))
+    private suspend fun TestScope.keptWithACallQueued(
+        config: ClientConfig = ClientConfig(),
+        filled: Boolean = false,
+        beforeTheWatcher: suspend (ClientRig) -> Unit,
+    ): Kept {
+        val rig = ClientRig(this, listOf(hang, tap), config = config)
         val running = rig.tasks.submit(call("phone_hang", 1))
         runCurrent()
         val run = checkNotNull(rig.tasks.latest.value)
         val queued = assertInstanceOf(QueuedCall::class.java, rig.tasks.submit(call("phone_tap", 2)))
+        if (filled) {
+            repeat(config.queueLimit - 1) {
+                assertInstanceOf(QueuedCall::class.java, rig.tasks.submit(call("phone_tap", 10L + it)))
+            }
+        }
         running.cancel()
         beforeTheWatcher(rig)
         runCurrent()
@@ -204,6 +214,64 @@ class ClientPauseKeptTaskTest {
                 assertEquals(2, rig.launches.size, "the next call opened a new task")
                 assertEquals(1, tap.calls.size, "only the next call ran")
                 assertEquals(0, rig.resumes())
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `a call refused for a full queue resumes the kept task for the calls queued already`() =
+        runTest(timeout = TIMEOUT) {
+            try {
+                val kept = keptWithACallQueued(ClientConfig(queueLimit = 1)) { it.tasks.pauses.ask() }
+                val rig = kept.rig
+                rig.tasks.pauses.done() // cancelled before it had the lock
+                runCurrent()
+                val waiting = async { kept.queued.answer() }
+
+                val next = rig.tasks.submit(call("phone_tap", 3))
+                assertEquals(texts.queueFull, answeredNow(next).text())
+                assertEquals(1, rig.resumes(), "resumed for the call queued already")
+                assertInstanceOf(ClientAnswer.Result::class.java, waiting.await())
+                assertEquals(1, tap.calls.size, "the queued call ran, the refused one did not")
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `a full default queue in the kept task is resumed by the next call too`() =
+        runTest(timeout = TIMEOUT) {
+            try {
+                val kept = keptWithACallQueued(filled = true) { it.tasks.pauses.ask() }
+                val rig = kept.rig
+                rig.tasks.pauses.done()
+                runCurrent()
+
+                val next = rig.tasks.submit(call("phone_tap", 3))
+                assertEquals(texts.queueFull, answeredNow(next).text())
+                assertEquals(1, rig.resumes())
+                assertInstanceOf(ClientAnswer.Result::class.java, answeredNow(kept.queued))
+                assertEquals(ClientConfig.DEFAULT_QUEUE_LIMIT, tap.calls.size, "every queued call ran")
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `a call refused for a full queue resumes nothing while the task runs`() =
+        runTest(timeout = TIMEOUT) {
+            try {
+                val rig = ClientRig(this, listOf(hang, tap), config = ClientConfig(queueLimit = 1))
+                rig.tasks.submit(call("phone_hang", 1))
+                runCurrent()
+                val run = rig.tasks.latest.value
+                assertInstanceOf(QueuedCall::class.java, rig.tasks.submit(call("phone_tap", 2)))
+
+                assertEquals(texts.queueFull, answeredNow(rig.tasks.submit(call("phone_tap", 3))).text())
+                assertSame(run, rig.tasks.latest.value, "the same run goes on")
+                assertEquals(0, rig.resumes())
+                assertTrue(tap.calls.isEmpty())
             } finally {
                 gate.complete(Unit)
             }
