@@ -115,6 +115,49 @@ class CiCommandsTest {
     }
 
     @Test
+    fun aQuotedPropertyOptionEndsAtItsOwnClosingQuote() {
+        // The shell ends a quoted option at its closing quote, which opens nothing; nor does a
+        // quote around another command's text, even when an option stands inside it.
+        val leftOut =
+            listOf(
+                "./gradlew :a:verifyDirect \"-Pa=b\" -x \":a:verifyDirect\"",
+                "|\n          ./gradlew :a:verifyDirect '-Pa=b' -x ':a:verifyDirect'",
+                "./gradlew :a:verifyDirect \"--project-prop=a=b\" -x \":a:verifyDirect\"",
+                "|\n          ./gradlew :a:verifyDirect \"-Pa=b\" -x :a:verifyDirect --continue\n          echo \"a done\"",
+                "|\n          args=(:a:verifyDirect --continue)\n          echo \"running with -Pci=true\"\n" +
+                    "          ./gradlew -x :a:verifyDirect \"\${args[@]}\"",
+                "|\n          ./gradlew :a:verifyDirect \"-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC\" " +
+                    "-x :a:verifyDirect\n          echo \"done\"",
+                "./gradlew help \"-Pnote=x :a:verifyDirect\"",
+                "./gradlew help '-Pnote=x :a:verifyDirect'",
+                "./gradlew help \"--system-prop=note=x :a:verifyDirect\"",
+                "./gradlew help \"-P\" note=:a:verifyDirect",
+                "./gradlew help '--project-prop' \"note=:a:verifyDirect\"",
+            )
+        assertEquals(leftOut.map { listOf(":a:verifyDirect") }, leftOut.map { missing(gated("      - run: $it\n")) })
+        val named =
+            listOf(
+                "|\n          ./gradlew \"-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC\" :a:verifyDirect\n" +
+                    "          echo \"done\"",
+                "./gradlew \"-Pa=b\" :a:verifyDirect '-Dc=d' \"-P\" e=f",
+            )
+        assertEquals(named.map { emptyList<String>() }, named.map { missing(gated("      - run: $it\n")) })
+        val app = ":app:verifyReleaseSettingsWriters --continue"
+        val echoAfter =
+            real
+                .replace(
+                    "run: ./gradlew :app:assembleDebug",
+                    "run: |\n          ./gradlew :app:assembleDebug",
+                ).replace(
+                    " $app\n",
+                    " $app \"-PbuildNumber=\$GITHUB_RUN_NUMBER\" -x :app:verifyReleaseSettingsWriters\n" +
+                        "          echo \"app done\"\n",
+                )
+        assertTrue(echoAfter.contains("echo \"app done\"") && echoAfter.contains("run: |\n          ./gradlew :app:"))
+        assertEquals(listOf(":app:verifyReleaseSettingsWriters"), missing(echoAfter, REAL_TASKS))
+    }
+
+    @Test
     fun gradlewAssignedToAVariableIsNoCall() {
         val assigned = "|\n          GRADLE=./gradlew\n          echo \"would run \$GRADLE :a:verifyDirect\""
         assertEquals(listOf(":a:verifyDirect"), missing(gated("      - run: $assigned\n")))

@@ -260,8 +260,7 @@ private fun command(
             .joinToString("\n") { it.replace(SHELL_COMMENT, "") }
             .replace(CONTINUED_LINE, " ")
     val words =
-        lines
-            .replace(PROPERTY_OPTION, " ")
+        withoutPropertyOptions(lines)
             .split(WORD_BREAK)
             .flatMap { it.split('=') }
             .filter { it.isNotEmpty() }
@@ -308,13 +307,29 @@ private val SHELL_COMMENT = Regex("""(^|[\s;&|()])#.*""")
 
 private val WORD_BREAK = Regex("""[\s"'();&|<>]+""")
 
+/** [lines] without Gradle's property options and their values ([PROPERTY_OPTION], group 1). */
+private fun withoutPropertyOptions(lines: String): String =
+    PROPERTY_OPTION.replace(lines) { if (it.groups[1] != null) " " else it.value }
+
+/** Gradle's options that set a property: `-P`, `-D`, `--project-prop`, `--system-prop`. */
+private const val OPTION = """(?:-[PD]|--(?:project|system)-prop)"""
+
+/** A piece of a shell word: a character that does not end the word, or quoted text. */
+private const val WORD_PART = """(?:[^\s"';&|()<>]|"[^"]*"|'[^']*')"""
+
 /**
- * A Gradle property option (`-P`, `-D`, `--project-prop`, `--system-prop`) at the start of a word,
- * and its value: in the same word, after `=` or as the next word, quoted or not. A property may hold
- * a task's name without running it.
+ * Group 1: a Gradle property option ([OPTION]) at the start of a word, and its value, as the shell
+ * gives them. A word that starts with an option unquoted, or with only the option in quotes, has its
+ * value in the same word, after `=` or as the next word; a word that starts with a quote and an
+ * option has its value up to that quote's end (and what follows it in the word). Otherwise, quoted
+ * text, which is matched whole so that an option inside it or a quote that closes it is not taken
+ * for one. A property may hold a task's name without running it.
  */
 private val PROPERTY_OPTION =
-    Regex("""(?<![^\s;&|()"'])(?:-[PD]|--(?:project|system)-prop)(?:=|\s+)?(?:[^\s"';&|()<>]|"[^"]*"|'[^']*')+""")
+    Regex(
+        """(?<![^\s;&|()])((?:"$OPTION"|'$OPTION'|$OPTION)(?:=|\s+)?$WORD_PART+""" +
+            """|"$OPTION[^"]*"$WORD_PART*|'$OPTION[^']*'$WORD_PART*)|"[^"]*"|'[^']*'""",
+    )
 
 /**
  * A call of `gradlew` as the first word of a line or of a command after `;`, `&&`, `||`, `|`,
