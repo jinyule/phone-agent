@@ -29,6 +29,7 @@ import java.io.File
 import java.io.IOException
 import java.math.BigInteger
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The retry count the debug model configuration saves for the app's tasks. */
 class DebugRetriesTest {
@@ -236,15 +237,24 @@ class DebugRetriesTest {
                 }
             }
             withTimeout(WAIT_MS) { inside.await() }
+            val modelsRead = AtomicBoolean(false)
             supervisorScope {
                 // A task that read the file now would see the mark and be refused: that ends it early too.
                 val task =
-                    async { DebugRetries(File(file.path)).withCount({ "models" }) { SettingsFixtures.settings() } }
+                    async {
+                        DebugRetries(File(file.path)).withCount({
+                            modelsRead.set(true)
+                            "models"
+                        }) { SettingsFixtures.settings() }
+                    }
                 withTimeoutOrNull(EARLY_MS) { task.join() }
                 val early = task.isCompleted
+                val readEarly = modelsRead.get()
                 letGo.complete(Unit)
                 assertFalse("a task read the count while a request ran", early)
+                assertFalse("a task read the models while a request ran", readEarly)
                 assertEquals("models" to COUNT, withTimeout(WAIT_MS) { task.await() })
+                assertTrue(modelsRead.get())
             }
         }
     }
