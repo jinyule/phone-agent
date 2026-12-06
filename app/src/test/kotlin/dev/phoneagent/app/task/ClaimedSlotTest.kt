@@ -19,7 +19,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The computer's tool task between taking the slot and its run being shown: the slot is its own,
- * so a `task_run` is told it is taken; a tool task that does not open gives it back.
+ * so a `task_run` is told it is taken, also as the task is published while `task_run` looks; a
+ * tool task that does not open gives it back.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
 @RunWith(AndroidJUnit4::class)
@@ -68,6 +69,36 @@ class ClaimedSlotTest {
             runCurrent()
             assertEquals("the phone stops it by pausing the computer", 1, external.pauses)
             assertEquals(listOf(StopCause.USER), tool.run.stops)
+        }
+
+    @Test
+    fun aToolTaskPublishedWhileTaskRunLooksAtTheSlotKeepsIt() =
+        runTest(timeout = 10.seconds) {
+            // ClientTasks.open publishes the task as task_run reads it: open first, opening over last.
+            val publishing =
+                object : ExternalTasks by external {
+                    override val open: TaskId?
+                        get() {
+                            val read = external.open
+                            external.open = tool.id
+                            external.latest.value = tool.run
+                            external.opening = false
+                            return read
+                        }
+                }
+            val tasks = TaskController(backgroundScope) { _, _ -> commanded.started }
+            tasks.serve(publishing)
+            runCurrent()
+            external.opening = true
+            assertTrue(tasks.claimForClient(tool.id, tool))
+            tool.run.phase.value = Phase.Running(1, 1)
+            runCurrent()
+
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertEquals("the tool task is not stopped", emptyList<StopCause>(), tool.run.stops)
+            assertEquals("still opening when task_run looked", RunStart.Busy, call.getCompleted())
+            assertEquals(emptyList<String>(), commanded.run.followups)
         }
 
     @Test

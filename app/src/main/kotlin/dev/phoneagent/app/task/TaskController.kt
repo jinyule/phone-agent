@@ -661,9 +661,12 @@ internal class TaskController(
                     // Read before the first suspension (leave): a server that closes from here on
                     // closed for this task.
                     val since = closings
+                    // Opening before open: the tool task is published open first and its opening is
+                    // over last, so once it reads over, open shows the task (both read on any thread).
+                    val toolOpening = served?.opening == true
                     val open = served?.open
                     when {
-                        takenForRun() || served?.opening == true -> {
+                        toolOpening || takenForRun() -> {
                             RunStart.Busy
                         }
 
