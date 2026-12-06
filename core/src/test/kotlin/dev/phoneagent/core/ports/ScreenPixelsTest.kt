@@ -5,15 +5,19 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
 
 /**
- * A cell is aimed at its center in pixels, unrounded; a pixel is in the cell its start falls in;
- * and a touch at a cell may go down in the cells of the pixel its aim rounds to and of the one it
- * lies in. The values are worked out by hand from the sizes, not by the mapping.
+ * A cell is aimed at one whole pixel: the one its center lies in, or the nearest one of the cell
+ * when that one is not in it, or, with none in it, the one its center lies in; a pixel is in the
+ * cell its start falls in; and a touch at a cell may go down in the cells of the pixels its center
+ * rounds to and lies in. The values are worked out by hand from the sizes, not by the mapping.
  */
 class ScreenPixelsTest {
     @Test
-    fun `a cell is aimed at its center, in pixels, unrounded`() {
+    fun `a cell is aimed at the pixel its center lies in, kept in the cell when the cell holds a pixel`() {
+        // Centers 0.36, 35.64, 36.36, 719.64, 44.64, 433.62, 720.72, 1.504 and 63.968 px. Cells 49
+        // of 720 (35.28 to 36.0 px), 999 of 720, 139 of 320, 23 and 999 of 64 hold no pixel start;
+        // cell 401 of 1080 holds pixel 434 only, past the one its center lies in.
         assertEquals(
-            listOf(0.36f, 35.64f, 36.36f, 719.64f, 44.64f, 433.62f, 720.72f, 1.504f, 63.968f),
+            listOf(0, 35, 36, 719, 44, 434, 720, 1, 63),
             listOf(
                 0 to 720,
                 49 to 720,
@@ -49,15 +53,15 @@ class ScreenPixelsTest {
     }
 
     @Test
-    fun `a touch may go down in the cells of the pixel its aim rounds to and of the one it lies in`() {
+    fun `a touch may go down in the cells of the pixel its center rounds to and of the one it lies in`() {
         assertAll(
-            // 35.64 px: rounded 36 (cell 50), within 35 (cell 48).
+            // 35.64 px: rounded 36 (cell 50), within 35 (cell 48), where it is made.
             { assertEquals(48..50, ScreenPixels.reach(49, 720)) },
             { assertEquals(47..48, ScreenPixels.reach(48, 720)) },
             { assertEquals(47..47, ScreenPixels.reach(47, 720)) },
             // 44.64 px: 45 is cell 140, 44 is cell 137.
             { assertEquals(137..140, ScreenPixels.reach(139, 320)) },
-            // 433.62 px: both pixels are in cell 400 or 401; a gesture lies in 433, cell 400.
+            // 433.62 px: both pixels are in cell 400 or 401; it is made at 434, cell 401.
             { assertEquals(400..401, ScreenPixels.reach(401, 1080)) },
             { assertEquals(500..500, ScreenPixels.reach(500, 1440)) },
             { assertEquals(499..499, ScreenPixels.reach(499, 1600)) },
@@ -69,7 +73,7 @@ class ScreenPixelsTest {
     }
 
     @Test
-    fun `an aim past the last pixel is kept at it before it is rounded`() {
+    fun `a center past the last pixel is kept at it before it is rounded`() {
         // 719.64 px is kept at 719, cell 998; 63.968 px at 63, cell 984; the cell itself is 999.
         // 63.52 px on 64 and 239.64 px on 240 would round to the pixel past the display, and are
         // kept at 63 (cell 984) and 239 (cell 995), so the cells after the one aimed at are not.

@@ -126,7 +126,9 @@ internal class AndroidScreen(
                 val presses = pressesOf(action, screens, baseline, geometry)
                 when (val resolved = Aims.resolve(targetOf(action), presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
-                        ActionRun(parts, host, geometry, baseline, base?.snapshot).perform(action, resolved.aim)
+                        val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
+                        val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn)
+                        run.perform(action, resolved.aim)
                     }
 
                     is Resolution.Stale -> {

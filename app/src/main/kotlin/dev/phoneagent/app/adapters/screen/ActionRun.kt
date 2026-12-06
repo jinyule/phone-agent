@@ -6,11 +6,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
 
 /**
@@ -32,6 +34,9 @@ internal class PortParts(
     /** Privileged input, `null` without the helper ([AndroidScreen.Options.injector]). */
     val injector: InputInjector? = options.injector
 
+    /** The press rules the policy judges swipes by ([AndroidScreen.Options.press]). */
+    val press: PressRules = options.press
+
     /** How often the display samples a gesture, as far as this port has seen. */
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, options.press)
 }
@@ -47,9 +52,11 @@ internal class PortParts(
  * tap by ref made as a touch at the element's center) when the display is no longer the size that
  * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
  * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
- * ([PointCheck]). A swipe on the main display is not made either when the display
- * now samples gestures more slowly than that snapshot says ([GestureSamples.slowerThan]); the
- * screen read after any action says the slowest sample seen ([GestureSamples.stamped]).
+ * ([PointCheck]). A swipe is not made either when the display takes touches otherwise than on
+ * the screen the policy judged it on, [judgedOn] ([touchChanged]), nor, on the main display, when
+ * the display now samples gestures more slowly than the snapshot it was planned on says
+ * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
+ * ([GestureSamples.stamped]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -57,6 +64,7 @@ internal class ActionRun(
     private val geometry: DisplayGeometry,
     private val baseline: Baseline,
     private val compareWith: ScreenSnapshot?,
+    private val judgedOn: ScreenSnapshot? = null,
 ) {
     private val displayId = parts.surface.displayId
     private val timings = parts.timings
@@ -76,6 +84,20 @@ internal class ActionRun(
      */
     private val resized: Boolean =
         compareWith?.touch?.let { it.widthPx != geometry.width || it.heightPx != geometry.height } == true
+
+    /**
+     * The display takes touches otherwise than [judgedOn] says it did when the policy judged the
+     * action on it (its [ScreenSnapshot.touch]): another size, touch slop or long-press time, or
+     * none said now. Whether a swipe is a press, and which, was judged by those ([PressRules]);
+     * such a swipe is not made. A screen that does not say how its display took touches is not
+     * compared, nor is how often the display samples a gesture ([GestureSamples.slowerThan]).
+     */
+    private val touchChanged: Boolean =
+        judgedOn?.touch?.let { then ->
+            val now = geometry.touch
+            now == null || now.widthPx != then.widthPx || now.heightPx != then.heightPx ||
+                now.touchSlopPx != then.touchSlopPx || now.longPressTimeoutMs != then.longPressTimeoutMs
+        } == true
 
     /** The windows at a touch's pixel, looked at again just before it is made ([PointCheck.lastLook]). */
     private val look = LastLook { PointCheck.lastLook(before, host.windowsOn(displayId), it) }
@@ -139,20 +161,12 @@ internal class ActionRun(
                 if (aim == Aim.Anywhere && before.frontPackage == ownPackage) {
                     Actuator.Result.Refused
                 } else {
-                    actuator.scroll(container(aim), action.direction)
+                    actuator.scroll(containerOf(aim, before, geometry, ownPackage), action.direction)
                 }
             }
 
             is UiAction.Swipe -> {
-                if (parts.samples.slowerThan(compareWith, host, displayId)) {
-                    Actuator.Result.NotDone(SAMPLED_SLOWER)
-                } else {
-                    // One that presses where it starts is looked at there again, as a tap is.
-                    val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
-                    val atStart = if (pressing) look else LastLook.NONE
-                    val from = geometry.toPixel(action.from)
-                    actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart)
-                }
+                swipe(action, aim)
             }
 
             is UiAction.Key -> {
@@ -161,6 +175,37 @@ internal class ActionRun(
 
             is UiAction.Type, is UiAction.SetWheel -> {
                 error("${action::class.simpleName} is not a gesture")
+            }
+        }
+
+    /**
+     * Makes [action], aimed at [aim], unless the display now takes touches otherwise than when it
+     * was judged ([touchChanged], MOVED) or, on the main display, samples gestures more slowly
+     * ([GestureSamples.slowerThan]); the actuator does not make one within the slop on the
+     * display's pixels either ([Actuator.swipe]).
+     */
+    private suspend fun swipe(
+        action: UiAction.Swipe,
+        aim: Aim,
+    ): Actuator.Result =
+        when {
+            touchChanged -> {
+                // Only sizes, slops and times: nothing of what the screen shows.
+                val why = touchFrom(judgedOn, geometry)
+                Log.i(AndroidScreen.TAG, "the swipe judged on ${judgedOn?.id} is stale: ${StaleReason.MOVED} ($why)")
+                Actuator.Result.Stale(StaleReason.MOVED)
+            }
+
+            parts.samples.slowerThan(compareWith, host, displayId) -> {
+                Actuator.Result.NotDone(SAMPLED_SLOWER)
+            }
+
+            else -> {
+                // One that presses where it starts is looked at there again, as a tap is.
+                val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
+                val atStart = if (pressing) look else LastLook.NONE
+                val from = geometry.toPixel(action.from)
+                actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart, parts.press)
             }
         }
 
@@ -217,13 +262,6 @@ internal class ActionRun(
             }
         }
     }
-
-    private fun container(aim: Aim): NodeTarget? =
-        when (aim) {
-            is Aim.AtElement -> Aims.scrollableAround(aim.element, geometry) ?: aim.element.target
-            is Aim.AtPixel -> Aims.scrollableAt(before, aim.pixel)?.target
-            Aim.Anywhere -> Aims.mainScrollable(before, parts.system.ownPackage)?.target
-        }
 
     private fun fieldFor(aim: Aim): Pair<AccessibilityNodeInfo?, String> =
         when (aim) {
@@ -423,6 +461,32 @@ private fun resizedFrom(
     val then = planned?.touch
     return "the display is ${geometry.width}x${geometry.height}, not ${then?.widthPx}x${then?.heightPx}"
 }
+
+/** The container a scroll aimed at [aim] on [before] scrolls; `null` for the screen. */
+private fun containerOf(
+    aim: Aim,
+    before: TreeRead,
+    geometry: DisplayGeometry,
+    ownPackage: String,
+): NodeTarget? =
+    when (aim) {
+        is Aim.AtElement -> Aims.scrollableAround(aim.element, geometry) ?: aim.element.target
+        is Aim.AtPixel -> Aims.scrollableAt(before, aim.pixel)?.target
+        Aim.Anywhere -> Aims.mainScrollable(before, ownPackage)?.target
+    }
+
+/**
+ * How [geometry]'s display takes touches next to how the one [judged] was read from did
+ * ([ActionRun]'s `touchChanged`): sizes, slops and times only.
+ */
+private fun touchFrom(
+    judged: ScreenSnapshot?,
+    geometry: DisplayGeometry,
+): String = "the display takes touches as ${said(geometry.touch)}, not ${said(judged?.touch)}"
+
+/** [touch]'s size, touch slop and long-press time, or "unknown". */
+private fun said(touch: TouchSurface?): String =
+    touch?.run { "${widthPx}x$heightPx, slop $touchSlopPx px, long press $longPressTimeoutMs ms" } ?: "unknown"
 
 /**
  * [ClickProbe] over the action's open [watch]: within [ScreenTimings.quietMs], an event the click

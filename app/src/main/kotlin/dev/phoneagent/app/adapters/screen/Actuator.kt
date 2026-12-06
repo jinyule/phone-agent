@@ -9,12 +9,15 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Direction
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiElement
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 
 /**
  * Taps, scrolls, swipes and keys on one display, each with its fallback chain (phase1 §3.3):
@@ -144,13 +147,29 @@ internal class Actuator(
         return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap", look)
     }
 
-    /** Swipes from [from] to [to] in [durationMs], after [look] found it may still be made at [from]. */
+    /**
+     * Swipes from [from] to [to] in [durationMs], after [look] found it may still be made at
+     * [from]. Both ends are kept on the display. A swipe judged by the press [rules] (one the
+     * model asked for; `null` for the port's own, a scroll's) that then ends where it starts, or
+     * within the touch slop of it, on the whole pixels the touch goes down and up on, is a tap or
+     * a long press there ([withinSlop]), not the swipe that was judged, and is not made, by any
+     * level ([SWIPE_IN_SLOP]).
+     */
     suspend fun swipe(
         from: PixelPoint,
         to: PixelPoint,
         durationMs: Long,
         look: LastLook = LastLook.NONE,
-    ): Result = gesture(Stroke(listOf(clamp(from), clamp(to)), startMs = 0, durationMs = durationMs), "swipe", look)
+        rules: PressRules? = null,
+    ): Result {
+        val down = clamp(from)
+        val up = clamp(to)
+        return if (rules != null && withinSlop(down, up, geometry, rules)) {
+            Result.NotDone(SWIPE_IN_SLOP)
+        } else {
+            gesture(Stroke(listOf(down, up), startMs = 0, durationMs = durationMs), "swipe", look)
+        }
+    }
 
     /**
      * Scrolls [container] (or the screen when `null`) so that content in [direction] comes into
@@ -309,7 +328,36 @@ internal class Actuator(
     private companion object {
         /** HOME on the agent display (WP14 D16): there is no launcher there, the model switches apps itself. */
         const val NO_HOME = "there is no home screen on the background display; use phone_launch to switch apps"
+
+        /**
+         * A swipe that, on the display's pixels, ends within the touch slop of where it starts
+         * ([swipe]): fixed text, saying nothing of the screen.
+         */
+        const val SWIPE_IN_SLOP =
+            "on the display this swipe ends within the touch slop of where it starts, which makes it a " +
+                "tap or a long press there, so it was not made; use phone_tap for those"
     }
+}
+
+/**
+ * Whether a swipe from [down] to [up], both on the display of [geometry], ends where it starts or
+ * within the slop of it by [rules] ([PressRules.withinSlopInPixels]) once both are rounded to the
+ * whole pixels the touch goes down and up on. A display that does not say how it takes touches is
+ * taken to have no touch slop of its own, so that only [PressRules.slop] counts; one too small to
+ * say one of ([TouchSurface.MIN_SIDE_PX]) only by its ends.
+ */
+private fun withinSlop(
+    down: PixelPoint,
+    up: PixelPoint,
+    geometry: DisplayGeometry,
+    rules: PressRules,
+): Boolean {
+    val dx = up.x.roundToInt() - down.x.roundToInt()
+    val dy = up.y.roundToInt() - down.y.roundToInt()
+    val sized = geometry.width >= TouchSurface.MIN_SIDE_PX && geometry.height >= TouchSurface.MIN_SIDE_PX
+    val touch =
+        geometry.touch ?: TouchSurface(geometry.width, geometry.height, 0, rules.longPressMs).takeIf { sized }
+    return (dx == 0 && dy == 0) || touch?.let { rules.withinSlopInPixels(dx, dy, it) } == true
 }
 
 /**
