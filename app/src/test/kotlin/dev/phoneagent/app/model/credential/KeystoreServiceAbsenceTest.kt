@@ -12,6 +12,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
 import java.security.Provider
 import java.security.ProviderException
 import java.security.Security
@@ -82,6 +83,57 @@ class KeystoreServiceAbsenceTest {
             assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
         }
 
+    /**
+     * API 30 makes a key only after deleting any under its alias, through the same `KeyStore`, so a
+     * missing service fails key creation in `KeyStore.delete2`. Robolectric cannot load the
+     * framework's `Credentials` on API 30, so the NullPointerException comes from the real
+     * `KeyStore` the framework makes with no service, and is thrown where the key is made.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun aFirstSealOnApi30FailsAsTheKeystoresOwnAndTheOldRecordStays() =
+        withoutKeystoreService {
+            val missing = keystore1DeleteWithoutService()
+            val dir = temp.newFolder("chatgpt")
+            ChatGptVaultFiles(dir, software).store(ref, RECORD.toByteArray())
+            val newer = "newer synthetic record".toByteArray()
+            val slot = SoftwareSlot().apply { beforeCreate = { throw missing } }
+
+            val sealed = runCatching { KeystoreCipher(ALIAS, slot).seal(byteArrayOf(1), AAD) }
+            val stored = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot)).store(ref, newer) }
+
+            assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
+            assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
+            assertEquals(true, stored.exceptionOrNull()?.message?.endsWith("(java.security.ProviderException)"))
+            assertNull(stored.exceptionOrNull()?.cause)
+            assertTrue(newer.all { it == 0.toByte() })
+            assertEquals(RECORD, text(ChatGptVaultFiles(dir, software).load(ref)))
+            assertEquals(0, slot.creates)
+        }
+
+    /**
+     * What API 30's `KeyStore.delete` throws while the Keystore service is not registered, as
+     * deleting or creating a key calls it; its top frame is asserted before use.
+     */
+    private fun keystore1DeleteWithoutService(): NullPointerException {
+        val type = Class.forName(KEYSTORE1)
+        val keystore = type.getMethod("getInstance").invoke(null)
+        val delete = type.getMethod("delete", String::class.java, Int::class.javaPrimitiveType)
+        val thrown =
+            try {
+                delete.invoke(keystore, "USRPKEY_$ALIAS", -1)
+                null
+            } catch (failed: InvocationTargetException) {
+                // The framework's own exception, unwrapped from the reflective call.
+                failed.targetException
+            }
+        assertTrue("$thrown", thrown is NullPointerException)
+        val npe = thrown as NullPointerException
+        val top = npe.stackTrace.first()
+        assertEquals("$KEYSTORE1.delete2", "${top.className}.${top.methodName}")
+        return npe
+    }
+
     /** Runs [body] with the Keystore provider of this API version installed and its service absent. */
     private fun withoutKeystoreService(body: () -> Unit) {
         val keystore2 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -111,6 +163,7 @@ class KeystoreServiceAbsenceTest {
         const val ALIAS = "phoneagent.test"
         const val RECORD = "synthetic sign-in record"
         const val KEY = "synthetic-api-key"
+        const val KEYSTORE1 = "android.security.KeyStore"
         const val KEYSTORE1_PROVIDER = "android.security.keystore.AndroidKeyStoreProvider"
         const val KEYSTORE2_PROVIDER = "android.security.keystore2.AndroidKeyStoreProvider"
         const val KEYSTORE1_SERVICE = "android.security.keystore"

@@ -131,8 +131,9 @@ class KeystoreCipherTest {
         val frames =
             listOf(
                 KEYSTORE1 to "contains",
-                KEYSTORE1 to "generateKeyInternal",
+                KEYSTORE1 to "delete2",
                 KEYSTORE1 to "begin",
+                KEYSTORE1 to "generateKeyInternal",
                 KEYSTORE1 to "get",
                 KEYSTORE2 to "getService",
                 KEYSTORE2 to "getKeyEntry",
@@ -142,7 +143,7 @@ class KeystoreCipherTest {
                 Build.VERSION_CODES.R -> {
                     setOf(
                         "contains",
-                        "generateKeyInternal",
+                        "delete2",
                         "begin",
                     ).map { "$KEYSTORE1.$it" }.toSet()
                 }
@@ -197,7 +198,7 @@ class KeystoreCipherTest {
         val stored = runCatching { vault.store(ref, newer) }
         slot.lookupFailure = null
         // A first seal, which creates the key.
-        val fresh = SoftwareSlot().apply { beforeCreate = { throw serviceNotRunning("generateKeyInternal") } }
+        val fresh = SoftwareSlot().apply { beforeCreate = { throw serviceNotRunning("delete2") } }
         val created = runCatching { KeystoreCipher(ALIAS, fresh).seal(byteArrayOf(1), AAD) }
 
         assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)

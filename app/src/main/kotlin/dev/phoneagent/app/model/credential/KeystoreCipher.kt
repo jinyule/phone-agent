@@ -168,10 +168,11 @@ private inline fun <T> sealing(call: () -> T): T =
  * Whether [npe] is how API 30 to 34 report a Keystore service that is not registered: the framework
  * calls the service through the `null` it looked up, so the failing frame, the top one, is the
  * framework's own. API 30's `android.security.KeyStore` keeps that `null` and fails at the first
- * call this cipher makes through it: a key lookup (`contains`), key creation
- * (`generateKeyInternal`), or a cipher's start (`begin`). From API 31, `KeyStore2.getService`
- * fails before every call. From API 35 the framework checks for it and throws an
- * [IllegalStateException], so no NullPointerException is the service's.
+ * call this cipher makes through it: a key lookup (`contains`), a cipher's start (`begin`), or
+ * key creation and deletion, both of which first delete the alias's entries (`delete2`; creation
+ * reaches `generateKeyInternal` only after that call went through the same service). From API
+ * 31, `KeyStore2.getService` fails before every call. From API 35 the framework checks for it and
+ * throws an [IllegalStateException], so no NullPointerException is the service's.
  */
 private fun isServiceMissing(npe: NullPointerException): Boolean {
     val top = npe.stackTrace.firstOrNull() ?: return false
@@ -189,7 +190,7 @@ private val creationLocks = ConcurrentHashMap<String, Any>()
 private fun creationLock(alias: String): Any = creationLocks.computeIfAbsent(alias) { Any() }
 
 private const val KEYSTORE1 = "android.security.KeyStore"
-private val KEYSTORE1_SERVICE_CALLS = setOf("contains", "generateKeyInternal", "begin")
+private val KEYSTORE1_SERVICE_CALLS = setOf("contains", "delete2", "begin")
 private const val KEYSTORE2 = "android.security.KeyStore2"
 private const val KEYSTORE2_LOOKUP = "getService"
 private const val SERVICE_NOT_RUNNING = "the Keystore service is not running"
