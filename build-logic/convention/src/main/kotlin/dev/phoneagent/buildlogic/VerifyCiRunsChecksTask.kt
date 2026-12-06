@@ -314,21 +314,25 @@ private fun withoutPropertyOptions(lines: String): String =
 /** Gradle's options that set a property: `-P`, `-D`, `--project-prop`, `--system-prop`. */
 private const val OPTION = """(?:-[PD]|--(?:project|system)-prop)"""
 
-/** A piece of a shell word: a character that does not end the word, or quoted text. */
-private const val WORD_PART = """(?:[^\s"';&|()<>]|"[^"]*"|'[^']*')"""
+/** What double quotes hold in the shell: anything but a quote or a backslash, or a backslash and the next character. */
+private const val IN_DOUBLE_QUOTES = """(?:[^"\\]|\\.)*"""
+
+/** A piece of a shell word: a character that does not end the word, an escaped character, or quoted text. */
+private const val WORD_PART = """(?:\\.|[^\s"'\\;&|()<>]|"$IN_DOUBLE_QUOTES"|'[^']*')"""
 
 /**
  * Group 1: a Gradle property option ([OPTION]) at the start of a word, and its value, as the shell
  * gives them. A word that starts with an option unquoted, or with only the option in quotes, has its
  * value in the same word, after `=` or as the next word; a word that starts with a quote and an
  * option has its value up to that quote's end (and what follows it in the word). Otherwise, quoted
- * text, which is matched whole so that an option inside it or a quote that closes it is not taken
- * for one. A property may hold a task's name without running it.
+ * text or an escaped character, which is matched whole so that an option inside it or a quote that
+ * closes it or is escaped is not taken for one. A property may hold a task's name without running it.
  */
 private val PROPERTY_OPTION =
     Regex(
         """(?<![^\s;&|()])((?:"$OPTION"|'$OPTION'|$OPTION)(?:=|\s+)?$WORD_PART+""" +
-            """|"$OPTION[^"]*"$WORD_PART*|'$OPTION[^']*'$WORD_PART*)|"[^"]*"|'[^']*'""",
+            """|"$OPTION$IN_DOUBLE_QUOTES"$WORD_PART*|'$OPTION[^']*'$WORD_PART*)""" +
+            """|"$IN_DOUBLE_QUOTES"|'[^']*'|\\.""",
     )
 
 /**

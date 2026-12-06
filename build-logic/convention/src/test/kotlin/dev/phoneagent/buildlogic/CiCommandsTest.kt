@@ -158,6 +158,19 @@ class CiCommandsTest {
     }
 
     @Test
+    fun anEscapedQuoteOpensNoQuote() {
+        val leftOut =
+            listOf(
+                "./gradlew :a:verifyDirect -Pmsg=a$BS\"b -x :a:verifyDirect -Pz=c$BS\"d",
+                "|\n          ./gradlew :a:verifyDirect -Pmsg=a$BS\"b -x :a:verifyDirect\n          echo \"done\"",
+                "|\n          ./gradlew :a:verifyDirect -Pmsg=\"a$BS\"b\" -x :a:verifyDirect\n          echo \"done\"",
+                "./gradlew help \"-Pnote=a$BS\"b :a:verifyDirect\"",
+                "|\n          echo it$BS's\n          ./gradlew help '-Pnote=:a:verifyDirect'",
+            )
+        assertEquals(leftOut.map { listOf(":a:verifyDirect") }, leftOut.map { missing(gated("      - run: $it\n")) })
+    }
+
+    @Test
     fun gradlewAssignedToAVariableIsNoCall() {
         val assigned = "|\n          GRADLE=./gradlew\n          echo \"would run \$GRADLE :a:verifyDirect\""
         assertEquals(listOf(":a:verifyDirect"), missing(gated("      - run: $assigned\n")))
