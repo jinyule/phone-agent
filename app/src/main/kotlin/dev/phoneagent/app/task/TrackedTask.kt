@@ -64,7 +64,9 @@ internal class TrackedTask(
      * Stops the task's current run as the user's stop would ([StopCause.USER]) and returns once
      * it is [Phase.Stopped], which [phase] then is: only this task's run, so a task that took the
      * slot since is left alone. The computer's tool task ends instead ([ender]); this returns once
-     * it ended, [phase] then its latest run's [Phase.Stopped] when that run stopped.
+     * it ended, [phase] then its latest run's [Phase.Stopped] when that run stopped. The stop told
+     * is of the run that is the task's current one as it is told: one read of a run that a later
+     * run has replaced meanwhile is not told, [phase] then the later run's, as its follower shows.
      */
     suspend fun cancel() {
         val end = ender
@@ -83,7 +85,7 @@ internal class TrackedTask(
         if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)
         val stopped = run.phase.first { it is Phase.Stopped }
         // Told at once, not once the follower gets to it: a report read right after shows the stop.
-        if (runs.value === run) show(run, stopped)
+        show(run, stopped)
     }
 
     /**
@@ -94,12 +96,16 @@ internal class TrackedTask(
         show(runs.value, stopped)
     }
 
-    /** Shows [phase], of [run]. */
+    /**
+     * Shows [phase], of [run], unless [run] is no longer the current run: a phase read of a run
+     * before it is not shown over the current one's (whose follower shows it).
+     */
     private fun show(
         run: TaskRuntime?,
         phase: Phase,
     ) {
         synchronized(publishing) {
+            if (runs.value !== run) return
             shownRun = run
             shown.value = phase
         }

@@ -476,6 +476,56 @@ class TrackedTaskTest {
             following.cancel()
         }
 
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that lets the next run in as it is read
+    @Test
+    fun theToolTasksStopReadOfARunBeforeTheCurrentOneDoesNotReplaceTheCurrentRunsStop() =
+        runTest {
+            val first = tool.run
+            val firstStop = Phase.Stopped(StopCause.USER)
+            first.phase.value = firstStop
+            val next = FakeRuntime(PC)
+            val nextStop = Phase.Stopped(StopCause.SHUTDOWN)
+            next.phase.value = nextStop
+            // The task has ended (the ender returns at once) and its latest run is not followed yet.
+            val task = TrackedTask(PC, tool, commanded = false) {}
+            var onRead: (() -> Unit)? = null
+            val phase =
+                object : StateFlow<Phase> by first.phase {
+                    override val value: Phase
+                        get() {
+                            val read = first.phase.value
+                            onRead?.invoke()
+                            return read
+                        }
+                }
+            task.ran(
+                object : TaskRuntime by first {
+                    override val phase = phase
+                },
+            )
+            val following =
+                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
+                }
+            runCurrent()
+            assertEquals(firstStop, task.phase.value)
+            // The cancel reads the old run's stop; meanwhile the follower takes the next run and shows its stop.
+            onRead = {
+                onRead = null
+                task.ran(next)
+                runCurrent()
+                assertEquals(
+                    "the next run's stop is shown while the cancel holds the old one",
+                    nextStop,
+                    task.phase.value,
+                )
+            }
+            task.cancel()
+
+            assertEquals("the old run's stop did not replace the current run's", nextStop, task.phase.value)
+            following.cancel()
+        }
+
     /** [task] followed while [tracked] says so, with a view that never changes; the follow's job. */
     private fun TestScope.following(
         task: TrackedTask,
