@@ -41,7 +41,12 @@ import dev.phoneagent.core.ports.ConfirmCard
  * The chat with the app's task: the conversation and its steps, the prompt the task waits for
  * (confirmation, question, handoff), what kept the last command from running, and the composer.
  * While the task waits for a question the composer answers it. Stop shows while a run is opened,
- * runs or waits; "new task" once the task has no work.
+ * runs or waits; "new task" once the task has no work. A question before a task starts shows
+ * above the status; a task on the main display says so at the top; a command whose start the user
+ * cancelled comes back to an empty composer. Once the task's agent display is lost
+ * ([TaskView.displayLost]), its stops say only why, also after another problem is shown or while
+ * the next message is on its way: the problem of the loss says that the next message starts a new
+ * task.
  */
 @Composable
 internal fun ChatScreen(
@@ -52,7 +57,9 @@ internal fun ChatScreen(
 ) {
     val chat = view.chat
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        view.mainDisplay?.let { MainBanner(it) }
         val entries = chat?.entries.orEmpty()
+        val continues = !view.displayLost
         val list = rememberLazyListState()
         LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
         LazyColumn(
@@ -63,8 +70,9 @@ internal fun ChatScreen(
             if (entries.isEmpty()) {
                 item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
             }
-            itemsIndexed(entries) { _, entry -> Entry(entry) }
+            itemsIndexed(entries) { _, entry -> Entry(entry, continues) }
         }
+        view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
         view.problem?.let { Problem(it, onModels) }
         Status(view, actions)
@@ -72,8 +80,12 @@ internal fun ChatScreen(
     }
 }
 
+/** [entry] of the conversation; a stop says that the next message continues the task when it [continues]. */
 @Composable
-private fun Entry(entry: ChatEntry) {
+private fun Entry(
+    entry: ChatEntry,
+    continues: Boolean,
+) {
     when (entry) {
         is ChatEntry.UserText -> {
             Text(
@@ -93,7 +105,7 @@ private fun Entry(entry: ChatEntry) {
         }
 
         is ChatEntry.Stopped -> {
-            Text(stringResource(stopText(entry.cause)), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(stopText(entry.cause, continues)), style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -262,6 +274,10 @@ private fun Composer(
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     val answering = view.chat?.waitingFor is PendingPrompt.Ask
+    LaunchedEffect(view.returned) {
+        val back = view.returned
+        if (back != null && text.isBlank()) text = back
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

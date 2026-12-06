@@ -17,11 +17,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.session.StopCause
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,10 @@ import kotlinx.coroutines.launch
  * the task has no work. A [ACTION_STOP] start stops the task's run ([TaskController.stop]). Should
  * the system destroy it while the task still has work, the run stops as a shutdown.
  *
+ * While the task waits for a handoff, a second notification ([HandoffNotice]) asks the user to do
+ * the step; its actions start this service with [ACTION_HANDOFF_DONE] or [ACTION_HANDOFF_DECLINE],
+ * which answer that handoff only while the same task still waits for it.
+ *
  * The wake lock is renewed on every change of the task, each time for [WAKE_MS], longer than any
  * wait for the user ([LoopConfig] defaults), so it lapses only for a task that shows no change at
  * all for that long. The notification is posted again only when its text changes: the system drops
@@ -53,6 +59,8 @@ class TaskService : Service() {
     /** The text of the notification last posted, by [onStartCommand] or by [shown]. */
     private var posted: Int? = null
 
+    private val handoffs = HandoffNotice(this)
+
     override fun onCreate() {
         super.onCreate()
         val power = checkNotNull(getSystemService(PowerManager::class.java)) { "no PowerManager" }
@@ -63,6 +71,7 @@ class TaskService : Service() {
                 .setName(getString(R.string.task_channel))
                 .build(),
         )
+        createHandoffChannel(this)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,7 +82,11 @@ class TaskService : Service() {
         startId: Int,
     ): Int {
         val tasks = Tasks.of(this)
-        if (intent?.action == ACTION_STOP) tasks.stop()
+        when (intent?.action) {
+            ACTION_STOP -> tasks.stop()
+            ACTION_HANDOFF_DONE -> answerHandoff(tasks, intent, UserReply.HandoffDone)
+            ACTION_HANDOFF_DECLINE -> answerHandoff(tasks, intent, UserReply.Decline)
+        }
         // Every start through startForegroundService must reach startForeground, even a stop.
         val view = tasks.view.value
         val text = textOf(view.status)
@@ -83,7 +96,24 @@ class TaskService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Answers with [reply] the handoff [intent] names, when the task waits for that very handoff:
+     * the same task, the same prompt; else (an earlier task's or prompt's, another kind, none
+     * valid) nothing.
+     */
+    private fun answerHandoff(
+        tasks: TaskController,
+        intent: Intent,
+        reply: UserReply,
+    ) {
+        val named = handoffPromptOf(intent) ?: return
+        val view = tasks.view.value
+        val waiting = view.chat?.waitingFor as? PendingPrompt.Handoff
+        if (view.task == named.task && waiting?.id == named.prompt) tasks.answer(named.prompt, reply)
+    }
+
     private fun shown(view: TaskView) {
+        handoffs.show(view.task, view.chat?.waitingFor as? PendingPrompt.Handoff)
         if (!view.busy) {
             if (wakeLock.isHeld) wakeLock.release()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -103,6 +133,7 @@ class TaskService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        handoffs.show(null, null)
         if (wakeLock.isHeld) wakeLock.release()
         val tasks = Tasks.of(this)
         if (tasks.view.value.busy) tasks.stop(StopCause.SHUTDOWN)
@@ -145,6 +176,12 @@ class TaskService : Service() {
     companion object {
         /** Stops the task's run. */
         const val ACTION_STOP: String = "dev.phoneagent.action.STOP_TASK"
+
+        /** Answers the handoff the task waits for, the prompt in the intent's data: the user did it. */
+        const val ACTION_HANDOFF_DONE: String = "dev.phoneagent.action.HANDOFF_DONE"
+
+        /** Answers the handoff the task waits for, the prompt in the intent's data: the user will not. */
+        const val ACTION_HANDOFF_DECLINE: String = "dev.phoneagent.action.HANDOFF_DECLINE"
 
         private const val CHANNEL = "task"
         private const val NOTIFICATION_ID = 1

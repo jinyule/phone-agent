@@ -126,10 +126,26 @@
     <string name="task_problem_key_missing">Enter the model\'s key again in the model settings.</string>
     <string name="task_problem_storage">The task\'s records could not be saved or read. Check the free storage and try again.</string>
     <string name="task_problem_unexpected">Something went wrong, and the task did not start.</string>
+    <string name="start_main_title">Run this task on the main screen?</string>
+    <string name="start_main_body">The background screen cannot be used now. On the main screen the task operates the phone in front of you; do not use the phone while it works.</string>
+    <string name="start_continue">Run on the main screen</string>
+    <string name="start_cancel">Cancel</string>
+    <string name="main_reason_api_too_old">The background screen needs Android 14 or later.</string>
+    <string name="main_reason_not_ready">The enhanced service or the accessibility service is not ready yet. See Phone setup.</string>
+    <string name="main_reason_probe_failed">This phone did not pass the background screen check.</string>
+    <string name="main_reason_create_failed">The background screen could not be opened.</string>
+    <string name="main_banner">This task runs on the main screen. Do not use the phone while it works.</string>
+    <string name="muted_apps">%1$s may still be muted. The enhanced service tries to turn their sound back on when it starts.</string>
+    <string name="muted_apps_separator">", "</string>
+    <string name="task_problem_display_lost">The background screen was lost, so the task stopped. Your next message starts a new task.</string>
     <string name="stopped_user">Stopped. Send a message to continue.</string>
     <string name="stopped_shutdown">Stopped because the app was closed. Send a message to continue.</string>
     <string name="stopped_limit">Stopped at a limit. Send a message to continue.</string>
     <string name="stopped_error">Stopped by an error. Send a message to continue.</string>
+    <string name="stopped_user_short">Stopped.</string>
+    <string name="stopped_shutdown_short">Stopped because the app was closed.</string>
+    <string name="stopped_limit_short">Stopped at a limit.</string>
+    <string name="stopped_error_short">Stopped by an error.</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">In progress</string>
@@ -237,6 +253,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>
+    <string name="handoff_channel">Your turn on the phone</string>
+    <string name="handoff_notice_text">Do this step on the phone, then tap “%1$s”.</string>
     <string name="task_running">Working on your task</string>
     <string name="task_waiting_user">Waiting for your answer</string>
     <string name="task_waiting_handoff">Your turn: do the step on the phone</string>
@@ -344,6 +362,8 @@
     <string name="setup_mode_main_screen">Tasks run on the main screen: you see them operate the phone, and should not use it meanwhile.</string>
     <string name="setup_mode_reason_api_too_old">The background screen needs Android 14 or later.</string>
     <string name="setup_copy_diagnostics">Copy diagnostics</string>
+    <string name="run_in_front">Run tasks in front of me</string>
+    <string name="run_in_front_hint">Tasks run on the main screen, where you can watch them, even when the background screen can be used. Do not use the phone while a task works. Applies from the next task.</string>
     <string name="setup_diagnostics_copied">Copied. The diagnostics hold only the setup\'s state, no codes or keys; paste them into your report.</string>
     <string name="setup_diagnostics_label">PhoneAgent setup diagnostics</string>
 </resources>

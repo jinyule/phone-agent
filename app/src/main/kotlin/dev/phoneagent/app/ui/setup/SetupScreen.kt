@@ -197,6 +197,7 @@ internal fun SetupScreen(
         }
         item { Mode(view) }
         item { PageActions(view.pageActions, copied, onAction, onCopy) }
+        item { RunInFront() }
     }
 }
 

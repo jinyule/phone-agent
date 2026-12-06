@@ -85,7 +85,11 @@ internal class FakeFrameQueue : FrameQueue {
         checkNotNull(listener) { "nobody listens to this queue" }()
     }
 
+    /** Runs at the first [close], as the reader is closed. */
+    var onClose: () -> Unit = {}
+
     override fun close() {
         closed = true
+        onClose.also { onClose = {} }()
     }
 }

@@ -38,8 +38,11 @@ import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -103,8 +106,9 @@ internal fun records(vararg events: SessionEvent): List<SessionRecord> =
 internal fun command(text: String): UserMessage = UserMessage(UserMessageKind.USER, listOf(Part.Text(text)))
 
 /** One run of a [FakeTask]: what the controller gave it, and its phase and events as the test sets them. */
-internal class FakeRuntime : TaskRuntime {
-    override val id: TaskId = TASK
+internal class FakeRuntime(
+    override val id: TaskId = TASK,
+) : TaskRuntime {
     override val phase: MutableStateFlow<Phase> = MutableStateFlow(Phase.Idle)
     override val events: MutableSharedFlow<LoopEvent> = MutableSharedFlow(extraBufferCapacity = 64)
     val followups = mutableListOf<String>()
@@ -142,9 +146,11 @@ internal class FakeRuntime : TaskRuntime {
  */
 internal class FakeTask(
     override val cards: StepCards = StepCards.NONE,
+    override val plan: SurfacePlan = SurfacePlan.Main(reason = null),
+    val id: TaskId = TASK,
 ) : TaskSession {
     val log = mutableListOf(SessionRecord(1, 0, TaskStarted(SecurityLevel.STANDARD, unattended = false)))
-    val runs = mutableListOf(FakeRuntime())
+    val runs = mutableListOf(FakeRuntime(id))
     var gate: CompletableDeferred<Unit>? = null
 
     /** Holds read number n (from 1) until completed, instead of [gate]. */
@@ -162,7 +168,19 @@ internal class FakeTask(
 
     override suspend fun resume(scope: CoroutineScope): FakeRuntime {
         resumeGate?.await()
-        return FakeRuntime().also { runs += it }
+        return FakeRuntime(id).also { runs += it }
+    }
+
+    /** Whether the task's agent display is gone; [lost] sends while it is. */
+    val displayGone = MutableStateFlow(false)
+
+    override val lost: Flow<Unit> = displayGone.filter { it }.map { }
+
+    /** The phase of the last run as of each [close]. */
+    val closes = mutableListOf<Phase>()
+
+    override suspend fun close() {
+        closes += run.phase.value
     }
 
     override suspend fun log(): SessionLog {
@@ -170,7 +188,7 @@ internal class FakeTask(
         val seen = log.toList()
         (readGates[reads] ?: gate)?.await()
         readFailure?.let { throw it }
-        return SessionLog(SessionHeader(SessionFormat.FORMAT_ID, SessionFormat.CURRENT_VERSION, SESSION, TASK, 0), seen)
+        return SessionLog(SessionHeader(SessionFormat.FORMAT_ID, SessionFormat.CURRENT_VERSION, SESSION, id, 0), seen)
     }
 
     /** Appends [event]; tells the current run's watchers unless [silently]. */

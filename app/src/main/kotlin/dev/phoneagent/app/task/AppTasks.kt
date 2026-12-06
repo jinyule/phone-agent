@@ -3,16 +3,12 @@ package dev.phoneagent.app.task
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
-import android.view.Display
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adapters.screen.AndroidAppCatalog
-import dev.phoneagent.app.adapters.screen.AndroidScreen
-import dev.phoneagent.app.adapters.screen.AndroidScreenSystem
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.RoleModels
 import dev.phoneagent.app.model.SettingsState
 import dev.phoneagent.app.model.credential.CredentialStatus
-import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.agent.AgentLoop
 import dev.phoneagent.core.agent.AgentSetup
 import dev.phoneagent.core.agent.TaskRuntime
@@ -26,8 +22,6 @@ import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.openai.OpenAiAdapters
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.ports.StoragePath
-import dev.phoneagent.core.ports.SurfaceKind
-import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLog
 import dev.phoneagent.core.session.SessionStore
@@ -36,6 +30,7 @@ import dev.phoneagent.core.storage.FileStoragePort
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
@@ -65,48 +60,75 @@ internal fun productConfig(context: Context): ProductConfig {
 
 /**
  * Starts the app's tasks (phase1 §2.1), each in its own session directory
- * `filesDir/sessions/<session id>`:
- * - the main model from the saved settings, one per session, reading that session's blobs
- *   (model-layer §2), frozen for the task's life (a settings change applies to the next task);
+ * `filesDir/sessions/<session id>`, in this order:
+ * - the main model from the saved settings, checked first;
+ * - the [steps] before the session: what the plan they make holds is given back when the start
+ *   fails or is cancelled from then on; no session is made before they all let the start go on,
+ *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
+ * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
+ *   task's life (a settings change applies to the next task);
  * - the product assembly over it ([assemble]) with this app's [productConfig];
- * - the accessibility ScreenPort on the main display (M1, no hand-off surfaces), built with the
- *   assembly's analyzer so its fingerprints and diffs follow what the model reads, and the app
- *   catalog;
- * - the task at [level], attended.
+ * - the plan's ScreenPort ([screenPort]), built with the assembly's analyzer so its fingerprints and
+ *   diffs follow what the model reads; on an agent display, its manager for the runtime's handoffs;
+ *   and the app catalog;
+ * - the task at [level], attended; its session directory is made here, by the first run.
  *
- * Runtimes run on [work], under the scope they are given.
+ * The planner runs no task on an agent display yet: every task runs on the main display, and is
+ * not told that as a fallback. Runtimes run on [work], under the scope they are given.
  */
 internal class AppTaskLauncher(
     private val context: Context,
     private val services: ModelServices,
     private val level: SecurityLevel = SecurityLevel.STANDARD,
     private val work: CoroutineDispatcher = Dispatchers.Default,
+    private val steps: StartSteps = StartSteps(),
 ) : TaskLauncher {
     private val adapters = OpenAiAdapters(services.credentials)
     private val storage = FileStoragePort(File(context.filesDir, SESSIONS_DIR).toPath())
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
         val roles = roles()
+        val task = TaskId(UUID.randomUUID().toString())
+        steps.prepare()
+        val plan = steps.planner.plan(task)
+        return plan.releasedUnlessDone {
+            steps.checks.forEach { asked(it, plan) }
+            steps.questions.ensureGoing()
+            startOn(plan, task, roles, scope)
+        }
+    }
+
+    /**
+     * Asks [check] about [plan] until its answer is not to ask again; [StartCancelledException]
+     * when that answer ends the start.
+     */
+    private suspend fun asked(
+        check: StartCheck,
+        plan: SurfacePlan,
+    ) {
+        var outcome = StartOutcome.ASK_AGAIN
+        while (outcome == StartOutcome.ASK_AGAIN) {
+            val ask = check.question(plan) ?: return
+            outcome = check.answered(steps.questions.ask(ask))
+        }
+        if (outcome == StartOutcome.CANCEL) throw StartCancelledException()
+    }
+
+    /** Starts [task] where [plan] puts it, with the main model of [roles], its runtime in [scope]. */
+    private suspend fun startOn(
+        plan: SurfacePlan,
+        task: TaskId,
+        roles: RoleModels,
+        scope: CoroutineScope,
+    ): StartedTask {
         val sessionId = SessionId(UUID.randomUUID().toString())
         val files = SessionFiles(storage, StoragePath(sessionId.value))
         val model = roles.model(ModelRole.MAIN, sessionBlobs(files))
         val assembly = assemble(model, productConfig(context))
-        val screen =
-            AndroidScreen(
-                surface = SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN),
-                connection = { AgentAccessibility.host.value },
-                system = AndroidScreenSystem(context),
-                analyzer = assembly.analyzer,
-            )
-        val setup =
-            assembly.setup(
-                TaskId(UUID.randomUUID().toString()),
-                files,
-                screen,
-                surfaces = null,
-                apps = AndroidAppCatalog(context),
-            )
-        val session = AppTaskSession(setup, work)
+        val screen = screenPort(context, plan, task, assembly.analyzer)
+        val surfaces = (plan as? SurfacePlan.Agent)?.surfaces
+        val setup = assembly.setup(task, files, screen, surfaces, apps = AndroidAppCatalog(context))
+        val session = AppTaskSession(setup, work, plan)
         return StartedTask(session, session.start(sessionId, TaskStarted(level, unattended = false), scope))
     }
 
@@ -131,18 +153,43 @@ internal class AppTaskLauncher(
     }
 }
 
+/**
+ * The steps of a task's start before its session is made, in this order: [prepare], which may end
+ * the start by throwing [TaskUnavailableException]; where the task runs, by [planner]
+ * ([SurfacePlan]); the [checks] in turn, each of which may ask the user one question through
+ * [questions] and end the start with [StartCancelledException]. A stop through [questions] ends it
+ * that way too, at its next question or before the session.
+ */
+internal class StartSteps(
+    val prepare: suspend () -> Unit = {},
+    val planner: SurfacePlanner = SurfacePlanner { SurfacePlan.Main(reason = null) },
+    val questions: StartQuestions = StartQuestions(),
+    val checks: List<StartCheck> = listOf(MainDisplayCheck),
+)
+
+/** [block]'s result; when it fails or is cancelled, what this plan holds is given back first. */
+private suspend inline fun <T> SurfacePlan.releasedUnlessDone(block: () -> T): T {
+    var done = false
+    try {
+        return block().also { done = true }
+    } finally {
+        if (!done) release()
+    }
+}
+
 /** The images of the session in [files], for its main model; a missing one is an `IOException`. */
 internal fun sessionBlobs(files: SessionFiles): BlobSource =
     BlobSource { ref -> files.blobs.get(ref) ?: throw FileNotFoundException("no blob $ref in ${files.dir}") }
 
 /**
- * One task of the app on its [setup]: the first run, the next ones on the same log, the log.
- * Every run uses the same parts (model, screen port, catalog), so snapshot ids keep counting up
- * within the task.
+ * One task of the app on its [setup], where [plan] put it: the first run, the next ones on the
+ * same log, the log. Every run uses the same parts (model, screen port, catalog), so snapshot ids
+ * keep counting up within the task. [close] gives back what the plan holds.
  */
 internal class AppTaskSession(
-    private val setup: AgentSetup,
+    val setup: AgentSetup,
     private val work: CoroutineDispatcher,
+    override val plan: SurfacePlan,
 ) : TaskSession {
     /** The task's first run, with a new session [sessionId] at [settings]. */
     suspend fun start(
@@ -156,6 +203,12 @@ internal class AppTaskSession(
     override suspend fun log(): SessionLog = SessionStore.read(setup.files)
 
     override val cards: StepCards = StepCards.of(setup.registry)
+
+    override suspend fun close() {
+        plan.release()
+    }
+
+    override val lost: Flow<Unit> get() = plan.lost
 
     private fun working(scope: CoroutineScope): CoroutineScope = CoroutineScope(scope.coroutineContext + work)
 }

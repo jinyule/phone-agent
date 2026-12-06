@@ -3,18 +3,16 @@ package dev.phoneagent.app.debug
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.Process
 import android.provider.Settings
-import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.adapters.screen.ProbeOverlay
-import dev.phoneagent.app.adapters.surface.AndroidSurfaceDevice
+import dev.phoneagent.app.adapters.surface.AppSurfaces
+import dev.phoneagent.app.adapters.surface.DisplayShape
+import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
-import dev.phoneagent.app.helper.ClientHelperSource
-import dev.phoneagent.app.helper.HelperClient
-import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.service.AgentAccessibility
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.ports.SurfaceAllocation
 import dev.phoneagent.core.ports.SurfaceCapability
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import kotlinx.coroutines.delay
@@ -26,8 +24,11 @@ import kotlin.time.TimeSource
  * Debug-only diagnosis for scenario 0 (risk ★1), without the capability probe: a display the helper
  * creates with the agent display's flags, Settings started on it, then what accessibility reports
  * there (windows, the overlay window). `diag` keeps the display so a script can read
- * `dumpsys accessibility` and `dumpsys display` meanwhile; `diag-release` releases it. Also
- * `reprobe`, the probe again on a new connection of the service.
+ * `dumpsys accessibility` and `dumpsys display` meanwhile; `diag-release` releases it. The display
+ * is one of the app's ([AppSurfaces], made by [HelperSurfaces.unprobedDisplay]) and held for
+ * [task]: from `diag` to `diag-release` it takes a place of their limit, as a task's display does,
+ * and `diag` gets none while the places are taken. Also `reprobe`, the probe again on a new
+ * connection of the service.
  */
 internal object SurfaceDiagnosis {
     private const val WIDTH = 720
@@ -36,8 +37,10 @@ internal object SurfaceDiagnosis {
     private const val WAIT_MS = 5_000L
     private const val POLL_MS = 100L
     private const val REPROBE_WAIT_MS = 15_000L
-    private val frameThread by lazy { HandlerThread("wp14b-diagnosis").apply { start() } }
-    private var held: Triple<HelperCore, Int, FrameSource>? = null
+    private val shape = DisplayShape(WIDTH, HEIGHT, DPI)
+
+    /** The diagnosis's own task, which holds its display from `diag` to `diag-release`. */
+    val task: TaskId = TaskId("surface-diagnosis")
 
     /** Runs `diag` or `diag-release`. */
     suspend fun run(
@@ -45,18 +48,31 @@ internal object SurfaceDiagnosis {
         step: String,
         text: String?,
         steps: SelfCheckSteps,
-    ) = if (step == "diag") diagnose(context, text == "settings-first", steps) else release(steps)
+    ) = if (step == "diag") diagnose(context, text == "settings-first", steps) else release(context, steps)
+
+    /**
+     * The diagnosis's display from [surfaces], held for [task]; `null`, the step stopped with why,
+     * when they give none (no helper, or the limit reached).
+     */
+    suspend fun take(
+        surfaces: HelperSurfaces,
+        steps: SelfCheckSteps,
+    ): HeldDisplay? {
+        val allocation = surfaces.unprobedDisplay(task, shape)
+        val held = surfaces.displayOf(task)
+        if (allocation is SurfaceAllocation.Ready && held != null) return held
+        steps.stop("diag", "$allocation")
+        return null
+    }
 
     private suspend fun diagnose(
         context: Context,
         settingsFirst: Boolean,
         steps: SelfCheckSteps,
     ) {
-        val helper = ClientHelperSource(HelperClient.of(context)).current() ?: return steps.stop("diag", "no helper")
-        val device = AndroidSurfaceDevice(context, Handler(frameThread.looper), AgentAccessibility.host)
-        val frames = device.frames(WIDTH, HEIGHT)
-        val id = helper.createDisplay(frames.surface, WIDTH, HEIGHT, DPI)
-        held = Triple(helper, id, frames)
+        val held = take(AppSurfaces.of(context), steps) ?: return
+        val helper = held.helper
+        val id = held.displayId
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(id)
         steps.note("display $id: ${display?.let { "flags=0x${Integer.toHexString(it.flags)} name=${it.name}" }}")
         if (!settingsFirst) steps.note("probe window on the empty display $id: ${overlayWithin(id)}")
@@ -107,14 +123,13 @@ internal object SurfaceDiagnosis {
      * `reprobe`: a new connection of the accessibility service is probed again (WP14 B). [text] is
      * `off` once the script turned the service off (the capability must say it is not connected),
      * or `on` once it turned it on again (a new probe must pass: after `off` nothing else makes it
-     * Available). The process id tells the script whether [manager] lived on in between.
+     * Available). The process id tells the script whether [surfaces], the app's, lived on in between.
      */
     suspend fun reprobe(
-        manager: HelperSurfaces?,
+        surfaces: HelperSurfaces,
         text: String?,
         steps: SelfCheckSteps,
     ) {
-        val surfaces = manager ?: return steps.stop("reprobe", "no manager: run probe first")
         val off = text == "off"
         steps.note("pid ${Process.myPid()}")
         val reached =
@@ -131,11 +146,14 @@ internal object SurfaceDiagnosis {
         steps.check("reprobe ${if (off) "off" else "on"}", reached != null, "${surfaces.capability.value}")
     }
 
-    private fun release(steps: SelfCheckSteps) {
-        val (helper, id, frames) = held ?: return steps.stop("diag-release", "nothing held")
-        helper.releaseDisplay(id)
-        frames.close()
-        held = null
+    private suspend fun release(
+        context: Context,
+        steps: SelfCheckSteps,
+    ) {
+        val surfaces = AppSurfaces.of(context)
+        val id = surfaces.displayOf(task)?.displayId
+        surfaces.release(task)
+        if (id == null) return steps.stop("diag-release", "nothing held")
         steps.check("diag-release", true, "display $id")
     }
 }

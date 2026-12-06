@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -138,6 +139,16 @@ class SetupScreenTest {
         show(stateOf(SET_UP.copy(sdk = 33, accessibilityListed = false)))
         text(R.string.setup_intro).assertExists()
         text(R.string.setup_intro_automatic).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the choice to have tasks run in front of the user is last on the page`() {
+        show(stateOf(SET_UP))
+        scrollTo(SetupTags.RUN_IN_FRONT)
+
+        val copy = compose.onNodeWithTag(SetupTags.COPY).getUnclippedBoundsInRoot()
+        val choice = compose.onNodeWithTag(SetupTags.RUN_IN_FRONT).getUnclippedBoundsInRoot()
+        assertTrue("$choice below $copy", choice.top >= copy.bottom)
     }
 
     @Test

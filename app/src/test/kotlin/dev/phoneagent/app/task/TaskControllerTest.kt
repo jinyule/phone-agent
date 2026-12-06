@@ -104,7 +104,15 @@ class TaskControllerTest {
 
             assertEquals(1, starts)
             assertEquals(listOf("open settings"), task.run.followups)
-            assertEquals(TaskView(ChatState.of(task.log, Phase.Idle), handed = 1), tasks.view.value)
+            assertEquals(
+                TaskView(
+                    ChatState.of(task.log, Phase.Idle),
+                    handed = 1,
+                    mainDisplay = SurfacePlan.Main(reason = null),
+                    task = TASK,
+                ),
+                tasks.view.value,
+            )
 
             task.append(TurnStarted(1))
             task.append(command("open settings"))
@@ -550,6 +558,27 @@ class TaskControllerTest {
             tasks.send("b")
             runCurrent()
             assertEquals(2, starts)
+        }
+
+    @Test
+    fun aNewTaskClosesTheOldOneOnceItsRunHasStoppedAndOnlyThen() =
+        runTest {
+            val tasks = controller()
+            tasks.send("a")
+            runCurrent()
+            finishTurn("a")
+            runCurrent()
+
+            tasks.newTask()
+            runCurrent()
+            val beforeTheStop = task.closes.toList()
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            tasks.newTask()
+            runCurrent()
+
+            assertEquals("not while the run may still use it", emptyList<Phase>(), beforeTheStop)
+            assertEquals("once, with the run stopped", listOf<Phase>(Phase.Stopped(StopCause.USER)), task.closes)
         }
 
     @Test

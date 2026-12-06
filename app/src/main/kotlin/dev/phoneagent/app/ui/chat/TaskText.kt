@@ -2,11 +2,13 @@ package dev.phoneagent.app.ui.chat
 
 import androidx.annotation.StringRes
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
+import dev.phoneagent.core.ports.SurfaceUnavailableReason
 import dev.phoneagent.core.session.StopCause
 
 /** Why a confirmation is asked. */
@@ -34,17 +36,50 @@ internal fun kindText(kind: HandoffKind): Int =
         HandoffKind.OTHER -> R.string.handoff_kind_other
     }
 
-/** Why a run stopped; each says that the next message continues. */
+/**
+ * Why a run stopped; when the task [continues], each also says that the next message continues it
+ * (not for a task whose agent display was lost: the problem shown says what the next message does).
+ */
 @StringRes
-internal fun stopText(cause: StopCause): Int =
-    when (cause) {
-        StopCause.USER -> R.string.stopped_user
-        StopCause.SHUTDOWN -> R.string.stopped_shutdown
-        StopCause.LIMIT -> R.string.stopped_limit
-        StopCause.ERROR -> R.string.stopped_error
+internal fun stopText(
+    cause: StopCause,
+    continues: Boolean = true,
+): Int =
+    if (continues) {
+        when (cause) {
+            StopCause.USER -> R.string.stopped_user
+            StopCause.SHUTDOWN -> R.string.stopped_shutdown
+            StopCause.LIMIT -> R.string.stopped_limit
+            StopCause.ERROR -> R.string.stopped_error
+        }
+    } else {
+        when (cause) {
+            StopCause.USER -> R.string.stopped_user_short
+            StopCause.SHUTDOWN -> R.string.stopped_shutdown_short
+            StopCause.LIMIT -> R.string.stopped_limit_short
+            StopCause.ERROR -> R.string.stopped_error_short
+        }
     }
 
-/** What kept a command from reaching a task. */
+/** Why a task has no agent display and would run on the main display. */
+@StringRes
+internal fun mainReasonText(reason: SurfaceUnavailableReason): Int =
+    when (reason) {
+        SurfaceUnavailableReason.API_TOO_OLD -> R.string.main_reason_api_too_old
+        SurfaceUnavailableReason.PRIVILEGE_NOT_READY -> R.string.main_reason_not_ready
+        SurfaceUnavailableReason.PROBE_FAILED -> R.string.main_reason_probe_failed
+        SurfaceUnavailableReason.CREATE_FAILED -> R.string.main_reason_create_failed
+    }
+
+/** An answer to a question before a task starts, on its button. */
+@StringRes
+internal fun startOptionText(option: StartOption): Int =
+    when (option) {
+        StartOption.CONTINUE -> R.string.start_continue
+        StartOption.CANCEL -> R.string.start_cancel
+    }
+
+/** What kept a command from reaching a task, or ended its run. */
 @StringRes
 internal fun problemText(problem: TaskProblem): Int =
     when (problem) {
@@ -52,6 +87,7 @@ internal fun problemText(problem: TaskProblem): Int =
         TaskProblem.KEY_MISSING -> R.string.task_problem_key_missing
         TaskProblem.STORAGE -> R.string.task_problem_storage
         TaskProblem.UNEXPECTED -> R.string.task_problem_unexpected
+        TaskProblem.DISPLAY_LOST -> R.string.task_problem_display_lost
     }
 
 /**

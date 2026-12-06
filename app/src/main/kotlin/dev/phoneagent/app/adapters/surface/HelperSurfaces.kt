@@ -23,9 +23,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,13 +74,16 @@ import java.util.concurrent.ConcurrentHashMap
  * a helper comes again.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
+ *
+ * [unprobedDisplay] makes a display without the probe, for the debug diagnosis of what the probe
+ * checks; it is held, counted and given back like any other.
  */
 @Suppress("TooManyFunctions") // The port's four, the calls the app wires, the follow steps: one lock, one state.
 internal class HelperSurfaces(
     private val source: HelperSource,
     private val device: SurfaceDevice,
     scope: CoroutineScope,
-    private val config: SurfaceConfig = SurfaceConfig(),
+    val config: SurfaceConfig = SurfaceConfig(),
     io: CoroutineDispatcher = Dispatchers.IO,
 ) : SurfaceManager {
     private val state = MutableStateFlow<SurfaceCapability>(SurfaceCapability.Unknown)
@@ -98,7 +101,7 @@ internal class HelperSurfaces(
         MutableSharedFlow<TaskId>(extraBufferCapacity = LOST_KEPT, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Tasks whose display went with its helper (app-internal, design §7: the run is ended). */
-    val lost: Flow<TaskId> = lostTasks.asSharedFlow()
+    val lost: SharedFlow<TaskId> = lostTasks.asSharedFlow()
 
     private val leftMuted = MutableStateFlow<Set<String>>(emptySet())
 
@@ -163,29 +166,55 @@ internal class HelperSurfaces(
                     NOT_READY
                 }
 
-                held.values.count { !it.gone } >= config.maxDisplays -> {
-                    SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, limitReached)
-                }
-
                 else -> {
-                    val (allocation, display) = withContext(NonCancellable) { maker.make(helper) }
-                    when {
-                        display == null -> {
-                            allocation
-                        }
-
-                        source.current()?.pid != helper.pid -> {
-                            // The helper changed while it was made: the display went with the old one.
-                            display.frames.close()
-                            NOT_READY
-                        }
-
-                        else -> {
-                            held[task] = display
-                            allocation
-                        }
-                    }
+                    madeFor(task, helper, maker.agentShape())
                 }
+            }
+        }
+    }
+
+    /**
+     * A display for [task] of [shape] on the helper connected now, made without the capability
+     * probe: for the debug diagnosis of what the probe checks. Otherwise like [agentDisplay]'s: at
+     * most [SurfaceConfig.maxDisplays] with theirs, held until [release], found by [displayOf], and
+     * the one [task] holds already given again.
+     */
+    suspend fun unprobedDisplay(
+        task: TaskId,
+        shape: DisplayShape,
+    ): SurfaceAllocation =
+        mutex.withLock {
+            val mine = held[task]
+            if (mine != null && !mine.gone) return@withLock SurfaceAllocation.Ready(mine.ref)
+            held.remove(task)
+            val helper = source.current() ?: return@withLock NOT_READY
+            madeFor(task, helper, shape)
+        }
+
+    /** Under [mutex]: a new display of [shape] on [helper], held for [task], unless the limit is reached. */
+    private suspend fun madeFor(
+        task: TaskId,
+        helper: HelperCore,
+        shape: DisplayShape,
+    ): SurfaceAllocation {
+        if (held.values.count { !it.gone } >= config.maxDisplays) {
+            return SurfaceAllocation.Unavailable(SurfaceUnavailableReason.CREATE_FAILED, limitReached)
+        }
+        val (allocation, display) = withContext(NonCancellable) { maker.make(helper, shape) }
+        return when {
+            display == null -> {
+                allocation
+            }
+
+            source.current()?.pid != helper.pid -> {
+                // The helper changed while it was made: the display went with the old one.
+                display.frames.close()
+                NOT_READY
+            }
+
+            else -> {
+                held[task] = display
+                allocation
             }
         }
     }
@@ -274,6 +303,9 @@ internal class HelperSurfaces(
 
     /** [task]'s display, its helper and frames, for its screen port; `null` when it has none. */
     fun displayOf(task: TaskId): HeldDisplay? = held[task]?.takeIf { !it.gone }
+
+    /** The tasks holding a display not released and not gone; the debug self-checks keep off them. */
+    val holders: Set<TaskId> get() = held.filterValues { !it.gone }.keys
 
     /** Follows one change; a failure other than cancellation is PROBE_FAILED naming its class. */
     @Suppress("TooGenericExceptionCaught") // Helper, system and vendor code may throw anything; following goes on.
