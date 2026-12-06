@@ -151,6 +151,10 @@ class CiCommandsTest {
                 "./gradlew help '--project-prop' \"note=:a:verifyDirect\"",
             )
         assertEquals(leftOut.map { listOf(":a:verifyDirect") }, leftOut.map { missing(gated("      - run: $it\n")) })
+        // What follows the closing quote in the same word is still the option's value.
+        val goesOn =
+            listOf("./gradlew help \"-Pa=b\"c=:a:verifyDirect", "./gradlew help \"-Pa=b\"\"c :a:verifyDirect\"")
+        assertEquals(goesOn.map { listOf(":a:verifyDirect") }, goesOn.map { missing(gated("      - run: $it\n")) })
         val named =
             listOf(
                 "|\n          ./gradlew \"-Dorg.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC\" :a:verifyDirect\n" +
@@ -171,6 +175,13 @@ class CiCommandsTest {
                 )
         assertTrue(echoAfter.contains("echo \"app done\"") && echoAfter.contains("run: |\n          ./gradlew :app:"))
         assertEquals(listOf(":app:verifyReleaseSettingsWriters"), missing(echoAfter, REAL_TASKS))
+    }
+
+    @Test
+    fun aPropertyOptionInsideAWordIsNoOption() {
+        // `a-P` is one word to the shell, so the `-x` after it is Gradle's and leaves the task out.
+        val run = "      - run: ./gradlew :a:verifyDirect a-P -x :a:verifyDirect\n"
+        assertEquals(listOf(":a:verifyDirect"), missing(gated(run)))
     }
 
     @Test

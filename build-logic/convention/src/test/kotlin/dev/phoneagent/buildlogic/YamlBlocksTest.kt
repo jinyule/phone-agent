@@ -46,6 +46,8 @@ class YamlBlocksTest {
     fun aBlockScalarIsItsLinesUpToTheFirstNotDeeperThanItsKey() {
         assertEquals(mapOf("a" to "x\n\n y\n", "b" to "z"), read("a: |\n  x\n\n   y\nb: z\n"))
         assertEquals(mapOf("a" to "\n\nx\n  \n", "b" to "z"), read("a: |\n\n \n  x\n    \nb: z\n"))
+        // No line that is not blank: the blank ones are kept as they are.
+        assertEquals(mapOf("a" to "\n \n", "b" to "z"), read("a: |\n\n \nb: z\n"))
         assertEquals(
             mapOf("s" to listOf(mapOf("run" to "x: 1\n# y\n", "if" to "z"))),
             read("s:\n  - run: |\n      x: 1\n      # y\n    if: z\n"),
