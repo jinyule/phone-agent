@@ -328,6 +328,12 @@ internal class TaskController(
     @Volatile
     private var draining = false
 
+    /**
+     * Where [closing]'s mark and a [run]'s hand-off of its task meet ([handedOver]): held only for
+     * that mark, and for following the task and giving it its command, never across a suspension.
+     */
+    private val handOff = Any()
+
     /** The latest run of the computer's tasks served before [served] ([serve]). */
     private var before: TaskRuntime? = null
 
@@ -610,10 +616,12 @@ internal class TaskController(
     /**
      * The server served starts closing: from now on until [serve], [run] opens no task, and a task
      * it opens is not followed and gets no command, as when the server closed. Called on any
-     * thread; it only marks the server closing.
+     * thread; it only marks the server closing, as one decision with a [run]'s hand-off of its
+     * task ([handedOver]): it waits for that hand-off, which never suspends, and not for the slot's
+     * thread.
      */
     override fun closing() {
-        draining = true
+        synchronized(handOff) { draining = true }
     }
 
     /**
@@ -750,25 +758,46 @@ internal class TaskController(
         }
         val task = TrackedTask(run.id, session, commanded = true)
         task.ran(run)
-        if (closings == since && !draining) {
-            showing.track(task)
-            val paused = pausedSince(pauses)
-            if (paused && showing.stopping !== run) {
-                showing.stopping = run
-                run.stop(StopCause.USER)
-            }
-            if (sentAfter == stops && !paused) {
-                current.update { it.copy(handed = it.handed + 1) }
-                run.followup(UserInput(listOf(Part.Text(command))))
-            }
-        } else if (showing.stopping !== run) {
-            // Stopped before the lock is let go, so nothing of the closed server's reaches it; the
-            // closing's job waits for this stop (ShownTask.serverClosed). A stop given as it
-            // opened stands.
+        val paused = pausedSince(pauses)
+        val input = UserInput(listOf(Part.Text(command))).takeIf { sentAfter == stops && !paused }
+        val cause =
+            if (handedOver(task, run, input, since)) StopCause.USER.takeIf { paused } else StopCause.SERVER_CLOSED
+        if (cause != null && showing.stopping !== run) {
+            // Stopped before the lock is let go: once closed, nothing of the closed server's
+            // reaches it (the closing's job waits for this stop, ShownTask.serverClosed); once
+            // paused, as by the user's stop given as it opened. A stop given as it opened stands.
             showing.stopping = run
-            run.stop(StopCause.SERVER_CLOSED)
+            run.stop(cause)
         }
         return RunStart.Started(task)
+    }
+
+    /**
+     * Follows [task], whose run [run] just opened, and gives [run] [input] (none when `null`),
+     * unless the server that asked for it closed since closing number [since] or started closing
+     * ([closing]); `false` then, having done neither. One decision with [closing]'s mark, on any
+     * thread: the server starts closing either before it, or after [run] took [input].
+     */
+    private fun handedOver(
+        task: TrackedTask,
+        run: TaskRuntime,
+        input: UserInput?,
+        since: Int,
+    ): Boolean {
+        // Counted before the decision, as it is to be once the run took it; taken back below
+        // when the server started closing meanwhile.
+        if (input != null) current.update { it.copy(handed = it.handed + 1) }
+        val open =
+            synchronized(handOff) {
+                (closings == since && !draining).also { open ->
+                    if (open) {
+                        showing.track(task)
+                        input?.let(run::followup)
+                    }
+                }
+            }
+        if (!open && input != null) current.update { it.copy(handed = it.handed - 1) }
+        return open
     }
 
     /**
