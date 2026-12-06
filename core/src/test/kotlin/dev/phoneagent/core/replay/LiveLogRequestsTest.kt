@@ -578,8 +578,8 @@ class LiveLogRequestsTest {
 
     @Test
     fun `each request is derived with the latest request header`() {
-        // Every fixture has one header, so taking the first would pass them all. Two steps, the
-        // second with a header of another level: the product asks for each level in turn.
+        // Each request uses the latest header in the log at that point. The two headers set
+        // different reasoning levels, and the product asks for each level in turn.
         val low = header.copy(reasoning = ReasoningLevel.LOW)
         val high = header.copy(reasoning = ReasoningLevel.HIGH)
         val records = stepWith(low, reply(1), *nextStep, high, reply(1), *done(2))

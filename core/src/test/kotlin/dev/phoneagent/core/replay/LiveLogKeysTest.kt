@@ -80,7 +80,7 @@ class LiveLogKeysTest {
 
     @Test
     fun `a key with a quote and a backslash is refused in each spelling in both files`() {
-        // Each spelling Credentials.redact counts, appended to each file the import reads.
+        // The import refuses each spelling of the key in either `live.json` or `session.jsonl`.
         val key = "synthetic-only:${QUOTE}${BS}sample"
         val spellings = listOf(key, escaped(key), escaped(escaped(key)))
         for (file in listOf(LiveLogSource.MANIFEST, ReplayFiles.SESSION)) {

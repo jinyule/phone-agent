@@ -64,7 +64,7 @@ enum class Recording {
     @SerialName("authored")
     AUTHORED,
 
-    /** Recorded against a real model and a real device. */
+    /** Recorded from a run with a real model on an emulator. */
     @SerialName("live")
     LIVE,
 }
