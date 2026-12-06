@@ -44,7 +44,7 @@ class TaskCallsMeanwhileTest {
         scope: CoroutineScope = backgroundScope,
         tasks: PhoneTasks = phone,
     ): TaskCalls {
-        val client = ClientTasks(ClientLauncher { error("no tool task opens here") }, backgroundScope, audit, config)
+        val client = ClientTasks(launchingNothing("no tool task opens here"), backgroundScope, audit, config)
         return TaskCalls(tasks, client, scope)
     }
 

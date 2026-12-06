@@ -44,7 +44,7 @@ class TaskCallsTest {
     private lateinit var client: ClientTasks
 
     private fun TestScope.calls(config: ClientConfig = ClientConfig()): TaskCalls {
-        client = ClientTasks(ClientLauncher { error("no tool task opens here") }, backgroundScope, audit, config)
+        client = ClientTasks(launchingNothing("no tool task opens here"), backgroundScope, audit, config)
         return TaskCalls(phone, client, backgroundScope)
     }
 

@@ -1,5 +1,6 @@
 package dev.phoneagent.app.task
 
+import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.StopCause
@@ -59,13 +60,15 @@ internal class ShownTask(
     /**
      * The server that shared the slot closed: a task the computer started becomes the phone's own
      * ([TaskOrigin.CHAT]) and, when it has work, its run is stopped ([StopCause.SERVER_CLOSED]) and
-     * returned; `null` when there was nothing to stop.
+     * returned; `null` when there was nothing to stop. A current run already being stopped is
+     * returned as it is, not stopped again.
      */
     fun serverClosed(): TaskRuntime? {
         val shown = view.value
         if (shown.origin != TaskOrigin.RUN) return null
         view.update { it.copy(origin = TaskOrigin.CHAT) }
-        return runtime?.takeIf { shown.busy }?.also { run ->
+        val stoppingNow = stopping?.takeIf { it === runtime && it.phase.value !is Phase.Stopped }
+        return stoppingNow ?: runtime?.takeIf { shown.busy }?.also { run ->
             stopping = run
             run.stop(StopCause.SERVER_CLOSED)
         }

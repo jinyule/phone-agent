@@ -26,6 +26,13 @@ internal interface ExternalTasks {
     val open: TaskId?
 
     /**
+     * Whether the computer's task is being opened ([dev.phoneagent.core.protocol.ClientTasks.opening]):
+     * it may have taken the slot ([TaskSlot.claimForClient]) and not be [open] yet. Read on any
+     * thread.
+     */
+    val opening: Boolean
+
+    /**
      * The user on the phone stops the computer: its task's run is stopped, and its calls are
      * refused until the user allows them again. Returns once the stop is given, not once the run is
      * stopped.

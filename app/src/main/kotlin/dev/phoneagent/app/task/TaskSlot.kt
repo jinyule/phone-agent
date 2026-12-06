@@ -13,4 +13,13 @@ internal fun interface TaskSlot {
         task: TaskId,
         shown: TaskSession,
     ): Boolean
+
+    /**
+     * The computer's task [task], which took the slot ([claimForClient]), did not open: the slot
+     * is given back, unless another task took it meanwhile. Never waits for the slot, for the same
+     * reason; the slot may be given back after this returns. Does nothing by default.
+     */
+    fun withdraw(task: TaskId) {
+        // Nothing taken.
+    }
 }

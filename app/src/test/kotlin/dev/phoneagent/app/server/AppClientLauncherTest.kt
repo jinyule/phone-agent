@@ -29,6 +29,7 @@ import dev.phoneagent.core.protocol.McpTool
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.testing.FakeChatModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -54,8 +55,26 @@ class AppClientLauncherTest {
     private val sessions get() = File(context.filesDir, "sessions")
     private val claimed = mutableListOf<Pair<TaskId, TaskSession>>()
     private var free = true
+
+    /** Thrown by the claim once it took the slot, as the claim's caller is cancelled. */
+    private var cutShort: CancellationException? = null
     private var refuse = false
-    private val slot = TaskSlot { task, shown -> free.also { if (it) claimed += task to shown } }
+    private val withdrawn = mutableListOf<TaskId>()
+    private val slot =
+        object : TaskSlot {
+            override suspend fun claimForClient(
+                task: TaskId,
+                shown: TaskSession,
+            ): Boolean =
+                free.also {
+                    if (it) claimed += task to shown
+                    cutShort?.let { cancelled -> throw cancelled }
+                }
+
+            override fun withdraw(task: TaskId) {
+                withdrawn += task
+            }
+        }
     private val client = ClientConfig(maxSteps = 30, waitForUserMs = 90_000, vision = false)
 
     private fun launcher(level: SecurityLevel = SecurityLevel.STANDARD) =
@@ -70,6 +89,30 @@ class AppClientLauncherTest {
         assertNull(launch())
         assertTrue(claimed.isEmpty())
         assertTrue(!sessions.exists() || sessions.list().isNullOrEmpty())
+    }
+
+    @Test
+    fun aTaskThatDoesNotOpenGivesTheSlotItTookBack() {
+        val launcher = launcher()
+        val launch = launch(launcher)!!
+        assertTrue("nothing given back while it opens", withdrawn.isEmpty())
+        launcher.withdraw(launch)
+        assertEquals(listOf(launch.setup.taskId), withdrawn)
+    }
+
+    @Test
+    fun aClaimCutShortAsItsCallerIsCancelledGivesTheSlotBack() {
+        cutShort = CancellationException("test: the call was given up")
+        assertThrows(CancellationException::class.java) { launch() }
+        val (task, _) = claimed.single()
+        assertEquals(listOf(task), withdrawn)
+    }
+
+    @Test
+    fun aRefusedClaimGivesNothingBack() {
+        free = false
+        assertNull(launch())
+        assertTrue(withdrawn.isEmpty())
     }
 
     @Test

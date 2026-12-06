@@ -216,6 +216,7 @@ internal class FakeExternal : ExternalTasks {
     override val latest: MutableStateFlow<TaskRuntime?> = MutableStateFlow(null)
     override val working: MutableStateFlow<Boolean> = MutableStateFlow(false)
     override var open: TaskId? = null
+    override var opening: Boolean = false
     var pauses = 0
     var pauseStopsRun = true
 

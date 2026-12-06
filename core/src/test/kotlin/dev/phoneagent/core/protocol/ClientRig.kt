@@ -106,36 +106,47 @@ internal class ClientRig(
     private val clock: Clock =
         if (scope is TestScope) Clock { scope.testScheduler.currentTime } else Clock { System.currentTimeMillis() }
 
+    /** The launches given back ([ClientLauncher.withdraw]), in order. */
+    val withdrawn = mutableListOf<ClientLaunch>()
+
     private val launcher =
-        ClientLauncher { model ->
-            onLaunch()
-            if (slotTaken) return@ClientLauncher null
-            models += model
-            val n = launches.size + 1
-            val own = toolsFor?.invoke(model.info.capabilities.vision) ?: tools
-            val files = SessionFiles(sessions, StoragePath("sessions/pc$n"))
-            val plan =
-                RequestPlan(
-                    if (replay) ReplayChecker(files, strict = true).wrap(wrapModel(model)) else wrapModel(model),
-                    McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT),
-                    own.map { it.def },
-                )
-            val setup =
-                AgentSetup(
-                    taskId = TaskId("pc-$n"),
-                    files = files,
-                    plan = plan,
-                    registry = ToolRegistry(own, ToolGroup.entries),
-                    policy = policy,
-                    intents = intents,
-                    screen = screen,
-                    clock = clock,
-                    config = config.loopConfig(),
-                    interceptors = interceptors,
-                    timeSource = timeSource,
-                )
-            ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
+        object : ClientLauncher {
+            override suspend fun launch(model: ChatModel): ClientLaunch? = launched(model)
+
+            override fun withdraw(launch: ClientLaunch) {
+                withdrawn += launch
+            }
         }
+
+    private suspend fun launched(model: ChatModel): ClientLaunch? {
+        onLaunch()
+        if (slotTaken) return null
+        models += model
+        val n = launches.size + 1
+        val own = toolsFor?.invoke(model.info.capabilities.vision) ?: tools
+        val files = SessionFiles(sessions, StoragePath("sessions/pc$n"))
+        val plan =
+            RequestPlan(
+                if (replay) ReplayChecker(files, strict = true).wrap(wrapModel(model)) else wrapModel(model),
+                McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT),
+                own.map { it.def },
+            )
+        val setup =
+            AgentSetup(
+                taskId = TaskId("pc-$n"),
+                files = files,
+                plan = plan,
+                registry = ToolRegistry(own, ToolGroup.entries),
+                policy = policy,
+                intents = intents,
+                screen = screen,
+                clock = clock,
+                config = config.loopConfig(),
+                interceptors = interceptors,
+                timeSource = timeSource,
+            )
+        return ClientLaunch(setup, SessionId("s$n"), settings).also { launches += it }
+    }
 
     /** The one audit of [storage], as the storage's owner creates it. */
     val audit = McpAudit(storage, clock)
@@ -176,3 +187,11 @@ internal class ClientRig(
             McpOutcome.Call(JsonRpcId.Numeric(id), McpVersion.V2026_07_28, tool, arguments, null, client)
     }
 }
+
+/** A launcher for tests where no tool task opens: whatever it is asked, it fails with [why]. */
+internal fun launchingNothing(why: String): ClientLauncher =
+    object : ClientLauncher {
+        override suspend fun launch(model: ChatModel): ClientLaunch = error(why)
+
+        override fun withdraw(launch: ClientLaunch): Unit = error(why)
+    }

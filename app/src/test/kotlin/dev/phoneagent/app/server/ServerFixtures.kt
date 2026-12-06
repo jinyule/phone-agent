@@ -8,6 +8,8 @@ import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.TaskSession
 import dev.phoneagent.app.task.TrackedTask
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.protocol.ClientLaunch
 import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.JsonRpcId
 import dev.phoneagent.core.protocol.McpOutcome
@@ -228,6 +230,16 @@ internal open class FakeParts(
     }
 
     override fun close(server: ToolServer) = Unit
+}
+
+/** This launcher, each task it builds changed by [change]; what is given back goes to it. */
+internal fun AppClientLauncher.changed(change: (ClientLaunch) -> ClientLaunch): ClientLauncher {
+    val app = this
+    return object : ClientLauncher {
+        override suspend fun launch(model: ChatModel): ClientLaunch? = app.launch(model)?.let(change)
+
+        override fun withdraw(launch: ClientLaunch) = app.withdraw(launch)
+    }
 }
 
 /** A modern `tools/call` of `phone_observe` as request [id]. */

@@ -17,6 +17,8 @@ internal class ServerTasks(
 
     override val open: TaskId? get() = tasks.openTask
 
+    override val opening: Boolean get() = tasks.opening
+
     override suspend fun pause(): Unit = tasks.pause()
 
     override suspend fun end(id: TaskId): Boolean = tasks.end(id)

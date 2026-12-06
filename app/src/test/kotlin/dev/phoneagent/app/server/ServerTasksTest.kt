@@ -3,6 +3,8 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.protocol.ClientLaunch
 import dev.phoneagent.core.protocol.ClientLauncher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -32,8 +34,11 @@ class ServerTasksTest {
                 val seen = mutableListOf<Boolean>()
                 val parts =
                     FakeParts {
-                        ClientLauncher { model ->
-                            null.also { seen += model.info.capabilities.vision }
+                        object : ClientLauncher {
+                            override suspend fun launch(model: ChatModel): ClientLaunch? =
+                                null.also { seen += model.info.capabilities.vision }
+
+                            override fun withdraw(launch: ClientLaunch): Unit = error("nothing is launched")
                         }
                     }
                 val hub = ToolServerHub(context, store, slot, lane, lane, parts)

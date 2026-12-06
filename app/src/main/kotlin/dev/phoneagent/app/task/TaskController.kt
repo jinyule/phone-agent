@@ -576,12 +576,33 @@ internal class TaskController(
         }
 
     /**
+     * The computer's task [task] took the slot ([claimForClient]) and did not open: unless another
+     * task took the slot since, or a run of [task] was shown meanwhile, the chat shows no task
+     * again, the computer no longer finds [task], and [task] is closed. Called on any thread, with
+     * the computer's tasks under their lock, so it does that later, under the controller's lock.
+     */
+    override fun withdraw(task: TaskId) {
+        scope.launch {
+            val withdrawn =
+                lock.withLock {
+                    val shown = showing.session
+                    if (showing.computer != task || showing.runtime != null) return@withLock null
+                    dropShown()
+                    current.update { TaskView(queued = it.queued) }
+                    shown
+                }
+            withdrawn?.close()
+        }
+    }
+
+    /**
      * Starts a task the computer asked for (`task_run`) with [command], opened with [options],
      * unless the slot is taken:
      * - [RunStart.Busy] while the phone's task (or one the computer started) has work, a command is
      *   on its way, the controller is busy with one, no computer's tasks are served (the server
-     *   closed), or the latest run of those served before has not stopped (as for
-     *   [claimForClient], this never waits for the slot);
+     *   closed), the latest run of those served before has not stopped (as for [claimForClient],
+     *   this never waits for the slot), or the computer's tool task is being opened
+     *   ([ExternalTasks.opening]: it may hold the slot already, its run not shown yet);
      * - [RunStart.ClientBusy] while the computer's own tool task is open ([ExternalTasks.open]).
      *
      * Else the task shown gives way as for [newTask] (the computer's tool task, which has ended,
@@ -592,8 +613,10 @@ internal class TaskController(
      * computer is told).
      *
      * It runs on the controller's thread under the lock, in [scope], so cancelling the call does
-     * not cut it short: the slot is left whole, the task started or the slot as it was. A task
-     * started for a server that closed meanwhile is not followed, and is stopped as [serve] says.
+     * not cut it short: the slot is left whole, the task started or the slot as it was. The server
+     * closing meanwhile ([serve]) ends it: closed while the task shown gives way, no task opens and
+     * this is [RunStart.Busy]; closed while the new task opens, that task is not followed, gets no
+     * command, and its run is stopped ([StopCause.SERVER_CLOSED]) before the lock is let go.
      */
     override suspend fun run(
         command: String,
@@ -603,12 +626,14 @@ internal class TaskController(
             .async {
                 if (!lock.tryLock()) return@async RunStart.Busy
                 try {
+                    // Read before the first suspension (leave): a server that closes from here on
+                    // closed for this task.
                     val since = closings
                     val view = current.value
                     val open = served?.open
                     val phones = view.origin != TaskOrigin.COMPUTER && view.busy
                     when {
-                        served == null || view.queued > 0 || phones || holding != null -> {
+                        served == null || view.queued > 0 || phones || holding != null || served?.opening == true -> {
                             RunStart.Busy
                         }
 
@@ -618,30 +643,50 @@ internal class TaskController(
 
                         else -> {
                             leave(pausing = false)
-                            current.update { TaskView(origin = TaskOrigin.RUN, queued = it.queued, unsent = it.unsent) }
-                            val sentAfter = stops
-                            var problem = TaskProblem.UNEXPECTED
-                            val run = opened(options.copy(planned = false)) { problem = it }
-                            val session = showing.session
-                            if (run == null || session == null) {
-                                current.update { TaskView(queued = it.queued, unsent = it.unsent) }
-                                RunStart.Unavailable(problem)
-                            } else {
-                                val task = TrackedTask(run.id, session, commanded = true)
-                                task.ran(run)
-                                if (closings == since) showing.track(task)
-                                if (sentAfter == stops) {
-                                    current.update { it.copy(handed = it.handed + 1) }
-                                    run.followup(UserInput(listOf(Part.Text(command))))
-                                }
-                                RunStart.Started(task)
-                            }
+                            if (closings == since) started(command, options, since) else RunStart.Busy
                         }
                     }
                 } finally {
                     lock.unlock()
                 }
             }.await()
+
+    /**
+     * Opens the task a `task_run` asks for, with [options], once the task shown gave way, and shows
+     * it. Unless the server that asked for it closed since closing number [since], it is followed
+     * and, unless a stop came, given [command]; else its run is stopped.
+     */
+    private suspend fun started(
+        command: String,
+        options: TaskOptions,
+        since: Int,
+    ): RunStart {
+        current.update { TaskView(origin = TaskOrigin.RUN, queued = it.queued, unsent = it.unsent) }
+        val sentAfter = stops
+        var problem = TaskProblem.UNEXPECTED
+        val run = opened(options.copy(planned = false)) { problem = it }
+        val session = showing.session
+        if (run == null || session == null) {
+            current.update { TaskView(queued = it.queued, unsent = it.unsent) }
+            return RunStart.Unavailable(problem)
+        }
+        val task = TrackedTask(run.id, session, commanded = true)
+        task.ran(run)
+        if (closings == since) {
+            showing.track(task)
+            if (sentAfter == stops) {
+                current.update { it.copy(handed = it.handed + 1) }
+                run.followup(UserInput(listOf(Part.Text(command))))
+            }
+        } else if (showing.stopping !== run) {
+            // Stopped before the lock is let go, so nothing of the closed server's reaches it; the
+            // closing's job waits for this stop (ShownTask.serverClosed). A stop given as it
+            // opened stands.
+            showing.stopping = run
+            run.stop(StopCause.SERVER_CLOSED)
+        }
+        return RunStart.Started(task)
+    }
 
     /**
      * The task [id] when the computer follows it ([run]'s, or the computer's tool task) and the chat

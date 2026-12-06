@@ -30,7 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 
 /** Builds the task the client's calls run in (D8): the app's assembly, or a test harness. */
-public fun interface ClientLauncher {
+public interface ClientLauncher {
     /**
      * A new task driven by [model]: its setup, whose `plan.model` is [model], whose system blocks
      * are the MCP instructions (`McpInstructions.blocks`) and whose tools are the phone tools,
@@ -45,6 +45,14 @@ public fun interface ClientLauncher {
      * called under the tasks' lock, which the phone takes to [pause][ClientTasks.pause] them.
      */
     public suspend fun launch(model: ChatModel): ClientLaunch?
+
+    /**
+     * The task [launch] built did not open: starting its loop failed, or the call opening it was
+     * cancelled meanwhile. Gives back what [launch] took (the phone's task slot); nothing of the
+     * task runs. Called once for such a task, under the tasks' lock like [launch], so it must not
+     * wait for the slot either; it may let go of it after returning.
+     */
+    public fun withdraw(launch: ClientLaunch)
 }
 
 /**
@@ -122,7 +130,9 @@ public interface ClientCall {
  * stateless towards the protocol: the task belongs to the server, not to a connection.
  *
  * - Opening: [ClientLauncher.launch], `task/start`, and the user message [ClientTexts.openedFor]
- *   with the client's name, so the first turn has the user input the loop needs.
+ *   with the client's name, so the first turn has the user input the loop needs. A task whose loop
+ *   cannot start, or whose call is cancelled while it opens, is given back
+ *   ([ClientLauncher.withdraw]); [opening] tells the phone an opening is under way.
  * - A call given up ([ClientCall.cancel]) is answered [ClientAnswer.GivenUp]: a queued one leaves
  *   the queue; a running one stops the run with [StopCause.USER], the task stays and the next call
  *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]); input queued on the stopped run
@@ -188,6 +198,9 @@ public class ClientTasks(
     private val opened = MutableStateFlow<ClientTask?>(null)
     private var closed = false
 
+    @Volatile
+    private var openingNow = false
+
     /** Calls that may wait behind the running one ([ClientConfig.queueLimit]). */
     internal val queueLimit: Int get() = config.queueLimit
 
@@ -235,6 +248,15 @@ public class ClientTasks(
      * so the task may end right after; never one that had ended when this was read.
      */
     public val openTask: TaskId? get() = opened.value?.taskId
+
+    /**
+     * Whether a task is being opened: from before the launcher is asked for it (so from before it
+     * takes the phone's task slot) until it is open ([openTask]), or until its opening came to
+     * nothing (the launcher gave none, or the task was [withdrawn][ClientLauncher.withdraw]). Set
+     * and cleared under the tasks' lock, read without it: while it is `true`, the slot may be
+     * this server's though no task of it is open yet.
+     */
+    public val opening: Boolean get() = openingNow
 
     /**
      * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
@@ -309,19 +331,42 @@ public class ClientTasks(
         return queued
     }
 
-    /** A new task with [call] queued, its first turn opened; refused when the phone's task slot is taken. */
+    /**
+     * A new task with [call] queued, its first turn opened; refused when the phone's task slot is
+     * taken. [opening] holds meanwhile; a task the launcher built that does not open (its loop
+     * cannot start, or the call is cancelled) is withdrawn.
+     */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
         val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
-        val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
-        val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
-        val task = ClientTask(this, driver, launch, runtime, opened)
-        current = task
-        opened.value = task
-        val queued = QueuedCall(call, task)
-        driver.offer(queued)
-        watch(task, runtime)
-        runtime.followup(input(texts.openedFor(call.client?.name)))
-        return queued
+        openingNow = true
+        try {
+            val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
+            var published = false
+            try {
+                val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)
+                val task = ClientTask(this, driver, launch, runtime, opened)
+                current = task
+                opened.value = task
+                published = true
+                val queued = QueuedCall(call, task)
+                driver.offer(queued)
+                watch(task, runtime)
+                runtime.followup(input(texts.openedFor(call.client?.name)))
+                return queued
+            } finally {
+                withdrawUnless(published, launch)
+            }
+        } finally {
+            openingNow = false
+        }
+    }
+
+    /** Gives [launch] back to the launcher unless its task was [published]. */
+    private fun withdrawUnless(
+        published: Boolean,
+        launch: ClientLaunch,
+    ) {
+        if (!published) launcher.withdraw(launch)
     }
 
     /**

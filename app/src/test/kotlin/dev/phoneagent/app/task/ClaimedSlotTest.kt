@@ -1,0 +1,130 @@
+package dev.phoneagent.app.task
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.StopCause
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The computer's tool task between taking the slot and its run being shown: the slot is its own,
+ * so a `task_run` is told it is taken; a tool task that does not open gives it back.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
+@RunWith(AndroidJUnit4::class)
+class ClaimedSlotTest {
+    private val tool = FakeTask(id = TaskId("test-tool"))
+    private val other = FakeTask(id = TaskId("test-other-tool"))
+    private val commanded = FakeTask(id = TaskId("test-run"))
+    private val external = FakeExternal()
+
+    private fun TestScope.controller(): TaskController =
+        TaskController(backgroundScope) { _, _ -> commanded.started }.also {
+            it.serve(external)
+            runCurrent()
+        }
+
+    /** The computer's `task_run` in [tasks], as it is answered. */
+    private fun TestScope.run(tasks: TaskController): RunStart {
+        val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+        runCurrent()
+        return call.getCompleted()
+    }
+
+    @Test
+    fun aToolTaskThatTookTheSlotAndIsNotOpenYetKeepsItFromTaskRun() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            external.opening = true
+            assertTrue(tasks.claimForClient(tool.id, tool))
+
+            assertEquals(RunStart.Busy, run(tasks))
+            assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
+            assertEquals("nothing opened for task_run", emptyList<String>(), commanded.run.followups)
+            assertNotNull("the computer finds its tool task", tasks.find(tool.id))
+
+            // ClientTasks.open publishes the task: open, its run shown, its call working.
+            external.open = tool.id
+            external.latest.value = tool.run
+            external.working.value = true
+            external.opening = false
+            tool.run.phase.value = Phase.Running(1, 1)
+            runCurrent()
+            assertEquals(RunStart.ClientBusy(tool.id), run(tasks))
+            assertEquals(emptyList<StopCause>(), tool.run.stops)
+
+            tasks.stop()
+            runCurrent()
+            assertEquals("the phone stops it by pausing the computer", 1, external.pauses)
+            assertEquals(listOf(StopCause.USER), tool.run.stops)
+        }
+
+    @Test
+    fun aToolTaskBeingOpenedBeforeItTookTheSlotKeepsItFromTaskRunToo() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            external.opening = true
+
+            assertEquals(RunStart.Busy, run(tasks))
+            assertEquals(emptyList<String>(), commanded.run.followups)
+        }
+
+    @Test
+    fun aToolTaskThatDoesNotOpenGivesTheSlotBackForTaskRun() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            external.opening = true
+            assertTrue(tasks.claimForClient(tool.id, tool))
+
+            tasks.withdraw(tool.id)
+            external.opening = false
+            runCurrent()
+            assertNull("found no more", tasks.find(tool.id))
+            assertEquals(TaskView(), tasks.view.value)
+            assertEquals("closed", 1, tool.closes.size)
+
+            val started = run(tasks)
+            assertTrue("started: $started", started is RunStart.Started)
+            assertEquals(listOf("open settings"), commanded.run.followups)
+        }
+
+    @Test
+    fun aWithdrawnTaskLeavesTheSlotToTheToolTaskThatTookItSince() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            assertTrue(tasks.claimForClient(tool.id, tool))
+            assertTrue("the slot taken anew before the withdrawal is done", tasks.claimForClient(other.id, other))
+
+            tasks.withdraw(tool.id)
+            runCurrent()
+            assertNotNull(tasks.find(other.id))
+            assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
+            assertEquals(emptyList<Phase>(), other.closes)
+        }
+
+    @Test
+    fun aWithdrawalOfATaskWhoseRunIsShownChangesNothing() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            assertTrue(tasks.claimForClient(tool.id, tool))
+            external.latest.value = tool.run
+            runCurrent()
+
+            tasks.withdraw(tool.id)
+            runCurrent()
+            assertNotNull(tasks.find(tool.id))
+            assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
+            assertEquals(emptyList<Phase>(), tool.closes)
+        }
+}

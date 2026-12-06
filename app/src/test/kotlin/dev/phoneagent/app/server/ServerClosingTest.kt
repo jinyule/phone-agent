@@ -11,7 +11,6 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.protocol.ClientAnswer
 import dev.phoneagent.core.protocol.ClientCall
 import dev.phoneagent.core.protocol.ClientLaunch
-import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.ContentBlock
@@ -82,7 +81,7 @@ class ServerClosingTest {
     /** The app's launcher with [observe] the only tool, allowed, and its log in memory. */
     private inner class Parts :
         FakeParts({ app ->
-            ClientLauncher { model -> app.launch(model)?.let(::held)?.also { launched += it } }
+            app.changed { launch -> held(launch).also { launched += it } }
         }) {
         /** For each start, whether the slot was served its tasks as it started listening. */
         val servedAtListen = mutableListOf<Boolean>()

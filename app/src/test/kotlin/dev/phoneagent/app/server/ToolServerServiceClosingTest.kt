@@ -14,7 +14,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.StoragePath
-import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.testing.FakeTool
@@ -64,19 +63,17 @@ class ToolServerServiceClosingTest {
 
     private val parts =
         object : FakeParts({ app ->
-            ClientLauncher { model ->
-                app.launch(model)?.let { launch ->
-                    launch.copy(
-                        setup =
-                            launch.setup.copy(
-                                files = SessionFiles(InMemoryStoragePort(), StoragePath("test-run")),
-                                plan = launch.setup.plan.copy(tools = listOf(observe.def)),
-                                registry = ToolRegistry(listOf(observe), ToolGroup.entries),
-                                policy = PolicyEngine { _, _, _ -> Verdict.Allow },
-                                rules = null,
-                            ),
-                    )
-                }
+            app.changed { launch ->
+                launch.copy(
+                    setup =
+                        launch.setup.copy(
+                            files = SessionFiles(InMemoryStoragePort(), StoragePath("test-run")),
+                            plan = launch.setup.plan.copy(tools = listOf(observe.def)),
+                            registry = ToolRegistry(listOf(observe), ToolGroup.entries),
+                            policy = PolicyEngine { _, _, _ -> Verdict.Allow },
+                            rules = null,
+                        ),
+                )
             }
         }) {
             override suspend fun closed(server: ToolServer) = connections.await()
