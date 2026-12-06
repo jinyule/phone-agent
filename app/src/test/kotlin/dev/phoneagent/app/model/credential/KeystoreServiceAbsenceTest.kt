@@ -16,6 +16,7 @@ import java.lang.reflect.InvocationTargetException
 import java.security.Provider
 import java.security.ProviderException
 import java.security.Security
+import javax.crypto.SecretKey
 
 /**
  * The ciphers on the Android Keystore's own provider while its service is not registered (not
@@ -132,6 +133,92 @@ class KeystoreServiceAbsenceTest {
         }
 
     /**
+     * API 30's ciphers start through a `KeyStore` of their own, not the key lookup's: when the
+     * service goes away between the two, the key is found and the encryption fails to start in
+     * `KeyStore.begin`. Sealing fails as the Keystore's own failure, as when the lookup fails.
+     */
+    @Test
+    @Config(sdk = [30])
+    fun anApi30SealWhoseEncryptionCannotStartFailsAsTheKeystoresOwnAndTheOldRecordStays() =
+        withKeystore1Ciphers {
+            var lookups = 0
+            val slot = keystore1KeySlot().apply { afterLookup = { lookups++ } }
+            val dir = temp.newFolder("chatgpt")
+            ChatGptVaultFiles(dir, software).store(ref, RECORD.toByteArray())
+            val newer = "newer synthetic record".toByteArray()
+
+            val sealed = runCatching { KeystoreCipher(ALIAS, slot).seal(byteArrayOf(1), AAD) }
+            val sealLookups = lookups
+            val stored = runCatching { ChatGptVaultFiles(dir, KeystoreCipher(ALIAS, slot)).store(ref, newer) }
+
+            assertEquals(ProviderException::class.java, sealed.exceptionOrNull()?.javaClass)
+            assertEquals("$KEYSTORE1.begin", topFrame(sealed.exceptionOrNull()?.cause))
+            assertEquals(1, sealLookups)
+            assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
+            assertEquals(true, stored.exceptionOrNull()?.message?.endsWith("(java.security.ProviderException)"))
+            assertNull(stored.exceptionOrNull()?.cause)
+            assertTrue(newer.all { it == 0.toByte() })
+            assertEquals(RECORD, text(ChatGptVaultFiles(dir, software).load(ref)))
+            assertEquals(0, slot.creates)
+        }
+
+    /** The same on the read side: the decryption fails to start in `KeyStore.begin`, unreadable for now. */
+    @Test
+    @Config(sdk = [30])
+    fun anApi30OpenWhoseDecryptionCannotStartCannotReadForNow() =
+        withKeystore1Ciphers {
+            var lookups = 0
+            val slot = keystore1KeySlot().apply { afterLookup = { lookups++ } }
+            val sealed = software.seal(byteArrayOf(1), AAD)
+
+            val opened = runCatching { KeystoreCipher(ALIAS, slot).open(sealed, AAD) }
+
+            val unreadable = opened.exceptionOrNull()
+            assertTrue("$unreadable", unreadable is CipherUnreadable)
+            assertEquals(false, (unreadable as CipherUnreadable).permanent)
+            assertEquals(
+                "stored secret cannot be decrypted for now (java.lang.NullPointerException)",
+                unreadable.message,
+            )
+            assertNull(unreadable.cause)
+            assertEquals(1, lookups)
+        }
+
+    /** A slot whose key is a real API 30 Keystore key under [ALIAS], as the key lookup answers it. */
+    private fun keystore1KeySlot(): SoftwareSlot {
+        val key =
+            Class
+                .forName(KEYSTORE1_SECRET_KEY)
+                .getConstructor(String::class.java, Int::class.javaPrimitiveType, String::class.java)
+                .newInstance("USRSKEY_$ALIAS", -1, "AES") as SecretKey
+        return SoftwareSlot().apply { current = key }
+    }
+
+    /**
+     * Runs [body] as [withoutKeystoreService] on API 30, with the Keystore's ciphers first: API 30
+     * offers them from a provider of its own, whose constructor is not public.
+     */
+    private fun withKeystore1Ciphers(body: () -> Unit) =
+        withoutKeystoreService {
+            val ciphers =
+                Class
+                    .forName(KEYSTORE1_CIPHERS)
+                    .getDeclaredConstructor()
+                    .apply { isAccessible = true }
+                    .newInstance() as Provider
+            val installed = Security.insertProviderAt(ciphers, 1) > 0
+            try {
+                assertTrue(installed)
+                body()
+            } finally {
+                if (installed) Security.removeProvider(ciphers.name)
+            }
+        }
+
+    private fun topFrame(thrown: Throwable?): String? =
+        thrown?.stackTrace?.firstOrNull()?.let { "${it.className}.${it.methodName}" }
+
+    /**
      * What API 30's `KeyStore.delete` throws while the Keystore service is not registered, as
      * deleting or creating a key calls it; its top frame is asserted before use.
      */
@@ -185,6 +272,8 @@ class KeystoreServiceAbsenceTest {
         const val KEY = "synthetic-api-key"
         const val KEYSTORE1 = "android.security.KeyStore"
         const val KEYSTORE1_PROVIDER = "android.security.keystore.AndroidKeyStoreProvider"
+        const val KEYSTORE1_CIPHERS = "android.security.keystore.AndroidKeyStoreBCWorkaroundProvider"
+        const val KEYSTORE1_SECRET_KEY = "android.security.keystore.AndroidKeyStoreSecretKey"
         const val KEYSTORE2_PROVIDER = "android.security.keystore2.AndroidKeyStoreProvider"
         const val KEYSTORE1_SERVICE = "android.security.keystore"
         const val KEYSTORE2_SERVICE = "android.system.keystore2.IKeystoreService/default"
