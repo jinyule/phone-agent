@@ -40,9 +40,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * A pause asked for ([pauses]) holds the queue: while one is pending, no queued call is handed out,
  * also at the idle deadline (the driver closes then, as with none queued). The pause, once it has
  * the tasks' lock, takes them out ([drain]) and answers them; one cancelled before lets the driver
- * go on. The pause is read under the driver's lock, as the call is taken out of the queue: a pause
- * asked for before that read keeps the call queued; a call taken before it is the running call,
- * which goes on (the pause stops its run).
+ * go on, unless the idle deadline came while it was pending: [idleMs] counts that time too, so the
+ * driver closed then and its calls are answered not run, also when the pause is cancelled after.
+ * The pause is read under the driver's lock, as the call is taken out of the queue: a pause asked
+ * for before that read keeps the call queued; a call taken before it is the running call, which
+ * goes on (the pause stops its run).
  *
  * Failure: only a request [prepare] did not give the settings of is refused, with
  * [ModelError.InvalidRequest]; nothing else is ever thrown.
