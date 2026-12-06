@@ -60,10 +60,11 @@ internal class PortParts(
  * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
  * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
  * ([PointCheck]). A swipe is not made either when the display takes touches otherwise than on
- * the screen the policy judged it on, [judgedOn], when the action begins ([touchChanged]) or just
- * before any level makes it ([touchNow]), nor, on the main display, when the display now samples
- * gestures more slowly than the snapshot it was planned on says ([GestureSamples.slowerThan]); the
- * screen read after any action says the slowest sample seen ([GestureSamples.stamped]).
+ * the screen the policy judged it on, [judgedOn], when the action begins ([touchChanged]), or
+ * otherwise than then just before any level makes it ([touchNow]), nor, on the main display, when
+ * the display now samples gestures more slowly than the snapshot it was planned on says
+ * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
+ * ([GestureSamples.stamped]).
  */
 internal class ActionRun(
     private val parts: PortParts,
@@ -98,7 +99,7 @@ internal class ActionRun(
      * ([takesTouchesOtherwise]). Such a swipe is not made; nor is one the display changed for
      * since, which is looked at again just before every level makes it ([touchNow]).
      */
-    private val touchChanged: Boolean = takesTouchesOtherwise(judgedOn, geometry.touch)
+    private val touchChanged: Boolean = takesTouchesOtherwise(judgedOn?.touch, geometry.touch)
 
     /** The windows at a touch's pixel, looked at again just before it is made ([PointCheck.lastLook]). */
     private val look = LastLook { PointCheck.lastLook(before, host.windowsOn(displayId), it) }
@@ -490,28 +491,32 @@ private fun touchFrom(
 ): String = "the display takes touches as ${said(geometry.touch)}, not ${said(judged?.touch)}"
 
 /**
- * The display takes touches otherwise than [judgedOn] says it did when the policy judged the
- * action on it (its [ScreenSnapshot.touch]), [now] being how it takes them: another size, touch
- * slop or long-press time, or none said now. Whether a swipe is a press, and which, was judged by
- * those ([PressRules]). A screen that does not say how its display took touches is not compared,
- * nor is how often the display samples a gesture ([GestureSamples.slowerThan]).
+ * The display takes touches otherwise than [then] says, [now] being how it takes them: another
+ * size, touch slop or long-press time, or none said now. Whether a swipe is a press, and which,
+ * was judged by those ([PressRules]). Nothing is compared when [then] is `null` (a screen that does
+ * not say how its display took touches), nor is how often the display samples a gesture
+ * ([GestureSamples.slowerThan]).
  */
 private fun takesTouchesOtherwise(
-    judgedOn: ScreenSnapshot?,
+    then: TouchSurface?,
     now: TouchSurface?,
 ): Boolean =
-    judgedOn?.touch?.let { then ->
-        now == null || now.widthPx != then.widthPx || now.heightPx != then.heightPx ||
-            now.touchSlopPx != then.touchSlopPx || now.longPressTimeoutMs != then.longPressTimeoutMs
-    } == true
+    then != null &&
+        (
+            now == null || now.widthPx != then.widthPx || now.heightPx != then.heightPx ||
+                now.touchSlopPx != then.touchSlopPx || now.longPressTimeoutMs != then.longPressTimeoutMs
+        )
 
 /**
- * Why a swipe must not be made now, read from display [displayId] of [host] just before a level
- * makes it (the gesture, the helper after the system refused the gesture, the helper on the agent
- * display): it is no longer the size the swipe's pixels were worked out for ([geometry]), or it
- * takes touches otherwise than when the swipe was judged on [judgedOn]
- * ([takesTouchesOtherwise]); MOVED either way, `null` when neither. Only sizes, slops and times
- * are logged, nothing of what the screen shows.
+ * Why a swipe judged on [judgedOn] must not be made now, read from display [displayId] of [host]
+ * just before a level makes it (the gesture, the helper after the system refused the gesture, the
+ * helper on the agent display): it is no longer the size the swipe's pixels were worked out for
+ * ([geometry]), or it takes touches otherwise than when the action began ([geometry]'s touch,
+ * [takesTouchesOtherwise]); MOVED either way, `null` when neither. The action began only on a
+ * display taking touches as the screen the swipe was judged on says ([ActionRun]'s `touchChanged`),
+ * so this is how it took them then as well; when that screen does not say, the display still
+ * takes touches as it did when the action began. Only sizes, slops and times are logged, nothing
+ * of what the screen shows.
  */
 private fun touchNow(
     host: ScreenHost,
@@ -522,13 +527,13 @@ private fun touchNow(
     val size = host.displaySize(displayId)
     val now = size?.let { host.touchOf(displayId, it) }
     val resizedSince = size == null || size.width != geometry.width || size.height != geometry.height
-    if (!resizedSince && !takesTouchesOtherwise(judgedOn, now)) return null
+    if (!resizedSince && !takesTouchesOtherwise(geometry.touch, now)) return null
     val sized = size?.let { "${it.width}x${it.height}" } ?: "gone"
     Log.i(
         AndroidScreen.TAG,
         "the swipe judged on ${judgedOn?.id} is stale just before it is made: ${StaleReason.MOVED} " +
             "(the display is $sized and takes touches as ${said(now)}, " +
-            "not ${geometry.width}x${geometry.height} and ${said(judgedOn?.touch)})",
+            "not ${geometry.width}x${geometry.height} and ${said(geometry.touch)})",
     )
     return StaleReason.MOVED
 }

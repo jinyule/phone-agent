@@ -118,6 +118,27 @@ class SwipeDispatchTouchTest {
         }
 
     @Test
+    fun aSettingChangedBeforeTheHelperTakesOverStopsASwipeJudgedOnAScreenThatSaidNoTouch() =
+        runTest {
+            host.gestureAnswer = GestureAnswer.REFUSED
+            val seen =
+                listOf<(TouchSurface) -> TouchSurface?>(
+                    { it },
+                    { it.copy(touchSlopPx = 50) },
+                    { it.copy(longPressTimeoutMs = 350) },
+                    { null },
+                ).map { setting ->
+                    // Judged on a screen that did not say how its display took touches; the display
+                    // says so once the action begins, and changes before the helper takes over.
+                    current = null
+                    swiped(change = { current = then.also { host.onGesture = { current = setting(it) } } })
+                }
+
+            val stopped = Triple(moved, 1, 0)
+            assertEquals(listOf(Triple(ActionOutcome.Status.Ok, 1, 1), stopped, stopped, stopped), seen)
+        }
+
+    @Test
     fun aDisplayResizedBeforeTheHelperTakesOverARefusedGestureStopsTheSwipe() =
         runTest {
             host.gestureAnswer = GestureAnswer.REFUSED
