@@ -69,6 +69,7 @@ class VerifyCiRunsChecksTaskTest {
                 "      - name: by name\n        run: ./gradlew verifyDirect\n",
                 "      - run: |\n          args=(:a:verifyDirect --continue)\n\n          ./gradlew \"\${args[@]}\"\n",
                 "      - name: quoted\n        run: \"./gradlew :a:verifyDirect\"\n",
+                "      - run: >\n          ./gradlew\n          :a:verifyDirect\n",
             )
         assertEquals(runs.map { emptyList<String>() }, runs.map { missing(gated(it)) })
     }
@@ -274,6 +275,15 @@ class VerifyCiRunsChecksTaskTest {
     fun withEveryVerifyTaskRunTheCheckPassesAndSaysSo() {
         assertNull(failure(gated("      - run: ./gradlew :a:verifyDirect\n")))
         assertEquals("verified\n", File(dir, "out/verified").readText())
+    }
+
+    @Test
+    fun aReadingWithoutTheTaskItselfFailsTooThoughItReadOthers() {
+        val workflow = gated("      - run: ./gradlew :a:verifyDirect\n")
+        assertEquals(
+            ":verifyCiRunsChecks: what check runs was not read; read: [:a:verifyDirect]",
+            failure(workflow, setOf(":a:verifyDirect")),
+        )
     }
 
     @Test

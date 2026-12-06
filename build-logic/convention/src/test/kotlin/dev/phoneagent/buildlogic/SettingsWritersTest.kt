@@ -160,6 +160,24 @@ class SettingsWritersTest {
     }
 
     @Test
+    fun `a class of the writer's file whose name only starts with AndroidSecureSettings may not write`() {
+        // object AndroidSecureSettingsCompat in SecureSettings.kt compiles to this: not a $ class of the writer.
+        val compat =
+            caller(
+                "${SETTINGS_WRITER}Compat",
+                "android/provider/Settings\$Global",
+                "putInt",
+                source = "SecureSettings.kt",
+            )
+        assertEquals(
+            listOf(
+                "dev.phoneagent.app.setup.AndroidSecureSettingsCompat calls android.provider.Settings\$Global.putInt",
+            ),
+            violations(writer + compat),
+        )
+    }
+
+    @Test
     fun `a class another file names into AndroidSecureSettings in backticks may not write`() {
         // object `AndroidSecureSettings\$Tick` in Tick.kt of the same package compiles to this.
         val tick =
