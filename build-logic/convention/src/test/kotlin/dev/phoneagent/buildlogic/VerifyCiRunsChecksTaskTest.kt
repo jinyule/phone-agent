@@ -4,6 +4,8 @@ import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -11,74 +13,155 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * `verifyCiRunsChecks`: which words of a workflow are its run commands, when a task counts as named
- * by them, and what is read as the verify tasks `check` runs.
+ * `verifyCiRunsChecks`: which commands of a workflow gate a merge, when a task counts as run by
+ * them, and what is read as the verify tasks `check` runs.
  */
 class VerifyCiRunsChecksTaskTest {
     @TempDir
     lateinit var dir: File
 
-    @Test
-    fun aOneLineRunAndARunBlockAreCommands() {
-        val words =
-            ciRunWords(
-                """
-                jobs:
-                  a:
-                    steps:
-                      - name: one line
-                        run: ./gradlew :a:one two --continue
-                      - run: |
-                          args=(:a:three --continue)
-                          ./gradlew "${'$'}{args[@]}" four
+    private val task by lazy { build("") }
 
-                          ./gradlew five
-                        env:
-                          X: :a:six
-                      - name: after the block
-                        run: ./gradlew seven
-                """.trimIndent(),
+    /**
+     * The message the task fails with for [workflow], checking [tasks] as what `check` runs; null
+     * when it passes.
+     */
+    private fun failure(
+        workflow: String,
+        tasks: Set<String> = TASKS,
+    ): String? {
+        val task = task
+        File(dir, CI_WORKFLOW).writeText(workflow)
+        task.checkRuns.set(tasks)
+        task.marker.set(File(dir, "out/verified"))
+        val thrown = runCatching { task.verify() }.exceptionOrNull() ?: return null
+        return assertInstanceOf(GradleException::class.java, thrown).message
+    }
+
+    /** The tasks the task reports as not run for [workflow], one line each; empty when it passes. */
+    private fun missing(
+        workflow: String,
+        tasks: Set<String> = TASKS,
+    ): List<String> =
+        failure(workflow, tasks)
+            ?.lines()
+            ?.filter { it.startsWith("  :") }
+            ?.map { it.trim() }
+            .orEmpty()
+
+    /**
+     * A workflow whose job `a`, which [GATE_JOB] needs, runs every task of [TASKS] but
+     * `:a:verifyDirect`, then [steps] (indented as its steps); [jobs] are more jobs before the gate.
+     */
+    private fun gated(
+        steps: String = "",
+        jobs: String = "",
+    ): String =
+        "jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks :a:koverVerify\n" + steps + jobs +
+            "  $GATE_JOB:\n    needs: [a]\n    steps:\n      - run: echo done\n"
+
+    @Test
+    fun aStepsRunOfOneLineOrABlockRunsTheTasksItNames() {
+        assertEquals(listOf(":a:verifyDirect"), missing(gated()))
+        val runs =
+            listOf(
+                "      - run: ./gradlew :a:verifyDirect --continue\n",
+                "      - name: by name\n        run: ./gradlew verifyDirect\n",
+                "      - run: |\n          args=(:a:verifyDirect --continue)\n\n          ./gradlew \"\${args[@]}\"\n",
+                "      - name: quoted\n        run: \"./gradlew :a:verifyDirect\"\n",
             )
-        for (word in listOf(":a:one", "two", ":a:three", "four", "five", "seven")) {
-            assertTrue(word in words, "$word in $words")
-        }
-        assertTrue(":a:six" !in words, "a key after the block is not part of it: $words")
+        assertEquals(runs.map { emptyList<String>() }, runs.map { missing(gated(it)) })
     }
 
     @Test
-    fun namesOutsideRunCommandsDoNotCount() {
-        val words =
-            ciRunWords(
-                """
-                # :a:inAYamlComment
-                jobs:
-                  a:
-                    steps:
-                      - name: Runs :a:inAStepName
-                        run: ./gradlew :a:run # :a:inATrailingComment
-                      - run: |
-                          # :a:inAShellComment
-                          ./gradlew :a:block
-                """.trimIndent(),
+    fun namesOutsideAStepsRunDoNotCount() {
+        val steps =
+            listOf(
+                "      # :a:verifyDirect\n      - run: ./gradlew check\n",
+                "      - name: Runs :a:verifyDirect\n        run: ./gradlew check\n",
+                "      - run: ./gradlew check # :a:verifyDirect\n",
+                "      - run: |\n          # :a:verifyDirect\n          ./gradlew check\n",
+                "      - name: x\n        env:\n          TASKS: :a:verifyDirect\n        run: ./gradlew check\n",
+                "      - name: x\n        env:\n          run: ./gradlew :a:verifyDirect\n        run: echo hi\n",
+                "      - uses: some/action@v1\n        with:\n          run: ./gradlew :a:verifyDirect\n",
+                "      - uses: actions/github-script@v7\n        with:\n          script: |\n" +
+                    "            run: ./gradlew :a:verifyDirect\n",
+                "      - run: ./gradlew check -x :a:verifyDirect --exclude-task=:a:verifyDirect\n",
             )
-        assertEquals(setOf("./gradlew", ":a:run", ":a:block"), words)
+        assertEquals(steps.map { listOf(":a:verifyDirect") }, steps.map { missing(gated(it)) })
     }
 
     @Test
-    fun aTaskGradleIsToldToLeaveOutIsNotRun() {
-        val words = ciRunWords("    run: ./gradlew check -x :a:skipped --exclude-task=:a:alsoSkipped :a:run\n")
-        assertEquals(setOf("./gradlew", "check", ":a:run"), words)
-    }
-
-    @Test
-    fun aTaskIsNamedByItsPathOrItsBareName() {
-        val tasks = setOf(":verifyRoot", ":a:verifyByPath", ":b:verifyByName", ":c:verifyByName", ":d:verifyMissing")
-        val words = setOf(":verifyRoot", ":a:verifyByPath", "verifyByName", ":e:verifyMissing", ":d:verify")
-        assertEquals(listOf(":d:verifyMissing"), notRunByCi(tasks, words))
+    fun aTaskNamedOnlyInAJobTheGateDoesNotNeedIsNotRunForTheGate() {
+        val orphan = "  extra:\n    steps:\n      - run: ./gradlew :a:verifyDirect\n"
         assertEquals(
-            listOf(":a:verifyByPath", ":verifyRoot"),
-            notRunByCi(setOf(":verifyRoot", ":a:verifyByPath"), setOf()),
+            "$CI_WORKFLOW: no run command of a job $GATE_JOB needs names these tasks, which check runs:\n" +
+                "  :a:verifyDirect (named only in job extra, which $GATE_JOB does not need)\n" +
+                "List each in a job that $GATE_JOB needs (engineering-baseline §5).",
+            failure(gated(jobs = orphan)),
         )
+    }
+
+    /** A workflow whose job `b` runs `:a:verifyDirect`, with [needs] as the gate's `needs:`. */
+    private fun withJobB(needs: String): String =
+        "jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks :a:koverVerify\n" +
+            "  b:\n    steps:\n      - run: ./gradlew :a:verifyDirect\n" +
+            "  $GATE_JOB:\n    needs:$needs\n    steps:\n      - run: echo done\n"
+
+    @Test
+    fun theGateNeedsTheJobsItListsOnOneLineOrOnSeveral() {
+        assertEquals(
+            listOf(":a:verifyDirect (named only in job b, which $GATE_JOB does not need)"),
+            missing(withJobB(" [a]")),
+        )
+        assertEquals(emptyList<String>(), missing(withJobB(" [a, b]")))
+        assertEquals(emptyList<String>(), missing(withJobB(" [ \"a\", 'b' ] # both")))
+        assertEquals(emptyList<String>(), missing(withJobB("\n      - a\n      - b")))
+        assertEquals(emptyList<String>(), missing(withJobB("\n    - a\n    - b")))
+        assertEquals(
+            listOf(
+                ":a:koverVerify",
+                ":verifyCiRunsChecks",
+            ).map { "$it (named only in job a, which $GATE_JOB does not need)" },
+            missing(withJobB(" b")),
+        )
+    }
+
+    @Test
+    fun withoutAGateThatNeedsAJobTheCheckFails() {
+        val noGate = "jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks verifyDirect :a:koverVerify\n"
+        assertEquals("$CI_WORKFLOW: no job $GATE_JOB", failure(noGate))
+        assertEquals("$CI_WORKFLOW: no job $GATE_JOB", failure(""))
+        val needsNothing = "\n  $GATE_JOB:\n    steps:\n      - run: echo done\n"
+        assertEquals("$CI_WORKFLOW: $GATE_JOB needs no job", failure(noGate + needsNothing))
+        assertEquals(
+            "$CI_WORKFLOW: $GATE_JOB needs no job",
+            failure(noGate + needsNothing.replace("steps:", "needs: []\n    steps:")),
+        )
+    }
+
+    @Test
+    fun theRealWorkflowRunsTheChecksAndMissesOneTakenOut() {
+        val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+        assertEquals(emptyList<String>(), missing(real, REAL_TASKS))
+        val noApp =
+            real.replace(
+                "needs: [static, core, app, privileged-build]",
+                "needs: [static, core, privileged-build]",
+            )
+        assertTrue(noApp != real)
+        assertEquals(
+            listOf(
+                ":app:verifyDebugClassBoundaries",
+                ":app:verifyDebugSettingsWriters",
+                ":app:verifyReleaseClassBoundaries",
+                ":app:verifyReleaseSettingsWriters",
+            ).map { "$it (named only in job app, which $GATE_JOB does not need)" },
+            missing(noApp, REAL_TASKS),
+        )
+        val noProtocol = real.replace("args=(:privileged:verifyPrivilegedProtocol ", "args=(")
+        assertTrue(noProtocol != real)
+        assertEquals(listOf(":privileged:verifyPrivilegedProtocol"), missing(noProtocol, REAL_TASKS))
     }
 
     @Test
@@ -123,30 +206,13 @@ class VerifyCiRunsChecksTaskTest {
 
     @Test
     fun whatIsReadIsTheVerifyTasksEachProjectsCheckDependsOnDirectly() {
-        val verify = build("")
-        assertEquals(setOf(":verifyCiRunsChecks", ":a:verifyDirect", ":a:koverVerify"), verify.checkRuns.get())
+        assertEquals(TASKS, task.checkRuns.get())
     }
 
     @Test
-    fun aVerifyTaskNoRunCommandNamesFailsTheCheck() {
-        val verify = build("jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks :a:koverVerify\n")
-        verify.marker.set(File(dir, "verified"))
-        val failure = assertThrows<GradleException> { verify.verify() }
-        assertEquals(
-            "$CI_WORKFLOW: no run command names these tasks, which check runs:\n  :a:verifyDirect\n" +
-                "List each in a job that all-checks-passed needs (engineering-baseline §5).",
-            failure.message,
-        )
-    }
-
-    @Test
-    fun withEveryVerifyTaskNamedTheCheckPasses() {
-        val verify =
-            build("jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks verifyDirect :a:koverVerify\n")
-        val marker = File(dir, "out/verified")
-        verify.marker.set(marker)
-        verify.verify()
-        assertEquals("verified\n", marker.readText())
+    fun withEveryVerifyTaskRunTheCheckPassesAndSaysSo() {
+        assertNull(failure(gated("      - run: ./gradlew :a:verifyDirect\n")))
+        assertEquals("verified\n", File(dir, "out/verified").readText())
     }
 
     @Test
@@ -162,3 +228,27 @@ class VerifyCiRunsChecksTaskTest {
         assertTrue(!File(dir, "verified").exists())
     }
 }
+
+/** What the `check` of [VerifyCiRunsChecksTaskTest]'s build runs. */
+private val TASKS = setOf(":verifyCiRunsChecks", ":a:verifyDirect", ":a:koverVerify")
+
+/** The verify tasks the build's `check` runs, as the real workflow names them. */
+private val REAL_TASKS =
+    setOf(
+        ":verifyDetektCanary",
+        ":privileged:verifyDetektCanary",
+        ":verifyRegexPortability",
+        ":core:verifyTestFixturesWiring",
+        ":core:koverVerify",
+        ":core:koverVerifyCritical",
+        ":eval:koverVerify",
+        ":eval:koverVerifyCritical",
+        ":app:verifyDebugClassBoundaries",
+        ":app:verifyReleaseClassBoundaries",
+        ":privileged:verifyPrivilegedProtocol",
+        ":app:verifyDebugSettingsWriters",
+        ":app:verifyReleaseSettingsWriters",
+        ":privileged:verifyKotlinOnly",
+        ":app:verifyKotlinOnly",
+        ":verifyCiRunsChecks",
+    )

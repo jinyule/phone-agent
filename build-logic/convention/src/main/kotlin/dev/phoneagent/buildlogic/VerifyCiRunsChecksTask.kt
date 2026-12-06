@@ -15,10 +15,10 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.kotlin.dsl.register
 
 /**
- * Fails unless a `run:` command of the CI workflow ([workflow]) names every task in [checkRuns]
- * ([notRunByCi]). CI runs the tasks its jobs list, not `check`: a verify task a convention adds to
- * `check` gates a merge only once a job lists it too (docs/design/engineering-baseline.md §5).
- * Which job lists it, and whether `all-checks-passed` needs that job, is not looked at.
+ * Fails unless a command of a job that `all-checks-passed` needs names every task in [checkRuns]
+ * ([notRunByCi], [ciCommands]). CI runs the tasks its jobs list, not `check`, and only the jobs
+ * `all-checks-passed` needs gate a merge: a verify task a convention adds to `check` gates a merge
+ * only once such a job lists it too (docs/design/engineering-baseline.md §5).
  */
 abstract class VerifyCiRunsChecksTask : DefaultTask() {
     @get:InputFile
@@ -42,12 +42,13 @@ abstract class VerifyCiRunsChecksTask : DefaultTask() {
     fun verify() {
         val read = checkRuns.getOrElse(emptySet())
         if (path !in read) throw GradleException("$path: what check runs was not read; read: $read")
-        val missing = notRunByCi(read, ciRunWords(workflow.get().asFile.readText()))
+        val commands = ciCommands(workflow.get().asFile.readText())
+        val missing = notRunByCi(read, commands.filter { it.gates })
         if (missing.isNotEmpty()) {
             throw GradleException(
-                "$CI_WORKFLOW: no run command names these tasks, which check runs:\n" +
-                    missing.joinToString("\n") { "  $it" } +
-                    "\nList each in a job that all-checks-passed needs (engineering-baseline §5).",
+                "$CI_WORKFLOW: no run command of a job $GATE_JOB needs names these tasks, which check runs:\n" +
+                    missing.joinToString("\n") { "  $it" + ungated(it, commands) } +
+                    "\nList each in a job that $GATE_JOB needs (engineering-baseline §5).",
             )
         }
         marker
@@ -67,6 +68,9 @@ abstract class ReadCiRunsChecksTask : DefaultTask()
 
 /** The workflow whose jobs gate a merge, relative to the root directory. */
 internal const val CI_WORKFLOW = ".github/workflows/ci.yml"
+
+/** The job of [CI_WORKFLOW] that is the required check: it passes when the jobs it needs do. */
+internal const val GATE_JOB = "all-checks-passed"
 
 /**
  * `verifyCiRunsChecks` (part of the root project's `check`, so itself one of the tasks it looks
@@ -107,45 +111,77 @@ private fun Project.verifyTasksOfCheck(): List<String> {
 /** Whether a task named [name] is a verify task: `verify…`, and also `koverVerify` and the like. */
 internal fun isVerifyTask(name: String): Boolean = name.contains("verify", ignoreCase = true)
 
-/**
- * The [tasks] (paths) that none of [words] names, sorted. A task is named by its path, or by its
- * bare name: CI runs Gradle from the root directory, where a bare name selects the task of that
- * name in every project.
- */
+/** The [tasks] (paths) that none of [commands] runs ([CiCommand.runs]), sorted. */
 internal fun notRunByCi(
     tasks: Set<String>,
-    words: Set<String>,
-): List<String> = tasks.filter { it !in words && it.substringAfterLast(':') !in words }.sorted()
+    commands: List<CiCommand>,
+): List<String> = tasks.filter { task -> commands.none { it.runs(task) } }.sorted()
 
-/**
- * The words of the `run:` commands of a GitHub Actions workflow [text]: a one-line `run:`, or a
- * block (`run: |`) up to the first line that is not blank and is indented no deeper than `run`.
- * Shell comments are left out, as is the word after `-x` or `--exclude-task`, a task Gradle leaves
- * out. Words are split at whitespace, quotes, parentheses, `=` and shell operators, so
- * `args=(:a:b` gives `:a:b`. Step names and other keys are not commands.
- */
-internal fun ciRunWords(text: String): Set<String> {
-    val lines = text.lines()
-    val commands = mutableListOf<String>()
-    var next = 0
-    while (next < lines.size) {
-        val run = RUN_KEY.matchEntire(lines[next++]) ?: continue
-        val indent = run.groupValues[1].length
-        val value = run.groupValues[2]
-        if (value.startsWith('|') || value.startsWith('>')) {
-            while (next < lines.size && (lines[next].isBlank() || lines[next].indentation() > indent)) {
-                commands += lines[next++]
-            }
-        } else {
-            commands += value
-        }
-    }
-    return commandWords(commands.map { it.replace(SHELL_COMMENT, "") })
+/** For a [task] no gating command runs: the jobs [GATE_JOB] does not need that name it, if any. */
+private fun ungated(
+    task: String,
+    commands: List<CiCommand>,
+): String {
+    val jobs = commands.filter { it.runs(task) }.map { "job ${it.job}" }.distinct()
+    return if (jobs.isEmpty()) "" else " (named only in ${jobs.joinToString()}, which $GATE_JOB does not need)"
 }
 
-/** The words of [commands] but each excluded task ([ciRunWords]). */
-private fun commandWords(commands: List<String>): Set<String> {
-    val words = commands.flatMap { it.split(WORD_BREAK) }.filter { it.isNotEmpty() }
+/**
+ * The `run:` command of a step of [job], which gates a merge when [gates] ([GATE_JOB] needs the
+ * job), as its [words] ([ciCommands]).
+ */
+internal class CiCommand(
+    val job: String,
+    val gates: Boolean,
+    private val words: Set<String>,
+) {
+    /**
+     * Whether the command names [task] (a path), by its path or by its bare name: CI runs Gradle
+     * from the root directory, where a bare name selects the task of that name in every project.
+     */
+    fun runs(task: String): Boolean = task in words || task.substringAfterLast(':') in words
+}
+
+/**
+ * The `run:` commands of the steps of the jobs of a GitHub Actions workflow [text]; [CiCommand.gates]
+ * for those of a job that [GATE_JOB]'s `needs:` names (`[a, b]`, `a`, or a list of `- a`). The
+ * workflow is read by [YamlBlocks], which fails on what it does not read. Only a step's own `run`
+ * key counts, not one under `env:` or `with:`, nor a `run:` line inside a block
+ * scalar. A command's words leave out shell comments and the word after `-x` or `--exclude-task`, a
+ * task Gradle leaves out; they are split at whitespace, quotes, parentheses, `=` and shell
+ * operators, so `args=(:a:b` gives `:a:b`. Fails without a job [GATE_JOB] that needs some job.
+ */
+internal fun ciCommands(text: String): List<CiCommand> {
+    val jobs = (YamlBlocks(text).read() as? Map<*, *>)?.get("jobs") as? Map<*, *> ?: emptyMap<Any, Any>()
+    val gate = jobs[GATE_JOB] as? Map<*, *> ?: throw GradleException("$CI_WORKFLOW: no job $GATE_JOB")
+    val needs = needed(gate["needs"]).ifEmpty { throw GradleException("$CI_WORKFLOW: $GATE_JOB needs no job") }
+    return jobs.flatMap { (name, job) ->
+        val steps = (job as? Map<*, *>)?.get("steps") as? List<*>
+        steps.orEmpty().mapNotNull { step ->
+            val run = (step as? Map<*, *>)?.get("run") as? String ?: return@mapNotNull null
+            CiCommand("$name", "$name" in needs, commandWords(run))
+        }
+    }
+}
+
+/** The jobs a `needs:` [value] names: `[a, b]`, `a`, or a list. */
+private fun needed(value: Any?): Set<String> {
+    val names =
+        when (value) {
+            is List<*> -> value.map { "$it" }
+            is String -> value.removePrefix("[").removeSuffix("]").split(',')
+            else -> emptyList()
+        }
+    return names.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.toSet()
+}
+
+/** The words of the shell [command] but each excluded task ([ciCommands]). */
+private fun commandWords(command: String): Set<String> {
+    val words =
+        command
+            .lines()
+            .flatMap { it.replace(SHELL_COMMENT, "").split(WORD_BREAK) }
+            .filter { it.isNotEmpty() }
     return buildSet {
         var excluded = false
         for (word in words) {
@@ -155,10 +191,156 @@ private fun commandWords(commands: List<String>): Set<String> {
     }
 }
 
+/**
+ * The block structure of a YAML [text], as much of YAML as a workflow uses: a mapping
+ * (`key: value`) reads as a Map, a sequence (`- item`, also `- key: value` items) as a List, and
+ * any other value as its text. A plain scalar may go on over deeper lines and loses a ` #` comment;
+ * a quoted one keeps its quotes and any `#`. A block scalar (`|` or `>`, maybe with a chomping
+ * `-`/`+` and an indentation digit) is its lines as they are, up to the first line that is not
+ * blank and is indented no deeper than its key. A one-line flow collection (`[a, b]`, `{a: b}`)
+ * stays text. Fails, naming the line, on what it does not read: anchors and aliases (`&a`, `*a`),
+ * merge keys (`<<:`), tags (`!!str`), document markers (`---`, `...`), a flow collection over
+ * several lines, indentation with a tab, and a line it cannot place.
+ */
+internal class YamlBlocks(
+    text: String,
+) {
+    private val lines = text.lines().toMutableList()
+    private var next = 0
+
+    fun read(): Any? {
+        val root = indent()?.let { node(it, -1) }
+        if (indent() != null) fail("cannot place '${lines[next].trim()}'")
+        return root
+    }
+
+    private fun fail(why: String): Nothing = throw GradleException("$CI_WORKFLOW:${next + 1}: $why")
+
+    /** The indentation of the next line that is not blank or a comment, moving to it; null at the end. */
+    private fun indent(): Int? {
+        while (next < lines.size && lines[next].trim().let { it.isEmpty() || it.startsWith('#') }) next++
+        val line = lines.getOrNull(next) ?: return null
+        if (line.trim() == "---" || line.trim() == "...") fail("a document marker; one document only")
+        if ('\t' in line.takeWhile { it.isWhitespace() }) fail("indented with a tab")
+        return line.indentation()
+    }
+
+    /** The node that starts at the next line, indented [at], inside a node indented [parent]. */
+    private fun node(
+        at: Int,
+        parent: Int,
+    ): Any? {
+        val line = supported(lines[next].trim())
+        return when {
+            ITEM.matches(line) -> sequence(at)
+            KEY.matches(line) -> mapping(at)
+            else -> scalar(lines[next++].trim(), parent)
+        }
+    }
+
+    private fun mapping(at: Int): Map<String, Any?> =
+        buildMap {
+            while (indent() == at) {
+                val key = KEY.matchEntire(lines[next].trim()) ?: break
+                val name = key.groupValues[1].trim('"', '\'')
+                if (name == "<<") fail("a merge key")
+                val rest = supported(key.groupValues[2])
+                next++
+                put(name, value(at, rest))
+            }
+        }
+
+    private fun sequence(at: Int): List<Any?> =
+        buildList {
+            while (indent() == at) {
+                val item = ITEM.matchEntire(lines[next].trim()) ?: break
+                val content = item.groupValues[1].takeUnless { it.startsWith('#') }.orEmpty()
+                if (content.isEmpty()) {
+                    next++
+                    add(indent()?.takeIf { it > at }?.let { node(it, at) })
+                } else {
+                    // The item's content as a line of its own, indented where it starts.
+                    val column = lines[next].trimEnd().length - content.length
+                    lines[next] = " ".repeat(column) + content
+                    add(node(column, at))
+                }
+            }
+        }
+
+    /** The value of a key indented [at], whose line goes on with [rest]. */
+    private fun value(
+        at: Int,
+        rest: String,
+    ): Any? {
+        if (rest.startsWith('|') || rest.startsWith('>')) return block(at)
+        if (rest.isNotEmpty() && !rest.startsWith('#')) return scalar(rest, at)
+        val below = indent() ?: return null
+        return when {
+            below > at -> node(below, at)
+            below == at && ITEM.matches(lines[next].trim()) -> sequence(at)
+            else -> null
+        }
+    }
+
+    /** [text], the start of a node, unless it is one this does not read. */
+    private fun supported(text: String): String {
+        when {
+            text.firstOrNull() in NODE_PROPERTIES -> fail("an anchor, alias or tag '$text'")
+
+            text.firstOrNull() in BLOCK_INDICATORS &&
+                !BLOCK_HEADER.matches(
+                    text,
+                )
+            -> fail("a block scalar header '$text'")
+
+            text.startsWith('[') && !plain(text).endsWith(']') -> fail("a flow sequence over several lines")
+
+            text.startsWith('{') && !plain(text).endsWith('}') -> fail("a flow mapping over several lines")
+        }
+        return text
+    }
+
+    /** A scalar: [first], and the lines after it indented deeper than [parent]. */
+    private fun scalar(
+        first: String,
+        parent: Int,
+    ): String {
+        val quoted = first.startsWith('"') || first.startsWith('\'')
+        val text = mutableListOf(first)
+        while ((indent() ?: -1) > parent) text += lines[next++].trim()
+        return text.joinToString("\n") { if (quoted) it else plain(it) }
+    }
+
+    /** A block scalar's lines: those after the key, indented [at], that are blank or deeper. */
+    private fun block(at: Int): String =
+        buildString {
+            while (next < lines.size && (lines[next].isBlank() || lines[next].indentation() > at)) {
+                append(lines[next++]).append('\n')
+            }
+        }
+
+    /** A plain scalar's line without its comment. */
+    private fun plain(line: String): String = line.replace(YAML_COMMENT, "")
+}
+
 private fun String.indentation(): Int = length - trimStart().length
 
-/** A `run:` key, after its indentation and maybe a list item's `- `; group 2 is the value. */
-private val RUN_KEY = Regex("""(\s*(?:-\s+)?)run:\s*(.*)""")
+/** A mapping's `key:`, maybe with a value (group 2); not a sequence item, a comment or a flow collection. */
+private val KEY = Regex("""(?!-(?:\s|$))([^\s#{\[][^:]*?):(?:\s+(.*))?""")
+
+/** A sequence item, `-` and maybe its content (group 1). */
+private val ITEM = Regex("""-(?:\s+(.*))?""")
+
+/** A block scalar's header: `|` or `>`, a chomping indicator and an indentation digit, a comment. */
+private val BLOCK_HEADER = Regex("""[|>](?:[1-9][-+]?|[-+][1-9]?)?(?:\s+#.*)?""")
+
+/** What starts an anchor (`&`), an alias (`*`) or a tag (`!`). */
+private val NODE_PROPERTIES = setOf('&', '*', '!')
+
+private val BLOCK_INDICATORS = setOf('|', '>')
+
+/** A YAML comment in a plain scalar: ` #` to the end of the line. */
+private val YAML_COMMENT = Regex("""\s+#.*|^#.*""")
 
 /** A shell comment: `#` at the start of a word, to the end of the line. */
 private val SHELL_COMMENT = Regex("""(^|\s)#.*""")
