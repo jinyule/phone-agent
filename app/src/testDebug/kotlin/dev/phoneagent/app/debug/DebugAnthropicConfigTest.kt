@@ -93,10 +93,11 @@ class DebugAnthropicConfigTest {
         assertEquals("failed", status["state"]?.jsonPrimitive?.content)
         val model = checkNotNull(status["models"]).jsonArray.single().jsonObject
         assertEquals(
-            """[{"step":"LIST_MODELS","state":"FAILED"},{"step":"TOOL_CALL","state":"PASSED"}]""",
+            """[{"step":"LIST_MODELS","state":"FAILED"},{"step":"TOOL_CALL","state":"NOT_RUN"}]""",
             model["steps"].toString(),
         )
         assertEquals("""{"listed":1,"floor":$MIN_CONTEXT_TOKENS}""", model["window"].toString())
+        assertEquals(listOf("GET /v1/models"), gateway.requests.map { "${it.method} ${it.path}" })
     }
 
     @Test
@@ -124,7 +125,7 @@ class DebugAnthropicConfigTest {
     fun theAnthropicPresetSetsUpTheClaudeApi() {
         val checked = mutableListOf<Pair<ProviderProfile, ModelId>>()
         val claude =
-            AnthropicCheck { profile, model, capabilities ->
+            AnthropicCheck { profile, model, capabilities, _ ->
                 checked += profile to model
                 AnthropicProbeResult.Passed(
                     models = null,

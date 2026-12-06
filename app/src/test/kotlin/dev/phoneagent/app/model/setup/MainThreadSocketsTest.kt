@@ -53,7 +53,9 @@ class MainThreadSocketsTest {
                 openAi = { openAiAdaptersOn(sockets, it).probe() },
                 anthropic = { credentials ->
                     val probe = anthropicAdaptersOn(sockets, credentials).probe()
-                    AnthropicCheck { profile, model, capabilities -> probe.testAndSave(profile, model, capabilities) }
+                    AnthropicCheck { profile, model, capabilities, floor ->
+                        probe.testAndSave(profile, model, capabilities, contextFloor = floor)
+                    }
                 },
             ),
         )

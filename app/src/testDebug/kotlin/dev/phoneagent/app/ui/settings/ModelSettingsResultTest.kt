@@ -86,19 +86,21 @@ class ModelSettingsResultTest {
     }
 
     @Test
-    fun aListedWindowBelowTheFloorSaysTheModelAndBothNumbersAfterAPassedTrial() {
+    fun aListedWindowBelowTheFloorSaysTheModelAndBothNumbersAndThatNoTrialRan() {
         val short = ShortWindow(ModelId("listed-model"), 150_000, 150_001L)
+        val english = "the listing gives listed-model a context window of 150000; it needs at least 150001"
+        val failed = CheckReport.Failed(CheckStep.LIST_MODELS, null, english, window = short)
         FakeSettingsScreen(
             compose,
             ProviderForm.start(null),
-            run = RunState.Done(SetupOutcome.Failed(listOf(check(short.report())))),
+            run = RunState.Done(SetupOutcome.Failed(listOf(check(failed)))),
         )
         compose.onNodeWithText(stepLine(R.string.result_step_list_models, R.string.result_failed)).assertExists()
-        compose.onNodeWithText(stepLine(R.string.result_step_tool_call, R.string.result_passed)).assertExists()
+        compose.onNodeWithText(stepLine(R.string.result_step_tool_call, R.string.result_not_run)).assertExists()
         val shown = text(R.string.result_window_below_floor, "listed-model", 150_000, 150_001L)
         assertTrue(shown, listOf("listed-model", "150000", "150001").all { it in shown })
         compose.onNodeWithText(shown).assertExists()
-        compose.onNodeWithText(short.report().message).assertDoesNotExist()
+        compose.onNodeWithText(english).assertDoesNotExist()
         compose.onNodeWithText(text(R.string.result_nothing_saved)).assertExists()
     }
 

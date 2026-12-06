@@ -105,20 +105,34 @@ public class ProviderProbe internal constructor(
      * [ProbeFailureReason.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
      * adapters' [ReplyLimits] fails with the limit it went past ([ProbeResult.Failed.pastLimit])
      * and the fixed text, unmasked.
+     *
+     * [contextFloor] is the smallest context window the caller runs [candidate] with, or `null` to
+     * compare none. A listing that gives the candidate a smaller window fails the run at
+     * [ProbeStep.LIST_MODELS], before the trial and with no request failing
+     * ([ProbeResult.Failed.window]): the provider gives the model no larger window, so a trial
+     * would be wasted, and its result would not change that.
      */
+    @Suppress("LongParameterList") // What the run checks, then three with defaults: token, options, floor.
     public suspend fun testAndSave(
         profile: ProviderProfile,
         candidate: ModelId,
         capabilities: ModelCapabilities,
         token: String = "pa-" + UUID.randomUUID().toString().take(TOKEN_LENGTH),
         wire: WireOptions = WireOptions.defaultsFor(profile),
+        contextFloor: Long? = null,
     ): ProbeResult {
         wire.requireFits(profile)
         // Records every secret this run's requests use: what the results must not show.
         val env = adapters.env.recording()
         return when (val first = firstStep(profile, candidate, env, token)) {
-            is FirstStep.Stopped -> first.result
-            is FirstStep.Listed -> Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
+            is FirstStep.Stopped -> {
+                first.result
+            }
+
+            is FirstStep.Listed -> {
+                belowFloor(first.listing, candidate, contextFloor)
+                    ?: Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
+            }
         }
     }
 
@@ -501,6 +515,28 @@ internal object WireNegotiation {
 internal val NO_IMAGES: BlobSource = BlobSource { ref -> throw IOException("probe requests carry no images ($ref)") }
 
 /**
+ * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
+ * without a floor, a listing, the candidate in it or a window for it.
+ */
+private fun belowFloor(
+    listing: Listing?,
+    candidate: ModelId,
+    floor: Long?,
+): ProbeResult.Failed? {
+    val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
+    return if (listed != null && floor != null && listed < floor) {
+        ProbeResult.Failed(
+            ProbeStep.LIST_MODELS,
+            null,
+            "the listing gives $candidate a context window of $listed; it needs at least $floor",
+            window = WindowBelowFloor(candidate, listed, floor),
+        )
+    } else {
+        null
+    }
+}
+
+/**
  * A parsed listing. [models] is what may be shown: an entry whose id holds a secret the request
  * sent ([Redactor.verbatim]) is left out rather than shown rewritten ("test and save" filters it
  * again with every secret its run sent). [ids] is every usable id as listed, for deciding whether
@@ -565,6 +601,8 @@ public sealed interface ProbeResult {
      *   UI to say so without reading [message]; `null` for every other failure.
      * @property trial what was wrong with a trial reply that came back (no [kind], no [reason]), for
      *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
+     * @property window the listing's window for the candidate when it is below the caller's floor
+     *   (no [kind], [message] says the same in English); `null` for every other failure.
      */
     public data class Failed(
         val step: ProbeStep,
@@ -573,8 +611,19 @@ public sealed interface ProbeResult {
         val reason: ProbeFailureReason? = null,
         val pastLimit: PastLimit? = null,
         val trial: ProbeTrialProblem? = null,
+        val window: WindowBelowFloor? = null,
     ) : ProbeResult
 }
+
+/**
+ * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
+ * ([floor], the `contextFloor` of [ProviderProbe.testAndSave]): the run stopped before the trial.
+ */
+public data class WindowBelowFloor(
+    val model: ModelId,
+    val listed: Int,
+    val floor: Long,
+)
 
 /** What was wrong with a trial reply that came back ([ProbeResult.Failed.trial]). */
 public sealed interface ProbeTrialProblem {

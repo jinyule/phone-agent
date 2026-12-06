@@ -43,7 +43,7 @@ internal sealed interface CheckReport {
      * @property step which one.
      * @property kind the classified error, or `null` when no request failed.
      * @property message what went wrong, with the provider's own words (masked by core); for a
-     *   [window] that is too small, a fixed sentence with its numbers.
+     *   [window] that is too small, core's fixed sentence with its numbers.
      * @property reason why the key made it fail, or `null`.
      * @property window the listing's context window for the model when it is the failure, or `null`.
      * @property trial what was wrong with the trial reply when it came back but was not the trial
@@ -77,6 +77,7 @@ internal sealed interface CheckReport {
                 result.kind,
                 result.message,
                 result.reason?.let(::keyFailureOf),
+                window = result.window?.let { ShortWindow(it.model, it.listed, it.floor) },
                 trial = result.trial?.let(::trialOf),
                 pastLimit = result.pastLimit?.let(::pastOf),
             )
@@ -109,6 +110,7 @@ internal sealed interface CheckReport {
                         result.kind,
                         result.message,
                         reason,
+                        window = result.window?.let { ShortWindow(it.model, it.listed, it.floor) },
                         trial = result.trial?.let(::trialOf),
                         pastLimit = result.pastLimit?.let(::pastOf),
                     )
@@ -218,23 +220,14 @@ internal data class ListedEntry(
 
 /**
  * The provider's listing gives [model] a context window ([listed]) smaller than the smallest it
- * runs with ([floor]): both probe steps passed, but the model cannot be saved, and no other window
- * replaces the one the provider gives.
+ * runs with ([floor]), whatever the protocol: the model fails at the listing step and its trial is
+ * not sent, since no other window replaces the one the provider gives.
  */
 internal data class ShortWindow(
     val model: ModelId,
     val listed: Int,
     val floor: Long,
-) {
-    /** The failed report it makes: the listing step, no request failed. */
-    fun report(): CheckReport.Failed =
-        CheckReport.Failed(
-            CheckStep.LIST_MODELS,
-            null,
-            "the listing gives $model a context window of $listed; it needs at least $floor",
-            window = this,
-        )
-}
+)
 
 /** Which "test and save" step a [CheckReport] line is about. */
 internal enum class CheckStep {

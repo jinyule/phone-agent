@@ -442,6 +442,43 @@ class AnthropicProbeTest {
         }
 
     @Test
+    fun `a listed window below the caller's floor fails at the listing and sends no trial`() =
+        runTest {
+            fun withWindow(entry: String) = listing("""{"id":"gateway-model"$entry}""")
+
+            suspend fun floored(floor: Long? = FLOOR) =
+                probe().testAndSave(gateway, candidate, capabilities, token = TOKEN, contextFloor = floor)
+            server.enqueue(withWindow(""","max_input_tokens":149999"""))
+            assertEquals(
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.LIST_MODELS,
+                    null,
+                    "the listing gives gateway-model a context window of 149999; it needs at least 150000",
+                    window = AnthropicWindowBelowFloor(candidate, 149_999, FLOOR),
+                ),
+                floored(),
+            )
+            assertEquals(1, server.requestCount, "only the listing")
+            // At the floor, with no floor, not on the page, without a window, without a listing: the trial runs.
+            val passing =
+                listOf(
+                    { server.enqueue(withWindow(""","max_input_tokens":150000""")) } to FLOOR,
+                    { server.enqueue(withWindow(""","max_input_tokens":1""")) } to null,
+                    { server.enqueue(listing("""{"id":"other","max_input_tokens":1}""")) } to FLOOR,
+                    { server.enqueue(withWindow("")) } to FLOOR,
+                    { noListing() } to FLOOR,
+                )
+            val results =
+                passing.map { (listed, floor) ->
+                    listed()
+                    server.enqueueSse(trial())
+                    floored(floor).javaClass.simpleName
+                }
+            assertEquals(passing.map { "Passed" }, results)
+            assertEquals(1 + 2 * passing.size, server.requestCount)
+        }
+
+    @Test
     fun `settings the window cannot take fail the trial before it is sent`() =
         runTest {
             val official = Kit.profile()
@@ -526,6 +563,7 @@ class AnthropicProbeTest {
 
     private companion object {
         const val TOKEN = "pa-1234"
+        const val FLOOR = 150_000L
         const val TEXT = "text/plain"
         const val JSON = "application/json"
         const val KEY_PART = 6

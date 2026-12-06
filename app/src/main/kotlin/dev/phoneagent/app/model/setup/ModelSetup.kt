@@ -218,7 +218,9 @@ private class Trials(
         for (name in form.models) {
             val model = ModelId(name)
             onModel(model)
-            when (val report = judged(name, trial.check(model, initial(name)))) {
+            // One floor for every model, whatever its role: a smaller window would not load once the
+            // model is the main one. Core fails a listed window below it before the trial.
+            when (val report = trial.check(model, initial(name), mainContextFloor(profile, model))) {
                 is CheckReport.Failed -> {
                     checks += ModelCheck(model, rolesOf(name), report, null)
                     return TrialRun.Failed(checks)
@@ -230,28 +232,6 @@ private class Trials(
             }
         }
         return TrialRun.Passed(checks, trial.wire)
-    }
-
-    /** [report], or the failure it is when it passed with a listed window below the floor ([shortWindow]). */
-    private fun judged(
-        name: String,
-        report: CheckReport,
-    ): CheckReport = (report as? CheckReport.Passed)?.let { shortWindow(name, it)?.report() } ?: report
-
-    /**
-     * The listing's window for [name] when it is below the floor ([mainContextFloor], as for
-     * [contextTokens]), else `null`. The model then fails whatever the form says: the provider
-     * gives it no larger window, and saving one (the protocol's, the stored one, the form's) would
-     * overflow at run time.
-     */
-    private fun shortWindow(
-        name: String,
-        passed: CheckReport.Passed,
-    ): ShortWindow? {
-        val model = ModelId(name)
-        val listed = entryOf(name, passed)?.contextTokens ?: return null
-        val floor = mainContextFloor(profile, model)
-        return ShortWindow(model, listed, floor).takeIf { listed < floor }
     }
 
     private fun entryOf(
@@ -288,7 +268,7 @@ private class Trials(
     /**
      * The context window saved for [name] (the rule of [ProviderForm.contextTokens]): the form's
      * value for the main model (checked against the floor by [FormCheck]), else the first of the
-     * provider's [listed] value (a smaller one has already failed the check: [shortWindow]), the
+     * provider's [listed] value (a smaller one has already failed the check: [ShortWindow]), the
      * one the protocol knows and the stored one that is at least the floor, else the default. The
      * floor is the main model's ([mainContextFloor]) for every model: a smaller window would not
      * load once [name] is the main model
@@ -343,10 +323,14 @@ private interface ProtocolTrial {
     /** What the protocol knows about [model] before any check (its preset's capabilities), or `null`. */
     fun known(model: ModelId): ModelCapabilities?
 
-    /** Checks [model], starting from [capabilities]. */
+    /**
+     * Checks [model], starting from [capabilities]; a listed window below [floor] fails it at the
+     * listing, before the trial ([ShortWindow]).
+     */
     suspend fun check(
         model: ModelId,
         capabilities: ModelCapabilities,
+        floor: Long,
     ): CheckReport
 }
 
@@ -363,8 +347,9 @@ private class OpenAiTrial(
     override suspend fun check(
         model: ModelId,
         capabilities: ModelCapabilities,
+        floor: Long,
     ): CheckReport =
-        when (val result = probe.testAndSave(profile, model, capabilities, wire = wire)) {
+        when (val result = probe.testAndSave(profile, model, capabilities, wire = wire, contextFloor = floor)) {
             is ProbeResult.Failed -> {
                 CheckReport.of(result)
             }
@@ -392,7 +377,8 @@ private class AnthropicTrial(
     override suspend fun check(
         model: ModelId,
         capabilities: ModelCapabilities,
-    ): CheckReport = CheckReport.of(probe.testAndSave(profile, model, capabilities))
+        floor: Long,
+    ): CheckReport = CheckReport.of(probe.testAndSave(profile, model, capabilities, floor))
 }
 
 /**

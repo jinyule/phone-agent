@@ -7,6 +7,8 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
+import dev.phoneagent.app.ui.settings.StepState
+import dev.phoneagent.app.ui.settings.stepsOf
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
@@ -345,6 +347,34 @@ class ModelSetupTest {
             listOf(ShortWindow(ModelId("main-model"), tooSmall, MIN_CONTEXT_TOKENS.toLong())),
             failed.checks.map { (it.result as CheckReport.Failed).window },
         )
+        assertNothingWritten()
+    }
+
+    @Test
+    fun aListedWindowBelowTheFloorFailsAtTheListingWithoutATrialWhateverTheTrialWouldSay() {
+        provider.listing = "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":1}]}"
+        val seen =
+            listOf(200, 400).map { trial ->
+                provider.trialStatus = trial
+                provider.requests.clear()
+                val result = (save(form) as SetupOutcome.Failed).checks.single().result as CheckReport.Failed
+                listOf(
+                    result.step,
+                    result.kind,
+                    result.window,
+                    stepsOf(result).map { it.step to it.state },
+                    provider.requests.map { "${it.method} ${it.path}" },
+                )
+            }
+        val atTheListing =
+            listOf(
+                CheckStep.LIST_MODELS,
+                null,
+                ShortWindow(ModelId("main-model"), 1, MIN_CONTEXT_TOKENS.toLong()),
+                listOf(CheckStep.LIST_MODELS to StepState.FAILED, CheckStep.TOOL_CALL to StepState.NOT_RUN),
+                listOf("GET /v1/models"),
+            )
+        assertEquals(listOf(atTheListing, atTheListing), seen)
         assertNothingWritten()
     }
 

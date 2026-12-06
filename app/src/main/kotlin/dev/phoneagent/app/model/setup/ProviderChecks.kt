@@ -25,20 +25,24 @@ internal class ProviderChecks(
 /**
  * "Test and save" of one Anthropic Messages model with the recommended settings of its endpoint,
  * as [ModelSetup] runs it: [AnthropicProbe.testAndSave] in the app, a stand-in in tests that cannot
- * reach the Claude API.
+ * reach the Claude API. [floor] is the smallest context window the model runs with: a listed
+ * window below it fails the model before the trial (the probe's `contextFloor`).
  */
 internal fun interface AnthropicCheck {
     suspend fun testAndSave(
         profile: ProviderProfile,
         model: ModelId,
         capabilities: ModelCapabilities,
+        floor: Long,
     ): AnthropicProbeResult
 
     companion object {
         /** Core's probe, on an adapter of its own that gets keys from [credentials]. */
         fun of(credentials: CredentialResolver): AnthropicCheck {
             val probe = AnthropicAdapters(credentials).probe()
-            return AnthropicCheck { profile, model, capabilities -> probe.testAndSave(profile, model, capabilities) }
+            return AnthropicCheck { profile, model, capabilities, floor ->
+                probe.testAndSave(profile, model, capabilities, contextFloor = floor)
+            }
         }
     }
 }

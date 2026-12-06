@@ -79,13 +79,21 @@ public class AnthropicProbe internal constructor(
      * [AnthropicProbeFailure.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
      * adapters' [AnthropicReplyLimits] fails with its own fixed text, unmasked, no reason, and the
      * limit it went past ([AnthropicProbeResult.Failed.pastLimit]).
+     *
+     * [contextFloor] is the smallest context window the caller runs [candidate] with, or `null` to
+     * compare none. A listing that gives the candidate a smaller window fails the run at
+     * [AnthropicProbeStep.LIST_MODELS], before the trial and with no request failing
+     * ([AnthropicProbeResult.Failed.window]): the provider gives the model no larger window, so a
+     * trial would be wasted, and its result would not change that.
      */
+    @Suppress("LongParameterList") // What the run checks, then three with defaults: token, settings, floor.
     public suspend fun testAndSave(
         profile: ProviderProfile,
         candidate: ModelId,
         capabilities: ModelCapabilities,
         token: String = "pa-" + UUID.randomUUID().toString().take(TOKEN_LENGTH),
         settings: AnthropicSettings = AnthropicSettings.defaultsFor(profile, candidate),
+        contextFloor: Long? = null,
     ): AnthropicProbeResult {
         require(profile.protocol == ModelProtocol.ANTHROPIC_MESSAGES) {
             "Provider ${profile.id}: ${profile.protocol} is not Anthropic Messages"
@@ -93,7 +101,7 @@ public class AnthropicProbe internal constructor(
         val run = Run(profile, candidate, capabilities, token, settings)
         return when (val first = run.firstStep()) {
             is FirstStep.Stopped -> first.result
-            is FirstStep.Listed -> run.trial(first.listing)
+            is FirstStep.Listed -> belowFloor(first.listing, candidate, contextFloor) ?: run.trial(first.listing)
         }
     }
 
@@ -380,6 +388,28 @@ private sealed interface FirstStep {
 }
 
 /**
+ * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
+ * without a floor, a listing, the candidate on its page or a window for it.
+ */
+private fun belowFloor(
+    listing: Listing?,
+    candidate: ModelId,
+    floor: Long?,
+): AnthropicProbeResult.Failed? {
+    val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
+    return if (listed != null && floor != null && listed < floor) {
+        AnthropicProbeResult.Failed(
+            AnthropicProbeStep.LIST_MODELS,
+            null,
+            "the listing gives $candidate a context window of $listed; it needs at least $floor",
+            window = AnthropicWindowBelowFloor(candidate, listed, floor),
+        )
+    } else {
+        null
+    }
+}
+
+/**
  * A listing page: [models] are its usable entries, one per id, and [more] is its `has_more`. As
  * parsed it holds every id as read; a result only gets the page of the entries that [shows], and
  * only those list the candidate, so an id that holds a secret never counts, whatever escape
@@ -546,6 +576,8 @@ public sealed interface AnthropicProbeResult {
      *   the UI to say so in its own words: [message] says the same in English. `null` otherwise.
      * @property pastLimit the limit of the adapters' [AnthropicReplyLimits] the trial reply went
      *   past, for the UI to say so without reading [message]; `null` for every other failure.
+     * @property window the listing's window for the candidate when it is below the caller's floor
+     *   (no [kind], [message] says the same in English); `null` for every other failure.
      */
     public data class Failed(
         val step: AnthropicProbeStep,
@@ -554,8 +586,19 @@ public sealed interface AnthropicProbeResult {
         val reason: AnthropicProbeFailure? = null,
         val trial: AnthropicTrialProblem? = null,
         val pastLimit: AnthropicPastLimit? = null,
+        val window: AnthropicWindowBelowFloor? = null,
     ) : AnthropicProbeResult
 }
+
+/**
+ * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
+ * ([floor], the `contextFloor` of [AnthropicProbe.testAndSave]): the run stopped before the trial.
+ */
+public data class AnthropicWindowBelowFloor(
+    val model: ModelId,
+    val listed: Int,
+    val floor: Long,
+)
 
 /** What was wrong with a trial reply that came back ([AnthropicProbeResult.Failed.trial]). */
 public sealed interface AnthropicTrialProblem {

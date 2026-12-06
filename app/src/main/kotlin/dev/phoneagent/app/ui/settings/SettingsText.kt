@@ -59,11 +59,11 @@ internal fun stepsOf(result: CheckReport): List<StepLine> =
         }
 
         is CheckReport.Failed -> {
-            // Both steps passed, but the listing's window is too small: its own text, no message.
+            // The listing's window is too small, so no trial was sent: its own text, no message.
             result.window?.let {
                 return listOf(
                     StepLine(CheckStep.LIST_MODELS, StepState.FAILED, window = it),
-                    StepLine(CheckStep.TOOL_CALL, StepState.PASSED),
+                    StepLine(CheckStep.TOOL_CALL, StepState.NOT_RUN),
                 )
             }
             val failed =

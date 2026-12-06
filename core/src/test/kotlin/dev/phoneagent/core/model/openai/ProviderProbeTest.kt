@@ -115,6 +115,48 @@ class ProviderProbeTest {
         }
 
     @Test
+    fun `a listed window below the caller's floor fails at the listing and sends no trial`() =
+        runTest {
+            fun withWindow(entry: String) =
+                MockResponse.Builder().body("""{"object":"list","data":[{"id":"test-model"$entry}]}""").build()
+
+            suspend fun floored(floor: Long? = 150_000L) =
+                probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "pa-1234", contextFloor = floor)
+            server.enqueue(withWindow(""","context_length":149999"""))
+            assertEquals(
+                ProbeResult.Failed(
+                    ProbeStep.LIST_MODELS,
+                    null,
+                    "the listing gives test-model a context window of 149999; it needs at least 150000",
+                    window = WindowBelowFloor(Kit.MODEL, 149_999, 150_000L),
+                ),
+                floored(),
+            )
+            assertEquals(1, server.requestCount, "only the listing")
+            // At the floor, with no floor, not listed, without a window, without a listing: the trial runs.
+            val passing =
+                listOf(
+                    withWindow(""","context_length":150000""") to 150_000L,
+                    withWindow(""","context_length":1""") to null,
+                    MockResponse.Builder().body("""{"data":[{"id":"other","context_length":1}]}""").build() to 150_000L,
+                    withWindow("") to 150_000L,
+                    MockResponse
+                        .Builder()
+                        .code(404)
+                        .body("{}")
+                        .build() to 150_000L,
+                )
+            val results =
+                passing.map { (listed, floor) ->
+                    server.enqueue(listed)
+                    server.enqueueSse(trialCall("{\"token\":\"pa-1234\"}"))
+                    floored(floor).javaClass.simpleName
+                }
+            assertEquals(passing.map { "Passed" }, results)
+            assertEquals(1 + 2 * passing.size, server.requestCount)
+        }
+
+    @Test
     fun `test and save turns off what the provider refuses and reports the shape that passed`() =
         runTest {
             server.enqueueError(404, "{}")

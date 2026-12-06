@@ -9,6 +9,9 @@ import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.settings.StoredModel
+import dev.phoneagent.app.ui.settings.StepState
+import dev.phoneagent.app.ui.settings.stepsOf
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -23,7 +26,9 @@ import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.AnthropicListedModel
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
+import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
+import dev.phoneagent.core.model.anthropic.AnthropicWindowBelowFloor
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -384,6 +389,35 @@ class AnthropicSetupTest {
     }
 
     @Test
+    fun aListedWindowBelowTheFloorFailsAtTheListingWithoutATrialWhateverTheTrialWouldSay() {
+        provider.listing = """{"data":[{"id":"gateway-main","max_input_tokens":1}],"has_more":false}"""
+        val seen =
+            listOf(200, 400).map { trial ->
+                provider.trialStatus = trial
+                provider.requests.clear()
+                val outcome = save(gateway.copy(lightModel = "")) as SetupOutcome.Failed
+                val result = outcome.checks.single().result as CheckReport.Failed
+                listOf(
+                    result.step,
+                    result.kind,
+                    result.window,
+                    stepsOf(result).map { it.step to it.state },
+                    provider.requests.map { "${it.method} ${it.path}" },
+                )
+            }
+        val atTheListing =
+            listOf(
+                CheckStep.LIST_MODELS,
+                null,
+                ShortWindow(ModelId("gateway-main"), 1, MIN_CONTEXT_TOKENS.toLong()),
+                listOf(CheckStep.LIST_MODELS to StepState.FAILED, CheckStep.TOOL_CALL to StepState.NOT_RUN),
+                listOf("GET /v1/models"),
+            )
+        assertEquals(listOf(atTheListing, atTheListing), seen)
+        assertNothingWritten()
+    }
+
+    @Test
     fun aMainWindowAtTheCompactionThresholdIsInvalidWithTheFloorItWasComparedWith() {
         val claude = ProviderForm.start(FormPreset.Anthropic).copy(apiKey = KEY, contextTokens = FLOOR - 1)
         assertEquals(
@@ -439,18 +473,30 @@ class AnthropicSetupTest {
             .single { it.id == model }
             .capabilities.contextTokens
 
-    /** Checks that pass like core's probe with a listing of [model] alone, giving it [window]. */
+    /**
+     * Checks that answer like core's probe with a listing of [model] alone, giving it [window]:
+     * below the floor they are given, [model] fails at the listing; anything else passes.
+     */
     private fun listing(
         model: ModelId,
         window: Int,
     ) = ProviderChecks(anthropic = { _ ->
-        AnthropicCheck { profile, candidate, capabilities ->
-            AnthropicProbeResult.Passed(
-                models = listOf(AnthropicListedModel(model, window)),
-                capabilities = capabilities.copy(verified = setOf(VerifiedCapability.TOOL_CALL)),
-                candidateListed = candidate == model,
-                settings = AnthropicSettings.defaultsFor(profile, candidate),
-            )
+        AnthropicCheck { profile, candidate, capabilities, floor ->
+            if (candidate == model && window < floor) {
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.LIST_MODELS,
+                    null,
+                    "below the floor",
+                    window = AnthropicWindowBelowFloor(candidate, window, floor),
+                )
+            } else {
+                AnthropicProbeResult.Passed(
+                    models = listOf(AnthropicListedModel(model, window)),
+                    capabilities = capabilities.copy(verified = setOf(VerifiedCapability.TOOL_CALL)),
+                    candidateListed = candidate == model,
+                    settings = AnthropicSettings.defaultsFor(profile, candidate),
+                )
+            }
         }
     })
 
@@ -460,7 +506,7 @@ class AnthropicSetupTest {
     private fun passing(
         credentials: CredentialResolver,
         seen: MutableList<Seen>,
-    ) = AnthropicCheck { profile, model, capabilities ->
+    ) = AnthropicCheck { profile, model, capabilities, _ ->
         seen += Seen(profile, model, capabilities, credentials.secret(profile.credential, rejected = false))
         AnthropicProbeResult.Passed(
             models = null,
