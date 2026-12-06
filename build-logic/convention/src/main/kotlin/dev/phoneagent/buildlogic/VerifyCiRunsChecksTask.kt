@@ -184,29 +184,46 @@ private fun mayStandFor(
  * A command is the `run` key of a step, not a key named run under `env:` or `with:`, nor a `run:`
  * line inside a block scalar. It is one command with all its lines (a block may set `args=(…)` and
  * then call `./gradlew "${args[@]}"`), and runs a task it names unless it also leaves it out
- * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]) and are split at
- * whitespace, quotes, parentheses, `=` and shell operators, so `args=(:a:b` gives `:a:b`. A step
- * is left out when it has an `if:` or `continue-on-error:` key, or its job has
- * `continue-on-error:`; when no word of its run calls `gradlew`; and when it passes `--dry-run` or
- * `-m`, wherever in the block.
+ * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]), go on over a line that
+ * ends with a backslash, and are split at whitespace, quotes, parentheses and shell operators, and
+ * then at `=` unless they are a `-P` or `-D` option, so `args=(:a:b` gives `:a:b`.
  *
- * What the words mean is not looked at further, so these still count as running a task they name:
- * an `echo` or other command beside a gradlew call in the same block, `|| true`, a bare name in a
- * command run under `-p`, `cd` or `working-directory:` (which selects one project's task, not every
- * project's), and a `${{ }}` expression.
+ * Left out, as they may not run a task or may fail without failing the job: a step with an `if:`,
+ * `continue-on-error:` or `shell:` key; every step of a job with an `if:` or `continue-on-error:`
+ * key or a `defaults: run: shell:`, and of every job under a workflow's `defaults: run: shell:`; a
+ * step whose run calls no `gradlew`, as the first word of a line or after `;`, `&&`, `||`, `|`,
+ * `then` or `do` (maybe after `bash`, `sh` or variable assignments); and a step that passes an
+ * option with which Gradle runs no task ([NO_TASKS]), wherever in the block.
+ *
+ * What the words mean is not looked at further. This check is there so that a verify task is not
+ * left out of CI by mistake, not to see through every way a run could avoid one, so these, among
+ * others, still count as running a task they name: an `echo` or other command beside a gradlew
+ * call in the same block, a gradlew call after an operator inside quotes, a pipe into `tee` (no
+ * pipefail in GitHub's default shell), a call put in the background with `&`, an `exit 0`,
+ * `set +e` or `|| true`, a heredoc or a function that is never called, a `-P` or `-D` option whose
+ * value is a separate word, a bare name in a command run under `-p`, `cd` or `working-directory:`
+ * (which selects one project's task, not every project's), and a `${{ }}` expression.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
-    val jobs = (YamlBlocks(text).read() as? Map<*, *>)?.get("jobs") as? Map<*, *> ?: emptyMap<Any, Any>()
+    val workflow = YamlBlocks(text).read() as? Map<*, *>
+    val jobs = workflow?.get("jobs") as? Map<*, *> ?: emptyMap<Any, Any>()
     val gate = jobs[GATE_JOB] as? Map<*, *> ?: throw GradleException("$CI_WORKFLOW: no job $GATE_JOB")
     val needs = needed(gate["needs"]).ifEmpty { throw GradleException("$CI_WORKFLOW: $GATE_JOB needs no job") }
+    if (setsShell(workflow)) return emptyList()
     return jobs.flatMap { (name, job) ->
-        val steps = (job as? Map<*, *>)?.takeUnless { CONTINUE_ON_ERROR in it }?.get("steps") as? List<*>
-        steps.orEmpty().mapNotNull { step ->
+        val always = (job as? Map<*, *>)?.takeUnless { keys -> NOT_ALWAYS_RUN.any { it in keys } || setsShell(keys) }
+        (always?.get("steps") as? List<*>).orEmpty().mapNotNull { step ->
             val keys = step as? Map<*, *> ?: return@mapNotNull null
-            val run = keys["run"] as? String
-            if (run == null || NOT_ALWAYS_RUN.any { it in keys }) null else command("$name", "$name" in needs, run)
+            val run = (keys["run"] as? String)?.let(::unquoted)
+            if (run == null || STEP_LEFT_OUT_BY.any { it in keys }) null else command("$name", "$name" in needs, run)
         }
     }
+}
+
+/** Whether the workflow's or a job's [keys] set a shell for every run (`defaults: run: shell:`). */
+private fun setsShell(keys: Map<*, *>?): Boolean {
+    val run = (keys?.get("defaults") as? Map<*, *>)?.get("run") as? Map<*, *>
+    return run?.contains(SHELL) == true
 }
 
 /**
@@ -233,14 +250,17 @@ private fun command(
     gates: Boolean,
     run: String,
 ): CiCommand? {
-    val words =
+    val lines =
         run
             .lines()
             .joinToString("\n") { it.replace(SHELL_COMMENT, "") }
             .replace(CONTINUED_LINE, " ")
+    val words =
+        lines
             .split(WORD_BREAK)
+            .flatMap { if (it.startsWith("-P") || it.startsWith("-D")) listOf(it) else it.split('=') }
             .filter { it.isNotEmpty() }
-    if (words.none { it.endsWith("gradlew") } || words.any { it in DRY_RUN }) return null
+    if (!GRADLEW_CALL.containsMatchIn(lines) || words.any { it in NO_TASKS }) return null
     val names = mutableSetOf<String>()
     val excluded = mutableSetOf<String>()
     var exclude = false
@@ -281,17 +301,37 @@ private val CONTINUED_LINE = Regex("\\\\\n")
  */
 private val SHELL_COMMENT = Regex("""(^|[\s;&|()])#.*""")
 
-private val WORD_BREAK = Regex("""[\s"'()=;&|<>]+""")
+private val WORD_BREAK = Regex("""[\s"'();&|<>]+""")
+
+/**
+ * A call of `gradlew` as the first word of a line or of a command after `;`, `&&`, `||`, `|`,
+ * `then` or `do`, maybe after `bash`, `sh` or variable assignments.
+ */
+private val GRADLEW_CALL =
+    Regex(
+        """(?:^|[;&|]|\b(?:then|do)\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:bash|sh)\s+)?""" +
+            """[^\s;&|()"']*gradlew(?=[\s;&|)]|$)""",
+        RegexOption.MULTILINE,
+    )
 
 /** Gradle's options whose value is a task it leaves out. */
 private val EXCLUDE_TASK = setOf("-x", "--exclude-task")
 
-/** Gradle's options that only list the tasks it would run. */
-private val DRY_RUN = setOf("-m", "--dry-run")
+/**
+ * Gradle's options with which it runs no task: it only lists the tasks it would run, shows its help
+ * or version, or stops or lists its daemons.
+ */
+private val NO_TASKS = setOf("-m", "--dry-run", "-h", "-?", "--help", "-v", "--version", "--stop", "--status")
 
 private val QUOTES = listOf("\"", "'")
 
 private const val CONTINUE_ON_ERROR = "continue-on-error"
 
-/** A step's keys under which its run may be skipped or fail without failing the job. */
+/** A step's or a job's keys under which its runs may be skipped or fail without failing the job. */
 private val NOT_ALWAYS_RUN = setOf("if", CONTINUE_ON_ERROR)
+
+/** The key of a step, or of `defaults: run:`, that runs its commands with another shell than GitHub's default. */
+private const val SHELL = "shell"
+
+/** A step's keys under which its run may be skipped, fail without failing the job, or run in another shell. */
+private val STEP_LEFT_OUT_BY = NOT_ALWAYS_RUN + SHELL

@@ -283,6 +283,92 @@ class VerifyCiRunsChecksTaskTest {
     }
 
     @Test
+    fun gradlewIsCalledOnlyAsTheFirstWordOfACommand() {
+        val mentions =
+            listOf(
+                "echo \"skipping ./gradlew :a:verifyDirect\"",
+                "echo ./gradlew :a:verifyDirect",
+                "echo skip && echo ./gradlew :a:verifyDirect",
+                "if ./gradlew :a:verifyDirect; then echo ok; fi",
+                "x\"./gradlew\" :a:verifyDirect",
+            )
+        assertEquals(mentions.map { listOf(":a:verifyDirect") }, mentions.map { missing(gated("      - run: $it\n")) })
+        val calls =
+            listOf(
+                "cd . && ./gradlew :a:verifyDirect",
+                "true; ./gradlew :a:verifyDirect",
+                "false || ./gradlew :a:verifyDirect",
+                "echo | ./gradlew :a:verifyDirect",
+                "if true; then ./gradlew :a:verifyDirect; fi",
+                "for t in :a:verifyDirect; do ./gradlew \$t; done",
+                "CI=true GRADLE_OPTS=-Xmx1g ./gradlew :a:verifyDirect",
+                "sh ./gradlew :a:verifyDirect",
+                "|\n          echo hi\n            ./gradlew :a:verifyDirect",
+            )
+        assertEquals(calls.map { emptyList<String>() }, calls.map { missing(gated("      - run: $it\n")) })
+    }
+
+    @Test
+    fun anOptionWithWhichGradleRunsNoTaskOrAPropertyNamingOneRunsNothing() {
+        val options = listOf("--help", "-h", "-?", "--version", "-v", "--stop", "--status")
+        assertEquals(
+            options.map { listOf(":a:verifyDirect") },
+            options.map { missing(gated("      - run: ./gradlew $it :a:verifyDirect\n")) },
+        )
+        val properties = listOf("-Pnote=:a:verifyDirect", "-Dnote=:a:verifyDirect", "-Dnote==verifyDirect")
+        assertEquals(
+            properties.map { listOf(":a:verifyDirect") },
+            properties.map { missing(gated("      - run: ./gradlew help $it\n")) },
+        )
+    }
+
+    @Test
+    fun aJobThatMayNotRunOrAStepInAnotherShellRunsNothing() {
+        val shell = "      - name: x\n        shell: cat {0}\n        run: ./gradlew :a:verifyDirect\n"
+        assertEquals(listOf(":a:verifyDirect"), missing(gated(shell)))
+        val inA = gated("      - run: ./gradlew :a:verifyDirect\n")
+        val jobs =
+            listOf(
+                inA.replace("  a:\n", "  a:\n    if: false\n"),
+                inA.replace("  a:\n", "  a:\n    if: github.event_name == 'push'\n"),
+                inA.replace("  a:\n", "  a:\n    defaults:\n      run:\n        shell: cat {0}\n"),
+                "defaults:\n  run:\n    shell: cat {0}\n$inA",
+            )
+        assertEquals(jobs.map { TASKS.sorted() }, jobs.map { missing(it) })
+        val otherDefaults = inA.replace("  a:\n", "  a:\n    defaults:\n      run:\n        working-directory: .\n")
+        assertEquals(emptyList<String>(), missing("defaults:\n  run:\n    working-directory: .\n$otherDefaults"))
+    }
+
+    @Test
+    fun theRealWorkflowWithAnAppJobThatMayNotRunOrAnEchoMissesItsTasks() {
+        val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+        val target = ":app:verifyReleaseSettingsWriters"
+        val ifFalse = real.replace("  app:\n    runs-on:", "  app:\n    if: false\n    runs-on:")
+        val echo =
+            real.replace(" $target --continue", " --continue").let {
+                it.replace(
+                    "\n  privileged-build:\n",
+                    "      - run: echo \"skipping ./gradlew $target\"\n\n  privileged-build:\n",
+                )
+            }
+        assertEquals(
+            listOf(
+                listOf(
+                    ":app:verifyDebugClassBoundaries",
+                    ":app:verifyDebugSettingsWriters",
+                    ":app:verifyReleaseClassBoundaries",
+                    target,
+                ),
+                listOf(target),
+            ),
+            listOf(ifFalse, echo).map {
+                assertTrue(it != real)
+                missing(it, REAL_TASKS)
+            },
+        )
+    }
+
+    @Test
     fun aTaskNamedOnlyInAJobTheGateDoesNotNeedIsNotRunForTheGate() {
         val orphan = "  extra:\n    steps:\n      - run: ./gradlew :a:verifyDirect\n"
         assertEquals(
