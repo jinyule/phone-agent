@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A ChatGPT plan's token around a refused request: what is sent, what the resolver hears and what
@@ -38,7 +39,7 @@ class PlanRenewalTest {
     /** Hands out [first], then fails the renewal with [failure]; records what it is told is [refused]. */
     private class FailingRenewal(
         private val first: String,
-        private val failure: () -> ModelError,
+        private val failure: () -> Throwable,
     ) : CredentialResolver {
         override suspend fun secret(
             credential: Credential,
@@ -54,6 +55,9 @@ class PlanRenewalTest {
             refused += credential to value
         }
     }
+
+    /** A renewal failure that is not a [ModelError]. */
+    private class RenewalBroke : RuntimeException("the renewal broke")
 
     private fun enqueueRefusedToken() {
         server.enqueueError(
@@ -110,6 +114,48 @@ class PlanRenewalTest {
             val resolver = FailingRenewal("plan-token-a") { ModelError.Overloaded(null).also { it.diagnostic = own } }
             val error = assertThrows<ModelError.Overloaded> { model(resolver).send(Kit.request()) }
             assertEquals(own, error.diagnostic)
+            assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
+        }
+
+    @Test
+    fun `a renewal that throws something other than a model error ends a catalog request with it`() =
+        runTest {
+            enqueueRefusedToken()
+            val resolver = FailingRenewal("plan-token-a") { RenewalBroke() }
+            assertThrows<RenewalBroke> { adapters(resolver).probe().listModels(profile()) }
+            assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
+        }
+
+    @Test
+    fun `a renewal that throws something other than a model error ends an inference request with it`() =
+        runTest {
+            enqueueRefusedToken()
+            val resolver = FailingRenewal("plan-token-a") { RenewalBroke() }
+            assertThrows<RenewalBroke> { model(resolver).send(Kit.request()) }
+            assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
+        }
+
+    @Test
+    fun `a renewal cancelled during a catalog request passes the cancellation on`() =
+        runTest {
+            enqueueRefusedToken()
+            val resolver = FailingRenewal("plan-token-a") { CancellationException("renewal cancelled") }
+            val error = assertThrows<CancellationException> { adapters(resolver).probe().listModels(profile()) }
+            assertEquals("renewal cancelled", error.message)
+            assertEquals(1, server.requestCount)
+            assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
+        }
+
+    @Test
+    fun `a renewal cancelled during an inference request passes the cancellation on`() =
+        runTest {
+            enqueueRefusedToken()
+            val resolver = FailingRenewal("plan-token-a") { CancellationException("renewal cancelled") }
+            val error = assertThrows<CancellationException> { model(resolver).send(Kit.request()) }
+            assertEquals("renewal cancelled", error.message)
             assertEquals(1, server.requestCount)
             assertEquals(emptyList<Pair<Credential, SecretValue>>(), resolver.refused)
         }
