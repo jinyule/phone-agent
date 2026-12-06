@@ -3,6 +3,7 @@ package dev.phoneagent.app.model.setup
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -32,6 +33,14 @@ internal class FakeProvider : AutoCloseable {
     @Volatile var trialStatus: Int = 200
 
     @Volatile var listing: String = """{"object":"list","data":[{"id":"main-model","context_length":32768}]}"""
+
+    /**
+     * When set, a trial's reply is streamed with its end held back until [close] ([HeldEnds]):
+     * whoever closes the reply reads the socket for its end.
+     */
+    @Volatile var holdTrialEnds: Boolean = false
+
+    private val heldEnds = HeldEnds()
 
     @Volatile private var hold: Hold? = null
 
@@ -116,36 +125,70 @@ internal class FakeProvider : AutoCloseable {
 
             else -> {
                 hold?.await()
-                trial(tokenOf(sent!!))
+                trial(tokenOf(sent!!), responses = request.url.encodedPath.endsWith("/responses"))
             }
         }
     }
 
-    /** The token in the trial prompt (`Call confirm_connection with token "pa-…".`). */
+    /**
+     * The token in the trial prompt (`Call confirm_connection with token "pa-…".`): the last message's
+     * content (Chat Completions) or the last part of the last input item (Responses).
+     */
     private fun tokenOf(sent: kotlinx.serialization.json.JsonObject): String {
+        val content = (sent["messages"] ?: sent["input"])!!.jsonArray.last().jsonObject["content"]!!
         val prompt =
-            sent["messages"]!!
-                .jsonArray
-                .last()
-                .jsonObject["content"]!!
-                .jsonPrimitive.content
+            if (content is JsonArray) {
+                content
+                    .last()
+                    .jsonObject["text"]!!
+                    .jsonPrimitive.content
+            } else {
+                content.jsonPrimitive.content
+            }
         return Regex("token \"([^\"]+)\"").find(prompt)!!.groupValues[1]
     }
 
-    private fun trial(token: String): MockResponse {
+    private fun trial(
+        token: String,
+        responses: Boolean,
+    ): MockResponse {
         val args = buildJsonObject { put("token", token) }.toString()
+        val sse = if (responses) responsesCall(args) else chatCall(args)
+        return if (holdTrialEnds) {
+            heldEnds.reply("text/event-stream", sse)
+        } else {
+            MockResponse
+                .Builder()
+                .setHeader("Content-Type", "text/event-stream")
+                .body(sse)
+                .build()
+        }
+    }
+
+    private fun chatCall(args: String): String {
         val chunks =
             listOf(
                 """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_t","function":""" +
                     """{"name":"confirm_connection","arguments":${JsonPrimitive(args)}}}]}}]}""",
                 """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
             )
-        val sse = chunks.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
-        return MockResponse
-            .Builder()
-            .setHeader("Content-Type", "text/event-stream")
-            .body(sse)
-            .build()
+        return chunks.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+    }
+
+    private fun responsesCall(args: String): String {
+        val item =
+            buildJsonObject {
+                put("type", "function_call")
+                put("call_id", "call_t")
+                put("name", "confirm_connection")
+                put("arguments", args)
+            }
+        val events =
+            listOf(
+                """{"type":"response.output_item.done","item":$item}""",
+                """{"type":"response.completed","response":{"status":"completed"}}""",
+            )
+        return events.joinToString("") { "data: $it\n\n" }
     }
 
     private fun json(text: String) =
@@ -166,6 +209,7 @@ internal class FakeProvider : AutoCloseable {
         .build()
 
     override fun close() {
+        heldEnds.close()
         server.close()
     }
 
