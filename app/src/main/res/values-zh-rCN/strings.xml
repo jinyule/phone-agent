@@ -97,6 +97,7 @@
     <string name="result_no_listing">服务商没有模型列表接口；试调用会检查地址。</string>
     <string name="result_not_listed">模型列表里没有这个模型。</string>
     <string name="result_window_below_floor">模型列表给 %1$s 的上下文长度太小，跑不起来。列表给的：%2$d；最少需要：%3$d。请换一个模型。</string>
+    <string name="result_window_below_floor_hidden">模型列表给 %1$s 的上下文长度太小，跑不起来。请换一个模型。</string>
     <string name="result_saved">已保存。</string>
     <string name="result_not_saved_key">测试都通过了，但 key 没能保存。之前的设置保持不变。</string>
     <string name="result_not_saved_settings">测试都通过了，但设置没能写入。之前的设置保持不变。</string>

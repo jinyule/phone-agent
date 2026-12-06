@@ -130,7 +130,7 @@ public class ProviderProbe internal constructor(
             }
 
             is FirstStep.Listed -> {
-                belowFloor(first.listing, candidate, contextFloor)
+                belowFloor(first.listing, candidate, contextFloor, Redactor(env.known()))
                     ?: Trial(profile, candidate, capabilities, token, env).run(first.listing, wire)
             }
         }
@@ -516,25 +516,36 @@ internal val NO_IMAGES: BlobSource = BlobSource { ref -> throw IOException("prob
 
 /**
  * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
- * without a floor, a listing, the candidate in it or a window for it.
+ * without a floor, a listing, the candidate in it or a window for it. A number whose text holds a
+ * secret of the run (what [redactor] masks) is left out, of the window and of the message.
  */
 private fun belowFloor(
     listing: Listing?,
     candidate: ModelId,
     floor: Long?,
+    redactor: Redactor,
 ): ProbeResult.Failed? {
     val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
     return if (listed != null && floor != null && listed < floor) {
+        val window = WindowBelowFloor(candidate, listed.unlessMasked(redactor), floor.unlessMasked(redactor))
         ProbeResult.Failed(
             ProbeStep.LIST_MODELS,
             null,
-            "the listing gives $candidate a context window of $listed; it needs at least $floor",
-            window = WindowBelowFloor(candidate, listed, floor),
+            if (window.listed != null && window.floor != null) {
+                "the listing gives $candidate a context window of $listed; it needs at least $floor"
+            } else {
+                "the listing gives $candidate a context window below the smallest it is run with"
+            },
+            window = window,
         )
     } else {
         null
     }
 }
+
+/** This number, or `null` when its decimal text holds a secret [redactor] masks (a key of digits). */
+private fun <T : Number> T.unlessMasked(redactor: Redactor): T? =
+    takeIf { redactor.text(it.toString()) == it.toString() }
 
 /**
  * A parsed listing. [models] is what may be shown: an entry whose id holds a secret the request
@@ -618,11 +629,12 @@ public sealed interface ProbeResult {
 /**
  * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
  * ([floor], the `contextFloor` of [ProviderProbe.testAndSave]): the run stopped before the trial.
+ * Either is `null` when its decimal text holds a secret the run sent (a key of digits).
  */
 public data class WindowBelowFloor(
     val model: ModelId,
-    val listed: Int,
-    val floor: Long,
+    val listed: Int?,
+    val floor: Long?,
 )
 
 /** What was wrong with a trial reply that came back ([ProbeResult.Failed.trial]). */

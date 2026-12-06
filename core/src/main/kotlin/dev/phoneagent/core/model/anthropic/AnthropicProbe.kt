@@ -100,8 +100,14 @@ public class AnthropicProbe internal constructor(
         }
         val run = Run(profile, candidate, capabilities, token, settings)
         return when (val first = run.firstStep()) {
-            is FirstStep.Stopped -> first.result
-            is FirstStep.Listed -> belowFloor(first.listing, candidate, contextFloor) ?: run.trial(first.listing)
+            is FirstStep.Stopped -> {
+                first.result
+            }
+
+            is FirstStep.Listed -> {
+                belowFloor(first.listing, candidate, contextFloor, run.redactor())
+                    ?: run.trial(first.listing)
+            }
         }
     }
 
@@ -235,7 +241,10 @@ public class AnthropicProbe internal constructor(
                 ?: AnthropicProbeResult.Passed(shown?.models, verified, shown?.listed(candidate), settings)
         }
 
-        private fun masked(text: String): String = Redactor(recording.known()).text(text)
+        private fun masked(text: String): String = redactor().text(text)
+
+        /** A redactor of every secret this run has handed out so far. */
+        fun redactor(): Redactor = Redactor(recording.known())
 
         private fun parseListing(body: String): Listing {
             val root =
@@ -389,20 +398,28 @@ private sealed interface FirstStep {
 
 /**
  * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
- * without a floor, a listing, the candidate on its page or a window for it.
+ * without a floor, a listing, the candidate on its page or a window for it. A floor whose text holds
+ * a secret of the run (what [redactor] masks) is left out, of the window and of the message; the
+ * listed window cannot hold one, the listing being masked before it is read.
  */
 private fun belowFloor(
     listing: Listing?,
     candidate: ModelId,
     floor: Long?,
+    redactor: Redactor,
 ): AnthropicProbeResult.Failed? {
     val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
     return if (listed != null && floor != null && listed < floor) {
+        val window = AnthropicWindowBelowFloor(candidate, listed, floor.takeIf { redactor.text("$it") == "$it" })
         AnthropicProbeResult.Failed(
             AnthropicProbeStep.LIST_MODELS,
             null,
-            "the listing gives $candidate a context window of $listed; it needs at least $floor",
-            window = AnthropicWindowBelowFloor(candidate, listed, floor),
+            if (window.floor != null) {
+                "the listing gives $candidate a context window of $listed; it needs at least $floor"
+            } else {
+                "the listing gives $candidate a context window below the smallest it is run with"
+            },
+            window = window,
         )
     } else {
         null
@@ -593,11 +610,12 @@ public sealed interface AnthropicProbeResult {
 /**
  * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
  * ([floor], the `contextFloor` of [AnthropicProbe.testAndSave]): the run stopped before the trial.
+ * [floor] is `null` when its decimal text holds a secret the run sent (a key of digits).
  */
 public data class AnthropicWindowBelowFloor(
     val model: ModelId,
     val listed: Int,
-    val floor: Long,
+    val floor: Long?,
 )
 
 /** What was wrong with a trial reply that came back ([AnthropicProbeResult.Failed.trial]). */

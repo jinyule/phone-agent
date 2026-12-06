@@ -15,7 +15,9 @@ import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.VerifiedCapability
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
 import dev.phoneagent.core.model.anthropic.AnthropicProbeResult
+import dev.phoneagent.core.model.anthropic.AnthropicProbeStep
 import dev.phoneagent.core.model.anthropic.AnthropicSettings
+import dev.phoneagent.core.model.anthropic.AnthropicWindowBelowFloor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -98,6 +100,31 @@ class DebugAnthropicConfigTest {
         )
         assertEquals("""{"listed":1,"floor":$MIN_CONTEXT_TOKENS}""", model["window"].toString())
         assertEquals(listOf("GET /v1/models"), gateway.requests.map { "${it.method} ${it.path}" })
+    }
+
+    @Test
+    fun aWindowNumberCoreLeftOutIsLeftOutOfTheStatus() {
+        // Core leaves out a number whose decimal text holds the key: here the floor.
+        val shown = "the listing gives claude-opus-5-5 a context window below the smallest it is run with"
+        val claude =
+            AnthropicCheck { _, model, _, _ ->
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.LIST_MODELS,
+                    null,
+                    shown,
+                    window = AnthropicWindowBelowFloor(model, 1, null),
+                )
+            }
+        val status =
+            submit(
+                services(ProviderChecks(anthropic = { claude })),
+                """{"preset":"anthropic","auth":"api_key","apiKey":"$KEY","models":{"main":"claude-opus-5-5"}}""",
+            )
+        val model = checkNotNull(status["models"]).jsonArray.single().jsonObject
+        assertEquals(
+            listOf("""{"listed":1}""", shown),
+            listOf(model["window"].toString(), model["message"]?.jsonPrimitive?.content),
+        )
     }
 
     @Test

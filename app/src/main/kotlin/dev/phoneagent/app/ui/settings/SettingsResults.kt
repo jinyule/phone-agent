@@ -16,6 +16,7 @@ import dev.phoneagent.app.model.ResetLeftover
 import dev.phoneagent.app.model.setup.FormProblem
 import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.ShortWindow
 import dev.phoneagent.app.model.setup.TrialProblem
 
 /** The last "test and save": what is being checked, or each model's steps and whether it was saved. */
@@ -131,10 +132,20 @@ private fun StepRow(line: StepLine) {
     }
     line.reason?.let { Text(stringResource(it), color = color) }
     line.trial?.let { Text(trialText(it), color = color) }
-    line.window?.let {
-        Text(stringResource(R.string.result_window_below_floor, it.model.value, it.listed, it.floor), color = color)
-    }
+    line.window?.let { Text(windowText(it), color = color) }
     line.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** What [window] says in the screen's language: with both numbers, or with neither when core left one out. */
+@Composable
+private fun windowText(window: ShortWindow): String {
+    val listed = window.listed
+    val floor = window.floor
+    return if (listed != null && floor != null) {
+        stringResource(R.string.result_window_below_floor, window.model.value, listed, floor)
+    } else {
+        stringResource(R.string.result_window_below_floor_hidden, window.model.value)
+    }
 }
 
 /** What [problem] says in the screen's language, with its stop reason or text length. */

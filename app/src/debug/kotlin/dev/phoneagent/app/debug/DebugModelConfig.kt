@@ -308,8 +308,9 @@ private fun checkOf(check: ModelCheck): JsonObject =
                     put(
                         "window",
                         buildJsonObject {
-                            put("listed", it.listed)
-                            put("floor", it.floor)
+                            // A number core left out (it held the key) is left out here too.
+                            it.listed?.let { listed -> put("listed", listed) }
+                            it.floor?.let { floor -> put("floor", floor) }
                         },
                     )
                 }

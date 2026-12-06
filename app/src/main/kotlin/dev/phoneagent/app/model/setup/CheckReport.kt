@@ -221,12 +221,13 @@ internal data class ListedEntry(
 /**
  * The provider's listing gives [model] a context window ([listed]) smaller than the smallest it
  * runs with ([floor]), whatever the protocol: the model fails at the listing step and its trial is
- * not sent, since no other window replaces the one the provider gives.
+ * not sent, since no other window replaces the one the provider gives. Either number is `null` when
+ * core left it out: its decimal text held the key the check sent, and the screen then shows neither.
  */
 internal data class ShortWindow(
     val model: ModelId,
-    val listed: Int,
-    val floor: Long,
+    val listed: Int?,
+    val floor: Long?,
 )
 
 /** Which "test and save" step a [CheckReport] line is about. */
