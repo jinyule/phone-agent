@@ -263,6 +263,38 @@ class VerifyCiRunsChecksTaskTest {
     }
 
     @Test
+    fun theGateNeedsWhatYamlReadsAsItsNeedsNotWhatItsCommasSay() {
+        val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+        val needs = "    needs: [static, core, app, privileged-build]"
+        val notStatic =
+            listOf(
+                ":app:verifyDebugClassBoundaries",
+                ":app:verifyDebugSettingsWriters",
+                ":app:verifyReleaseClassBoundaries",
+                ":app:verifyReleaseSettingsWriters",
+                ":core:koverVerify",
+                ":core:koverVerifyCritical",
+                ":eval:koverVerify",
+                ":eval:koverVerifyCritical",
+                ":privileged:verifyPrivilegedProtocol",
+            )
+        val onlyStatic =
+            listOf(
+                "    needs: \"static\" # , static, core, app, privileged-build",
+                "    needs: 'static' # , static, core, app, privileged-build",
+            )
+        assertEquals(
+            onlyStatic.map { notStatic },
+            onlyStatic.map { only -> missing(real.replace(needs, only), REAL_TASKS).map { it.substringBefore(' ') } },
+        )
+        val commented =
+            "    needs:\n      - \"static\" # lint\n      - \"core\"\n      - 'app'\n      - privileged-build # all"
+        assertEquals(emptyList<String>(), missing(real.replace(needs, commented), REAL_TASKS))
+        val oneName = real.replace(needs, "    needs: static, core, app, privileged-build")
+        assertEquals(REAL_TASKS.sorted(), missing(oneName, REAL_TASKS).map { it.substringBefore(' ') })
+    }
+
+    @Test
     fun withoutAGateThatNeedsAJobTheCheckFails() {
         val noGate = "jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks verifyDirect :a:koverVerify\n"
         assertEquals("$CI_WORKFLOW: no job $GATE_JOB", failure(noGate))

@@ -182,16 +182,23 @@ internal fun ciCommands(text: String): List<CiCommand> {
     }
 }
 
-/** The jobs a `needs:` [value] names: `[a, b]`, `a`, or a list. */
+/**
+ * The jobs a `needs:` [value] names: each item of a flow sequence (`[a, b]`) or a list, or the one
+ * job a scalar names, commas and all; quotes around a name are left out.
+ */
 private fun needed(value: Any?): Set<String> {
     val names =
-        when (value) {
-            is List<*> -> value.map { "$it" }
-            is String -> value.removePrefix("[").removeSuffix("]").split(',')
-            else -> emptyList()
+        when {
+            value is List<*> -> value.map { "$it" }
+            value is String && value.startsWith('[') -> value.removePrefix("[").removeSuffix("]").split(',')
+            else -> listOfNotNull(value as? String)
         }
-    return names.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.toSet()
+    return names.map { unquoted(it.trim()) }.filter { it.isNotEmpty() }.toSet()
 }
+
+/** [text] without the quotes around it, if a pair stands there. */
+private fun unquoted(text: String): String =
+    QUOTES.map { text.removeSurrounding(it) }.firstOrNull { it != text } ?: text
 
 /** The command of [run], the `run:` of a step of [job] ([ciCommands]). */
 private fun command(
@@ -229,6 +236,8 @@ private val EXCLUDE_TASK = setOf("-x", "--exclude-task")
 
 /** Gradle's options that only list the tasks it would run. */
 private val DRY_RUN = setOf("-m", "--dry-run")
+
+private val QUOTES = listOf("\"", "'")
 
 private const val CONTINUE_ON_ERROR = "continue-on-error"
 
