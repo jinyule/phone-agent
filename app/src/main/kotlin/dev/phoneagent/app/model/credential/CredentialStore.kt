@@ -116,16 +116,16 @@ internal class CredentialStore(
      * Deletes every stored key whose ref is not in [keep]: what a save interrupted between writing
      * a new key and the settings, or between the settings and deleting the old key, leaves behind.
      * Only called once settings have loaded successfully. Returns whether none of them is left: a
-     * key that could not be deleted stays, unused, for the next call. No directory means no keys;
-     * a directory that cannot be listed or reached (its parent not searchable) may still hold some,
-     * so that is `false`.
+     * key that could not be deleted, or not even looked up, stays, unused, for the next call. No
+     * directory means no keys; a directory that cannot be listed or reached (its parent not
+     * searchable) may still hold some, so that is `false`.
      */
     fun retainOnly(keep: Set<SecretRef>): Boolean {
         val kept = keep.mapTo(HashSet()) { fileOf(it).name }
         val files = filesIn(dir) ?: return false
         return files
             .filter { STORED_NAME.matches(it.name.removeSuffix(TEMP_SUFFIX)) && it.name !in kept }
-            .map { it.delete() || !it.exists() }
+            .map(::deleted)
             .all { it }
     }
 
@@ -228,6 +228,20 @@ internal object CredentialFormat {
         } else {
             Sealed(bytes.copyOfRange(1, 1 + IV_BYTES), bytes.copyOfRange(1 + IV_BYTES, bytes.size))
         }
+}
+
+/**
+ * Whether [file] is gone: deleted now, or not there. One that cannot be deleted, or not even looked
+ * up (its directory not searchable), may still be there.
+ */
+private fun deleted(file: File): Boolean {
+    try {
+        Files.deleteIfExists(file.toPath())
+    } catch (ignoredLeft: IOException) {
+        // Access denied included: the key may be left, and the next call tries again.
+        return false
+    }
+    return true
 }
 
 /** The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached. */
