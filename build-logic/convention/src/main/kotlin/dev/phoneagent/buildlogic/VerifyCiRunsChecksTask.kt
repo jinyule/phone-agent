@@ -244,9 +244,15 @@ private fun needed(value: Any?): Set<String> {
     return names.map { unquoted(it.trim()) }.filter { it.isNotEmpty() }.toSet()
 }
 
-/** [text] without the quotes around it, if a pair stands there. */
-private fun unquoted(text: String): String =
-    QUOTES.map { text.removeSurrounding(it) }.firstOrNull { it != text } ?: text
+/**
+ * The value of a scalar [text] that [YamlBlocks] read: without the quotes around it, if a pair stands
+ * there, and between single quotes with each `''` read as one quote, as YAML reads it.
+ */
+private fun unquoted(text: String): String {
+    val single = text.removeSurrounding(SINGLE_QUOTE)
+    if (single == text) return text.removeSurrounding("\"")
+    return single.replace("''", SINGLE_QUOTE)
+}
 
 /** The command of [run], the `run:` of a step of [job] ([ciCommands]). */
 private fun command(
@@ -357,7 +363,7 @@ private val EXCLUDE_TASK = setOf("-x", "--exclude-task")
 private val NO_TASKS =
     setOf("-m", "--dry-run", "--task-graph", "-h", "-?", "--help", "-v", "--version", "--stop", "--status")
 
-private val QUOTES = listOf("\"", "'")
+private const val SINGLE_QUOTE = "'"
 
 private const val CONTINUE_ON_ERROR = "continue-on-error"
 

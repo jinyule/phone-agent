@@ -16,8 +16,9 @@ import org.gradle.api.GradleException
  *   - a plain scalar: one line, which does not start with an indicator (`&`, `*`, `!`, `%`, `@`,
  *     a backquote, a quote, a bracket, a brace, `,`, `#`, `|`, `>`, or `-`, `?`, `:` and a
  *     blank), and has no `:` before a blank or at its end; a ` #` comment is left out;
- *   - a quoted scalar: one line, `"…"` without a backslash or `'…'` (with `''`), which keeps its
- *     quotes and any `:` or `#` inside them, maybe followed by a ` #` comment, which is left out;
+ *   - a quoted scalar: one line, `"…"` without a backslash or `'…'` (with `''` for a quote), which
+ *     keeps its quotes, its `''` and any `:` or `#` inside them (the reader of the value undoes
+ *     them), maybe followed by a ` #` comment, which is left out;
  *   - a flow sequence on one line whose items are plain words (letters, digits, `_`, `.`, and
  *     also `/`, `*`, `+`, `~`, `-` after the first) or quoted text without commas, brackets or
  *     braces (`[a, 'b']`), and an empty flow mapping (`{}`); either stays text, without a comment;

@@ -77,6 +77,22 @@ class CiCommandsTest {
     }
 
     @Test
+    fun aSingleQuotedRunReadsTwoQuotesAsOne() {
+        // YAML gives the shell `-Pnote='x :a:verifyDirect'`, one word.
+        val inAProperty =
+            listOf(
+                "'./gradlew help -Pnote=''x :a:verifyDirect'''",
+                "'./gradlew help -Dnote=''x :a:verifyDirect'''",
+            )
+        assertEquals(
+            inAProperty.map { listOf(":a:verifyDirect") },
+            inAProperty.map { missing(gated("      - run: $it\n")) },
+        )
+        val namedAfter = "      - run: './gradlew -Pnote=''x y'' :a:verifyDirect'\n"
+        assertEquals(emptyList<String>(), missing(gated(namedAfter)))
+    }
+
+    @Test
     fun aByteOrderMarkAtTheStartIsLeftOutAndOtherSpacesDoNotIndent() {
         val ifFalse = gated("      - name: x\n        if: false\n        run: ./gradlew :a:verifyDirect\n")
         assertEquals(listOf(":a:verifyDirect"), missing("$BOM$ifFalse"))
