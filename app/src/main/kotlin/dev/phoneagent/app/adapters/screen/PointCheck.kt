@@ -35,9 +35,9 @@ internal class Seen(
 /**
  * A touch about to be made, aimed at [point] (0–999) of a fresh read and made at [pixel], the one
  * whole pixel [DisplayGeometry.toPixel] gives that point; [long] for a long press. A tap's point is
- * its own; a gesture pressed by ref is aimed at the center of the element, whose bounds are the
- * same on the fresh read as on every screen the ref was found on ([RefMatcher]), so the point is
- * the same on each.
+ * its own, a swipe that presses is checked at its start; a gesture pressed by ref is aimed at the
+ * center of the element, whose bounds are the same on the fresh read as on every screen the ref
+ * was found on ([RefMatcher]), so the point is the same on each.
  */
 internal class Touch(
     val point: Target.Point,
@@ -188,6 +188,21 @@ internal object PointCheck {
     }
 
     /**
+     * The bounds of what may take a touch at [point] among [elements], a screen's, as the policy
+     * judges a press there and as [check] compares it: the innermost elements there that take it
+     * ([long]: a long press), else the smallest element there; none where no element is.
+     */
+    fun takers(
+        elements: List<UiElement>,
+        point: Target.Point,
+        long: Boolean,
+    ): List<Bounds> {
+        val holds = { i: Int -> elements[i].bounds.holds(point) }
+        val taking = innermost(elements, long, holds).ifEmpty { listOfNotNull(fallback(elements, holds)) }
+        return taking.map { elements[it].bounds }
+    }
+
+    /**
      * Indices of the [elements] that take a touch ([long]: a long press) where [contains] says they
      * hold it, and have no such element below them, each [UiElement.parent] up.
      */
@@ -252,15 +267,6 @@ internal object PointCheck {
     }
 
     /**
-     * The smallest of [elements] holding the touch ([contains]), the first in reading order of
-     * equal ones; `null` when none holds it.
-     */
-    private fun fallback(
-        elements: List<UiElement>,
-        contains: (Int) -> Boolean,
-    ): Int? = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) }
-
-    /**
      * What the policy reads of the element [fallback] gives among [elements] ([contains]): who it
      * is ([refOf]), its name and value, and the names inside it ([namesInside]); `null` when none
      * holds the touch.
@@ -300,6 +306,15 @@ internal object PointCheck {
         return inside.sorted().mapNotNull { elements[it].name?.takeIf(String::isNotBlank) }
     }
 }
+
+/**
+ * The smallest of [elements] holding the touch ([contains]), the first in reading order of equal
+ * ones; `null` when none holds it.
+ */
+private fun fallback(
+    elements: List<UiElement>,
+    contains: (Int) -> Boolean,
+): Int? = elements.indices.filter(contains).minByOrNull { area(elements[it].bounds) }
 
 private fun area(bounds: Bounds): Long = (bounds.right - bounds.left + 1).toLong() * (bounds.bottom - bounds.top + 1)
 

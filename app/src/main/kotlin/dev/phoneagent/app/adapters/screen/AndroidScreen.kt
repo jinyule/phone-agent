@@ -6,6 +6,7 @@ import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
@@ -122,8 +123,8 @@ internal class AndroidScreen(
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
                 val screens = NamedScreens(on, planned, allowed)
-                val tap = action is UiAction.Tap
-                when (val resolved = Aims.resolve(targetOf(action), tap, screens, baseline.read, geometry)) {
+                val presses = pressesOf(action, screens, baseline, geometry)
+                when (val resolved = Aims.resolve(targetOf(action), presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         ActionRun(parts, host, geometry, baseline, base?.snapshot).perform(action, resolved.aim)
                     }
@@ -139,6 +140,31 @@ internal class AndroidScreen(
                         Outcomes.failed(resolved.reason)
                     }
                 }
+            }
+        }
+
+    /**
+     * The presses [action] may make at a point, to be checked there before it is made: a tap's,
+     * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
+     * read, as the policy judges it ([NamedScreens.presses]); none for other actions.
+     */
+    private fun pressesOf(
+        action: UiAction,
+        screens: NamedScreens,
+        baseline: Baseline,
+        geometry: DisplayGeometry,
+    ): Set<Press> =
+        when (action) {
+            is UiAction.Tap -> {
+                setOf(if (action.long) Press.LONG else Press.SHORT)
+            }
+
+            is UiAction.Swipe -> {
+                screens.presses(action, options.press, baseline, geometry, surface.kind)
+            }
+
+            is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
+                emptySet()
             }
         }
 

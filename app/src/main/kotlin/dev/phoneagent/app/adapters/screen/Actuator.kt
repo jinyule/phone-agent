@@ -144,12 +144,13 @@ internal class Actuator(
         return gesture(Stroke(listOf(clamp(point)), startMs = 0, durationMs = hold), "tap", look)
     }
 
-    /** Swipes from [from] to [to] in [durationMs]. */
+    /** Swipes from [from] to [to] in [durationMs], after [look] found it may still be made at [from]. */
     suspend fun swipe(
         from: PixelPoint,
         to: PixelPoint,
         durationMs: Long,
-    ): Result = gesture(Stroke(listOf(clamp(from), clamp(to)), startMs = 0, durationMs = durationMs), "swipe")
+        look: LastLook = LastLook.NONE,
+    ): Result = gesture(Stroke(listOf(clamp(from), clamp(to)), startMs = 0, durationMs = durationMs), "swipe", look)
 
     /**
      * Scrolls [container] (or the screen when `null`) so that content in [direction] comes into

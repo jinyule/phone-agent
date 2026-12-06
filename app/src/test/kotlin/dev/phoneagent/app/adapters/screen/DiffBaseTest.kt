@@ -25,7 +25,8 @@ class DiffBaseTest {
             host.show(button("Bob", Rect(0, 1000, 500, 1100)))
             repeat(ScreenTimings().snapshotsKept) { port.snapshot() }
 
-            // A swipe: a tap at a point would be checked against s1, and is stale when it is forgotten.
+            // A swipe that moves off the button, not a press: a tap at a point, or a swipe staying on
+            // what it went down on, would be checked against s1, and is stale when it is forgotten.
             val outcome =
                 port.act(
                     UiAction.Swipe(Target.Point(250, 525), Target.Point(250, 700), 300),

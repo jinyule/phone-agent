@@ -45,7 +45,9 @@ internal class PortParts(
  * does, or than the one the policy judged it on does ([NodeActions.press]), is stale (MOVED) and
  * not made. So is a touch at a point the planned snapshot gives (a tap at coordinates, a swipe, a
  * tap by ref made as a touch at the element's center) when the display is no longer the size that
- * snapshot was read at ([resized]). A swipe on the main display is not made either when the display
+ * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
+ * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
+ * ([PointCheck]). A swipe on the main display is not made either when the display
  * now samples gestures more slowly than that snapshot says ([GestureSamples.slowerThan]); the
  * screen read after any action says the slowest sample seen ([GestureSamples.stamped]).
  */
@@ -83,10 +85,12 @@ internal class ActionRun(
         action: UiAction,
         aim: Aim,
     ): ActionOutcome {
-        val tap = action as? UiAction.Tap
-        val point = (aim as? Aim.AtPixel)?.takeIf { tap != null }
-        val long = tap?.long == true
-        val stale = point?.let { PointCheck.check(it.screens, before, Touch(it.point, it.pixel, long), ownPackage) }
+        // A tap at a point, or a swipe that presses where it starts.
+        val point = (aim as? Aim.AtPixel)?.takeIf { it.presses.isNotEmpty() }
+        val stale =
+            point?.let { at ->
+                at.touches.firstNotNullOfOrNull { PointCheck.check(at.screens, before, it, ownPackage) }
+            }
         return when {
             Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
@@ -106,7 +110,8 @@ internal class ActionRun(
 
             point != null && stale != null -> {
                 // Only the coordinates and the reason: nothing of what the screen shows.
-                staleBy("the tap at (${point.point.x},${point.point.y})", stale, "what takes it there")
+                val what = if (action is UiAction.Swipe) "the swipe from" else "the tap at"
+                staleBy("$what (${point.point.x},${point.point.y})", stale, "what takes it there")
             }
 
             else -> {
@@ -142,7 +147,11 @@ internal class ActionRun(
                 if (parts.samples.slowerThan(compareWith, host, displayId)) {
                     Actuator.Result.NotDone(SAMPLED_SLOWER)
                 } else {
-                    actuator.swipe(geometry.toPixel(action.from), geometry.toPixel(action.to), action.durationMs)
+                    // One that presses where it starts is looked at there again, as a tap is.
+                    val pressing = (aim as? Aim.AtPixel)?.presses?.isNotEmpty() == true
+                    val atStart = if (pressing) look else LastLook.NONE
+                    val from = geometry.toPixel(action.from)
+                    actuator.swipe(from, geometry.toPixel(action.to), action.durationMs, atStart)
                 }
             }
 

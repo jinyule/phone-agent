@@ -7,7 +7,13 @@ import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.Press
+import dev.phoneagent.core.ports.PressRules
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchSurface
+import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
 
 /** What an action is aimed at once its target was resolved against a fresh read. */
@@ -27,14 +33,19 @@ internal sealed interface Aim {
     }
 
     /**
-     * A pixel, the one [point] (0–999) gives ([DisplayGeometry.toPixel]). A tap there must reach
-     * what each of [screens] shows at [point] ([PointCheck]); for other actions [screens] is empty.
+     * A pixel, the one [point] (0–999) gives ([DisplayGeometry.toPixel]). A touch there that may
+     * be one of [presses] (a tap, a swipe that presses where it starts) must reach what each of
+     * [screens] shows at [point], as each of them ([PointCheck]); for other actions both are empty.
      */
     class AtPixel(
         val pixel: PixelPoint,
         val point: Target.Point,
         val screens: List<Seen>,
-    ) : Aim
+        val presses: Set<Press> = emptySet(),
+    ) : Aim {
+        /** The touches to check, one for each of [presses]. */
+        val touches: List<Touch> get() = presses.map { Touch(point, pixel, it == Press.LONG) }
+    }
 
     /** No explicit target: the focused field, the main list, the whole display. */
     data object Anywhere : Aim
@@ -110,6 +121,39 @@ internal class NamedScreens(
             val paired = RefCarrier.pair(screen.tree, read.nodes)
             Seen.of(screen, RefCarrier.refsOf(screen.tree, read.nodes, paired))
         }
+
+    /**
+     * Every press [swipe] may make where it starts, as [rules] tell ([PressRules.presses]), on
+     * these screens the port remembers or on [baseline]'s read (shown at its detail, on a display
+     * of [geometry] and [kind]): on each, what takes a touch at its start there
+     * ([PointCheck.takers]) is what it went down on. The policy judged it on one of these screens;
+     * the read is where it is made.
+     */
+    fun presses(
+        swipe: UiAction.Swipe,
+        rules: PressRules,
+        baseline: Baseline,
+        geometry: DisplayGeometry,
+        kind: SurfaceKind,
+    ): Set<Press> {
+        val remembered = listOfNotNull(planned?.snapshot, (judged as? JudgedScreen.Other)?.observed?.snapshot)
+        val read = Pressable(baseline.read.provisional(baseline.detail), geometry.touch, kind)
+        val shown = remembered.map(::Pressable) + read
+        return shown.flatMapTo(LinkedHashSet()) { screen ->
+            rules.presses(swipe, screen.touch, screen.kind) { press ->
+                PointCheck.takers(screen.elements, swipe.from, press == Press.LONG)
+            }
+        }
+    }
+}
+
+/** The [elements] of a screen read from a display of [kind] that takes touches as [touch] says. */
+private class Pressable(
+    val elements: List<UiElement>,
+    val touch: TouchSurface?,
+    val kind: SurfaceKind,
+) {
+    constructor(snapshot: ScreenSnapshot) : this(snapshot.elements, snapshot.touch, snapshot.surface.kind)
 }
 
 /** Result of [Aims.resolve]. */
@@ -139,12 +183,13 @@ internal object Aims {
      * Resolves [target] against [read]. A ref is found on the snapshot the action was planned on
      * ([NamedScreens.on]), and, when the policy judged another screen ([NamedScreens.judged]), on
      * that one too, which must give it to the same element of [read] ([alsoJudged]). A point a
-     * tap ([tap]) is aimed at carries those screens, to be checked before the touch
-     * ([PointCheck]); either one forgotten makes the tap stale (FORGOTTEN).
+     * touch that may be one of [presses] is aimed at (a tap, a swipe that presses where it starts)
+     * carries those screens, to be checked before the touch ([PointCheck]); either one forgotten
+     * makes it stale (FORGOTTEN).
      */
     fun resolve(
         target: Target?,
-        tap: Boolean,
+        presses: Set<Press>,
         screens: NamedScreens,
         read: TreeRead,
         geometry: DisplayGeometry,
@@ -159,7 +204,7 @@ internal object Aims {
                 val forgotten =
                     (screens.on != null && screens.planned == null) || screens.judged == JudgedScreen.Forgotten
                 when {
-                    !tap -> {
+                    presses.isEmpty() -> {
                         Resolution.Aimed(Aim.AtPixel(pixel, target, emptyList()))
                     }
 
@@ -169,7 +214,7 @@ internal object Aims {
 
                     else -> {
                         Resolution.Aimed(
-                            Aim.AtPixel(pixel, target, screens.seen(read)),
+                            Aim.AtPixel(pixel, target, screens.seen(read), presses),
                         )
                     }
                 }
