@@ -120,6 +120,20 @@ class RunTaskTest {
         }
 
     @Test
+    fun aTaskRunOnceTheComputerIsPausedLeavesTheTaskShownAlone() =
+        runTest {
+            val tasks = controller()
+            phoneTaskDone(tasks)
+            val shown = tasks.view.value
+
+            external.paused = true
+            assertEquals(RunStart.Busy, runNow(tasks))
+            assertEquals("the phone's task does not give way", emptyList<StopCause>(), phone.run.stops)
+            assertEquals(shown, tasks.view.value)
+            assertEquals(emptyList<Phase>(), phone.closes)
+        }
+
+    @Test
     fun whileATaskTheComputerStartedHasWorkTheNextIsToldTheSlotIsTaken() =
         runTest {
             val tasks = controller()

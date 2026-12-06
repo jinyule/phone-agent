@@ -641,8 +641,9 @@ internal class TaskController(
      * unless the slot is taken:
      * - [RunStart.Busy] while the phone's task (or one the computer started) has work, a command is
      *   on its way, the controller is busy with one, no computer's tasks are served (the server
-     *   closed) or the server served started closing ([closing]), the latest run of those served before has not stopped (as for [claimForClient],
-     *   this never waits for the slot), or the computer's tool task is being opened
+     *   closed), the server served started closing ([closing]), the user paused the computer
+     *   ([ExternalTasks.paused]), the latest run of those served before has not stopped (as for
+     *   [claimForClient], this never waits for the slot), or the computer's tool task is being opened
      *   ([ExternalTasks.opening]: it may hold the slot already, its run not shown yet);
      * - [RunStart.ClientBusy] while the computer's own tool task is open ([ExternalTasks.open]).
      *
@@ -712,13 +713,15 @@ internal class TaskController(
 
     /**
      * Whether [run] finds the slot taken, the computer's tool task aside: the phone's task (or one
-     * the computer started) has work, a command is on its way, no server is served or it started
-     * closing, or the latest run of the server before has not stopped.
+     * the computer started) has work, a command is on its way, no server is served, it started
+     * closing or the user paused it ([ExternalTasks.paused]), or the latest run of the server before
+     * has not stopped. Then the task shown is left alone.
      */
     private fun takenForRun(): Boolean {
         val view = current.value
         val phones = view.origin != TaskOrigin.COMPUTER && view.busy
-        return served == null || draining || view.queued > 0 || phones || holding != null
+        val tasks = served
+        return tasks == null || draining || tasks.paused || view.queued > 0 || phones || holding != null
     }
 
     /**
