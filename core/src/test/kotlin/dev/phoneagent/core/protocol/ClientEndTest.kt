@@ -2,7 +2,9 @@
 
 package dev.phoneagent.core.protocol
 
+import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
@@ -11,18 +13,22 @@ import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.testing.FakeTool
+import dev.phoneagent.core.tool.EndReason
 import dev.phoneagent.core.tool.RiskClass
+import dev.phoneagent.core.tool.ToolControl
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -213,6 +219,84 @@ class ClientEndTest {
                     .answer()
                     .text(),
             )
+        }
+
+    @Test
+    fun `ending a task its idle deadline closed returns once its run ended its turn, not while it writes it`() =
+        runTest {
+            val held = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val rig = ClientRig(this, listOf(taps()))
+            assertEquals(
+                "点了 1",
+                rig.tasks
+                    .submit(tap(1))
+                    .answer()
+                    .text(),
+            )
+            val run = rig.tasks.latest.value
+            // The run's turn ends with the driver closed at the deadline; its last record waits.
+            rig.storage.beforeAppendOf = { bytes ->
+                if ("\"type\":\"turn/end\"" in bytes.decodeToString()) {
+                    rig.storage.beforeAppendOf = {}
+                    held.complete(Unit)
+                    gate.await()
+                }
+            }
+            try {
+                advanceTimeBy(ClientConfig.DEFAULT_IDLE_MS + 1)
+                runCurrent()
+                assertTrue(held.isCompleted, "the run writes the end of its turn")
+                assertNull(rig.tasks.openTask, "the task ended meanwhile")
+
+                val ended = async { rig.tasks.end(first) }
+                runCurrent()
+                assertFalse(ended.isCompleted, "not while its run is still running")
+                gate.complete(Unit)
+                runCurrent()
+                assertTrue(ended.isCompleted, "once it ended its turn")
+                assertSame(run, ended.await())
+                assertEquals(Phase.Done, run?.phase?.value, "where it ended")
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `ending a task that ended already returns at once its last run where it ended, done or idle`() =
+        runTest {
+            val handOff =
+                FakeTool("hand_to_user") { _, _ ->
+                    ToolResult(
+                        ToolStatus.OK,
+                        listOf(Part.Text("交给用户")),
+                        control = ToolControl.EndTurn(EndReason.BLOCKED, "交给用户"),
+                    )
+                }
+            val ends =
+                listOf(
+                    // Its idle deadline passed: its turn ended with the driver's last answer.
+                    Triple("idle", ClientConfig(), tap(1)) to Phase.Done,
+                    // Its tool ended the turn, as handing it to the user does.
+                    Triple("handed", ClientConfig(), call("hand_to_user")) to Phase.Done,
+                    // It ran out of steps.
+                    Triple("limit", ClientConfig(maxSteps = 1), tap(1)) to Phase.Idle,
+                )
+            for ((how, phase) in ends) {
+                val (label, config, call) = how
+                val rig = ClientRig(this, listOf(taps(), handOff), config = config)
+                assertInstanceOf(ClientAnswer.Result::class.java, rig.tasks.submit(call).answer())
+                advanceTimeBy(config.idleMs + 1)
+                runCurrent()
+                assertNull(rig.tasks.openTask, "$label: the task ended")
+                val run = rig.tasks.latest.value
+                assertEquals(phase, run?.phase?.value, label)
+
+                val ended = async { rig.tasks.end(first) }
+                runCurrent()
+                assertTrue(ended.isCompleted, "$label: at once")
+                assertSame(run, ended.await(), label)
+            }
         }
 
     /** Asks once to confirm each `send`. */

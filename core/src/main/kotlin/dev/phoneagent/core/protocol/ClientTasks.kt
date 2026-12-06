@@ -319,9 +319,11 @@ public class ClientTasks(
     /**
      * The computer ended its task [id] (`task_cancel`): ends it as described above, without pausing
      * the server, and returns once it ended, with the run it ended with: its last, which no run of
-     * it follows. A task [id] that ended already is left as it is, its last run returned too, while
-     * it is the latest task opened. `null`, and nothing happens, when no task [id] was opened, or
-     * another one opened since.
+     * it follows. It returns once that run is where it ended, too ([Phase.Stopped], [Phase.Done] or
+     * [Phase.Idle]): a task ends at its idle deadline while its run still records the end of its
+     * turn; no time limit of its own. A task [id] that ended already is left as it is, its last run
+     * returned too, while it is the latest task opened. `null`, and nothing happens, when no task
+     * [id] was opened, or another one opened since.
      */
     public suspend fun end(id: TaskId): TaskRuntime? {
         val task =
@@ -339,7 +341,9 @@ public class ClientTasks(
                 task
             } ?: return null
         task.finished.await()
-        return task.runtime
+        val last = task.runtime
+        last.phase.first { it.ended() }
+        return last
     }
 
     /** The user on the phone allows the computer's calls again. */
@@ -688,5 +692,8 @@ private fun refused(text: String): ClientAnswer =
     ClientAnswer.Result(CallToolResult(listOf(ContentBlock.Text(text)), isError = true, meta = JsonObject(emptyMap())))
 
 private fun input(text: String): UserInput = UserInput(listOf(Part.Text(text)))
+
+/** Whether a run is where it ended, as its task's last: stopped, or its turn ended and nothing else follows. */
+private fun Phase.ended(): Boolean = this is Phase.Stopped || this == Phase.Done || this == Phase.Idle
 
 private val INTERNAL = ClientAnswer.Failed(JsonRpcError(JsonRpcError.INTERNAL_ERROR, "Internal error"))
