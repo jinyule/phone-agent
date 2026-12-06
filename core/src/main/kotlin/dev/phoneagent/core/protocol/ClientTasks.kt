@@ -137,8 +137,9 @@ public interface ClientCall {
  *   ([ClientLauncher.withdraw]); [opening] tells the phone an opening is under way.
  * - A call given up ([ClientCall.cancel]) is answered [ClientAnswer.GivenUp]: a queued one leaves
  *   the queue; a running one stops the run with [StopCause.USER], the task stays and the next call
- *   resumes it ([AgentLoop.resume], then [ClientTexts.continued]); input queued on the stopped run
- *   is dropped, also when its stop was given up at the deadline. A stop given up at its deadline
+ *   (or one queued meanwhile, as the run stops) resumes it ([AgentLoop.resume], then
+ *   [ClientTexts.continued]); input queued on the stopped run is dropped, also when its stop was
+ *   given up at the deadline. A stop given up at its deadline
  *   lets the next call resume the task at once, unless a write of the stopped run is still under
  *   way: then the log cannot be opened yet (`SessionBusyException`), the task ends, its queued
  *   calls are answered [ClientTexts.notRun], and the next call opens a new task.
@@ -160,11 +161,13 @@ public interface ClientCall {
  *   waiting for the lock before the pause was asked for. Nor is a call queued in the task handed
  *   to its loop from then on: the queue waits for the pause, which answers its calls
  *   [ClientTexts.paused]; the call running as the pause is asked for goes on until the pause stops
- *   its run. Only the call holding the lock as the pause is asked for goes on: queued in the open
- *   task, or opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the
- *   launcher may see the pause too); queued, it does not run either, and the pause then ends that
- *   task as above. A pause cancelled before it has the lock refuses nothing more, and the queue
- *   goes on.
+ *   its run. Nor is a task kept for a call given up resumed from then on, also by its run's
+ *   watcher that waited for the lock before the pause was asked for; a pause cancelled before it
+ *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call.
+ *   Only the call holding the lock as the pause is asked for goes on: queued in the open task, or
+ *   opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the launcher
+ *   may see the pause too); queued, it does not run either, and the pause then ends that task as
+ *   above. A pause cancelled before it has the lock refuses nothing more, and the queue goes on.
  * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
  *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
  *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
@@ -401,10 +404,12 @@ public class ClientTasks(
     /**
      * Resumes [task] when its run was stopped for a call given up; that stop came in this process,
      * so the input queued before it is dropped (`afterStop`). Ends the task instead, answering its
-     * queued calls [ClientTexts.notRun], while a write of that run still holds the log.
+     * queued calls [ClientTexts.notRun], while a write of that run still holds the log. Nothing
+     * while a pause is pending: the pause ends the task once it has the lock; cancelled before,
+     * the task stays stopped, its queued calls waiting for the computer's next call to resume it.
      */
     private suspend fun revive(task: ClientTask) {
-        if (!task.stopped) return
+        if (!task.stopped || pauses.pending) return
         task.stopped = false
         val runtime =
             try {
@@ -437,9 +442,9 @@ public class ClientTasks(
 
     /**
      * After [task]'s run ended in [phase]: releases its running call (its result is in the log).
-     * A stop for a call given up keeps the task (resumed now when calls wait), unless the computer
-     * is ending it; anything else ends it, a stop by the user pausing the server, and answers the
-     * calls still queued.
+     * A stop for a call given up keeps the task (resumed now when calls wait, unless a pause is
+     * pending: [revive]), unless the computer is ending it; anything else ends it, a stop by the
+     * user pausing the server, and answers the calls still queued.
      */
     private suspend fun settle(
         task: ClientTask,
