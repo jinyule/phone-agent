@@ -196,6 +196,18 @@ class TrackedTaskTest {
         }
 
     @Test
+    fun onceCancellingReturnedThePhaseIsStoppedBeforeTheFollowerRuns() =
+        runTest {
+            val tasks = controller()
+            val task = started(tasks)
+            assertEquals(opening, task.phase.value)
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+
+            task.cancel()
+            assertEquals("told by the cancel itself", Phase.Stopped(StopCause.USER), task.phase.value)
+        }
+
+    @Test
     fun cancellingATaskThatGaveWayLeavesTheTaskInTheSlotAlone() =
         runTest {
             val tasks = controller()
