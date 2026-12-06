@@ -393,7 +393,8 @@ internal object PlanErrors {
     /**
      * A ChatGPT plan's HTTP failure: its error and whether one fresh token may help, both from the
      * same reading. A redirect comes first, whatever its body says. Then the exact `error.code`
-     * ([planByCode]), then the status alone ([status]); a wait comes from the headers only. One
+     * ([planByCode]) when the status is one HTTP defines, then the status alone ([status]), which
+     * makes any other status a [ModelError.BadResponse]; a wait comes from the headers only. One
      * fresh token is worth it for a 401 that classifies as [ModelError.Auth] (no code, an unknown
      * one, or a code for a refused token), unless the code it classified by says the grant itself
      * does not authorize the request, which a new token from the same grant cannot change.
@@ -407,7 +408,8 @@ internal object PlanErrors {
         val wait = ProviderErrors.retryAfterHeaders(failure.headers, nowMs)
         val shown = shown(error)
         val redirect = failure.status in Status.REDIRECTS
-        val matched = if (redirect) null else planByCode(shown, wait)
+        // A status HTTP does not define says the reply came through a broken hop: its code tells nothing.
+        val matched = if (redirect || !isHttpStatus(failure.status)) null else planByCode(shown, wait)
         val mapped =
             when {
                 redirect -> ModelError.InvalidRequest(null, "HTTP ${failure.status} redirect, not followed")

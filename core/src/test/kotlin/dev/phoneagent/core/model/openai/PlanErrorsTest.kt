@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 
 /**
@@ -426,5 +427,71 @@ class PlanErrorsTest {
             val result = probe.testAndSave(planProfile(), Kit.MODEL, Kit.capabilities()) as ProbeResult.Failed
             assertEquals(ProbeStep.LIST_MODELS to ModelErrorKind.BAD_RESPONSE, result.step to result.kind)
             assertEquals(ErrorDiagnostic(null, BodyShape.OTHER), result.diagnostic)
+        }
+
+    /** A reply with a status HTTP does not define ([enqueueOddStatus]) whose error object has [code]. */
+    private fun enqueueOddCode(
+        status: Int,
+        code: String,
+    ) {
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .status("HTTP/1.1 $status Odd")
+                .addHeader("x-request-id", "req_odd")
+                .body(body("m", code))
+                .build(),
+        )
+    }
+
+    @Test
+    fun `a status HTTP does not define is a bad response for a plan even with a code it knows`() {
+        val code = "subscription_sharing_usage_limit_exceeded"
+        val failure = HttpFailure(600, headersOf("x-request-id", "req_odd"), body("m", code))
+        val error = PlanErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY).error
+        assertEquals(ModelErrorKind.BAD_RESPONSE, error.kind)
+        assertEquals(
+            ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, code, "req_odd"),
+            error.diagnostic,
+        )
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "600, subscription_sharing_usage_limit_exceeded",
+        "999, invalid_api_key",
+        "600, usage_not_included",
+        "600, context_length_exceeded",
+        "600, rate_limit_exceeded",
+    )
+    fun `a plan reply whose status HTTP does not define fails as a bad response whatever its code`(
+        status: Int,
+        code: String,
+    ) = runTest {
+        enqueueOddCode(status, code)
+        val error = assertThrows<ModelError.BadResponse> { model(Kit.PLAN).send(Kit.request()) }
+        assertEquals(ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, code, "req_odd"), error.diagnostic)
+        assertEquals(1, server.requestCount)
+    }
+
+    @ParameterizedTest
+    @CsvSource("600, subscription_sharing_usage_limit_exceeded", "999, invalid_api_key", "600, usage_not_included")
+    fun `a plan catalog reply whose status HTTP does not define fails as a bad response whatever its code`(
+        status: Int,
+        code: String,
+    ) = runTest {
+        enqueueOddCode(status, code)
+        val probe = Kit.adapters(planBase = server.base()).probe()
+        val error = assertThrows<ModelError.BadResponse> { probe.listModels(planProfile()) }
+        assertEquals(ErrorDiagnostic(null, BodyShape.ERROR_OBJECT, code, "req_odd"), error.diagnostic)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `an API key reply whose status HTTP does not define still maps by its code`() =
+        runTest {
+            enqueueOddCode(600, "insufficient_quota")
+            val error = assertThrows<ModelError.QuotaExceeded> { model(Kit.KEY).send(Kit.request()) }
+            assertEquals(null, error.diagnostic)
         }
 }
