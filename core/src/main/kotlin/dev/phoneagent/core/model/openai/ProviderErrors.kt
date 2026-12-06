@@ -425,8 +425,9 @@ internal object PlanErrors {
      * [error] as a plan error may show it: [WORDS_LEFT_OUT] for its words, which OpenAI treats as
      * diagnostic text and which may hold private text no mask recognizes, and its `param` only
      * when that is an identifier ([isDiagnosticIdentifier]) or an index into `include`, which
-     * reads as `include` so "test and save" can still drop it ([WireNegotiation]). Its code, type
-     * and body shape still decide the mapping; the diagnostic is made from [error] itself.
+     * reads as `include` so "test and save" can still drop it ([WireNegotiation]). Of what it
+     * keeps, the mapping by code reads the code alone (never the type), and the body shape goes
+     * into the diagnostic only, which is made from [error] itself.
      */
     fun shown(error: ProviderError): ProviderError =
         error.copy(message = WORDS_LEFT_OUT, param = error.param?.let(::shownParam))

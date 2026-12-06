@@ -85,8 +85,9 @@ sealed interface ModelError {
 **适配器的注入端口**（`core.model`，构造适配器时注入，`ChatModel.complete` 的签名不变）：
 
 ```kotlin
-fun interface CredentialResolver {      // Key 存储和 ChatGPT TokenSource 实现，app 组装
+interface CredentialResolver {          // Key 存储和 ChatGPT TokenSource 实现，app 组装；两个方法都要实现，不能写成 lambda
     suspend fun secret(credential: Credential, rejected: SecretValue?): SecretValue?   // None → null；换不了抛 Auth / SignInExpired
+    suspend fun refused(credential: Credential, value: SecretValue)   // 套餐令牌彻底被拒（§3.2），每个请求最多一次；Key 存储忽略
 }
 @JvmInline value class SecretValue(val value: String)   // toString 不带值；不可序列化，不进公开的异常和诊断
 fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Image 的字节
