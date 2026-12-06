@@ -2,6 +2,7 @@ package dev.phoneagent.app.task
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.StopCause
@@ -10,6 +11,7 @@ import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,6 +207,61 @@ class TrackedTaskTest {
 
             task.cancel()
             assertEquals("told by the cancel itself", Phase.Stopped(StopCause.USER), task.phase.value)
+        }
+
+    @Test
+    fun onceCancellingTheComputersToolTaskReturnedItsPhaseIsStoppedBeforeTheFollowerRuns() =
+        runTest {
+            val run = tool.run
+            run.phase.value = Phase.Running(1, 1)
+            // The server ends the task: it returns once the run has stopped.
+            val task = TrackedTask(PC, tool, commanded = false) { run.phase.value = Phase.Stopped(StopCause.USER) }
+            task.ran(run)
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
+            }
+            assertEquals(Phase.Running(1, 1), task.phase.value)
+
+            task.cancel()
+            assertEquals("told by the cancel itself", Phase.Stopped(StopCause.USER), task.phase.value)
+        }
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that cancels as it is read
+    @Test
+    fun aPhaseReadBeforeTheCancelDoesNotPutItsStopBack() =
+        runTest {
+            val run = computer.run
+            run.phase.value = Phase.Running(1, 1)
+            val task = TrackedTask(RUN, computer, commanded = false)
+            var cancelled: Phase? = null
+            var reads = 0
+            // The follower reads Running; before it shows it, the cancel stops the run and returns.
+            val phase =
+                object : StateFlow<Phase> by run.phase {
+                    override val value: Phase
+                        get() {
+                            val read = run.phase.value
+                            if (++reads == 1) {
+                                run.phase.value = Phase.Stopped(StopCause.USER)
+                                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    task.cancel()
+                                    cancelled = task.phase.value
+                                }
+                            }
+                            return read
+                        }
+                }
+            task.ran(
+                object : TaskRuntime by run {
+                    override val phase: StateFlow<Phase> = phase
+                },
+            )
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
+            }
+
+            assertEquals("the cancel returned stopped", Phase.Stopped(StopCause.USER), cancelled)
+            assertEquals("and the follower did not put it back", Phase.Stopped(StopCause.USER), task.phase.value)
         }
 
     @Test

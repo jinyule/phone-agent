@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import java.io.IOException
 
 /** What a task shows while a run of it is being opened, or its command is not yet in a turn. */
@@ -54,12 +55,18 @@ internal class TrackedTask(
      * Stops the task's current run as the user's stop would ([StopCause.USER]) and returns once
      * it is [Phase.Stopped], which [phase] then is: only this task's run, so a task that took the
      * slot since is left alone. The computer's tool task ends instead ([ender]); this returns once
-     * it ended.
+     * it ended, [phase] then its latest run's [Phase.Stopped] when that run stopped.
      */
     suspend fun cancel() {
         val end = ender
         if (end != null) {
             end()
+            // Told at once, not once the follower gets to it, as below.
+            runs.value
+                ?.phase
+                ?.value
+                ?.takeIf { it is Phase.Stopped }
+                ?.let { stopped -> shown.value = stopped }
             return
         }
         val run = runs.value ?: return
@@ -98,12 +105,15 @@ internal class TrackedTask(
         val taken = (view.value.chat?.commands ?: 0) > 0
         val run = runs.value
         val phase = run?.phase?.value
-        shown.value =
+        val next =
             when {
                 phase == null -> OPENING
                 phase !is Phase.Stopped && current && commanded && !taken -> OPENING
                 else -> phase
             }
+        // A stop told meanwhile ([cancel]) is not put back by a phase read before it: kept while the
+        // run is still stopped.
+        shown.update { now -> if (now is Phase.Stopped && run?.phase?.value is Phase.Stopped) now else next }
         return !current && (run == null || phase is Phase.Stopped)
     }
 }
