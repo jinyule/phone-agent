@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Builds the task the client's calls run in (D8): the app's assembly, or a test harness. */
 public interface ClientLauncher {
@@ -40,9 +41,11 @@ public interface ClientLauncher {
      * something the client never saw); a new session id; and the start settings: the app's
      * security level, unattended when the server refuses what needs confirming (D9).
      *
-     * `null` when the phone's one task slot is taken by a task of its own: nothing is opened, and
-     * the call is answered [ClientTexts.busy]. Must answer at once, never wait for the slot: it is
-     * called under the tasks' lock, which the phone takes to [pause][ClientTasks.pause] them.
+     * `null` when the phone's one task slot is taken by a task of its own, or the phone does not let
+     * the computer take it (a pause asked for): nothing is opened, and the call is answered
+     * [ClientTexts.busy], or [ClientTexts.paused] once a pause was asked for ([ClientTasks.pause]).
+     * Must answer at once, never wait for the slot: it is called under the tasks' lock, which the
+     * phone takes to [pause][ClientTasks.pause] them.
      */
     public suspend fun launch(model: ChatModel): ClientLaunch?
 
@@ -153,6 +156,12 @@ public interface ClientCall {
  *   once. Allowed again before the paused run has stopped, the paused task is not resumed, nor is
  *   the pause taken back as the run stops: a call that comes meanwhile is answered
  *   [ClientTexts.notRun], and the first after the run has stopped opens a new task.
+ *   A pause counts from the moment it is asked for, before it has the lock (another call may hold
+ *   it): a call that gets the lock after that is answered [ClientTexts.paused], also one that was
+ *   waiting for the lock before the pause was asked for. Only the call holding the lock as the
+ *   pause is asked for goes on: queued in the open task, or opening one, unless the launcher gives
+ *   none (answered [ClientTexts.paused] then, the launcher may see the pause too); the pause then
+ *   ends that task as above. A pause cancelled before it has the lock refuses nothing more.
  * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
  *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
  *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
@@ -187,6 +196,9 @@ public class ClientTasks(
 ) {
     private val mutex = Mutex()
     private val pausedFlow = MutableStateFlow(false)
+
+    /** The pauses asked for that do not have the lock yet ([pause]), nor were cancelled. */
+    private val pausing = AtomicInteger()
     private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null
@@ -223,16 +235,18 @@ public class ClientTasks(
 
     /**
      * Queues [call] in the current task, opening one when there is none. Answered at once when the
-     * server is paused or closed, the task was paused and its run has not stopped yet, the queue is
-     * full, or a task would open while the phone's task slot is taken. Throws what the launcher and
-     * `AgentLoop.start` or `resume` throw (the session could not be created or reopened).
+     * server is paused or closed, a pause was asked for and does not have the lock yet (also when
+     * [call] waited for the lock before it was), the task was paused and its run has not stopped
+     * yet, the queue is full, or a task would open while the phone's task slot is taken. Throws
+     * what the launcher and `AgentLoop.start` or `resume` throw (the session could not be created
+     * or reopened).
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
         mutex.withLock {
             val task = live
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
-                pausedFlow.value -> Refusal(this, call, RefusalText.PAUSED, task)
+                pausedFlow.value || pausing.get() > 0 -> Refusal(this, call, RefusalText.PAUSED, task)
                 task?.pausedByPhone == true -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 task == null -> open(call)
                 else -> offer(task, call)
@@ -261,16 +275,24 @@ public class ClientTasks(
     /**
      * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
      * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
-     * the computer's task, also while a client gives a call up.
+     * the computer's task, also while a client gives a call up. Counts before it first suspends
+     * (it waits for the lock): calls that get the lock from then on are refused, as described above;
+     * cancelled before it has the lock, it no longer counts.
      */
-    public suspend fun pause(): Unit =
-        mutex.withLock {
-            pausedFlow.value = true
-            val task = live ?: return@withLock
-            task.pausedByPhone = true
-            for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.PAUSED))
-            if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
+    public suspend fun pause() {
+        pausing.incrementAndGet()
+        try {
+            mutex.withLock {
+                pausedFlow.value = true
+                val task = live ?: return@withLock
+                task.pausedByPhone = true
+                for (left in task.driver.drain()) left.settle(Settled.Refused(RefusalText.PAUSED))
+                if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
+            }
+        } finally {
+            pausing.decrementAndGet()
         }
+    }
 
     /**
      * The computer ended its task [id] (`task_cancel`): ends it as described above, without pausing
@@ -332,15 +354,18 @@ public class ClientTasks(
     }
 
     /**
-     * A new task with [call] queued, its first turn opened; refused when the phone's task slot is
-     * taken. [opening] holds meanwhile; a task the launcher built that does not open (its loop
-     * cannot start, or the call is cancelled) is withdrawn.
+     * A new task with [call] queued, its first turn opened; refused when the launcher gives none:
+     * [ClientTexts.paused] once a pause was asked for meanwhile, else [ClientTexts.busy] (the phone's
+     * task slot is taken). [opening] holds meanwhile; a task the launcher built that does not open
+     * (its loop cannot start, or the call is cancelled) is withdrawn.
      */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
         val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
         openingNow = true
         try {
-            val launch = launcher.launch(driver) ?: return Refusal(this, call, RefusalText.BUSY, null)
+            val launch =
+                launcher.launch(driver)
+                    ?: return Refusal(this, call, if (pausing.get() > 0) RefusalText.PAUSED else RefusalText.BUSY, null)
             var published = false
             try {
                 val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)

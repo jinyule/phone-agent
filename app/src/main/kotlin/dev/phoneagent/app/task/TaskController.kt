@@ -578,10 +578,12 @@ internal class TaskController(
     /**
      * Takes the slot for the computer's task [task] unless the phone's task (or one the computer
      * started) has work, a command is on its way, the controller is busy with one, no computer's
-     * tasks are served, or the latest run of those served before has not stopped: the task shown
-     * before is stopped (not waited for) and dropped, and closed once its run has stopped
-     * ([closeOnceStopped]); the chat shows [shown] and its runs from now on, which the computer may
-     * follow ([find]). Commands given back ([TaskView.unsent]) stay for the composer.
+     * tasks are served, the user paused the computer or asked for a pause ([ExternalTasks.paused]:
+     * told as soon as asked for, before the pause has gone through), or the latest run of those
+     * served before has not stopped: the task shown before is stopped (not waited for) and
+     * dropped, and closed once its run has stopped ([closeOnceStopped]); the chat shows [shown] and
+     * its runs from now on, which the computer may follow ([find]). Commands given back
+     * ([TaskView.unsent]) stay for the composer.
      */
     override suspend fun claimForClient(
         task: TaskId,
@@ -592,7 +594,10 @@ internal class TaskController(
             try {
                 val view = current.value
                 val phones = view.origin != TaskOrigin.COMPUTER && view.busy
-                val taken = opening || view.queued > 0 || view.starting || phones || served == null || holding != null
+                val tasks = served
+                val taken =
+                    opening || view.queued > 0 || view.starting || phones || tasks == null || tasks.paused ||
+                        holding != null
                 if (!taken) {
                     val old = showing.session
                     val run = showing.runtime

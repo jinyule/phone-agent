@@ -1,0 +1,138 @@
+package dev.phoneagent.core.protocol
+
+import dev.phoneagent.core.protocol.ClientRig.Companion.call
+import dev.phoneagent.core.testing.FakeTool
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A pause counts from the moment it is asked for, before it has the tasks' lock: a call that gets
+ * the lock after that is answered paused, also one that waited for the lock before the pause was
+ * asked for; only the call holding the lock then goes on.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ClientPauseAskedTest {
+    private val texts = ClientTexts()
+    private val first = FakeTool("test_first")
+    private val second = FakeTool("test_second")
+
+    private fun TestScope.rig() = ClientRig(this, listOf(first, second))
+
+    /** [call]'s answer, which must be there already, without virtual time passing. */
+    private suspend fun TestScope.answeredNow(call: ClientCall): ClientAnswer {
+        val answer = async { call.answer() }
+        runCurrent()
+        assertTrue(answer.isCompleted, "answered without waiting")
+        return answer.await()
+    }
+
+    private fun ClientAnswer.text(): String =
+        assertInstanceOf(ClientAnswer.Result::class.java, this).result.content.joinToString("") {
+            (it as ContentBlock.Text).text
+        }
+
+    /** Holds the first opening in the launcher, with the lock, until the returned gate opens. */
+    private fun ClientRig.holdingTheFirstOpening(slotTakenForIt: Boolean = false): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        var asked = 0
+        onLaunch = {
+            if (++asked == 1) gate.await()
+            slotTaken = asked == 1 && slotTakenForIt
+        }
+        return gate
+    }
+
+    @Test
+    fun `a call waiting for the lock as a pause is asked for opens no task once the holder opened none`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening(slotTakenForIt = true)
+            val holder = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_second", 2)) }
+            val pause = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+            assertFalse(waiting.isCompleted, "waits for the lock")
+            assertFalse(pause.isCompleted, "waits for the lock behind the call")
+
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(pause.isCompleted)
+            assertEquals(emptyList<ClientLaunch>(), rig.launches, "no task opened")
+            assertEquals(texts.paused, answeredNow(waiting.await()).text(), "refused as the pause was asked for")
+            assertEquals(texts.paused, answeredNow(holder.await()).text(), "no slot, and a pause asked for")
+            assertEquals(null, rig.tasks.openTask)
+            assertTrue(second.calls.isEmpty())
+            assertTrue(rig.tasks.paused.value)
+        }
+
+    @Test
+    fun `a call waiting for the lock as a pause is asked for does not enter the task the holder opened`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            val holder = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_second", 2)) }
+            async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(1, rig.launches.size, "the call holding the lock opened its task")
+            assertInstanceOf(QueuedCall::class.java, holder.await(), "and is queued in it")
+            val refused = waiting.await()
+            assertFalse(refused is QueuedCall, "refused before it is queued in the task")
+            assertEquals(texts.paused, answeredNow(refused).text(), "as the pause was asked for")
+            assertTrue(second.calls.isEmpty(), "never ran")
+            assertEquals(null, rig.tasks.openTask, "the pause ended the task")
+            assertTrue(rig.tasks.paused.value)
+        }
+
+    @Test
+    fun `a pause cancelled while it waits for the lock no longer refuses the calls after it`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            val gate = rig.holdingTheFirstOpening()
+            async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_first", 1)) }
+            val pause = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.pause() }
+            pause.cancel()
+            val after = async(start = CoroutineStart.UNDISPATCHED) { rig.tasks.submit(call("test_second", 2)) }
+
+            gate.complete(Unit)
+            runCurrent()
+            val queued = assertInstanceOf(QueuedCall::class.java, after.await(), "queued in the task opened")
+            answeredNow(queued)
+            assertEquals(1, second.calls.size, "ran")
+            assertFalse(rig.tasks.paused.value)
+        }
+
+    @Test
+    fun `the launcher giving no task with no pause asked for is answered busy`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            rig.slotTaken = true
+            assertEquals(texts.busy, answeredNow(rig.tasks.submit(call("test_first", 1))).text())
+            assertFalse(rig.tasks.paused.value)
+        }
+
+    @Test
+    fun `allowed again once paused, the calls open a task as usual`() =
+        runTest(timeout = 10.seconds) {
+            val rig = rig()
+            rig.tasks.pause()
+            assertEquals(texts.paused, answeredNow(rig.tasks.submit(call("test_first", 1))).text())
+            rig.tasks.allow()
+            val next = rig.tasks.submit(call("test_second", 2))
+            answeredNow(next)
+            assertEquals(1, rig.launches.size)
+            assertEquals(1, second.calls.size)
+        }
+}

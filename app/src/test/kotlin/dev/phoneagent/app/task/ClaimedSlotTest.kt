@@ -4,12 +4,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,7 +24,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The computer's tool task between taking the slot and its run being shown: the slot is its own,
  * so a `task_run` is told it is taken, also as the task is published while `task_run` looks; a
- * tool task that does not open gives it back, keeping the phone's commands on their way.
+ * tool task that does not open gives it back, keeping the phone's commands on their way. No tool
+ * task takes it once the user asked to pause the computer.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
 @RunWith(AndroidJUnit4::class)
@@ -174,5 +179,29 @@ class ClaimedSlotTest {
             assertNotNull(tasks.find(tool.id))
             assertEquals(TaskOrigin.COMPUTER, tasks.view.value.origin)
             assertEquals(emptyList<Phase>(), tool.closes)
+        }
+
+    @Test
+    fun aToolTaskAskingForTheSlotOnceAPauseIsAskedForLeavesTheTaskShownAlone() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            tasks.send("open mail")
+            runCurrent()
+            commanded.append(TurnStarted(1))
+            commanded.append(command("open mail"))
+            commanded.append(TurnEnded(1, TurnEndReason.COMPLETED))
+            commanded.run.phase.value = Phase.Done
+            runCurrent()
+            assertFalse(tasks.view.value.busy)
+
+            // Asked for: told paused before the pause has gone through.
+            external.paused = true
+            assertFalse(tasks.claimForClient(tool.id, tool))
+            assertEquals("the phone's idle task is not stopped", emptyList<StopCause>(), commanded.run.stops)
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+            assertNull(tasks.find(tool.id))
+
+            external.paused = false
+            assertTrue("allowed again, it takes the slot", tasks.claimForClient(tool.id, tool))
         }
 }

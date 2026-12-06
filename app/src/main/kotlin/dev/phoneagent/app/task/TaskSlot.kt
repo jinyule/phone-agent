@@ -6,8 +6,9 @@ import dev.phoneagent.core.ids.TaskId
 internal fun interface TaskSlot {
     /**
      * Takes the slot for the computer's task [task], shown as [shown], unless a task of the
-     * phone's own holds it: `true` when taken. Answers at once and never waits for the slot, since
-     * it is asked while the computer's tasks hold their lock.
+     * phone's own holds it, or the user on the phone paused the computer or asked to: `true` when
+     * taken. Answers at once and never waits for the slot, since it is asked while the computer's
+     * tasks hold their lock.
      */
     suspend fun claimForClient(
         task: TaskId,
