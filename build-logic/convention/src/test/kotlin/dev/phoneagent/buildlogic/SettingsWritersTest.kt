@@ -342,7 +342,7 @@ private val STUBS =
  * A class [name] (internal form) extending [superclass] whose one method calls [owner]'s [method],
  * through an interface method reference when [iface]; compiled from [source] if not null.
  */
-private fun caller(
+internal fun caller(
     name: String,
     owner: String,
     method: String,
