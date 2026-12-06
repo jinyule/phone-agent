@@ -128,8 +128,15 @@ class AnthropicSetupTest {
         save(gateway) as SetupOutcome.Saved
         val sent = provider.requests.size
         val before = settingsFile.readText()
-        val kept = outcome(gateway.copy(apiKey = "", mainModel = "model-$KEY")) as SetupOutcome.Invalid
-        assertEquals(listOf(FormProblem.KEY_IN_OTHER_FIELD), kept.problems)
+        // The stored key, kept by a blank key field: the address and a header are only the app's to check.
+        val keeping = gateway.copy(apiKey = "")
+        val kept =
+            listOf(
+                keeping.copy(mainModel = "model-$KEY"),
+                keeping.copy(baseUrl = "${provider.baseUrl}/$KEY"),
+                keeping.copy(headers = mapOf("X-Team" to "team-$KEY")),
+            ).map(::outcome)
+        assertEquals(List(3) { SetupOutcome.Invalid(listOf(FormProblem.KEY_IN_OTHER_FIELD)) }, kept)
         assertEquals(listOf(sent, 0), listOf(provider.requests.size, checked.size))
         assertEquals(before, settingsFile.readText())
     }
