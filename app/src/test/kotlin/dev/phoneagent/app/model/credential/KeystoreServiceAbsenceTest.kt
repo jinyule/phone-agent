@@ -112,6 +112,26 @@ class KeystoreServiceAbsenceTest {
         }
 
     /**
+     * Deleting the key fails as the Keystore's own failure, not as the framework's exception. On API
+     * 30 the real `KeyStore.delete2` failure is thrown where the key is deleted, as above.
+     */
+    @Test
+    fun deletingTheKeyFailsAsTheKeystoresOwn() =
+        withoutKeystoreService {
+            val slot =
+                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
+                    val missing = keystore1DeleteWithoutService()
+                    SoftwareSlot().apply { beforeDelete = { throw missing } }
+                } else {
+                    AndroidKeySlot(ALIAS)
+                }
+
+            val deleted = runCatching { KeystoreCipher(ALIAS, slot).delete() }
+
+            assertEquals(ProviderException::class.java, deleted.exceptionOrNull()?.javaClass)
+        }
+
+    /**
      * What API 30's `KeyStore.delete` throws while the Keystore service is not registered, as
      * deleting or creating a key calls it; its top frame is asserted before use.
      */

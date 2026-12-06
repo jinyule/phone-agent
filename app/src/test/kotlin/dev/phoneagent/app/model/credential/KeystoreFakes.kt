@@ -20,7 +20,8 @@ internal fun keystoreError(code: Int): Throwable =
 /**
  * [KeySlot] with a software AES key, standing in for the Android Keystore on the JVM. [key] throws
  * [lookupFailure] if set, else reads [current], runs [afterLookup] and answers what it read.
- * [create] runs [beforeCreate] first. [creates] counts the keys made.
+ * [create] runs [beforeCreate] first, [delete] runs [beforeDelete] first. [creates] counts the keys
+ * made.
  */
 internal class SoftwareSlot : KeySlot {
     @Volatile
@@ -34,6 +35,9 @@ internal class SoftwareSlot : KeySlot {
 
     @Volatile
     var beforeCreate: () -> Unit = {}
+
+    @Volatile
+    var beforeDelete: () -> Unit = {}
 
     @Volatile
     var creates: Int = 0
@@ -57,6 +61,7 @@ internal class SoftwareSlot : KeySlot {
     }
 
     override fun delete() {
+        beforeDelete()
         current = null
     }
 }

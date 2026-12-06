@@ -1,7 +1,9 @@
 package dev.phoneagent.app.debug
 
 import android.os.Build
+import dev.phoneagent.app.model.credential.AndroidKeySlot
 import dev.phoneagent.app.model.credential.CipherUnreadable
+import dev.phoneagent.app.model.credential.KeySlot
 import dev.phoneagent.app.model.credential.KeystoreCipher
 import dev.phoneagent.app.model.credential.Sealed
 import dev.phoneagent.core.ExcludeFromCoverage
@@ -14,15 +16,16 @@ import java.security.SecureRandom
  * never touched): a sealed secret opens again, a wrong AAD, a tampered ciphertext and a deleted
  * key all fail as a [CipherUnreadable.permanent] one, except a deleted key on API 30, which fails
  * as one that may pass ([KeystoreCipher]). Returns `PASS`, or `FAIL: <step>` naming exception
- * classes only. The test key is deleted afterwards.
+ * classes only. The test key is deleted afterwards; a failure to delete it does not change the
+ * result, and the next check deletes it again.
  */
 @ExcludeFromCoverage(reason = "AndroidKeyStore is not available on the JVM; run on a device through the debug provider")
 internal object KeystoreSelfCheck {
     private const val ALIAS = "phoneagent.credentials.selfcheck"
     private const val SECRET_BYTES = 32
 
-    fun run(): String {
-        val cipher = KeystoreCipher(ALIAS)
+    fun run(slot: KeySlot = AndroidKeySlot(ALIAS)): String {
+        val cipher = KeystoreCipher(ALIAS, slot)
         return try {
             steps(cipher)
         } catch (e: GeneralSecurityException) {
@@ -35,7 +38,22 @@ internal object KeystoreSelfCheck {
             // A secret that should have opened did not.
             "FAIL: ${e.message}"
         } finally {
+            deleteTestKey(cipher)
+        }
+    }
+
+    /** Deletes the test key if the Keystore lets it; what the checks found is the result either way. */
+    private fun deleteTestKey(cipher: KeystoreCipher) {
+        try {
             cipher.delete()
+        } catch (
+            @Suppress("SwallowedException") refused: GeneralSecurityException,
+        ) {
+            // The Keystore refused: the key stays until the next check.
+        } catch (
+            @Suppress("SwallowedException") failed: ProviderException,
+        ) {
+            // The service is not running or failed inside: the same.
         }
     }
 

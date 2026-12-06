@@ -24,8 +24,8 @@ import javax.crypto.spec.GCMParameterSpec
  * [cipherUnreadable], and a Keystore service that is not running may pass. A missing key is
  * permanent from API 31 (keystore2 reports only a key that is not there as missing). On API 30 the
  * Keystore also reports a key it failed to reach as missing, so there it may pass: the record is
- * kept, and the user can reset it explicitly. [seal] throws a [ProviderException] for a service
- * that is not running, as for any other Keystore-internal failure.
+ * kept, and the user can reset it explicitly. [seal] and [delete] throw a [ProviderException] for
+ * a service that is not running, as for any other Keystore-internal failure.
  *
  * A service that is not running is an [IllegalStateException] from API 35; before that the
  * framework throws a [NullPointerException] on the service it did not find ([isServiceMissing]).
@@ -38,7 +38,7 @@ internal class KeystoreCipher(
         plain: ByteArray,
         aad: ByteArray,
     ): Sealed =
-        sealing {
+        writing {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: created())
             cipher.updateAAD(aad)
@@ -73,9 +73,12 @@ internal class KeystoreCipher(
         return cipher.doFinal(sealed.ciphertext)
     }
 
-    /** Deletes the key; every secret sealed with it becomes unreadable. */
+    /**
+     * Deletes the key; every secret sealed with it becomes unreadable. Throws what the Keystore
+     * throws, and a [ProviderException] for a service that is not running.
+     */
     fun delete() {
-        slot.delete()
+        writing { slot.delete() }
     }
 
     companion object {
@@ -149,11 +152,11 @@ private inline fun <T> keystore(call: () -> T): T =
     }
 
 /**
- * [call] into the Keystore to seal: a service that is not running is thrown as a
+ * [call] into the Keystore to seal or delete: a service that is not running is thrown as a
  * [ProviderException], which every caller already takes for a Keystore-internal failure.
  */
 @Suppress("TooGenericExceptionCaught") // Only the framework's own missing-service NPE is caught; see below.
-private inline fun <T> sealing(call: () -> T): T =
+private inline fun <T> writing(call: () -> T): T =
     try {
         call()
     } catch (e: IllegalStateException) {
