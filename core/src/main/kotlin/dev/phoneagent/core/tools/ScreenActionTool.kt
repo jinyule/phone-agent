@@ -57,8 +57,10 @@ internal abstract class ScreenActionTool(
         // The tool does not know the screen the policy judged; the runtime passes it in place of null.
         return when (val acted = screenCall { screen.act(plan.action, plan.on, judged = null) }) {
             is ScreenCall.Done -> {
-                val point = (plan.action as? UiAction.Tap)?.target as? Target.Point
-                ToolResults.outcome(plan.done, acted.value, plan.on, presenter, point)
+                // A stale result names where a swipe starts, or the point a tap was aimed at.
+                val swiped = (plan.action as? UiAction.Swipe)?.let { swipeFrom(it.from) }
+                val aimed = swiped ?: ((plan.action as? UiAction.Tap)?.target as? Target.Point)?.let(::tapAt)
+                ToolResults.outcome(plan.done, acted.value, plan.on, presenter, aimed)
             }
 
             is ScreenCall.Unavailable -> {

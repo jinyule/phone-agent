@@ -280,44 +280,6 @@ class PromptSurfaceTest {
         }
 
     @Test
-    fun `results - every reason a ref went stale`() =
-        runTest {
-            val text =
-                ActionOutcome.StaleReason.entries
-                    .map { reason ->
-                        val outcome = ActionOutcome(ActionOutcome.Status.StaleRef(reason), ActionOutcome.Effect.UNKNOWN)
-                        "$reason\n" + run("phone_tap", """{"screen":"s12","ref":"e7"}""", outcome)
-                    }.joinToString("\n\n=====\n\n")
-            Golden.assertMatches("results/tap-stale-reasons.expected.txt", text)
-        }
-
-    @Test
-    fun `results - a tap at a point that something else would take now`() =
-        runTest {
-            val at = """{"screen":"s12","x":500,"y":300}"""
-            val longAt = """{"screen":"s12","x":500,"y":300,"long":true}"""
-
-            fun stale(
-                reason: ActionOutcome.StaleReason,
-                after: ScreenSnapshot? = null,
-            ) = ActionOutcome(ActionOutcome.Status.StaleRef(reason), ActionOutcome.Effect.UNKNOWN, after)
-            val text =
-                listOf(
-                    "MOVED" to run("phone_tap", at, stale(ActionOutcome.StaleReason.MOVED)),
-                    "MOVED, a long press, with the latest screen" to
-                        run("phone_tap", longAt, stale(ActionOutcome.StaleReason.MOVED, Screens.CHAT)),
-                    "FORGOTTEN" to run("phone_tap", at, stale(ActionOutcome.StaleReason.FORGOTTEN)),
-                    "KEYBOARD" to run("phone_tap", at, stale(ActionOutcome.StaleReason.KEYBOARD)),
-                    "KEYBOARD, with the latest screen" to
-                        run("phone_tap", at, stale(ActionOutcome.StaleReason.KEYBOARD, Screens.CHAT)),
-                    "COVERED" to run("phone_tap", at, stale(ActionOutcome.StaleReason.COVERED)),
-                    "COVERED, with the latest screen" to
-                        run("phone_tap", at, stale(ActionOutcome.StaleReason.COVERED, Screens.CHAT)),
-                ).joinToString("\n\n=====\n\n") { (name, result) -> "$name\n$result" }
-            Golden.assertMatches("results/tap-stale-point.expected.txt", text)
-        }
-
-    @Test
     fun `results - every effect of a done tap`() =
         runTest {
             val tap = """{"screen":"s12","ref":"e7"}"""
@@ -690,7 +652,7 @@ class PromptSurfaceTest {
  * sits as well as what the model reads. Without the `--- part` lines a file is the parts joined
  * by line breaks.
  */
-private fun ToolResult.surface(): String =
+internal fun ToolResult.surface(): String =
     content
         .mapIndexed { index, part ->
             val kind =

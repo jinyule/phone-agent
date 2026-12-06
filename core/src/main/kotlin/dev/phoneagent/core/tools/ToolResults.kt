@@ -65,22 +65,26 @@ internal object ToolResults {
      * the model has seen.
      *
      * A stale ref's text gives its [ActionOutcome.StaleReason.hint] (fixed text, not masked) and
-     * says that nothing was done; `details.staleReason` names the reason. A tap at a point ([point])
-     * is stale when something else at that point would take it now, or the screen it was planned
+     * says that nothing was done; `details.staleReason` names the reason. A tap at a point ([aimed],
+     * [tapAt]) is stale when something else at that point would take it now, or the screen it was planned
      * on is forgotten: its text says so of the point, without the hint, which speaks of an
      * element. A touch that would land on the soft keyboard (KEYBOARD), or that cannot be told to
      * land on window content the check saw (COVERED: on the screen it was planned or judged on, or
      * on the read the action began with), at a point or at an element's center, gets a text of its
-     * own saying how to go on, which does not claim a window covers the point now. The latest
-     * screen, when there is one, follows as a whole page in the screen part; without one the
-     * result is that text alone and has no screen part.
+     * own saying how to go on, which does not claim a window covers the point now. A swipe from a
+     * point ([aimed], [swipeFrom]) is stale when it may press where it starts and that would reach something else now,
+     * when the screen it was judged on is forgotten, or when the display is no longer the size or
+     * takes touches otherwise than when it was judged: its text names the swipe and its start, as
+     * a swipe takes no ref, nor anything else. The latest screen, when there is one, follows as a
+     * whole page in the screen part; without one the result is that text alone and has no screen
+     * part.
      */
     fun outcome(
         done: String,
         outcome: ActionOutcome,
         plannedOn: SnapshotId?,
         presenter: ScreenPresenter,
-        point: Target.Point? = null,
+        aimed: Aimed? = null,
     ): ToolResult {
         val (status, line) =
             when (val result = outcome.status) {
@@ -98,56 +102,53 @@ internal object ToolResults {
                 }
 
                 is ActionOutcome.Status.StaleRef -> {
-                    return stale(result.reason, outcome, presenter, point)
+                    return stale(result.reason, outcome, presenter, aimed ?: REF_AIMED)
                 }
             }
         return withScreen(status, line, presenter.afterAction(outcome, plannedOn), outcome)
     }
 
     /**
-     * A stale ref, or a tap at [point] that is stale: nothing was done; the latest screen, when
-     * there is one, as a whole page.
+     * A stale ref, a tap at a point or a swipe from one that is stale ([aimed]): nothing was done;
+     * the latest screen, when there is one, as a whole page.
      */
     private fun stale(
         reason: ActionOutcome.StaleReason,
         outcome: ActionOutcome,
         presenter: ScreenPresenter,
-        point: Target.Point?,
+        aimed: Aimed,
     ): ToolResult {
+        val where = aimed.where
         val stale =
             when {
                 reason == ActionOutcome.StaleReason.KEYBOARD -> {
-                    val where = point?.let { "坐标 ${it.shown()} 那一点" } ?: "这个元素的中心"
-                    "键盘盖住了$where，点下去会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；" +
-                        "要点键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。"
+                    "键盘盖住了$where，${aimed.pressing}会按到键盘上的键，这一步没有执行。要输入文字请用 phone_type；" +
+                        "要${aimed.verb}键盘下面的东西，先用 phone_key 按 back 收起键盘，再 phone_observe 读最新一屏。"
                 }
 
                 reason == ActionOutcome.StaleReason.COVERED -> {
-                    val where = point?.let { "坐标 ${it.shown()} 那一点" } ?: "这个元素的中心"
                     "无法确认${where}会落在已核对的窗口内容上，这一步没有执行。返回和回主屏请用 phone_key。"
                 }
 
-                point == null -> {
+                aimed == REF_AIMED -> {
                     "编号过期了（${reason.hint}），这一步没有执行。"
                 }
 
                 reason == ActionOutcome.StaleReason.FORGOTTEN -> {
-                    "计划或批准时的那一屏太旧了，核对不了坐标 ${point.shown()} 那一点上的东西，这一步没有执行。"
+                    "计划或批准时的那一屏太旧了，核对不了${where}上的东西，这一步没有执行。"
                 }
 
                 else -> {
-                    "坐标 ${point.shown()} 那一点上的东西和计划或批准时核对的那一屏不一样了" +
-                        "（新出现了窗口或控件，或者那里的控件或文字变了），这一步没有执行。"
+                    aimed.moved
                 }
             }
-        val aims = if (point == null) "编号" else "坐标或编号"
         val keyboard = reason == ActionOutcome.StaleReason.KEYBOARD
-        val onward = if (keyboard) "" else "先 phone_observe 读最新一屏，再用新的 screen 和$aims。"
+        val onward = if (keyboard) "" else "先 phone_observe 读最新一屏，${aimed.next}。"
         val after =
             outcome.after
                 ?: return ToolResult(ToolStatus.ERROR, listOf(Part.Text(stale + onward)), details(outcome))
         val page = ScreenText(presenter.page(after, SnapshotDetail.BRIEF), ScreenForm.PAGE)
-        val below = if (keyboard) "下面是现在的一屏：" else "下面是最新一屏，请用它的 screen 和$aims："
+        val below = if (keyboard) "下面是现在的一屏：" else "下面是最新一屏，请${aimed.byIt}："
         return withScreen(ToolStatus.ERROR, stale + below, page, outcome)
     }
 
@@ -269,3 +270,52 @@ internal suspend fun <T> screenCall(call: suspend () -> T): ScreenCall<T> =
         // Expected: the display or accessibility service went away; the caller tells the model.
         ScreenCall.Unavailable(unavailable)
     }
+
+/**
+ * What an action that went stale was aimed at, as its result names it and says what to do next:
+ * [where] the touch would go down, [pressing] it, the [verb] for doing it, the text when something
+ * else is there now ([moved]), and what to use next, after observing ([next]) or with the screen
+ * shown ([byIt]). A ref ([ToolResults.outcome] without one), a tap at a point ([tapAt]) or a swipe
+ * from one ([swipeFrom]).
+ */
+internal class Aimed(
+    val where: String,
+    val pressing: String,
+    val verb: String,
+    val moved: String,
+    val next: String,
+    val byIt: String,
+)
+
+/** An element by ref, touched at its center when it is not pressed by accessibility; its text gives the hint. */
+private val REF_AIMED = Aimed("这个元素的中心", "点下去", "点", "", "再用新的 screen 和编号", "用它的 screen 和编号")
+
+/** A tap at [point]. */
+internal fun tapAt(point: Target.Point): Aimed =
+    Aimed(
+        where = "坐标 ${point.shown()} 那一点",
+        pressing = "点下去",
+        verb = "点",
+        moved =
+            "坐标 ${point.shown()} 那一点上的东西和计划或批准时核对的那一屏不一样了" +
+                "（新出现了窗口或控件，或者那里的控件或文字变了），这一步没有执行。",
+        next = "再用新的 screen 和坐标或编号",
+        byIt = "用它的 screen 和坐标或编号",
+    )
+
+/**
+ * A swipe from [start]: it takes no ref, and is stale for what may take it where it starts, or for
+ * the display's size or how it takes touches.
+ */
+internal fun swipeFrom(start: Target.Point): Aimed =
+    Aimed(
+        where = "从坐标 ${start.shown()} 起的这次滑动的起点",
+        pressing = "按下去",
+        verb = "滑",
+        moved =
+            "从坐标 ${start.shown()} 起的这次滑动和计划或批准时核对的那一屏对不上了" +
+                "（起点上新出现了窗口或控件、那里的控件或文字变了，或者屏幕的尺寸或触摸设置变了），" +
+                "这一步没有执行。",
+        next = "再按它的坐标决定怎么滑",
+        byIt = "按它的坐标决定怎么滑",
+    )
