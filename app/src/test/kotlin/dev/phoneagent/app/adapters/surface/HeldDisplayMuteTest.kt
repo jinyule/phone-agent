@@ -217,6 +217,52 @@ class HeldDisplayMuteTest {
         )
     }
 
+    @Test
+    fun anUnmuteNotAnsweredLeavesWhatWasRecordedAndAMuteNotAnsweredMayHaveMuted() {
+        // An unmute never turns the sound off: whatever it was recorded as before stays.
+        val before: Map<String, (FakeHelperCore, HeldDisplay) -> Unit> =
+            mapOf(
+                "muted" to { _, held -> held.mute(CHAT) },
+                "mute uncertain" to { helper, held -> muteAnswered(helper, held, MuteAnswer.UNCERTAIN) },
+                "mute dropped" to { helper, held -> muteAnswered(helper, held, MuteAnswer.IGNORED) },
+                "mute not done" to { helper, held -> muteAnswered(helper, held, MuteAnswer.NOT_DONE) },
+                "unmuted" to { _, held ->
+                    held.mute(CHAT)
+                    held.setAll(muted = false)
+                },
+            )
+        val got =
+            before.map { (recorded, setUp) ->
+                val helper = FakeHelperCore()
+                val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+                setUp(helper, held)
+                helper.fail = "the helper is gone"
+                held.forget(CHAT)
+                held.mute(MAIL)
+                "$recorded: sound ${held.sound}, maybe muted ${held.maybeMuted()}"
+            }
+        assertEquals(
+            listOf(
+                "muted: sound {$CHAT=MUTED, $MAIL=UNKNOWN}, maybe muted [$CHAT, $MAIL]",
+                "mute uncertain: sound {$CHAT=UNKNOWN, $MAIL=UNKNOWN}, maybe muted [$CHAT, $MAIL]",
+                "mute dropped: sound {$CHAT=DROPPED, $MAIL=UNKNOWN}, maybe muted [$MAIL]",
+                "mute not done: sound {$MAIL=UNKNOWN}, maybe muted [$MAIL]",
+                "unmuted: sound {$CHAT=UNMUTED, $MAIL=UNKNOWN}, maybe muted [$MAIL]",
+            ),
+            got,
+        )
+    }
+
+    /** Mutes [CHAT] on [held] with [helper] answering [answer]. */
+    private fun muteAnswered(
+        helper: FakeHelperCore,
+        held: HeldDisplay,
+        answer: MuteAnswer,
+    ) {
+        helper.muteAnswer = { _, _ -> answer }
+        held.mute(CHAT)
+    }
+
     private companion object {
         const val AGENT = 11
         const val CHAT = "com.chat"

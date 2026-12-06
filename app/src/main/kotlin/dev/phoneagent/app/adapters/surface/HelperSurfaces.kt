@@ -123,7 +123,7 @@ internal class HelperSurfaces(
      * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
      * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
      * again, which restores them from its ledger. A package is in it while the helper last
-     * confirmed it muted, did not answer the last call about it, or answered a mute of it as
+     * confirmed it muted, did not answer a mute of it, or answered a mute of it as
      * uncertain (it may have written), also after it was forgotten
      * ([HeldDisplay.maybeMuted]); one confirmed unmuted is not, nor is one whose unmute was then
      * not done, nor one whose mute the system dropped. Empty while a helper is connected. For the

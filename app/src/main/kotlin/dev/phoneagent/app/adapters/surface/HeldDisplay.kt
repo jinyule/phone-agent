@@ -214,28 +214,28 @@ internal class HeldDisplay(
 }
 
 /**
- * What the helper last said of a package's sound: off, on, may be either (not answered, or not
- * read back), or on because the system dropped the mute.
+ * What the helper last said of a package's sound: off, on, may be either (a mute not answered,
+ * or not read back), or on because the system dropped the mute.
  */
 internal enum class MuteState { MUTED, UNMUTED, UNKNOWN, DROPPED }
 
 /**
  * What the helper's [answer] to a mute ([muted]) or an unmute says of the sound; null when it says
- * nothing new. Done is recorded as such. A call not answered (null) or a mute answered
+ * nothing new. Done is recorded as such. A mute not answered (null) or answered
  * [MuteAnswer.UNCERTAIN] may have muted: [MuteState.UNKNOWN]. A mute not done
  * ([MuteAnswer.NOT_DONE]) changed nothing, and one the system dropped ([MuteAnswer.IGNORED]) left
- * the sound on: [MuteState.DROPPED]. An unmute not done says nothing, whatever the reason: the
- * sound is off if it may have been, on if it was confirmed on.
+ * the sound on: [MuteState.DROPPED]. An unmute not done says nothing, whatever the reason, not
+ * answered included, as an unmute never turns the sound off: it stays off if it may have been, on
+ * if it was confirmed on or the mute was dropped, and nothing is recorded if nothing was.
  */
 private fun soundAfter(
     answer: MuteAnswer?,
     muted: Boolean,
 ): MuteState? =
     when {
-        answer == null -> MuteState.UNKNOWN
         answer == MuteAnswer.DONE -> if (muted) MuteState.MUTED else MuteState.UNMUTED
         !muted || answer == MuteAnswer.NOT_DONE -> null
-        answer == MuteAnswer.UNCERTAIN -> MuteState.UNKNOWN
+        answer == null || answer == MuteAnswer.UNCERTAIN -> MuteState.UNKNOWN
         else -> MuteState.DROPPED
     }
 
