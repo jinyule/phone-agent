@@ -38,16 +38,21 @@ class VerifyCiRunsChecksTaskTest {
         return assertInstanceOf(GradleException::class.java, thrown).message
     }
 
-    /** The tasks the task reports as not run for [workflow], one line each; empty when it passes. */
+    /**
+     * The tasks the task reports as not run for [workflow], one line each; empty when it passes,
+     * and the whole message when it fails naming no task.
+     */
     private fun missing(
         workflow: String,
         tasks: Set<String> = TASKS,
-    ): List<String> =
-        failure(workflow, tasks)
-            ?.lines()
-            ?.filter { it.startsWith("  :") }
-            ?.map { it.trim() }
-            .orEmpty()
+    ): List<String> {
+        val message = failure(workflow, tasks) ?: return emptyList()
+        return message
+            .lines()
+            .filter { it.startsWith("  :") }
+            .map { it.trim() }
+            .ifEmpty { listOf(message) }
+    }
 
     /**
      * A workflow whose job `a`, which [GATE_JOB] needs, runs every task of [TASKS] but

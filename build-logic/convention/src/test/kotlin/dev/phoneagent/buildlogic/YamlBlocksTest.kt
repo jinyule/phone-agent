@@ -2,12 +2,14 @@ package dev.phoneagent.buildlogic
 
 import org.gradle.api.GradleException
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import java.io.File
 
 /** The YAML [YamlBlocks] reads, and what it refuses. */
 class YamlBlocksTest {
-    private fun read(text: String): Any? = YamlBlocks(text).read()
+    /** What [text] reads as, or the message it fails with: a failure is a value the assertions compare. */
+    private fun read(text: String): Any? = runCatching { YamlBlocks(text).read() }.getOrElse { "failed: ${it.message}" }
 
     @Test
     fun aMappingIsAMapOfItsKeys() {
@@ -88,7 +90,7 @@ class YamlBlocksTest {
             )
         val messages =
             refused.mapValues { (text, _) ->
-                runCatching { read(text) }.exceptionOrNull()?.let { (it as GradleException).message }
+                runCatching { YamlBlocks(text).read() }.exceptionOrNull()?.let { (it as GradleException).message }
             }
         assertEquals(refused.mapValues { "$CI_WORKFLOW:${it.value}" }, messages)
     }
@@ -96,7 +98,7 @@ class YamlBlocksTest {
     @Test
     fun theRealWorkflowReadsAsItsJobsAndTheirSteps() {
         val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
-        val jobs = (read(real) as Map<*, *>)["jobs"] as Map<*, *>
+        val jobs = assertInstanceOf(Map::class.java, read(real))["jobs"] as Map<*, *>
         assertEquals(listOf("static", "core", "app", "privileged-build", "all-checks-passed"), jobs.keys.toList())
         val gate = jobs["all-checks-passed"] as Map<*, *>
         assertEquals("[static, core, app, privileged-build]", gate["needs"])
