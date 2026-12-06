@@ -21,10 +21,12 @@ import javax.xml.parsers.DocumentBuilderFactory
  * silently stopped enforcing it. A rule given with text must have a finding whose message holds
  * that text: one rule with several entries (each forbidden method, say) is checked entry by entry.
  * A line `!<rule> <path>` is the opposite: it fails if the rule has a finding in a file whose path
- * holds `<path>`, which pins where a rule must not look (its includes and excludes). Such a line
- * fails too when it could not catch anything: the rule has no finding anywhere in the report (a
- * misspelt or empty name), or no file of [sources] has a path holding `<path>` (a misspelt path, or
- * the file the line is about removed).
+ * holds `<path>` ([holds]: whole path segments), which pins where a rule must not look (its
+ * includes and excludes). Such a line fails too when it could not catch anything: the rule has no
+ * finding anywhere in the report (a misspelt or empty name), or no Kotlin file (`.kt`, `.kts`) of
+ * [sources] has a path holding `<path>` (a misspelt path, or the file the line is about removed).
+ * It still passes when that file is there but holds nothing the rule would report (its code
+ * emptied out): what the file holds is not looked at.
  */
 @CacheableTask
 abstract class VerifyDetektCanaryTask : DefaultTask() {
@@ -97,10 +99,10 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
                 if (fired.none { it.rule == rule }) {
                     throw GradleException("expected-rules.txt: '$line': rule '$rule' has no finding in the canary")
                 }
-                if (canary.none { path in it }) {
+                if (canary.none { holds(it, path) }) {
                     throw GradleException("expected-rules.txt: '$line': no canary file's path holds '$path'")
                 }
-                fired.any { it.rule == rule && path in it.file.replace('\\', '/') }
+                fired.any { it.rule == rule && holds(it.file.replace('\\', '/'), path) }
             }
         if (misplaced.isNotEmpty()) {
             throw GradleException("detekt canary: these rules fire where they must not: $misplaced.")
@@ -120,12 +122,12 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
         marker.get().asFile.writeText(lines.joinToString("\n", postfix = "\n"))
     }
 
-    /** Paths of the files under [sources], as the report would name them. */
+    /** Paths of the Kotlin files under [sources], as the report would name them. */
     private fun canaryFiles(): List<String> {
         val dir = sources.get().asFile
         return dir
             .walkTopDown()
-            .filter { it.isFile }
+            .filter { it.isFile && it.extension in KOTLIN_EXTENSIONS }
             .map { "${sourcesPath.get()}/${it.relativeTo(dir).invariantSeparatorsPath}" }
             .toList()
     }
@@ -143,3 +145,16 @@ abstract class VerifyDetektCanaryTask : DefaultTask() {
         }
     }
 }
+
+/**
+ * Whether [file] (a `/`-separated path) holds [path] as whole segments: `app/src/test/` holds in
+ * `canary/app/src/test/T.kt` but not in `canary/xapp/src/test/T.kt`, and `canary/unscoped` not in
+ * `canary/unscoped2/U.kt`.
+ */
+internal fun holds(
+    file: String,
+    path: String,
+): Boolean = "/${path.trim('/')}/" in "/$file/"
+
+/** The extensions of the canary files a `!` line's path may name: the ones detekt reads. */
+private val KOTLIN_EXTENSIONS = setOf("kt", "kts")

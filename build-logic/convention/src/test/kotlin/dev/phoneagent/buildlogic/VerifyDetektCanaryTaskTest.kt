@@ -149,6 +149,41 @@ class VerifyDetektCanaryTaskTest {
     }
 
     @Test
+    fun anAbsentLinesPathHoldsInAFilesPathOnlyAsWholeSegments() {
+        val canary = listOf("Canary.kt", "app/App.kt", "xapp/src/test/Lookalike.kt", "unscoped2/Dummy.kt")
+        val lookalikes =
+            listOf("app/src/test/", "canary/unscoped", "canary/unscoped/").associateWith { path ->
+                runCatching { verify("EmptyCatchBlock\n!EmptyCatchBlock $path\n", canary) }.exceptionOrNull()?.message
+            }
+        assertEquals(
+            lookalikes.mapValues { (path, _) ->
+                "expected-rules.txt: '!EmptyCatchBlock $path': no canary file's path holds '$path'"
+            },
+            lookalikes,
+        )
+        // A finding in canary/app/App.kt is not in pp/, nor in canary/ap.
+        val near = canary + listOf("pp/P.kt", "ap/A.kt")
+        assertEquals(
+            "!UnsafeCallOnNullableType canary/ap\n!UnsafeCallOnNullableType pp/\nEmptyCatchBlock\n",
+            verify("EmptyCatchBlock\n!UnsafeCallOnNullableType pp/\n!UnsafeCallOnNullableType canary/ap\n", near),
+        )
+    }
+
+    @Test
+    fun anAbsentLinesPathMustHoldAKotlinFile() {
+        val line = "EmptyCatchBlock\n!EmptyCatchBlock canary/unscoped/\n"
+        val readme = assertThrows<GradleException> { verify(line, listOf("Canary.kt", "unscoped/README.txt")) }
+        assertEquals(
+            "expected-rules.txt: '!EmptyCatchBlock canary/unscoped/': no canary file's path holds 'canary/unscoped/'",
+            readme.message,
+        )
+        assertEquals(
+            "!EmptyCatchBlock canary/scripts/\nEmptyCatchBlock\n",
+            verify("EmptyCatchBlock\n!EmptyCatchBlock canary/scripts/\n", listOf("Canary.kt", "scripts/b.gradle.kts")),
+        )
+    }
+
+    @Test
     fun aRuleWithNoFindingFailsAsDoesAnEmptyList() {
         assertThrows<GradleException> { verify("MagicNumber\n") }
         val empty = assertThrows<GradleException> { verify("# nothing\n") }

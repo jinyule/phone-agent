@@ -2,7 +2,10 @@
 # docs/design/engineering-baseline.md §2 starts relying on it. A rule followed by text needs a
 # finding whose message holds it: each method a rule forbids is listed on its own, so dropping
 # one from detekt.yml fails verifyDetektCanary. A line `!<rule> <path>` needs the rule to have no
-# finding in a file whose path holds <path>.
+# finding in a file whose path holds <path> as whole path segments. Such a line also fails when the
+# rule has no finding anywhere in the canary (a misspelt rule), or when no Kotlin file of the
+# canary has a path holding <path> (a misspelt path, or its file removed). It still passes when
+# that file is there but emptied of what the rule would report: keep the code in it.
 UndocumentedPublicClass
 UndocumentedPublicFunction
 UndocumentedPublicProperty

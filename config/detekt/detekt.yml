@@ -59,8 +59,8 @@ style:
   # two lists equal); it exempts only the app's AndroidSecureSettings and the $ classes compiled
   # from the same source file. A @Suppress silences this rule, not the gate. It reads the main,
   # debug and release sources of the app and of privileged, which is linked into the app and runs
-  # in its process. detekt
-  # reads only Kotlin: verifyKotlinOnly rejects any Java source under app/src and privileged/src.
+  # in its process. detekt reads only Kotlin: verifyKotlinOnly rejects any Java source under
+  # app/src and privileged/src.
   # Known gaps of both: the generic provider methods (insert, update, delete, bulkInsert,
   # applyBatch, on either), as a method's name cannot tell a settings URI from another provider's;
   # a call made by name at run time (reflection, JNI); and third-party libraries (ADR
