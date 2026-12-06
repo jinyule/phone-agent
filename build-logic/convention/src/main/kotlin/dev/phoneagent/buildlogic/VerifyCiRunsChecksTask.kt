@@ -149,25 +149,35 @@ internal class CiCommand(
 }
 
 /**
- * The `run:` commands of the steps of the jobs of a GitHub Actions workflow [text]; [CiCommand.gates]
- * for those of a job that [GATE_JOB]'s `needs:` names (`[a, b]`, `a`, or a list of `- a`). The
- * workflow is read by [YamlBlocks], which fails on what it does not read. Only a step's own `run`
- * key counts, not one under `env:` or `with:`, nor a `run:` line inside a block scalar. A step's
- * `run` is one command, all its lines together (a block may set `args=(…)` and then call
- * `./gradlew "${args[@]}"`); it runs a task it names unless it also leaves it out
+ * The Gradle commands of the steps of the jobs of a GitHub Actions workflow [text];
+ * [CiCommand.gates] for those of a job that [GATE_JOB]'s `needs:` names (`[a, b]`, `a`, or a list
+ * of `- a`). Fails without a job [GATE_JOB] that needs some job. The workflow is read by
+ * [YamlBlocks], which fails on what it does not read.
+ *
+ * A command is the `run` key of a step, not a key named run under `env:` or `with:`, nor a `run:`
+ * line inside a block scalar. It is one command with all its lines (a block may set `args=(…)` and
+ * then call `./gradlew "${args[@]}"`), and runs a task it names unless it also leaves it out
  * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]) and are split at
- * whitespace, quotes, parentheses, `=` and shell operators, so `args=(:a:b` gives `:a:b`. Fails
- * without a job [GATE_JOB] that needs some job.
+ * whitespace, quotes, parentheses, `=` and shell operators, so `args=(:a:b` gives `:a:b`. A step
+ * is left out when it has an `if:` or `continue-on-error:` key, or its job has
+ * `continue-on-error:`; when no word of its run calls `gradlew`; and when it passes `--dry-run` or
+ * `-m`, wherever in the block.
+ *
+ * What the words mean is not looked at further, so these still count as running a task they name:
+ * an `echo` or other command beside a gradlew call in the same block, `|| true`, a bare name in a
+ * command run under `-p`, `cd` or `working-directory:` (which selects one project's task, not every
+ * project's), and a `${{ }}` expression.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
     val jobs = (YamlBlocks(text).read() as? Map<*, *>)?.get("jobs") as? Map<*, *> ?: emptyMap<Any, Any>()
     val gate = jobs[GATE_JOB] as? Map<*, *> ?: throw GradleException("$CI_WORKFLOW: no job $GATE_JOB")
     val needs = needed(gate["needs"]).ifEmpty { throw GradleException("$CI_WORKFLOW: $GATE_JOB needs no job") }
     return jobs.flatMap { (name, job) ->
-        val steps = (job as? Map<*, *>)?.get("steps") as? List<*>
+        val steps = (job as? Map<*, *>)?.takeUnless { CONTINUE_ON_ERROR in it }?.get("steps") as? List<*>
         steps.orEmpty().mapNotNull { step ->
-            val run = (step as? Map<*, *>)?.get("run") as? String ?: return@mapNotNull null
-            command("$name", "$name" in needs, run)
+            val keys = step as? Map<*, *> ?: return@mapNotNull null
+            val run = keys["run"] as? String
+            if (run == null || NOT_ALWAYS_RUN.any { it in keys }) null else command("$name", "$name" in needs, run)
         }
     }
 }
@@ -188,12 +198,13 @@ private fun command(
     job: String,
     gates: Boolean,
     run: String,
-): CiCommand {
+): CiCommand? {
     val words =
         run
             .lines()
             .flatMap { it.replace(SHELL_COMMENT, "").split(WORD_BREAK) }
             .filter { it.isNotEmpty() }
+    if (words.none { it.endsWith("gradlew") } || words.any { it in DRY_RUN }) return null
     val names = mutableSetOf<String>()
     val excluded = mutableSetOf<String>()
     var exclude = false
@@ -366,3 +377,11 @@ private val WORD_BREAK = Regex("""[\s"'()=;&|<>]+""")
 
 /** Gradle's options whose value is a task it leaves out. */
 private val EXCLUDE_TASK = setOf("-x", "--exclude-task")
+
+/** Gradle's options that only list the tasks it would run. */
+private val DRY_RUN = setOf("-m", "--dry-run")
+
+private const val CONTINUE_ON_ERROR = "continue-on-error"
+
+/** A step's keys under which its run may be skipped or fail without failing the job. */
+private val NOT_ALWAYS_RUN = setOf("if", CONTINUE_ON_ERROR)

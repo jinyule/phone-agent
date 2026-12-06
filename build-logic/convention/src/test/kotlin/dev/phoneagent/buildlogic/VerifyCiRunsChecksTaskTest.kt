@@ -122,6 +122,37 @@ class VerifyCiRunsChecksTaskTest {
     }
 
     @Test
+    fun aStepThatMayNotRunOrMayFailUnnoticedRunsNothing() {
+        val steps =
+            listOf(
+                "      - if: false\n        run: ./gradlew :a:verifyDirect\n",
+                "      - name: x\n        if: github.event_name == 'push'\n        run: ./gradlew :a:verifyDirect\n",
+                "      - run: |\n          ./gradlew :a:verifyDirect\n        if: false\n",
+                "      - continue-on-error: true\n        run: ./gradlew :a:verifyDirect\n",
+            )
+        assertEquals(steps.map { listOf(":a:verifyDirect") }, steps.map { missing(gated(it)) })
+        val jobMayFail =
+            "jobs:\n  a:\n    continue-on-error: true\n    steps:\n" +
+                "      - run: ./gradlew verifyCiRunsChecks verifyDirect :a:koverVerify\n" +
+                "  $GATE_JOB:\n    needs: [a]\n"
+        assertEquals(TASKS.sorted(), missing(jobMayFail))
+    }
+
+    @Test
+    fun aRunThatCallsNoGradlewOrOnlyListsTasksRunsNothing() {
+        val steps =
+            listOf(
+                "      - run: echo skipping :a:verifyDirect\n",
+                "      - run: |\n          echo :a:verifyDirect\n          gradle :a:verifyDirect\n",
+                "      - run: ./gradlew --dry-run :a:verifyDirect\n",
+                "      - run: |\n          ./gradlew :a:verifyDirect -m\n",
+            )
+        assertEquals(steps.map { listOf(":a:verifyDirect") }, steps.map { missing(gated(it)) })
+        val gradlew = listOf("gradlew", "../gradlew", "bash ./gradlew").map { "      - run: $it :a:verifyDirect\n" }
+        assertEquals(gradlew.map { emptyList<String>() }, gradlew.map { missing(gated(it)) })
+    }
+
+    @Test
     fun aTaskNamedOnlyInAJobTheGateDoesNotNeedIsNotRunForTheGate() {
         val orphan = "  extra:\n    steps:\n      - run: ./gradlew :a:verifyDirect\n"
         assertEquals(
