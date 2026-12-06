@@ -9,6 +9,7 @@ import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -112,35 +113,54 @@ class SwipePressTest {
             assertEquals(made, outcome.went())
         }
 
-    /** A button in the row the swipes start on, taking clicks, under [start], [across] and not [below]. */
-    private fun remove(): AccessibilityNodeInfo = button("Remove", Rect(200, 450, 800, 550), viewId = "remove")
+    /**
+     * 120 cells to the right of [start], on the button of [buttonRow]: the last move before the up
+     * of a short swipe there, two thirds of the way, is past the slop of the button's name.
+     */
+    private val alongTheButton = Target.Point(600, 250)
+
+    /**
+     * A row holding a button that takes clicks unless it is disabled ([enabled]), under [start]
+     * and [alongTheButton] and not [below], and on the button its name, a text that takes no
+     * touch, under [start] only. Where nothing takes a touch, the name is what a touch at [start]
+     * lands on.
+     */
+    private fun buttonRow(enabled: Boolean): AccessibilityNodeInfo =
+        node("android.widget.LinearLayout", Rect(0, 400, 1000, 600)) {
+            viewIdResourceName = "$APP:id/row"
+        }.with(
+            node("android.widget.Button", Rect(200, 450, 800, 550)) {
+                viewIdResourceName = "$APP:id/remove"
+                isClickable = true
+                isEnabled = enabled
+            }.with(node("android.widget.TextView", Rect(460, 480, 490, 520)) { text = "Remove" }),
+        )
+
+    /**
+     * How [swipe] went, planned and judged on the row with its button taking clicks, once the
+     * button was disabled where it is: nothing on the display takes a touch at [start] then.
+     */
+    private suspend fun TestScope.onTheButtonDisabledSince(swipe: UiAction.Swipe): Pair<ActionOutcome.Status, Int> {
+        val port = mainPort(host)
+        host.show(buttonRow(enabled = true))
+        val planned = port.snapshot()
+        host.show(buttonRow(enabled = false))
+        host.gestures.clear()
+        return port.act(swipe, planned.id, planned.id).went()
+    }
 
     @Test
     fun aSwipeThatStaysOnAButtonItWentDownOnIsCheckedAsATapOnIt() =
         runTest {
-            val port = mainPort(host)
-            host.show(row(remove()))
-            val planned = port.snapshot()
-            host.show(row(remove()), extra = listOf(popup(otherButton())))
-            host.gestures.clear()
-
-            val outcome = port.act(UiAction.Swipe(start, across, 50), planned.id, planned.id)
-
-            assertEquals(stale(StaleReason.MOVED), outcome.went())
+            // It presses the button on the screen it was planned on, and only there: the button
+            // takes no touch now, so the swipe is checked and the touch would land elsewhere.
+            assertEquals(stale(StaleReason.MOVED), onTheButtonDisabledSince(UiAction.Swipe(start, alongTheButton, 50)))
         }
 
     @Test
     fun aSwipeThatMovesOffAButtonItWentDownOnIsMadeAsASwipe() =
         runTest {
-            val port = mainPort(host)
-            host.show(row(remove()))
-            val planned = port.snapshot()
-            host.show(row(remove()), extra = listOf(popup(otherButton())))
-            host.gestures.clear()
-
-            val outcome = port.act(UiAction.Swipe(start, below, 300), planned.id, planned.id)
-
-            assertEquals(made, outcome.went())
+            assertEquals(made, onTheButtonDisabledSince(UiAction.Swipe(start, below, 300)))
         }
 
     @Test
