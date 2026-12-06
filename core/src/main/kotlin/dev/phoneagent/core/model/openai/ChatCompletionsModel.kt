@@ -51,7 +51,7 @@ public class ChatCompletionsModel internal constructor(
         val post = env.post(endpoint, sent.headers, secret, body)
         return when (val exchange = env.exchange(post, redactor) { read(request, sent, it, redactor, onDelta) }) {
             is Exchange.Done -> exchange.value
-            is Exchange.Failed -> throw env.error(exchange.failure, false, redactor)
+            is Exchange.Failed -> throw env.error(exchange.failure, redactor)
         }
     }
 

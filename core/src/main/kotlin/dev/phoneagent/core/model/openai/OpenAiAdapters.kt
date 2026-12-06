@@ -387,16 +387,17 @@ internal class AdapterEnv(
         return builder.header("Accept", "text/event-stream")
     }
 
-    /** The [ModelError] for an HTTP failure; [redactor] masks what the body echoes. */
+    /**
+     * The [ModelError] for the HTTP failure of a request that is not a ChatGPT plan's (a plan
+     * request goes through [afterPlanFailure]); [redactor] masks what the body echoes.
+     */
     fun error(
         failure: HttpFailure,
-        plan: Boolean,
         redactor: Redactor,
     ): ModelError =
         ProviderErrors
             .fromHttp(
                 failure,
-                plan,
                 clock.epochMillis(),
                 redactor,
             ).also { record?.statuses?.put(it, failure.status) }

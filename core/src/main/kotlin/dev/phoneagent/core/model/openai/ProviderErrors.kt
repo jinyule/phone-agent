@@ -203,16 +203,15 @@ internal data class ProviderError(
  */
 internal object ProviderErrors {
     /**
-     * The error for an HTTP failure. [plan] = ChatGPT plan sign-in (see above); [redactor] masks
-     * the credentials the body may echo.
+     * The error for an HTTP failure of a request that is not a ChatGPT plan's (those go through
+     * [PlanErrors.fromHttp], which also says whether a fresh token may help); [redactor] masks the
+     * credentials the body may echo.
      */
     fun fromHttp(
         failure: HttpFailure,
-        plan: Boolean,
         nowMs: Long,
         redactor: Redactor,
     ): ModelError {
-        if (plan) return PlanErrors.fromHttp(failure, nowMs, redactor).error
         val error = ProviderError.parse(failure.body, redactor)
         return if (failure.status in Status.REDIRECTS) {
             redirect(failure, redactor)

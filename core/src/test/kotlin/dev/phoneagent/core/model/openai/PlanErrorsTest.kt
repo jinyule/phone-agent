@@ -85,7 +85,14 @@ class PlanErrorsTest {
         headers: Headers = headersOf(),
         plan: Boolean = true,
         redactor: Redactor = Redactor.SHAPES_ONLY,
-    ): ModelError = ProviderErrors.fromHttp(HttpFailure(status, headers, body), plan, Kit.NOW_MS, redactor)
+    ): ModelError {
+        val failure = HttpFailure(status, headers, body)
+        return if (plan) {
+            PlanErrors.fromHttp(failure, Kit.NOW_MS, redactor).error
+        } else {
+            ProviderErrors.fromHttp(failure, Kit.NOW_MS, redactor)
+        }
+    }
 
     /** What the table compares: the kind, whether a plain retry may help, and the param of a refused request. */
     private fun ModelError.shown(): String =

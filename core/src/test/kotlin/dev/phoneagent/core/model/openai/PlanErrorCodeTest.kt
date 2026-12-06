@@ -33,8 +33,14 @@ class PlanErrorCodeTest {
         status: Int,
         body: String,
         plan: Boolean = true,
-    ): ModelError =
-        ProviderErrors.fromHttp(HttpFailure(status, headersOf(), body), plan, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+    ): ModelError {
+        val failure = HttpFailure(status, headersOf(), body)
+        return if (plan) {
+            PlanErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY).error
+        } else {
+            ProviderErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+        }
+    }
 
     private fun stream(
         code: String?,

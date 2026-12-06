@@ -22,7 +22,14 @@ class ProviderErrorsTest {
         status: Int,
         body: String,
         plan: Boolean = false,
-    ): ModelError = ProviderErrors.fromHttp(HttpFailure(status, none, body), plan, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+    ): ModelError {
+        val failure = HttpFailure(status, none, body)
+        return if (plan) {
+            PlanErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY).error
+        } else {
+            ProviderErrors.fromHttp(failure, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+        }
+    }
 
     private fun openAi(
         message: String,
@@ -230,12 +237,11 @@ class ProviderErrorsTest {
         val error =
             ProviderErrors.fromHttp(
                 HttpFailure(429, headers, openAi("slow down")),
-                false,
                 Kit.NOW_MS,
                 Redactor.SHAPES_ONLY,
             )
         assertEquals(3000L, (error as ModelError.RateLimited).retryAfterMs)
-        val overloaded = ProviderErrors.fromHttp(HttpFailure(503, headers, ""), false, Kit.NOW_MS, Redactor.SHAPES_ONLY)
+        val overloaded = ProviderErrors.fromHttp(HttpFailure(503, headers, ""), Kit.NOW_MS, Redactor.SHAPES_ONLY)
         assertEquals(3000L, (overloaded as ModelError.Overloaded).retryAfterMs)
     }
 

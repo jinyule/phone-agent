@@ -90,7 +90,7 @@ public class ProviderProbe internal constructor(
             if (exchange is Exchange.Done) return parseListing(exchange.value, redactor, plan)
             val failure = (exchange as Exchange.Failed).failure
             if (failure.status in NO_LISTING && !plan) return null
-            if (!plan) throw env.error(failure, plan = false, redactor)
+            if (!plan) throw env.error(failure, redactor)
             // Classified first: only a refused token is worth a fresh one, and only once.
             sent = env.afterPlanFailure(profile.credential, sent, failure, redactor, refreshed)
             refreshed = true
