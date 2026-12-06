@@ -14,9 +14,14 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
+import dev.phoneagent.core.session.TurnStarted
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -180,6 +185,90 @@ class ToolServerTaskToolsTest {
         }
         val followed = TaskReport.decode(call(TaskTools.STATUS, """{"taskId":"run-1"}""").text())
         assertEquals(TaskReport.Stop.ERROR, followed.stopCause)
+    }
+
+    @Test(timeout = 60_000)
+    fun taskCancelOfAToolTaskWhoseOnlyRunEndedDoneReportsItDoneThoughItsFollowerShowedNoneOfIt() {
+        val session = FakeTask(id = RUN)
+        val run = session.run
+        session.append(TurnStarted(1), silently = true)
+        session.append(TurnEnded(1, TurnEndReason.COMPLETED), silently = true)
+        run.phase.value = Phase.Done
+        // The task ended at its idle deadline, with the run the controller took; its follower is behind.
+        val tracked = TrackedTask(RUN, session, commanded = false) { run }
+        tracked.ran(run)
+        slot.tracked = tracked
+
+        val told = cancelThenStatus()
+        assertEquals(TaskReport.State.DONE, told.first().state)
+        assertEquals(TaskReport.State.DONE, told.last().state)
+        followOnce(tracked)
+        assertEquals("as its follower shows it", listOf(status(), status()), told)
+    }
+
+    @Test(timeout = 60_000)
+    fun taskCancelOfAToolTaskWhoseResumedRunEndedIdleReportsItIdleNotTheStopOfTheRunBefore() {
+        val session = FakeTask(id = RUN)
+        val stopped = session.run
+        stopped.phase.value = Phase.Stopped(StopCause.USER)
+        val last = FakeRuntime(RUN)
+        session.append(TurnStarted(1), silently = true)
+        session.append(TurnEnded(1, TurnEndReason.STOPPED), silently = true)
+        session.append(TurnStarted(2), silently = true)
+        session.append(TurnEnded(2, TurnEndReason.LIMIT, "step limit 1 reached"), silently = true)
+        last.phase.value = Phase.Idle
+        // The run resumed for the calls queued ran out of steps; the controller shows the stop before it.
+        val tracked = TrackedTask(RUN, session, commanded = false) { last }
+        tracked.ran(stopped)
+        followOnce(tracked)
+        assertEquals(Phase.Stopped(StopCause.USER), tracked.phase.value)
+        slot.tracked = tracked
+
+        val told = cancelThenStatus()
+        assertEquals(TaskReport.State.IDLE, told.first().state)
+        assertEquals(null, told.first().stopCause)
+        assertEquals(TaskReport.State.IDLE, told.last().state)
+        tracked.ran(last)
+        followOnce(tracked)
+        assertEquals("as its follower shows it", listOf(status(), status()), told)
+    }
+
+    @Test(timeout = 60_000)
+    fun taskCancelOfAToolTaskWhoseToolEndedItsTurnReportsItDoneNotTheRunningItsFollowerShowed() {
+        val session = FakeTask(id = RUN)
+        val run = session.run
+        run.phase.value = Phase.Running(1, 2)
+        val tracked = TrackedTask(RUN, session, commanded = false) { run }
+        tracked.ran(run)
+        followOnce(tracked)
+        assertEquals(Phase.Running(1, 2), tracked.phase.value)
+        // A tool ended the turn (as handing it to the user does): the task is over; the follower is behind.
+        session.append(TurnStarted(1), silently = true)
+        session.append(TurnEnded(1, TurnEndReason.END_NOT_DONE, "交给用户"), silently = true)
+        run.phase.value = Phase.Done
+        slot.tracked = tracked
+
+        val told = cancelThenStatus()
+        assertEquals(TaskReport.State.DONE, told.first().state)
+        assertEquals("交给用户", told.first().answer)
+        assertEquals(TaskReport.State.DONE, told.last().state)
+        followOnce(tracked)
+        assertEquals("as its follower shows it", listOf(status(), status()), told)
+    }
+
+    /** `task_cancel` of [RUN], then `task_status` right after. */
+    private fun cancelThenStatus(): List<TaskReport> =
+        listOf(TaskReport.decode(call(TaskTools.CANCEL, """{"taskId":"run-1"}""").text()), status())
+
+    private fun status(): TaskReport = TaskReport.decode(call(TaskTools.STATUS, """{"taskId":"run-1"}""").text())
+
+    /** Lets [tracked]'s follower look once, as the controller's slot follows the task it shows. */
+    private fun followOnce(tracked: TrackedTask) {
+        runBlocking {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                tracked.follow(MutableStateFlow(TaskView()), MutableStateFlow(tracked))
+            }.cancel()
+        }
     }
 }
 

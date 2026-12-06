@@ -59,8 +59,9 @@ internal interface ExternalTasks {
     /**
      * The computer ends its task [id] (`task_cancel`): its run stops as for the user's stop, but
      * the task ends for good and the computer's calls are not refused for it. Returns once it
-     * ended, with the run it ended with, its last; also, doing nothing, for a task [id] that ended
-     * already while no task opened since. `null`, doing nothing, when [id] is none of those.
+     * ended, with the run it ended with, its last, once that run is where it ended (stopped, or its
+     * turn ended: done or idle); also, doing nothing, for a task [id] that ended already while no
+     * task opened since. `null`, doing nothing, when [id] is none of those.
      */
     suspend fun end(id: TaskId): TaskRuntime?
 }

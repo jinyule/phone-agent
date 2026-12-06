@@ -54,6 +54,12 @@ internal class TrackedTask(
     private var shownRun: TaskRuntime? = null
 
     /**
+     * The run the computer's tool task ended with ([cancel]), once where it ended is shown: no run
+     * of the task follows it and no turn of it starts again, so only a stop of it may follow.
+     */
+    private var endShown: TaskRuntime? = null
+
+    /**
      * The task's phase across its runs: its current run's; [Phase.Running] while a run is being
      * opened, and, for a task a command opens, until its first turn took it.
      */
@@ -66,11 +72,13 @@ internal class TrackedTask(
      * Stops the task's current run as the user's stop would ([StopCause.USER]) and returns once
      * it is [Phase.Stopped], which [phase] then is: only this task's run, so a task that took the
      * slot since is left alone. The computer's tool task ends instead ([ender]); this returns once
-     * it ended, [phase] then the [Phase.Stopped] of the run it ended with when that run stopped:
-     * that run is the task's current one from then on, whether or not the controller took it yet.
-     * When the server no longer has the task, the stop told is of the run that is the task's
-     * current one as it is told: one read of a run that a later run has replaced meanwhile is not
-     * told, [phase] then the later run's, as its follower shows.
+     * it ended, [phase] then where the run it ended with ended, as its follower shows it: its
+     * [Phase.Stopped], or [Phase.Done] or [Phase.Idle] when its turn ended first (its idle deadline,
+     * a tool ending the turn, its step limit). That run is the task's current one from then on,
+     * whether or not the controller took it yet. When the server no longer has the task, the stop
+     * told is of the run that is the task's current one as it is told: one read of a run that a
+     * later run has replaced meanwhile is not told, [phase] then the later run's, as its follower
+     * shows.
      */
     suspend fun cancel() {
         val end = ender
@@ -106,14 +114,17 @@ internal class TrackedTask(
 
     /**
      * The task ended with [last], its last run: [last] is its current run from now on, so a run
-     * before it that the controller has yet to take does not stand in for it; its stop is shown.
+     * before it that the controller has yet to take does not stand in for it; where it ended is
+     * shown ([Phase.Stopped], [Phase.Done] or [Phase.Idle]), unless a stop of it is already. Still
+     * running or waiting, it is shown as its follower shows it.
      */
     private fun endedWith(last: TaskRuntime) {
         synchronized(publishing) {
             runs.value = last
-            val stopped = last.phase.value as? Phase.Stopped ?: return
-            shownRun = last
-            shown.value = stopped
+            val phase = last.phase.value
+            if (phase is Phase.Running || phase is Phase.Waiting) return
+            publish(last, phase)
+            endShown = last
         }
     }
 
@@ -130,6 +141,23 @@ internal class TrackedTask(
             shownRun = run
             shown.value = phase
         }
+    }
+
+    /**
+     * Shows [phase] of [run], holding [publishing], unless it would put back an earlier phase of
+     * the run shown, told meanwhile ([cancel]) or read before: a run's stop is its last phase, and
+     * where the task's last run ended ([endShown]) is followed by a stop of it at most. Another
+     * run's phase (one before it) is not kept.
+     */
+    private fun publish(
+        run: TaskRuntime?,
+        phase: Phase,
+    ) {
+        val ended = run != null && run === endShown
+        val kept = shownRun === run && (shown.value is Phase.Stopped || (ended && phase !is Phase.Stopped))
+        if (kept) return
+        shownRun = run
+        shown.value = phase
     }
 
     /** [run] is the task's current run from now on. */
@@ -167,17 +195,11 @@ internal class TrackedTask(
                 phase !is Phase.Stopped && current && commanded && !taken -> OPENING
                 else -> phase
             }
-        // A stop told meanwhile ([cancel]) is not put back by a phase of the same run read before it:
-        // kept while it is that run's (a run's stop is its last phase). Another run's stop (one
-        // before it) is not kept. Nor is a phase of a run another one replaced meanwhile shown:
-        // the change of run calls for another refresh.
+        // A phase read before one told meanwhile is not put back ([publish]); nor is a phase of a run
+        // another one replaced meanwhile shown: the change of run calls for another refresh.
         synchronized(publishing) {
             if (runs.value !== run) return false
-            val kept = shown.value is Phase.Stopped && shownRun === run
-            if (!kept) {
-                shownRun = run
-                shown.value = next
-            }
+            publish(run, next)
         }
         return !current && (run == null || phase is Phase.Stopped)
     }

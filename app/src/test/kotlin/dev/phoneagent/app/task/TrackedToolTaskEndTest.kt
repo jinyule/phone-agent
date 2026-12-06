@@ -103,6 +103,76 @@ class TrackedToolTaskEndTest {
             follower.cancel()
         }
 
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that ends the task as it is read
+    @Test
+    fun aPhaseOfTheLastRunReadBeforeTheTaskEndedIsNotShownOverWhereTheRunEnded() =
+        runTest {
+            val last = tool.run
+            last.phase.value = Phase.Running(1, 1)
+            var armed = false
+            var cancelled: Phase? = null
+            val seen = mutableListOf<Phase>()
+            lateinit var task: TrackedTask
+            // The follower reads the run running; before it shows that, the run is done and the task ends with it.
+            val phase =
+                object : StateFlow<Phase> by last.phase {
+                    override val value: Phase
+                        get() {
+                            val read = last.phase.value
+                            if (armed) {
+                                armed = false
+                                last.phase.value = Phase.Done
+                                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    task.cancel()
+                                    cancelled = task.phase.value
+                                }
+                            }
+                            return read
+                        }
+                }
+            // The run as the controller has it, which is the one the server hands back.
+            val run =
+                object : TaskRuntime by last {
+                    override val phase = phase
+                }
+            task = TrackedTask(PC, tool, commanded = false) { run }
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                task.phase.collect { if (cancelled != null) seen += it }
+            }
+            task.ran(run)
+            val follower = following(task, MutableStateFlow(task))
+            assertEquals(Phase.Running(1, 1), task.phase.value)
+
+            armed = true
+            last.phase.value = Phase.Running(1, 2)
+            runCurrent()
+            assertEquals("the cancel returned done", Phase.Done, cancelled)
+            assertEquals("the phase read before it was not shown", emptyList<Phase>(), seen.filter { it != Phase.Done })
+            assertEquals(Phase.Done, task.phase.value)
+
+            last.phase.value = Phase.Stopped(StopCause.SHUTDOWN)
+            runCurrent()
+            assertEquals("a stop after it is shown", Phase.Stopped(StopCause.SHUTDOWN), task.phase.value)
+            follower.cancel()
+        }
+
+    @Test
+    fun aRunHandedBackStillRunningIsShownAsItsFollowerShowsItUpToWhereItEnds() =
+        runTest {
+            val last = tool.run
+            last.phase.value = Phase.Running(1, 2)
+            val task = TrackedTask(PC, tool, commanded = false) { last }
+            task.ran(last)
+            val follower = following(task, MutableStateFlow(task))
+
+            task.cancel()
+            assertEquals(Phase.Running(1, 2), task.phase.value)
+            last.phase.value = Phase.Idle
+            runCurrent()
+            assertEquals("where it ended, once it did", Phase.Idle, task.phase.value)
+            follower.cancel()
+        }
+
     /** [task] followed while [tracked] says so, with a view that never changes; the follow's job. */
     private fun TestScope.following(
         task: TrackedTask,
