@@ -29,8 +29,8 @@ import java.security.MessageDigest
  * Keys never reach logs, exception messages or `toString`: failures name the ref only.
  *
  * [directory] is resolved when a key is first read, written or listed, not when the store is made:
- * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status] and
- * [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
+ * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status],
+ * [readableAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
  */
 internal class CredentialStore(
     private val directory: Lazy<File>,
@@ -81,6 +81,22 @@ internal class CredentialStore(
                 CredentialStatus.UNREADABLE
             }
         }
+
+    /**
+     * Whether the key under [ref] can be read and [test] holds for it; decrypts it to find out and
+     * forgets it. A key that cannot be read is never tested.
+     */
+    fun readableAnd(
+        ref: SecretRef,
+        test: (String) -> Boolean,
+    ): Boolean {
+        val read = read(ref) as? Read.Key ?: return false
+        return try {
+            test(read.plain.toString(Charsets.UTF_8))
+        } finally {
+            read.plain.fill(0)
+        }
+    }
 
     /**
      * Deletes every stored key whose ref is not in [keep]: what a save interrupted between writing
@@ -142,18 +158,15 @@ internal class CredentialStore(
     private fun decoded(
         ref: SecretRef,
         bytes: ByteArray,
-    ): Read = CredentialFormat.decode(bytes)?.let { opened(it, ref) } ?: Read.Unreadable
-
-    private fun opened(
-        sealed: Sealed,
-        ref: SecretRef,
-    ): Read =
-        try {
+    ): Read {
+        val sealed = CredentialFormat.decode(bytes) ?: return Read.Unreadable
+        return try {
             Read.Key(cipher.open(sealed, aad(ref)))
         } catch (ignoredUnreadable: CipherUnreadable) {
             // Reported as a status; its class-only message adds nothing for the user.
             Read.Unreadable
         }
+    }
 
     private fun fileOf(ref: SecretRef): File = File(dir, sha256Hex(ref.value) + SUFFIX)
 

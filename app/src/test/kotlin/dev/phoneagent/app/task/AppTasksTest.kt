@@ -18,7 +18,10 @@ import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.ui.settings.settingsProblemText
 import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ScreenPort
@@ -92,6 +95,33 @@ class AppTasksTest {
         File(context.filesDir, ModelSettingsFile.NAME).writeText("{ not json")
         runBlocking { services.reload() }
         assertEquals(TaskProblem.NO_MODEL, problemOfStarting())
+    }
+
+    @Test
+    fun savedSettingsWithTheKeyInTheMainModelsNameStartNoTask() {
+        val ref = SecretRef("api-key/custom/saved")
+        // A port nothing listens on: if a task did start, its model would reach nobody.
+        val gateway = SettingsFixtures.gateway.copy(baseUrl = "http://127.0.0.1:1", credential = Credential.ApiKey(ref))
+        val main = ModelId("model-sk-test-not-a-real-key")
+        save(
+            SettingsFixtures.anthropic(
+                profile = gateway,
+                models = listOf(StoredModel(main, SettingsFixtures.verified.copy(contextTokens = 200_000))),
+                roles = mapOf(ModelRole.MAIN to RoleBinding(gateway.id, main)),
+            ),
+        )
+        services.credentials.put(ref, "sk-test-not-a-real-key")
+        assertEquals(TaskProblem.NO_MODEL, problemOfStarting())
+        val broken = services.state.value as SettingsState.Broken
+        assertEquals(SettingsProblemKind.KEY_IN_SETTINGS, broken.problem.kind)
+        val chinese = Configuration(context.resources.configuration).apply { setLocale(Locale.SIMPLIFIED_CHINESE) }
+        val shown =
+            listOf(context, context.createConfigurationContext(chinese)).map {
+                it.getString(settingsProblemText(broken.problem.kind))
+            }
+        assertEquals(listOf(true, true), listOf(shown[0].contains("API key"), shown[1].contains("API key")))
+        assertTrue(shown.toString(), shown.none { it.contains("sk-test") })
+        assertTrue(!sessions.exists() || sessions.list().isNullOrEmpty())
     }
 
     @Test

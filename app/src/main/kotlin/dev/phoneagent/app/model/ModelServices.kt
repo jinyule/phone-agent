@@ -9,10 +9,14 @@ import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.SettingsLoad
 import dev.phoneagent.app.model.settings.SettingsProblem
+import dev.phoneagent.app.model.settings.SettingsProblemKind
+import dev.phoneagent.app.model.settings.StoredProvider
 import dev.phoneagent.app.model.setup.ModelSetup
 import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.asSent
+import dev.phoneagent.app.model.setup.keyInFields
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -34,7 +38,10 @@ import java.io.IOException
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
  * when settings arrive without their keys). Keys nobody references are deleted only after the
  * settings loaded successfully: while the file is broken, nothing is saved or deleted until an
- * explicit [reset].
+ * explicit [reset]. Settings in which a provider's readable key is part of its address, a header
+ * or a model name ([keyInFields], as "test and save" checks a form) are broken too
+ * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
+ * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
  * [reload], [reset] and [testAndSave] hold one [lock] from start to end, the state they publish
  * included: a load can never delete a key that a save running beside it has just written, and
@@ -140,7 +147,12 @@ internal class ModelServices(
         return true
     }
 
-    private fun ready(settings: ModelSettings?): SettingsState.Ready {
+    private fun ready(settings: ModelSettings?): SettingsState {
+        val leaking = settings?.providers?.firstOrNull(::keyInSettings)
+        if (leaking != null) {
+            val where = "providers.${leaking.profile.id}"
+            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, where))
+        }
         credentials.retainOnly(settings?.refs().orEmpty())
         val keys =
             settings
@@ -153,6 +165,19 @@ internal class ModelServices(
                 }?.toMap()
                 .orEmpty()
         return SettingsState.Ready(settings, keys)
+    }
+
+    /**
+     * Whether [provider]'s key, when it can be read, is part of its address, a header or one of its
+     * models' names ([keyInFields]); every role names one of those models (checked on load).
+     */
+    private fun keyInSettings(provider: StoredProvider): Boolean {
+        val profile = provider.profile
+        val ref = (profile.credential as? Credential.ApiKey)?.secretRef ?: return false
+        val names = provider.models.map { it.id.value }
+        return credentials.readableAnd(ref) { stored ->
+            asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
+        }
     }
 
     companion object {

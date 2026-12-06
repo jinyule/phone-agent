@@ -42,6 +42,7 @@
     <string name="settings_problem_vision_without_images">看图模型不能接收图片。</string>
     <string name="settings_problem_main_context_too_small">主模型的上下文长度太小，没法执行任务。</string>
     <string name="settings_problem_context_below_server_threshold">有模型的上下文长度没有超过服务端压缩对话的阈值。</string>
+    <string name="settings_problem_key_in_settings">有服务商的 API key 出现在它的地址、请求头或模型名里。请重置，再重新设置这个服务商，这些地方不要填 key。</string>
 
     <!-- Model settings: form -->
     <string name="form_title">设置模型</string>

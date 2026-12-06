@@ -236,6 +236,13 @@ internal enum class SettingsProblemKind {
      * send ([serverContextFloor]): the adapter would refuse to make it.
      */
     CONTEXT_BELOW_SERVER_THRESHOLD,
+
+    /**
+     * A provider's stored key is part of its address, a header or one of its model names: text
+     * that its requests send and the settings show as it is. Written before the save checked it,
+     * or by hand; the key is not quoted anywhere.
+     */
+    KEY_IN_SETTINGS,
 }
 
 /** The protocols the app has adapters for. */

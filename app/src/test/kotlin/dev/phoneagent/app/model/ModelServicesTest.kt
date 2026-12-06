@@ -4,15 +4,20 @@ import dev.phoneagent.app.model.credential.CredentialStatus
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
+import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.settings.SettingsProblemKind
+import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.setup.AuthChoice
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelError
+import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -179,6 +184,59 @@ class ModelServicesTest {
         assertFalse(settingsFile.exists())
     }
 
+    /** Gateway settings whose key is [ref], with [main] as the only model, on [profile]. */
+    private fun gatewaySettings(
+        ref: SecretRef,
+        main: ModelId = ModelId("gateway-main"),
+        profile: ProviderProfile = SettingsFixtures.gateway,
+    ): ModelSettings {
+        val keyed = profile.copy(credential = Credential.ApiKey(ref))
+        return SettingsFixtures.anthropic(
+            profile = keyed,
+            models = listOf(StoredModel(main, SettingsFixtures.verified.copy(contextTokens = 200_000))),
+            roles = mapOf(ModelRole.MAIN to RoleBinding(keyed.id, main)),
+        )
+    }
+
+    @Test
+    fun savedSettingsWithTheKeyInAModelNameTheAddressOrAHeaderAreBrokenAndKeepTheirKeys() {
+        val ref = SecretRef("api-key/custom/saved")
+        val gateway = SettingsFixtures.gateway
+        val files =
+            mapOf(
+                "model" to gatewaySettings(ref, main = ModelId("model-$KEY")),
+                "address" to gatewaySettings(ref, profile = gateway.copy(baseUrl = "${gateway.baseUrl}/$KEY")),
+                "header" to gatewaySettings(ref, profile = gateway.copy(headers = mapOf("X-Team" to "team-$KEY"))),
+            )
+        services.credentials.put(ref, KEY)
+        services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
+        val seen =
+            files.mapValues { (_, settings) ->
+                write(settings)
+                listOf(reload(), keyDir.listFiles()!!.size)
+            }
+        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers.custom"))
+        assertEquals(files.mapValues { listOf(broken, 2) }, seen)
+        write(gatewaySettings(ref))
+        assertEquals(
+            SettingsState.Ready(gatewaySettings(ref), mapOf(gateway.id to CredentialStatus.PRESENT)),
+            reload(),
+        )
+    }
+
+    @Test
+    fun aKeyThatCannotBeReadIsNotComparedAndOnlyAskedForAgain() {
+        val ref = SecretRef("api-key/custom/saved")
+        val settings = gatewaySettings(ref, main = ModelId("model-$KEY"))
+        write(settings)
+        services.credentials.put(ref, KEY)
+        cipher.forget()
+        assertEquals(
+            SettingsState.Ready(settings, mapOf(SettingsFixtures.gateway.id to CredentialStatus.UNREADABLE)),
+            reload(),
+        )
+    }
+
     @Test
     fun aResetThatCannotListTheKeysSaysKeysAreLeft() {
         services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
@@ -339,3 +397,5 @@ class ModelServicesTest {
         assertEquals(CredentialStatus.MISSING, services.credentials.status(orphan))
     }
 }
+
+private const val KEY = "sk-test-not-a-real-key"
