@@ -38,13 +38,15 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the process and the CPU up while the phone's own task has work ([TaskView.busy], a task
- * the chat opened; a computer's task is the server's service's, `ToolServerService`): a foreground
+ * the chat opened; a computer's task, one it started with `task_run` too, also while it opens, is
+ * the server's service's, `ToolServerService`): a foreground
  * service of type `specialUse` (an agent operating the phone for the user fits no other type) with
  * a notification that says what the task does, opens the chat and offers Stop, and a partial wake
  * lock.
  *
  * The chat starts it ([start]) right after it hands a command to [Tasks]; it stops itself once
- * the task has no work, or a computer's task has taken the slot. A [ACTION_STOP] start stops the
+ * the task has no work, or a computer's task has taken the slot (or is being opened in it). A
+ * [ACTION_STOP] start stops the
  * task's run ([TaskController.stop]) while the phone's task has work, and does nothing otherwise.
  * Should the system destroy it while it holds the phone's work (it saw that work and has not
  * stopped itself since), the run stops as a shutdown. An instance that stopped itself stops nothing
@@ -263,9 +265,12 @@ class TaskService : Service() {
 }
 
 /**
- * Whether the phone's own task has work: what [TaskService] runs for. A command the phone queued or
- * handed while a computer's task is still shown (the phone taking the slot back) is the phone's
- * work, though the view still shows the computer's task.
+ * Whether the phone's own task has work: what [TaskService] runs for. A task the chat opened has
+ * work as [TaskView.busy] says (its opening and its commands on the way included). Of a computer's
+ * task, only a command the phone queued is the phone's work (the phone taking the slot back),
+ * though the view still shows the computer's task: the opening of a task the computer started and
+ * its command handed are the computer's, and a command of the phone's is handed only once the
+ * computer's task has been left for a task of the chat's.
  */
 private val TaskView.phonesWork: Boolean
-    get() = starting || queued > 0 || handed > 0 || (busy && origin == TaskOrigin.CHAT)
+    get() = (origin == TaskOrigin.CHAT && busy) || queued > 0
