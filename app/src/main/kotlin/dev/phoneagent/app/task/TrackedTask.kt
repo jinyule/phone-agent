@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.update
 import java.io.IOException
 
 /** What a task shows while a run of it is being opened, or its command is not yet in a turn. */
@@ -43,6 +42,16 @@ internal class TrackedTask(
     private val shown = MutableStateFlow(OPENING)
 
     /**
+     * Held while [shown] and [shownRun] change together, which never suspends: a stop is told with
+     * the run it is of, not told apart by its object (a run's stop may equal the one before it, and
+     * [shown] keeps the earlier of two equal values).
+     */
+    private val publishing = Any()
+
+    /** The run whose phase [shown] holds; `null` while it holds none (a run being opened). */
+    private var shownRun: TaskRuntime? = null
+
+    /**
      * The task's phase across its runs: its current run's; [Phase.Running] while a run is being
      * opened, and, for a task a command opens, until its first turn took it.
      */
@@ -62,18 +71,19 @@ internal class TrackedTask(
         if (end != null) {
             end()
             // Told at once, not once the follower gets to it, as below.
-            runs.value
+            val latest = runs.value
+            latest
                 ?.phase
                 ?.value
                 ?.takeIf { it is Phase.Stopped }
-                ?.let { stopped -> shown.value = stopped }
+                ?.let { stopped -> show(latest, stopped) }
             return
         }
         val run = runs.value ?: return
         if (run.phase.value !is Phase.Stopped) run.stop(StopCause.USER)
         val stopped = run.phase.first { it is Phase.Stopped }
         // Told at once, not once the follower gets to it: a report read right after shows the stop.
-        if (runs.value === run) shown.value = stopped
+        if (runs.value === run) show(run, stopped)
     }
 
     /**
@@ -81,7 +91,18 @@ internal class TrackedTask(
      * not a run being opened.
      */
     fun unfollowed(stopped: Phase.Stopped) {
-        shown.value = stopped
+        show(runs.value, stopped)
+    }
+
+    /** Shows [phase], of [run]. */
+    private fun show(
+        run: TaskRuntime?,
+        phase: Phase,
+    ) {
+        synchronized(publishing) {
+            shownRun = run
+            shown.value = phase
+        }
     }
 
     /** [run] is the task's current run from now on. */
@@ -120,9 +141,15 @@ internal class TrackedTask(
                 else -> phase
             }
         // A stop told meanwhile ([cancel]) is not put back by a phase of the same run read before it:
-        // kept while it is that run's stop, the very phase the run holds. Another run's stop (one
+        // kept while it is that run's (a run's stop is its last phase). Another run's stop (one
         // before it) is not kept.
-        shown.update { now -> if (now is Phase.Stopped && now === run?.phase?.value) now else next }
+        synchronized(publishing) {
+            val kept = shown.value is Phase.Stopped && shownRun === run
+            if (!kept) {
+                shownRun = run
+                shown.value = next
+            }
+        }
         return !current && (run == null || phase is Phase.Stopped)
     }
 }

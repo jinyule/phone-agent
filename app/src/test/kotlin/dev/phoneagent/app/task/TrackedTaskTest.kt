@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -371,6 +372,108 @@ class TrackedTaskTest {
             next.phase.value = Phase.Stopped(StopCause.SHUTDOWN)
             runCurrent()
             assertEquals("the next run's own stop", Phase.Stopped(StopCause.SHUTDOWN), task.phase.value)
+        }
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that cancels as it is read
+    @Test
+    fun aStopEqualToTheRunBeforesIsNotPutBackByAPhaseReadBeforeIt() =
+        runTest {
+            val first = computer.run
+            val firstStop = Phase.Stopped(StopCause.USER)
+            first.phase.value = firstStop
+            val task = TrackedTask(RUN, computer, commanded = false).also { it.ran(first) }
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
+            }
+            runCurrent()
+            assertSame(firstStop, task.phase.value)
+
+            // The next run runs; the follower reads that, and before it shows it, the run stops for
+            // the user as the first one did, and the cancel returns.
+            val next = FakeRuntime(RUN)
+            next.phase.value = Phase.Running(2, 1)
+            val nextStop = Phase.Stopped(StopCause.USER)
+            var reads = 0
+            var cancelled: Phase? = null
+            val seen = mutableListOf<Phase>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                task.phase.collect { if (cancelled != null) seen += it }
+            }
+            val phase =
+                object : StateFlow<Phase> by next.phase {
+                    override val value: Phase
+                        get() {
+                            val read = next.phase.value
+                            if (++reads == 1) {
+                                next.phase.value = nextStop
+                                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    task.cancel()
+                                    cancelled = task.phase.value
+                                }
+                            }
+                            return read
+                        }
+                }
+            task.ran(
+                object : TaskRuntime by next {
+                    override val phase: StateFlow<Phase> = phase
+                },
+            )
+            runCurrent()
+
+            assertEquals("the cancel returned stopped", nextStop, cancelled)
+            assertEquals("nothing after it put the run back", emptyList<Phase>(), seen.filter { it != nextStop })
+            assertEquals(nextStop, task.phase.value)
+        }
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that ends the task as it is read
+    @Test
+    fun theToolTasksStopEqualToTheRunBeforesIsNotPutBackByAPhaseReadBeforeIt() =
+        runTest {
+            val first = tool.run
+            val firstStop = Phase.Stopped(StopCause.USER)
+            first.phase.value = firstStop
+            val second = FakeRuntime(PC)
+            second.phase.value = Phase.Running(2, 1)
+            val secondStop = Phase.Stopped(StopCause.USER)
+            var current = first
+            val task = TrackedTask(PC, tool, commanded = false) { current.phase.value = secondStop }
+            task.ran(first)
+            task.cancel()
+            assertEquals(firstStop, task.phase.value)
+            current = second
+
+            var cancelled: Phase? = null
+            var armed = true
+            // The follower reads the second run running; before it shows it, the task ends.
+            val phase =
+                object : StateFlow<Phase> by second.phase {
+                    override val value: Phase
+                        get() {
+                            val read = second.phase.value
+                            if (armed) {
+                                armed = false
+                                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    task.cancel()
+                                    cancelled = task.phase.value
+                                }
+                            }
+                            return read
+                        }
+                }
+            task.ran(
+                object : TaskRuntime by second {
+                    override val phase = phase
+                },
+            )
+            val following =
+                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
+                }
+
+            assertEquals("the cancel returned stopped", secondStop, cancelled)
+            assertEquals("the phase read before it did not put it back", secondStop, task.phase.value)
+            following.cancel()
         }
 
     /** [task] followed while [tracked] says so, with a view that never changes; the follow's job. */
