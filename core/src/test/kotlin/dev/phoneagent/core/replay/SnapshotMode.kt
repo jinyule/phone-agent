@@ -134,7 +134,7 @@ enum class SnapshotMode(
 private fun fixtureNameChar(char: Char): Boolean = char in 'a'..'z' || char in '0'..'9'
 
 /**
- * A live session to import in record mode instead of the authored scenarios (WP11 design §7.2).
+ * A live session to import in record mode instead of the authored scenarios.
  *
  * @property session the directory pulled from the phone ([LiveLogSource.load]).
  * @property name the fixture directory to record it into.

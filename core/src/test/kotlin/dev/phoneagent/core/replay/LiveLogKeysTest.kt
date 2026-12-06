@@ -16,13 +16,13 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * The run's keys and the live import (WP11 design §7.2). `live.json` must be as
- * [LiveManifest.encode] writes it, so a key spelled with an escape JSON does not need is refused
- * there: the key check reads the raw texts, in the three spellings of [Credentials.redact], and
- * those are all the spellings a canonical file can give a value. After recording, every text file
- * of the staged fixture is scanned too, so a key that got past the import is not installed. The
- * recorder's checks are not a second copy of the import's: a value the run on the JVM makes (its
- * session id) can be the key, and only the recording holds it.
+ * The run's keys and the live import. `live.json` must be as [LiveManifest.encode] writes it, so a
+ * key spelled with an escape JSON does not need is refused there: the key check reads the raw
+ * texts, in the three spellings of [Credentials.redact], and those are all the spellings a
+ * canonical file can give a value. After recording, every text file of the staged fixture is
+ * scanned too, so a key that got past the import is not installed. The recorder's checks are not a
+ * second copy of the import's: a value the run on the JVM makes (its session id) can be the key,
+ * and only the recording holds it.
  */
 class LiveLogKeysTest {
     @TempDir
@@ -55,7 +55,7 @@ class LiveLogKeysTest {
 
     @Test
     fun `a key spelled with an escape JSON does not need is refused, and only where is named`() {
-        // fix05 a2-r1 K1 (three fields) and Codex a2-r1's decoded key (the whole description).
+        // The key can be part of the description, the whole description, or a device field.
         val cells =
             mapOf<String, (LiveManifest) -> LiveManifest>(
                 "description" to { it.copy(description = "run with $MARK") },
@@ -80,7 +80,7 @@ class LiveLogKeysTest {
 
     @Test
     fun `a key with a quote and a backslash is refused in each spelling in both files`() {
-        // Codex a2-r1: each spelling Credentials.redact counts, appended to each file the import reads.
+        // Each spelling Credentials.redact counts, appended to each file the import reads.
         val key = "synthetic-only:${QUOTE}${BS}sample"
         val spellings = listOf(key, escaped(key), escaped(escaped(key)))
         for (file in listOf(LiveLogSource.MANIFEST, ReplayFiles.SESSION)) {
@@ -150,9 +150,9 @@ class LiveLogKeysTest {
 
     @Test
     fun `a key equal to a value the recording makes is refused by the recorder`() {
-        // Codex a2-r1 S3: the phone's session has its own id, and the key is the id the run on the
-        // JVM gives its session. The import finds no key; the recording has it, and is not
-        // installed. The recorder's key check is no second copy of the import's.
+        // The phone's session has its own id, and the key is the id the run on the JVM gives its
+        // session. The import finds no key; the recording has it, and is not installed. The
+        // recorder's key check is no second copy of the import's.
         val key = ReplayHarness.SESSION.value
         val dir = pulledFixture(temp, observeTap, session = { it.replace(key, "synthetic-source-session") })
         val source = LiveLogSource.load(dir, NAME, listOf(key), SAME_BUILD, unclassified = emptyList())

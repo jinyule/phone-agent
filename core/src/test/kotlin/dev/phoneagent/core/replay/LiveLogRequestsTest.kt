@@ -59,12 +59,11 @@ import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The requests a live import reads off the phone's log (WP11 design §7.2). The phone writes
- * `request/header` and flushes before it calls the model, so a request that got nothing back
- * leaves the same log whether it went out or not. A step or a log that ends on such a request,
- * and an attempt a steer cut off before anything came back (the next attempt's number skips it),
- * are refused when loaded, with one fixed reason; a stop once the attempt has a non-empty text
- * prefix the log can hold is imported.
+ * The requests a live import reads off the phone's log. The phone writes `request/header` and
+ * flushes before it calls the model, so a request that got nothing back leaves the same log whether
+ * it went out or not. A step or a log that ends on such a request, and an attempt a steer cut off
+ * before anything came back (the next attempt's number skips it), are refused when loaded, with one
+ * fixed reason; a stop once the attempt has a non-empty text prefix the log can hold is imported.
  * The logs of the first tests are written by the product's loop with a fake model.
  */
 @Timeout(60)
@@ -217,7 +216,7 @@ class LiveLogRequestsTest {
 
     @Test
     fun `steer-mid-reply without its prefix is refused`() {
-        // fix05 R1: the steer came before the first delta, so no interrupted reply is logged.
+        // The steer came before the first delta, so no interrupted reply is logged.
         val dropped = 10L
         val log =
             SessionCodec().read(
@@ -579,8 +578,8 @@ class LiveLogRequestsTest {
 
     @Test
     fun `each request is derived with the latest request header`() {
-        // fix05 a2-r1 N1: taking the first header went unseen, every fixture has one. Two steps,
-        // the second with a header of another level: the product asks for each level in turn.
+        // Every fixture has one header, so taking the first would pass them all. Two steps, the
+        // second with a header of another level: the product asks for each level in turn.
         val low = header.copy(reasoning = ReasoningLevel.LOW)
         val high = header.copy(reasoning = ReasoningLevel.HIGH)
         val records = stepWith(low, reply(1), *nextStep, high, reply(1), *done(2))

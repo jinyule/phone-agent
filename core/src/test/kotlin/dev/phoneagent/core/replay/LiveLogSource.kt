@@ -56,7 +56,7 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 
-/** The task pool a live run's task is from (WP11 design §2.1). Only the tuning pool is imported (§7.1). */
+/** The task pool a live run's task is from. Only the tuning pool is imported. */
 @Serializable
 enum class LivePool {
     @SerialName("tuning")
@@ -66,7 +66,7 @@ enum class LivePool {
     HELDOUT,
 }
 
-/** How the eval drove a live run (WP11 design §5.1, §5.2). Only mode B's phone log is imported (§7.1). */
+/** How the eval drove a live run. Only mode B's phone log is imported. */
 @Serializable
 enum class LiveMode {
     /** The computer runs the loop; the phone executes its tools over MCP. */
@@ -77,14 +77,14 @@ enum class LiveMode {
 }
 
 /**
- * `live.json`, put next to the pulled `session.jsonl` by whoever pulled it (WP11 C): what a live
- * fixture's `scenario.json` needs that the phone's log does not say. It must be as [encode] writes
- * it, byte for byte: `Json { prettyPrint = true; encodeDefaults = true }` (four-space indents,
- * every field in declaration order, defaults too, a string escaped only where JSON requires it),
- * then one line break. Anything else fails the import at its first difference: an escape JSON
- * does not need (a key spelled with JSON's unicode escapes would pass the key check, which reads
- * the raw text, and decode to the key), a duplicate or missing field, another layout. An unknown
- * field or a value out of range fails the decoding before that.
+ * `live.json`, put next to the pulled `session.jsonl` by whoever pulled it: what a live fixture's
+ * `scenario.json` needs that the phone's log does not say. It must be as [encode] writes it, byte
+ * for byte: `Json { prettyPrint = true; encodeDefaults = true }` (four-space indents, every field
+ * in declaration order, defaults too, a string escaped only where JSON requires it), then one line
+ * break. Anything else fails the import at its first difference: an escape JSON does not need (a
+ * key spelled with JSON's unicode escapes would pass the key check, which reads the raw text, and
+ * decode to the key), a duplicate or missing field, another layout. An unknown field or a value out
+ * of range fails the decoding before that.
  *
  * @property format layout version of this file, [FORMAT].
  * @property pool the pool of the run's task; a held-out task is refused.
@@ -92,7 +92,7 @@ enum class LiveMode {
  * @property emulator whether the run was on an emulator; a real device is refused, its screens may
  *   show the owner's data.
  * @property description what the fixture shows, for reviewers: what it brings that the authored
- *   fixtures do not (WP11 design §7.4).
+ *   fixtures do not.
  * @property commit the full git commit the phone's APK was built from, a SHA-1 in 40 lowercase hex
  *   digits ([FULL_COMMIT]); `scenario.json` keeps it. The import refuses unless `core/src/main`
  *   is the same in it as in this checkout, which the `phoneagent.session-replay` convention finds
@@ -150,11 +150,11 @@ data class LiveManifest(
 }
 
 /**
- * A session a real model ran on an emulator in the eval's mode B, imported from the phone's log
- * (WP11 design §7.2): record mode runs it again on the JVM with the log's model replies, device
- * reads and outcomes and user side, as a replay takes them from a fixture; the model's
- * capabilities, the assembly and the device come from `live.json` ([LiveManifest]). The recording
- * must come out as the log normalized ([expected]), or it is not installed. Made by [load].
+ * A session a real model ran on an emulator in the eval's mode B, imported from the phone's log:
+ * record mode runs it again on the JVM with the log's model replies, device reads and outcomes and
+ * user side, as a replay takes them from a fixture; the model's capabilities, the assembly and the
+ * device come from `live.json` ([LiveManifest]). The recording must come out as the log normalized
+ * ([expected]), or it is not installed. Made by [load].
  */
 @Suppress("LongParameterList") // One private constructor, called once by load with every argument named.
 class LiveLogSource private constructor(
@@ -191,7 +191,7 @@ class LiveLogSource private constructor(
         /** How every refusal of [load] starts. */
         const val NOT_IMPORTED: String = "not imported"
 
-        /** The environment variable with the run's key (WP11 design §5.4). */
+        /** The environment variable with the run's key. */
         const val KEY_VARIABLE: String = "PA_EVAL_API_KEY"
 
         /** What an import directory may hold: the manifest, the log and, if it has frames, `blobs/`. */
