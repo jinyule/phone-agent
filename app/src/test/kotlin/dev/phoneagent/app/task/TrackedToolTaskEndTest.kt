@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -65,6 +66,10 @@ class TrackedToolTaskEndTest {
             val task = TrackedTask(PC, tool, commanded = false) { last }
             var armed = false
             var cancelled: Phase? = null
+            val seen = mutableListOf<Phase>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                task.phase.collect { if (cancelled != null) seen += it }
+            }
             // The follower reads the first run's phase; before it shows it, the task ends with the last run.
             val phase =
                 object : StateFlow<Phase> by first.phase {
@@ -93,7 +98,8 @@ class TrackedToolTaskEndTest {
             first.phase.value = Phase.Running(1, 2)
             runCurrent()
             assertEquals("the cancel returned stopped", lastStop, cancelled)
-            assertEquals("the phase read before it was not shown", lastStop, task.phase.value)
+            assertEquals("the phase read before it was not shown", emptyList<Phase>(), seen.filter { it != lastStop })
+            assertEquals(lastStop, task.phase.value)
             follower.cancel()
         }
 
