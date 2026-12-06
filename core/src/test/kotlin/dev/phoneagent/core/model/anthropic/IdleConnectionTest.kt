@@ -54,11 +54,12 @@ class IdleConnectionTest {
         val closed = Semaphore(0)
         val requests = AtomicInteger()
         val base = "http://127.0.0.1:${listener.localPort}"
-        private val acceptor = thread(name = "closing-server", isDaemon = true) { serve() }
 
         /** The connection being answered; [close] closes it, or [serve] does on seeing the listener closed. */
         @Volatile
         private var current: Socket? = null
+
+        private val acceptor = thread(name = "closing-server", isDaemon = true) { serve() }
 
         private fun serve() {
             while (serveOne()) closed.release()
