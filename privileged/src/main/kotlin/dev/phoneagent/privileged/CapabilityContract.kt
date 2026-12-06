@@ -103,6 +103,32 @@ public object GrantResult {
 }
 
 /**
+ * Result of `IPrivilegedCore.setAudioMuted` (protocol 17; before, a boolean that was true only for
+ * [DONE]): what the mute or unmute did to the package's `PLAY_AUDIO` app-op, as the helper read it
+ * back after the command, whatever the command's exit status said.
+ */
+public object MuteResult {
+    /** The mode read back is the one written; for an unmute, also when this helper had nothing to restore. */
+    public const val DONE: Int = 0
+
+    /**
+     * Nothing changed and the helper knows why: not an installed package, the mode before could not
+     * be recorded, a mute once the helper has begun to shut down, or a command that failed with the
+     * mode read back as before.
+     */
+    public const val NOT_DONE: Int = 1
+
+    /**
+     * The command reported success, but the mode read back is still the one before: the system
+     * dropped the write (a vivo phone does so for the shell user's `PLAY_AUDIO` writes).
+     */
+    public const val IGNORED: Int = 2
+
+    /** The mode could not be read back, or it is neither the one written nor the one before. */
+    public const val UNCERTAIN: Int = 3
+}
+
+/**
  * `TaskOnTop.state`, the answer of `IPrivilegedCore.taskOnTop` (protocol 11). The hand-out reads
  * the task it moves and the packages that go with it from one answer, so that both come from the
  * same read of the task list.

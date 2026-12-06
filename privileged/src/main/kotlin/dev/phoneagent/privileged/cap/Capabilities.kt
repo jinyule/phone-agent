@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Surface
 import dev.phoneagent.privileged.DisplayResult
 import dev.phoneagent.privileged.GrantResult
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.PrivilegedError
 import dev.phoneagent.privileged.StartResult
 import dev.phoneagent.privileged.TaskOnTop
@@ -67,10 +68,11 @@ internal interface InputCaps {
 
 /** App-wide changes: muting an app, granting the app its one permission. */
 internal interface SystemCaps {
+    /** What the mute or unmute did, a [MuteResult]. */
     fun setAudioMuted(
         pkg: String?,
         muted: Boolean,
-    ): Boolean
+    ): Int
 
     fun grantSelf(permission: String?): Int
 }
@@ -203,11 +205,10 @@ internal class AndroidCapabilities(
 
     override val system: SystemCaps =
         object : SystemCaps {
-            // True only when the mode was read back as written: dropped, failed and unread writes are all false.
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean = ops.setAudioMuted(pkg, muted) == MuteOutcome.DONE
+            ): Int = ops.setAudioMuted(pkg, muted).result
 
             override fun grantSelf(permission: String?): Int = ops.grantSelf(permission)
         }
@@ -367,7 +368,7 @@ internal class NoCapabilities(
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean = false
+            ): Int = MuteResult.NOT_DONE
 
             override fun grantSelf(permission: String?): Int = GrantResult.FAILED
         }

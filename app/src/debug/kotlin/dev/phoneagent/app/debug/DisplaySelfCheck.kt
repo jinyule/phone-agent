@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import dev.phoneagent.privileged.ArrivalKeys
 import dev.phoneagent.privileged.GrantResult
 import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.ProbeKeys
 import dev.phoneagent.privileged.StartResult
 import dev.phoneagent.privileged.TopTaskState
@@ -155,8 +156,10 @@ internal class DisplaySelfCheck(
     }
 
     private fun audioAndGrants() {
-        steps.check("setAudioMuted(true)", core.setAudioMuted(SETTINGS_PACKAGE, true))
-        steps.check("setAudioMuted(false)", core.setAudioMuted(SETTINGS_PACKAGE, false))
+        val muted = core.setAudioMuted(SETTINGS_PACKAGE, true)
+        steps.check("setAudioMuted(true)", muted == MuteResult.DONE, "MuteResult $muted")
+        val unmuted = core.setAudioMuted(SETTINGS_PACKAGE, false)
+        steps.check("setAudioMuted(false)", unmuted == MuteResult.DONE, "MuteResult $unmuted")
         val granted = core.grantSelf(WRITE_SECURE_SETTINGS)
         steps.check("grantSelf(WRITE_SECURE_SETTINGS)", granted == GrantResult.GRANTED, "GrantResult $granted")
         val refused = core.grantSelf("android.permission.READ_SMS")

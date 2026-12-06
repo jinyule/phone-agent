@@ -3,6 +3,7 @@ package dev.phoneagent.privileged.cap
 import android.content.Intent
 import android.os.Bundle
 import android.view.Surface
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.TaskOnTop
 
 /** Records what [dev.phoneagent.privileged.helper.PrivilegedCore] delegates, and what to answer. */
@@ -15,7 +16,7 @@ internal class FakeCapabilities : Capabilities {
     var moveResult = true
     var strokeResult = true
     var keyResult = true
-    var muteResult = true
+    var muteResult = MuteResult.IGNORED
     var grantResult = 0
     var arrivalsResult: Bundle = Bundle()
     var displayIdResult = 42
@@ -116,7 +117,7 @@ internal class FakeCapabilities : Capabilities {
             override fun setAudioMuted(
                 pkg: String?,
                 muted: Boolean,
-            ): Boolean {
+            ): Int {
                 record("setAudioMuted($pkg, $muted)")
                 return muteResult
             }

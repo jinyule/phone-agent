@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.RemoteException
 import android.view.Surface
 import dev.phoneagent.privileged.IPrivilegedCore
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.ProbeKeys
 import java.io.IOException
 
@@ -256,14 +257,19 @@ internal class AidlHelperCore(
     ): Boolean = call("injectKey") { core.injectKey(displayId, keyCode) }
 
     /**
-     * The helper answers true only for [MuteAnswer.DONE]; its false covers every other answer, so it
-     * is [MuteAnswer.UNCERTAIN], the one that assumes nothing.
+     * The helper's [MuteResult] as the [MuteAnswer] it names; a number this app does not know is
+     * [MuteAnswer.UNCERTAIN], the one that assumes nothing.
      */
     override fun setAudioMuted(
         packageName: String,
         muted: Boolean,
     ): MuteAnswer =
-        if (call("setAudioMuted") { core.setAudioMuted(packageName, muted) }) MuteAnswer.DONE else MuteAnswer.UNCERTAIN
+        when (call("setAudioMuted") { core.setAudioMuted(packageName, muted) }) {
+            MuteResult.DONE -> MuteAnswer.DONE
+            MuteResult.NOT_DONE -> MuteAnswer.NOT_DONE
+            MuteResult.IGNORED -> MuteAnswer.IGNORED
+            else -> MuteAnswer.UNCERTAIN
+        }
 
     private companion object {
         /** `UserHandle.USER_CURRENT`; the helper takes it as its own user. */

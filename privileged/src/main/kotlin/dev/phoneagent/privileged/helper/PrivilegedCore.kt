@@ -134,7 +134,7 @@ internal class PrivilegedCore(
     override fun setAudioMuted(
         pkg: String?,
         muted: Boolean,
-    ): Boolean = capabilities.system.setAudioMuted(pkg, muted)
+    ): Int = capabilities.system.setAudioMuted(pkg, muted)
 
     override fun grantSelf(permission: String?): Int = capabilities.system.grantSelf(permission)
 

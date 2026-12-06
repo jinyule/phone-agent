@@ -1,10 +1,10 @@
 package dev.phoneagent.privileged.cap
 
 import android.content.Intent
+import dev.phoneagent.privileged.MuteResult
 import dev.phoneagent.privileged.StartResult
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,15 +44,15 @@ class SystemOpsTest {
         val refused =
             listOf("10123", "u0a123", "--user", "-a", "com", "1com.example", "com..example", "com.example.gone", "")
         for (name in refused) {
-            assertFalse("$name was muted", helper.core.setAudioMuted(name, true))
-            assertFalse("$name was unmuted", helper.core.setAudioMuted(name, false))
+            assertEquals("$name was muted", MuteResult.NOT_DONE, helper.core.setAudioMuted(name, true))
+            assertEquals("$name was unmuted", MuteResult.NOT_DONE, helper.core.setAudioMuted(name, false))
         }
         assertEquals("appops never ran for a refused name", emptyList<List<String>>(), helper.commands.of("appops"))
     }
 
     @Test
     fun anInstalledPackageIsMutedAndReadBack() {
-        assertTrue(helper.core.setAudioMuted(MUSIC, true))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, true))
         assertEquals(
             listOf(
                 listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
@@ -65,15 +65,15 @@ class SystemOpsTest {
 
     @Test
     fun unmutingAPackageThisHelperNeverMutedDoesNothing() {
-        assertTrue("nothing to undo is not a failure", helper.core.setAudioMuted(MUSIC, false))
+        assertEquals("nothing to undo is not a failure", MuteResult.DONE, helper.core.setAudioMuted(MUSIC, false))
         assertEquals("a mode somebody else set is left alone", emptyList<List<String>>(), helper.commands.of("appops"))
     }
 
     @Test
     fun unmutingRestoresTheEarlierModeOnceAndThenDoesNothing() {
-        assertTrue(helper.core.setAudioMuted(MUSIC, true))
-        assertTrue(helper.core.setAudioMuted(MUSIC, false))
-        assertTrue(helper.core.setAudioMuted(MUSIC, false))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, true))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, false))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, false))
         assertEquals(
             listOf(
                 listOf("appops", "get", "--user", "0", MUSIC, "PLAY_AUDIO"),
@@ -166,7 +166,7 @@ class SystemOpsTest {
     }
 
     @Test
-    fun onlyAMuteReadBackAsWrittenIsAnsweredTrue() {
+    fun eachMuteIsAnsweredWithWhatItsReadBackShows() {
         val answers =
             mapOf(
                 "taken" to answered(MUSIC) {},
@@ -175,7 +175,12 @@ class SystemOpsTest {
                 "not read back" to answered(BOOKS) { getExits += listOf(0, 1) },
             )
         assertEquals(
-            mapOf("taken" to true, "dropped by the system" to false, "failed" to false, "not read back" to false),
+            mapOf(
+                "taken" to MuteResult.DONE,
+                "dropped by the system" to MuteResult.IGNORED,
+                "failed" to MuteResult.NOT_DONE,
+                "not read back" to MuteResult.UNCERTAIN,
+            ),
             answers,
         )
     }
@@ -184,7 +189,7 @@ class SystemOpsTest {
     private fun answered(
         pkg: String,
         setUp: AppOps.() -> Unit,
-    ): Boolean {
+    ): Int {
         if (pkg != MUSIC) helper.install(pkg)
         appOps.reset()
         appOps.setUp()
@@ -194,7 +199,7 @@ class SystemOpsTest {
     @Test
     fun aMuteTheSystemDroppedLeavesNothingForReleaseAllToRestore() {
         appOps.drops = true
-        assertFalse(helper.core.setAudioMuted(MUSIC, true))
+        assertEquals(MuteResult.IGNORED, helper.core.setAudioMuted(MUSIC, true))
         helper.core.releaseAll()
         assertEquals(
             "one write, read back, and nothing restored",
@@ -222,23 +227,23 @@ class SystemOpsTest {
 
     @Test
     fun aMuteAfterReleaseAllIsTakenAsBefore() {
-        assertTrue(helper.core.setAudioMuted(MUSIC, true))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, true))
         helper.core.releaseAll()
         assertEquals("restored by releaseAll", "allow", appOps.modes[MUSIC])
-        assertTrue("releaseAll on its own refuses nothing", helper.core.setAudioMuted(MUSIC, true))
+        assertEquals("releaseAll on its own refuses nothing", MuteResult.DONE, helper.core.setAudioMuted(MUSIC, true))
         assertEquals("ignore", appOps.modes[MUSIC])
     }
 
     @Test
     fun onceShutdownHasBegunAMuteIsRefusedAndAnUnmuteStillRestores() {
         helper.install(RADIO)
-        assertTrue(helper.core.setAudioMuted(MUSIC, true))
+        assertEquals(MuteResult.DONE, helper.core.setAudioMuted(MUSIC, true))
         helper.core.shutdown()
         val commands = helper.commands.of("appops").size
-        assertFalse("a mute after shutdown()", helper.core.setAudioMuted(RADIO, true))
+        assertEquals("a mute after shutdown()", MuteResult.NOT_DONE, helper.core.setAudioMuted(RADIO, true))
         assertEquals("no command for a refused mute", commands, helper.commands.of("appops").size)
         assertEquals("the ledger is left as it was", "[$MUSIC default]", ledgerIn(helper.stateDir))
-        assertTrue("an unmute still restores", helper.core.setAudioMuted(MUSIC, false))
+        assertEquals("an unmute still restores", MuteResult.DONE, helper.core.setAudioMuted(MUSIC, false))
         assertEquals("allow", appOps.modes[MUSIC])
         assertEquals("[]", ledgerIn(helper.stateDir))
     }
@@ -282,7 +287,8 @@ class SystemOpsTest {
         val unwritable = folder.newFile("not-a-directory")
         helper = CapabilityHarness(stateDir = unwritable, commands = appops())
         helper.install(MUSIC)
-        assertFalse("a mute that could not be recorded could never be undone", helper.core.setAudioMuted(MUSIC, true))
+        val unrecorded = helper.core.setAudioMuted(MUSIC, true)
+        assertEquals("a mute that could not be recorded could never be undone", MuteResult.NOT_DONE, unrecorded)
         val writes = helper.commands.of("appops").filter { it[1] == "set" }
         assertEquals("PLAY_AUDIO was never set", emptyList<List<String>>(), writes)
     }
@@ -292,7 +298,8 @@ class SystemOpsTest {
         helper.commands.answer = { command ->
             if (command.getOrNull(1) == "get") CommandResult(0, "PLAY_AUDIO: bogus") else CommandResult(0, "")
         }
-        assertFalse("a mode that cannot be restored is not muted", helper.core.setAudioMuted(MUSIC, true))
+        val unrestorable = helper.core.setAudioMuted(MUSIC, true)
+        assertEquals("a mode that cannot be restored is not muted", MuteResult.NOT_DONE, unrestorable)
         val writes = helper.commands.of("appops").filter { it[1] == "set" }
         assertEquals("PLAY_AUDIO was never set", emptyList<List<String>>(), writes)
         val ledger =
@@ -345,8 +352,8 @@ class SystemOpsTest {
             )
         val expected =
             mapOf(
-                "mute, ends in ." to "false",
-                "mute, not installed" to "false",
+                "mute, ends in ." to "${MuteResult.NOT_DONE}",
+                "mute, not installed" to "${MuteResult.NOT_DONE}",
                 "cold start, ends in ." to "${StartResult.REFUSED}",
             )
         assertEquals(expected, observed)

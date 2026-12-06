@@ -67,7 +67,8 @@ interface IPrivilegedCore {
     // Allow-listed key codes only.
     boolean injectKey(int displayId, int keyCode) = 19;
 
-    boolean setAudioMuted(String pkg, boolean muted) = 20;
+    // MuteResult (protocol 17): what the write did, as read back.
+    int setAudioMuted(String pkg, boolean muted) = 20;
 
     // Only WRITE_SECURE_SETTINGS is allowed.
     int grantSelf(String permission) = 21;

@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import dev.phoneagent.privileged.GrantResult
+import dev.phoneagent.privileged.MuteResult
 import java.io.File
 
 /**
@@ -209,23 +210,28 @@ private fun Context.holds(
     pkg: String,
 ): Boolean = packageManager.checkPermission(permission, pkg) == PackageManager.PERMISSION_GRANTED
 
-/** What one mute or unmute did to the `PLAY_AUDIO` app-op, as read back after the command. */
-internal enum class MuteOutcome {
+/**
+ * What one mute or unmute did to the `PLAY_AUDIO` app-op, as read back after the command; [result]
+ * is what `setAudioMuted` answers for it.
+ */
+internal enum class MuteOutcome(
+    val result: Int,
+) {
     /** The mode read back is the one written (or, for an unmute, there was nothing to restore). */
-    DONE,
+    DONE(MuteResult.DONE),
 
     /**
      * Nothing changed and the helper knows why: the package or the ledger refused it, or the
      * command failed and the mode read back is the one before.
      */
-    NOT_DONE,
+    NOT_DONE(MuteResult.NOT_DONE),
 
     /**
      * The command reported success, but the mode read back is still the one before: the system
      * dropped the write (a vivo phone does so for the shell user's `PLAY_AUDIO` writes).
      */
-    IGNORED,
+    IGNORED(MuteResult.IGNORED),
 
     /** The mode could not be read back, or it is neither the one written nor the one before. */
-    UNCERTAIN,
+    UNCERTAIN(MuteResult.UNCERTAIN),
 }

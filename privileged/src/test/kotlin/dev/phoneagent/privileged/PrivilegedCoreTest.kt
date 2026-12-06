@@ -187,7 +187,7 @@ class PrivilegedCoreTest {
         assertEquals(false, none.moveTask(1, 2))
         assertEquals(false, none.injectKey(2, 4))
         assertEquals(false, none.injectStroke(2, intArrayOf(1, 1), intArrayOf(1, 1), longArrayOf(0, 1)))
-        assertEquals(false, none.setAudioMuted("com.example", true))
+        assertEquals(MuteResult.NOT_DONE, none.setAudioMuted("com.example", true))
         assertEquals(GrantResult.FAILED, none.grantSelf(writeSecureSettings))
         assertEquals(TopTaskState.UNKNOWN, none.taskOnTop(2).state)
         listOf<() -> Any?>({ none.probe() }, { none.mainArrivals(0) }).forEach { call ->
