@@ -15,6 +15,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemIntentKind
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -87,6 +88,7 @@ class NoWindowReadTest {
         kind: SurfaceKind,
         timings: ScreenTimings = TIMINGS,
         system: ScreenSystem = TestSystem(),
+        connected: ScreenHost = emptying,
     ): AndroidScreen {
         now = { testScheduler.currentTime }
         val displayId = if (kind == SurfaceKind.AGENT) AGENT else MAIN
@@ -94,7 +96,7 @@ class NoWindowReadTest {
         host.windows += displayId to listOf(window(root, id = 1, layer = 1, displayId = displayId))
         return AndroidScreen(
             surface = SurfaceRef(displayId, kind),
-            connection = { emptying },
+            connection = { connected },
             system = system,
             analyzer = RefDiffAnalyzer(),
             options = AndroidScreen.Options(timings, injector = injector, io = StandardTestDispatcher(testScheduler)),
@@ -222,6 +224,33 @@ class NoWindowReadTest {
             }
 
             assertEquals(listOf("a window back after 1 s: [Inbox] []", "no window back: [] [NO_WINDOW]"), results)
+        }
+
+    @Test
+    fun aScreenAndALaunchReadAgainAfterNoWindowSayHowTheDisplayTakesTouches() =
+        runTest {
+            val touch = TouchSurface(GEOMETRY.width, GEOMETRY.height, 30, 450)
+            val touching =
+                object : ScreenHost by emptying {
+                    override fun touchOf(
+                        displayId: Int,
+                        size: Size,
+                    ): TouchSurface = touch
+                }
+            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val screen = port(SurfaceKind.AGENT, timings, connected = touching)
+            emptyUntil[AGENT] = 3 * POLL_MS
+
+            val observed = screen.snapshot()
+            val observeReads = reads.remove(AGENT)?.size
+            // The read after the launch's settle finds no window, the one after it the app.
+            emptyUntil[AGENT] = testScheduler.currentTime + timings.launchWaitMs + timings.settleCapMs + POLL_MS
+            val launched = screen.launch(LaunchTarget.App(APP))
+
+            assertEquals(4, observeReads)
+            assertEquals(ActionOutcome.Status.Ok, launched.status)
+            assertEquals(APP, launched.after?.pkg)
+            assertEquals(listOf(touch, touch), listOf(observed.touch, launched.after?.touch))
         }
 
     @Test
