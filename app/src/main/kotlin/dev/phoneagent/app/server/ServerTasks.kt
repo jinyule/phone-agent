@@ -33,5 +33,5 @@ internal class ServerTasks(
     /** Allows the computer's calls again ([ClientTasks.allow]); the pauses stay counted. */
     fun allow(): Unit = tasks.allow()
 
-    override suspend fun end(id: TaskId): Boolean = tasks.end(id)
+    override suspend fun end(id: TaskId): TaskRuntime? = tasks.end(id)
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -89,7 +90,7 @@ class ClientOpenTaskTest {
 
             val ending = async { rig.tasks.end(first) }
             assertEquals(first, rig.tasks.openTask, "open until it ends")
-            assertTrue(ending.await())
+            assertNotNull(ending.await())
             assertNull(rig.tasks.openTask, "ended")
 
             val next = async { rig.tasks.submit(tap(2)).answer() }
@@ -152,7 +153,7 @@ class ClientOpenTaskTest {
             runCurrent()
             assertEquals(first, rig.tasks.openTask)
 
-            assertTrue(rig.tasks.end(first))
+            assertNotNull(rig.tasks.end(first))
             assertNull(rig.tasks.openTask)
         }
 

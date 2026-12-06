@@ -59,9 +59,10 @@ internal interface ExternalTasks {
     /**
      * The computer ends its task [id] (`task_cancel`): its run stops as for the user's stop, but
      * the task ends for good and the computer's calls are not refused for it. Returns once it
-     * ended; `false`, doing nothing, when [id] is not the [open] task.
+     * ended, with the run it ended with, its last; also, doing nothing, for a task [id] that ended
+     * already while no task opened since. `null`, doing nothing, when [id] is none of those.
      */
-    suspend fun end(id: TaskId): Boolean
+    suspend fun end(id: TaskId): TaskRuntime?
 }
 
 /** The phone's task slot as the MCP server's owner shares it with the computer's tasks. */

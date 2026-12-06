@@ -23,6 +23,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -66,10 +69,11 @@ class ClientEndTest {
             val queued = async { rig.tasks.submit(tap(2)).answer() }
             runCurrent()
 
+            val run = rig.tasks.latest.value
             val ended = async { rig.tasks.end(first) }
             runCurrent()
             assertTrue(ended.isCompleted, "returned once the task ended")
-            assertTrue(ended.await())
+            assertSame(run, ended.await(), "with the run it ended with")
             assertFalse(rig.tasks.paused.value, "the server is not paused")
             assertFalse(rig.tasks.working.value, "no work left")
             assertEquals(TaskStopped(StopCause.USER), rig.events().last())
@@ -90,7 +94,7 @@ class ClientEndTest {
                     .text(),
             )
 
-            assertTrue(rig.tasks.end(first))
+            assertNotNull(rig.tasks.end(first))
             val next = rig.tasks.submit(tap(2))
             assertEquals("点了 2", next.answer().text())
             assertEquals(2, rig.launches.size, "a new task")
@@ -107,10 +111,11 @@ class ClientEndTest {
             waiting.cancel()
             runCurrent()
 
+            val run = rig.tasks.latest.value
             val ended = async { rig.tasks.end(first) }
             runCurrent()
             assertTrue(ended.isCompleted, "ended at once: its run had stopped already")
-            assertTrue(ended.await())
+            assertSame(run, ended.await(), "with the run that stopped")
             assertFalse(rig.tasks.paused.value)
             assertEquals(
                 "点了 1",
@@ -130,12 +135,13 @@ class ClientEndTest {
             val rig = ClientRig(this, listOf(taps(gate)))
             val running = rig.tasks.submit(tap(1))
             runCurrent()
+            val run = rig.tasks.latest.value
             running.cancel()
             val ended = async { rig.tasks.end(first) }
             runCurrent()
 
             assertTrue(ended.isCompleted, "returned once the task ended")
-            assertTrue(ended.await())
+            assertSame(run, ended.await())
             assertFalse(rig.tasks.paused.value)
             assertEquals(
                 "点了 2",
@@ -148,10 +154,10 @@ class ClientEndTest {
         }
 
     @Test
-    fun `only the current task ends - no task, another id or one ended already is false`() =
+    fun `only the latest task ends - no task or another id is null, one ended already gives its last run`() =
         runTest {
             val rig = ClientRig(this, listOf(taps()))
-            assertFalse(rig.tasks.end(first), "no task yet")
+            assertNull(rig.tasks.end(first), "no task yet")
 
             assertEquals(
                 "点了 1",
@@ -160,7 +166,7 @@ class ClientEndTest {
                     .answer()
                     .text(),
             )
-            assertFalse(rig.tasks.end(TaskId("pc-2")))
+            assertNull(rig.tasks.end(TaskId("pc-2")))
             assertEquals(
                 "点了 2",
                 rig.tasks
@@ -170,9 +176,21 @@ class ClientEndTest {
             )
             assertEquals(1, rig.launches.size, "the task goes on")
 
-            assertTrue(rig.tasks.end(first))
-            assertFalse(rig.tasks.end(first), "ended already")
+            val run = rig.tasks.latest.value
+            assertSame(run, rig.tasks.end(first))
+            assertSame(run, rig.tasks.end(first), "ended already: its last run, and nothing happens")
             assertFalse(rig.tasks.paused.value)
+
+            assertEquals(
+                "点了 3",
+                rig.tasks
+                    .submit(tap(3))
+                    .answer()
+                    .text(),
+            )
+            assertEquals(2, rig.launches.size, "a new task")
+            assertNull(rig.tasks.end(first), "another task opened since")
+            assertEquals(TaskId("pc-2"), rig.tasks.openTask, "and it goes on")
         }
 
     @Test

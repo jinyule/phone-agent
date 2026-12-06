@@ -606,7 +606,7 @@ internal class TaskController(
                     if (old != null) scope.launch { closeOnceStopped(old, run) }
                     showing.session = shown
                     showing.computer = task
-                    val ender: suspend () -> Unit = { withContext(controllerThread) { served }?.end(task) }
+                    val ender: suspend () -> TaskRuntime? = { withContext(controllerThread) { served }?.end(task) }
                     showing.track(TrackedTask(task, shown, commanded = false, ender))
                     val working = served?.working?.value == true
                     // Commands given back stay for the composer.

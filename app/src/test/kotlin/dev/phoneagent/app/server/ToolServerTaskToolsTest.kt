@@ -3,12 +3,22 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.FakeRuntime
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.TaskOptions
+import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.TrackedTask
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
 import dev.phoneagent.core.protocol.TaskTools
+import dev.phoneagent.core.session.StopCause
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -21,6 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicReference
 
 /** The hub's server answers the task-level tools from the phone's task slot. */
 @RunWith(AndroidJUnit4::class)
@@ -127,6 +138,48 @@ class ToolServerTaskToolsTest {
         val status = call(TaskTools.STATUS, """{"taskId":"run-1"}""")
         assertEquals(RUN, TaskReport.decode(status.text()).taskId)
         assertTrue("another id", call(TaskTools.STATUS, """{"taskId":"pc-1"}""").isError())
+    }
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class) // a StateFlow that lets the next run in as it is read
+    @Test(timeout = 60_000)
+    fun taskCancelOfTheToolTaskReportsTheStopOfTheRunItEndedWithThoughTheControllerTookItOnlyMeanwhile() {
+        val session = FakeTask(id = RUN)
+        val old = session.run
+        val last = FakeRuntime(RUN)
+        old.phase.value = Phase.Stopped(StopCause.USER)
+        last.phase.value = Phase.Stopped(StopCause.ERROR)
+        // The server ended the task with its last run, which the controller has yet to show.
+        val tracked = TrackedTask(RUN, session, commanded = false) { last }
+        val onRead = AtomicReference<(() -> Unit)?>(null)
+        val sampled =
+            object : StateFlow<Phase> by old.phase {
+                override val value: Phase
+                    get() {
+                        val sample = old.phase.value
+                        onRead.getAndSet(null)?.invoke()
+                        return sample
+                    }
+            }
+        tracked.ran(
+            object : TaskRuntime by old {
+                override val phase = sampled
+            },
+        )
+        slot.tracked = tracked
+        // The controller takes the last run as the old one's stop is read; its follower has yet to show it.
+        onRead.set { tracked.ran(last) }
+
+        val cancel = TaskReport.decode(call(TaskTools.CANCEL, """{"taskId":"run-1"}""").text())
+        val status = TaskReport.decode(call(TaskTools.STATUS, """{"taskId":"run-1"}""").text())
+        for (report in listOf(cancel, status)) {
+            assertEquals(TaskReport.State.STOPPED, report.state)
+            assertEquals(TaskReport.Stop.ERROR, report.stopCause)
+        }
+        runBlocking {
+            withTimeout(5_000) { tracked.follow(MutableStateFlow(TaskView()), MutableStateFlow(null)) }
+        }
+        val followed = TaskReport.decode(call(TaskTools.STATUS, """{"taskId":"run-1"}""").text())
+        assertEquals(TaskReport.Stop.ERROR, followed.stopCause)
     }
 }
 

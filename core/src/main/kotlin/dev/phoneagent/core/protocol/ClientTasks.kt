@@ -318,13 +318,16 @@ public class ClientTasks(
 
     /**
      * The computer ended its task [id] (`task_cancel`): ends it as described above, without pausing
-     * the server, and returns once it ended. `false`, and nothing happens, when [id] is not the
-     * current task: none is open, it ended already, or another one is.
+     * the server, and returns once it ended, with the run it ended with: its last, which no run of
+     * it follows. A task [id] that ended already is left as it is, its last run returned too, while
+     * it is the latest task opened. `null`, and nothing happens, when no task [id] was opened, or
+     * another one opened since.
      */
-    public suspend fun end(id: TaskId): Boolean {
+    public suspend fun end(id: TaskId): TaskRuntime? {
         val task =
             mutex.withLock {
-                val task = live?.takeIf { it.taskId == id } ?: return@withLock null
+                val task = current?.takeIf { it.taskId == id } ?: return@withLock null
+                if (task !== live) return@withLock task
                 task.ending = true
                 if (task.stopped) {
                     // Kept stopped with calls queued (a pause held off its resume): nothing runs them now.
@@ -334,9 +337,9 @@ public class ClientTasks(
                     task.runtime.stop(StopCause.USER)
                 }
                 task
-            } ?: return false
+            } ?: return null
         task.finished.await()
-        return true
+        return task.runtime
     }
 
     /** The user on the phone allows the computer's calls again. */

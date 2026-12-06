@@ -23,20 +23,22 @@ private val OPENING: Phase = Phase.Running(turn = 1, step = 1)
  * [phase], [log] and [cancel] are that task's, also once another one took the slot.
  *
  * Threading: [id], [phase], [log] and [cancel] may be used on any thread; [ran] and [follow] are
- * its controller's, on the controller's thread.
+ * its controller's, on the controller's thread. The run the computer's tool task ended with
+ * ([ender]) becomes the current run as [cancel] returns, also before the controller [ran] it.
  *
  * @property id the task.
  * @property session the task's log and its next runs.
  * @param commanded whether a command opens its first turn, as for a task the computer started:
  *   until the log shows it taken, the run's phase (idle until then) is not the task's.
  * @param ender how the task ends, for the computer's tool task (through the server, which is not
- *   paused for it); `null` to stop its run instead.
+ *   paused for it): returns once it ended, with the run it ended with, its last (no run of it comes
+ *   after), or `null` when the server no longer has the task; `null` to stop its run instead.
  */
 internal class TrackedTask(
     val id: TaskId,
     val session: TaskSession,
     private val commanded: Boolean,
-    private val ender: (suspend () -> Unit)? = null,
+    private val ender: (suspend () -> TaskRuntime?)? = null,
 ) {
     private val runs = MutableStateFlow<TaskRuntime?>(null)
     private val shown = MutableStateFlow(OPENING)
@@ -64,21 +66,27 @@ internal class TrackedTask(
      * Stops the task's current run as the user's stop would ([StopCause.USER]) and returns once
      * it is [Phase.Stopped], which [phase] then is: only this task's run, so a task that took the
      * slot since is left alone. The computer's tool task ends instead ([ender]); this returns once
-     * it ended, [phase] then its latest run's [Phase.Stopped] when that run stopped. The stop told
-     * is of the run that is the task's current one as it is told: one read of a run that a later
-     * run has replaced meanwhile is not told, [phase] then the later run's, as its follower shows.
+     * it ended, [phase] then the [Phase.Stopped] of the run it ended with when that run stopped:
+     * that run is the task's current one from then on, whether or not the controller took it yet.
+     * When the server no longer has the task, the stop told is of the run that is the task's
+     * current one as it is told: one read of a run that a later run has replaced meanwhile is not
+     * told, [phase] then the later run's, as its follower shows.
      */
     suspend fun cancel() {
         val end = ender
         if (end != null) {
-            end()
+            val last = end()
             // Told at once, not once the follower gets to it, as below.
-            val latest = runs.value
-            latest
-                ?.phase
-                ?.value
-                ?.takeIf { it is Phase.Stopped }
-                ?.let { stopped -> show(latest, stopped) }
+            if (last != null) {
+                endedWith(last)
+            } else {
+                val latest = runs.value
+                latest
+                    ?.phase
+                    ?.value
+                    ?.takeIf { it is Phase.Stopped }
+                    ?.let { stopped -> show(latest, stopped) }
+            }
             return
         }
         val run = runs.value ?: return
@@ -94,6 +102,19 @@ internal class TrackedTask(
      */
     fun unfollowed(stopped: Phase.Stopped) {
         show(runs.value, stopped)
+    }
+
+    /**
+     * The task ended with [last], its last run: [last] is its current run from now on, so a run
+     * before it that the controller has yet to take does not stand in for it; its stop is shown.
+     */
+    private fun endedWith(last: TaskRuntime) {
+        synchronized(publishing) {
+            runs.value = last
+            val stopped = last.phase.value as? Phase.Stopped ?: return
+            shownRun = last
+            shown.value = stopped
+        }
     }
 
     /**
@@ -148,8 +169,10 @@ internal class TrackedTask(
             }
         // A stop told meanwhile ([cancel]) is not put back by a phase of the same run read before it:
         // kept while it is that run's (a run's stop is its last phase). Another run's stop (one
-        // before it) is not kept.
+        // before it) is not kept. Nor is a phase of a run another one replaced meanwhile shown:
+        // the change of run calls for another refresh.
         synchronized(publishing) {
+            if (runs.value !== run) return false
             val kept = shown.value is Phase.Stopped && shownRun === run
             if (!kept) {
                 shownRun = run

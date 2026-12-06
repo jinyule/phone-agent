@@ -216,7 +216,11 @@ class TrackedTaskTest {
             val run = tool.run
             run.phase.value = Phase.Running(1, 1)
             // The server ends the task: it returns once the run has stopped.
-            val task = TrackedTask(PC, tool, commanded = false) { run.phase.value = Phase.Stopped(StopCause.USER) }
+            val task =
+                TrackedTask(PC, tool, commanded = false) {
+                    run.phase.value = Phase.Stopped(StopCause.USER)
+                    run
+                }
             task.ran(run)
             backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
@@ -437,7 +441,13 @@ class TrackedTaskTest {
             second.phase.value = Phase.Running(2, 1)
             val secondStop = Phase.Stopped(StopCause.USER)
             var current = first
-            val task = TrackedTask(PC, tool, commanded = false) { current.phase.value = secondStop }
+            // The run the server ended the task with: the one the controller took.
+            var last: TaskRuntime = first
+            val task =
+                TrackedTask(PC, tool, commanded = false) {
+                    current.phase.value = secondStop
+                    last
+                }
             task.ran(first)
             task.cancel()
             assertEquals(firstStop, task.phase.value)
@@ -461,11 +471,11 @@ class TrackedTaskTest {
                             return read
                         }
                 }
-            task.ran(
+            last =
                 object : TaskRuntime by second {
                     override val phase = phase
-                },
-            )
+                }
+            task.ran(last)
             val following =
                 backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
                     task.follow(MutableStateFlow(TaskView()), MutableStateFlow(task))
@@ -486,8 +496,9 @@ class TrackedTaskTest {
             val next = FakeRuntime(PC)
             val nextStop = Phase.Stopped(StopCause.SHUTDOWN)
             next.phase.value = nextStop
-            // The task has ended (the ender returns at once) and its latest run is not followed yet.
-            val task = TrackedTask(PC, tool, commanded = false) {}
+            // The task has ended and the server is gone (the ender has no run to give); its latest
+            // run is not followed yet.
+            val task = TrackedTask(PC, tool, commanded = false) { null }
             var onRead: (() -> Unit)? = null
             val phase =
                 object : StateFlow<Phase> by first.phase {

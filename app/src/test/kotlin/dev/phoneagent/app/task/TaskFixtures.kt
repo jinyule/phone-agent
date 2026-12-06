@@ -234,12 +234,11 @@ internal class FakeExternal : ExternalTasks {
         if (pauseStopsRun) latest.value?.stop(StopCause.USER)
     }
 
-    /** Ends [id] when it is [open]: no longer open, its latest run stopped. */
-    override suspend fun end(id: TaskId): Boolean {
+    /** Ends [id] when it is [open]: no longer open, its latest run stopped and returned. */
+    override suspend fun end(id: TaskId): TaskRuntime? {
         ends += id
-        if (open != id) return false
+        if (open != id) return null
         open = null
-        latest.value?.stop(StopCause.USER)
-        return true
+        return latest.value?.also { it.stop(StopCause.USER) }
     }
 }
