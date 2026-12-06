@@ -64,7 +64,7 @@ enum class Recording {
     @SerialName("authored")
     AUTHORED,
 
-    /** Recorded against a real model and a real device (WP11). */
+    /** Recorded against a real model and a real device. */
     @SerialName("live")
     LIVE,
 }
@@ -79,7 +79,7 @@ data class ScenarioTask(
 /**
  * The policy rules a fixture's verdicts came from. Replay requires both to be what it runs with
  * ([PolicyPins.current]): a fixture judged by other rules is stale and is refreshed, which
- * rewrites this pin. Until the run's rules are in the log (WP09), they are pinned here.
+ * rewrites this pin.
  *
  * @property rulesVersion `PolicyTuning.RULES_VERSION` at recording time, >= 1.
  * @property tuning every `PolicyTuning` field, by name ([PolicyPins.values]), so a changed
