@@ -252,50 +252,48 @@ internal class ToolServerHub(
                 tasks = null
                 bound = null
                 var unserved = false
-                try {
-                    running.close()
-                    parts.close(server)
-                    val ended =
-                        withTimeoutOrNull(SHUTDOWN_MS) {
-                            parts.closed(server)
-                            running.awaitClosed()
-                            val stopping = withContext(main) { slot.serve(null) }
-                            unserved = true
-                            stopping?.join()
-                        }
-                    if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
-                } finally {
+                inTurn(
+                    {
+                        running.close()
+                        parts.close(server)
+                        val ended =
+                            withTimeoutOrNull(SHUTDOWN_MS) {
+                                parts.closed(server)
+                                running.awaitClosed()
+                                val stopping = withContext(main) { slot.serve(null) }
+                                unserved = true
+                                stopping?.join()
+                            }
+                        if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
+                    },
                     // Also when closing failed: the slot is told, the audit closed and the work
                     // ended before the failure goes on.
-                    released(unserved, audit, work)
-                }
+                    { released(unserved, audit, work) },
+                )
             }
         }
     }
 
     /**
-     * The last of a start's closing, each step also when the one before failed: the slot told,
-     * unless [unserved] says it was (cut short before: told now, its stops not waited for); then
-     * [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
+     * The last of a start's closing, each step also when one before failed ([inTurn]): the slot
+     * told, unless [unserved] says it was (cut short before: told now, its stops not waited for);
+     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
      */
     private suspend fun released(
         unserved: Boolean,
         audit: McpAudit,
         work: CoroutineScope,
-    ) {
-        try {
-            if (!unserved) withContext(main) { slot.serve(null) }
-        } finally {
-            try {
-                audit.close()
-            } finally {
+    ): Unit =
+        inTurn(
+            { if (!unserved) withContext(main) { slot.serve(null) } },
+            { audit.close() },
+            {
                 work.cancel()
                 shown.value = unservedState(store.state.value)
                 closing.value = false
                 awake.release()
-            }
-        }
-    }
+            },
+        )
 
     companion object {
         @Volatile
@@ -412,6 +410,32 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         paired == null -> ServerPlan.Idle(ServerState.Unpaired)
         else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
     }
+}
+
+/**
+ * Runs [steps] in turn, each also when one before failed; then throws the first failure, with the
+ * later ones added to it ([Throwable.addSuppressed]), so a cleanup that fails too does not hide why
+ * the closing failed.
+ */
+@Suppress(
+    "TooGenericExceptionCaught", // Each failure is kept, and the first thrown once all steps ran.
+    "SuspendFunSwallowedCancellation", // Rethrown too, after the later steps: they run NonCancellable.
+)
+private suspend fun inTurn(vararg steps: suspend () -> Unit) {
+    var first: Throwable? = null
+    for (step in steps) {
+        try {
+            step()
+        } catch (failure: Throwable) {
+            val earlier = first
+            if (earlier == null) {
+                first = failure
+            } else if (failure !== earlier) {
+                earlier.addSuppressed(failure)
+            }
+        }
+    }
+    first?.let { throw it }
 }
 
 /** [server] listening in [scope], on [io], or `null` when its port cannot be bound (taken, most likely). */
