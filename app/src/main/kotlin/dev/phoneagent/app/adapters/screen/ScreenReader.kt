@@ -105,8 +105,10 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
  *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
  *   elements the read did get are paired as any other's, and pressed by ref through the node
- *   action of the element that takes the press; no gesture is made on it ([PointCheck]), a press by
- *   ref no element takes (a long press of a control that takes only clicks) included.
+ *   action of the element that takes the press; no touch checked as a press ([PointCheck]) is made
+ *   on it: a tap at a point, a swipe that presses where it starts, the touch at the center of a
+ *   press by ref no element takes (a long press of a control that takes only clicks). A swipe that
+ *   does not press, and the port's own swipe for a scroll, are made on it as on any window.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,

@@ -29,14 +29,16 @@ import org.robolectric.annotation.Config
  * A touch on a window the read got only in part (a node deeper than [ScreenReader.MAX_DEPTH], one
  * the node budget left, or a child the read could not get): the node the read missed may take a
  * touch anywhere in its window, as neither its bounds nor its parent's bound where (a virtual
- * tree, a TouchDelegate), so no gesture is made there (COVERED), whatever the read got at the
- * point. On a window read in part for depth or for a child it could not get, a touch the pairing
- * refuses is MOVED first; one the node budget ran out in counts as not walked, COVERED first
- * ([UnreliableReceiverTest]). A press by ref the element of which takes the press (the click, or
- * the long click of a long press) is made through accessibility, as anywhere; one no element
- * takes, a long press of a button that takes only clicks, is a touch at its center, and gets none
- * (COVERED). A touch going to another window, read whole, is checked as on any window. Each cell
- * gives the outcome at [SnapshotDetail.BRIEF], then at [SnapshotDetail.FULL].
+ * tree, a TouchDelegate), so no touch checked as a press ([PointCheck]: a tap at a point, a swipe
+ * that presses where it starts) is made there (COVERED), whatever the read got at the point; a
+ * swipe that does not press and a scroll are made as on any window, unchecked. On a window read in
+ * part for depth or for a child it could not get, a touch the pairing refuses is MOVED first; one
+ * the node budget ran out in counts as not walked, COVERED first ([UnreliableReceiverTest]). A
+ * press by ref the element of which takes the press (the click, or the long click of a long press)
+ * is made through accessibility, as anywhere; one no element takes, a long press of a button that
+ * takes only clicks, is a touch at its center, and gets none (COVERED). A touch going to another
+ * window, read whole, is checked as on any window. Each cell gives the outcome at
+ * [SnapshotDetail.BRIEF], then at [SnapshotDetail.FULL].
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [UnreadableChildShadow::class])
