@@ -28,7 +28,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Builds the task the client's calls run in (D8): the app's assembly, or a test harness. */
 public interface ClientLauncher {
@@ -158,10 +157,14 @@ public interface ClientCall {
  *   [ClientTexts.notRun], and the first after the run has stopped opens a new task.
  *   A pause counts from the moment it is asked for, before it has the lock (another call may hold
  *   it): a call that gets the lock after that is answered [ClientTexts.paused], also one that was
- *   waiting for the lock before the pause was asked for. Only the call holding the lock as the
- *   pause is asked for goes on: queued in the open task, or opening one, unless the launcher gives
- *   none (answered [ClientTexts.paused] then, the launcher may see the pause too); the pause then
- *   ends that task as above. A pause cancelled before it has the lock refuses nothing more.
+ *   waiting for the lock before the pause was asked for. Nor is a call queued in the task handed
+ *   to its loop from then on: the queue waits for the pause, which answers its calls
+ *   [ClientTexts.paused]; the call running as the pause is asked for goes on until the pause stops
+ *   its run. Only the call holding the lock as the pause is asked for goes on: queued in the open
+ *   task, or opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the
+ *   launcher may see the pause too); queued, it does not run either, and the pause then ends that
+ *   task as above. A pause cancelled before it has the lock refuses nothing more, and the queue
+ *   goes on.
  * - [close]: the calls queued are answered [ClientTexts.notRun] at once, and the task's run stops
  *   with [StopCause.SHUTDOWN]. A run stopped just before for a call given up keeps that cause (the
  *   first stop counts), but the task is not kept for it, nor is its stop a pause: nothing queued
@@ -198,7 +201,7 @@ public class ClientTasks(
     private val pausedFlow = MutableStateFlow(false)
 
     /** The pauses asked for that do not have the lock yet ([pause]), nor were cancelled. */
-    private val pausing = AtomicInteger()
+    internal val pauses = PauseRequests()
     private val workingFlow = MutableStateFlow(false)
     private val latestRun = MutableStateFlow<TaskRuntime?>(null)
     private var current: ClientTask? = null
@@ -246,7 +249,7 @@ public class ClientTasks(
             val task = live
             when {
                 closed -> Refusal(this, call, RefusalText.NOT_RUN, task)
-                pausedFlow.value || pausing.get() > 0 -> Refusal(this, call, RefusalText.PAUSED, task)
+                pausedFlow.value || pauses.pending -> Refusal(this, call, RefusalText.PAUSED, task)
                 task?.pausedByPhone == true -> Refusal(this, call, RefusalText.NOT_RUN, task)
                 task == null -> open(call)
                 else -> offer(task, call)
@@ -276,11 +279,12 @@ public class ClientTasks(
      * The user on the phone stopped the computer (D10): ends the task, its queued calls answered
      * [ClientTexts.paused] at once, and refuses calls until [allow]. The phone's only way to stop
      * the computer's task, also while a client gives a call up. Counts before it first suspends
-     * (it waits for the lock): calls that get the lock from then on are refused, as described above;
-     * cancelled before it has the lock, it no longer counts.
+     * (it waits for the lock): calls that get the lock from then on are refused, and the calls
+     * queued in the task are not handed out, as described above; cancelled before it has the lock,
+     * it no longer counts.
      */
     public suspend fun pause() {
-        pausing.incrementAndGet()
+        pauses.ask()
         try {
             mutex.withLock {
                 pausedFlow.value = true
@@ -290,7 +294,7 @@ public class ClientTasks(
                 if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
             }
         } finally {
-            pausing.decrementAndGet()
+            pauses.done()
         }
     }
 
@@ -360,12 +364,12 @@ public class ClientTasks(
      * (its loop cannot start, or the call is cancelled) is withdrawn.
      */
     private suspend fun open(call: McpOutcome.Call): ClientCall {
-        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, workingFlow)
+        val driver = ClientDriver(config.vision, config.idleMs, texts.idleEnd, config.queueLimit, pauses, workingFlow)
         openingNow = true
         try {
             val launch =
                 launcher.launch(driver)
-                    ?: return Refusal(this, call, if (pausing.get() > 0) RefusalText.PAUSED else RefusalText.BUSY, null)
+                    ?: return Refusal(this, call, if (pauses.pending) RefusalText.PAUSED else RefusalText.BUSY, null)
             var published = false
             try {
                 val runtime = AgentLoop.start(launch.setup, launch.sessionId, launch.settings, scope)

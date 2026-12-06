@@ -1,12 +1,20 @@
 package dev.phoneagent.core.protocol
 
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.model.ChatRequest
+import dev.phoneagent.core.model.ChatResponse
+import dev.phoneagent.core.model.Delta
 import dev.phoneagent.core.protocol.ClientRig.Companion.call
 import dev.phoneagent.core.testing.FakeTool
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -121,6 +129,118 @@ class ClientPauseAskedTest {
             rig.slotTaken = true
             assertEquals(texts.busy, answeredNow(rig.tasks.submit(call("test_first", 1))).text())
             assertFalse(rig.tasks.paused.value)
+        }
+
+    /**
+     * A rig whose task's second model request (the driver asked for the call after the first)
+     * waits before it reaches the driver until [Parked.go] opens; [Parked.reached] once it waits.
+     */
+    private class Parked {
+        val reached = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+
+        fun around(model: ChatModel): ChatModel =
+            object : ChatModel by model {
+                private var requests = 0
+
+                override suspend fun complete(
+                    request: ChatRequest,
+                    onDelta: (Delta) -> Unit,
+                ): ChatResponse {
+                    if (++requests == 2) {
+                        reached.complete(Unit)
+                        go.await()
+                    }
+                    return model.complete(request, onDelta)
+                }
+            }
+    }
+
+    /** The first call ran, the second is queued in the task, and the driver is not asked for it yet. */
+    private suspend fun TestScope.queuedBehindAParkedRequest(parked: Parked): Pair<ClientRig, ClientCall> {
+        val rig = ClientRig(this, listOf(first, second), wrapModel = parked::around)
+        rig.tasks.submit(call("test_first", 1))
+        runCurrent()
+        assertTrue(parked.reached.isCompleted, "the next request waits before the driver")
+        assertEquals(1, first.calls.size)
+        val queued = assertInstanceOf(QueuedCall::class.java, rig.tasks.submit(call("test_second", 2)))
+        assertTrue(second.calls.isEmpty(), "queued, not handed out")
+        return rig to queued
+    }
+
+    @Test
+    fun `a call queued in the task before a pause is asked for does not run once the pause is out`() =
+        runTest(timeout = 10.seconds) {
+            val parked = Parked()
+            val (rig, queued) = queuedBehindAParkedRequest(parked)
+            var ranOnceOut: Int? = null
+            // As the pause is told (before it answers the queued calls), the driver is asked for the next call.
+            val observer =
+                launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                    rig.tasks.paused.first { it }
+                    parked.go.complete(Unit)
+                    runCurrent()
+                    ranOnceOut = second.calls.size
+                }
+            rig.tasks.pause()
+            runCurrent()
+            observer.join()
+
+            assertEquals(0, ranOnceOut, "not handed out once the pause was asked for")
+            assertEquals(texts.paused, answeredNow(queued).text(), "answered paused")
+            assertTrue(second.calls.isEmpty(), "never ran")
+        }
+
+    @Test
+    fun `a call queued in the task waits while a pause is pending and runs once it is cancelled`() =
+        runTest(timeout = 10.seconds) {
+            val parked = Parked()
+            val (rig, queued) = queuedBehindAParkedRequest(parked)
+            // A pause asked for that waits for the lock: what pause() registers before it.
+            rig.tasks.pauses.ask()
+            parked.go.complete(Unit)
+            runCurrent()
+            assertTrue(second.calls.isEmpty(), "not handed out while the pause is pending")
+            val answer = async { queued.answer() }
+            runCurrent()
+            assertFalse(answer.isCompleted, "still queued")
+
+            rig.tasks.pauses.done() // cancelled before it had the lock
+            runCurrent()
+            assertEquals(1, second.calls.size, "handed out once no pause is pending")
+            assertInstanceOf(ClientAnswer.Result::class.java, answer.await())
+            assertFalse(rig.tasks.paused.value)
+        }
+
+    @Test
+    fun `a call queued in the task is not handed out at the idle deadline while a pause is pending`() =
+        runTest(timeout = 10.seconds) {
+            val parked = Parked()
+            val (rig, queued) = queuedBehindAParkedRequest(parked)
+            rig.tasks.pauses.ask()
+            parked.go.complete(Unit)
+            runCurrent()
+            advanceTimeBy(ClientConfig.DEFAULT_IDLE_MS + 1)
+            runCurrent()
+
+            assertEquals(texts.notRun, answeredNow(queued).text(), "the driver closed with it queued")
+            assertTrue(second.calls.isEmpty(), "never ran")
+            assertEquals(null, rig.tasks.openTask, "the task ended")
+            rig.tasks.pauses.done()
+            runCurrent()
+            assertTrue(second.calls.isEmpty(), "not run once the pause is no longer pending either")
+        }
+
+    @Test
+    fun `a call queued in the task runs as usual with no pause asked for`() =
+        runTest(timeout = 10.seconds) {
+            val parked = Parked()
+            val (_, queued) = queuedBehindAParkedRequest(parked)
+            parked.go.complete(Unit)
+            runCurrent()
+
+            assertInstanceOf(ClientAnswer.Result::class.java, answeredNow(queued))
+            assertEquals(1, second.calls.size)
         }
 
     @Test

@@ -37,6 +37,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * cancelled wait takes no call, so a call is never lost. [changes] moves on every hand-out, release
  * and close.
  *
+ * A pause asked for ([pauses]) holds the queue: while one is pending, no queued call is handed out,
+ * also at the idle deadline (the driver closes then, as with none queued). The pause, once it has
+ * the tasks' lock, takes them out ([drain]) and answers them; one cancelled before lets the driver
+ * go on. The pause is read under the driver's lock, as the call is taken out of the queue: a pause
+ * asked for before that read keeps the call queued; a call taken before it is the running call,
+ * which goes on (the pause stops its run).
+ *
  * Failure: only a request [prepare] did not give the settings of is refused, with
  * [ModelError.InvalidRequest]; nothing else is ever thrown.
  */
@@ -45,6 +52,8 @@ internal class ClientDriver(
     private val idleMs: Long,
     private val idleText: String,
     private val queueLimit: Int,
+    /** The pauses asked for that are pending: while one is, no queued call is handed out. */
+    private val pauses: PauseRequests,
     /** Set whenever a call is queued or running, cleared once none is: the tasks' [ClientTasks.working]. */
     private val working: MutableStateFlow<Boolean>,
 ) : ChatModel {
@@ -152,7 +161,7 @@ internal class ClientDriver(
         // After the idle wait, a call that came meanwhile still runs; else the driver closes.
         val next =
             withTimeoutOrNull(idleMs) { awaitCall() }
-                ?: synchronized(lock) { take().also { if (it == null) closed = true } }
+                ?: synchronized(lock) { (if (pauses.pending) null else take()).also { if (it == null) closed = true } }
         version.update { it + 1 }
         return if (next == null) {
             ChatResponse(listOf(Part.Text(idleText)), StopReason.END_TURN)
@@ -161,11 +170,16 @@ internal class ClientDriver(
         }
     }
 
-    /** The next queued call. */
+    /** The next queued call, once no pause is pending. */
     private suspend fun awaitCall(): Taken {
         while (true) {
-            synchronized(lock) { take() }?.let { return it }
-            arrivals.receive()
+            val held =
+                synchronized(lock) {
+                    val held = pauses.pending
+                    if (!held) take()?.let { return it }
+                    held
+                }
+            if (held) pauses.awaitNone() else arrivals.receive()
         }
     }
 
