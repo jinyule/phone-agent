@@ -229,6 +229,29 @@ class RiskSourceTest {
     }
 
     /**
+     * Another window's larger ordinary control under the same touch, beside the drawn button and
+     * not over it, does not hide the managing dialog's smaller control either: every control the
+     * touch may reach is checked, not only the smallest or the largest.
+     */
+    @ParameterizedTest
+    @EnumSource(SecurityLevel::class)
+    fun `a deleting button drawn beside a managing dialog is still refused when a larger window overlaps`(
+        level: SecurityLevel,
+    ) {
+        val overlay = el("e9", "播放器", bounds = box(250, 500, 449, 700)).copy(window = 3)
+        val s = dialog(overlay)
+        val verdict = decide(beside, ctx(level, s, operated = setOf(Pages.SETTINGS)))
+        assertEquals(
+            listOf(IntentKind.DELETE, null, "hard.app_management"),
+            listOf(
+                intent(beside, s).kind,
+                intent(beside, s).target,
+                assertInstanceOf(Verdict.Refuse::class.java, verdict).reason,
+            ),
+        )
+    }
+
+    /**
      * A dialog about deleting a record, not an app, on a page that is no app's settings page: the
      * drawn button asks as any deletion does.
      */
