@@ -14,16 +14,16 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import javax.inject.Inject
 
 /**
- * What git says about the build a live import ran (WP11 design §7.2), for the test JVM to judge
- * (`LiveBuild` in `:core`'s tests): `<commit> <changes>`, where `<commit>` is the full commit
- * `live.json` names and `<changes>` how many files under `src/main` of [Parameters.project] differ
- * between it and the working tree (changed since, committed or not, or new and not ignored), or
- * [UNKNOWN] when it is not a commit of this clone: git resolves it to no commit, or to a commit
- * that is not itself (a tag of that name, or a tag object). `null`, and git is not run, when
- * `live.json` is not a regular file in a directory, either of them a link (nothing is read through
- * one), cannot be read, or has no line [COMMIT_LINE] matches exactly once: the import then refuses
- * the link or the file it cannot read, each by its place and never by its path, or refuses for want
- * of a check, or for the commit itself.
+ * What git says about the build a live import ran, for the test JVM to judge (`LiveBuild` in
+ * `:core`'s tests): `<commit> <changes>`, where `<commit>` is the full commit `live.json` names and
+ * `<changes>` how many files under `src/main` of [Parameters.project] differ between it and the
+ * working tree (changed since, committed or not, or new and not ignored), or [UNKNOWN] when it is
+ * not a commit of this clone: git resolves it to no commit, or to a commit that is not itself (a
+ * tag of that name, or a tag object). `null`, and git is not run, when `live.json` is not a regular
+ * file in a directory, either of them a link (nothing is read through one), cannot be read, or has
+ * no line [COMMIT_LINE] matches exactly once: the import then refuses the link or the file it
+ * cannot read, each by its place and never by its path, or refuses for want of a check, or for the
+ * commit itself.
  *
  * Only that line of `live.json` is read, as `LiveManifest.encode` writes it; the test JVM decodes
  * the whole file and refuses unless the commit it names is the one checked here. A value that is

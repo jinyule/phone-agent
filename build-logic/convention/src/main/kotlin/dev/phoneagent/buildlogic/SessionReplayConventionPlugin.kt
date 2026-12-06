@@ -74,7 +74,7 @@ enum class SessionSnapshotMode(
 }
 
 /**
- * A pulled phone log to import as a live fixture in record mode (WP11 design §7.2):
+ * A pulled phone log to import as a live fixture in record mode:
  * `-PliveSession=<directory> -PliveName=<fixture name>`.
  *
  * @property session the directory, absolute.
