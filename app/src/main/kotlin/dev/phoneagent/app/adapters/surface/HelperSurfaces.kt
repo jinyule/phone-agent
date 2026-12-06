@@ -114,12 +114,22 @@ internal class HelperSurfaces(
      * helper has come since (WP14 r1 B-S6): a helper restores its mutes when it exits, but one that
      * was killed leaves them set (PLAY_AUDIO ignored, kept over a reboot) until a helper starts
      * again, which restores them from its ledger. A package is in it while the helper last
-     * confirmed it muted, did not answer the last call about it, or answered a mute
-     * of it with false (it may have written), also after it was forgotten; one
-     * confirmed unmuted is not, nor is one whose unmute was then answered false. Empty while a
-     * helper is connected. For the UI to tell the user (D segment).
+     * confirmed it muted, did not answer the last call about it, or answered a mute of it as
+     * uncertain (it may have written), also after it was forgotten
+     * ([HeldDisplay.maybeMuted]); one confirmed unmuted is not, nor is one whose unmute was then
+     * not done, nor one whose mute the system dropped. Empty while a helper is connected. For the
+     * UI to tell the user (D segment).
      */
     val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
+
+    private val mutesDropped = MutableStateFlow(false)
+
+    /**
+     * True once the helper said the system dropped a mute ([dev.phoneagent.app.helper.MuteAnswer.IGNORED]):
+     * this phone does not let the helper mute apps, so the apps on agent displays can be heard. It
+     * stays true for the process. For the UI to tell the user.
+     */
+    val muteUnavailable: StateFlow<Boolean> = mutesDropped.asStateFlow()
 
     private val prober = SurfaceProber(device, config)
 
@@ -131,7 +141,8 @@ internal class HelperSurfaces(
      * long, or why it failed (also in logcat; [SurfaceCapability.Available] has no detail).
      */
     val lastWindowCheck: String? get() = prober.lastWindowCheck
-    private val maker = DisplayMaker(device, config)
+    private val maker =
+        DisplayMaker(device, config) { _, state -> if (state == MuteState.DROPPED) mutesDropped.value = true }
     private val moves = TaskMoves(io, config)
 
     /** Structural changes and moves; [held] is also read without it. */

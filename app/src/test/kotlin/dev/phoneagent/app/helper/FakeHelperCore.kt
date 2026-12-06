@@ -75,8 +75,8 @@ internal class FakeHelperCore(
     val keys = ArrayList<Pair<Int, Int>>()
     val muted = LinkedHashMap<String, Boolean>()
 
-    /** What [setAudioMuted] answers; a refusal leaves the package's sound as it was. */
-    var muteAnswer: (packageName: String, muted: Boolean) -> Boolean = { _, _ -> true }
+    /** What [setAudioMuted] answers; any answer but [MuteAnswer.DONE] leaves the package's sound as it was. */
+    var muteAnswer: (packageName: String, muted: Boolean) -> MuteAnswer = { _, _ -> MuteAnswer.DONE }
 
     private fun record(call: String) {
         calls += call
@@ -188,11 +188,11 @@ internal class FakeHelperCore(
     override fun setAudioMuted(
         packageName: String,
         muted: Boolean,
-    ): Boolean {
+    ): MuteAnswer {
         record("setAudioMuted $packageName $muted")
-        if (!muteAnswer(packageName, muted)) return false
-        this.muted[packageName] = muted
-        return true
+        val answer = muteAnswer(packageName, muted)
+        if (answer == MuteAnswer.DONE) this.muted[packageName] = muted
+        return answer
     }
 
     companion object {

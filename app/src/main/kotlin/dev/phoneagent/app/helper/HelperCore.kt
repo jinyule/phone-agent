@@ -89,11 +89,29 @@ internal interface HelperCore {
         keyCode: Int,
     ): Boolean
 
-    /** `setAudioMuted` for [packageName]. */
+    /** `setAudioMuted` for [packageName]: what the helper says it did to the package's sound. */
     fun setAudioMuted(
         packageName: String,
         muted: Boolean,
-    ): Boolean
+    ): MuteAnswer
+}
+
+/** What the helper says a mute or an unmute did to a package's sound. */
+internal enum class MuteAnswer {
+    /** Done: the mode the helper wrote is the one it read back (an unmute with nothing to undo too). */
+    DONE,
+
+    /** Nothing changed, and the helper knows it: it refused, or its write failed and was read back unchanged. */
+    NOT_DONE,
+
+    /**
+     * Nothing changed although the write reported success: the system dropped it. This phone does not
+     * let the helper mute apps (a vivo phone does so).
+     */
+    IGNORED,
+
+    /** It may have changed or not: the helper could not read it back, or does not say. */
+    UNCERTAIN,
 }
 
 /**
@@ -220,10 +238,15 @@ internal class AidlHelperCore(
         keyCode: Int,
     ): Boolean = call("injectKey") { core.injectKey(displayId, keyCode) }
 
+    /**
+     * The helper answers true only for [MuteAnswer.DONE]; its false covers every other answer, so it
+     * is [MuteAnswer.UNCERTAIN], the one that assumes nothing.
+     */
     override fun setAudioMuted(
         packageName: String,
         muted: Boolean,
-    ): Boolean = call("setAudioMuted") { core.setAudioMuted(packageName, muted) }
+    ): MuteAnswer =
+        if (call("setAudioMuted") { core.setAudioMuted(packageName, muted) }) MuteAnswer.DONE else MuteAnswer.UNCERTAIN
 
     private companion object {
         /** `UserHandle.USER_CURRENT`; the helper takes it as its own user. */

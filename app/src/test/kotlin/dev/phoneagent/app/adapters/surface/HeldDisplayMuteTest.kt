@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.FakeFrameQueue
 import dev.phoneagent.app.adapters.screen.FrameSource
 import dev.phoneagent.app.helper.FakeHelperCore
+import dev.phoneagent.app.helper.MuteAnswer
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,7 +61,7 @@ class HeldDisplayMuteTest {
     @Test
     fun anUnmuteTheHelperRefusedIsTriedAgainAtTheEnd() {
         held.muteMoved(7, listOf(PERMISSIONS, CHAT))
-        helper.muteAnswer = { _, muted -> muted }
+        helper.muteAnswer = { _, muted -> if (muted) MuteAnswer.DONE else MuteAnswer.UNCERTAIN }
 
         held.taken(7, listOf(CHAT))
 
@@ -69,12 +70,11 @@ class HeldDisplayMuteTest {
     }
 
     @Test
-    fun aMuteAnsweredFalseMayHaveMuted() {
-        // The helper may have written before its command failed, whatever the
-        // helper last confirmed.
+    fun aMuteAnsweredUncertainMayHaveMuted() {
+        // The helper may have written, whatever it last confirmed.
         held.mute(CHAT)
         held.forget(CHAT)
-        helper.muteAnswer = { _, _ -> false }
+        helper.muteAnswer = { _, _ -> MuteAnswer.UNCERTAIN }
 
         held.mute(CHAT)
         held.mute(MAIL)
@@ -84,16 +84,87 @@ class HeldDisplayMuteTest {
     }
 
     @Test
-    fun anUnmuteAnsweredFalseLeavesWhatTheHelperLastConfirmed() {
+    fun anUnmuteAnsweredUncertainLeavesWhatTheHelperLastConfirmed() {
         // One confirmed muted may still be muted, one confirmed unmuted stays unmuted.
         held.mute(CHAT)
         held.setAll(muted = false)
         held.mute(MAIL)
-        helper.muteAnswer = { _, muted -> muted }
+        helper.muteAnswer = { _, muted -> if (muted) MuteAnswer.DONE else MuteAnswer.UNCERTAIN }
 
         held.setAll(muted = false)
 
         assertEquals(listOf(MAIL), held.maybeMuted())
+    }
+
+    @Test
+    fun eachAnswerToAMuteIsRecordedForWhatItSaysOfTheSound() {
+        val got =
+            MuteAnswer.entries.map { answer ->
+                val heard = mutableListOf<String>()
+                val helper = FakeHelperCore()
+                val held =
+                    HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue())) { pkg, state -> heard += "$pkg $state" }
+                helper.muteAnswer = { _, _ -> answer }
+                held.mute(CHAT)
+                "$answer: sound ${held.sound}, maybe muted ${held.maybeMuted()}, " +
+                    "muted for the task ${held.mutes()}, heard $heard"
+            }
+        assertEquals(
+            listOf(
+                "DONE: sound {$CHAT=MUTED}, maybe muted [$CHAT], muted for the task [$CHAT], heard [$CHAT MUTED]",
+                "NOT_DONE: sound {}, maybe muted [], muted for the task [$CHAT], heard []",
+                "IGNORED: sound {$CHAT=DROPPED}, maybe muted [], muted for the task [$CHAT], heard [$CHAT DROPPED]",
+                "UNCERTAIN: sound {$CHAT=UNKNOWN}, maybe muted [$CHAT], " +
+                    "muted for the task [$CHAT], heard [$CHAT UNKNOWN]",
+            ),
+            got,
+        )
+    }
+
+    @Test
+    fun aMuteNotDoneChangesNothingRecordedAndADroppedOneRecordsTheSoundOn() {
+        // The helper read the mode back as it was before the mute: the sound is on, muted before or not.
+        val got =
+            listOf(MuteAnswer.NOT_DONE, MuteAnswer.IGNORED).map { answer ->
+                val helper = FakeHelperCore()
+                val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+                held.mute(CHAT)
+                held.forget(CHAT)
+                held.mute(MAIL)
+                helper.muteAnswer = { _, _ -> answer }
+                held.mute(CHAT)
+                held.mute(MAIL)
+                "$answer: sound ${held.sound}, maybe muted ${held.maybeMuted()}"
+            }
+        assertEquals(
+            listOf(
+                "NOT_DONE: sound {$CHAT=UNMUTED, $MAIL=MUTED}, maybe muted [$MAIL]",
+                "IGNORED: sound {$CHAT=DROPPED, $MAIL=DROPPED}, maybe muted []",
+            ),
+            got,
+        )
+    }
+
+    @Test
+    fun anUnmuteIsRecordedOnlyWhenDone() {
+        val got =
+            MuteAnswer.entries.map { answer ->
+                val helper = FakeHelperCore()
+                val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+                held.mute(CHAT)
+                helper.muteAnswer = { _, _ -> answer }
+                held.forget(CHAT)
+                "$answer: sound ${held.sound}, maybe muted ${held.maybeMuted()}"
+            }
+        assertEquals(
+            listOf(
+                "DONE: sound {$CHAT=UNMUTED}, maybe muted []",
+                "NOT_DONE: sound {$CHAT=MUTED}, maybe muted [$CHAT]",
+                "IGNORED: sound {$CHAT=MUTED}, maybe muted [$CHAT]",
+                "UNCERTAIN: sound {$CHAT=MUTED}, maybe muted [$CHAT]",
+            ),
+            got,
+        )
     }
 
     private companion object {

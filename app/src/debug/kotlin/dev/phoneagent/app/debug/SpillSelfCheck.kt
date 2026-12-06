@@ -12,6 +12,7 @@ import dev.phoneagent.app.adapters.screen.HelperScreenSystem
 import dev.phoneagent.app.adapters.surface.AppSurfaces
 import dev.phoneagent.app.adapters.surface.HeldDisplay
 import dev.phoneagent.app.adapters.surface.HelperSurfaces
+import dev.phoneagent.app.adapters.surface.MuteState
 import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.service.AgentAccessibility
@@ -57,8 +58,9 @@ import kotlin.time.TimeSource
  *   starts and ends and clicks reach the service, per display, and whether touch exploration is on.
  * - `release`: the display released.
  *
- * Every step but `touches` notes the packages muted for the task and how many of the user's taps
- * are kept (a count only: taps are never logged). The steps use the app's agent displays
+ * Every step but `touches` notes the packages muted for the task, what the helper said of their
+ * sound (off as confirmed, the mute dropped by the system, not known) and how many of the user's
+ * taps are kept (a count only: taps are never logged). The steps use the app's agent displays
  * ([AppSurfaces]); `open` stops as `busy` while a task the user started holds one. The port lives in
  * this process between broadcasts. Each step's last line is `PASS` or `FAIL: …`.
  */
@@ -253,7 +255,10 @@ internal object SpillSelfCheck {
         steps.check("display gone", gone, "display $id")
     }
 
-    /** The packages muted for the task, the agent display's top task, how many of the user's taps are kept. */
+    /**
+     * The packages muted for the task, what the helper said of each one's sound, the agent
+     * display's top task, how many of the user's taps are kept.
+     */
     private fun noteState(
         held: HeldDisplay,
         steps: SelfCheckSteps,
@@ -270,7 +275,13 @@ internal object SpillSelfCheck {
                 ?.userTaps
                 ?.recent()
                 ?.size
-        steps.note("muted for the task: ${held.mutes()}; agent display top task $top; user taps kept: $taps")
+        val sound = held.sound.entries.groupBy({ it.value }, { it.key })
+        steps.note(
+            "muted for the task: ${held.mutes()}; sound off (confirmed): ${sound[MuteState.MUTED].orEmpty()}; " +
+                "mute dropped by the system: ${sound[MuteState.DROPPED].orEmpty()}; " +
+                "sound not known: ${sound[MuteState.UNKNOWN].orEmpty()}; " +
+                "agent display top task $top; user taps kept: $taps",
+        )
     }
 }
 

@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.app.helper.HelperCallException
 import dev.phoneagent.app.helper.HelperCore
+import dev.phoneagent.app.helper.MuteAnswer
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffTicket
@@ -132,7 +133,9 @@ class HelperSurfacesTest {
             surfaces.started(task, "com.mail")
             surfaces.started(task, "com.maps")
             var refusals = 1
-            helper.muteAnswer = { packageName, muted -> muted || packageName != "com.mail" || refusals-- <= 0 }
+            helper.muteAnswer = { packageName, muted ->
+                if (muted || packageName != "com.mail" || refusals-- <= 0) MuteAnswer.DONE else MuteAnswer.UNCERTAIN
+            }
             surfaces.shownOnMain("com.mail")
             val mutedBefore = helper.muted.toMap()
 
@@ -315,7 +318,9 @@ class HelperSurfacesTest {
         runTest {
             // WP14 r2 S4: one unmuted for the handoff is not reported; one whose unmute the helper
             // refused or did not answer is, though forgotten.
-            val refused: FakeHelperCore.() -> Unit = { muteAnswer = { _, muted -> muted } }
+            val refused: FakeHelperCore.() -> Unit = {
+                muteAnswer = { _, muted -> if (muted) MuteAnswer.DONE else MuteAnswer.UNCERTAIN }
+            }
             val unanswered: FakeHelperCore.() -> Unit = {
                 onCall = { call ->
                     if (call == "setAudioMuted com.mail false") {
@@ -365,9 +370,9 @@ class HelperSurfacesTest {
         }
 
     @Test
-    fun aMuteTheHelperAnsweredFalseIsReportedOnceTheDisplayIsLost() =
+    fun aMuteTheHelperAnsweredUncertainIsReportedOnceTheDisplayIsLost() =
         runTest {
-            // A false does not say the helper did not write (its appops command
+            // An uncertain answer does not say the helper did not write (its appops command
             // may time out after the write), so the mute is reported whether it was written or not.
             val got =
                 listOf(false, true).map { written ->
@@ -380,7 +385,7 @@ class HelperSurfacesTest {
                     surfaces.ready(task)
                     helper.muteAnswer = { pkg, muted ->
                         if (muted && written) helper.muted[pkg] = true
-                        !muted
+                        if (muted) MuteAnswer.UNCERTAIN else MuteAnswer.DONE
                     }
 
                     surfaces.started(task, "com.mail")
