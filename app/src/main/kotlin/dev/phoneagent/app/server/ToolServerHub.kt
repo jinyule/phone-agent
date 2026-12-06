@@ -61,7 +61,8 @@ import java.net.InetSocketAddress
  *   started ([SharedTaskSlot.serve]); only then does it close the audit, and the next start comes
  *   after. A task that does not end in time is left behind: nothing queued in it runs, and until
  *   its run has stopped the slot is not taken by a computer's task and a command on the phone
- *   waits for it.
+ *   waits for it. Should closing fail (the server's close throwing, say), the slot is still let
+ *   go, the audit closed and the start's work ended before the failure goes on.
  * - once a start has closed, the store is read afresh: what is started and told next is what it
  *   says then, whatever was saved while the start closed.
  *
@@ -222,7 +223,7 @@ internal class ToolServerHub(
         val served = ServerTasks(running)
         try {
             withContext(main) { slot.serve(served) }
-            val address = bound(server, work)
+            val address = parts.bound(server, work, io)
             if (address == null) {
                 withContext(main) { slot.serve(null) }
                 shown.value = ServerState.PortTaken(settings.port)
@@ -240,40 +241,50 @@ internal class ToolServerHub(
                 shown.value = unservedState(store.state.value)
                 tasks = null
                 bound = null
-                running.close()
-                parts.close(server)
                 var unserved = false
-                val ended =
-                    withTimeoutOrNull(SHUTDOWN_MS) {
-                        parts.closed(server)
-                        running.awaitClosed()
-                        val stopping = withContext(main) { slot.serve(null) }
-                        unserved = true
-                        stopping?.join()
-                    }
-                if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
-                // Cut short before the slot was told: told now, its stops not waited for.
-                if (!unserved) withContext(main) { slot.serve(null) }
+                try {
+                    running.close()
+                    parts.close(server)
+                    val ended =
+                        withTimeoutOrNull(SHUTDOWN_MS) {
+                            parts.closed(server)
+                            running.awaitClosed()
+                            val stopping = withContext(main) { slot.serve(null) }
+                            unserved = true
+                            stopping?.join()
+                        }
+                    if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
+                } finally {
+                    // Also when closing failed: the slot is told, the audit closed and the work
+                    // ended before the failure goes on.
+                    released(unserved, audit, work)
+                }
+            }
+        }
+    }
+
+    /**
+     * The last of a start's closing, each step also when the one before failed: the slot told,
+     * unless [unserved] says it was (cut short before: told now, its stops not waited for); then
+     * [audit] closed, [work] cancelled, and the closing over.
+     */
+    private suspend fun released(
+        unserved: Boolean,
+        audit: McpAudit,
+        work: CoroutineScope,
+    ) {
+        try {
+            if (!unserved) withContext(main) { slot.serve(null) }
+        } finally {
+            try {
                 audit.close()
+            } finally {
                 work.cancel()
                 shown.value = unservedState(store.state.value)
                 closing.value = false
             }
         }
     }
-
-    /** [server] listening in [scope], or `null` when its port cannot be bound (taken, most likely). */
-    private suspend fun bound(
-        server: ToolServer,
-        scope: CoroutineScope,
-    ): InetSocketAddress? =
-        try {
-            withContext(io) { parts.listen(server, scope) }
-        } catch (taken: IOException) {
-            // Shown as the port taken; only the class is logged.
-            Log.w(TAG, "cannot listen (${taken.javaClass.name})")
-            null
-        }
 
     companion object {
         @Volatile
@@ -391,6 +402,20 @@ internal fun planOf(state: ToolServerState): ServerPlan {
         else -> ServerPlan.Listen(ToolServerSettings(port = settings.port, screenshots = settings.screenshots), paired)
     }
 }
+
+/** [server] listening in [scope], on [io], or `null` when its port cannot be bound (taken, most likely). */
+private suspend fun ServerParts.bound(
+    server: ToolServer,
+    scope: CoroutineScope,
+    io: CoroutineDispatcher,
+): InetSocketAddress? =
+    try {
+        withContext(io) { listen(server, scope) }
+    } catch (taken: IOException) {
+        // Shown as the port taken; only the class is logged.
+        Log.w(TAG, "cannot listen (${taken.javaClass.name})")
+        null
+    }
 
 /** The store's state, read on [io] first if it was not. */
 private suspend fun ToolServerStore.stateLoaded(io: CoroutineDispatcher): ToolServerState =
