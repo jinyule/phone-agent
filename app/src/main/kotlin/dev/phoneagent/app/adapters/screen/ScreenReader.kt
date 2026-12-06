@@ -104,8 +104,9 @@ internal fun nodesOf(elements: List<ReadElement>): List<ReadNode> =
  * @property partial ids of the content windows of the display some node of which the read did not
  *   walk: one deeper than [ScreenReader.MAX_DEPTH], one the node budget left unvisited, or a child
  *   that could not be read. Kept apart from [TouchWindow.tree]: such a window was walked, and its
- *   elements the read did get are paired, and pressed by ref, as any other; no gesture is made on
- *   it ([PointCheck]).
+ *   elements the read did get are paired as any other's, and pressed by ref through the node
+ *   action of the element that takes the press; no gesture is made on it ([PointCheck]), a press by
+ *   ref no element takes (a long press of a control that takes only clicks) included.
  */
 internal class WindowFacts(
     val packages: Map<Int, String?>,

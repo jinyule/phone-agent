@@ -97,8 +97,9 @@ internal class Touch(
  * [ScreenReader.MAX_DEPTH], one the node budget left, or a child that could not be read), whatever
  * the read got at its point: the node the read missed may take a touch anywhere in its window, as
  * neither its bounds nor its parent's bound where (a virtual tree, a TouchDelegate). A press by
- * ref the element of which takes the click is made through accessibility, not checked here, and
- * is made there as anywhere.
+ * ref the element of which takes the press (the click, or the long click of a long press) is made
+ * through accessibility, not checked here, and is made there as anywhere; one no element takes is
+ * a touch at the element's center, checked as any.
  */
 internal object PointCheck {
     /**

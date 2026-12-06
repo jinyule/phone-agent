@@ -30,10 +30,13 @@ import org.robolectric.annotation.Config
  * the node budget left, or a child the read could not get): the node the read missed may take a
  * touch anywhere in its window, as neither its bounds nor its parent's bound where (a virtual
  * tree, a TouchDelegate), so no gesture is made there (COVERED), whatever the read got at the
- * point; a touch the pairing refuses is MOVED first. A press by ref the element of which takes the
- * click is made through accessibility, as anywhere. A touch going to another window, read whole,
- * is checked as on any window. Each cell gives the outcome at [SnapshotDetail.BRIEF], then at
- * [SnapshotDetail.FULL].
+ * point. On a window read in part for depth or for a child it could not get, a touch the pairing
+ * refuses is MOVED first; one the node budget ran out in counts as not walked, COVERED first
+ * ([UnreliableReceiverTest]). A press by ref the element of which takes the press (the click, or
+ * the long click of a long press) is made through accessibility, as anywhere; one no element
+ * takes, a long press of a button that takes only clicks, is a touch at its center, and gets none
+ * (COVERED). A touch going to another window, read whole, is checked as on any window. Each cell
+ * gives the outcome at [SnapshotDetail.BRIEF], then at [SnapshotDetail.FULL].
  */
 @RunWith(AndroidJUnit4::class)
 @Config(shadows = [UnreadableChildShadow::class])
@@ -270,10 +273,11 @@ class PartialReadTouchTest {
 
     /**
      * Plans on [windows] at each detail, reads them again and makes the tap [target] picks on the
-     * plan: the status and the strokes made, for each detail.
+     * plan, a long press when [long]: the status and the strokes made, for each detail.
      */
     private suspend fun TestScope.tapOn(
         windows: () -> List<AccessibilityWindowInfo>,
+        long: Boolean = false,
         target: (ScreenSnapshot) -> Target,
     ): List<Pair<ActionOutcome.Status, Int>> =
         SnapshotDetail.entries.map { detail ->
@@ -282,7 +286,7 @@ class PartialReadTouchTest {
             host.windows = mapOf(0 to windows())
             val shot = port.snapshot(SnapshotOptions(detail = detail))
             host.windows = mapOf(0 to windows())
-            port.act(UiAction.Tap(target(shot)), shot.id, shot.id).status to host.gestures.size
+            port.act(UiAction.Tap(target(shot), long), shot.id, shot.id).status to host.gestures.size
         }
 
     /**
@@ -404,25 +408,45 @@ class PartialReadTouchTest {
         }
 
     @Test
+    fun aButtonTheReadGotLongPressedByItsRefIsATouchAtItsCenterAndGetsNone() =
+        runTest {
+            // The button takes only clicks: nothing takes the long press, so it is a touch at its center.
+            for (unreadable in listOf(false, true)) {
+                val saved = button("保存", box, viewId = "save")
+                val page = siblingPage(unreadable, saved)
+
+                val seen =
+                    tapOn({ listOf(window(page)) }, long = true) { shot ->
+                        Target.Ref(shot.elements.single { it.name == "保存" }.ref)
+                    }
+
+                assertEquals("unreadable=$unreadable", List(2) { covered }, seen)
+                assertEquals(emptyList<Int>(), saved.log.ids)
+            }
+        }
+
+    @Test
     fun aWholeWindowOverOneReadInPartIsTappedWhereItTakesTheTouch() =
         runTest {
             // Below, a clickable holder lies at the point, a node it holds missed away from it.
-            val windows = {
-                val upper = window(group(GEOMETRY.pixels, button("上层", box, viewId = "upper")), id = 4, layer = 2)
-                shadowOf(upper).setBoundsInScreen(Rect(0, 0, 1000, 1040))
-                val lost = button("删除", Rect(50, 1300, 200, 1400)).also { it.viewIdResourceName = UNREADABLE }
-                val row = group(box, node("android.widget.TextView", box) { text = "Caption" }, lost)
-                val holder =
-                    group(box, list(GEOMETRY.pixels, row)).also {
-                        it.isClickable = true
-                        it.contentDescription = "Holder"
-                    }
-                val lower = window(group(GEOMETRY.pixels, list(GEOMETRY.pixels, holder)), id = 8)
-                shadowOf(lower).setBoundsInScreen(Rect(0, 1040, 1000, 2000))
-                listOf(upper, lower)
-            }
+            for (unreadable in listOf(false, true)) {
+                val windows = {
+                    val upper = window(group(GEOMETRY.pixels, button("上层", box, viewId = "upper")), id = 4, layer = 2)
+                    shadowOf(upper).setBoundsInScreen(Rect(0, 0, 1000, 1040))
+                    val lost = missed(unreadable, Rect(50, 1300, 200, 1400))
+                    val row = group(box, node("android.widget.TextView", box) { text = "Caption" }, lost)
+                    val holder =
+                        group(box, list(GEOMETRY.pixels, row)).also {
+                            it.isClickable = true
+                            it.contentDescription = "Holder"
+                        }
+                    val lower = window(group(GEOMETRY.pixels, list(GEOMETRY.pixels, holder)), id = 8)
+                    shadowOf(lower).setBoundsInScreen(Rect(0, 1040, 1000, 2000))
+                    listOf(upper, lower)
+                }
 
-            assertEquals(List(2) { made }, tapOn(windows) { point })
+                assertEquals("unreadable=$unreadable", List(2) { made }, tapOn(windows) { point })
+            }
         }
 
     private fun text(
