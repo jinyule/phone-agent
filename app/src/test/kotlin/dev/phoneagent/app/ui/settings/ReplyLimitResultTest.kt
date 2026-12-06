@@ -1,11 +1,14 @@
 package dev.phoneagent.app.ui.settings
 
+import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.R
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.setup.CheckReport
@@ -97,6 +100,12 @@ class ReplyLimitResultTest {
         }
     }
 
+    /** A reply past a limit is the provider's, not the key's: no line says the key was echoed. */
+    private fun assertNoKeyAdvice() {
+        val echoed = ApplicationProvider.getApplicationContext<Context>().getString(R.string.reason_credential_echoed)
+        compose.onAllNodes(hasText(echoed, substring = true)).assertCountEquals(0)
+    }
+
     @Test
     fun aTrialReplyWithALinePastTheLimitSaysWhichLimitInEnglish() {
         val run = pastTheLineLimit()
@@ -104,6 +113,7 @@ class ReplyLimitResultTest {
         val hint = "A line of the reply is longer than the 16 MiB this app reads, so the reply was not used."
         compose.onAllNodesWithText(hint).assertCountEquals(1)
         compose.onAllNodes(hasText("$DEFAULT_LINE_BYTES", substring = true)).assertCountEquals(0)
+        assertNoKeyAdvice()
     }
 
     @Test
@@ -113,6 +123,7 @@ class ReplyLimitResultTest {
         compose.setContent { RunResult(run) }
         compose.onAllNodesWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertCountEquals(1)
         compose.onAllNodes(hasText("bytes", substring = true)).assertCountEquals(0)
+        assertNoKeyAdvice()
     }
 
     @Test
@@ -122,6 +133,7 @@ class ReplyLimitResultTest {
         val hint = "A line of the reply is longer than the 16 MiB this app reads, so the reply was not used."
         compose.onAllNodesWithText(hint).assertCountEquals(1)
         compose.onAllNodes(hasText("$DEFAULT_LINE_BYTES", substring = true)).assertCountEquals(0)
+        assertNoKeyAdvice()
     }
 
     @Test
@@ -131,6 +143,7 @@ class ReplyLimitResultTest {
         compose.setContent { RunResult(run) }
         compose.onAllNodesWithText("回复里有一行超过了本 App 能读的 16 MiB，所以没有采用。").assertCountEquals(1)
         compose.onAllNodes(hasText("bytes", substring = true)).assertCountEquals(0)
+        assertNoKeyAdvice()
     }
 
     @Test
