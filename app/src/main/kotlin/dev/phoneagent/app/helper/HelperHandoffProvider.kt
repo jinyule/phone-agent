@@ -122,9 +122,9 @@ class HelperHandoffProvider : ContentProvider() {
 /**
  * The read end of a pipe into which a new thread writes [bytes] and then closes the write end: the
  * reader gets them, then the end of the file. The pipe is made after the thread, so a thread that
- * cannot be made leaves no end open. When the thread does not start, both ends are closed and its
- * error is thrown as it was, with a failure to close an end added as suppressed. [start] and [pipe]
- * are replaced in tests.
+ * cannot be made leaves no end open. When the thread does not start, closing each end is attempted
+ * separately: an [IOException] from closing one is added to the thread's error as suppressed, and
+ * that error is thrown as it was. [start] and [pipe] are replaced in tests.
  */
 internal fun pipeFrom(
     bytes: ByteArray,
@@ -154,7 +154,7 @@ internal fun pipeFrom(
     return read
 }
 
-/** Closes [end], adding a failure to do so to [failure] as suppressed. */
+/** Tries to close [end]; an [IOException] from doing so is added to [failure] as suppressed. */
 private fun closeAfter(
     failure: Throwable,
     end: ParcelFileDescriptor,
@@ -162,7 +162,7 @@ private fun closeAfter(
     try {
         end.close()
     } catch (notClosed: IOException) {
-        // The other end must still be closed, and the error that made us close them is the one to throw.
+        // The other end is still attempted, and the error that made us close them is the one thrown.
         failure.addSuppressed(notClosed)
     }
 }
