@@ -160,9 +160,10 @@ class PlanRefusedTest {
             assertEquals(REFUSED, error.diagnostic)
         }
 
-    // Renewed tokens a plan request cannot send as handed out: empty, a space, a control character, not ASCII.
+    // Renewed tokens a plan request cannot send as handed out: empty, a space, a control character, not ASCII,
+    // and a token with blanks around it, which is not trimmed to make it sendable.
     @ParameterizedTest
-    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9"])
+    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9", " plan-b ", "plan-b\t"])
     fun `a catalog renewal that hands out a token it cannot send sends nothing more`(renewed: String) =
         runTest {
             val resolver = Renewing("plan-a", renewed)
@@ -175,7 +176,7 @@ class PlanRefusedTest {
         }
 
     @ParameterizedTest
-    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9"])
+    @ValueSource(strings = ["", "plan b", "plan\tb", "plan-\u00e9", " plan-b ", "plan-b\t"])
     fun `an inference renewal that hands out a token it cannot send sends nothing more`(renewed: String) =
         runTest {
             val resolver = Renewing("plan-a", renewed)
