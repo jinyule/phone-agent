@@ -6,6 +6,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -19,11 +20,13 @@ import androidx.core.content.ContextCompat
 import dev.phoneagent.app.MainActivity
 import dev.phoneagent.app.NotificationIds
 import dev.phoneagent.app.R
+import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +41,9 @@ import java.io.IOException
  * Runs the MCP server ([ToolServerHub.serve]) while its setting is on: a foreground service of type
  * `specialUse` whose notification says what the server does (the address it listens on, paused,
  * the port taken, no computer paired) and offers Turn off; while the server listens, Pause too, or
- * Allow again once the user has paused the computer.
+ * Allow again once the user has paused the computer. While a task the computer started with
+ * `task_run` works, it offers Stop for that task instead of Pause: the task stops and the computer
+ * is paused, which the notification says once the task has stopped.
  *
  * Started from a visible screen of the app only ([start]): the computer page when the setting is
  * turned on, and the app when it opens with the setting on; never at boot. It stops itself once
@@ -91,7 +96,8 @@ class ToolServerService : Service() {
         when (intent?.action) {
             ACTION_TURN_OFF -> scope.launch { turnOff(hub) }
             ACTION_ALLOW -> hub.allow()
-            ACTION_PAUSE -> scope.launch { hub.pause() }
+            ACTION_PAUSE -> pause(hub, tasks)
+            ACTION_STOP_TASK -> stopTask(tasks, intent)
         }
         // Every start through startForegroundService must reach startForeground, even a turn-off.
         val shown = Shown.of(hub.state.value, tasks.view.value)
@@ -135,6 +141,32 @@ class ToolServerService : Service() {
         }
     }
 
+    /**
+     * Pauses the computer ([ToolServerHub.pause]); while a task it started works (a Pause posted
+     * before it did), stops that task too, as its Stop would ([stopTask]).
+     */
+    private fun pause(
+        hub: ToolServerHub,
+        tasks: TaskController,
+    ) {
+        val view = tasks.view.value
+        if (view.origin == TaskOrigin.RUN && view.busy) tasks.stop() else scope.launch { hub.pause() }
+    }
+
+    /**
+     * Stops the task the computer started that [intent] names, and pauses the computer
+     * ([TaskController.stop]), when the chat still shows that task; else (another task, none
+     * valid) nothing.
+     */
+    private fun stopTask(
+        tasks: TaskController,
+        intent: Intent,
+    ) {
+        val named = stoppedTaskOf(intent) ?: return
+        val view = tasks.view.value
+        if (view.origin == TaskOrigin.RUN && view.task == named) tasks.stop()
+    }
+
     override fun onDestroy() {
         scope.cancel()
         if (wakeLock.isHeld) wakeLock.release()
@@ -162,36 +194,46 @@ class ToolServerService : Service() {
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (shown.allow) builder.addAction(0, getString(R.string.toolserver_allow), action(ACTION_ALLOW, ALLOW_REQUEST))
         if (shown.pause) builder.addAction(0, getString(R.string.toolserver_pause), action(ACTION_PAUSE, PAUSE_REQUEST))
+        shown.stop?.let { task ->
+            val stop = action(ACTION_STOP_TASK, STOP_REQUEST, Uri.fromParts(TASK_SCHEME, task.value, null))
+            builder.addAction(0, getString(R.string.toolserver_stop_task), stop)
+        }
         builder.addAction(0, getString(R.string.toolserver_turn_off), action(ACTION_TURN_OFF, TURN_OFF_REQUEST))
         return builder.build()
     }
 
+    /** An action's intent: [name], with [data] (so that each task's Stop has an intent of its own). */
     private fun action(
         name: String,
         code: Int,
+        data: Uri? = null,
     ): PendingIntent =
         PendingIntent.getService(
             this,
             code,
-            Intent(this, ToolServerService::class.java).setAction(name),
+            Intent(this, ToolServerService::class.java).setAction(name).setData(data),
             PendingIntent.FLAG_IMMUTABLE,
         )
 
     /**
      * What the notification says: [text], with [port] as its argument when not `null`, and whether
-     * it offers Allow again (while the computer is paused) or Pause (while the server listens and
-     * the computer is allowed).
+     * it offers Allow again (while the computer is paused), Pause (while the server listens and
+     * the computer is allowed), or Stop for the task the computer started [stop] (while it works).
      */
     internal data class Shown(
         @param:StringRes val text: Int,
         val port: Int? = null,
         val allow: Boolean = false,
         val pause: Boolean = false,
+        val stop: TaskId? = null,
     ) {
         companion object {
             /**
              * What it says for [state] while the chat shows [view]: what a task of the computer's
              * waits for, or that it works, while the server listens; else what the server does.
+             * While a task the computer started works, it offers Stop for that task (once its id is
+             * known) in place of Pause: stopping it pauses the computer too. Paused, the computer
+             * is told paused only once such a task has stopped; till then, that it stops.
              */
             fun of(
                 state: ServerState,
@@ -199,10 +241,14 @@ class ToolServerService : Service() {
             ): Shown {
                 val listening = state as? ServerState.Listening
                 val text = if (view.origin != TaskOrigin.CHAT) taskText(view.status) else null
+                val run = view.origin == TaskOrigin.RUN
+                val port = listening?.port?.takeIf { text == R.string.toolserver_working }
                 return when {
-                    listening == null || listening.paused || text == null -> of(state)
-                    text == R.string.toolserver_working -> Shown(text, listening.port, pause = true)
-                    else -> Shown(text, pause = true)
+                    listening == null || text == null -> of(state)
+                    listening.paused && run -> Shown(R.string.toolserver_task_stopping)
+                    listening.paused -> of(state)
+                    run -> Shown(text, port, stop = view.task)
+                    else -> Shown(text, port, pause = true)
                 }
             }
 
@@ -258,9 +304,16 @@ class ToolServerService : Service() {
 
         /**
          * Pauses the computer's calls until the user allows them again: through the server's tasks
-         * ([ToolServerHub.pause]), never through the task the chat shows.
+         * ([ToolServerHub.pause]), never through the task the chat shows, but for a task the
+         * computer started that works, which is stopped too ([ACTION_STOP_TASK]).
          */
         const val ACTION_PAUSE: String = "dev.phoneagent.action.PAUSE_TOOLSERVER"
+
+        /**
+         * Stops the task the computer started that the intent's data names, and pauses the
+         * computer's calls until the user allows them again, when the chat still shows that task.
+         */
+        const val ACTION_STOP_TASK: String = "dev.phoneagent.action.STOP_COMPUTER_TASK"
 
         private const val TAG = "PhoneAgentServer"
         private const val CHANNEL = "toolserver"
@@ -269,6 +322,7 @@ class ToolServerService : Service() {
         private const val ALLOW_REQUEST = 1
         private const val TURN_OFF_REQUEST = 2
         private const val PAUSE_REQUEST = 3
+        private const val STOP_REQUEST = 4
         private const val WAKE_TAG = "PhoneAgent:computer"
         private const val MARGIN_MS = 10 * 60_000L
 
@@ -310,5 +364,24 @@ class ToolServerService : Service() {
                 Log.w(TAG, "cannot turn the server off (${failed.javaClass.name})")
             }
         }
+    }
+}
+
+private const val TASK_SCHEME = "phoneagent-task"
+
+/**
+ * The task the intent of a notification's Stop names, from its data (the task in its
+ * scheme-specific part); `null` when it names no valid task. A boundary: the intent comes back
+ * through the system.
+ */
+internal fun stoppedTaskOf(intent: Intent): TaskId? {
+    val data = intent.data?.takeIf { it.scheme == TASK_SCHEME } ?: return null
+    return try {
+        TaskId(data.schemeSpecificPart.orEmpty())
+    } catch (
+        @Suppress("SwallowedException") invalid: IllegalArgumentException,
+    ) {
+        // Not one of the app's own intents: nothing to stop.
+        null
     }
 }

@@ -276,8 +276,8 @@ private fun waitingStatus(reason: WaitReason): TaskStatus =
  *
  * The computer may also start a task like the chat's ([run], `task_run`), when the slot is free as
  * for a computer's task and the computer's own tool task is not open; it follows it, and that task
- * alone, by its id ([find]). The phone wins there too: [stop] stops it, and a command stops it,
- * waits for its run to stop and goes to a new task of the phone's own.
+ * alone, by its id ([find]). The phone wins there too: [stop] stops it and pauses the computer, and
+ * a command stops it, waits for its run to stop and goes to a new task of the phone's own.
  *
  * The computer's tasks end with the server that served them ([serve]): once it closes, the
  * computer finds none of them any more, and a task it started becomes the phone's own, its run
@@ -411,13 +411,17 @@ internal class TaskController(
      * already: its question, if one is asked, is answered [StartOption.CANCEL], and none is asked
      * after the stop, and a command sent after the stop starts the task anew. Otherwise the next
      * command continues the task. A computer's task is not stopped but paused, whatever the cause:
-     * the server stops it and refuses the computer's calls until the user allows them.
+     * the server stops it and refuses the computer's calls until the user allows them. The user's
+     * stop of a task the computer started ([run]) pauses the computer too, as the stop is given:
+     * the computer starts no task in its place until the user allows it again.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
         val running = showing.runtime
+        val origin = current.value.origin
+        if (origin == TaskOrigin.RUN && cause == StopCause.USER) served?.let { tasks -> scope.launch { tasks.pause() } }
         when {
-            current.value.origin == TaskOrigin.COMPUTER -> {
+            origin == TaskOrigin.COMPUTER -> {
                 served?.let { tasks -> scope.launch { tasks.pause() } }
             }
 
