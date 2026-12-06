@@ -743,6 +743,7 @@ internal class TaskController(
      * closing, it is followed and, unless a stop came, given [command]; else its run is stopped.
      * Once the user paused the computer, or asked for a pause, since its pauses counted [pauses],
      * its run is stopped as by a stop given as it opened ([StopCause.USER]), and given no command.
+     * Both are looked at again as the command is handed over ([handedOver]).
      */
     private suspend fun started(
         command: String,
@@ -763,49 +764,82 @@ internal class TaskController(
         }
         val task = TrackedTask(run.id, session, commanded = true)
         task.ran(run)
-        val paused = pausedSince(pauses)
-        val input = UserInput(listOf(Part.Text(command))).takeIf { sentAfter == stops && !paused }
-        val followed = handedOver(task, run, input, since)
-        val cause = if (followed) StopCause.USER.takeIf { paused } else StopCause.SERVER_CLOSED
+        val withheld = { sentAfter != stops || pausedSince(pauses) }
+        val input = UserInput(listOf(Part.Text(command))).takeUnless { withheld() }
+        val cause =
+            when (handedOver(task, run, input, since, withheld)) {
+                HandOff.GIVEN -> null
+                HandOff.WITHHELD -> StopCause.USER
+                HandOff.CLOSED -> StopCause.SERVER_CLOSED
+            }
         if (cause != null && showing.stopping !== run) {
             // Stopped before the lock is let go: once closed, nothing of the closed server's
             // reaches it (the closing's job waits for this stop, ShownTask.serverClosed); once
-            // paused, as by the user's stop given as it opened. A stop given as it opened stands.
+            // paused, as by the user's stop given as it opened. A stop given as it opened, or as
+            // the command was handed over, stands.
             showing.stopping = run
             run.stop(cause)
         }
         // Not followed, its phase is told here: its run's stop (one given as it opened has taken
         // effect), or the one just given.
-        if (!followed) task.unfollowed(run.phase.value as? Phase.Stopped ?: Phase.Stopped(StopCause.SERVER_CLOSED))
+        if (cause == StopCause.SERVER_CLOSED) {
+            task.unfollowed(run.phase.value as? Phase.Stopped ?: Phase.Stopped(StopCause.SERVER_CLOSED))
+        }
         return RunStart.Started(task)
     }
 
+    /** How [handedOver] went. */
+    private enum class HandOff {
+        /** Followed, and given its command. */
+        GIVEN,
+
+        /** Followed, and given no command: a stop came, or the user paused the computer or asked to. */
+        WITHHELD,
+
+        /** Neither followed nor given its command: the server closed, or started closing. */
+        CLOSED,
+    }
+
     /**
-     * Follows [task], whose run [run] just opened, and gives [run] [input] (none when `null`),
-     * unless the server that asked for it closed since closing number [since] or started closing
-     * ([closing]); `false` then, having done neither. One decision with [closing]'s mark, on any
-     * thread: the server starts closing either before it, or after [run] took [input].
+     * Follows [task], whose run [run] just opened, and gives [run] [input] (none when `null`)
+     * unless it is [withheld] by then; does neither when the server that asked for it closed since
+     * closing number [since] or started closing ([closing]). One decision with [closing]'s mark,
+     * on any thread: the server starts closing either before it, or after [run] took [input]. Taken
+     * on the controller's thread right before [run] takes [input], after [input] is counted
+     * ([TaskView.handed]): a stop given, or a pause asked for ([ExternalTasks.pauseRequests], on any
+     * thread), before it withholds [input] and takes the count back; one after it finds [input]
+     * taken, as for any task the computer started.
      */
     private fun handedOver(
         task: TrackedTask,
         run: TaskRuntime,
         input: UserInput?,
         since: Int,
-    ): Boolean {
+        withheld: () -> Boolean,
+    ): HandOff {
         // Counted before the decision, as it is to be once the run took it; taken back below
-        // when the server started closing meanwhile.
+        // when the server started closing, or the command was withheld, meanwhile.
         if (input != null) current.update { it.copy(handed = it.handed + 1) }
-        val open =
+        val outcome =
             synchronized(handOff) {
-                (closings == since && !draining).also { open ->
-                    if (open) {
+                when {
+                    closings != since || draining -> {
+                        HandOff.CLOSED
+                    }
+
+                    else -> {
                         showing.track(task)
-                        input?.let(run::followup)
+                        if (input == null || withheld()) {
+                            HandOff.WITHHELD
+                        } else {
+                            run.followup(input)
+                            HandOff.GIVEN
+                        }
                     }
                 }
             }
-        if (!open && input != null) current.update { it.copy(handed = it.handed - 1) }
-        return open
+        if (input != null && outcome != HandOff.GIVEN) current.update { it.copy(handed = it.handed - 1) }
+        return outcome
     }
 
     /**

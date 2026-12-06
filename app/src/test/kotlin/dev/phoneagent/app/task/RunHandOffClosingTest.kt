@@ -27,7 +27,8 @@ import kotlin.time.Duration.Companion.seconds
  * its new task the command are one decision: the server starts closing either before the hand-off,
  * and the task is neither followed nor given the command, its run stopped; or after the run took
  * the command, and the task is followed as any other. A task not followed is told stopped, not
- * opening.
+ * opening. A pause asked for, or a stop given, right up to that decision withholds the command too:
+ * the task is followed, its run stopped as the user's stop, and the command counted is taken back.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, UnconfinedTestDispatcher
 @RunWith(AndroidJUnit4::class)
@@ -135,5 +136,48 @@ class RunHandOffClosingTest {
             assertEquals("left to the closing", emptyList<StopCause>(), task.run.stops)
             assertNotNull(tasks.find(task.id))
             assertEquals(1, tasks.view.value.handed)
+        }
+
+    @Test
+    fun aPauseAskedForOnceTheCommandIsCountedAndBeforeTheRunTakesItGivesItNone() =
+        runTest(timeout = 10.seconds) {
+            val external = FakeExternal()
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+            tasks.serve(external)
+            // Paused right as the command is counted for the run, before the run takes it.
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                tasks.view.first { it.handed > 0 }
+                external.pause()
+            }
+            val call = async { tasks.run("open settings", TaskOptions()) }
+            runCurrent()
+
+            assertTrue(call.getCompleted() is RunStart.Started)
+            assertEquals("asked for before the run took the command", 1L, external.pauseRequests)
+            assertEquals("the run took no command", emptyList<String>(), task.run.followups)
+            assertEquals(listOf(StopCause.USER), task.run.stops)
+            assertNotNull("followed", tasks.find(task.id))
+            assertEquals("the command counted is taken back", 0, tasks.view.value.handed)
+        }
+
+    @Test
+    fun aStopGivenOnceTheCommandIsCountedAndBeforeTheRunTakesItGivesItNone() =
+        runTest(timeout = 10.seconds) {
+            val external = FakeExternal()
+            val tasks = TaskController(backgroundScope) { _, _ -> task.started }
+            tasks.serve(external)
+            external.pauseStopsRun = false
+            // Stopped by the user right as the command is counted for the run, before the run takes it.
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), start = CoroutineStart.UNDISPATCHED) {
+                tasks.view.first { it.handed > 0 }
+                tasks.stop()
+            }
+            val call = async { tasks.run("open settings", TaskOptions()) }
+            runCurrent()
+
+            assertTrue(call.getCompleted() is RunStart.Started)
+            assertEquals("the run took no command", emptyList<String>(), task.run.followups)
+            assertEquals("stopped once, by the user", listOf(StopCause.USER), task.run.stops)
+            assertEquals("the command counted is taken back", 0, tasks.view.value.handed)
         }
 }
