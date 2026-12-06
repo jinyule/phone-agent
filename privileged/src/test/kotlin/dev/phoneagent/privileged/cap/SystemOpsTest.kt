@@ -119,6 +119,7 @@ class SystemOpsTest {
         val observed =
             mapOf(
                 "restored" to unmuted {},
+                "restored, the op then not set" to unmuted { prunes = true },
                 "dropped by the system" to unmuted { drops = true },
                 "failed, nothing changed" to unmuted { setExit = 1 },
                 "not read back" to unmuted { getExits += 1 },
@@ -129,6 +130,7 @@ class SystemOpsTest {
         val expected =
             mapOf(
                 "restored" to "DONE, ledger []",
+                "restored, the op then not set" to "DONE, ledger []",
                 "dropped by the system" to "IGNORED, ledger $kept",
                 "failed, nothing changed" to "NOT_DONE, ledger $kept",
                 "not read back" to "UNCERTAIN, ledger $kept",
@@ -282,6 +284,71 @@ class SystemOpsTest {
     }
 
     @Test
+    fun aMuteThatWaitedSinceBeforeTheRefusalIsRefusedOnceItGetsIn() {
+        // The mute is called and waits for the lock before the refusal; the refusal then gets the lock
+        // first (here from the restore that holds it), as the helper's beginShutdown can.
+        helper.install(RADIO)
+        val restoring = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val dir = folder.newFolder()
+        var self: SystemOps? = null
+        val ops =
+            ops(dir) { command ->
+                if (command[1] == "set" && command.last() == "allow") {
+                    restoring.countDown()
+                    go.await(WAIT_S, TimeUnit.SECONDS)
+                    self?.refuseMutes()
+                }
+                appOps.answer(command)
+            }
+        self = ops
+        assertEquals(MuteOutcome.DONE, ops.setAudioMuted(MUSIC, true))
+        var restored = -1
+        val release = thread { restored = ops.unmuteAll() }
+        assertTrue("the restore is under way", restoring.await(WAIT_S, TimeUnit.SECONDS))
+        var answer: MuteOutcome? = null
+        val mute = thread { answer = ops.setAudioMuted(RADIO, true) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S)
+        while (mute.state != Thread.State.BLOCKED && mute.isAlive && System.nanoTime() < deadline) Thread.sleep(1)
+        assertEquals("the mute waits for the restore", Thread.State.BLOCKED, mute.state)
+        go.countDown()
+        release.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        mute.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        assertEquals(1, restored)
+        assertEquals("a mute that waited since before the refusal", MuteOutcome.NOT_DONE, answer)
+        assertEquals("$RADIO was never set", listOf(MUSIC to "ignore", MUSIC to "allow"), appOps.sets)
+    }
+
+    @Test
+    fun aMuteThatChangedNothingLeavesAnEntryAnEarlierMuteMade() {
+        // Only an entry this mute made is dropped; one an earlier mute left (not read back) stays to be restored.
+        val changes: Map<String, AppOps.() -> Unit> =
+            mapOf(
+                "dropped by the system" to { drops = true },
+                "failed, nothing changed" to { setExit = 1 },
+            )
+        val observed =
+            changes.mapValues { (_, setUp) ->
+                appOps.reset()
+                appOps.drops = true
+                appOps.getExits += listOf(0, 1)
+                val dir = folder.newFolder()
+                val ops = ops(dir)
+                val first = ops.setAudioMuted(MUSIC, true)
+                appOps.reset()
+                appOps.setUp()
+                "$first, then ${ops.setAudioMuted(MUSIC, true)}, ledger ${ledgerIn(dir)}"
+            }
+        assertEquals(
+            mapOf(
+                "dropped by the system" to "UNCERTAIN, then IGNORED, ledger [$MUSIC default]",
+                "failed, nothing changed" to "UNCERTAIN, then NOT_DONE, ledger [$MUSIC default]",
+            ),
+            observed,
+        )
+    }
+
+    @Test
     fun nothingIsMutedWhenTheLedgerCannotBeSaved() {
         helper.close()
         val unwritable = folder.newFile("not-a-directory")
@@ -411,8 +478,9 @@ class SystemOpsTest {
      * `PLAY_AUDIO` per package as the system keeps it: `get` prints it, or "No operations." when it
      * was never set; `set` changes it and exits [setExit]. [drops] makes `set` change nothing and
      * still exit [setExit], as on a vivo; a failing `set` changes it only with [takenOnFailure];
-     * [overwrite] is what a `set` leaves instead of its mode. [getExits] are the exits of the next
-     * `get`s, in turn; then they exit 0.
+     * [overwrite] is what a `set` leaves instead of its mode. With [prunes], a `set` to `allow` leaves
+     * the op not set, as a system that drops an op set back to its default does. [getExits] are the
+     * exits of the next `get`s, in turn; then they exit 0.
      */
     private class AppOps {
         val modes = mutableMapOf<String, String>()
@@ -420,6 +488,7 @@ class SystemOpsTest {
         var setExit = 0
         var takenOnFailure = false
         var overwrite: String? = null
+        var prunes = false
         val getExits = ArrayDeque<Int>()
 
         /** Every `set`, package to mode, in order, whether it changed anything or not. */
@@ -431,6 +500,7 @@ class SystemOpsTest {
             setExit = 0
             takenOnFailure = false
             overwrite = null
+            prunes = false
             getExits.clear()
             sets.clear()
         }
@@ -445,6 +515,7 @@ class SystemOpsTest {
                 "set" -> {
                     sets += pkg to command[MODE]
                     if (!drops && (setExit == 0 || takenOnFailure)) modes[pkg] = overwrite ?: command[MODE]
+                    if (prunes && modes[pkg] == "allow") modes.remove(pkg)
                     CommandResult(setExit, "")
                 }
 
