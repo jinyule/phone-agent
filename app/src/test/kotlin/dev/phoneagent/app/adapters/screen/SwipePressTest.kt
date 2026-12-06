@@ -112,6 +112,37 @@ class SwipePressTest {
             assertEquals(made, outcome.went())
         }
 
+    /** A button in the row the swipes start on, taking clicks, under [start], [across] and not [below]. */
+    private fun remove(): AccessibilityNodeInfo = button("Remove", Rect(200, 450, 800, 550), viewId = "remove")
+
+    @Test
+    fun aSwipeThatStaysOnAButtonItWentDownOnIsCheckedAsATapOnIt() =
+        runTest {
+            val port = mainPort(host)
+            host.show(row(remove()))
+            val planned = port.snapshot()
+            host.show(row(remove()), extra = listOf(popup(otherButton())))
+            host.gestures.clear()
+
+            val outcome = port.act(UiAction.Swipe(start, across, 50), planned.id, planned.id)
+
+            assertEquals(stale(StaleReason.MOVED), outcome.went())
+        }
+
+    @Test
+    fun aSwipeThatMovesOffAButtonItWentDownOnIsMadeAsASwipe() =
+        runTest {
+            val port = mainPort(host)
+            host.show(row(remove()))
+            val planned = port.snapshot()
+            host.show(row(remove()), extra = listOf(popup(otherButton())))
+            host.gestures.clear()
+
+            val outcome = port.act(UiAction.Swipe(start, below, 300), planned.id, planned.id)
+
+            assertEquals(made, outcome.went())
+        }
+
     @Test
     fun aSwipeLastingTheLongPressTimeIsCheckedAsALongPressToo() =
         runTest {
