@@ -94,6 +94,16 @@ class FormCheckTest {
     }
 
     @Test
+    fun aKeyIsFoundInTheAddressTheHttpClientSendsForTheOneWritten() {
+        val found =
+            SENT_ADDRESS_SHAPES.mapValues { (_, shape) ->
+                val form = custom.copy(baseUrl = shape.baseUrl, auth = AuthChoice.API_KEY, apiKey = shape.key)
+                problems(form, key = shape.key)
+            }
+        assertEquals(SENT_ADDRESS_SHAPES.mapValues { listOf(FormProblem.KEY_IN_OTHER_FIELD) }, found)
+    }
+
+    @Test
     fun aKeyBelowEightCharactersGetsTheShortKeyHint() {
         assertEquals(listOf(FormHint.ShortKey), FormCheck.hints(deepseek.copy(apiKey = "1234567")))
         assertEquals(listOf(FormHint.ShortKey), FormCheck.hints(deepseek.copy(apiKey = " x ")))

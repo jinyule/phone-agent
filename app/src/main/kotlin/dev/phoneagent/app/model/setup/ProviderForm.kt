@@ -14,6 +14,7 @@ import dev.phoneagent.core.model.ModelRole
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.SecretRef
 import dev.phoneagent.core.model.anthropic.AnthropicPresets
+import dev.phoneagent.core.model.sentAddress
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -465,11 +466,11 @@ internal object FormCheck {
 
 /**
  * Whether [key] is part of the text, besides the key, that a provider's requests send and its
- * settings and reports show or save: in [baseUrl] as written, in its host in any case (the HTTP
- * client sends hosts in lower case), in its path with escapes decoded (what the server reads); in
- * a header name in any case (HTTP/2 sends them in lower case); in a header value or one of
- * [models] as written. Keys are matched exactly, however short (model-layer §2). [key] is the key
- * as sent ([asSent]).
+ * settings and reports show or save: in [baseUrl] as written and as the HTTP client sends it
+ * ([sentAddress]: its normalized form, and its path decoded), in its host in any case, in its path
+ * with escapes decoded (what the server reads); in a header name in any case (HTTP/2 sends them in
+ * lower case); in a header value or one of [models] as written. Keys are matched exactly, however
+ * short (model-layer §2). [key] is the key as sent ([asSent]).
  */
 internal fun keyInFields(
     key: String,
@@ -478,7 +479,7 @@ internal fun keyInFields(
     models: Collection<String>,
 ): Boolean {
     val address = uriOrNull(baseUrl)
-    val asWritten = listOf(baseUrl) + listOfNotNull(address?.path) + headers.values + models
+    val asWritten = listOf(baseUrl) + sentAddress(baseUrl) + listOfNotNull(address?.path) + headers.values + models
     val anyCase = listOfNotNull(address?.host) + headers.keys
     return asWritten.any { key in it } || anyCase.any { it.contains(key, ignoreCase = true) }
 }

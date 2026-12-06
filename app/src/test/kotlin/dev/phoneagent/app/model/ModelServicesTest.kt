@@ -15,6 +15,7 @@ import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.app.model.setup.AuthChoice
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ProviderForm
+import dev.phoneagent.app.model.setup.SENT_ADDRESS_SHAPES
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
@@ -268,6 +269,19 @@ class ModelServicesTest {
             seen,
         )
         assertEquals(2, opens)
+    }
+
+    @Test
+    fun savedSettingsWithTheKeyInTheAddressTheHttpClientSendsAreBroken() {
+        val ref = SecretRef("api-key/custom/saved")
+        val seen =
+            SENT_ADDRESS_SHAPES.mapValues { (_, shape) ->
+                write(gatewaySettings(ref, profile = SettingsFixtures.gateway.copy(baseUrl = shape.baseUrl)))
+                services.credentials.put(ref, shape.key)
+                reload()
+            }
+        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[0]"))
+        assertEquals(SENT_ADDRESS_SHAPES.mapValues { broken }, seen)
     }
 
     @Test
