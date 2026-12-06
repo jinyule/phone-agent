@@ -24,7 +24,9 @@ internal class BrowserPages(
     /**
      * What this phone has: its browsers, the default one, and which of them support Custom Tabs. A
      * browser opens `http` links as well as `https` ones, as the system's browser role requires: an
-     * app that opens only `https` links is no browser, even when it is the only one there.
+     * app that opens only `https` links is no browser, even when it is the only one there. Only an
+     * exported activity counts, for the role as for a link from this app, which could not start
+     * another app's private one.
      */
     fun facts(): BrowserFacts {
         val packages = context.packageManager
@@ -38,7 +40,12 @@ internal class BrowserPages(
     private fun defaultFor(
         packages: PackageManager,
         scheme: String,
-    ): String? = packages.resolveActivity(browse(scheme), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    ): String? =
+        packages
+            .resolveActivity(browse(scheme), PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo
+            ?.takeIf { it.exported }
+            ?.packageName
 
     private fun handlersOf(
         packages: PackageManager,
@@ -46,6 +53,7 @@ internal class BrowserPages(
     ): List<String> =
         packages
             .queryIntentActivities(browse(scheme), PackageManager.MATCH_ALL)
+            .filter { it.activityInfo.exported }
             .map { it.activityInfo.packageName }
             .distinct()
 

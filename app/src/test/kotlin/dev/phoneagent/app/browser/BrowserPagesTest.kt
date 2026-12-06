@@ -116,7 +116,7 @@ class BrowserPagesTest {
     fun anAppThatViewsLinksButIsNotBrowsableIsNoBrowser() {
         val packages = shadowOf(app.packageManager)
         val component = ComponentName("com.example.viewer", "com.example.viewer.View")
-        packages.addActivityIfNotPresent(component)
+        packages.addActivityIfNotPresent(component).exported = true
         packages.addIntentFilterForActivity(
             component,
             IntentFilter(Intent.ACTION_VIEW).apply {
@@ -158,6 +158,19 @@ class BrowserPagesTest {
 
         assertEquals(OpenResult.OPENED, BrowserPages(app).open(activity, PAGE))
         assertEquals(WEB, shadowOf(activity).nextStartedActivity?.`package`)
+    }
+
+    @Test
+    fun anAppWhoseLinkActivityOthersCannotStartIsNoBrowserAndGetsNothing() {
+        // Not exported: an intent from this app could not start it, so it is no candidate either.
+        linkHandler(PRIVATE_LINKS, "http", "https", exported = false)
+
+        val facts = BrowserPages(app).facts()
+
+        assertEquals(emptyList<String>(), facts.browsers)
+        assertNull(facts.default)
+        assertEquals(OpenResult.NO_BROWSER, BrowserPages(app).open(activity, PAGE))
+        assertNull(shadowOf(activity).nextStartedActivity)
     }
 
     @Test
@@ -256,7 +269,7 @@ class BrowserPagesTest {
     ) {
         val packages = shadowOf(app.packageManager)
         val component = ComponentName(pkg, "$pkg.Browser")
-        packages.addActivityIfNotPresent(component)
+        packages.addActivityIfNotPresent(component).exported = true
         packages.addIntentFilterForActivity(
             component,
             IntentFilter(Intent.ACTION_VIEW).apply {
@@ -273,14 +286,15 @@ class BrowserPagesTest {
         }
     }
 
-    /** An app whose links filter takes [schemes] for any host, and links start it. */
+    /** An app whose links filter takes [schemes] for any host, and links start it unless not [exported]. */
     private fun linkHandler(
         pkg: String,
         vararg schemes: String,
+        exported: Boolean = true,
     ) {
         val packages = shadowOf(app.packageManager)
         val component = ComponentName(pkg, "$pkg.Links")
-        packages.addActivityIfNotPresent(component)
+        packages.addActivityIfNotPresent(component).exported = exported
         packages.addIntentFilterForActivity(
             component,
             IntentFilter(Intent.ACTION_VIEW).apply {
@@ -297,7 +311,7 @@ class BrowserPagesTest {
     ) {
         val packages = shadowOf(app.packageManager)
         val component = ComponentName(pkg, "$pkg.Link")
-        packages.addActivityIfNotPresent(component)
+        packages.addActivityIfNotPresent(component).exported = true
         packages.addIntentFilterForActivity(
             component,
             IntentFilter(Intent.ACTION_VIEW).apply {
@@ -329,6 +343,7 @@ class BrowserPagesTest {
         const val WEB = "com.example.web"
         const val HTTPS_ONLY = "com.example.securelinks"
         const val HTTP_ONLY = "com.example.plainlinks"
+        const val PRIVATE_LINKS = "com.example.privatelinks"
         const val TOKEN = "page-marker-7c1e"
         val PAGE: Uri = Uri.parse("https://auth.example.test/authorize?state=$TOKEN")
     }
