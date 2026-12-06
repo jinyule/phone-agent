@@ -128,28 +128,36 @@ private fun ungated(
 
 /**
  * The `run:` command of a step of [job], which gates a merge when [gates] ([GATE_JOB] needs the
- * job), as its [words] ([ciCommands]).
+ * job): the words it [names] and the tasks it tells Gradle to leave out ([excluded], each the word
+ * after `-x` or `--exclude-task`), see [ciCommands].
  */
 internal class CiCommand(
     val job: String,
     val gates: Boolean,
-    private val words: Set<String>,
+    private val names: Set<String>,
+    private val excluded: Set<String>,
 ) {
     /**
-     * Whether the command names [task] (a path), by its path or by its bare name: CI runs Gradle
-     * from the root directory, where a bare name selects the task of that name in every project.
+     * Whether the command runs [task] (a path): it names the task by its path or by its bare name,
+     * and leaves out neither. CI runs Gradle from the root directory, where a bare name selects the
+     * task of that name in every project.
      */
-    fun runs(task: String): Boolean = task in words || task.substringAfterLast(':') in words
+    fun runs(task: String): Boolean {
+        val either = listOf(task, task.substringAfterLast(':'))
+        return either.any { it in names } && either.none { it in excluded }
+    }
 }
 
 /**
  * The `run:` commands of the steps of the jobs of a GitHub Actions workflow [text]; [CiCommand.gates]
  * for those of a job that [GATE_JOB]'s `needs:` names (`[a, b]`, `a`, or a list of `- a`). The
  * workflow is read by [YamlBlocks], which fails on what it does not read. Only a step's own `run`
- * key counts, not one under `env:` or `with:`, nor a `run:` line inside a block
- * scalar. A command's words leave out shell comments and the word after `-x` or `--exclude-task`, a
- * task Gradle leaves out; they are split at whitespace, quotes, parentheses, `=` and shell
- * operators, so `args=(:a:b` gives `:a:b`. Fails without a job [GATE_JOB] that needs some job.
+ * key counts, not one under `env:` or `with:`, nor a `run:` line inside a block scalar. A step's
+ * `run` is one command, all its lines together (a block may set `args=(…)` and then call
+ * `./gradlew "${args[@]}"`); it runs a task it names unless it also leaves it out
+ * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]) and are split at
+ * whitespace, quotes, parentheses, `=` and shell operators, so `args=(:a:b` gives `:a:b`. Fails
+ * without a job [GATE_JOB] that needs some job.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
     val jobs = (YamlBlocks(text).read() as? Map<*, *>)?.get("jobs") as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -159,7 +167,7 @@ internal fun ciCommands(text: String): List<CiCommand> {
         val steps = (job as? Map<*, *>)?.get("steps") as? List<*>
         steps.orEmpty().mapNotNull { step ->
             val run = (step as? Map<*, *>)?.get("run") as? String ?: return@mapNotNull null
-            CiCommand("$name", "$name" in needs, commandWords(run))
+            command("$name", "$name" in needs, run)
         }
     }
 }
@@ -175,20 +183,25 @@ private fun needed(value: Any?): Set<String> {
     return names.map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }.toSet()
 }
 
-/** The words of the shell [command] but each excluded task ([ciCommands]). */
-private fun commandWords(command: String): Set<String> {
+/** The command of [run], the `run:` of a step of [job] ([ciCommands]). */
+private fun command(
+    job: String,
+    gates: Boolean,
+    run: String,
+): CiCommand {
     val words =
-        command
+        run
             .lines()
             .flatMap { it.replace(SHELL_COMMENT, "").split(WORD_BREAK) }
             .filter { it.isNotEmpty() }
-    return buildSet {
-        var excluded = false
-        for (word in words) {
-            if (!excluded && word !in EXCLUDE_TASK) add(word)
-            excluded = word in EXCLUDE_TASK
-        }
+    val names = mutableSetOf<String>()
+    val excluded = mutableSetOf<String>()
+    var exclude = false
+    for (word in words) {
+        if (word !in EXCLUDE_TASK) (if (exclude) excluded else names).add(word)
+        exclude = word in EXCLUDE_TASK
     }
+    return CiCommand(job, gates, names, excluded)
 }
 
 /**
@@ -342,8 +355,12 @@ private val BLOCK_INDICATORS = setOf('|', '>')
 /** A YAML comment in a plain scalar: ` #` to the end of the line. */
 private val YAML_COMMENT = Regex("""\s+#.*|^#.*""")
 
-/** A shell comment: `#` at the start of a word, to the end of the line. */
-private val SHELL_COMMENT = Regex("""(^|\s)#.*""")
+/**
+ * A shell comment: `#` at the start of a word, after a blank or an operator (`;`, `&`, `|`, `(`,
+ * `)`), to the end of the line. Quotes are not looked at: a `#` after a blank inside quotes ends the
+ * words too.
+ */
+private val SHELL_COMMENT = Regex("""(^|[\s;&|()])#.*""")
 
 private val WORD_BREAK = Regex("""[\s"'()=;&|<>]+""")
 

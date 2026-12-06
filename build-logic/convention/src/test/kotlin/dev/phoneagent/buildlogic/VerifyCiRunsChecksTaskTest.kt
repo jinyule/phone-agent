@@ -92,6 +92,36 @@ class VerifyCiRunsChecksTaskTest {
     }
 
     @Test
+    fun aCommandThatLeavesATaskOutDoesNotRunIt() {
+        val steps =
+            listOf(
+                "      - run: ./gradlew verifyDirect -x :a:verifyDirect\n",
+                "      - run: ./gradlew :a:verifyDirect -x :a:verifyDirect\n",
+                "      - run: ./gradlew :a:verifyDirect --exclude-task verifyDirect\n",
+                "      - run: |\n          args=(:a:verifyDirect)\n          ./gradlew \"\${args[@]}\" -x verifyDirect\n",
+            )
+        assertEquals(steps.map { listOf(":a:verifyDirect") }, steps.map { missing(gated(it)) })
+        val leftOutAnother = "      - run: ./gradlew :a:verifyDirect -x :a:other -x other\n"
+        assertEquals(emptyList<String>(), missing(gated(leftOutAnother)))
+        val leftOutByAnother =
+            "      - run: ./gradlew check -x :a:verifyDirect\n" +
+                "      - run: ./gradlew :a:verifyDirect\n"
+        assertEquals(emptyList<String>(), missing(gated(leftOutByAnother)))
+    }
+
+    @Test
+    fun aShellCommentStartsAfterAnOperatorAsAfterABlank() {
+        val operators = listOf(" ", ";", "&", "|", "(", ")")
+        assertEquals(
+            operators.associateWith { listOf(":a:verifyDirect") },
+            operators.associateWith {
+                missing(gated("      - run: |\n          ./gradlew --continue$it# :a:verifyDirect\n"))
+            },
+        )
+        assertEquals(emptyList<String>(), missing(gated("      - run: ./gradlew a#b :a:verifyDirect\n")))
+    }
+
+    @Test
     fun aTaskNamedOnlyInAJobTheGateDoesNotNeedIsNotRunForTheGate() {
         val orphan = "  extra:\n    steps:\n      - run: ./gradlew :a:verifyDirect\n"
         assertEquals(
