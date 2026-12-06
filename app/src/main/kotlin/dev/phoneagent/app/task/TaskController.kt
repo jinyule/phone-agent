@@ -176,8 +176,8 @@ internal data class Unsent(
  * @property unsent commands given back for the composer ([Unsent]): one the next run could not take
  *   because the run before still wrote the task's log ([TaskProblem.STILL_SAVING]), and one whose
  *   start was cancelled (by the user at its question, or by a stop); kept, also across
- *   [TaskController.newTask], a computer's task taking the slot and a task the computer starts
- *   ([TaskController.run]), until [TaskController.takeUnsent] takes them, once.
+ *   [TaskController.newTask], a computer's task taking the slot and giving it back, and a task the
+ *   computer starts ([TaskController.run]), until [TaskController.takeUnsent] takes them, once.
  */
 internal data class TaskView(
     val chat: ChatState? = null,
@@ -632,7 +632,8 @@ internal class TaskController(
     /**
      * The computer's task [task] took the slot ([claimForClient]) and did not open: unless another
      * task took the slot since, or a run of [task] was shown meanwhile, the chat shows no task
-     * again, the computer no longer finds [task], and [task] is closed. Called on any thread, with
+     * again (commands given back, [TaskView.unsent], stay for the composer), the computer no longer
+     * finds [task], and [task] is closed. Called on any thread, with
      * the computer's tasks under their lock, so it does that later, under the controller's lock.
      */
     override fun withdraw(task: TaskId) {
@@ -642,7 +643,8 @@ internal class TaskController(
                     val shown = showing.session
                     if (showing.computer != task || showing.runtime != null) return@withLock null
                     dropShown()
-                    current.update { TaskView(queued = it.queued) }
+                    // Commands given back stay for the composer.
+                    current.update { TaskView(queued = it.queued, unsent = it.unsent) }
                     shown
                 }
             withdrawn?.close()

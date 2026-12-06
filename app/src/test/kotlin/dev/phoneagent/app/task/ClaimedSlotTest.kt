@@ -3,6 +3,7 @@ package dev.phoneagent.app.task
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.session.SessionBusyException
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -24,8 +25,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The computer's tool task between taking the slot and its run being shown: the slot is its own,
  * so a `task_run` is told it is taken, also as the task is published while `task_run` looks; a
- * tool task that does not open gives it back, keeping the phone's commands on their way. No tool
- * task takes it once the user asked to pause the computer.
+ * tool task that does not open gives it back, keeping the phone's commands on their way and those
+ * given back for the composer. No tool task takes it once the user asked to pause the computer.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
 @RunWith(AndroidJUnit4::class)
@@ -203,5 +204,29 @@ class ClaimedSlotTest {
 
             external.paused = false
             assertTrue("allowed again, it takes the slot", tasks.claimForClient(tool.id, tool))
+        }
+
+    @Test
+    fun aWithdrawalKeepsTheCommandsGivenBackForTheComposer() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            tasks.send("open mail")
+            runCurrent()
+            commanded.append(TurnStarted(1))
+            commanded.append(command("open mail"))
+            commanded.append(TurnEnded(1, TurnEndReason.COMPLETED))
+            commanded.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            // The next run cannot open the log yet: the command is given back.
+            commanded.resumeFailure = SessionBusyException("test-still-writing")
+            tasks.send("go on")
+            runCurrent()
+            assertEquals(Unsent(listOf("go on"), given = 1), tasks.view.value.unsent)
+            assertTrue(tasks.claimForClient(tool.id, tool))
+
+            tasks.withdraw(tool.id)
+            runCurrent()
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+            assertEquals("kept, and counted as before", Unsent(listOf("go on"), given = 1), tasks.view.value.unsent)
         }
 }
