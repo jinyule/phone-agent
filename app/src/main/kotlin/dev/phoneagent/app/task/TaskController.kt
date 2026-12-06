@@ -345,6 +345,10 @@ internal class TaskController(
     /** Whether the start just opened was cancelled (by the user, or by a stop); its command is given back. */
     private var startCancelled = false
 
+    /** Counts the tasks [run] started; [runShown] is the number of the one shown, until it is forgotten. */
+    private var runs = 0
+    private var runShown: Int? = null
+
     /** Whether a run is being opened; [pendingStop] is the stop to give it once it is open. */
     private var opening = false
     private var pendingStop: StopCause? = null
@@ -353,21 +357,24 @@ internal class TaskController(
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
      * opens the next run after a stop. [TaskView.busy] holds from this call on. A computer's task
      * does not take it: the computer is paused, and the command goes to a new task. Neither does a
-     * task the computer started ([run]): it is stopped, and the command goes to a new task. A
-     * command the next run cannot take yet because the run before still writes the log, or whose
-     * start is cancelled, is given back ([TaskView.unsent]), not dropped.
+     * task the computer started ([run]) shown as the command is sent: it is stopped, and the
+     * command goes to a new task, also when the task became the phone's own (its server closed)
+     * before the command's turn came. A command the next run cannot take yet because the run
+     * before still writes the log, or whose start is cancelled, is given back ([TaskView.unsent]),
+     * not dropped.
      */
     fun send(text: String) {
         val command = text.trim()
         if (command.isEmpty()) return
         val sentAfter = stops
+        val fromRun = runShown.takeIf { current.value.origin == TaskOrigin.RUN }
         current.update { it.copy(queued = it.queued + 1, problem = null) }
         scope.launch {
             lock.withLock {
                 var givenBack = false
                 try {
                     val target =
-                        runtimeForCommand(sentAfter) { problem ->
+                        runtimeForCommand(sentAfter, fromRun) { problem ->
                             givenBack = problem == TaskProblem.STILL_SAVING
                             shownProblem(problem)
                         }
@@ -454,10 +461,13 @@ internal class TaskController(
         }
     }
 
-    /** Stops the task's run, waits until it is [Phase.Stopped], closes the task and forgets it. */
+    /**
+     * Stops the task's run (unless a stop was given to it already), waits until it is
+     * [Phase.Stopped], closes the task and forgets it.
+     */
     private suspend fun forget() {
         showing.runtime?.let { old ->
-            if (old.phase.value !is Phase.Stopped) old.stop(StopCause.USER)
+            if (old.phase.value !is Phase.Stopped && showing.stopping !== old) old.stop(StopCause.USER)
             old.phase.first { it is Phase.Stopped }
         }
         val task = showing.session
@@ -473,6 +483,7 @@ internal class TaskController(
         showing.forget()
         before = null
         displayLost = false
+        runShown = null
     }
 
     /**
@@ -666,11 +677,13 @@ internal class TaskController(
         since: Int,
     ): RunStart {
         current.update { TaskView(origin = TaskOrigin.RUN, queued = it.queued, unsent = it.unsent) }
+        runShown = ++runs
         val sentAfter = stops
         var problem = TaskProblem.UNEXPECTED
         val run = opened(options.copy(planned = false)) { problem = it }
         val session = showing.session
         if (run == null || session == null) {
+            runShown = null
             current.update { TaskView(queued = it.queued, unsent = it.unsent) }
             return RunStart.Unavailable(problem)
         }
@@ -703,14 +716,18 @@ internal class TaskController(
      * The run that takes a command sent after stop number [sentAfter]: the current one, or the next
      * one opened; `null` when none opens (told to [problem]) or a stop came after the command.
      * Waits for a stop to take effect first. A task whose agent display was lost is forgotten
-     * first, and a new one started.
+     * first, and a new one started; so is a computer's task, and task number [fromRun] that [run]
+     * started, shown as the command was sent.
      */
     private suspend fun runtimeForCommand(
         sentAfter: Int,
+        fromRun: Int?,
         problem: (TaskProblem) -> Unit,
     ): TaskRuntime? {
         val origin = current.value.origin
-        if (origin != TaskOrigin.CHAT) leave(pausing = origin == TaskOrigin.COMPUTER)
+        if (origin != TaskOrigin.CHAT || (fromRun != null && fromRun == runShown)) {
+            leave(pausing = origin == TaskOrigin.COMPUTER)
+        }
         showing.stopping
             ?.takeIf { it === showing.runtime }
             ?.phase

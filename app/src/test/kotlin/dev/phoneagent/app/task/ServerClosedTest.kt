@@ -248,13 +248,14 @@ class ServerClosedTest {
         }
 
     @Test
-    fun aCommandThatWaitsBehindTheClosingIsKeptForTheTaskNowThePhones() =
+    fun aCommandSentWhileTheComputersTaskWasShownGoesToANewTaskThoughTheClosingCameFirst() =
         runTest {
             startGate = CompletableDeferred()
             val tasks = controller()
             val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
             runCurrent()
             tasks.serve(null)
+            assertEquals(TaskOrigin.RUN, tasks.view.value.origin)
             tasks.send("open mail")
             runCurrent()
             startGate?.complete(Unit)
@@ -265,8 +266,25 @@ class ServerClosedTest {
 
             first.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
             runCurrent()
-            assertEquals(2, computer.runs.size)
-            assertEquals("its next run takes it", listOf("open mail"), computer.run.followups)
+            assertEquals("stopped once", listOf(StopCause.SERVER_CLOSED), first.stops)
+            assertEquals("the computer's task is not run again", 1, computer.runs.size)
+            assertEquals("a new task of the phone's takes it", listOf("open mail"), phone.run.followups)
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+        }
+
+    @Test
+    fun twoCommandsSentWhileTheComputersTaskWasShownBothGoToTheSameNewTask() =
+        runTest {
+            val tasks = controller()
+            started(tasks)
+            tasks.send("open mail")
+            tasks.send("then reply")
+            runCurrent()
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+
+            assertEquals(listOf("open mail", "then reply"), phone.run.followups)
+            assertEquals(1, phone.runs.size)
         }
 
     @Test
