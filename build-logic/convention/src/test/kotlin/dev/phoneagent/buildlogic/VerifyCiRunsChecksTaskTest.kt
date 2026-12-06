@@ -131,6 +131,7 @@ class VerifyCiRunsChecksTaskTest {
         val notTheTask =
             listOf(
                 "      - run: ./gradlew :a:verifyDirect -x :b:verifyDirect -x b:verifyDirect -x lint -xother\n",
+                "      - run: ./gradlew :a:verifyDirect -x direct -x :a:direct\n",
                 "      - run: |\n          # -x $BS\n          ./gradlew :a:verifyDirect\n",
                 "      - run: |\n          ./gradlew :a:verifyDirect $BS\n            --continue\n",
             )
