@@ -102,16 +102,19 @@ class SwipeDispatchTouchTest {
         runTest {
             host.gestureAnswer = GestureAnswer.REFUSED
             val seen =
-                listOf<(TouchSurface) -> TouchSurface>(
+                listOf<(TouchSurface) -> TouchSurface?>(
                     { it },
                     { it.copy(longPressTimeoutMs = 350) },
                     { it.copy(touchSlopPx = 9) },
+                    // The display no longer says how it takes touches.
+                    { null },
                 ).map { setting ->
                     swiped(change = { host.onGesture = { current = setting(then) } }).also { current = then }
                 }
 
             // Unchanged, the helper makes the swipe the system refused.
-            assertEquals(listOf(Triple(ActionOutcome.Status.Ok, 1, 1), Triple(moved, 1, 0), Triple(moved, 1, 0)), seen)
+            val stopped = Triple(moved, 1, 0)
+            assertEquals(listOf(Triple(ActionOutcome.Status.Ok, 1, 1), stopped, stopped, stopped), seen)
         }
 
     @Test
@@ -139,19 +142,42 @@ class SwipeDispatchTouchTest {
             // Neither when the swipe is judged nor now: only the size tells the display changed.
             current = null
             val seen =
-                listOf(false, true).map { turns ->
+                listOf(
+                    Size(GEOMETRY.width, GEOMETRY.height),
+                    // Turned.
+                    Size(GEOMETRY.height, GEOMETRY.width),
+                    // As wide, taller: a window resized one way only.
+                    Size(GEOMETRY.width, GEOMETRY.height + 100),
+                ).map { since ->
                     host.sizes = mapOf(0 to Size(GEOMETRY.width, GEOMETRY.height))
-                    swiped(
-                        change = {
-                            host.onGesture = {
-                                if (turns) host.sizes = mapOf(0 to Size(GEOMETRY.height, GEOMETRY.width))
-                            }
-                        },
-                    )
+                    swiped(change = { host.onGesture = { host.sizes = mapOf(0 to since) } })
                 }
 
-            // Unturned, the helper makes the swipe the system refused.
-            assertEquals(listOf(Triple(ActionOutcome.Status.Ok, 1, 1), Triple(moved, 1, 0)), seen)
+            // The same size, the helper makes the swipe the system refused.
+            assertEquals(listOf(Triple(ActionOutcome.Status.Ok, 1, 1), Triple(moved, 1, 0), Triple(moved, 1, 0)), seen)
+        }
+
+    @Test
+    fun aSwipeJudgedOnAScreenReadAtAnotherSizeThanTheDisplayNowIsNotMade() =
+        runTest {
+            val root =
+                node(
+                    "android.widget.FrameLayout",
+                    GEOMETRY.pixels,
+                ).with(button("Filter", Rect(200, 450, 800, 550)))
+            host.windows = mapOf(0 to listOf(window(root, id = 1, layer = 1)))
+            val port = port()
+            val judged = port.snapshot(SnapshotOptions())
+            // The display turned, and the latest screen was read since: no screen named as planned
+            // is of another size than the display, only the judged one, by its touch's size alone.
+            host.sizes = mapOf(0 to Size(GEOMETRY.height, GEOMETRY.width))
+            current = then.copy(widthPx = GEOMETRY.height, heightPx = GEOMETRY.width)
+            port.snapshot(SnapshotOptions())
+            host.gestures.clear()
+
+            val outcome = port.act(swipe, on = null, judged = judged.id)
+
+            assertEquals(Triple(moved, 0, 0), Triple(outcome.status, host.gestures.size, injected))
         }
 
     @Test
