@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,7 +27,8 @@ import kotlin.time.Duration.Companion.seconds
  * A task kept on the stop of a call given up, with a call queued behind it: its run's watcher
  * resumes it for that call, unless a pause is pending as the watcher settles the run (it may have
  * waited for the tasks' lock before the pause was asked for). Then the pause ends the task, or, if
- * it is cancelled before it has the lock, the queued call waits for the computer's next call.
+ * it is cancelled before it has the lock, the queued call waits for the computer's next call. The
+ * computer ending the task meanwhile answers the queued call not run.
  */
 class ClientPauseKeptTaskTest {
     private val texts = ClientTexts()
@@ -147,6 +149,61 @@ class ClientPauseKeptTaskTest {
                 assertInstanceOf(ClientAnswer.Result::class.java, waiting.await())
                 assertInstanceOf(ClientAnswer.Result::class.java, answeredNow(next))
                 assertEquals(2, tap.calls.size, "both ran, in order")
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `the computer ending the kept task ahead of a pending pause answers its queued call not run`() =
+        runTest(timeout = TIMEOUT) {
+            try {
+                // The pause waits for the lock behind the watcher and the computer's end.
+                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val rig = kept.rig
+                val id = checkNotNull(rig.tasks.openTask)
+                assertEquals(0, rig.resumes(), "not resumed once the pause was asked for")
+                var workingAtReturn: Boolean? = null
+                val ended = async { rig.tasks.end(id).also { workingAtReturn = rig.tasks.working.value } }
+                runCurrent()
+
+                assertTrue(ended.isCompleted, "returned once the task ended")
+                assertEquals(false, workingAtReturn, "no work left as it returned")
+                assertEquals(texts.notRun, answeredNow(kept.queued).text())
+                rig.tasks.pause() // the pause, as it gets the lock
+                rig.tasks.pauses.done()
+                runCurrent()
+                assertTrue(rig.tasks.paused.value)
+                assertFalse(rig.tasks.working.value)
+                assertNull(rig.tasks.openTask)
+                assertTrue(tap.calls.isEmpty(), "never ran")
+                assertEquals(0, rig.resumes())
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    @Test
+    fun `the computer ending the kept task after a pause was cancelled answers its queued call not run`() =
+        runTest(timeout = TIMEOUT) {
+            try {
+                val kept = keptWithACallQueued { it.tasks.pauses.ask() }
+                val rig = kept.rig
+                rig.tasks.pauses.done() // cancelled before it had the lock
+                runCurrent()
+                val waiting = async { kept.queued.answer() }
+                runCurrent()
+                assertFalse(waiting.isCompleted, "still queued in the kept task")
+
+                rig.tasks.end(checkNotNull(rig.tasks.openTask))
+                runCurrent()
+                assertTrue(waiting.isCompleted, "answered as the task ended")
+                assertEquals(texts.notRun, waiting.await().text())
+                assertFalse(rig.tasks.working.value)
+                assertInstanceOf(ClientAnswer.Result::class.java, answeredNow(rig.tasks.submit(call("phone_tap", 3))))
+                assertEquals(2, rig.launches.size, "the next call opened a new task")
+                assertEquals(1, tap.calls.size, "only the next call ran")
+                assertEquals(0, rig.resumes())
             } finally {
                 gate.complete(Unit)
             }

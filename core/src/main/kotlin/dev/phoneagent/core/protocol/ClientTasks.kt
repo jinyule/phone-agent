@@ -163,7 +163,8 @@ public interface ClientCall {
  *   [ClientTexts.paused]; the call running as the pause is asked for goes on until the pause stops
  *   its run. Nor is a task kept for a call given up resumed from then on, also by its run's
  *   watcher that waited for the lock before the pause was asked for; a pause cancelled before it
- *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call.
+ *   has the lock leaves the task stopped, its queued calls waiting for the computer's next call;
+ *   the computer ending the task ([end]) answers them [ClientTexts.notRun].
  *   Only the call holding the lock as the pause is asked for goes on: queued in the open task, or
  *   opening one, unless the launcher gives none (answered [ClientTexts.paused] then, the launcher
  *   may see the pause too); queued, it does not run either, and the pause then ends that task as
@@ -324,7 +325,13 @@ public class ClientTasks(
             mutex.withLock {
                 val task = live?.takeIf { it.taskId == id } ?: return@withLock null
                 task.ending = true
-                if (task.stopped) task.finish() else task.runtime.stop(StopCause.USER)
+                if (task.stopped) {
+                    // Kept stopped with calls queued (a pause held off its resume): nothing runs them now.
+                    for (left in task.driver.close()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+                    task.finish()
+                } else {
+                    task.runtime.stop(StopCause.USER)
+                }
                 task
             } ?: return false
         task.finished.await()
