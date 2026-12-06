@@ -27,6 +27,56 @@ class HeldDisplayMuteTest {
     }
 
     @Test
+    fun aTaskTakenLeavesMutedWhatTheTasksStillHereUse() {
+        // Task 9 is on top with MAIL, another task under it has CHAT.
+        held.muteMoved(7, listOf(PERMISSIONS, CHAT, MAIL))
+        helper.top[AGENT] = 9
+        helper.packagesOf[9] = listOf(MAIL)
+        helper.othersOn[AGENT] = setOf(CHAT)
+
+        held.taken(7, listOf(CHAT))
+
+        assertEquals(listOf(CHAT, MAIL), held.mutes())
+        assertEquals(mapOf(PERMISSIONS to false, CHAT to true, MAIL to true), helper.muted)
+        assertEquals("asked once", 1, helper.calls.count { it == "taskOnTop $AGENT" })
+    }
+
+    @Test
+    fun aTaskTakenForgetsNothingWhileTheTasksHereCannotAllBeTold() {
+        val got =
+            listOf("unknown", "incomplete", "not answered").map { how ->
+                val helper = FakeHelperCore()
+                val held = HeldDisplay(helper, AGENT, FrameSource(FakeFrameQueue()))
+                held.muteMoved(7, listOf(PERMISSIONS, CHAT))
+                helper.top[AGENT] = 9
+                when (how) {
+                    "unknown" -> helper.unknownTop += AGENT
+                    "incomplete" -> helper.incompleteOn += AGENT
+                    else -> helper.onCall = { if (it == "taskOnTop $AGENT") helper.fail = "the helper is gone" }
+                }
+
+                held.taken(7, listOf(CHAT))
+                val first = held.mutes()
+                // The display can be told again, empty now: the task's record went with the first take.
+                helper.unknownTop.clear()
+                helper.incompleteOn.clear()
+                helper.top.clear()
+                helper.onCall = {}
+                helper.fail = null
+                held.taken(7, listOf(CHAT))
+                "$how: muted $first, then ${held.mutes()}"
+            }
+        assertEquals(
+            listOf(
+                "unknown: muted [$PERMISSIONS, $CHAT], then [$PERMISSIONS]",
+                "incomplete: muted [$PERMISSIONS, $CHAT], then [$PERMISSIONS]",
+                "not answered: muted [$PERMISSIONS, $CHAT], then [$PERMISSIONS]",
+            ),
+            got,
+        )
+    }
+
+    @Test
     fun anotherTaskTakenLeavesTheTaskMovedBackMuted() {
         held.muteMoved(7, listOf(PERMISSIONS, CHAT))
 

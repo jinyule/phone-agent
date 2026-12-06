@@ -87,38 +87,36 @@ internal class HeldDisplay(
     /**
      * The user took the Android task [taskId] from this display, [packages] on it then: unmutes and
      * forgets them and those muted when it was moved back here ([muteMoved]), which it no longer
-     * shows when another app's page on it closed, but for [keep], packages a task still here uses.
-     * Another task opened on the main display does not by itself clear this task's record; but
-     * mutes are per package: once a package is unmuted here, every task of it has its sound back,
-     * also another one moved back and still here.
+     * shows when another app's page on it closed, but for those another task on the display had
+     * when it was handed out ([shared]) and those a task on it has now. Which those are the helper
+     * is asked here, under the lock; when it cannot tell them all (a task whose activities the
+     * system did not report included), or does not answer, none is forgotten. What a task starts
+     * using after that answer is not seen. Another task opened on the main display does not by
+     * itself clear this task's record; but mutes are per package: once a package is unmuted here,
+     * every task of it has its sound back, also another one moved back and still here.
      */
     fun taken(
         taskId: Int,
         packages: List<String>,
-        keep: Set<String> = emptySet(),
+        shared: Set<String> = emptySet(),
     ) {
         synchronized(muted) {
+            val inUse = inUseHere()
             val moved = mutedFor.remove(taskId).orEmpty()
+            val keep = if (inUse == null) moved + packages else shared + inUse
             (moved + packages).distinct().filterNot { it in keep }.forEach(::forget)
         }
     }
 
     /**
      * The app of the handoff, Android task [taskId], stays with the user: forgets what it took along,
-     * [carried] and those muted when it was moved back here, as [taken] does, keeping those another
-     * task on the display had when it was handed out ([Carried.shared]) and those a task on it has
-     * now. Which those are the helper is asked again here, under the lock, as the tasks on the
-     * display may have changed since the hand-out; when it cannot tell them all (a task whose
-     * activities the system did not report included), or does not answer, none is forgotten. What
-     * a task starts using after that answer is not seen.
+     * [carried], as [taken] does, keeping those another task on the display had when it was handed
+     * out ([Carried.shared]). The helper is asked again there, as the tasks on the display may have
+     * changed since the hand-out.
      */
     fun kept(taskId: Int) {
         val took = carried
-        synchronized(muted) {
-            val inUse = inUseHere()
-            val keep = if (inUse == null) mutedFor[taskId].orEmpty() + took.packages else took.shared + inUse
-            taken(taskId, took.packages, keep)
-        }
+        taken(taskId, took.packages, took.shared)
         carried = Carried.NONE
     }
 
