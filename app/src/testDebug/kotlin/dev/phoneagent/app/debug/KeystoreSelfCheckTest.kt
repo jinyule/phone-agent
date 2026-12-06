@@ -10,9 +10,11 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.security.KeyStoreException
 import java.security.Provider
+import java.security.ProviderException
 import java.security.Security
+import java.security.UnrecoverableKeyException
 
-/** The Keystore self-check's result when deleting its test key afterwards fails. */
+/** The Keystore self-check's result, and the deletion of its test key afterwards. */
 @RunWith(AndroidJUnit4::class)
 class KeystoreSelfCheckTest {
     /**
@@ -53,5 +55,34 @@ class KeystoreSelfCheckTest {
 
         assertEquals(Result.success("PASS"), result)
         assertEquals(2, deletes)
+    }
+
+    @Test
+    fun theTestKeyIsDeletedAfterAFailedCheckToo() {
+        var deletes = 0
+        val slot = SoftwareSlot()
+        slot.lookupFailure = KeyStoreException("synthetic lookup refusal")
+        slot.beforeDelete = { deletes++ }
+
+        val result = runCatching { KeystoreSelfCheck.run(slot) }
+
+        assertEquals(Result.success("FAIL: java.security.KeyStoreException"), result)
+        assertEquals(1, deletes)
+    }
+
+    @Test
+    fun aCheckThatFailedKeepsItsOwnFailureWhenDeletingTheTestKeyFailsDifferently() {
+        var deletes = 0
+        val slot = SoftwareSlot()
+        slot.lookupFailure = UnrecoverableKeyException("synthetic lookup refusal")
+        slot.beforeDelete = {
+            deletes++
+            throw ProviderException("synthetic deletion failure")
+        }
+
+        val result = runCatching { KeystoreSelfCheck.run(slot) }
+
+        assertEquals(Result.success("FAIL: java.security.UnrecoverableKeyException"), result)
+        assertEquals(1, deletes)
     }
 }
