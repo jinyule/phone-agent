@@ -57,8 +57,8 @@ internal interface ChatActions {
  */
 internal class ChatViewModel(
     private val tasks: TaskController,
-    /** The apps a lost agent display may have left muted, by name; empty for none. */
-    val muted: Flow<List<String>> = flowOf(emptyList()),
+    /** The apps an agent display may have left muted, by name, and whether this phone lets the helper mute apps. */
+    val muted: Flow<MuteHint> = flowOf(MuteHint()),
     private val startService: () -> Unit,
 ) : ViewModel(),
     ChatActions {

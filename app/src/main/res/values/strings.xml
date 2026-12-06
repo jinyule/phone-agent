@@ -159,8 +159,10 @@
     <string name="main_reason_probe_failed">This phone did not pass the background screen check.</string>
     <string name="main_reason_create_failed">The background screen could not be opened.</string>
     <string name="main_banner">This task runs on the main screen. Do not use the phone while it works.</string>
-    <string name="muted_apps">%1$s may still be muted. The enhanced service tries to turn their sound back on when it starts.</string>
+    <string name="muted_apps">%1$s may still be muted. The enhanced service tries to turn their sound back on when it starts again.</string>
     <string name="muted_apps_separator">", "</string>
+    <string name="mute_unavailable">This phone does not let the enhanced service mute apps, so apps on the background screen can be heard.</string>
+    <string name="mute_hint_separator">" "</string>
     <string name="task_problem_display_lost">The background screen was lost, so the task stopped. Your next message starts a new task.</string>
     <string name="stopped_user">Stopped. Send a message to continue.</string>
     <string name="stopped_shutdown">Stopped because the app was closed. Send a message to continue.</string>

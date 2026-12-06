@@ -157,8 +157,10 @@
     <string name="main_reason_probe_failed">这台手机没有通过后台屏检查。</string>
     <string name="main_reason_create_failed">后台屏没能打开。</string>
     <string name="main_banner">这个任务在主屏上执行，执行期间请不要同时使用手机。</string>
-    <string name="muted_apps">%1$s 可能还在静音，增强服务启动时会尝试恢复声音。</string>
+    <string name="muted_apps">%1$s 可能还在静音，增强服务重新启动时会尝试恢复声音。</string>
     <string name="muted_apps_separator">、</string>
+    <string name="mute_unavailable">这台手机不让增强服务给 App 静音，后台屏上的 App 可能会有声音。</string>
+    <string name="mute_hint_separator">""</string>
     <string name="task_problem_display_lost">后台屏幕丢失，任务已停止。下一条消息会开始新任务。</string>
     <string name="stopped_user">已停止。发消息可以接着做。</string>
     <string name="stopped_shutdown">应用被关闭，任务已停止。发消息可以接着做。</string>

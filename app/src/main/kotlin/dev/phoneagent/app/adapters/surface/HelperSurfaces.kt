@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,11 +72,11 @@ import java.util.concurrent.ConcurrentHashMap
  * display outside a handoff ([shownOnMain]) is unmuted and forgotten. [release] unmutes every one
  * whose sound may still be off, a forgotten one whose unmute was not confirmed too. The packages
  * that may still be muted on displays lost with a helper that went are [mutedOnLostDisplays] until
- * a helper comes again. The helper mutes per package, not per display, and each display keeps its
- * own record: with two displays ([SurfaceConfig.maxDisplays] above 1) that share a package,
- * releasing one unmutes it in the helper while the other still counts it muted. Same-package
- * reference counting across displays is needed before more than one display is enabled; with the
- * default of one, it cannot happen.
+ * a helper comes again, and those a release left that way are [mutedAfterRelease]. The helper
+ * mutes per package, not per display, and each display keeps its own record: with two displays
+ * ([SurfaceConfig.maxDisplays] above 1) that share a package, releasing one unmutes it in the
+ * helper while the other still counts it muted. Same-package reference counting across displays
+ * is needed before more than one display is enabled; with the default of one, it cannot happen.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  *
@@ -131,6 +132,22 @@ internal class HelperSurfaces(
      */
     val muteUnavailable: StateFlow<Boolean> = mutesDropped.asStateFlow()
 
+    private val releaseLeft = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Guarded by [mutex]: the pid of the helper whose displays left [releaseLeft]; `null` when none did. */
+    private var releasedBy: Int? = null
+
+    /**
+     * Packages that may still be muted after their display was released ([HeldDisplay.maybeMuted]
+     * once [release] is done): the helper did not confirm the unmute (it answered other than done,
+     * or the call was not answered), or it was gone before the release, so none was asked. They
+     * stay while that helper is connected or none is; a package leaves once an unmute of it is
+     * confirmed on any display, and all leave once another helper is connected, which restores
+     * them from its ledger. A display released while another helper is connected leaves none. For
+     * the UI to tell the user, with [mutedOnLostDisplays].
+     */
+    val mutedAfterRelease: StateFlow<Set<String>> = releaseLeft.asStateFlow()
+
     private val prober = SurfaceProber(device, config)
 
     /** Guarded by [mutex]. */
@@ -142,7 +159,10 @@ internal class HelperSurfaces(
      */
     val lastWindowCheck: String? get() = prober.lastWindowCheck
     private val maker =
-        DisplayMaker(device, config) { _, state -> if (state == MuteState.DROPPED) mutesDropped.value = true }
+        DisplayMaker(device, config) { packageName, state ->
+            if (state == MuteState.DROPPED) mutesDropped.value = true
+            if (state == MuteState.UNMUTED) releaseLeft.update { it - packageName }
+        }
     private val moves = TaskMoves(io, config)
 
     /** Structural changes and moves; [held] is also read without it. */
@@ -238,13 +258,24 @@ internal class HelperSurfaces(
     override suspend fun release(task: TaskId) {
         mutex.withLock {
             val display = held.remove(task) ?: return@withLock
-            val live = !display.gone && source.current()?.pid == display.helper.pid
+            val helper = source.current()
+            val live = !display.gone && helper?.pid == display.helper.pid
             if (live) released(display.helper, display.displayId)
             display.frames.close()
             if (live) display.unmuteAll()
+            // One gone is reported by the follow that marked it; another helper restores what is left.
+            if (!display.gone && (live || helper == null)) leftByRelease(display)
         }
         // A probe put off while this display was in use may be due now.
         changes.trySend(Unit)
+    }
+
+    /** Under [mutex]: what [display], just released, leaves maybe muted, kept with its helper. */
+    private fun leftByRelease(display: HeldDisplay) {
+        val left = display.maybeMuted()
+        if (left.isEmpty()) return
+        releasedBy = display.helper.pid
+        releaseLeft.update { it + left }
     }
 
     override suspend fun handToUser(
@@ -355,6 +386,10 @@ internal class HelperSurfaces(
             // none is connected: a mute in flight on another thread holds its display's lock until
             // the old helper answers, and a new helper is not to wait for that.
             leftMuted.value = if (helper == null) leftMuted.value + gone.flatMap { it.maybeMuted() } else emptySet()
+            if (helper != null && helper.pid != releasedBy) {
+                releasedBy = null
+                releaseLeft.value = emptySet()
+            }
             if (probeAgain && held.values.none { !it.gone }) {
                 probeAgain = false
                 probed = null
