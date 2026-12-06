@@ -207,9 +207,15 @@ private fun mayStandFor(
  * `tee` (no pipefail in GitHub's default shell), a call put in the background with `&`, an
  * `exit 0`, `set +e` or `|| true`, a heredoc or a function that is never called, a bare name in a
  * command run under `-p`, `cd` or `working-directory:` (which selects one project's task, not every
- * project's), a `${{ }}` expression, and a ` #` inside quotes, read as a comment there too
+ * project's), a `${{ }}` expression, a ` #` inside quotes, read as a comment there too
  * ([SHELL_COMMENT]): it hides an `-x` after it on its line, and leaves its quote open for the
- * property options after it.
+ * property options after it; a line that starts with `#` after one that ends with a backslash
+ * inside a word (`-Pa=\` and then `# -x :a:b`), which the shell joins into that word but this reads
+ * as a comment, as comments are left out before lines are joined; empty quotes next to a property
+ * option (`""-Pa=b`, `-P"" a=b`) or a backslash before it outside quotes (`\-Pa=b`), which the
+ * shell leaves out of the word but this does not; and a `\'` inside `$'…'`, or a quote inside
+ * `$( )` or backquotes, which this does not read apart from the others, so the quotes after it
+ * pair up wrong.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
     val workflow = YamlBlocks(text).read() as? Map<*, *>
