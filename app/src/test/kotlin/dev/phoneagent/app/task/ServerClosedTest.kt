@@ -300,6 +300,30 @@ class ServerClosedTest {
         }
 
     @Test
+    fun aTaskTheUserStoppedAsItOpenedIsNotStoppedAgainThoughItStoppedWithACommandQueued() =
+        runTest {
+            startGate = CompletableDeferred()
+            val tasks = controller()
+            val start = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertTrue("opening", tasks.view.value.starting)
+            tasks.stop()
+            val closing = checkNotNull(tasks.serve(null))
+            runCurrent()
+            tasks.send("open mail")
+            startGate?.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(StopCause.USER), computer.run.stops)
+
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertTrue(start.isCompleted)
+            assertTrue(closing.isCompleted)
+            assertEquals("the user's stop stands alone", listOf(StopCause.USER), computer.run.stops)
+            assertEquals(listOf("open mail"), phone.run.followups)
+        }
+
+    @Test
     fun aCommandSentBeforeTheServerClosedIsKept() =
         runTest {
             val tasks = controller()
