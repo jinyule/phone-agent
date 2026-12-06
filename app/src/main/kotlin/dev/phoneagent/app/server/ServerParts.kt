@@ -1,5 +1,7 @@
 package dev.phoneagent.app.server
 
+import android.content.Context
+import android.os.PowerManager
 import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.http.ToolServer
 import kotlinx.coroutines.CoroutineScope
@@ -32,4 +34,36 @@ internal open class ServerParts {
     open suspend fun closed(server: ToolServer) {
         server.awaitClosed()
     }
+
+    /** What keeps the CPU up while a start of the server closes: a partial wake lock of [context]'s. */
+    open fun closingAwake(context: Context): KeepAwake = WakeLockAwake(context)
 }
+
+/** Keeps the CPU up for a while. */
+internal interface KeepAwake {
+    /** Keeps it up until [release], for [timeoutMs] at most. */
+    fun hold(timeoutMs: Long)
+
+    /** Lets it go, when held. */
+    fun release()
+}
+
+/** [KeepAwake] by a partial wake lock of [context]'s, not reference counted. */
+private class WakeLockAwake(
+    context: Context,
+) : KeepAwake {
+    private val lock =
+        checkNotNull(context.getSystemService(PowerManager::class.java)) { "no PowerManager" }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, CLOSING_WAKE_TAG)
+            .apply { setReferenceCounted(false) }
+
+    override fun hold(timeoutMs: Long) {
+        lock.acquire(timeoutMs)
+    }
+
+    override fun release() {
+        if (lock.isHeld) lock.release()
+    }
+}
+
+private const val CLOSING_WAKE_TAG = "PhoneAgent:closing"

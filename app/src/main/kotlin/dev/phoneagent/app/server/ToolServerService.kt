@@ -46,7 +46,9 @@ import java.io.IOException
  * service says so. Whatever closes a start of the server (the setting turned off, the pairing
  * changed or removed, the port or the screenshots changed), the service holds its wake lock until
  * the start has closed. When it goes away for any reason, the server closes:
- * every connection is dropped and the computer's tool task ends as a shutdown.
+ * every connection is dropped and the computer's tool task ends as a shutdown. The service lets go
+ * of its wake lock at once and does not wait for that closing (on the main thread, which the
+ * closing needs); the closing holds a wake lock of its own for [SHUTDOWN_MS] at most.
  *
  * While the chat shows a task of the computer's that has work ([TaskView.busy]: for its tool task,
  * a call queued or running; for one it started with `task_run`, as for the chat's), the service

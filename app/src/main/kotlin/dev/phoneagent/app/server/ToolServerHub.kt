@@ -62,7 +62,9 @@ import java.net.InetSocketAddress
  *   after. A task that does not end in time is left behind: nothing queued in it runs, and until
  *   its run has stopped the slot is not taken by a computer's task and a command on the phone
  *   waits for it. Should closing fail (the server's close throwing, say), the slot is still let
- *   go, the audit closed and the start's work ended before the failure goes on.
+ *   go, the audit closed and the start's work ended before the failure goes on. A closing holds a
+ *   wake lock of its own, for [SHUTDOWN_MS] at most, let go once it is over: when the service goes
+ *   away, its own lock goes with it, and the stops are still waited for in the background.
  * - once a start has closed, the store is read afresh: what is started and told next is what it
  *   says then, whatever was saved while the start closed.
  *
@@ -87,6 +89,9 @@ internal class ToolServerHub(
     private val closing = MutableStateFlow(false)
     private val serveLock = Mutex()
     private val counted = MutableStateFlow(ServerCounts())
+
+    /** Held while a start closes, so the closing (the stops it waits for) is not put to sleep. */
+    private val awake = parts.closingAwake(context)
 
     @Volatile
     private var tasks: ClientTasks? = null
@@ -234,6 +239,8 @@ internal class ToolServerHub(
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
+                // Also when the server's service went away meanwhile, which let go of its own lock.
+                awake.hold(SHUTDOWN_MS)
                 closing.value = true
                 // No longer this plan's server: a store saved meanwhile is told as with no server,
                 // also the plan just closed saved again.
@@ -266,7 +273,7 @@ internal class ToolServerHub(
     /**
      * The last of a start's closing, each step also when the one before failed: the slot told,
      * unless [unserved] says it was (cut short before: told now, its stops not waited for); then
-     * [audit] closed, [work] cancelled, and the closing over.
+     * [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
      */
     private suspend fun released(
         unserved: Boolean,
@@ -282,6 +289,7 @@ internal class ToolServerHub(
                 work.cancel()
                 shown.value = unservedState(store.state.value)
                 closing.value = false
+                awake.release()
             }
         }
     }
