@@ -168,6 +168,26 @@ class LaunchPlacementTest {
     }
 
     @Test
+    fun aColdStartWhoseForceStopDoesNotSucceedStillStartsTheAppAndSaysSo() {
+        // The app has no task elsewhere, so the force-stop is tried; it fails, then cannot run.
+        val target = helper.install(MAIL.packageName)
+        val answers =
+            listOf(CommandResult(1, "Error"), CommandResult(-1, "")).map { stop ->
+                helper.commands.answer = { command ->
+                    if (command.getOrNull(1) == "force-stop") stop else CommandResult(0, "")
+                }
+                start(cold(target), cold = true)
+            }
+        val stops = helper.commands.of("am").count { it.getOrNull(1) == "force-stop" }
+
+        assertEquals(
+            "answers, force-stops tried, starts",
+            "${listOf(StartResult.COLD_IGNORED, StartResult.COLD_IGNORED)} 2 2",
+            "$answers $stops ${helper.bridge.atm.started.size}",
+        )
+    }
+
+    @Test
     fun aSingleTaskActivityWhoseTaskIsElsewhereIsNotStarted() {
         val target = helper.install(MAIL.packageName, launchMode = ActivityInfo.LAUNCH_SINGLE_TASK)
         usersMailTask()

@@ -25,7 +25,9 @@ public object StartResult {
     /**
      * Started, but the requested cold start was downgraded: nothing was force-stopped, because the
      * app has tasks elsewhere, or (protocol 14) the task list was read at its limit, so it may have
-     * tasks the system left out. In protocol 14 the intent of the second case went without
+     * tasks the system left out; or the force-stop was tried and did not succeed (`am force-stop`
+     * failed, could not run or timed out), so the app may or may not have been stopped. Either way
+     * the app was then started as asked. In protocol 14 the intent of the second case went without
      * `FLAG_ACTIVITY_CLEAR_TASK`; from protocol 15 it goes as the app sent it, as in the first
      * case: a start no longer reuses a task on another display (see [TASK_ELSEWHERE]), so the flag
      * can only clear a task of the app on this agent display. It is a request: a start that lands
