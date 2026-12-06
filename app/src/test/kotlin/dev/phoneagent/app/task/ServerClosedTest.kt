@@ -23,7 +23,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** What the server closing asks of the slot: the computer's tasks end with it. */
+/**
+ * What the server closing asks of the slot: the computer's tasks end with it. A `task_run` opens no
+ * task, and a task it opens gets no command, from the moment the server starts closing
+ * ([TaskController.closing]).
+ */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent
 @RunWith(AndroidJUnit4::class)
 class ServerClosedTest {
@@ -209,6 +213,73 @@ class ServerClosedTest {
             assertNull("the next server finds nothing either", tasks.serve(FakeExternal()))
             runCurrent()
             assertNull(tasks.find(RUN))
+        }
+
+    @Test
+    fun aTaskOpeningAsTheServerStartsClosingGetsNoCommandAndStops() =
+        runTest {
+            startGate = CompletableDeferred()
+            val tasks = controller()
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertTrue("opening", tasks.view.value.starting)
+
+            tasks.closing()
+            startGate?.complete(Unit)
+            runCurrent()
+            assertTrue(call.getCompleted() is RunStart.Started)
+            assertNull("not followed", tasks.find(RUN))
+            assertEquals("its command is not handed", emptyList<String>(), computer.run.followups)
+            assertEquals(listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+
+            val closing = checkNotNull(tasks.serve(null))
+            runCurrent()
+            assertEquals("stopped once", listOf(StopCause.SERVER_CLOSED), computer.run.stops)
+            computer.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+            runCurrent()
+            assertTrue(closing.isCompleted)
+        }
+
+    @Test
+    fun aServerThatStartsClosingWhileTheTaskShownGivesWayHasNoTaskOpened() =
+        runTest {
+            val tasks = controller()
+            tasks.send("hello")
+            runCurrent()
+            phone.append(TurnStarted(1))
+            phone.append(command("hello"))
+            phone.append(TurnEnded(1, TurnEndReason.COMPLETED))
+            phone.run.phase.value = Phase.Done
+            runCurrent()
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertFalse("waiting for the phone's task to stop", call.isCompleted)
+
+            tasks.closing()
+            phone.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertEquals(RunStart.Busy, call.getCompleted())
+            assertEquals("nothing opened", TaskView(), tasks.view.value)
+            assertEquals(emptyList<StopCause>(), computer.run.stops)
+        }
+
+    @Test
+    fun aTaskRunOnceTheServerStartedClosingIsBusyUntilTheNextServerIsServed() =
+        runTest {
+            val tasks = controller()
+            tasks.closing()
+            val refused = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertEquals(RunStart.Busy, refused.getCompleted())
+            assertEquals("nothing opened", TaskView(), tasks.view.value)
+
+            tasks.serve(null)
+            tasks.serve(FakeExternal())
+            runCurrent()
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertTrue(call.getCompleted() is RunStart.Started)
+            assertEquals(listOf("open settings"), computer.run.followups)
         }
 
     @Test

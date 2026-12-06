@@ -324,6 +324,10 @@ internal class TaskController(
     /** Counts the servers that closed; a task [run] starts for one that closed meanwhile is not followed. */
     private var closings = 0
 
+    /** Whether the server served started closing ([closing], on any thread) and [serve] was not called since. */
+    @Volatile
+    private var draining = false
+
     /** The latest run of the computer's tasks served before [served] ([serve]). */
     private var before: TaskRuntime? = null
 
@@ -518,6 +522,7 @@ internal class TaskController(
      */
     override fun serve(tasks: ExternalTasks?): Job? {
         observing?.cancel()
+        draining = false
         val closed = served
         closed?.let { old -> before = old.latest.value?.takeIf { it.phase.value !is Phase.Stopped } ?: before }
         served = tasks
@@ -591,6 +596,15 @@ internal class TaskController(
         }
 
     /**
+     * The server served starts closing: from now on until [serve], [run] opens no task, and a task
+     * it opens is not followed and gets no command, as when the server closed. Called on any
+     * thread; it only marks the server closing.
+     */
+    override fun closing() {
+        draining = true
+    }
+
+    /**
      * The computer's task [task] took the slot ([claimForClient]) and did not open: unless another
      * task took the slot since, or a run of [task] was shown meanwhile, the chat shows no task
      * again, the computer no longer finds [task], and [task] is closed. Called on any thread, with
@@ -615,7 +629,7 @@ internal class TaskController(
      * unless the slot is taken:
      * - [RunStart.Busy] while the phone's task (or one the computer started) has work, a command is
      *   on its way, the controller is busy with one, no computer's tasks are served (the server
-     *   closed), the latest run of those served before has not stopped (as for [claimForClient],
+     *   closed) or the server served started closing ([closing]), the latest run of those served before has not stopped (as for [claimForClient],
      *   this never waits for the slot), or the computer's tool task is being opened
      *   ([ExternalTasks.opening]: it may hold the slot already, its run not shown yet);
      * - [RunStart.ClientBusy] while the computer's own tool task is open ([ExternalTasks.open]).
@@ -631,9 +645,10 @@ internal class TaskController(
      *
      * It runs on the controller's thread under the lock, in [scope], so cancelling the call does
      * not cut it short: the slot is left whole, the task started or the slot as it was. The server
-     * closing meanwhile ([serve]) ends it: closed while the task shown gives way, no task opens and
-     * this is [RunStart.Busy]; closed while the new task opens, that task is not followed, gets no
-     * command, and its run is stopped ([StopCause.SERVER_CLOSED]) before the lock is let go.
+     * closing meanwhile, from the moment it starts ([closing], then [serve]), ends it: closed while
+     * the task shown gives way, no task opens and this is [RunStart.Busy]; closed while the new task
+     * opens, that task is not followed, gets no command, and its run is stopped
+     * ([StopCause.SERVER_CLOSED]) before the lock is let go.
      */
     override suspend fun run(
         command: String,
@@ -646,11 +661,9 @@ internal class TaskController(
                     // Read before the first suspension (leave): a server that closes from here on
                     // closed for this task.
                     val since = closings
-                    val view = current.value
                     val open = served?.open
-                    val phones = view.origin != TaskOrigin.COMPUTER && view.busy
                     when {
-                        served == null || view.queued > 0 || phones || holding != null || served?.opening == true -> {
+                        takenForRun() || served?.opening == true -> {
                             RunStart.Busy
                         }
 
@@ -662,7 +675,7 @@ internal class TaskController(
                             val stopsBefore = stops
                             leave(pausing = false)
                             when {
-                                closings != since -> RunStart.Busy
+                                closings != since || draining -> RunStart.Busy
 
                                 // The user stopped the task shown, or paused the computer, while it gave way.
                                 // The stop counts at once, before the pause it gives has gone through.
@@ -678,9 +691,20 @@ internal class TaskController(
             }.await()
 
     /**
+     * Whether [run] finds the slot taken, the computer's tool task aside: the phone's task (or one
+     * the computer started) has work, a command is on its way, no server is served or it started
+     * closing, or the latest run of the server before has not stopped.
+     */
+    private fun takenForRun(): Boolean {
+        val view = current.value
+        val phones = view.origin != TaskOrigin.COMPUTER && view.busy
+        return served == null || draining || view.queued > 0 || phones || holding != null
+    }
+
+    /**
      * Opens the task a `task_run` asks for, with [options], once the task shown gave way, and shows
-     * it. Unless the server that asked for it closed since closing number [since], it is followed
-     * and, unless a stop came, given [command]; else its run is stopped.
+     * it. Unless the server that asked for it closed since closing number [since], or started
+     * closing, it is followed and, unless a stop came, given [command]; else its run is stopped.
      */
     private suspend fun started(
         command: String,
@@ -700,7 +724,7 @@ internal class TaskController(
         }
         val task = TrackedTask(run.id, session, commanded = true)
         task.ran(run)
-        if (closings == since) {
+        if (closings == since && !draining) {
             showing.track(task)
             if (sentAfter == stops) {
                 current.update { it.copy(handed = it.handed + 1) }

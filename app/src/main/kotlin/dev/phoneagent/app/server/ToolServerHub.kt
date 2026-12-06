@@ -239,6 +239,9 @@ internal class ToolServerHub(
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
+                // First, on this thread: a task_run under way opens no task for the server, and one
+                // that opens gets no command, while the connections and the tasks are waited for.
+                slot.closing()
                 // Also when the server's service went away meanwhile, which let go of its own lock.
                 awake.hold(SHUTDOWN_MS)
                 closing.value = true

@@ -67,6 +67,15 @@ internal interface SharedTaskSlot : TaskSlot {
     fun serve(tasks: ExternalTasks?): Job?
 
     /**
+     * The server served starts closing, before its connections and its tasks are waited for: from
+     * now on, a task it asks for (`task_run`) opens no more, and one opening gets no command
+     * ([TaskController.closing]). Called on any thread; [serve] follows.
+     */
+    fun closing() {
+        // Nothing to do for a slot that starts no task for the server.
+    }
+
+    /**
      * Starts a task the computer asked for (`task_run`) with [command], opened with [options],
      * unless the slot is taken; never waits for the slot ([TaskController.run]).
      */
