@@ -21,7 +21,8 @@ import kotlin.concurrent.thread
  * and the rest fails at once. The process is destroyed before [run] returns or throws; on success it
  * has ended already. A [timeout] that is not
  * positive, or too long for a [Long] of nanoseconds, fails here with [IllegalArgumentException],
- * before any command starts.
+ * before any command starts. [nanoTime] tells the time for the deadline, [System.nanoTime] unless a
+ * test gives its own clock.
  *
  * Only the process is destroyed, not what it started: an adb server it forks must live on. Such a
  * descendant keeps the pipes it inherited; destroying the process closes this end of them. A thread
@@ -39,6 +40,7 @@ internal class ProcessAdb(
     private val adb: Path,
     private val serial: String,
     private val timeout: Duration,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : Adb {
     init {
         require(Regex("[A-Za-z0-9._:-]{1,64}").matches(serial)) { "'$serial' is not a device serial" }
@@ -55,7 +57,7 @@ internal class ProcessAdb(
 
     override fun run(command: AdbCommand): AdbOutput {
         // The sum may wrap, as nanoTime may: only differences with it are read ([remaining]).
-        val deadline = System.nanoTime() + timeoutNanos
+        val deadline = nanoTime() + timeoutNanos
         val process = start(command)
         try {
             return finish(process, command, deadline)
@@ -72,7 +74,7 @@ internal class ProcessAdb(
             throw AdbException("cannot start $adb", unstartable)
         }
 
-    /** The output of [process] once it took its input and ended, all by [deadline] ([System.nanoTime]). */
+    /** The output of [process] once it took its input and ended, all by [deadline] ([nanoTime]). */
     private fun finish(
         process: Process,
         command: AdbCommand,
@@ -112,7 +114,7 @@ internal class ProcessAdb(
             throw AdbException(failed, broken)
         }
 
-    private fun remaining(deadline: Long): Long = maxOf(0, deadline - System.nanoTime())
+    private fun remaining(deadline: Long): Long = maxOf(0, deadline - nanoTime())
 
     private fun <T> background(work: () -> T): FutureTask<T> =
         FutureTask<T> { work() }.also { task -> thread(isDaemon = true, name = "adb-pipe") { task.run() } }

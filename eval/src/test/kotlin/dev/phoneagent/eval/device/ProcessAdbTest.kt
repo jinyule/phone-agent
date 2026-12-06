@@ -39,6 +39,22 @@ class ProcessAdbTest {
     }
 
     @Test
+    fun `the time the stdin took comes off the wait for the process`() {
+        // Run reads the clock for its deadline, then for its wait on the stdin; from the next read on the
+        // clock is past the deadline. Waiting for the process with a deadline of its own would see the
+        // fake end by itself and return its output.
+        var reads = 0
+        val clock = { System.nanoTime() + if (++reads > READS_BEFORE_THE_JUMP) PAST_THE_DEADLINE.toNanos() else 0L }
+        val adb = ProcessAdb(fakeAdb("exec sleep 5").toPath(), SERIAL, Duration.ofSeconds(DEADLINE_S), clock)
+        val failure = runCatching { adb.run(ContentReadStatus) }.exceptionOrNull()
+        assertEquals(
+            listOf(AdbException::class.java, "${ContentReadStatus.line} did not end within PT${DEADLINE_S}S"),
+            listOf(failure?.javaClass, failure?.message),
+            "after $reads reads of the clock: $failure",
+        )
+    }
+
+    @Test
     fun `a program that reads none of its stdin still takes all of it and ends`() {
         val adb = ProcessAdb(fakeAdb("sleep 1; exit 3").toPath(), SERIAL, Duration.ofSeconds(10))
         val output = adb.run(ContentWriteStdin(ByteArray(MAX_STDIN_BYTES)))
@@ -109,3 +125,12 @@ private const val POLL_MS = 20L
 
 /** Far below the fake's five seconds, and loose enough for a loaded machine. */
 private val WITHIN = Duration.ofSeconds(2)
+
+/** Far past the fake's five seconds: only a run that waits for the process as a whole meets it. */
+private const val DEADLINE_S = 30L
+
+/** The reads of the clock that tell the time as it is: the deadline, then the wait on the stdin. */
+private const val READS_BEFORE_THE_JUMP = 2
+
+/** How far the clock jumps: past a deadline of [DEADLINE_S] taken at the first read. */
+private val PAST_THE_DEADLINE = Duration.ofSeconds(DEADLINE_S + 1)
