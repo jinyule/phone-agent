@@ -18,8 +18,9 @@ import dev.phoneagent.core.ports.UiAction
 /**
  * What every run of one [AndroidScreen] shares.
  *
- * @param options the port's options: its [timings], its [injector], and the press rules the policy
- *   judges swipes by ([AndroidScreen.Options.press]).
+ * @param options the port's options: its [timings], its [injector], and the press rules and the
+ *   cells the policy judges swipes by ([AndroidScreen.Options.press],
+ *   [AndroidScreen.Options.unknownReachCells]).
  */
 internal class PortParts(
     val surface: SurfaceRef,
@@ -36,6 +37,12 @@ internal class PortParts(
 
     /** The press rules the policy judges swipes by ([AndroidScreen.Options.press]). */
     val press: PressRules = options.press
+
+    /**
+     * How many cells either way of a touch's point the policy judges it by on a screen that does
+     * not say how its display takes touches ([AndroidScreen.Options.unknownReachCells]).
+     */
+    val unknownReachCells: Int = options.unknownReachCells
 
     /** How often the display samples a gesture, as far as this port has seen. */
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, options.press)

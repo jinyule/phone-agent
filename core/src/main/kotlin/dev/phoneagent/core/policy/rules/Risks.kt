@@ -6,7 +6,6 @@ import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementState
 import dev.phoneagent.core.ports.OcrLine
 import dev.phoneagent.core.ports.Press
-import dev.phoneagent.core.ports.ScreenCoordinates
 import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.UiElement
@@ -168,23 +167,14 @@ internal class Risks(
         }
 
     /**
-     * The cells a touch at [point] may go down in on [screen]'s display: on each axis
-     * [ScreenPixels.reach] when the screen says how its display takes touches, else
+     * The cells a touch at [point] may go down in on [screen]'s display ([ScreenPixels.region]):
+     * on each axis [ScreenPixels.reach] when the screen says how its display takes touches, else
      * [unknownReachCells] either way, within the screen.
      */
     private fun reach(
         point: Aim.Point,
         screen: ScreenSnapshot,
-    ): Bounds {
-        val touch = screen.touch
-        val (across, down) =
-            if (touch == null) {
-                around(point.x, unknownReachCells) to around(point.y, unknownReachCells)
-            } else {
-                ScreenPixels.reach(point.x, touch.widthPx) to ScreenPixels.reach(point.y, touch.heightPx)
-            }
-        return Bounds(across.first, down.first, across.last, down.last)
-    }
+    ): Bounds = ScreenPixels.region(point.x, point.y, screen.touch, unknownReachCells)
 
     /**
      * What Enter on [screen] presses: the focused control, as a tap by ref on it ([activation]);
@@ -254,12 +244,6 @@ internal data class Reached(
     /** Some reading of it sends ([Hit.sends]). */
     val sends: Boolean = hit?.sends == true
 }
-
-/** The cells [cells] either way of [cell], within the screen. */
-private fun around(
-    cell: Int,
-    cells: Int,
-): IntRange = (cell - cells).coerceAtLeast(0)..(cell + cells).coerceAtMost(ScreenCoordinates.MAX)
 
 /** [hit] as the risk of activating an element. */
 private fun asRisk(hit: Hit): ElementRisk = ElementRisk(hit.kind, hit.matched)

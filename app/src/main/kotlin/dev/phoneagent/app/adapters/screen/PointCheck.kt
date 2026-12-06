@@ -5,6 +5,7 @@ import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementState
+import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiElement
@@ -189,17 +190,24 @@ internal object PointCheck {
     }
 
     /**
-     * The bounds of what may take a touch at [point] among [elements], a screen's, as the policy
-     * judges a press there and as [check] compares it: the innermost elements there that take it
+     * The bounds of what may take a touch going down in some cell of [cells] among [elements], a
+     * screen's, as the policy judges a press there (its `Tree.landings` over the cells a touch may
+     * go down in, [ScreenPixels.region]): at each cell, the innermost elements there that take it
      * ([long]: a long press), else the smallest element there; none where no element is.
      */
     fun takers(
         elements: List<UiElement>,
-        point: Target.Point,
+        cells: Bounds,
         long: Boolean,
     ): List<Bounds> {
-        val holds = { i: Int -> elements[i].bounds.holds(point) }
-        val taking = innermost(elements, long, holds).ifEmpty { listOfNotNull(fallback(elements, holds)) }
+        val taking = LinkedHashSet<Int>()
+        for (x in cells.left..cells.right) {
+            for (y in cells.top..cells.bottom) {
+                val cell = Target.Point(x, y)
+                val holds = { i: Int -> elements[i].bounds.holds(cell) }
+                taking += innermost(elements, long, holds).ifEmpty { listOfNotNull(fallback(elements, holds)) }
+            }
+        }
         return taking.map { elements[it].bounds }
     }
 

@@ -58,4 +58,15 @@ internal class DisplayGeometry(
             x = ScreenPixels.aim(point.x, width).toFloat(),
             y = ScreenPixels.aim(point.y, height).toFloat(),
         )
+
+    /**
+     * The cells a touch aimed at [point] may go down in on this display, by its size, as the
+     * policy finds them on a screen that says it ([ScreenPixels.reach] on each axis): the pixel
+     * [toPixel] gives is in one of them.
+     */
+    fun reach(point: Target.Point): Bounds {
+        val across = ScreenPixels.reach(point.x, width)
+        val down = ScreenPixels.reach(point.y, height)
+        return Bounds(across.first, down.first, across.last, down.last)
+    }
 }

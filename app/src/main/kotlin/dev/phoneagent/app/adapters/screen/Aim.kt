@@ -5,11 +5,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
+import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.PressRules
-import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.ScreenPixels
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchSurface
@@ -123,38 +124,49 @@ internal class NamedScreens(
         }
 
     /**
-     * Every press [swipe] may make where it starts, as [rules] tell ([PressRules.presses]), on
-     * these screens the port remembers or on [baseline]'s read (shown at its detail, on a display
-     * of [geometry] and [kind]): on each, what takes a touch at its start there
-     * ([PointCheck.takers]) is what it went down on. The policy judged it on one of these screens;
-     * the read is where it is made.
+     * Every press [swipe] may make where it starts, as the port's press rules tell
+     * ([PortParts.press], [PressRules.presses]), on these screens the port remembers or on
+     * [baseline]'s read (shown at its detail, on a display of [geometry] and of the port's kind):
+     * on each, what takes a touch going down at its start there is what it went down on
+     * ([PointCheck.takers]), in every cell the touch may go down in, as the policy finds them. On
+     * a screen the port remembers, those are the cells by the touch it says
+     * ([ScreenPixels.region]; [PortParts.unknownReachCells] either way of the start when it says
+     * none); on the read, those by the display's size ([DisplayGeometry.reach]), the one the touch
+     * is made at among them. The policy judged it on one of these screens; the read is where it is
+     * made.
      */
     fun presses(
         swipe: UiAction.Swipe,
-        rules: PressRules,
+        parts: PortParts,
         baseline: Baseline,
         geometry: DisplayGeometry,
-        kind: SurfaceKind,
     ): Set<Press> {
-        val remembered = listOfNotNull(planned?.snapshot, (judged as? JudgedScreen.Other)?.observed?.snapshot)
-        val read = Pressable(baseline.read.provisional(baseline.detail), geometry.touch, kind)
-        val shown = remembered.map(::Pressable) + read
-        return shown.flatMapTo(LinkedHashSet()) { screen ->
-            rules.presses(swipe, screen.touch, screen.kind) { press ->
-                PointCheck.takers(screen.elements, swipe.from, press == Press.LONG)
+        val start = swipe.from
+        val remembered =
+            listOfNotNull(planned?.snapshot, (judged as? JudgedScreen.Other)?.observed?.snapshot).map { screen ->
+                val cells = ScreenPixels.region(start.x, start.y, screen.touch, parts.unknownReachCells)
+                Pressable(screen.elements, screen.touch, screen.surface.kind, cells)
+            }
+        val shown = baseline.read.provisional(baseline.detail)
+        val read = Pressable(shown, geometry.touch, parts.surface.kind, geometry.reach(start))
+        return (remembered + read).flatMapTo(LinkedHashSet()) { screen ->
+            parts.press.presses(swipe, screen.touch, screen.kind) { press ->
+                PointCheck.takers(screen.elements, screen.cells, press == Press.LONG)
             }
         }
     }
 }
 
-/** The [elements] of a screen read from a display of [kind] that takes touches as [touch] says. */
+/**
+ * The [elements] of a screen read from a display of [kind] that takes touches as [touch] says,
+ * with the [cells] a touch at a swipe's start may go down in there.
+ */
 private class Pressable(
     val elements: List<UiElement>,
     val touch: TouchSurface?,
     val kind: SurfaceKind,
-) {
-    constructor(snapshot: ScreenSnapshot) : this(snapshot.elements, snapshot.touch, snapshot.surface.kind)
-}
+    val cells: Bounds,
+)
 
 /** Result of [Aims.resolve]. */
 internal sealed interface Resolution {

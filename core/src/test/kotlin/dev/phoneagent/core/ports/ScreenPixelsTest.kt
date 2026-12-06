@@ -3,6 +3,7 @@ package dev.phoneagent.core.ports
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
+import org.junit.jupiter.api.assertThrows
 
 /**
  * A cell is aimed at one whole pixel: the one its center lies in, or the nearest one of the cell
@@ -83,5 +84,20 @@ class ScreenPixelsTest {
                 ScreenPixels.reach(cell, size)
             },
         )
+    }
+
+    @Test
+    fun `a region is the reach on each axis of the display, or so many cells either way of an unknown one`() {
+        val touch = TouchSurface(720, 64, 8, 400)
+        assertAll(
+            // Across 720 px: 48..50 from cell 49; down 64 px: 15..31 from cell 23.
+            { assertEquals(Bounds(48, 15, 50, 31), ScreenPixels.region(49, 23, touch, unknownCells = 4)) },
+            { assertEquals(Bounds(45, 19, 53, 27), ScreenPixels.region(49, 23, null, unknownCells = 4)) },
+            // Kept within the grid at both ends.
+            { assertEquals(Bounds(0, 996, 3, 999), ScreenPixels.region(1, 998, null, unknownCells = 2)) },
+            { assertEquals(Bounds(500, 500, 500, 500), ScreenPixels.region(500, 500, null, unknownCells = 0)) },
+        )
+        val negative = assertThrows<IllegalArgumentException> { ScreenPixels.region(1, 1, null, unknownCells = -1) }
+        assertEquals("unknownCells must be >= 0, got -1", negative.message)
     }
 }

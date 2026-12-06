@@ -52,7 +52,38 @@ public object ScreenPixels {
         val within = cellOf(floor(center).toInt(), sizePx)
         return minOf(cell, rounded, within)..maxOf(cell, rounded, within)
     }
+
+    /**
+     * The cells a touch at the cell ([x], [y]) may go down in on a display that takes touches as
+     * [touch] says: [reach] across and down by its size; when [touch] is `null` (the display is not
+     * known), [unknownCells] either way of the cell on each axis, within the grid. The policy
+     * judges a touch at a point by these cells, and a port finds what may take a touch there by
+     * the same ones.
+     *
+     * @throws IllegalArgumentException when [unknownCells] is negative.
+     */
+    public fun region(
+        x: Int,
+        y: Int,
+        touch: TouchSurface?,
+        unknownCells: Int,
+    ): Bounds {
+        require(unknownCells >= 0) { "unknownCells must be >= 0, got $unknownCells" }
+        val (across, down) =
+            if (touch == null) {
+                around(x, unknownCells) to around(y, unknownCells)
+            } else {
+                reach(x, touch.widthPx) to reach(y, touch.heightPx)
+            }
+        return Bounds(across.first, down.first, across.last, down.last)
+    }
 }
+
+/** The cells [cells] either way of [cell], within the grid. */
+private fun around(
+    cell: Int,
+    cells: Int,
+): IntRange = (cell - cells).coerceAtLeast(0)..(cell + cells).coerceAtMost(ScreenCoordinates.MAX)
 
 /** [scaled] / CELLS, rounded up; [scaled] is not negative. */
 private fun ceilDiv(scaled: Long): Long = (scaled + CELLS - 1) / CELLS

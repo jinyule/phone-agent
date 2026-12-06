@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.screen
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -72,6 +73,10 @@ internal class AndroidScreen(
      * @property press the press rules the policy judges swipes by (`PolicyTuning.press` of the
      *   assembly's tuning): a swipe on the main display is not made when the display now samples
      *   more slowly than they allowed for ([GestureSamples.slowerThan]). Must be the policy's own.
+     * @property unknownReachCells how many cells either way of a swipe's start a touch may go down
+     *   in on a screen that does not say how its display takes touches, when whether the swipe
+     *   presses there is asked of that screen (`PolicyTuning.unknownReachCells` of the assembly's
+     *   tuning, [NamedScreens.presses]). Must be the policy's own.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
@@ -79,6 +84,7 @@ internal class AndroidScreen(
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
         val press: PressRules = PressRules(),
+        val unknownReachCells: Int = PolicyTuning().unknownReachCells,
     )
 
     private val displayId = surface.displayId
@@ -162,7 +168,7 @@ internal class AndroidScreen(
             }
 
             is UiAction.Swipe -> {
-                screens.presses(action, options.press, baseline, geometry, surface.kind)
+                screens.presses(action, parts, baseline, geometry)
             }
 
             is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
