@@ -239,4 +239,21 @@ class SwipeStartCellsTest {
             // swipe, made without looking at the window at its start.
             assertEquals(ActionOutcome.Status.Ok to 1, seen)
         }
+
+    @Test
+    fun whetherASwipeIsAPressIsJudgedByThePressRulesOfThePolicysTuning() =
+        runTest {
+            // A narrow button over cells 380–419; the swipe goes from its middle to 71 cells past it.
+            val narrow = Rect(380, 450, 420, 550)
+            val offIt = UiAction.Swipe(Target.Point(400, 250), Target.Point(490, 250), 300)
+
+            val seen =
+                listOf(PolicyTuning(), PolicyTuning(pressSlop = 80)).map { tuning ->
+                    besideAButtonOnADisplaySayingNoTouch(narrow, offIt, tuning)
+                }
+
+            // Past the default slop it is a swipe, made without a look at its start; within a slop
+            // of 80 it is a press on the button, so the window that came up there is seen.
+            assertEquals(listOf(ActionOutcome.Status.Ok to 1, moved), seen)
+        }
 }
