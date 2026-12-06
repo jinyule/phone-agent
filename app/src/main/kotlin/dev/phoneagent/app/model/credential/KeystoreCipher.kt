@@ -37,14 +37,10 @@ internal class KeystoreCipher(
     override fun seal(
         plain: ByteArray,
         aad: ByteArray,
-    ): Sealed =
-        writing {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: created())
-            cipher.updateAAD(aad)
-            val ciphertext = cipher.doFinal(plain)
-            Sealed(cipher.iv, ciphertext)
-        }
+    ): Sealed {
+        val key = writing { slot.key() ?: created() }
+        return writing { encrypt(key, plain, aad) }
+    }
 
     override fun open(
         sealed: Sealed,
@@ -61,6 +57,18 @@ internal class KeystoreCipher(
      * two first seals must not both create, or the first one's secret could never be opened again.
      */
     private fun created(): SecretKey = synchronized(creationLock(alias)) { slot.key() ?: slot.create() }
+
+    private fun encrypt(
+        key: SecretKey,
+        plain: ByteArray,
+        aad: ByteArray,
+    ): Sealed {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(aad)
+        val ciphertext = cipher.doFinal(plain)
+        return Sealed(cipher.iv, ciphertext)
+    }
 
     private fun decrypt(
         key: SecretKey,
@@ -137,18 +145,18 @@ internal class AndroidKeySlot(
 private inline fun <T> keystore(call: () -> T): T =
     try {
         call()
-    } catch (e: GeneralSecurityException) {
+    } catch (refused: GeneralSecurityException) {
         // Wrong key, AAD or tag, or a Keystore failing for now: unreadable, named by class only.
-        throw cipherUnreadable(e)
-    } catch (e: ProviderException) {
+        throw cipherUnreadable(refused)
+    } catch (failed: ProviderException) {
         // Keystore-internal failures arrive unchecked; the file is kept unless the cause says otherwise.
-        throw cipherUnreadable(e)
-    } catch (e: IllegalStateException) {
+        throw cipherUnreadable(failed)
+    } catch (notRunning: IllegalStateException) {
         // The Keystore service is not running (not started yet, or crashed): for now.
-        throw CipherUnreadable(e, permanent = false)
-    } catch (e: NullPointerException) {
+        throw CipherUnreadable(notRunning, permanent = false)
+    } catch (nullService: NullPointerException) {
         // The same before API 35; any other NullPointerException is a bug and passes on.
-        throw if (isServiceMissing(e)) CipherUnreadable(e, permanent = false) else e
+        throw if (isServiceMissing(nullService)) CipherUnreadable(nullService, permanent = false) else nullService
     }
 
 /**
@@ -159,12 +167,12 @@ private inline fun <T> keystore(call: () -> T): T =
 private inline fun <T> writing(call: () -> T): T =
     try {
         call()
-    } catch (e: IllegalStateException) {
+    } catch (notRunning: IllegalStateException) {
         // The Keystore service is not running (not started yet, or crashed).
-        throw ProviderException(SERVICE_NOT_RUNNING, e)
-    } catch (e: NullPointerException) {
+        throw ProviderException(SERVICE_NOT_RUNNING, notRunning)
+    } catch (nullService: NullPointerException) {
         // The same before API 35; any other NullPointerException is a bug and passes on.
-        throw if (isServiceMissing(e)) ProviderException(SERVICE_NOT_RUNNING, e) else e
+        throw if (isServiceMissing(nullService)) ProviderException(SERVICE_NOT_RUNNING, nullService) else nullService
     }
 
 /** Whether [npe] is a Keystore service that is not registered, on this device's API. */
