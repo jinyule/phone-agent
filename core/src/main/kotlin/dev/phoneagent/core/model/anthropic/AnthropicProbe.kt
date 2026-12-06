@@ -269,9 +269,10 @@ public class AnthropicProbe internal constructor(
     private fun listed(entry: JsonObject): AnthropicListedModel? {
         val id = entry.str("id")?.let(::modelIdOf) ?: return null
         val image = entry.obj("capabilities")?.obj("image_input")?.get("supported") as? JsonPrimitive
+        val window = (entry["max_input_tokens"] as? JsonPrimitive)?.takeUnless { it.isString }
         return AnthropicListedModel(
             id = id,
-            contextTokens = (entry["max_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 },
+            contextTokens = window?.intOrNull?.takeIf { it > 0 },
             vision = image?.booleanOrNull,
         )
     }
@@ -398,9 +399,9 @@ private sealed interface FirstStep {
 
 /**
  * The failure of a run whose [listing] gives [candidate] a context window below [floor]; `null`
- * without a floor, a listing, the candidate on its page or a window for it. A floor whose text holds
- * a secret of the run (what [redactor] masks) is left out, of the window and of the message; the
- * listed window cannot hold one, the listing being masked before it is read.
+ * without a floor, a listing, the candidate on its page or a window for it. A number whose decimal
+ * text holds a secret of the run (what [redactor] masks) is left out, of the window and of the
+ * message: the listing is masked before it is read, but a window written another way (`1e5`) is not.
  */
 private fun belowFloor(
     listing: Listing?,
@@ -410,11 +411,11 @@ private fun belowFloor(
 ): AnthropicProbeResult.Failed? {
     val listed = listing?.models?.firstOrNull { it.id == candidate }?.contextTokens
     return if (listed != null && floor != null && listed < floor) {
-        val window = AnthropicWindowBelowFloor(candidate, listed, floor.takeIf { redactor.text("$it") == "$it" })
+        val window = AnthropicWindowBelowFloor(candidate, listed.unlessMasked(redactor), floor.unlessMasked(redactor))
         AnthropicProbeResult.Failed(
             AnthropicProbeStep.LIST_MODELS,
             null,
-            if (window.floor != null) {
+            if (window.listed != null && window.floor != null) {
                 "the listing gives $candidate a context window of $listed; it needs at least $floor"
             } else {
                 "the listing gives $candidate a context window below the smallest it is run with"
@@ -425,6 +426,10 @@ private fun belowFloor(
         null
     }
 }
+
+/** This number, or `null` when its decimal text holds a secret [redactor] masks (a key of digits). */
+private fun <T : Number> T.unlessMasked(redactor: Redactor): T? =
+    takeIf { redactor.text(it.toString()) == it.toString() }
 
 /**
  * A listing page: [models] are its usable entries, one per id, and [more] is its `has_more`. As
@@ -544,7 +549,8 @@ internal class RecordingCredentials(
  * A model from `GET /v1/models`. Capability fields are `null` when the listing does not say.
  *
  * @property id the wire model name.
- * @property contextTokens `max_input_tokens`, or `null` when it is missing or not positive.
+ * @property contextTokens `max_input_tokens`, or `null` when it is missing, not a JSON number or not
+ *   positive.
  * @property vision `capabilities.image_input.supported`, or `null`.
  */
 public data class AnthropicListedModel(
@@ -610,11 +616,11 @@ public sealed interface AnthropicProbeResult {
 /**
  * The listing gives [model] a context window ([listed]) below the smallest the caller runs it with
  * ([floor], the `contextFloor` of [AnthropicProbe.testAndSave]): the run stopped before the trial.
- * [floor] is `null` when its decimal text holds a secret the run sent (a key of digits).
+ * Either number is `null` when its decimal text holds a secret the run sent (a key of digits).
  */
 public data class AnthropicWindowBelowFloor(
     val model: ModelId,
-    val listed: Int,
+    val listed: Int?,
     val floor: Long?,
 )
 
