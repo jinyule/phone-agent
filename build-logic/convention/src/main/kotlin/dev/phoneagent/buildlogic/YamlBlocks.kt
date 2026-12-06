@@ -23,8 +23,10 @@ import org.gradle.api.GradleException
  *     also `/`, `*`, `+`, `~`, `-` after the first) or quoted text without commas, brackets or
  *     braces (`[a, 'b']`), and an empty flow mapping (`{}`); either stays text, without a comment;
  *   - a literal block scalar (`|`, maybe with a chomping `-`/`+` and an indentation digit, and a
- *     comment): its lines as they are, from the next line up to the first one that is not blank and
- *     is indented no deeper than its key or item, each indented at least as deep as the first;
+ *     comment): its lines from the next line up to the first one that is not blank and is indented
+ *     no deeper than its key or item, each indented at least as deep as the first that is not
+ *     blank, without that first one's indentation, as YAML gives them (an indentation digit is not
+ *     looked at: a first line deeper than it gives up its extra spaces too);
  * - blank lines, comment lines, indentation with spaces, and a byte order mark at the start, which
  *   is left out.
  *
@@ -162,23 +164,25 @@ internal class YamlBlocks(
 
     /**
      * A block scalar's lines: those after its header that are blank or indented deeper than
-     * [parent], each indented at least as deep as the first.
+     * [parent], each indented at least as deep as the first that is not blank, without that
+     * first one's indentation.
      */
-    private fun block(parent: Int): String =
-        buildString {
-            var first = -1
-            while (next < lines.size) {
-                val line = lines[next]
-                val spaces = line.takeWhile { it == ' ' }.length
-                if (line.isNotBlank()) {
-                    if (spaces <= parent) break
-                    if (first < 0) first = spaces
-                    if (spaces < first) fail("a block scalar line indented less than its first")
-                }
-                append(line).append('\n')
-                next++
+    private fun block(parent: Int): String {
+        val read = mutableListOf<String>()
+        var first = -1
+        while (next < lines.size) {
+            val line = lines[next]
+            val spaces = line.takeWhile { it == ' ' }.length
+            if (line.isNotBlank()) {
+                if (spaces <= parent) break
+                if (first < 0) first = spaces
+                if (spaces < first) fail("a block scalar line indented less than its first")
             }
+            read += line
+            next++
         }
+        return read.joinToString("") { it.drop(maxOf(first, 0)) + "\n" }
+    }
 }
 
 private fun String.indentation(): Int = length - trimStart().length

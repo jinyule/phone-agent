@@ -44,18 +44,19 @@ class YamlBlocksTest {
 
     @Test
     fun aBlockScalarIsItsLinesUpToTheFirstNotDeeperThanItsKey() {
-        assertEquals(mapOf("a" to "  x\n\n   y\n", "b" to "z"), read("a: |\n  x\n\n   y\nb: z\n"))
+        assertEquals(mapOf("a" to "x\n\n y\n", "b" to "z"), read("a: |\n  x\n\n   y\nb: z\n"))
+        assertEquals(mapOf("a" to "\n\nx\n  \n", "b" to "z"), read("a: |\n\n \n  x\n    \nb: z\n"))
         assertEquals(
-            mapOf("s" to listOf(mapOf("run" to "      x: 1\n      # y\n", "if" to "z"))),
+            mapOf("s" to listOf(mapOf("run" to "x: 1\n# y\n", "if" to "z"))),
             read("s:\n  - run: |\n      x: 1\n      # y\n    if: z\n"),
         )
         assertEquals(
-            mapOf("a" to listOf("    x # y\n", "    one\n\n     two\n", "z")),
+            mapOf("a" to listOf("x # y\n", "one\n\n two\n", "z")),
             read("a:\n  - |\n    x # y\n  - |-\n    one\n\n     two\n  - z\n"),
         )
-        assertEquals(mapOf("a" to "  x\n  \ty\n", "b" to "z"), read("a: |\n  x\n  \ty\nb: z\n"))
+        assertEquals(mapOf("a" to "x\n\ty\n", "b" to "z"), read("a: |\n  x\n  \ty\nb: z\n"))
         for (header in listOf("|-", "|+", "|2", "|1-", "|+9", "| # a comment")) {
-            assertEquals(mapOf("a" to "   x\n", "b" to "z"), read("a: $header\n   x\nb: z\n"), header)
+            assertEquals(mapOf("a" to "x\n", "b" to "z"), read("a: $header\n   x\nb: z\n"), header)
         }
     }
 

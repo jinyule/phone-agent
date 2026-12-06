@@ -187,6 +187,27 @@ class CiCommandsTest {
     }
 
     @Test
+    fun aLineEndingWithABackslashGoesOnInTheSameWord() {
+        // The shell leaves out the backslash and the line break, YAML the block's indentation.
+        val leftOut =
+            listOf(
+                "./gradlew :a:verifyDirect -$BS\n          x :a:verifyDirect",
+                "./gradlew :a:verifyDirect -x :a:$BS\n          verifyDirect",
+                "./gradlew :a:verifyDirect -x$BS\n          :a:verifyDirect",
+                "./gradlew :a:verifyDirect -x $BS\n          :a:verifyDirect",
+                "./gradlew --dry-$BS\n          run :a:verifyDirect",
+                "./gradlew --task-$BS\n          graph :a:verifyDirect",
+            )
+        assertEquals(
+            leftOut.map { listOf(":a:verifyDirect") },
+            leftOut.map { missing(gated("      - run: |\n          $it\n")) },
+        )
+        // Two spaces deeper than the block: `-` and `x` stay two words.
+        val deeper = "      - run: |\n          ./gradlew :a:verifyDirect -$BS\n            x :a:verifyDirect\n"
+        assertEquals(emptyList<String>(), missing(gated(deeper)))
+    }
+
+    @Test
     fun gradlewAssignedToAVariableIsNoCall() {
         val assigned = "|\n          GRADLE=./gradlew\n          echo \"would run \$GRADLE :a:verifyDirect\""
         assertEquals(listOf(":a:verifyDirect"), missing(gated("      - run: $assigned\n")))

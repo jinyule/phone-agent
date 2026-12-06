@@ -188,8 +188,9 @@ private fun mayStandFor(
  * line inside a block scalar. It is one command with all its lines (a block may set `args=(…)` and
  * then call `./gradlew "${args[@]}"`), and runs a task it names unless it also leaves it out
  * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]) and Gradle's property
- * options with their values ([PROPERTY_OPTION]), go on over a line that ends with a backslash, and
- * are split at whitespace, quotes, parentheses, shell operators and `=`, so `args=(:a:b` gives `:a:b`.
+ * options with their values ([PROPERTY_OPTION]), go on over a line that ends with a backslash in
+ * the same word (`-\` and then `x` give `-x`), and are split at whitespace, quotes, parentheses,
+ * shell operators and `=`, so `args=(:a:b` gives `:a:b`.
  *
  * Left out, as they may not run a task or may fail without failing the job: a step with an `if:`,
  * `continue-on-error:` or `shell:` key; every step of a job with an `if:` or `continue-on-error:`
@@ -206,7 +207,9 @@ private fun mayStandFor(
  * `tee` (no pipefail in GitHub's default shell), a call put in the background with `&`, an
  * `exit 0`, `set +e` or `|| true`, a heredoc or a function that is never called, a bare name in a
  * command run under `-p`, `cd` or `working-directory:` (which selects one project's task, not every
- * project's), and a `${{ }}` expression.
+ * project's), a `${{ }}` expression, and a ` #` inside quotes, read as a comment there too
+ * ([SHELL_COMMENT]): it hides an `-x` after it on its line, and leaves its quote open for the
+ * property options after it.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
     val workflow = YamlBlocks(text).read() as? Map<*, *>
@@ -264,7 +267,7 @@ private fun command(
         run
             .lines()
             .joinToString("\n") { it.replace(SHELL_COMMENT, "") }
-            .replace(CONTINUED_LINE, " ")
+            .replace(CONTINUED_LINE, "")
     val words =
         withoutPropertyOptions(lines)
             .split(WORD_BREAK)
@@ -301,7 +304,10 @@ private fun lettersInOrder(
     return letters.isNotEmpty() && letters[0] == rest.firstOrNull() && at == letters.length
 }
 
-/** A backslash at the end of a line: the shell goes on with the next line. */
+/**
+ * A backslash at the end of a line: the shell leaves it out with the line break, so the next line
+ * goes on with the same word.
+ */
 private val CONTINUED_LINE = Regex("\\\\\n")
 
 /**
