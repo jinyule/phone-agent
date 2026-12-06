@@ -20,6 +20,7 @@ import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.Executor
 
 /**
  * The computer ending its own tool task ([ClientTasks.end], what `task_cancel` naming it does):
@@ -219,6 +221,27 @@ class ClientEndTest {
                     .answer()
                     .text(),
             )
+        }
+
+    @Test
+    fun `who goes on as soon as the task ended finds its queued calls answered`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val rig = ClientRig(this, listOf(taps(gate)))
+            val running = async { rig.tasks.submit(tap(1)).answer() }
+            runCurrent()
+            val queued = rig.tasks.submit(tap(2))
+            runCurrent()
+            assertTrue(rig.tasks.working.value)
+
+            // Resumed where the task ends, before the code that ended it goes on, as a waiter on
+            // another thread may be.
+            val inline = Executor(Runnable::run).asCoroutineDispatcher()
+            val workingAsEnded = async(inline) { rig.tasks.end(first).let { rig.tasks.working.value } }
+            runCurrent()
+            assertFalse(workingAsEnded.await(), "no call left to answer as the end returned")
+            assertEquals(texts.notRun, queued.answer().text())
+            assertTrue((running.await() as ClientAnswer.Result).result.isError)
         }
 
     @Test

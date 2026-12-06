@@ -450,8 +450,8 @@ public class ClientTasks(
                 null
             }
         if (runtime == null) {
-            task.finish()
             for (left in task.driver.close()) left.settle(Settled.Refused(RefusalText.NOT_RUN))
+            task.finish()
         } else {
             task.runtime = runtime
             watch(task, runtime)
@@ -490,9 +490,9 @@ public class ClientTasks(
             return
         }
         if (stopped?.cause == StopCause.USER && !task.endedFromOutside) pausedFlow.value = true
-        task.finish()
         val text = if (pausedFlow.value) RefusalText.PAUSED else RefusalText.NOT_RUN
         for (left in task.driver.close()) left.settle(Settled.Refused(text))
+        task.finish()
     }
 
     /**
@@ -579,7 +579,8 @@ internal class ClientTask(
 
     /**
      * It is over: no more calls go to it (it is no longer its owner's open task), and whoever waits
-     * for that ([finished]) goes on.
+     * for that ([finished]) goes on, maybe before the caller's next line (on another thread): called
+     * once the calls queued in it were answered (its driver closed or drained).
      */
     fun finish() {
         opened.compareAndSet(this, null)
