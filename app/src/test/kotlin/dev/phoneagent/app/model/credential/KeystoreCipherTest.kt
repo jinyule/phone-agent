@@ -1,14 +1,17 @@
 package dev.phoneagent.app.model.credential
 
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.model.SecretRef
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import java.util.concurrent.ConcurrentHashMap
@@ -123,6 +126,113 @@ class KeystoreCipherTest {
     }
 
     @Test
+    @Config(sdk = [30, 33, 36])
+    fun aMissingServiceIsRecognizedOnlyWhereThatApiFailsOnIt() {
+        val frames =
+            listOf(
+                KEYSTORE1 to "contains",
+                KEYSTORE1 to "generateKeyInternal",
+                KEYSTORE1 to "begin",
+                KEYSTORE1 to "get",
+                KEYSTORE2 to "getService",
+                KEYSTORE2 to "getKeyEntry",
+            )
+        val expected =
+            when (Build.VERSION.SDK_INT) {
+                Build.VERSION_CODES.R -> {
+                    setOf(
+                        "contains",
+                        "generateKeyInternal",
+                        "begin",
+                    ).map { "$KEYSTORE1.$it" }.toSet()
+                }
+
+                Build.VERSION_CODES.TIRAMISU -> {
+                    setOf("$KEYSTORE2.getService")
+                }
+
+                else -> {
+                    emptySet()
+                }
+            }
+
+        val unavailable =
+            frames.associate { (className, method) ->
+                val npe = frameworkNullPointer(className, method)
+                val read = readDuringLookupFailure(npe)
+                "$className.$method" to (if (read.exceptionOrNull() === npe) "thrown" else "${read.getOrNull()}")
+            }
+
+        val forNow = "${unavailable("java.lang.NullPointerException")}"
+        assertEquals(
+            frames.associate { (className, method) ->
+                "$className.$method".let { it to if (it in expected) forNow else "thrown" }
+            },
+            unavailable,
+        )
+    }
+
+    @Test
+    @Config(sdk = [30, 33])
+    fun aNullPointerOfAnyoneElseIsNoMissingServiceAndPassesOn() {
+        val bug = NullPointerException("synthetic bug")
+        val read = readDuringLookupFailure(bug)
+        val newer = "newer".toByteArray()
+        slot.lookupFailure = bug
+        val stored = runCatching { vault.store(ref, newer) }
+        slot.lookupFailure = null
+
+        assertSame(bug, read.exceptionOrNull())
+        assertSame(bug, stored.exceptionOrNull())
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loadedText())
+    }
+
+    @Test
+    @Config(sdk = [30, 33, 36])
+    fun aServiceThatIsNotRunningFailsASealAsAKeystoreFailureAndKeepsTheOldRecord() {
+        store()
+        val newer = "newer".toByteArray()
+        slot.lookupFailure = serviceNotRunning("contains")
+        val stored = runCatching { vault.store(ref, newer) }
+        slot.lookupFailure = null
+        // A first seal, which creates the key.
+        val fresh = SoftwareSlot().apply { beforeCreate = { throw serviceNotRunning("generateKeyInternal") } }
+        val created = runCatching { KeystoreCipher(ALIAS, fresh).seal(byteArrayOf(1), AAD) }
+
+        assertEquals(IOException::class.java, stored.exceptionOrNull()?.javaClass)
+        assertTrue(newer.all { it == 0.toByte() })
+        assertEquals(RECORD, loadedText())
+        assertEquals(ProviderException::class.java, created.exceptionOrNull()?.javaClass)
+        assertEquals(0, fresh.creates)
+    }
+
+    /** What this API version throws for a Keystore service that is not running, at [keystore1Call] on API 30. */
+    private fun serviceNotRunning(keystore1Call: String): RuntimeException =
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
+                IllegalStateException("Could not connect to Keystore service")
+            }
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                frameworkNullPointer(KEYSTORE2, "getService")
+            }
+
+            else -> {
+                frameworkNullPointer(KEYSTORE1, keystore1Call)
+            }
+        }
+
+    /** A NullPointerException thrown in [className].[method], as the framework throws one. */
+    private fun frameworkNullPointer(
+        className: String,
+        method: String,
+    ): NullPointerException =
+        NullPointerException("synthetic null service").apply {
+            stackTrace = arrayOf(StackTraceElement(className, method, "Synthetic.java", 1)) + stackTrace
+        }
+
+    @Test
     fun aKeystoreSystemErrorAtLookupLeavesTheRecordForLater() {
         val read = readDuringLookupFailure(wrapped(UnrecoverableKeyException("lookup refused"), "SYSTEM_ERROR"))
 
@@ -201,6 +311,8 @@ class KeystoreCipherTest {
 
     private companion object {
         const val ALIAS = "phoneagent.test"
+        const val KEYSTORE1 = "android.security.KeyStore"
+        const val KEYSTORE2 = "android.security.KeyStore2"
         const val WAIT_SECONDS = 20L
         const val RECORD = "synthetic sign-in record"
         val AAD = "aad".toByteArray()

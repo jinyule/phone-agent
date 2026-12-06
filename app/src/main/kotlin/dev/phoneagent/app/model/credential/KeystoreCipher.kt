@@ -21,10 +21,14 @@ import javax.crypto.spec.GCMParameterSpec
  * [CipherUnreadable], never as an empty secret.
  *
  * [open] translates each Keystore call where it is made: what the provider throws goes through
- * [cipherUnreadable], and a Keystore service that is not running ([IllegalStateException]) may
- * pass. A missing key is permanent from API 31 (keystore2 reports only a key that is not there as
- * missing). On API 30 the Keystore also reports a key it failed to reach as missing, so there it
- * may pass: the record is kept, and the user can reset it explicitly.
+ * [cipherUnreadable], and a Keystore service that is not running may pass. A missing key is
+ * permanent from API 31 (keystore2 reports only a key that is not there as missing). On API 30 the
+ * Keystore also reports a key it failed to reach as missing, so there it may pass: the record is
+ * kept, and the user can reset it explicitly. [seal] throws a [ProviderException] for a service
+ * that is not running, as for any other Keystore-internal failure.
+ *
+ * A service that is not running is an [IllegalStateException] from API 35; before that the
+ * framework throws a [NullPointerException] on the service it did not find ([isServiceMissing]).
  */
 internal class KeystoreCipher(
     val alias: String = ALIAS,
@@ -33,13 +37,14 @@ internal class KeystoreCipher(
     override fun seal(
         plain: ByteArray,
         aad: ByteArray,
-    ): Sealed {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: created())
-        cipher.updateAAD(aad)
-        val ciphertext = cipher.doFinal(plain)
-        return Sealed(cipher.iv, ciphertext)
-    }
+    ): Sealed =
+        sealing {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, slot.key() ?: created())
+            cipher.updateAAD(aad)
+            val ciphertext = cipher.doFinal(plain)
+            Sealed(cipher.iv, ciphertext)
+        }
 
     override fun open(
         sealed: Sealed,
@@ -125,6 +130,7 @@ internal class AndroidKeySlot(
 }
 
 /** [call] into the Keystore, its failures thrown as a [CipherUnreadable]. */
+@Suppress("TooGenericExceptionCaught") // Only the framework's own missing-service NPE is caught; see below.
 private inline fun <T> keystore(call: () -> T): T =
     try {
         call()
@@ -137,13 +143,56 @@ private inline fun <T> keystore(call: () -> T): T =
     } catch (e: IllegalStateException) {
         // The Keystore service is not running (not started yet, or crashed): for now.
         throw CipherUnreadable(e, permanent = false)
+    } catch (e: NullPointerException) {
+        // The same before API 35; any other NullPointerException is a bug and passes on.
+        throw if (isServiceMissing(e)) CipherUnreadable(e, permanent = false) else e
     }
+
+/**
+ * [call] into the Keystore to seal: a service that is not running is thrown as a
+ * [ProviderException], which every caller already takes for a Keystore-internal failure.
+ */
+@Suppress("TooGenericExceptionCaught") // Only the framework's own missing-service NPE is caught; see below.
+private inline fun <T> sealing(call: () -> T): T =
+    try {
+        call()
+    } catch (e: IllegalStateException) {
+        // The Keystore service is not running (not started yet, or crashed).
+        throw ProviderException(SERVICE_NOT_RUNNING, e)
+    } catch (e: NullPointerException) {
+        // The same before API 35; any other NullPointerException is a bug and passes on.
+        throw if (isServiceMissing(e)) ProviderException(SERVICE_NOT_RUNNING, e) else e
+    }
+
+/**
+ * Whether [npe] is how API 30 to 34 report a Keystore service that is not registered: the framework
+ * calls the service through the `null` it looked up, so the failing frame, the top one, is the
+ * framework's own. API 30's `android.security.KeyStore` keeps that `null` and fails at the first
+ * call this cipher makes through it: a key lookup (`contains`), key creation
+ * (`generateKeyInternal`), or a cipher's start (`begin`). From API 31, `KeyStore2.getService`
+ * fails before every call. From API 35 the framework checks for it and throws an
+ * [IllegalStateException], so no NullPointerException is the service's.
+ */
+private fun isServiceMissing(npe: NullPointerException): Boolean {
+    val top = npe.stackTrace.firstOrNull() ?: return false
+    val sdk = Build.VERSION.SDK_INT
+    return when {
+        sdk <= Build.VERSION_CODES.R -> top.className == KEYSTORE1 && top.methodName in KEYSTORE1_SERVICE_CALLS
+        sdk <= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> top.className == KEYSTORE2 && top.methodName == KEYSTORE2_LOOKUP
+        else -> false
+    }
+}
 
 /** One lock per alias, for the whole process: every [KeystoreCipher] under an alias shares it. */
 private val creationLocks = ConcurrentHashMap<String, Any>()
 
 private fun creationLock(alias: String): Any = creationLocks.computeIfAbsent(alias) { Any() }
 
+private const val KEYSTORE1 = "android.security.KeyStore"
+private val KEYSTORE1_SERVICE_CALLS = setOf("contains", "generateKeyInternal", "begin")
+private const val KEYSTORE2 = "android.security.KeyStore2"
+private const val KEYSTORE2_LOOKUP = "getService"
+private const val SERVICE_NOT_RUNNING = "the Keystore service is not running"
 private const val PROVIDER = "AndroidKeyStore"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val TAG_BITS = 128
