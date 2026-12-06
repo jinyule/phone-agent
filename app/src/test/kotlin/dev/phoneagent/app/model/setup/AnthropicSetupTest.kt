@@ -402,13 +402,15 @@ class AnthropicSetupTest {
             listOf(200, 400).map { trial ->
                 provider.trialStatus = trial
                 provider.requests.clear()
-                val outcome = save(gateway.copy(lightModel = "")) as SetupOutcome.Failed
-                val result = outcome.checks.single().result as CheckReport.Failed
+                // Compared, not cast: an outcome or a check of another type fails the assertion.
+                val outcome = save(gateway.copy(lightModel = "")) as? SetupOutcome.Failed
+                val result = outcome?.checks?.single()?.result
+                val failed = result as? CheckReport.Failed
                 listOf(
-                    result.step,
-                    result.kind,
-                    result.window,
-                    stepsOf(result).map { it.step to it.state },
+                    failed?.step,
+                    failed?.kind,
+                    failed?.window,
+                    result?.let(::stepsOf)?.map { it.step to it.state },
                     provider.requests.map { "${it.method} ${it.path}" },
                 )
             }

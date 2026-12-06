@@ -342,10 +342,11 @@ class ModelSetupTest {
         provider.listing =
             "{\"object\":\"list\",\"data\":[{\"id\":\"main-model\",\"context_length\":$tooSmall}," +
             "{\"id\":\"small\",\"context_length\":$tooSmall}]}"
-        val failed = save(form.copy(lightModel = "small")) as SetupOutcome.Failed
+        // Compared, not cast: an outcome or a check of another type fails the assertion.
+        val failed = save(form.copy(lightModel = "small")) as? SetupOutcome.Failed
         assertEquals(
             listOf(ShortWindow(ModelId("main-model"), tooSmall, MIN_CONTEXT_TOKENS.toLong())),
-            failed.checks.map { (it.result as CheckReport.Failed).window },
+            failed?.checks?.map { (it.result as? CheckReport.Failed)?.window },
         )
         assertNothingWritten()
     }
@@ -357,12 +358,14 @@ class ModelSetupTest {
             listOf(200, 400).map { trial ->
                 provider.trialStatus = trial
                 provider.requests.clear()
-                val result = (save(form) as SetupOutcome.Failed).checks.single().result as CheckReport.Failed
+                // Compared, not cast: an outcome or a check of another type fails the assertion.
+                val result = (save(form) as? SetupOutcome.Failed)?.checks?.single()?.result
+                val failed = result as? CheckReport.Failed
                 listOf(
-                    result.step,
-                    result.kind,
-                    result.window,
-                    stepsOf(result).map { it.step to it.state },
+                    failed?.step,
+                    failed?.kind,
+                    failed?.window,
+                    result?.let(::stepsOf)?.map { it.step to it.state },
                     provider.requests.map { "${it.method} ${it.path}" },
                 )
             }
