@@ -74,7 +74,6 @@ class VerifyCiRunsChecksTaskTest {
                 "      - name: by name\n        run: ./gradlew verifyDirect\n",
                 "      - run: |\n          args=(:a:verifyDirect --continue)\n\n          ./gradlew \"\${args[@]}\"\n",
                 "      - name: quoted\n        run: \"./gradlew :a:verifyDirect\"\n",
-                "      - run: >\n          ./gradlew\n          :a:verifyDirect\n",
             )
         assertEquals(runs.map { emptyList<String>() }, runs.map { missing(gated(it)) })
     }
@@ -551,7 +550,7 @@ class VerifyCiRunsChecksTaskTest {
 private val TASKS = setOf(":verifyCiRunsChecks", ":a:verifyDirect", ":a:koverVerify")
 
 /** The verify tasks the build's `check` runs, as the real workflow names them. */
-private val REAL_TASKS =
+internal val REAL_TASKS =
     setOf(
         ":verifyDetektCanary",
         ":privileged:verifyDetektCanary",

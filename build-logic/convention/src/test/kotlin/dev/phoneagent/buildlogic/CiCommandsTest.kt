@@ -1,0 +1,70 @@
+package dev.phoneagent.buildlogic
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+/** How [ciCommands] reads the runs of a workflow: which ones it refuses, and which words name a task. */
+class CiCommandsTest {
+    /**
+     * The tasks of [tasks] that no command of [workflow] that gates a merge runs, or the message
+     * reading the workflow fails with: a failure is a value the assertions compare.
+     */
+    private fun missing(
+        workflow: String,
+        tasks: Set<String> = TASKS,
+    ): Any =
+        runCatching {
+            notRunByCi(tasks, ciCommands(workflow).filter { it.gates })
+        }.getOrElse { "failed: ${it.message}" }
+
+    /**
+     * A workflow whose job `a`, which [GATE_JOB] needs, runs every task of [TASKS] but
+     * `:a:verifyDirect`, then [steps] (indented as its steps).
+     */
+    private fun gated(steps: String = ""): String =
+        "jobs:\n  a:\n    steps:\n      - run: ./gradlew verifyCiRunsChecks :a:koverVerify\n" + steps +
+            "  $GATE_JOB:\n    needs: [a]\n    steps:\n      - run: echo done\n"
+
+    private val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+
+    @Test
+    fun aFoldedRunFailsNamingItsLine() {
+        // YAML folds these lines into one, so the shell would get a comment, an echo or an if that
+        // runs on over what reads here as the next lines.
+        val folded =
+            listOf(
+                "      - run: >\n          ./gradlew\n          :a:verifyDirect\n",
+                "      - run: >\n          ./gradlew\n          :a:other  # build\n          :a:verifyDirect  # gate\n",
+                "      - run: >\n          echo\n          ./gradlew :a:verifyDirect\n",
+                "      - run: >\n          # check\n          ./gradlew :a:verifyDirect\n",
+                "      - name: x\n        run: >-\n          # disabled\n          ./gradlew :a:verifyDirect\n",
+                "      - run: >\n          if\n          ./gradlew :a:verifyDirect;\n          then echo ok; fi\n",
+            ).map(::gated)
+        val app = ":app:assembleDebug :app:testDebugUnitTest :app:testReleaseUnitTest"
+        val realFolded =
+            real.replace(
+                "run: ./gradlew $app :app:verifyDebugClassBoundaries",
+                "run: >\n          ./gradlew --continue\n          $app  # build and test\n" +
+                    "          :app:verifyDebugClassBoundaries",
+            )
+        assertTrue(realFolded != real)
+        assertEquals(
+            (folded + realFolded).map {
+                val line = it.lines().indexOfFirst { line -> "run: >" in line }
+                val header = it.lines()[line].substringAfter("run: ")
+                "failed: $CI_WORKFLOW:${line + 1}: a folded block scalar '$header'; only literal ones ('|') are read"
+            },
+            folded.map { missing(it) } + missing(realFolded, REAL_TASKS),
+        )
+    }
+
+    @Test
+    fun theRealWorkflowReadsAndRunsTheChecks() {
+        assertEquals(emptyList<String>(), missing(real, REAL_TASKS))
+    }
+}
+
+/** What the `check` of the build [CiCommandsTest]'s workflows are checked against runs. */
+private val TASKS = setOf(":verifyCiRunsChecks", ":a:verifyDirect", ":a:koverVerify")

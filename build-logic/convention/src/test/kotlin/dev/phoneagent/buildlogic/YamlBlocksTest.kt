@@ -45,17 +45,16 @@ class YamlBlocksTest {
     @Test
     fun aBlockScalarIsItsLinesUpToTheFirstNotDeeperThanItsKey() {
         assertEquals(mapOf("a" to "  x\n\n   y\n", "b" to "z"), read("a: |\n  x\n\n   y\nb: z\n"))
-        assertEquals(mapOf("a" to " x\n", "b" to "z"), read("a: >\n x\nb: z\n"))
         assertEquals(
             mapOf("s" to listOf(mapOf("run" to "      x: 1\n      # y\n", "if" to "z"))),
             read("s:\n  - run: |\n      x: 1\n      # y\n    if: z\n"),
         )
         assertEquals(
             mapOf("a" to listOf("    x # y\n", "    one\n\n     two\n", "z")),
-            read("a:\n  - |\n    x # y\n  - >-\n    one\n\n     two\n  - z\n"),
+            read("a:\n  - |\n    x # y\n  - |-\n    one\n\n     two\n  - z\n"),
         )
         assertEquals(mapOf("a" to "  x\n  \ty\n", "b" to "z"), read("a: |\n  x\n  \ty\nb: z\n"))
-        for (header in listOf("|-", "|+", ">-", "|2", ">1-", "|+9", "| # a comment")) {
+        for (header in listOf("|-", "|+", "|2", "|1-", "|+9", "| # a comment")) {
             assertEquals(mapOf("a" to "   x\n", "b" to "z"), read("a: $header\n   x\nb: z\n"), header)
         }
     }
@@ -98,7 +97,7 @@ class YamlBlocksTest {
                 "a:\n\tb: 1\n" to "2: indented with a tab",
                 "a:\n  \tb: 1\n" to "2: indented with a tab",
                 "a: |x\n  y\n" to "1: a block scalar header '|x'",
-                "a: >-+\n  y\n" to "1: a block scalar header '>-+'",
+                "a: |-+\n  y\n" to "1: a block scalar header '|-+'",
                 "a:\n    b: 1\n  c: 2\n" to "3: cannot place 'c: 2'",
                 // A key is a plain word right before its colon, once, with nothing before it.
                 "if : false\n" to "1: a key this does not read 'if : false'",
@@ -139,6 +138,13 @@ class YamlBlocksTest {
                 "a: |\n    x\n  \ty\n" to "3: a block scalar line indented less than its first",
                 "a: |\n  x\n\tb: 1\n" to "3: indented with a tab",
                 "a:\n  - |\n      x\n    y\n" to "4: a block scalar line indented less than its first",
+                // A folded block scalar is not its lines: YAML folds them into fewer.
+                "a: >\n  x\n" to "1: $FOLDED'>'$ONLY_LITERAL",
+                "a: 1\nb: >-\n  x\n  y\n" to "2: $FOLDED'>-'$ONLY_LITERAL",
+                "a: >2 # c\n  x\n" to "1: $FOLDED'>2 # c'$ONLY_LITERAL",
+                "a: >-+\n  y\n" to "1: $FOLDED'>-+'$ONLY_LITERAL",
+                "a:\n  - >\n    x\n" to "2: $FOLDED'>'$ONLY_LITERAL",
+                "a:\n  - b: 1\n    c: >+\n      x\n" to "3: $FOLDED'>+'$ONLY_LITERAL",
             )
         val messages =
             refused.mapValues { (text, _) ->
@@ -175,3 +181,7 @@ class YamlBlocksTest {
 
 /** A backslash. */
 private const val BS = "\\"
+
+private const val FOLDED = "a folded block scalar "
+
+private const val ONLY_LITERAL = "; only literal ones ('|') are read"

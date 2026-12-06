@@ -21,7 +21,7 @@ import org.gradle.api.GradleException
  *   - a flow sequence on one line whose items are plain words (letters, digits, `_`, `.`, and
  *     also `/`, `*`, `+`, `~`, `-` after the first) or quoted text without commas, brackets or
  *     braces (`[a, 'b']`), and an empty flow mapping (`{}`); either stays text, without a comment;
- *   - a block scalar (`|` or `>`, maybe with a chomping `-`/`+` and an indentation digit, and a
+ *   - a literal block scalar (`|`, maybe with a chomping `-`/`+` and an indentation digit, and a
  *     comment): its lines as they are, from the next line up to the first one that is not blank and
  *     is indented no deeper than its key or item, each indented at least as deep as the first;
  * - blank lines, comment lines, and indentation with spaces.
@@ -29,10 +29,11 @@ import org.gradle.api.GradleException
  * Anything else fails: a key with a blank before its `:`, a quoted key, an anchor, alias, tag
  * (`&a`, `*a`, `!!str`) or merge key (`<<:`) wherever it is, a plain scalar over several lines, a
  * quoted one not closed on its line or followed by more than a comment, a flow collection over
- * several lines, nested, holding a mapping or anything but the items above, a block scalar line
- * indented less than its first (a tab inside the block's indentation is that too), a document
- * marker (`---`, `...`, also followed by a comment), a tab in the indentation, and a line it cannot
- * place.
+ * several lines, nested, holding a mapping or anything but the items above, a folded block scalar
+ * (`>`, which YAML folds into fewer lines than it is written on, so the shell would not get the
+ * lines read here), a block scalar line indented less than its first (a tab inside the block's
+ * indentation is that too), a document marker (`---`, `...`, also followed by a comment), a tab in
+ * the indentation, and a line it cannot place.
  */
 internal class YamlBlocks(
     text: String,
@@ -123,7 +124,8 @@ internal class YamlBlocks(
         text: String,
         parent: Int,
     ): String {
-        if (text.first() in BLOCK_INDICATORS) {
+        if (text.first() == FOLDED) fail("a folded block scalar '$text'; only literal ones ('|') are read", next - 1)
+        if (text.first() == LITERAL) {
             if (!BLOCK_HEADER.matches(text)) fail("a block scalar header '$text'", next - 1)
             return block(parent)
         }
@@ -194,8 +196,8 @@ private val FLOW = Regex("""(\[\s*(?:$FLOW_ITEM(?:\s*,\s*$FLOW_ITEM)*)?\s*]|\{\s
 
 private val FLOW_START = setOf('[', '{')
 
-/** A block scalar's header: `|` or `>`, a chomping indicator and an indentation digit, a comment. */
-private val BLOCK_HEADER = Regex("""[|>](?:[1-9][-+]?|[-+][1-9]?)?(?:\s+#.*)?""")
+/** A literal block scalar's header: `|`, a chomping indicator and an indentation digit, a comment. */
+private val BLOCK_HEADER = Regex("""\|(?:[1-9][-+]?|[-+][1-9]?)?(?:\s+#.*)?""")
 
 /** A document marker, maybe followed by more on its line. */
 private val DOCUMENT_MARKER = Regex("""(?:---|\.\.\.)(?:\s.*)?""")
@@ -203,7 +205,11 @@ private val DOCUMENT_MARKER = Regex("""(?:---|\.\.\.)(?:\s.*)?""")
 /** What starts an anchor (`&`), an alias (`*`) or a tag (`!`). */
 private val NODE_PROPERTIES = setOf('&', '*', '!')
 
-private val BLOCK_INDICATORS = setOf('|', '>')
+/** What starts a literal block scalar, which this reads. */
+private const val LITERAL = '|'
+
+/** What starts a folded block scalar, which this does not read. */
+private const val FOLDED = '>'
 
 /** A YAML comment in a plain scalar: ` #` to the end of the line. */
 private val YAML_COMMENT = Regex("""\s+#.*|^#.*""")
