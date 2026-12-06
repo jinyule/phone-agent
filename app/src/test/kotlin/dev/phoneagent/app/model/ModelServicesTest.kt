@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 /** Loading the settings with their keys: what is shown, and what is (not) deleted. */
 class ModelServicesTest {
@@ -187,6 +188,56 @@ class ModelServicesTest {
             seen,
         )
         assertFalse(settingsFile.exists())
+    }
+
+    /** [services]' reset while [dir] keeps only the permissions [kept] allows. */
+    private fun resetWhile(
+        dir: File,
+        kept: (PosixFilePermission) -> Boolean,
+    ): ResetResult {
+        val path = dir.toPath()
+        val before = Files.getPosixFilePermissions(path)
+        Files.setPosixFilePermissions(path, before.filter(kept).toSet())
+        return try {
+            runBlocking { services.reset() }
+        } finally {
+            Files.setPosixFilePermissions(path, before)
+        }
+    }
+
+    @Test
+    fun aResetThatCannotDeleteUsableSettingsLoadsThemAndDeletesOnlyTheKeysTheyDoNotUse() {
+        val used = SecretRef("api-key/custom/saved")
+        val unused = SecretRef("api-key/other/1")
+        val settings = gatewaySettings(used)
+        write(settings)
+        services.credentials.put(used, KEY)
+        services.credentials.put(unused, "sk-test-other-not-a-real-key")
+        // Not loaded before: the state it reports is one it loaded itself.
+        val reset = resetWhile(files) { !it.name.endsWith("_WRITE") }
+        val ready = SettingsState.Ready(settings, mapOf(SettingsFixtures.gateway.id to CredentialStatus.PRESENT))
+        assertEquals(
+            listOf<Any>(
+                ResetResult(ready, setOf(ResetLeftover.SETTINGS)),
+                ready,
+                CredentialStatus.PRESENT,
+                CredentialStatus.MISSING,
+            ),
+            listOf(reset, services.state.value, services.credentials.status(used), services.credentials.status(unused)),
+        )
+        assertTrue(File(files, ModelSettingsFile.NAME).exists())
+    }
+
+    @Test
+    fun aResetThatCannotDeleteBrokenSettingsShowsThemBrokenAndDeletesNoKey() {
+        services.credentials.put(SettingsFixtures.REF, KEY)
+        services.credentials.put(SecretRef("api-key/other/1"), "sk-test-other-not-a-real-key")
+        File(files, ModelSettingsFile.NAME).writeText("{ not json")
+        val reset = resetWhile(files) { !it.name.endsWith("_WRITE") }
+        assertEquals(
+            listOf<Any?>(SettingsProblemKind.MALFORMED, setOf(ResetLeftover.SETTINGS), 2),
+            listOf((reset.state as? SettingsState.Broken)?.problem?.kind, reset.left, keyDir.listFiles()!!.size),
+        )
     }
 
     /** Gateway settings whose key is [ref], with [main] as the only model, on [profile]. */
