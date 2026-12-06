@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -157,6 +158,10 @@ class AppClientLauncherTest {
             assertTrue(SurfaceLeases.PROCESS.take(Display.DEFAULT_DISPLAY))
             try {
                 assertEquals("display 0 is in use by another call", refusal(screen))
+                assertFalse(
+                    "a refused call does not give the holder's lease back",
+                    SurfaceLeases.PROCESS.take(Display.DEFAULT_DISPLAY),
+                )
             } finally {
                 SurfaceLeases.PROCESS.give(Display.DEFAULT_DISPLAY)
             }

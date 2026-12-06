@@ -39,6 +39,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -241,13 +242,17 @@ class ChatGiveBackTest {
 
             val taken = CopyOnWriteArrayList<String>()
             val done = AtomicBoolean(false)
+            val reading = CountDownLatch(1)
             val taking =
                 reader.submit {
                     while (!done.get()) {
                         taken += controller.takeUnsent()
+                        reading.countDown()
                         Thread.yield()
                     }
                 }
+            // The commands are given back only once the other thread takes them in its loop.
+            assertTrue("the other thread takes in time", reading.await(HANG_MS, TimeUnit.MILLISECONDS))
             val commands = List(COMMANDS) { "command ${it + 1}" }
             own.submit { commands.forEach(controller::send) }.get(HANG_MS, TimeUnit.MILLISECONDS)
             awaitTrue("every command was given back") { view.value.queued == 0 }

@@ -91,7 +91,12 @@ class SurfaceLeasesTest {
             val other = Port(1) { true }
             val holding = launch(start = CoroutineStart.UNDISPATCHED) { LeasedScreen(first, leases).awaitChange(1) }
             assertEquals("display 0 is in use by another call", refusal { LeasedScreen(second, leases).awaitChange(1) })
-            assertEquals("the refused call did not reach its port", 0, second.calls)
+            assertEquals(
+                "the refused call left the holder's lease held",
+                "display 0 is in use by another call",
+                refusal { LeasedScreen(second, leases).awaitChange(1) },
+            )
+            assertEquals("the refused calls did not reach their port", 0, second.calls)
             assertTrue("another display is free", LeasedScreen(other, leases).awaitChange(1))
 
             release.complete(Unit)
