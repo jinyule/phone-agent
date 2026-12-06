@@ -9,6 +9,7 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnStarted
+import dev.phoneagent.core.testing.FakeTool
 import dev.phoneagent.core.testing.Golden
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import kotlinx.coroutines.CompletableDeferred
@@ -161,6 +162,53 @@ class TaskCallsTest {
             assertEquals(listOf(line(2, "task_run", "paused", null)), auditLines())
             client.allow()
             assertFalse(answeredNow(calls, run("""{"prompt":"a"}""")).result().isError)
+        }
+
+    @Test
+    fun `task_run is refused as paused once a pause is asked for, before it went through`() =
+        runTest {
+            phone.outcome = TaskRunOutcome.Started(phone.task("t1", Phase.Running(1, 1)))
+            val calls = calls()
+            client.pauses.ask() // asked for, waiting for the tasks' lock
+            assertFalse(client.paused.value)
+            assertRefused(clientTexts.paused, answeredNow(calls, run("""{"prompt":"a"}""", id = 2)))
+            assertEquals(emptyList<TaskRunRequest>(), phone.runs)
+            assertEquals(listOf(line(2, "task_run", "paused", null)), auditLines())
+            client.pauses.done() // cancelled before it had the lock
+            assertFalse(answeredNow(calls, run("""{"prompt":"a"}""")).result().isError)
+        }
+
+    @Test
+    fun `task_run meeting a pause that waits for the lock behind a tool call is refused as paused, not busy`() =
+        runTest {
+            val rig = ClientRig(this, listOf(FakeTool("phone_tap")))
+            val opening = CompletableDeferred<Unit>()
+            rig.onLaunch = { opening.await() }
+            val calls = TaskCalls(phone, rig.tasks, backgroundScope)
+            // A tool call holds the tasks' lock while its task opens; the user's pause waits for it.
+            val holder = async { rig.tasks.submit(ClientRig.call("phone_tap", 1)) }
+            runCurrent()
+            val pause = async { rig.tasks.pause() }
+            runCurrent()
+            assertTrue(rig.tasks.pausePending)
+            assertFalse(rig.tasks.paused.value)
+
+            val answer = answeredNow(calls, run("""{"prompt":"a"}""", id = 2))
+            opening.complete(Unit)
+            holder.await()
+            pause.await()
+            assertRefused(clientTexts.paused, answer)
+            assertEquals(emptyList<TaskRunRequest>(), phone.runs, "the phone was not asked")
+            assertEquals(
+                listOf("paused"),
+                rig.storage.text(AUDIT_PATH.value).lines().filter { "task_run" in it }.map {
+                    Json
+                        .parseToJsonElement(it)
+                        .jsonObject
+                        .getValue("text")
+                        .jsonPrimitive.content
+                },
+            )
         }
 
     @Test

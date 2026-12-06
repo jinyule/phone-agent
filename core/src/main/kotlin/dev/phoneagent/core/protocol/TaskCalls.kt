@@ -45,7 +45,7 @@ internal enum class TaskRefusal(
  * - Arguments are checked against the tool's schema ([TaskTools.listed] for the client's
  *   [ClientConfig]) first.
  * - `task_run`: refused while the server is paused ([ClientTasks.paused]: the user stopped the
- *   computer), else
+ *   computer) or a pause was asked for ([ClientTasks.pausePending]), else
  *   [PhoneTasks.run]; started, it is answered with the task's report. A task that started but whose
  *   report cannot be read is an internal error too (below), so the computer learns no task id: it
  *   can neither follow nor cancel that task.
@@ -113,7 +113,7 @@ internal class TaskCalls(
         call: McpOutcome.Call,
         args: JsonObject,
     ): ClientAnswer {
-        if (client.paused.value) return refuse(call, RefusalText.PAUSED, client.texts.paused)
+        if (client.pausePending || client.paused.value) return refuse(call, RefusalText.PAUSED, client.texts.paused)
         val request =
             TaskRunRequest(
                 (args.getValue("prompt") as JsonPrimitive).content,
