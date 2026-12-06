@@ -6,6 +6,7 @@ import dev.phoneagent.app.adapters.screen.LeasedScreen
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.core.ids.SessionId
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.AppCatalog
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
@@ -57,19 +58,22 @@ internal class TaskDevice(
 ) {
     companion object {
         /**
-         * The parts of [task] where [plan] puts it, its screen text analysed by [analyzer] and its
-         * screen calls under the leases of [leases] (the process's: the app's tasks and the
-         * computer's share the displays).
+         * The parts of [task] where [plan] puts it, its screen text analysed by [analyzer], its
+         * swipes judged by [tuning], the task's policy's own ([screenPort]), and its screen calls
+         * under the leases of [leases] (the process's: the app's tasks and the computer's share
+         * the displays).
          */
+        @Suppress("LongParameterList") // The task, where it runs, and the two parts its assembly gives the port.
         fun of(
             context: Context,
             plan: SurfacePlan,
             task: TaskId,
             analyzer: SnapshotAnalyzer,
+            tuning: PolicyTuning,
             leases: SurfaceLeases = SurfaceLeases.PROCESS,
         ): TaskDevice =
             TaskDevice(
-                LeasedScreen(screenPort(context, plan, task, analyzer), leases),
+                LeasedScreen(screenPort(context, plan, task, analyzer, tuning), leases),
                 surfaces = (plan as? SurfacePlan.Agent)?.surfaces,
                 apps = AndroidAppCatalog(context),
             )

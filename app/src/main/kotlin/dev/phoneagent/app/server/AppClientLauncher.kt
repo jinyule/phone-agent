@@ -24,7 +24,8 @@ import java.util.UUID
  * - a new session among the app's, `filesDir/sessions/<session id>` ([NewSession]);
  * - the computer's assembly ([assembleClient]) with this app's [productConfig], its loop limits
  *   from [client];
- * - the device's parts ([TaskDevice]) on the main display, built with the assembly's analyzer;
+ * - the device's parts ([TaskDevice]) on the main display, built with the assembly's analyzer
+ *   and the policy tuning of the config it is assembled from;
  *   never on an agent display, and never asked first: the task opens while the computer's call
  *   waits for it, and may run with no one to answer;
  * - the task at [level], unattended when [unattended] says so as it opens (the settings are read
@@ -40,15 +41,17 @@ internal class AppClientLauncher(
     private val unattended: () -> Boolean,
     private val level: SecurityLevel = SecurityLevel.STANDARD,
 ) : ClientLauncher {
+    private val config = productConfig(context)
+
     /** The computer's assembly: what the server lists, and what every task is built from. */
-    val assembly: ClientAssembly = assembleClient(productConfig(context))
+    val assembly: ClientAssembly = assembleClient(config)
 
     private val storage = sessionStorage(context)
 
     override suspend fun launch(model: ChatModel): ClientLaunch? {
         val session = NewSession.of(storage)
         val task = TaskId(UUID.randomUUID().toString())
-        val device = TaskDevice.of(context, SurfacePlan.Main(reason = null), task, assembly.analyzer)
+        val device = TaskDevice.of(context, SurfacePlan.Main(reason = null), task, assembly.analyzer, config.tuning)
         val setup =
             assembly.setup(
                 model,

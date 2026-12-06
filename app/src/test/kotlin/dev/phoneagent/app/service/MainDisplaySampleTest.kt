@@ -33,9 +33,9 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ConfirmReason
-import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
@@ -137,7 +137,7 @@ class MainDisplaySampleTest {
         runTest {
             refreshRate(60f)
             sampleKnown = false
-            val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN), press = PressRules(gestureFrameMs = 70))
+            val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN), tuning = PolicyTuning(gestureFrameMs = 70))
             val snapshot = port.snapshot(SnapshotOptions())
             assertEquals(null, snapshot.touch?.gestureSampleMs)
             sampleKnown = true
@@ -226,13 +226,18 @@ class MainDisplaySampleTest {
     private fun TestScope.port(
         surface: SurfaceRef,
         injector: InputInjector? = null,
-        press: PressRules = PressRules(),
+        tuning: PolicyTuning = PolicyTuning(),
     ) = AndroidScreen(
         surface = surface,
         connection = { onDisplay(real) },
         system = TestSystem(),
         analyzer = RefDiffAnalyzer(),
-        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler), press = press),
+        options =
+            AndroidScreen.Options(
+                injector = injector,
+                io = StandardTestDispatcher(testScheduler),
+                tuning = tuning,
+            ),
     )
 
     /**

@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.AndroidScreen
 import dev.phoneagent.app.adapters.surface.FakeDevice
 import dev.phoneagent.app.adapters.surface.FakeSource
 import dev.phoneagent.app.adapters.surface.HeldDisplay
@@ -18,6 +19,7 @@ import dev.phoneagent.app.helper.FakeHelperCore
 import dev.phoneagent.core.assembly.ProductConfig
 import dev.phoneagent.core.assembly.assemble
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SurfaceUnavailableReason
@@ -51,6 +53,9 @@ class SurfacePlanTest {
             CapabilitiesOnly,
             ProductConfig(setOf("dev.phoneagent"), setOf("PhoneAgent")),
         ).analyzer
+
+    /** A tuning of the policy other than the default, which the port judges swipes by. */
+    private val tuning = PolicyTuning(unknownReachCells = 1, gestureFrameMs = 70)
 
     /** The app's displays over [source] and [device], [helper] connected unless it is `null`. */
     private fun TestScope.surfaces(
@@ -353,10 +358,12 @@ class SurfacePlanTest {
     @Test
     fun aTaskOnTheMainDisplayReadsTheMainDisplay() =
         runTest {
-            val port = screenPort(context, SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED), task, analyzer)
+            val port =
+                screenPort(context, SurfacePlan.Main(SurfaceUnavailableReason.PROBE_FAILED), task, analyzer, tuning)
 
             assertEquals(SurfaceRef(Display.DEFAULT_DISPLAY, SurfaceKind.MAIN), port.surface)
             assertFalse(port is SpillWatch)
+            assertSame(tuning, (port as AndroidScreen).tuning)
         }
 
     @Test
@@ -365,9 +372,10 @@ class SurfacePlanTest {
             val surfaces = surfaces()
             val plan = planner(surfaces).plan(task) as SurfacePlan.Agent
 
-            val port = screenPort(context, plan, task, analyzer)
+            val port = screenPort(context, plan, task, analyzer, tuning)
 
             assertTrue(port is SpillWatch)
             assertEquals(SurfaceRef(12, SurfaceKind.AGENT), port.surface)
+            assertSame(tuning, ((port as SpillWatch).port as AndroidScreen).tuning)
         }
 }

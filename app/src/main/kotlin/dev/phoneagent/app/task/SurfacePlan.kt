@@ -13,6 +13,7 @@ import dev.phoneagent.app.adapters.surface.HelperSurfaces
 import dev.phoneagent.app.adapters.surface.SpillWatch
 import dev.phoneagent.app.service.AgentAccessibility
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceAllocation
@@ -139,12 +140,15 @@ internal class DisplayPlanner(
 /**
  * [plan]'s screen port for [task], read with [analyzer]: the main display's, or the agent
  * display's (its frames, the helper's input, the packages it starts muted) behind a [SpillWatch].
+ * It judges swipes by [tuning], which must be the one the task's policy has
+ * ([AndroidScreen.Options.tuning]).
  */
 internal fun screenPort(
     context: Context,
     plan: SurfacePlan,
     task: TaskId,
     analyzer: SnapshotAnalyzer,
+    tuning: PolicyTuning,
 ): ScreenPort {
     val system = AndroidScreenSystem(context)
     if (plan !is SurfacePlan.Agent) {
@@ -153,6 +157,7 @@ internal fun screenPort(
             connection = { AgentAccessibility.host.value },
             system = system,
             analyzer = analyzer,
+            options = AndroidScreen.Options(tuning = tuning),
         )
     }
     val held = plan.held
@@ -163,7 +168,7 @@ internal fun screenPort(
             connection = { AgentAccessibility.host.value?.let { FramedHost(it, held.displayId, held.frames) } },
             system = HelperScreenSystem(system, held.helper) { plan.surfaces.started(task, it) },
             analyzer = analyzer,
-            options = AndroidScreen.Options(timings = timings, injector = HelperInput(held.helper)),
+            options = AndroidScreen.Options(timings = timings, injector = HelperInput(held.helper), tuning = tuning),
         )
     val options = SpillWatch.Options(config = plan.surfaces.config, timings = timings)
     return SpillWatch(port, held, { AgentAccessibility.host.value }, system, options)

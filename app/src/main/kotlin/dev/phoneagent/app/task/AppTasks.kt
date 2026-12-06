@@ -45,9 +45,10 @@ private val NAME_LOCALES = listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)
  * It reads the names in each language and changes no locale (lint's `AppBundleLocaleChanges` is
  * about app bundles split by language; PhoneAgent is a sideloaded APK with every language in it).
  *
- * Its policy tuning is the default, and [screenPort] builds the port with the default press rules
- * (`AndroidScreen.Options.press`): the port checks a swipe on the main display against the rules
- * the policy judged it by. A tuning set here has to give its `press` to the port as well.
+ * Its policy tuning is the default. Each task's port is built with the tuning of the config its
+ * assembly is built from ([TaskDevice.of]), so the port judges a swipe by what the policy judged
+ * it by: the press rules, and the cells a touch may go down in on a screen that does not say how
+ * its display takes touches.
  */
 @SuppressLint("AppBundleLocaleChanges")
 internal fun productConfig(context: Context): ProductConfig {
@@ -73,8 +74,8 @@ internal fun productConfig(context: Context): ProductConfig {
  *   request as many times as a debug build was told to with exactly those settings
  *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
- *   analyzer, each screen call under its display's lease in [leases] (the process's,
- *   [SurfaceLeases]);
+ *   analyzer and its config's policy tuning, each screen call under its display's lease in
+ *   [leases] (the process's, [SurfaceLeases]);
  * - the task at [level], attended; its session directory is made here, by the first run.
  *
  * The planner runs no task on an agent display yet: every task runs on the main display, and is
@@ -138,8 +139,10 @@ internal class AppTaskLauncher(
     ): StartedTask {
         val session = NewSession.of(withContext(io) { storage.value })
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
-        val assembly = assemble(model, taskConfig(retries))
-        val device = TaskDevice.of(context, plan, task, assembly.analyzer, leases)
+        val config = taskConfig(retries)
+        val assembly = assemble(model, config)
+        // The port judges swipes by the tuning the assembly's policy has.
+        val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
         val started = AppTaskSession(setup, work, plan)
         return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))

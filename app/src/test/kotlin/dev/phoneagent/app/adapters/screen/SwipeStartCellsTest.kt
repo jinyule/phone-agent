@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.util.Size
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ScreenPixels
@@ -153,26 +154,60 @@ class SwipeStartCellsTest {
             assertEquals(moved, seen)
         }
 
+    /**
+     * How [swipe] went on the default display of 1000 × 2000 pixels, which says no touch, judged
+     * by a port of [tuning] on a screen showing a button at [pixels], once another app's window
+     * came up after the check, the first time the port watched for events.
+     */
+    private suspend fun TestScope.besideAButtonOnADisplaySayingNoTouch(
+        pixels: Rect,
+        swipe: UiAction.Swipe,
+        tuning: PolicyTuning = PolicyTuning(),
+    ): Pair<ActionOutcome.Status, Int> {
+        val wide = FakeHost()
+        val port =
+            AndroidScreen(
+                surface = SurfaceRef(0, SurfaceKind.MAIN),
+                connection = { wide },
+                system = TestSystem(),
+                analyzer = RefDiffAnalyzer(),
+                options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler), tuning = tuning),
+            )
+        val remove = { button("Remove", pixels, viewId = "remove") }
+        wide.show(remove())
+        val judged = port.snapshot()
+        wide.onEvents = {
+            wide.onEvents = {}
+            val popup = node("android.widget.FrameLayout", GEOMETRY.pixels, "com.example.other")
+            wide.show(remove(), extra = listOf(window(popup, id = 2, layer = 2)))
+        }
+        return port.act(swipe, null, judged.id).status to wide.gestures.size
+    }
+
+    /** A button ending at cell 475 across, four cells before [downBesideIt] starts. */
+    private val leftOfTheStart = Rect(200, 450, 476, 550)
+
+    /** From cell 479 across, down along [leftOfTheStart]. */
+    private val downBesideIt = UiAction.Swipe(Target.Point(479, 250), Target.Point(479, 290), 300)
+
     @Test
     fun onAScreenThatSaysNoTouchSoManyCellsEitherWayOfTheStartCount() =
         runTest {
-            // The default display of 1000 × 2000 pixels, saying no touch: the button ends at cell
-            // 475, four before the start, and a touch at the start is made at its own cell.
-            val wide = FakeHost()
-            val port = mainPort(wide)
-            val remove = { button("Remove", Rect(200, 450, 476, 550), viewId = "remove") }
-            wide.show(remove())
-            val judged = port.snapshot()
-            // The first time the port watches for events, after the check: a window comes up.
-            wide.onEvents = {
-                wide.onEvents = {}
-                val popup = node("android.widget.FrameLayout", GEOMETRY.pixels, "com.example.other")
-                wide.show(remove(), extra = listOf(window(popup, id = 2, layer = 2)))
-            }
-
-            val outcome = port.act(UiAction.Swipe(Target.Point(479, 250), Target.Point(479, 290), 300), null, judged.id)
+            // A touch at the start is made at its own cell on 1000 pixels across.
+            val seen = besideAButtonOnADisplaySayingNoTouch(leftOfTheStart, downBesideIt)
 
             // It presses the button as the policy judges it, so the window at its start is looked at.
-            assertEquals(moved, outcome.status to wide.gestures.size)
+            assertEquals(moved, seen)
+        }
+
+    @Test
+    fun onAScreenThatSaysNoTouchTheCellsCountedAreThoseOfThePolicysTuning() =
+        runTest {
+            val oneCell = PolicyTuning(unknownReachCells = 1)
+            val seen = besideAButtonOnADisplaySayingNoTouch(leftOfTheStart, downBesideIt, oneCell)
+
+            // Judged one cell either way of the start, the swipe goes down on no button: it is a
+            // swipe, made without looking at the window at its start.
+            assertEquals(ActionOutcome.Status.Ok to 1, seen)
         }
 }

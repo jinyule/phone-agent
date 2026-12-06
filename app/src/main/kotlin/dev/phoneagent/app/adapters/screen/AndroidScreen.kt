@@ -8,7 +8,6 @@ import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.Press
-import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
@@ -70,22 +69,25 @@ internal class AndroidScreen(
      * @property injector privileged input: the last fallback on the main display, the only touch
      *   input on the agent display (WP14 D2); `null` without the helper.
      * @property io dispatcher for the blocking accessibility calls.
-     * @property press the press rules the policy judges swipes by (`PolicyTuning.press` of the
-     *   assembly's tuning): a swipe on the main display is not made when the display now samples
-     *   more slowly than they allowed for ([GestureSamples.slowerThan]). Must be the policy's own.
-     * @property unknownReachCells how many cells either way of a swipe's start a touch may go down
-     *   in on a screen that does not say how its display takes touches, when whether the swipe
-     *   presses there is asked of that screen (`PolicyTuning.unknownReachCells` of the assembly's
-     *   tuning, [NamedScreens.presses]). Must be the policy's own.
+     * @property tuning the policy's tuning, the very one the assembly gives its policy
+     *   (`ProductConfig.tuning`), so the port judges a swipe by what the policy judged it by: its
+     *   press rules ([PolicyTuning.press]; a swipe on the main display is not made when the display
+     *   now samples more slowly than they allowed for, [GestureSamples.slowerThan]), and how many
+     *   cells either way of a swipe's start a touch may go down in on a screen that does not say
+     *   how its display takes touches, when whether the swipe presses there is asked of that screen
+     *   ([PolicyTuning.unknownReachCells], [NamedScreens.presses]). Its values are checked when it
+     *   is built.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
         val snapshotIds: () -> SnapshotId = sequentialSnapshotIds(),
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
-        val press: PressRules = PressRules(),
-        val unknownReachCells: Int = PolicyTuning().unknownReachCells,
+        val tuning: PolicyTuning = PolicyTuning(),
     )
+
+    /** The policy's tuning the port judges swipes by ([Options.tuning]). */
+    val tuning: PolicyTuning get() = options.tuning
 
     private val displayId = surface.displayId
     private val parts =

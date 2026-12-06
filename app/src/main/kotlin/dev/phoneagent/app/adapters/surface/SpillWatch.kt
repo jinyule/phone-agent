@@ -90,7 +90,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * packages.
  */
 internal class SpillWatch(
-    private val port: ScreenPort,
+    /** The port of [held]'s display it watches over. */
+    val port: ScreenPort,
     held: HeldDisplay,
     connection: () -> ScreenHost?,
     system: ScreenSystem,
