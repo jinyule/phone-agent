@@ -72,6 +72,28 @@ class FormCheckTest {
     }
 
     @Test
+    fun aKeyIsFoundInTheShapeTheAddressAndHeaderNamesTakeOnTheWire() {
+        val key = "pa-test-not-real"
+        val form = custom.copy(auth = AuthChoice.API_KEY, apiKey = key)
+        val shapes =
+            mapOf(
+                "host in capitals" to form.copy(baseUrl = "https://PA-TEST-NOT-REAL.example.com/v1"),
+                "path with an escaped letter" to form.copy(baseUrl = "http://192.168.1.5:11434/%70a-test-not-real"),
+                "path with an escaped dash" to form.copy(baseUrl = "http://192.168.1.5:11434/pa%2Dtest-not-real/v1"),
+                "header name in capitals" to form.copy(headers = mapOf("X-PA-TEST-NOT-REAL" to "phone")),
+            )
+        val found = shapes.mapValues { (_, it) -> FormProblem.KEY_IN_OTHER_FIELD in problems(it, key = key) }
+        assertEquals(shapes.mapValues { true }, found)
+        // Model names and header values are sent as written: another case is another text.
+        val asWritten =
+            listOf(
+                form.copy(mainModel = key.uppercase()),
+                form.copy(headers = mapOf("X-Team" to "team-${key.uppercase()}")),
+            )
+        assertEquals(asWritten.map { emptyList<FormProblem>() }, asWritten.map { problems(it, key = key) })
+    }
+
+    @Test
     fun aKeyBelowEightCharactersGetsTheShortKeyHint() {
         assertEquals(listOf(FormHint.ShortKey), FormCheck.hints(deepseek.copy(apiKey = "1234567")))
         assertEquals(listOf(FormHint.ShortKey), FormCheck.hints(deepseek.copy(apiKey = " x ")))

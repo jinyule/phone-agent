@@ -349,8 +349,8 @@ internal object FormCheck {
     /**
      * What keeps [form] from being tested; empty when it can be. [hasStoredKey] is whether the
      * provider already has a readable stored key that a blank key field keeps; [key] is the key the
-     * run would send (typed or kept), or `null` for none or one that cannot be read. Keys are
-     * matched exactly, however short, anywhere in a field (model-layer §2).
+     * run would send (typed or kept), or `null` for none or one that cannot be read. Where a key
+     * counts as part of a field: [keyInFields].
      */
     fun problems(
         form: ProviderForm,
@@ -363,7 +363,7 @@ internal object FormCheck {
             FormProblem.MAIN_MODEL_MISSING.takeIf { form.mainModel.isBlank() },
             FormProblem.MODEL_ID_INVALID.takeIf { form.models.any { name -> !isModelId(name) } },
             keyProblem(form, hasStoredKey),
-            FormProblem.KEY_IN_OTHER_FIELD.takeIf { key != null && sentFields(form).any { field -> key in field } },
+            FormProblem.KEY_IN_OTHER_FIELD.takeIf { key != null && keyInForm(key, form) },
             FormProblem.CONTEXT_INVALID.takeIf { (form.contextTokens ?: MIN_CONTEXT_TOKENS) < MIN_CONTEXT_TOKENS },
             FormProblem.CONTEXT_BELOW_COMPACTION.takeIf { compactionFloor(form) != null },
             FormProblem.VISION_NEEDS_IMAGES.takeIf { form.visionModel.isNotBlank() && !form.visionImages },
@@ -412,11 +412,11 @@ internal object FormCheck {
             null
         }
 
-    /** The text [form] has besides the key that requests send, and settings and reports show or save as it is. */
-    private fun sentFields(form: ProviderForm): List<String> =
-        listOf(form.baseUrl, form.mainModel, form.lightModel, form.visionModel) +
-            form.headers.keys +
-            form.headers.values
+    /** Whether [key] is part of the address, a header or a model name of [form] ([keyInFields]). */
+    private fun keyInForm(
+        key: String,
+        form: ProviderForm,
+    ): Boolean = keyInFields(key, form.baseUrl, form.headers, listOf(form.mainModel, form.lightModel, form.visionModel))
 
     private fun keyProblem(
         form: ProviderForm,
@@ -462,6 +462,38 @@ internal object FormCheck {
             false
         }
 }
+
+/**
+ * Whether [key] is part of the text, besides the key, that a provider's requests send and its
+ * settings and reports show or save: in [baseUrl] as written, in its host in any case (the HTTP
+ * client sends hosts in lower case), in its path with escapes decoded (what the server reads); in
+ * a header name in any case (HTTP/2 sends them in lower case); in a header value or one of
+ * [models] as written. Keys are matched exactly, however short (model-layer §2). [key] is the key
+ * as sent ([asSent]).
+ */
+internal fun keyInFields(
+    key: String,
+    baseUrl: String,
+    headers: Map<String, String>,
+    models: Collection<String>,
+): Boolean {
+    val address = uriOrNull(baseUrl)
+    val asWritten = listOf(baseUrl) + listOfNotNull(address?.path) + headers.values + models
+    val anyCase = listOfNotNull(address?.host) + headers.keys
+    return asWritten.any { key in it } || anyCase.any { it.contains(key, ignoreCase = true) }
+}
+
+/** A stored or typed [key] as the adapters send it (trimmed), or `null` when that leaves nothing. */
+internal fun asSent(key: String): String? = key.trim().takeIf { it.isNotEmpty() }
+
+/** [url] parsed, its path decoded, or `null` when it is not a URI (the profile's own check reports it). */
+private fun uriOrNull(url: String): URI? =
+    try {
+        URI(url.trim())
+    } catch (ignoredNotUri: URISyntaxException) {
+        // Only the text as written is compared.
+        null
+    }
 
 /**
  * The origin of [url]: scheme and host in lower case, and the port, the scheme's default when none

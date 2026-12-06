@@ -8,6 +8,7 @@ import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettingsFile
 import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
+import dev.phoneagent.app.model.settings.StoredModel
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
@@ -126,6 +127,52 @@ class AnthropicSetupTest {
         assertEquals(listOf(FormProblem.KEY_IN_OTHER_FIELD), kept.problems)
         assertEquals(listOf(sent, 0), listOf(provider.requests.size, checked.size))
         assertEquals(before, settingsFile.readText())
+    }
+
+    @Test
+    fun aKeyInTheShapeTheAddressOrAHeaderNameTakesOnTheWireIsInvalidBeforeAnyRequest() {
+        val checked = mutableListOf<ModelId>()
+
+        fun outcome(form: ProviderForm) =
+            runBlocking {
+                services.reload()
+                services.testAndSave(form) { checked += it }
+            }
+        val lower = gateway.copy(apiKey = "pa-test-not-real")
+        val forms =
+            mapOf(
+                "host in capitals" to lower.copy(baseUrl = "https://PA-TEST-NOT-REAL.example.invalid"),
+                "escaped letter" to lower.copy(baseUrl = "${provider.baseUrl}/%70a-test-not-real"),
+                "header name in capitals" to lower.copy(headers = mapOf("X-PA-TEST-NOT-REAL" to "1")),
+                "escaped first letter" to gateway.copy(baseUrl = "${provider.baseUrl}/%73k-test-not-a-real-key"),
+                "escaped dash" to gateway.copy(baseUrl = "${provider.baseUrl}/sk%2Dtest-not-a-real-key"),
+            )
+        val seen = forms.mapValues { (_, it) -> outcome(it) }
+        assertEquals(forms.mapValues { SetupOutcome.Invalid(listOf(FormProblem.KEY_IN_OTHER_FIELD)) }, seen)
+        assertEquals(listOf(0, 0), listOf(provider.requests.size, checked.size))
+        assertNothingWritten()
+    }
+
+    @Test
+    fun aStoredKeyIsComparedAsItIsSentWithoutTheBlanksAroundIt() {
+        val ref = SecretRef("api-key/custom/padded")
+        val kept = gateway.copy(apiKey = "", lightModel = "")
+        val stored = kept.profile(Credential.ApiKey(ref))
+        val main = ModelId("gateway-main")
+        val existing =
+            SettingsFixtures.anthropic(
+                profile = stored,
+                models = listOf(StoredModel(main, SettingsFixtures.verified.copy(contextTokens = 200_000))),
+                roles = mapOf(ModelRole.MAIN to RoleBinding(stored.id, main)),
+            )
+        services.credentials.put(ref, " pa-test-not-real ")
+        ModelSettingsFile(settingsFile).save(existing)
+        val before = settingsFile.readText()
+        val outcome = save(kept.copy(headers = mapOf("X-Team" to "team-pa-test-not-real")))
+        assertEquals(
+            listOf<Any>(SetupOutcome.Invalid(listOf(FormProblem.KEY_IN_OTHER_FIELD)), 0, before),
+            listOf(outcome, provider.requests.size, settingsFile.readText()),
+        )
     }
 
     @Test

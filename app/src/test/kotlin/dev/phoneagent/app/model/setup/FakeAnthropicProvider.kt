@@ -18,8 +18,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * An Anthropic Messages server on loopback for "test and save": `GET /v1/models`, and a trial that
- * calls the tool with the token it was asked for. [listingStatus] and [trialStatus] make either
- * step fail with an Anthropic error body; [trialBody] answers the trial with a body of its own.
+ * calls the tool with the token it was asked for, under any path the address adds. [listingStatus]
+ * and [trialStatus] make either step fail with an Anthropic error body; [trialBody] answers the
+ * trial with a body of its own.
  */
 internal class FakeAnthropicProvider : AutoCloseable {
     private val server = MockWebServer()
@@ -74,11 +75,11 @@ internal class FakeAnthropicProvider : AutoCloseable {
                 sent?.get("model")?.jsonPrimitive?.content,
             )
         return when {
-            request.url.encodedPath == "/v1/models" && listingStatus != OK -> {
+            request.url.encodedPath.endsWith("/v1/models") && listingStatus != OK -> {
                 error(listingStatus, "authentication_error", "invalid x-api-key ${request.headers["x-api-key"]}")
             }
 
-            request.url.encodedPath == "/v1/models" -> {
+            request.url.encodedPath.endsWith("/v1/models") -> {
                 MockResponse
                     .Builder()
                     .setHeader("Content-Type", "application/json")

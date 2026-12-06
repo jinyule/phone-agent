@@ -120,12 +120,12 @@ internal class ModelSetup(
     ): String? = typed ?: kept?.let { storedKey(it) }
 
     /**
-     * The stored key [ref] names, or `null` when it cannot be read: the trial then fails reading it,
-     * before it sends anything.
+     * The stored key [ref] names as it is sent ([asSent]), or `null` when it cannot be read: the
+     * trial then fails reading it, before it sends anything.
      */
     private suspend fun storedKey(ref: SecretRef): String? =
         try {
-            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = false) }
+            withContext(io) { credentials.secret(Credential.ApiKey(ref), rejected = false) }?.let(::asSent)
         } catch (ignoredUnreadable: ModelError.Auth) {
             // Reported by the trial, which reads it the same way; there is no key to compare.
             null
