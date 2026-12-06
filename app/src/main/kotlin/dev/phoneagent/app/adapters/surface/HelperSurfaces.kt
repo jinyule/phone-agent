@@ -70,16 +70,21 @@ import java.util.concurrent.ConcurrentHashMap
  * tasks sent on [lost], every later call for them fails as unavailable, and [release] only forgets
  * them. A service that goes leaves them alone.
  *
- * Mutes (D13): each package [started] on a task's display is muted until [release]; a handoff
- * lifts them while the app is with the user ([TaskMoves]), and a package that shows on the main
- * display outside a handoff ([shownOnMain]) is unmuted and forgotten. [release] unmutes every one
- * whose sound may still be off, a forgotten one whose unmute was not confirmed too. The packages
- * that may still be muted on displays lost with a helper that went are [mutedOnLostDisplays] until
- * a helper comes again, and those a release left that way are [mutedAfterRelease]. The helper
- * mutes per package, not per display, and each display keeps its own record: with two displays
- * ([SurfaceConfig.maxDisplays] above 1) that share a package, releasing one unmutes it in the
- * helper while the other still counts it muted. Same-package reference counting across displays
- * is needed before more than one display is enabled; with the default of one, it cannot happen.
+ * Mutes: each package [started] on a task's display is muted until [release]; a handoff lifts
+ * them while the app is with the user ([TaskMoves]), and a package that shows on the main display
+ * outside a handoff ([shownOnMain]) is unmuted and forgotten. The helper reads each mute and unmute
+ * back and says what it did ([dev.phoneagent.app.helper.MuteAnswer]); the display records what that
+ * says of the sound ([MuteState]): a mute not done leaves the package as it was, one the system
+ * dropped leaves its sound on and sets [muteUnavailable], one the helper cannot confirm may have
+ * muted; an unmute counts only once done. A helper that has begun to shut down mutes nothing more
+ * and still unmutes. [release] unmutes every one whose sound may still be off, a forgotten one
+ * whose unmute was not confirmed too. The packages that may still be muted on displays lost with a
+ * helper that went are [mutedOnLostDisplays] until a helper comes again, and those a release left
+ * that way are [mutedAfterRelease]. The helper mutes per package, not per display, and each display
+ * keeps its own record: with two displays ([SurfaceConfig.maxDisplays] above 1) that share a
+ * package, releasing one unmutes it in the helper while the other still counts it muted.
+ * Same-package reference counting across displays is needed before more than one display is
+ * enabled; with the default of one, it cannot happen.
  *
  * Handoffs: one at a time across tasks (D12); a second one fails before anything moves.
  *
