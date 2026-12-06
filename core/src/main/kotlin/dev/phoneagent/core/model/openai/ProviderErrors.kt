@@ -407,7 +407,7 @@ internal object PlanErrors {
         val wait = ProviderErrors.retryAfterHeaders(failure.headers, nowMs)
         val shown = shown(error)
         val redirect = failure.status in Status.REDIRECTS
-        // A status HTTP does not define says the reply came through a broken hop: its code tells nothing.
+        // Outside 100..599 the code is not looked up: the status fallback makes it a BadResponse.
         val matched = if (redirect || !isHttpStatus(failure.status)) null else planByCode(shown, wait)
         val mapped =
             when {
