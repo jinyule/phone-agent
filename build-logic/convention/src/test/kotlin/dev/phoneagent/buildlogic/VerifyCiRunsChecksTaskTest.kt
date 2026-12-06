@@ -113,6 +113,62 @@ class VerifyCiRunsChecksTaskTest {
             "      - run: ./gradlew check -x :a:verifyDirect\n" +
                 "      - run: ./gradlew :a:verifyDirect\n"
         assertEquals(emptyList<String>(), missing(gated(leftOutByAnother)))
+        val namedAfterALeftOutOne = "      - run: ./gradlew -x :a:other :a:verifyDirect\n"
+        assertEquals(emptyList<String>(), missing(gated(namedAfterALeftOutOne)))
+    }
+
+    @Test
+    fun aTaskLeftOutAttachedRelativelyOrOnTheNextLineIsLeftOut() {
+        val steps =
+            listOf(
+                "      - run: ./gradlew :a:verifyDirect -x a:verifyDirect\n",
+                "      - run: ./gradlew verifyDirect --exclude-task=a:verifyDirect\n",
+                "      - run: ./gradlew :a:verifyDirect -x:a:verifyDirect\n",
+                "      - run: ./gradlew :a:verifyDirect -xverifyDirect\n",
+                "      - run: |\n          ./gradlew :a:verifyDirect -x $BS\n            :a:verifyDirect\n",
+                "      - run: |\n          ./gradlew :a:verifyDirect --exclude-task $BS\n            verifyDirect --continue\n",
+            )
+        assertEquals(steps.map { listOf(":a:verifyDirect") }, steps.map { missing(gated(it)) })
+        val notTheTask =
+            listOf(
+                "      - run: ./gradlew :a:verifyDirect -x :b:verifyDirect -x b:verifyDirect -x lint -xother\n",
+                "      - run: |\n          # -x $BS\n          ./gradlew :a:verifyDirect\n",
+                "      - run: |\n          ./gradlew :a:verifyDirect $BS\n            --continue\n",
+            )
+        assertEquals(notTheTask.map { emptyList<String>() }, notTheTask.map { missing(gated(it)) })
+    }
+
+    @Test
+    fun aTaskLeftOutByWhatGradleMayTakeForItFailsTheCheckQuotingTheCommand() {
+        val leftOut =
+            listOf(":a:vD", "vD", "verifyDir", ":a:verifydirect", "verify-direct", ":a:verifyDirect-", "A:verifyDirect")
+        assertEquals(
+            leftOut.map {
+                val left = if (':' in it && !it.startsWith(':')) ":$it" else it
+                "$CI_WORKFLOW: a command of job a leaves out '$left', which Gradle may take for :a:verifyDirect; " +
+                    "write the path or the name of a task it leaves out in full:\n./gradlew :a:verifyDirect -x $it"
+            },
+            leftOut.map { failure(gated("      - run: ./gradlew :a:verifyDirect -x $it\n")) },
+        )
+    }
+
+    @Test
+    fun theRealWorkflowLeavingATaskOutRelativelyOrOnTheNextLineMissesIt() {
+        val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+        val target = ":app:verifyReleaseSettingsWriters"
+        val relative = real.replace(" $target ", " $target -x app:verifyReleaseSettingsWriters ")
+        val attached = real.replace(" $target ", " $target -x$target ")
+        val continued =
+            real
+                .replace("        run: ./gradlew spotlessCheck", "        run: |\n          ./gradlew spotlessCheck")
+                .replace("verifyDetektCanary ", "verifyDetektCanary -x $BS\n          :privileged:verifyDetektCanary ")
+        assertEquals(
+            listOf(listOf(target), listOf(target), listOf(":privileged:verifyDetektCanary")),
+            listOf(relative, attached, continued).map {
+                assertTrue(it != real)
+                missing(it, REAL_TASKS)
+            },
+        )
     }
 
     @Test
@@ -428,3 +484,6 @@ private val REAL_TASKS =
         ":app:verifyKotlinOnly",
         ":verifyCiRunsChecks",
     )
+
+/** A backslash. */
+private const val BS = "\\"

@@ -127,25 +127,52 @@ private fun ungated(
 }
 
 /**
- * The `run:` command of a step of [job], which gates a merge when [gates] ([GATE_JOB] needs the
- * job): the words it [names] and the tasks it tells Gradle to leave out ([excluded], each the word
- * after `-x` or `--exclude-task`), see [ciCommands].
+ * The `run:` command [text] of a step of [job], which gates a merge when [gates] ([GATE_JOB] needs
+ * the job): the words it [names] and the tasks it tells Gradle to leave out ([excluded]: the word
+ * after `-x` or `--exclude-task`, or after `-x` in the same word; a relative path from the root),
+ * see [ciCommands].
  */
 internal class CiCommand(
     val job: String,
     val gates: Boolean,
+    private val text: String,
     private val names: Set<String>,
     private val excluded: Set<String>,
 ) {
     /**
      * Whether the command runs [task] (a path): it names the task by its path or by its bare name,
      * and leaves out neither. CI runs Gradle from the root directory, where a bare name selects the
-     * task of that name in every project.
+     * task of that name in every project. Fails when it names the task and leaves out something
+     * else Gradle may take for it, an abbreviation or a different case ([mayStandFor]).
      */
     fun runs(task: String): Boolean {
         val either = listOf(task, task.substringAfterLast(':'))
-        return either.any { it in names } && either.none { it in excluded }
+        if (either.none { it in names }) return false
+        val loose = excluded.firstOrNull { it !in either && mayStandFor(it, task) }
+        if (loose != null) {
+            throw GradleException(
+                "$CI_WORKFLOW: a command of job $job leaves out '$loose', which Gradle may take for $task; " +
+                    "write the path or the name of a task it leaves out in full:\n${text.trimEnd()}",
+            )
+        }
+        return either.none { it in excluded }
     }
+}
+
+/**
+ * Whether Gradle may select [task] (a path) by [left] (a path from the root, or a bare name): each
+ * part of it, without its `-`, could be an abbreviation of the task's part. Gradle reads
+ * abbreviations by camel case, kebab case, prefix and case; each of those keeps the first letter and
+ * the order of the letters, which is all this looks at, so it may say yes where Gradle says no.
+ */
+private fun mayStandFor(
+    left: String,
+    task: String,
+): Boolean {
+    if (!left.startsWith(':')) return lettersInOrder(left, task.substringAfterLast(':'))
+    val parts = left.split(':').drop(1)
+    val of = task.split(':').drop(1)
+    return parts.size == of.size && parts.zip(of).all { (part, name) -> lettersInOrder(part, name) }
 }
 
 /**
@@ -209,18 +236,43 @@ private fun command(
     val words =
         run
             .lines()
-            .flatMap { it.replace(SHELL_COMMENT, "").split(WORD_BREAK) }
+            .joinToString("\n") { it.replace(SHELL_COMMENT, "") }
+            .replace(CONTINUED_LINE, " ")
+            .split(WORD_BREAK)
             .filter { it.isNotEmpty() }
     if (words.none { it.endsWith("gradlew") } || words.any { it in DRY_RUN }) return null
     val names = mutableSetOf<String>()
     val excluded = mutableSetOf<String>()
     var exclude = false
     for (word in words) {
-        if (word !in EXCLUDE_TASK) (if (exclude) excluded else names).add(word)
+        when {
+            word in EXCLUDE_TASK -> Unit
+            exclude -> excluded += fromRoot(word)
+            word.startsWith("-x") -> excluded += fromRoot(word.removePrefix("-x"))
+            else -> names += word
+        }
         exclude = word in EXCLUDE_TASK
     }
-    return CiCommand(job, gates, names, excluded)
+    return CiCommand(job, gates, run, names, excluded)
 }
+
+/** [task] as a path from the root when it is a relative path (`a:b`); otherwise as it is. */
+private fun fromRoot(task: String): String = if (':' in task && !task.startsWith(':')) ":$task" else task
+
+/** Whether the letters of [part], but `-`, stand in [name] in order, the first one first, in any case. */
+private fun lettersInOrder(
+    part: String,
+    name: String,
+): Boolean {
+    val letters = part.filter { it != '-' }.lowercase()
+    val rest = name.lowercase()
+    var at = 0
+    for (letter in rest) if (at < letters.length && letter == letters[at]) at++
+    return letters.isNotEmpty() && letters[0] == rest.firstOrNull() && at == letters.length
+}
+
+/** A backslash at the end of a line: the shell goes on with the next line. */
+private val CONTINUED_LINE = Regex("\\\\\n")
 
 /**
  * A shell comment: `#` at the start of a word, after a blank or an operator (`;`, `&`, `|`, `(`,
