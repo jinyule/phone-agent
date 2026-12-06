@@ -244,10 +244,14 @@ class NoWindowReadTest {
             val observed = screen.snapshot()
             val observeReads = reads.remove(AGENT)?.size
             // The read after the launch's settle finds no window, the one after it the app.
-            emptyUntil[AGENT] = testScheduler.currentTime + timings.launchWaitMs + timings.settleCapMs + POLL_MS
+            val start = testScheduler.currentTime
+            val readBack = timings.launchWaitMs + timings.settleCapMs
+            emptyUntil[AGENT] = start + readBack + POLL_MS
             val launched = screen.launch(LaunchTarget.App(APP))
+            val launchReads = reads[AGENT].orEmpty().map { it - start }
 
             assertEquals(4, observeReads)
+            assertEquals("the launch's last two reads", listOf(readBack, readBack + POLL_MS), launchReads.takeLast(2))
             assertEquals(ActionOutcome.Status.Ok, launched.status)
             assertEquals(APP, launched.after?.pkg)
             assertEquals(listOf(touch, touch), listOf(observed.touch, launched.after?.touch))
