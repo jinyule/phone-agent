@@ -75,7 +75,8 @@ internal class SystemOps(
      * From now on every mute is [MuteOutcome.NOT_DONE] without any command and the ledger stays as
      * it is; unmutes and [unmuteAll] go on. The helper calls this once it has begun to exit, before
      * its last [unmuteAll], so no app is muted after that: a mute waiting for the lock while the
-     * last restore runs is refused once it gets it.
+     * last restore runs is refused once it gets it. It takes the same lock, so it returns only once
+     * a mute, unmute or [unmuteAll] under way is done.
      */
     fun refuseMutes() {
         synchronized(lock) { refusing = true }

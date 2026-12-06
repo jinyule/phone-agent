@@ -99,7 +99,8 @@ internal interface Capabilities {
     /**
      * The helper has begun to exit (the app asked it to shut down, or the lifecycle is leaving):
      * from now on nothing is taken that [releaseAll] would have to undo, so a mute is refused;
-     * unmutes and [releaseAll] go on. Called before the last [releaseAll]. Never throws.
+     * unmutes and [releaseAll] go on. Called before the last [releaseAll]. Returns once a mute,
+     * unmute or restore under way is done. Never throws.
      */
     fun beginShutdown()
 }

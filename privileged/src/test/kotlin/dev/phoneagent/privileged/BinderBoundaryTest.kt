@@ -33,7 +33,7 @@ class BinderBoundaryTest {
         ShadowBinder.reset()
     }
 
-    /** Calls whose zero means success (a display id, OK, GRANTED) or whose null means "nothing". */
+    /** Calls whose zero means success (a display id, OK, GRANTED, DONE) or whose null means "nothing". */
     private val calls: List<Pair<String, () -> Any?>> =
         listOf(
             "createDisplay" to { core.createDisplay(null, 1_080, 2_340, 440) },
