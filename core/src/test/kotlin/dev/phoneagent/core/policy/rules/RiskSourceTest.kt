@@ -38,6 +38,8 @@ import org.junit.jupiter.params.provider.EnumSource
 class RiskSourceTest {
     private val policy = Fx.rules()
 
+    private val settings = Reading(PolicyTuning()).settings
+
     /** 720 px across: cell 49 rounds to pixel 36, which is cell 50; the down may land in 48..50. */
     private val narrow = TouchSurface(720, 1600, 16, 400)
 
@@ -155,6 +157,7 @@ class RiskSourceTest {
         title: String = "要删除应用数据吗？",
         body: String = "此应用的所有数据都将被永久删除。",
         drawn: String? = "删除",
+        activity: String = "com.android.settings.SubSettings",
     ): ScreenSnapshot =
         screen(
             text("t3", title, box(100, 400, 900, 450)).copy(window = 2),
@@ -164,10 +167,19 @@ class RiskSourceTest {
             pkg = Pages.SETTINGS,
             ocr = drawn?.let { listOf(ocr(it, box(450, 600, 900, 660))) },
         ).copy(
-            activity = "com.android.settings.SubSettings",
+            activity = activity,
             surface = SurfaceRef(0, SurfaceKind.MAIN),
             touch = narrow,
         )
+
+    /** [dialog] about deleting a record rather than an app's data. */
+    private fun record(
+        vararg extra: UiElement,
+        activity: String = "com.android.settings.SubSettings",
+    ): ScreenSnapshot = dialog(*extra, title = "要删除这条记录吗？", body = "此记录将被永久删除。", activity = activity)
+
+    /** A tap on the edge of the dialog's "取消", beside the drawn "删除". */
+    private val beside = call("phone_tap", "screen" to "s1", "x" to 449, "y" to 630)
 
     /**
      * A deleting button only drawn in a dialog that manages an app, beside a control that may take
@@ -216,16 +228,57 @@ class RiskSourceTest {
         )
     }
 
-    /** A dialog about deleting a record, not an app: the drawn button asks as any deletion does. */
+    /**
+     * A dialog about deleting a record, not an app, on a page that is no app's settings page: the
+     * drawn button asks as any deletion does.
+     */
     @ParameterizedTest
     @EnumSource(SecurityLevel::class)
     fun `a deleting button drawn in a dialog that is not about managing an app is not refused`(level: SecurityLevel) {
-        val s = dialog(title = "要删除这条记录吗？", body = "此记录将被永久删除。")
-        val tap = call("phone_tap", "screen" to "s1", "x" to 449, "y" to 630)
-        val verdict = decide(tap, ctx(level, s, operated = setOf(Pages.SETTINGS)))
+        val s = record()
+        val verdict = decide(beside, ctx(level, s, operated = setOf(Pages.SETTINGS)))
         assertEquals(
-            listOf(IntentKind.DELETE, null, deleting(level)),
-            listOf(intent(tap, s).kind, intent(tap, s).target, outcome(verdict)),
+            listOf(IntentKind.DELETE, null, false, deleting(level)),
+            listOf(intent(beside, s).kind, intent(beside, s).target, settings.isAppDetails(s), outcome(verdict)),
+        )
+    }
+
+    /**
+     * The same dialog about a record, on an app's details page: the control beside the drawn button
+     * is checked against its own dialog, which manages no app, so the deletion only asks.
+     */
+    @ParameterizedTest
+    @EnumSource(SecurityLevel::class)
+    fun `a deleting button drawn in a dialog about a record on an app's details page is not refused`(
+        level: SecurityLevel,
+    ) {
+        val s = record(activity = "com.android.settings.applications.InstalledAppDetails")
+        val verdict = decide(beside, ctx(level, s, operated = setOf(Pages.SETTINGS)))
+        assertEquals(
+            listOf(IntentKind.DELETE, null, true, deleting(level)),
+            listOf(intent(beside, s).kind, intent(beside, s).target, settings.isAppDetails(s), outcome(verdict)),
+        )
+    }
+
+    /**
+     * The same dialog about a record over an app's info page, whose window can stop and uninstall
+     * the app: the touch reaches only the dialog's control, and only the dialog that control is in
+     * is checked, not the page behind it.
+     */
+    @ParameterizedTest
+    @EnumSource(SecurityLevel::class)
+    fun `a deleting button drawn in a dialog about a record over an app's info page is not refused`(
+        level: SecurityLevel,
+    ) {
+        val s =
+            record(
+                el("b1", "强行停止", bounds = box(0, 200, 499, 260)).copy(window = 1),
+                el("b2", "卸载", bounds = box(500, 200, 999, 260)).copy(window = 1),
+            )
+        val verdict = decide(beside, ctx(level, s, operated = setOf(Pages.SETTINGS)))
+        assertEquals(
+            listOf(IntentKind.DELETE, null, true, deleting(level)),
+            listOf(intent(beside, s).kind, intent(beside, s).target, settings.isAppDetails(s), outcome(verdict)),
         )
     }
 
