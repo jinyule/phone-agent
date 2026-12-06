@@ -121,15 +121,17 @@ class HelperHandoffProvider : ContentProvider() {
 
 /**
  * The read end of a pipe into which a new thread writes [bytes] and then closes the write end: the
- * reader gets them, then the end of the file. When the thread does not start, both ends are closed
- * and the error is thrown. [start] and [pipe] are replaced in tests.
+ * reader gets them, then the end of the file. The pipe is made after the thread, so a thread that
+ * cannot be made leaves no end open. When the thread does not start, both ends are closed and its
+ * error is thrown as it was, with a failure to close an end added as suppressed. [start] and [pipe]
+ * are replaced in tests.
  */
 internal fun pipeFrom(
     bytes: ByteArray,
     start: (Thread) -> Unit = Thread::start,
     pipe: () -> Array<ParcelFileDescriptor> = ParcelFileDescriptor::createPipe,
 ): ParcelFileDescriptor {
-    val (read, write) = pipe()
+    lateinit var write: ParcelFileDescriptor
     val writer =
         Thread({
             try {
@@ -139,15 +141,30 @@ internal fun pipeFrom(
                 Log.w(TAG, "could not write the start script (${e.javaClass.name})")
             }
         }, "usb-start-script")
+    val (read, writeEnd) = pipe()
+    write = writeEnd
     try {
         start(writer)
     } catch (notStarted: OutOfMemoryError) {
         // ART's way of saying it could not create the thread: nothing would write or close the pipe.
-        read.close()
-        write.close()
+        closeAfter(notStarted, read)
+        closeAfter(notStarted, write)
         throw notStarted
     }
     return read
+}
+
+/** Closes [end], adding a failure to do so to [failure] as suppressed. */
+private fun closeAfter(
+    failure: Throwable,
+    end: ParcelFileDescriptor,
+) {
+    try {
+        end.close()
+    } catch (notClosed: IOException) {
+        // The other end must still be closed, and the error that made us close them is the one to throw.
+        failure.addSuppressed(notClosed)
+    }
 }
 
 private const val TAG = "PhoneAgentHelperClient"

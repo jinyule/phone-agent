@@ -25,6 +25,7 @@ import org.robolectric.Robolectric
 import org.robolectric.shadows.ShadowBinder
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
@@ -167,6 +168,57 @@ class HelperHandoffProviderTest {
         assertSame(noThread, thrown)
         assertEquals(listOf(false, false), ends.map { it.fileDescriptor.valid() })
     }
+
+    @Test
+    fun aReadEndThatFailsToCloseLeavesTheWriteEndClosedAndTheStartFailureThrown() {
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        val notClosed = IOException("close failed")
+        val noThread = OutOfMemoryError("pthread_create failed")
+        val ends = arrayOf(failingToClose(read, notClosed), write)
+
+        val thrown =
+            try {
+                assertThrows(OutOfMemoryError::class.java) {
+                    pipeFrom(byteArrayOf(1), start = { throw noThread }, pipe = { ends })
+                }
+            } finally {
+                read.close()
+            }
+
+        assertSame(noThread, thrown)
+        assertEquals(listOf(notClosed), thrown.suppressed.toList())
+        assertFalse(write.fileDescriptor.valid())
+    }
+
+    @Test
+    fun aWriteEndThatFailsToCloseLeavesTheReadEndClosedAndTheStartFailureThrown() {
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        val notClosed = IOException("close failed")
+        val noThread = OutOfMemoryError("pthread_create failed")
+        val ends = arrayOf(read, failingToClose(write, notClosed))
+
+        val thrown =
+            try {
+                assertThrows(OutOfMemoryError::class.java) {
+                    pipeFrom(byteArrayOf(1), start = { throw noThread }, pipe = { ends })
+                }
+            } finally {
+                write.close()
+            }
+
+        assertSame(noThread, thrown)
+        assertEquals(listOf(notClosed), thrown.suppressed.toList())
+        assertFalse(read.fileDescriptor.valid())
+    }
+
+    /** [end], whose close throws [error] and leaves [end] open. */
+    private fun failingToClose(
+        end: ParcelFileDescriptor,
+        error: IOException,
+    ): ParcelFileDescriptor =
+        object : ParcelFileDescriptor(end) {
+            override fun close(): Unit = throw error
+        }
 
     /**
      * At least [size] bytes from [file]. Robolectric's pipe is a temporary file, so a read that
