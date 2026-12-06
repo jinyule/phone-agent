@@ -148,36 +148,37 @@ internal class ModelServices(
         return true
     }
 
+    /**
+     * [settings] as loaded or saved, with each stored key's status; [SettingsProblemKind.KEY_IN_SETTINGS]
+     * when a key is part of its provider's other fields ([keyInFields]). Each key is decrypted once
+     * for both: one that cannot be read now is not compared, and is not shown usable either, so a
+     * later load reads it again and compares it before it is.
+     */
     private fun ready(settings: ModelSettings?): SettingsState {
-        val leaking = settings?.providers?.indexOfFirst(::keyInSettings) ?: -1
-        if (leaking >= 0) {
-            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(leaking)))
+        val keys = LinkedHashMap<ProviderId, CredentialStatus>()
+        for ((index, provider) in settings?.providers.orEmpty().withIndex()) {
+            val ref = (provider.profile.credential as? Credential.ApiKey)?.secretRef ?: continue
+            val (status, leaking) = credentials.statusAnd(ref) { stored -> keyIn(provider, stored) }
+            if (leaking) {
+                return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(index)))
+            }
+            keys[provider.profile.id] = status
         }
         credentials.retainOnly(settings?.refs().orEmpty())
-        val keys =
-            settings
-                ?.providers
-                ?.mapNotNull { provider ->
-                    (provider.profile.credential as? Credential.ApiKey)?.let {
-                        provider.profile.id to
-                            credentials.status(it.secretRef)
-                    }
-                }?.toMap()
-                .orEmpty()
         return SettingsState.Ready(settings, keys)
     }
 
     /**
-     * Whether [provider]'s key, when it can be read, is part of its address, a header or one of its
-     * models' names ([keyInFields]); every role names one of those models (checked on load).
+     * Whether [stored], [provider]'s key, is part of its address, a header or one of its models'
+     * names ([keyInFields]); every role names one of those models (checked on load).
      */
-    private fun keyInSettings(provider: StoredProvider): Boolean {
+    private fun keyIn(
+        provider: StoredProvider,
+        stored: String,
+    ): Boolean {
         val profile = provider.profile
-        val ref = (profile.credential as? Credential.ApiKey)?.secretRef ?: return false
         val names = provider.models.map { it.id.value }
-        return credentials.readableAnd(ref) { stored ->
-            asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
-        }
+        return asSent(stored)?.let { keyInFields(it, profile.baseUrl, profile.headers, names) } == true
     }
 
     companion object {

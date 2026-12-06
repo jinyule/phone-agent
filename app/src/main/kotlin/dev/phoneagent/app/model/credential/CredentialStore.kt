@@ -30,7 +30,7 @@ import java.security.MessageDigest
  *
  * [directory] is resolved when a key is first read, written or listed, not when the store is made:
  * making one does no disk I/O, so it may happen on the main thread. [put], [remove], [status],
- * [readableAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
+ * [statusAnd] and [retainOnly] block, and callers run them on a background thread; [secret] reads on [io].
  */
 internal class CredentialStore(
     private val directory: Lazy<File>,
@@ -83,20 +83,31 @@ internal class CredentialStore(
         }
 
     /**
-     * Whether the key under [ref] can be read and [test] holds for it; decrypts it to find out and
-     * forgets it. A key that cannot be read is never tested.
+     * The [status] of the key under [ref], and whether [test] holds for it, from one decryption: a
+     * key is [CredentialStatus.PRESENT] only when this very read tested it. A key that cannot be
+     * read is never tested (`false`).
      */
-    fun readableAnd(
+    fun statusAnd(
         ref: SecretRef,
         test: (String) -> Boolean,
-    ): Boolean {
-        val read = read(ref) as? Read.Key ?: return false
-        return try {
-            test(read.plain.toString(Charsets.UTF_8))
-        } finally {
-            read.plain.fill(0)
+    ): Pair<CredentialStatus, Boolean> =
+        when (val read = read(ref)) {
+            is Read.Key -> {
+                try {
+                    CredentialStatus.PRESENT to test(read.plain.toString(Charsets.UTF_8))
+                } finally {
+                    read.plain.fill(0)
+                }
+            }
+
+            Read.Missing -> {
+                CredentialStatus.MISSING to false
+            }
+
+            Read.Unreadable -> {
+                CredentialStatus.UNREADABLE to false
+            }
         }
-    }
 
     /**
      * Deletes every stored key whose ref is not in [keep]: what a save interrupted between writing

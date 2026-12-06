@@ -1,6 +1,9 @@
 package dev.phoneagent.app.model
 
+import dev.phoneagent.app.model.credential.CipherUnreadable
 import dev.phoneagent.app.model.credential.CredentialStatus
+import dev.phoneagent.app.model.credential.Sealed
+import dev.phoneagent.app.model.credential.SecretCipher
 import dev.phoneagent.app.model.credential.SoftwareCipher
 import dev.phoneagent.app.model.settings.ModelSettings
 import dev.phoneagent.app.model.settings.ModelSettingsFile
@@ -235,6 +238,36 @@ class ModelServicesTest {
         services.credentials.put(ref, KEY)
         val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[1]"))
         assertEquals(broken, reload())
+    }
+
+    @Test
+    fun aKeyReadOnceForALoadIsNotShownUsableWhenThatReadFailed() {
+        val ref = SecretRef("api-key/custom/saved")
+        var opens = 0
+        val firstFails =
+            object : SecretCipher by cipher {
+                override fun open(
+                    sealed: Sealed,
+                    aad: ByteArray,
+                ): ByteArray {
+                    opens++
+                    if (opens == 1) throw CipherUnreadable(null)
+                    return cipher.open(sealed, aad)
+                }
+            }
+        val flaky = ModelServices(files, noBackup, firstFails)
+        val settings = gatewaySettings(ref, main = ModelId("model-$KEY"))
+        write(settings)
+        flaky.credentials.put(ref, KEY)
+        val seen = listOf(runBlocking { flaky.reload() }, runBlocking { flaky.reload() })
+        assertEquals(
+            listOf(
+                SettingsState.Ready(settings, mapOf(SettingsFixtures.gateway.id to CredentialStatus.UNREADABLE)),
+                SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[0]")),
+            ),
+            seen,
+        )
+        assertEquals(2, opens)
     }
 
     @Test
