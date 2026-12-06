@@ -49,7 +49,8 @@ import org.robolectric.android.controller.ServiceController
  * The server's notification while a task the computer started works: it offers Stop for that
  * task, not Pause. Stop (also a Pause posted before the task worked) stops the task and pauses the
  * computer, which is told paused only once the task has stopped; Allow again lets the computer
- * start tasks anew. A Stop for another task does nothing. A `task_run` waiting for the task shown
+ * start tasks anew. A Stop for another task does nothing, nor does one for the same task once it is
+ * the phone's own (the server closed meanwhile). A `task_run` waiting for the task shown
  * to give way opens no task once the user stopped that task or paused the computer meanwhile.
  */
 @RunWith(AndroidJUnit4::class)
@@ -204,6 +205,33 @@ class ToolServerRunStopTest {
         service.started(ToolServerService.ACTION_STOP_TASK)
         assertEquals(emptyList<StopCause>(), task.run.stops)
         assertTrue(!paused())
+    }
+
+    @Test
+    fun aStopForTheTaskOnceItIsThePhonesOwnLeavesItAlone() {
+        val service = working()
+        val stop = offeredStop()
+        val first = task.run
+
+        // The server restarts: the task becomes the phone's own, its run stopped; the user goes on with it.
+        store.save(ToolServerSettings(enabled = true, screenshots = false))
+        awaitUntil("its run told to stop") { first.stops.isNotEmpty() }
+        task.append(TurnEnded(1, TurnEndReason.STOPPED))
+        first.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
+        awaitUntil("listening again") { hub.state.value == ServerState.Listening(FAKE_PORT, paused = false) }
+        assertEquals(TaskOrigin.CHAT, slot.view.value.origin)
+        assertEquals(task.id, slot.view.value.task)
+        slot.send("go on")
+        awaitUntil("its next run") { task.runs.size == 2 }
+        val continued = task.run
+        assertEquals(listOf("go on"), continued.followups)
+        continued.phase.value = Phase.Running(2, 1)
+        idle()
+
+        service.onStartCommand(stop, 0, 2)
+        idle()
+        assertEquals("the user's own run is left alone", emptyList<StopCause>(), continued.stops)
+        assertFalse("the computer is not paused", paused())
     }
 
     @Test

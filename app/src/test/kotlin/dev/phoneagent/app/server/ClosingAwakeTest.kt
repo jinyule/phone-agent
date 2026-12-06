@@ -43,22 +43,7 @@ class ClosingAwakeTest {
     private val task = FakeTask()
     private val slot = TaskController(scope) { _, _ -> task.started }
 
-    /** The closing's lock as the test sees it: the timeouts it was held for, and whether it is. */
-    private class Awake : KeepAwake {
-        val holds = mutableListOf<Long>()
-        var held = false
-
-        override fun hold(timeoutMs: Long) {
-            holds += timeoutMs
-            held = true
-        }
-
-        override fun release() {
-            held = false
-        }
-    }
-
-    private val awake = Awake()
+    private val awake = RecordedAwake()
     private val parts =
         object : FakeParts() {
             override fun closingAwake(context: Context): KeepAwake = awake

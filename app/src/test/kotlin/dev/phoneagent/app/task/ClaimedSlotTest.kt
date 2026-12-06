@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The computer's tool task between taking the slot and its run being shown: the slot is its own,
  * so a `task_run` is told it is taken, also as the task is published while `task_run` looks; a
- * tool task that does not open gives it back.
+ * tool task that does not open gives it back, keeping the phone's commands on their way.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
 @RunWith(AndroidJUnit4::class)
@@ -128,6 +128,23 @@ class ClaimedSlotTest {
             val started = run(tasks)
             assertTrue("started: $started", started is RunStart.Started)
             assertEquals(listOf("open settings"), commanded.run.followups)
+        }
+
+    @Test
+    fun aCommandSentRightAfterAWithdrawalStaysCountedAndGoesToTheNewTask() =
+        runTest(timeout = 10.seconds) {
+            val tasks = controller()
+            assertTrue(tasks.claimForClient(tool.id, tool))
+
+            tasks.withdraw(tool.id)
+            tasks.send("open mail")
+            assertEquals("counted before the withdrawal is done", 1, tasks.view.value.queued)
+            runCurrent()
+            assertEquals(listOf("open mail"), commanded.run.followups)
+            assertEquals("counted once and given", 0, tasks.view.value.queued)
+            assertEquals(TaskOrigin.CHAT, tasks.view.value.origin)
+            assertEquals("the phone's command pauses nothing", 0, external.pauses)
+            assertEquals("closed", 1, tool.closes.size)
         }
 
     @Test

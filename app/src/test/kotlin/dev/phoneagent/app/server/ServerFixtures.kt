@@ -232,6 +232,21 @@ internal open class FakeParts(
     override fun close(server: ToolServer) = Unit
 }
 
+/** The closing's lock as a test sees it: the timeouts it was held for, and whether it is. */
+internal class RecordedAwake : KeepAwake {
+    val holds = mutableListOf<Long>()
+    var held = false
+
+    override fun hold(timeoutMs: Long) {
+        holds += timeoutMs
+        held = true
+    }
+
+    override fun release() {
+        held = false
+    }
+}
+
 /** This launcher, each task it builds changed by [change]; what is given back goes to it. */
 internal fun AppClientLauncher.changed(change: (ClientLaunch) -> ClientLaunch): ClientLauncher {
     val app = this

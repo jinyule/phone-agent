@@ -29,8 +29,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A start of the server whose closing fails (its server's close throws): the slot is let go all the
- * same, so a task the computer started is stopped and found no more, and the closing is over,
- * before the failure goes on. A failure letting go of the slot after it is added to that failure,
+ * same, so a task the computer started is stopped and found no more, and the closing is over and
+ * its lock let go, before the failure goes on. A failure letting go of the slot after it is added to that failure,
  * not put in its place.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, getCompleted
@@ -59,9 +59,12 @@ class ServerClosingFailureTest {
             val task = FakeTask()
             val slot = TaskController(backgroundScope) { _, _ -> task.started }
             val failure = CloseFailed()
+            val awake = RecordedAwake()
             val parts =
                 object : FakeParts() {
                     override fun close(server: ToolServer): Unit = throw failure
+
+                    override fun closingAwake(context: Context): KeepAwake = awake
                 }
             val hub = ToolServerHub(context, store, slot, lane, lane, parts)
             val serving =
@@ -84,6 +87,8 @@ class ServerClosingFailureTest {
             assertNull("found no more", slot.find(task.id))
             assertEquals(listOf(StopCause.SERVER_CLOSED), task.run.stops)
             assertFalse("the closing is over", hub.settling.value)
+            assertEquals("its lock was held", listOf(SHUTDOWN_MS), awake.holds)
+            assertFalse("and let go", awake.held)
             assertSame("and its failure goes on", failure, serving.getCompleted())
             task.run.phase.value = Phase.Stopped(StopCause.SERVER_CLOSED)
             runCurrent()
