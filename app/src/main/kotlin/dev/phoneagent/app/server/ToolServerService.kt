@@ -29,6 +29,7 @@ import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.ClientConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -150,7 +151,13 @@ class ToolServerService : Service() {
         tasks: TaskController,
     ) {
         val view = tasks.view.value
-        if (view.origin == TaskOrigin.RUN && view.busy) tasks.stop() else scope.launch { hub.pause() }
+        // Undispatched: the pause is asked for before this returns, also while it waits for the
+        // computer's tasks.
+        if (view.origin == TaskOrigin.RUN && view.busy) {
+            tasks.stop()
+        } else {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { hub.pause() }
+        }
     }
 
     /**

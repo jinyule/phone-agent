@@ -220,6 +220,7 @@ internal class FakeExternal : ExternalTasks {
     override var opening: Boolean = false
     override var paused: Boolean = false
     var pauses = 0
+    override val pauseRequests: Long get() = pauses.toLong()
     var pauseStopsRun = true
     var pauseGate: CompletableDeferred<Unit>? = null
 

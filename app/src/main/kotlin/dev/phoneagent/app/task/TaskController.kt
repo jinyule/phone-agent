@@ -357,6 +357,17 @@ internal class TaskController(
     private var opening = false
     private var pendingStop: StopCause? = null
 
+    /** Pauses the computer's [tasks], asked for before this returns ([ExternalTasks.pause]). */
+    private fun pause(tasks: ExternalTasks) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { tasks.pause() }
+    }
+
+    /**
+     * Whether the user paused the computer, or asked for a pause, since its pauses counted
+     * [requests] ([ExternalTasks.pauseRequests]).
+     */
+    private fun pausedSince(requests: Long?): Boolean = served?.paused == true || served?.pauseRequests != requests
+
     /**
      * Gives [text] (trimmed; ignored when blank) to the task: starts one first if there is none,
      * opens the next run after a stop. [TaskView.busy] holds from this call on. A computer's task
@@ -424,16 +435,17 @@ internal class TaskController(
      * command continues the task. A computer's task is not stopped but paused, whatever the cause:
      * the server stops it and refuses the computer's calls until the user allows them. The user's
      * stop of a task the computer started ([run]) pauses the computer too, as the stop is given:
-     * the computer starts no task in its place until the user allows it again.
+     * the computer starts no task in its place until the user allows it again. A pause is asked
+     * for ([ExternalTasks.pauseRequests]) before this returns.
      */
     fun stop(cause: StopCause = StopCause.USER) {
         stops++
         val running = showing.runtime
         val origin = current.value.origin
-        if (origin == TaskOrigin.RUN && cause == StopCause.USER) served?.let { tasks -> scope.launch { tasks.pause() } }
+        if (origin == TaskOrigin.RUN && cause == StopCause.USER) served?.let(::pause)
         when {
             origin == TaskOrigin.COMPUTER -> {
-                served?.let { tasks -> scope.launch { tasks.pause() } }
+                served?.let(::pause)
             }
 
             opening -> {
@@ -637,7 +649,8 @@ internal class TaskController(
      * Else the task shown gives way as for [newTask] (the computer's tool task, which has ended,
      * without pausing the computer), and the new task opens, is shown and is given [command]; but
      * a stop given while the task shown gives way, or the user pausing the computer meanwhile
-     * ([ExternalTasks.paused]), opens no task, and this is [RunStart.Busy]. It
+     * ([ExternalTasks.pauseRequests]: counted as soon as asked for, and still once the computer is
+     * allowed again), opens no task, and this is [RunStart.Busy]. It
      * opens unplanned ([TaskOptions.planned]): on the main display, asking nothing, as no one may
      * be there to answer. A stop that comes while it opens stops it, and [command] is dropped.
      * [RunStart.Unavailable] when it cannot open: the chat then shows no task, and no problem (the
@@ -661,6 +674,9 @@ internal class TaskController(
                     // Read before the first suspension (leave): a server that closes from here on
                     // closed for this task.
                     val since = closings
+                    // Read before the first suspension too: a pause asked for from here on came
+                    // after this task was.
+                    val pauses = served?.pauseRequests
                     // Opening before open: the tool task is published open first and its opening is
                     // over last, so once it reads over, open shows the task (both read on any thread).
                     val toolOpening = served?.opening == true
@@ -681,10 +697,11 @@ internal class TaskController(
                                 closings != since || draining -> RunStart.Busy
 
                                 // The user stopped the task shown, or paused the computer, while it gave way.
-                                // The stop counts at once, before the pause it gives has gone through.
-                                stops != stopsBefore || served?.paused == true -> RunStart.Busy
+                                // Both count at once, before the pause has gone through, and stay
+                                // counted once the computer is allowed again.
+                                stops != stopsBefore || pausedSince(pauses) -> RunStart.Busy
 
-                                else -> started(command, options, since)
+                                else -> started(command, options, since, pauses)
                             }
                         }
                     }
@@ -708,11 +725,14 @@ internal class TaskController(
      * Opens the task a `task_run` asks for, with [options], once the task shown gave way, and shows
      * it. Unless the server that asked for it closed since closing number [since], or started
      * closing, it is followed and, unless a stop came, given [command]; else its run is stopped.
+     * Once the user paused the computer, or asked for a pause, since its pauses counted [pauses],
+     * its run is stopped as by a stop given as it opened ([StopCause.USER]), and given no command.
      */
     private suspend fun started(
         command: String,
         options: TaskOptions,
         since: Int,
+        pauses: Long?,
     ): RunStart {
         current.update { TaskView(origin = TaskOrigin.RUN, queued = it.queued, unsent = it.unsent) }
         runShown = ++runs
@@ -729,7 +749,12 @@ internal class TaskController(
         task.ran(run)
         if (closings == since && !draining) {
             showing.track(task)
-            if (sentAfter == stops) {
+            val paused = pausedSince(pauses)
+            if (paused && showing.stopping !== run) {
+                showing.stopping = run
+                run.stop(StopCause.USER)
+            }
+            if (sentAfter == stops && !paused) {
                 current.update { it.copy(handed = it.handed + 1) }
                 run.followup(UserInput(listOf(Part.Text(command))))
             }

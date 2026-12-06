@@ -11,6 +11,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -131,6 +132,46 @@ class RunTaskUserStopTest {
             assertEquals(RunStart.Busy, call.getCompleted())
             assertEquals("no task opened in its place", 1, opened)
             assertEquals(emptyList<String>(), next.run.followups)
+        }
+
+    @Test
+    fun aPauseAskedForWhileATaskRunWaitsForTheTaskShownOpensNoTaskAlsoOnceAllowedAgain() =
+        runTest {
+            val tasks = controller()
+            val call = waitingForTheTaskShown(tasks)
+
+            // Asked for and allowed again before the task shown has stopped.
+            backgroundScope.launch { external.pause() }
+            runCurrent()
+            external.paused = false
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+
+            assertEquals(RunStart.Busy, call.getCompleted())
+            assertEquals("no task opened in its place", 1, opened)
+            assertEquals(emptyList<String>(), next.run.followups)
+        }
+
+    @Test
+    fun aPauseAskedForWhileATaskRunOpensStopsItsRunAsTheUsersStopAndGivesItNoCommand() =
+        runTest {
+            startGate = CompletableDeferred()
+            external.pauseGate = CompletableDeferred()
+            val tasks = controller()
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+
+            // Not through the slot: as when the pause comes from elsewhere than the task shown.
+            backgroundScope.launch { external.pause() }
+            runCurrent()
+            assertFalse("the pause waits", external.paused)
+            startGate?.complete(Unit)
+            runCurrent()
+
+            assertTrue(call.getCompleted() is RunStart.Started)
+            assertEquals(listOf(StopCause.USER), computer.run.stops)
+            assertEquals(emptyList<String>(), computer.run.followups)
+            assertEquals(0, tasks.view.value.handed)
         }
 
     @Test

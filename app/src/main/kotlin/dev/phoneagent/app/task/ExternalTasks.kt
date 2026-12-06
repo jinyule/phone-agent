@@ -34,14 +34,25 @@ internal interface ExternalTasks {
 
     /**
      * Whether the user on the phone paused the computer ([pause]) and has not allowed it again
-     * ([dev.phoneagent.core.protocol.ClientTasks.paused]). Read on any thread.
+     * ([dev.phoneagent.core.protocol.ClientTasks.paused]), or asked for a pause that has not gone
+     * through yet. Read on any thread.
      */
     val paused: Boolean
 
     /**
+     * How many pauses the user on the phone asked for ([pause]) so far. It grows as a pause is
+     * asked for, before that pause waits for anything, and allowing the computer again does not
+     * take it back: what the computer asked for before a pause is not done after it, also once the
+     * computer is allowed again. Read on any thread.
+     */
+    val pauseRequests: Long
+
+    /**
      * The user on the phone stops the computer: its task's run is stopped, and its calls are
      * refused until the user allows them again. Returns once the stop is given, not once the run is
-     * stopped.
+     * stopped. Counts the pause ([pauseRequests]) and makes [paused] true before it first suspends,
+     * so a caller that starts it undispatched has it counted on return; a pause cancelled before
+     * it went through is no longer [paused], and stays counted.
      */
     suspend fun pause()
 

@@ -94,7 +94,7 @@ internal class ToolServerHub(
     private val awake = parts.closingAwake(context)
 
     @Volatile
-    private var tasks: ClientTasks? = null
+    private var tasks: ServerTasks? = null
 
     @Volatile
     private var bound: Int? = null
@@ -155,7 +155,8 @@ internal class ToolServerHub(
 
     /**
      * The user on the phone pauses the computer's calls ([ClientTasks.pause]) until allowing them
-     * again; nothing while the server does not listen.
+     * again; nothing while the server does not listen. The pause is asked for, as the phone's task
+     * slot reads it ([ServerTasks.pauseRequests]), before this first suspends.
      */
     suspend fun pause() {
         tasks?.pause()
@@ -235,7 +236,7 @@ internal class ToolServerHub(
                 awaitCancellation()
             }
             bound = address.port
-            tasks = running
+            tasks = served
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
