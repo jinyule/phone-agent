@@ -44,6 +44,7 @@ import dev.phoneagent.app.server.ToolServerState
 import dev.phoneagent.app.server.ToolServerStore
 import dev.phoneagent.app.server.awaitUntil
 import dev.phoneagent.app.setup.SetupStep
+import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.ui.chat.ChatTags
@@ -264,8 +265,13 @@ class MainActivityTest {
     /**
      * Waits for [text] on a page that shows it only once the page's first read is done: the setup
      * and the model settings read on the IO dispatcher, which waiting for idle does not wait for.
+     * Reading the nodes on each try also runs the main looper, where the read's result lands; once
+     * the text is there, exactly one node shows it.
      */
-    private fun awaitText(text: String) = compose.waitUntil(WAIT_MS) { exists(hasText(text)) }
+    private fun awaitText(text: String) {
+        compose.waitUntil(WAIT_MS) { exists(hasText(text)) }
+        compose.onNodeWithText(text).assertExists()
+    }
 
     @Test
     fun backFromTheChatLeavesTheApp() {
@@ -351,13 +357,15 @@ class MainActivityTest {
                     intArrayOf(PackageManager.PERMISSION_DENIED),
                 )
             }
-            // Denied, the command still goes: without a model it cannot start.
-            compose.waitUntil(WAIT_MS) {
+            // Denied, the command still goes: without a model it cannot start. The start waits for the
+            // model settings' first read, so the problem shows only once that read is done.
+            awaitText(context.getString(R.string.task_problem_no_model))
+            assertEquals(
+                TaskProblem.NO_MODEL,
                 Tasks
                     .of(context)
-                    .view.value.problem != null
-            }
-            compose.onNodeWithText(context.getString(R.string.task_problem_no_model)).assertExists()
+                    .view.value.problem,
+            )
         }
     }
 
