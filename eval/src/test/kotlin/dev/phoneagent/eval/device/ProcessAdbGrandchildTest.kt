@@ -21,7 +21,10 @@ import java.util.concurrent.TimeUnit
  * by then. A request of more than [MAX_STDIN_BYTES] (4,096 bytes, the harness's own limit on a stdin; one
  * of 4,097 bytes and one of 65,537 are tried) fails when its command is made, before adb starts. A
  * grandchild also ends by itself after [GRANDCHILD_TICKS] tenths of a second; no process gets a signal
- * but the one [ProcessAdb.run] destroys.
+ * but the one [ProcessAdb.run] destroys. Once macOS's pipe memory is used up (`kern.ipc.maxpipekva`), a
+ * new pipe holds 512 bytes: the request does not fit, closing the stdin waits until the grandchild ends by
+ * itself, and the test fails with the grandchild gone by then, ended [Ending.EXPIRED]. That comes from the
+ * machine, not from a regression.
  */
 @Timeout(value = 180, unit = TimeUnit.SECONDS)
 class ProcessAdbGrandchildTest {
