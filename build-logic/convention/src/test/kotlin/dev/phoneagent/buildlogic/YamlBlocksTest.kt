@@ -14,8 +14,8 @@ class YamlBlocksTest {
     @Test
     fun aMappingIsAMapOfItsKeys() {
         assertEquals(
-            mapOf("a" to "1", "b" to mapOf("c" to "2", "d" to null), "e" to null, "quoted key" to "3"),
-            read("a: 1\nb:\n  c: 2\n  d:\ne:\n\"quoted key\": 3\n"),
+            mapOf("a" to "1", "b" to mapOf("c" to "2", "d" to null), "e" to null, "f_1.x-y" to "3"),
+            read("a: 1\nb:\n  c: 2\n  d:\ne:\nf_1.x-y: 3\n"),
         )
     }
 
@@ -35,9 +35,11 @@ class YamlBlocksTest {
     }
 
     @Test
-    fun aPlainScalarGoesOnOverDeeperLines() {
-        assertEquals(mapOf("a" to "one\ntwo\nthree", "b" to "c"), read("a: one\n  two\n    three\nb: c\n"))
-        assertEquals(mapOf("a" to listOf("one\ntwo", "x")), read("a:\n  - one\n    two\n  - x\n"))
+    fun aPlainScalarIsOneLineThatDoesNotStartWithAnIndicator() {
+        assertEquals(
+            mapOf("a" to "x:y", "b" to ":a:b", "c" to "-1 a, b (c) {d} [e] \${{ f }}", "d" to "https://x#y"),
+            read("a: x:y\nb: :a:b\nc: -1 a, b (c) {d} [e] \${{ f }}\nd: https://x#y\n"),
+        )
     }
 
     @Test
@@ -48,6 +50,11 @@ class YamlBlocksTest {
             mapOf("s" to listOf(mapOf("run" to "      x: 1\n      # y\n", "if" to "z"))),
             read("s:\n  - run: |\n      x: 1\n      # y\n    if: z\n"),
         )
+        assertEquals(
+            mapOf("a" to listOf("    x # y\n", "    one\n\n     two\n", "z")),
+            read("a:\n  - |\n    x # y\n  - >-\n    one\n\n     two\n  - z\n"),
+        )
+        assertEquals(mapOf("a" to "  x\n  \ty\n", "b" to "z"), read("a: |\n  x\n  \ty\nb: z\n"))
         for (header in listOf("|-", "|+", ">-", "|2", ">1-", "|+9", "| # a comment")) {
             assertEquals(mapOf("a" to "   x\n", "b" to "z"), read("a: $header\n   x\nb: z\n"), header)
         }
@@ -60,12 +67,19 @@ class YamlBlocksTest {
             read("# head\na: x # trailing\n   # indented\nb: # after a key\n  c: y#z\n# tail\n"),
         )
         assertEquals(mapOf("a" to "\"x #y\"", "b" to "'x #y'"), read("a: \"x #y\"\nb: 'x #y'\n"))
+        assertEquals(
+            mapOf("a" to "\"x\"", "b" to "'it''s'", "c" to "\"k: v$BS\" #\"", "d" to listOf("\"k: v\"", "'#'")),
+            read("a: \"x\" # y\nb: 'it''s' # y\nc: \"k: v$BS\" #\"\nd:\n  - \"k: v\" # y\n  - '#'\n"),
+        )
         assertEquals(mapOf("a" to listOf("x", null)), read("a:\n  - x # trailing\n  - # an empty item\n"))
     }
 
     @Test
-    fun aOneLineFlowCollectionStaysText() {
-        assertEquals(mapOf("a" to "[x, y]", "b" to "{c: d}"), read("a: [x, y] # z\nb: {c: d}\n"))
+    fun aOneLineFlowSequenceOfWordsOrAnEmptyFlowMappingStaysText() {
+        assertEquals(
+            mapOf("a" to "[x, y-1.z]", "b" to "{}", "c" to "[]", "d" to "[ \"a: #b\" , 'c/**' ]"),
+            read("a: [x, y-1.z] # z\nb: {} # z\nc: []\nd: [ \"a: #b\" , 'c/**' ] # z\n"),
+        )
     }
 
     @Test
@@ -75,18 +89,56 @@ class YamlBlocksTest {
                 "a: &x 1\nb: 2\n" to "1: an anchor, alias or tag '&x 1'",
                 "a: 1\nb: *x\n" to "2: an anchor, alias or tag '*x'",
                 "a:\n  - &x\n    b: 1\n" to "2: an anchor, alias or tag '&x'",
-                "a:\n  <<: *x\n" to "2: a merge key",
                 "a: !!str 1\n" to "1: an anchor, alias or tag '!!str 1'",
                 "a: 1\n---\nb: 2\n" to "2: a document marker; one document only",
                 "---\na: 1\n" to "1: a document marker; one document only",
                 "a: 1\n...\n" to "2: a document marker; one document only",
-                "a: [x,\n  y]\n" to "1: a flow sequence over several lines",
-                "a: {x: 1,\n  y: 2}\n" to "1: a flow mapping over several lines",
+                "--- # doc\na: 1\n" to "1: a document marker; one document only",
+                "a: 1\n... # end\n" to "2: a document marker; one document only",
                 "a:\n\tb: 1\n" to "2: indented with a tab",
                 "a:\n  \tb: 1\n" to "2: indented with a tab",
                 "a: |x\n  y\n" to "1: a block scalar header '|x'",
                 "a: >-+\n  y\n" to "1: a block scalar header '>-+'",
                 "a:\n    b: 1\n  c: 2\n" to "3: cannot place 'c: 2'",
+                // A key is a plain word right before its colon, once, with nothing before it.
+                "if : false\n" to "1: a key this does not read 'if : false'",
+                "a: 1\nif : false\n" to "2: a key this does not read 'if : false'",
+                "\"if\": false\n" to "1: a key this does not read '\"if\": false'",
+                "a: 1\n'if' : false\n" to "2: a key this does not read ''if' : false'",
+                "\"a: b\": 1\n" to "1: a key this does not read '\"a: b\": 1'",
+                "a: 1\n&k b: 2\n" to "2: a key this does not read '&k b: 2'",
+                "a: 1\n!!str b: 2\n" to "2: a key this does not read '!!str b: 2'",
+                "a: 1\n*x : 2\n" to "2: a key this does not read '*x : 2'",
+                "&k b: 2\n" to "1: an anchor, alias or tag '&k b: 2'",
+                "a:\n  <<: *x\n" to "2: a key this does not read '<<: *x'",
+                "a: 1\n<< : *x\n" to "2: a key this does not read '<< : *x'",
+                "a:\n  ? b\n  : 1\n" to "2: a value this does not read '? b'",
+                "a: 1\na: 2\n" to "2: the key 'a' a second time",
+                // A value is one line, without node properties; a flow collection only as read above.
+                "a: one\n  two\n" to "2: a scalar over several lines",
+                "a:\n  - one\n    two\n" to "3: a scalar over several lines",
+                "a: %x\n" to "1: a value this does not read '%x'",
+                "a: x: y\n" to "1: a key this does not read 'x: y'",
+                "a: \"x\" y\n" to "1: a value this does not read '\"x\" y'",
+                "a: \"x\n  y\"\n" to "1: a value this does not read '\"x'",
+                "a: 'x''\n" to "1: a value this does not read ''x'''",
+                "a: [x,\n  y]\n" to "1: a flow collection this does not read '[x,'",
+                "a: {x: 1,\n  y: 2}\n" to "1: a flow collection this does not read '{x: 1,'",
+                "a: {b: c}\n" to "1: a flow collection this does not read '{b: c}'",
+                "a: [[x, y]]\n" to "1: a flow collection this does not read '[[x, y]]'",
+                "a: [[x, y]\n  , [z]]\n" to "1: a flow collection this does not read '[[x, y]'",
+                "a: {b: {c: 1}\n  , d: 2}\n" to "1: a flow collection this does not read '{b: {c: 1}'",
+                "a: [*x, b]\n" to "1: a flow collection this does not read '[*x, b]'",
+                "a: [!!str x]\n" to "1: a flow collection this does not read '[!!str x]'",
+                "a: {<<: *x}\n" to "1: a flow collection this does not read '{<<: *x}'",
+                "a: [\"x]\", y]\n" to "1: a flow collection this does not read '[\"x]\", y]'",
+                // A block scalar's lines are indented at least as deep as its first, so a tab cannot
+                // stand inside its indentation.
+                "a: |\n    x\n  y\nb: 1\n" to "3: a block scalar line indented less than its first",
+                "a: |\n    x\n  # c\n    y\n" to "3: a block scalar line indented less than its first",
+                "a: |\n    x\n  \ty\n" to "3: a block scalar line indented less than its first",
+                "a: |\n  x\n\tb: 1\n" to "3: indented with a tab",
+                "a:\n  - |\n      x\n    y\n" to "4: a block scalar line indented less than its first",
             )
         val messages =
             refused.mapValues { (text, _) ->
@@ -120,3 +172,6 @@ class YamlBlocksTest {
         )
     }
 }
+
+/** A backslash. */
+private const val BS = "\\"

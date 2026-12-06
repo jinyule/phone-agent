@@ -145,6 +145,74 @@ class VerifyCiRunsChecksTaskTest {
     }
 
     @Test
+    fun aKeyTheReaderDoesNotReadFailsTheCheckNamingItsLine() {
+        val keys =
+            listOf(
+                "if : false",
+                "\"if\": false",
+                "'if' : false",
+                "continue-on-error : true",
+                "!!str if: false",
+                "&k if: false",
+            )
+        val workflows =
+            keys.flatMap { key ->
+                listOf(
+                    key to gated("      - $key\n        run: ./gradlew :a:verifyDirect\n"),
+                    key to gated("      - name: x\n        $key\n        run: ./gradlew :a:verifyDirect\n"),
+                    key to gated("      - name: x\n        run: ./gradlew :a:verifyDirect\n        $key\n"),
+                )
+            } + ("continue-on-error : true" to gated().replace("  a:\n", "  a:\n    continue-on-error : true\n"))
+        assertEquals(
+            workflows.map { (key, workflow) ->
+                val first =
+                    workflow
+                        .lines()
+                        .first { key in it }
+                        .trimStart()
+                        .startsWith("- ")
+                val why = if (first && key[0] in "&!") "an anchor, alias or tag" else "a key this does not read"
+                "$CI_WORKFLOW:${lineOf(workflow, key)}: $why '$key'"
+            },
+            workflows.map { (_, workflow) -> failure(workflow) },
+        )
+    }
+
+    @Test
+    fun theRealWorkflowWithAKeyTheReaderDoesNotReadFailsTheCheck() {
+        val target = ":app:verifyReleaseSettingsWriters"
+        val real = File(checkNotNull(System.getProperty("phoneagent.ciWorkflow"))).readText()
+        val moved =
+            real.replace(" $target --continue", " --continue").let {
+                it.replace(
+                    "\n  privileged-build:\n",
+                    "      - if: false\n        run: ./gradlew $target\n\n  privileged-build:\n",
+                )
+            }
+        assertTrue(moved.length > real.length)
+        assertEquals(listOf(target), missing(moved, REAL_TASKS))
+        val ifBlank = moved.replace("- if: false", "- if : false")
+        val jobBlank = real.replace("  app:\n    runs-on:", "  app:\n    continue-on-error : true\n    runs-on:")
+        assertTrue(jobBlank != real)
+        assertEquals(
+            listOf(
+                "$CI_WORKFLOW:${lineOf(ifBlank, "if : false")}: a key this does not read 'if : false'",
+                "$CI_WORKFLOW:${lineOf(
+                    jobBlank,
+                    "continue-on-error",
+                )}: a key this does not read 'continue-on-error : true'",
+            ),
+            listOf(failure(ifBlank, REAL_TASKS), failure(jobBlank, REAL_TASKS)),
+        )
+    }
+
+    /** The number (from 1) of the first line of [text] that holds [fragment]. */
+    private fun lineOf(
+        text: String,
+        fragment: String,
+    ): Int = text.lines().indexOfFirst { fragment in it } + 1
+
+    @Test
     fun aRunThatCallsNoGradlewOrOnlyListsTasksRunsNothing() {
         val steps =
             listOf(
