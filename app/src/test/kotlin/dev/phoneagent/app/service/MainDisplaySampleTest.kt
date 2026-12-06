@@ -34,6 +34,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.PressRules
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
@@ -131,6 +132,23 @@ class MainDisplaySampleTest {
         }
 
     @Test(timeout = 60_000)
+    fun aSwipeIsCheckedAgainstThePressRulesPassedToThePort() =
+        runTest {
+            refreshRate(60f)
+            sampleKnown = false
+            val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN), press = PressRules(gestureFrameMs = 70))
+            val snapshot = port.snapshot(SnapshotOptions())
+            assertEquals(null, snapshot.touch?.gestureSampleMs)
+            sampleKnown = true
+            refreshRate(15f)
+
+            val outcome = port.act(held, snapshot.id)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(listOf(MAIN_DISPLAY), fake.gestures.map { it.first })
+        }
+
+    @Test(timeout = 60_000)
     fun theSlowestSampleSeenCountsAfterTheDisplaySamplesFasterAgainAndASwipePlannedThenIsMade() =
         runTest {
             val port = port(SurfaceRef(MAIN_DISPLAY, SurfaceKind.MAIN))
@@ -207,12 +225,13 @@ class MainDisplaySampleTest {
     private fun TestScope.port(
         surface: SurfaceRef,
         injector: InputInjector? = null,
+        press: PressRules = PressRules(),
     ) = AndroidScreen(
         surface = surface,
         connection = { onDisplay(real) },
         system = TestSystem(),
         analyzer = RefDiffAnalyzer(),
-        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler)),
+        options = AndroidScreen.Options(injector = injector, io = StandardTestDispatcher(testScheduler), press = press),
     )
 
     /**
