@@ -78,10 +78,13 @@ internal class Planned(
  * it, next to the one the action was planned on.
  */
 internal sealed interface JudgedScreen {
-    /** The policy judged the planned screen, or none: only the planned one is checked. */
+    /** The policy judged the planned screen, which the port remembers, or none: only the planned one is checked. */
     data object AsPlanned : JudgedScreen
 
-    /** The port has forgotten it: an action by ref is stale (FORGOTTEN). */
+    /**
+     * The port has forgotten it, the planned one or another: an action by ref is stale
+     * (FORGOTTEN), and so is a touch at a point that may press, and a swipe ([Aims.resolve]).
+     */
     data object Forgotten : JudgedScreen
 
     /** It judged [observed], another screen than the planned one. */
@@ -98,8 +101,8 @@ internal sealed interface JudgedScreen {
             history: SnapshotHistory,
         ): JudgedScreen =
             when {
-                judged == null || judged == on -> AsPlanned
-                else -> history.get(judged)?.let(::Other) ?: Forgotten
+                judged == null -> AsPlanned
+                else -> history.get(judged)?.let { if (judged == on) AsPlanned else Other(it) } ?: Forgotten
             }
     }
 }
@@ -192,21 +195,25 @@ internal object Aims {
     private const val MAX_DESCENDANTS = 300
 
     /**
-     * Resolves [target] against [read]. A ref is found on the snapshot the action was planned on
-     * ([NamedScreens.on]), and, when the policy judged another screen ([NamedScreens.judged]), on
-     * that one too, which must give it to the same element of [read] ([alsoJudged]). A point a
-     * touch that may be one of [presses] is aimed at (a tap, a swipe that presses where it starts)
-     * carries those screens, to be checked before the touch ([PointCheck]); either one forgotten
-     * makes it stale (FORGOTTEN).
+     * Resolves the target of [action] ([targetOf]) against [read]. A ref is found on the snapshot
+     * the action was planned on ([NamedScreens.on]), and, when the policy judged another screen
+     * ([NamedScreens.judged]), on that one too, which must give it to the same element of [read]
+     * ([alsoJudged]). A point a touch that may be one of [presses] is aimed at (a tap, a swipe that
+     * presses where it starts) carries those screens, to be checked before the touch
+     * ([PointCheck]); either one forgotten makes it stale (FORGOTTEN). So does the screen the
+     * policy judged a swipe on, forgotten, when the swipe presses on none of the screens the port
+     * remembers nor on [read]: whether it pressed on the forgotten one cannot be told, and the
+     * policy may have judged it a press there. A swipe the policy judged on no screen, or on one
+     * the port remembers, is made as a swipe when it presses on none.
      */
     fun resolve(
-        target: Target?,
+        action: UiAction,
         presses: Set<Press>,
         screens: NamedScreens,
         read: TreeRead,
         geometry: DisplayGeometry,
     ): Resolution =
-        when (target) {
+        when (val target = targetOf(action)) {
             null -> {
                 Resolution.Aimed(Aim.Anywhere)
             }
@@ -216,12 +223,13 @@ internal object Aims {
                 val forgotten =
                     (screens.on != null && screens.planned == null) || screens.judged == JudgedScreen.Forgotten
                 when {
-                    presses.isEmpty() -> {
-                        Resolution.Aimed(Aim.AtPixel(pixel, target, emptyList()))
+                    (forgotten && presses.isNotEmpty()) ||
+                        (action is UiAction.Swipe && screens.judged == JudgedScreen.Forgotten) -> {
+                        Resolution.Stale(StaleReason.FORGOTTEN)
                     }
 
-                    forgotten -> {
-                        Resolution.Stale(StaleReason.FORGOTTEN)
+                    presses.isEmpty() -> {
+                        Resolution.Aimed(Aim.AtPixel(pixel, target, emptyList()))
                     }
 
                     else -> {
@@ -397,3 +405,14 @@ internal object Aims {
             .filter { it.node.isScrollable && it.windowPackage != ownPackage }
             .maxByOrNull { it.pixels.width().toLong() * it.pixels.height() }
 }
+
+/** What [action] is aimed at: its target, a swipe's start, or `null` for none. */
+internal fun targetOf(action: UiAction): Target? =
+    when (action) {
+        is UiAction.Tap -> action.target
+        is UiAction.Type -> action.target
+        is UiAction.Scroll -> action.target
+        is UiAction.Swipe -> action.from
+        is UiAction.SetWheel -> action.target
+        is UiAction.Key -> null
+    }

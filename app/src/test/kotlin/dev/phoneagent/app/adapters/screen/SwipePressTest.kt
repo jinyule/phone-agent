@@ -145,6 +145,43 @@ class SwipePressTest {
         }
 
     @Test
+    fun aSwipeJudgedOnAScreenThePortForgotIsStaleWhereverItPresses() =
+        runTest {
+            val seen =
+                listOf(false, true).map { plannedOnIt ->
+                    host.gestures.clear()
+                    val port = mainPort(host)
+                    host.show(row(button("Remove", aroundStart, viewId = "remove")))
+                    val judged = port.snapshot()
+                    host.show(welcome())
+                    repeat(ScreenTimings().snapshotsKept) { port.snapshot() }
+
+                    // As the runtime passes a swipe, naming no screen but the one it was judged on;
+                    // or planned on that one too.
+                    val on = judged.id.takeIf { plannedOnIt }
+                    port.act(UiAction.Swipe(start, across, 50), on, judged.id).went()
+                }
+
+            // The read shows nothing at the start: only the forgotten screen could tell it presses.
+            assertEquals(listOf(stale(StaleReason.FORGOTTEN), stale(StaleReason.FORGOTTEN)), seen)
+        }
+
+    @Test
+    fun aSwipeJudgedOnNoScreenIsMadeWhenTheReadShowsNothingItPresses() =
+        runTest {
+            val port = mainPort(host)
+            host.show(row(button("Remove", aroundStart, viewId = "remove")))
+            port.snapshot()
+            host.show(welcome())
+            repeat(ScreenTimings().snapshotsKept) { port.snapshot() }
+            host.gestures.clear()
+
+            val outcome = port.act(UiAction.Swipe(start, across, 50), null, judged = null)
+
+            assertEquals(made, outcome.went())
+        }
+
+    @Test
     fun aSwipeThatPressesOnlyOnTheScreenItWasPlannedOnIsChecked() =
         runTest {
             val port = mainPort(host)

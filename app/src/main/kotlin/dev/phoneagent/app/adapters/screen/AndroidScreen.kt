@@ -130,7 +130,7 @@ internal class AndroidScreen(
             } else {
                 val screens = NamedScreens(on, planned, allowed)
                 val presses = pressesOf(action, screens, baseline, geometry)
-                when (val resolved = Aims.resolve(targetOf(action), presses, screens, baseline.read, geometry)) {
+                when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
                         val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn)
@@ -275,15 +275,5 @@ internal class AndroidScreen(
             on: SnapshotId?,
             judged: SnapshotId?,
         ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
-
-        private fun targetOf(action: UiAction): Target? =
-            when (action) {
-                is UiAction.Tap -> action.target
-                is UiAction.Type -> action.target
-                is UiAction.Scroll -> action.target
-                is UiAction.Swipe -> action.from
-                is UiAction.SetWheel -> action.target
-                is UiAction.Key -> null
-            }
     }
 }
