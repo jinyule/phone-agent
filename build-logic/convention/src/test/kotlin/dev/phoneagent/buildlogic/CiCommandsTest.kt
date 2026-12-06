@@ -87,6 +87,60 @@ class CiCommandsTest {
     }
 
     @Test
+    fun aTaskNamedOnlyInAPropertyOrWithTheTaskGraphIsNotRun() {
+        val runs =
+            listOf(
+                "./gradlew --task-graph :a:verifyDirect",
+                "./gradlew help --project-prop=note=:a:verifyDirect",
+                "./gradlew help --system-prop=note=:a:verifyDirect",
+                "./gradlew help --project-prop note=:a:verifyDirect",
+                "./gradlew help -P note=:a:verifyDirect",
+                "./gradlew help -Pnote=\":a:verifyDirect\"",
+                "./gradlew help -Dnote=':a:verifyDirect'",
+                "./gradlew help -Pnote=\"x :a:verifyDirect\"",
+                "./gradlew help \"-Pnote=:a:verifyDirect\"",
+                "|\n          args=(help -Pnote=:a:verifyDirect)\n          ./gradlew \"\${args[@]}\"",
+            )
+        assertEquals(runs.map { listOf(":a:verifyDirect") }, runs.map { missing(gated("      - run: $it\n")) })
+        val withProperties =
+            listOf(
+                "./gradlew -Pa=b :a:verifyDirect -Dc=\"d e\" --project-prop=f=g",
+                "CI=true ./gradlew -P a=b :a:verifyDirect",
+                "./gradlew --system-prop x=1 :a:verifyDirect -P'y=2'",
+            )
+        assertEquals(
+            withProperties.map { emptyList<String>() },
+            withProperties.map { missing(gated("      - run: $it\n")) },
+        )
+    }
+
+    @Test
+    fun gradlewAssignedToAVariableIsNoCall() {
+        val assigned = "|\n          GRADLE=./gradlew\n          echo \"would run \$GRADLE :a:verifyDirect\""
+        assertEquals(listOf(":a:verifyDirect"), missing(gated("      - run: $assigned\n")))
+        val assignedAndCalled = "|\n          GRADLE=./gradlew\n          CI=true ./gradlew :a:verifyDirect"
+        assertEquals(emptyList<String>(), missing(gated("      - run: $assignedAndCalled\n")))
+    }
+
+    @Test
+    fun anotherCommandsXCountsAndTheFailureSaysSo() {
+        val others = listOf("tar -xvf tools.tgz", "set -xv")
+        assertEquals(
+            listOf("vf", "v").map {
+                "failed: $CI_WORKFLOW: a command of job a leaves out '$it', " +
+                    "which Gradle may take for :a:verifyDirect; " +
+                    "write the path or the name of a task it leaves out in full " +
+                    "(any -x of the run counts, also one given to another command than gradlew):"
+            },
+            others.map {
+                "${missing(
+                    gated("      - run: |\n          $it\n          ./gradlew :a:verifyDirect\n"),
+                )}".lines().first()
+            },
+        )
+    }
+
+    @Test
     fun theRealWorkflowReadsAndRunsTheChecks() {
         assertEquals(emptyList<String>(), missing(real, REAL_TASKS))
     }

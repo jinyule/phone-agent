@@ -145,7 +145,9 @@ class VerifyCiRunsChecksTaskTest {
             leftOut.map {
                 val left = if (':' in it && !it.startsWith(':')) ":$it" else it
                 "$CI_WORKFLOW: a command of job a leaves out '$left', which Gradle may take for :a:verifyDirect; " +
-                    "write the path or the name of a task it leaves out in full:\n./gradlew :a:verifyDirect -x $it"
+                    "write the path or the name of a task it leaves out in full " +
+                    "(any -x of the run counts, also one given to another command than gradlew):\n" +
+                    "./gradlew :a:verifyDirect -x $it"
             },
             leftOut.map { failure(gated("      - run: ./gradlew :a:verifyDirect -x $it\n")) },
         )

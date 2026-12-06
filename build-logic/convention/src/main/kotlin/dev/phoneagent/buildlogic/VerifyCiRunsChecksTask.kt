@@ -130,7 +130,9 @@ private fun ungated(
  * The `run:` command [text] of a step of [job], which gates a merge when [gates] ([GATE_JOB] needs
  * the job): the words it [names] and the tasks it tells Gradle to leave out ([excluded]: the word
  * after `-x` or `--exclude-task`, or after `-x` in the same word; a relative path from the root),
- * see [ciCommands].
+ * see [ciCommands]. Every word of the run is read so, not only those of a gradlew call: an `-x`
+ * given to another command (`tar -xf`, `set -xv`) counts as leaving a task out too, and may fail
+ * the check ([runs]).
  */
 internal class CiCommand(
     val job: String,
@@ -152,7 +154,8 @@ internal class CiCommand(
         if (loose != null) {
             throw GradleException(
                 "$CI_WORKFLOW: a command of job $job leaves out '$loose', which Gradle may take for $task; " +
-                    "write the path or the name of a task it leaves out in full:\n${text.trimEnd()}",
+                    "write the path or the name of a task it leaves out in full " +
+                    "(any -x of the run counts, also one given to another command than gradlew):\n${text.trimEnd()}",
             )
         }
         return either.none { it in excluded }
@@ -184,25 +187,26 @@ private fun mayStandFor(
  * A command is the `run` key of a step, not a key named run under `env:` or `with:`, nor a `run:`
  * line inside a block scalar. It is one command with all its lines (a block may set `args=(…)` and
  * then call `./gradlew "${args[@]}"`), and runs a task it names unless it also leaves it out
- * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]), go on over a line that
- * ends with a backslash, and are split at whitespace, quotes, parentheses and shell operators, and
- * then at `=` unless they are a `-P` or `-D` option, so `args=(:a:b` gives `:a:b`.
+ * ([CiCommand.runs]). Its words leave out shell comments ([SHELL_COMMENT]) and Gradle's property
+ * options with their values ([PROPERTY_OPTION]), go on over a line that ends with a backslash, and
+ * are split at whitespace, quotes, parentheses, shell operators and `=`, so `args=(:a:b` gives `:a:b`.
  *
  * Left out, as they may not run a task or may fail without failing the job: a step with an `if:`,
  * `continue-on-error:` or `shell:` key; every step of a job with an `if:` or `continue-on-error:`
  * key or a `defaults: run: shell:`, and of every job under a workflow's `defaults: run: shell:`; a
  * step whose run calls no `gradlew`, as the first word of a line or after `;`, `&&`, `||`, `|`,
- * `then` or `do` (maybe after `bash`, `sh` or variable assignments); and a step that passes an
- * option with which Gradle runs no task ([NO_TASKS]), wherever in the block.
+ * `then` or `do` (maybe after `bash`, `sh` or variable assignments, but not assigned itself, as in
+ * `GRADLE=./gradlew`); and a step that passes an option with which Gradle runs no task
+ * ([NO_TASKS]), wherever in the block.
  *
  * What the words mean is not looked at further. This check is there so that a verify task is not
  * left out of CI by mistake, not to see through every way a run could avoid one, so these, among
- * others, still count as running a task they name: an `echo` or other command beside a gradlew
- * call in the same block, a gradlew call after an operator inside quotes, a pipe into `tee` (no
- * pipefail in GitHub's default shell), a call put in the background with `&`, an `exit 0`,
- * `set +e` or `|| true`, a heredoc or a function that is never called, a `-P` or `-D` option whose
- * value is a separate word, a bare name in a command run under `-p`, `cd` or `working-directory:`
- * (which selects one project's task, not every project's), and a `${{ }}` expression.
+ * others, still count as running a task they name: an `echo` or other command beside a gradlew call
+ * in the same block, a gradlew call after an operator, `then` or `do` inside quotes, a pipe into
+ * `tee` (no pipefail in GitHub's default shell), a call put in the background with `&`, an
+ * `exit 0`, `set +e` or `|| true`, a heredoc or a function that is never called, a bare name in a
+ * command run under `-p`, `cd` or `working-directory:` (which selects one project's task, not every
+ * project's), and a `${{ }}` expression.
  */
 internal fun ciCommands(text: String): List<CiCommand> {
     val workflow = YamlBlocks(text).read() as? Map<*, *>
@@ -257,8 +261,9 @@ private fun command(
             .replace(CONTINUED_LINE, " ")
     val words =
         lines
+            .replace(PROPERTY_OPTION, " ")
             .split(WORD_BREAK)
-            .flatMap { if (it.startsWith("-P") || it.startsWith("-D")) listOf(it) else it.split('=') }
+            .flatMap { it.split('=') }
             .filter { it.isNotEmpty() }
     if (!GRADLEW_CALL.containsMatchIn(lines) || words.any { it in NO_TASKS }) return null
     val names = mutableSetOf<String>()
@@ -304,13 +309,22 @@ private val SHELL_COMMENT = Regex("""(^|[\s;&|()])#.*""")
 private val WORD_BREAK = Regex("""[\s"'();&|<>]+""")
 
 /**
+ * A Gradle property option (`-P`, `-D`, `--project-prop`, `--system-prop`) at the start of a word,
+ * and its value: in the same word, after `=` or as the next word, quoted or not. A property may hold
+ * a task's name without running it.
+ */
+private val PROPERTY_OPTION =
+    Regex("""(?<![^\s;&|()"'])(?:-[PD]|--(?:project|system)-prop)(?:=|\s+)?(?:[^\s"';&|()<>]|"[^"]*"|'[^']*')+""")
+
+/**
  * A call of `gradlew` as the first word of a line or of a command after `;`, `&&`, `||`, `|`,
- * `then` or `do`, maybe after `bash`, `sh` or variable assignments.
+ * `then` or `do`, maybe after `bash`, `sh` or variable assignments; not a `gradlew` assigned to a
+ * variable.
  */
 private val GRADLEW_CALL =
     Regex(
         """(?:^|[;&|]|\b(?:then|do)\b)\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:bash|sh)\s+)?""" +
-            """[^\s;&|()"']*gradlew(?=[\s;&|)]|$)""",
+            """[^\s;&|()"'=]*gradlew(?=[\s;&|)]|$)""",
         RegexOption.MULTILINE,
     )
 
@@ -318,10 +332,11 @@ private val GRADLEW_CALL =
 private val EXCLUDE_TASK = setOf("-x", "--exclude-task")
 
 /**
- * Gradle's options with which it runs no task: it only lists the tasks it would run, shows its help
- * or version, or stops or lists its daemons.
+ * Gradle's options with which it runs no task: it only lists the tasks it would run or their graph,
+ * shows its help or version, or stops or lists its daemons.
  */
-private val NO_TASKS = setOf("-m", "--dry-run", "-h", "-?", "--help", "-v", "--version", "--stop", "--status")
+private val NO_TASKS =
+    setOf("-m", "--dry-run", "--task-graph", "-h", "-?", "--help", "-v", "--version", "--stop", "--status")
 
 private val QUOTES = listOf("\"", "'")
 
