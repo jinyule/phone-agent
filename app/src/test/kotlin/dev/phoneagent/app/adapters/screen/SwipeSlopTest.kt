@@ -161,6 +161,25 @@ class SwipeSlopTest {
             assertEquals(listOf(notMade(), made), seen)
         }
 
+    @Test
+    fun onADisplayTooSmallToSayATouchSlopOnlyTheEndsCount() =
+        runTest {
+            val seen =
+                listOf(63, 64).flatMap { width ->
+                    val main = SurfaceRef(0, SurfaceKind.MAIN)
+                    val actuator = Actuator(host, main, DisplayGeometry(width, 1600), ScreenTimings(), null) { false }
+                    listOf(PixelPoint(10.4f, 300f), PixelPoint(11f, 300f)).map { up ->
+                        host.gestures.clear()
+                        actuator.swipe(PixelPoint(10.2f, 300f), up, 300, rules = rules) to host.gestures.size
+                    }
+                }
+
+            // 63 pixels across: a move of a pixel is made. 64 pixels: the rules' 24 cells are 1.5
+            // pixels, and a move of one is within them.
+            val notDone = Actuator.Result.NotDone(inSlop()) to 0
+            assertEquals(listOf(notDone, Actuator.Result.Done(Actuator.Via.GESTURE) to 1, notDone, notDone), seen)
+        }
+
     /** The display as the port reads it, taking touches as [current] says. */
     private var current: TouchSurface? = TouchSurface(GEOMETRY.width, GEOMETRY.height, 21, 500)
 

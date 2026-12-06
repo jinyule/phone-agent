@@ -344,7 +344,7 @@ internal class Actuator(
  * within the slop of it by [rules] ([PressRules.withinSlopInPixels]) once both are rounded to the
  * whole pixels the touch goes down and up on. A display that does not say how it takes touches is
  * taken to have no touch slop of its own, so that only [PressRules.slop] counts; one too small to
- * say one of ([TouchSurface.MIN_SIDE_PX]) only by its ends.
+ * say one of ([TouchSurface.MIN_SIDE_PX]) only by its ends, and no [TouchSurface] is made for it.
  */
 private fun withinSlop(
     down: PixelPoint,
@@ -354,10 +354,11 @@ private fun withinSlop(
 ): Boolean {
     val dx = up.x.roundToInt() - down.x.roundToInt()
     val dy = up.y.roundToInt() - down.y.roundToInt()
+    if (dx == 0 && dy == 0) return true
     val sized = geometry.width >= TouchSurface.MIN_SIDE_PX && geometry.height >= TouchSurface.MIN_SIDE_PX
     val touch =
-        geometry.touch ?: TouchSurface(geometry.width, geometry.height, 0, rules.longPressMs).takeIf { sized }
-    return (dx == 0 && dy == 0) || touch?.let { rules.withinSlopInPixels(dx, dy, it) } == true
+        geometry.touch ?: if (sized) TouchSurface(geometry.width, geometry.height, 0, rules.longPressMs) else null
+    return touch?.let { rules.withinSlopInPixels(dx, dy, it) } == true
 }
 
 /**
