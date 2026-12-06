@@ -33,10 +33,11 @@ import org.robolectric.Shadows.shadowOf
  */
 @RunWith(AndroidJUnit4::class)
 class SwipeStartCellsTest {
-    private val size = Size(720, 1600)
+    /** The display's size: 720 × 1600 unless a test turns it. */
+    private var size = Size(720, 1600)
     private val host = FakeHost(sizes = mapOf(0 to size))
 
-    /** How the 720 × 1600 display takes touches. */
+    /** How the display takes touches. */
     private var touch: TouchSurface? = TouchSurface(size.width, size.height, 24, 400)
 
     private val reading: ScreenHost =
@@ -56,7 +57,7 @@ class SwipeStartCellsTest {
             options = AndroidScreen.Options(io = StandardTestDispatcher(testScheduler)),
         )
 
-    /** Shows [nodes] under a full-display root on the 720 × 1600 display. */
+    /** Shows [nodes] under a full-display root on the display. */
     private fun show(vararg nodes: AccessibilityNodeInfo) {
         val pixels = Rect(0, 0, size.width, size.height)
         val window = window(node("android.widget.FrameLayout", pixels).with(*nodes), id = 1, layer = 1)
@@ -103,6 +104,23 @@ class SwipeStartCellsTest {
 
             // The touch at cell 49 goes down on the button's last pixel, in cell 48.
             assertEquals(48, ScreenPixels.cellOf(ScreenPixels.aim(49, size.width), size.width))
+            assertEquals(moved, seen)
+        }
+
+    @Test
+    fun aButtonChangedWhereASwipeFromARowWithNoPixelGoesDownGetsNoSwipe() =
+        runTest {
+            // Turned on its side, 720 pixels down: row 49 holds no pixel, and a touch there goes
+            // down on pixel row 35, the last of a button along the top edge (rows 0–48).
+            size = Size(1600, 720)
+            host.sizes = mapOf(0 to size)
+            touch = TouchSurface(size.width, size.height, 24, 400)
+            val topButton = { name: String -> button(name, Rect(1000, 0, 1100, 36), viewId = "top") }
+            val alongIt = UiAction.Swipe(Target.Point(630, 49), Target.Point(680, 49), 300)
+
+            val seen = judgedThenMade(alongIt, { show(topButton("Cancel")) }, { show(topButton("Delete")) })
+
+            assertEquals(48, ScreenPixels.cellOf(ScreenPixels.aim(49, size.height), size.height))
             assertEquals(moved, seen)
         }
 
@@ -198,6 +216,17 @@ class SwipeStartCellsTest {
 
             // It presses the button as the policy judges it, so the window at its start is looked at.
             assertEquals(moved, seen)
+        }
+
+    @Test
+    fun onAScreenThatSaysNoTouchSoManyRowsEitherWayOfTheStartCount() =
+        runTest {
+            // The button above the start now, ending at row 246 (two pixels a row), four before it;
+            // the swipe goes across along it.
+            val above = Rect(400, 400, 600, 494)
+            val acrossBelowIt = UiAction.Swipe(Target.Point(500, 250), Target.Point(540, 250), 300)
+
+            assertEquals(moved, besideAButtonOnADisplaySayingNoTouch(above, acrossBelowIt))
         }
 
     @Test
