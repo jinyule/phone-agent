@@ -5,6 +5,7 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -179,7 +180,12 @@ class VerifyDetektCanaryTaskTest {
         )
         assertEquals(
             "!EmptyCatchBlock canary/scripts/\nEmptyCatchBlock\n",
-            verify("EmptyCatchBlock\n!EmptyCatchBlock canary/scripts/\n", listOf("Canary.kt", "scripts/b.gradle.kts")),
+            assertDoesNotThrow {
+                verify(
+                    "EmptyCatchBlock\n!EmptyCatchBlock canary/scripts/\n",
+                    listOf("Canary.kt", "scripts/b.gradle.kts"),
+                )
+            },
         )
     }
 
