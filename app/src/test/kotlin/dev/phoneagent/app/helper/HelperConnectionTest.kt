@@ -20,6 +20,16 @@ class HelperConnectionTest {
     }
 
     @Test
+    fun theHelpersBinderIsTheSameHelperWhateverPidItIsTakenWith() {
+        // Which helper it is goes by its Binder alone; the pid the app has for it does not count.
+        val binder = FakeHelper()
+        val first = AidlHelperCore(binder, FakeHelper.PID)
+        val otherPid = AidlHelperCore(binder, FakeHelper.PID + 1)
+
+        assertEquals(listOf(true, true), listOf(first.isSameHelper(otherPid), otherPid.isSameHelper(first)))
+    }
+
+    @Test
     fun anotherBinderIsAnotherHelperAlsoWithTheSamePid() {
         val first = AidlHelperCore(FakeHelper(), FakeHelper.PID)
         val next = AidlHelperCore(FakeHelper(), FakeHelper.PID)
