@@ -760,8 +760,8 @@ internal class TaskController(
         task.ran(run)
         val paused = pausedSince(pauses)
         val input = UserInput(listOf(Part.Text(command))).takeIf { sentAfter == stops && !paused }
-        val cause =
-            if (handedOver(task, run, input, since)) StopCause.USER.takeIf { paused } else StopCause.SERVER_CLOSED
+        val followed = handedOver(task, run, input, since)
+        val cause = if (followed) StopCause.USER.takeIf { paused } else StopCause.SERVER_CLOSED
         if (cause != null && showing.stopping !== run) {
             // Stopped before the lock is let go: once closed, nothing of the closed server's
             // reaches it (the closing's job waits for this stop, ShownTask.serverClosed); once
@@ -769,6 +769,9 @@ internal class TaskController(
             showing.stopping = run
             run.stop(cause)
         }
+        // Not followed, its phase is told here: its run's stop (one given as it opened has taken
+        // effect), or the one just given.
+        if (!followed) task.unfollowed(run.phase.value as? Phase.Stopped ?: Phase.Stopped(StopCause.SERVER_CLOSED))
         return RunStart.Started(task)
     }
 

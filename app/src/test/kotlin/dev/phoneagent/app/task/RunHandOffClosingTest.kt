@@ -1,9 +1,11 @@
 package dev.phoneagent.app.task
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.TaskRuntime
 import dev.phoneagent.core.agent.UserInput
 import dev.phoneagent.core.session.StopCause
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -24,7 +26,8 @@ import kotlin.time.Duration.Companion.seconds
  * The server starting to close ([TaskController.closing], on any thread) and a `task_run` handing
  * its new task the command are one decision: the server starts closing either before the hand-off,
  * and the task is neither followed nor given the command, its run stopped; or after the run took
- * the command, and the task is followed as any other.
+ * the command, and the task is followed as any other. A task not followed is told stopped, not
+ * opening.
  */
 @OptIn(ExperimentalCoroutinesApi::class) // runCurrent, UnconfinedTestDispatcher
 @RunWith(AndroidJUnit4::class)
@@ -69,6 +72,51 @@ class RunHandOffClosingTest {
             assertEquals(listOf(StopCause.SERVER_CLOSED), task.run.stops)
             assertNull("not followed", tasks.find(task.id))
             assertEquals("the command counted is taken back", 0, tasks.view.value.handed)
+        }
+
+    @Test
+    fun aTaskOpenedOnceTheServerStartedClosingIsToldStoppedForTheClosing() =
+        runTest(timeout = 10.seconds) {
+            val gate = CompletableDeferred<Unit>()
+            val tasks =
+                TaskController(backgroundScope) { _, _ ->
+                    gate.await()
+                    task.started
+                }
+            tasks.serve(FakeExternal())
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            tasks.closing()
+            gate.complete(Unit)
+            runCurrent()
+
+            val started = call.getCompleted() as RunStart.Started
+            assertEquals(listOf(StopCause.SERVER_CLOSED), task.run.stops)
+            assertEquals("not told as opening", Phase.Stopped(StopCause.SERVER_CLOSED), started.task.phase.value)
+        }
+
+    @Test
+    fun aTaskStoppedAsItOpenedOnceTheServerStartedClosingIsToldStoppedForThatStop() =
+        runTest(timeout = 10.seconds) {
+            val gate = CompletableDeferred<Unit>()
+            val tasks =
+                TaskController(backgroundScope) { _, _ ->
+                    gate.await()
+                    task.started
+                }
+            tasks.serve(FakeExternal())
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            tasks.stop()
+            tasks.closing()
+            gate.complete(Unit)
+            runCurrent()
+            task.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+
+            val started = call.getCompleted() as RunStart.Started
+            assertEquals(listOf(StopCause.USER), task.run.stops)
+            assertEquals(Phase.Stopped(StopCause.USER), started.task.phase.value)
         }
 
     @Test

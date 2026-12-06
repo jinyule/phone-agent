@@ -76,6 +76,14 @@ internal class TrackedTask(
         if (runs.value === run) shown.value = stopped
     }
 
+    /**
+     * The task is not followed ([follow]) and its run [stopped]: [phase] is that stop for good,
+     * not a run being opened.
+     */
+    fun unfollowed(stopped: Phase.Stopped) {
+        shown.value = stopped
+    }
+
     /** [run] is the task's current run from now on. */
     fun ran(run: TaskRuntime) {
         runs.value = run
