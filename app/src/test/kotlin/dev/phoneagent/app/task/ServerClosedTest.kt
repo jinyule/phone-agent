@@ -264,6 +264,28 @@ class ServerClosedTest {
         }
 
     @Test
+    fun aTaskRunOnceTheServerStartedClosingLeavesTheTaskShownAlone() =
+        runTest {
+            val tasks = controller()
+            tasks.send("hello")
+            runCurrent()
+            phone.append(TurnStarted(1))
+            phone.append(command("hello"))
+            phone.append(TurnEnded(1, TurnEndReason.COMPLETED))
+            phone.run.phase.value = Phase.Done
+            runCurrent()
+            val shown = tasks.view.value
+
+            tasks.closing()
+            val call = async { tasks.run("open settings", TaskOptions(unattended = true)) }
+            runCurrent()
+            assertEquals("the phone's task does not give way", emptyList<StopCause>(), phone.run.stops)
+            assertEquals(RunStart.Busy, call.getCompleted())
+            assertEquals(shown, tasks.view.value)
+            assertEquals(emptyList<Phase>(), phone.closes)
+        }
+
+    @Test
     fun aTaskRunOnceTheServerStartedClosingIsBusyUntilTheNextServerIsServed() =
         runTest {
             val tasks = controller()
