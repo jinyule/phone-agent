@@ -33,6 +33,12 @@ internal interface ExternalTasks {
     val opening: Boolean
 
     /**
+     * Whether the user on the phone paused the computer ([pause]) and has not allowed it again
+     * ([dev.phoneagent.core.protocol.ClientTasks.paused]). Read on any thread.
+     */
+    val paused: Boolean
+
+    /**
      * The user on the phone stops the computer: its task's run is stopped, and its calls are
      * refused until the user allows them again. Returns once the stop is given, not once the run is
      * stopped.

@@ -26,14 +26,17 @@ import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,7 +49,8 @@ import org.robolectric.android.controller.ServiceController
  * The server's notification while a task the computer started works: it offers Stop for that
  * task, not Pause. Stop (also a Pause posted before the task worked) stops the task and pauses the
  * computer, which is told paused only once the task has stopped; Allow again lets the computer
- * start tasks anew. A Stop for another task does nothing.
+ * start tasks anew. A Stop for another task does nothing. A `task_run` waiting for the task shown
+ * to give way opens no task once the user stopped that task or paused the computer meanwhile.
  */
 @RunWith(AndroidJUnit4::class)
 class ToolServerRunStopTest {
@@ -54,7 +58,9 @@ class ToolServerRunStopTest {
     private val store = ToolServerStore(context.filesDir, context.noBackupFilesDir)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val task = FakeTask(id = TaskId("test-run"))
-    private val slot = TaskController(scope) { _, _ -> task.started }
+    private val next = FakeTask(id = TaskId("test-next-run"))
+    private var openings = 0
+    private val slot = TaskController(scope) { _, _ -> if (openings++ == 0) task.started else next.started }
     private val hub =
         ToolServerHub(context, store, slot, Dispatchers.Main.immediate, Dispatchers.Main.immediate, FakeParts())
     private var service: ServiceController<ToolServerService>? = null
@@ -64,6 +70,7 @@ class ToolServerRunStopTest {
     @After
     fun end() {
         task.run.phase.value = Phase.Stopped(StopCause.USER)
+        next.run.phase.value = Phase.Stopped(StopCause.USER)
         idle()
         service?.destroy()
         idle()
@@ -120,6 +127,35 @@ class ToolServerRunStopTest {
     }
 
     private fun stopOf(task: TaskId): Uri = Uri.fromParts("phoneagent-task", task.value, null)
+
+    /** The Stop the notification offers now, as it would be sent. */
+    private fun offeredStop(): Intent {
+        val notification =
+            shadowOf(context.getSystemService(NotificationManager::class.java))
+                .getNotification(NotificationIds.TOOL_SERVER)
+        val title = context.getString(R.string.toolserver_stop_task)
+        val stop = notification.actions.single { it.title.toString() == title }
+        return shadowOf(stop.actionIntent).savedIntent
+    }
+
+    /** The task's turn is over: it has no work left. */
+    private fun turnOver() {
+        task.append(TurnEnded(1, TurnEndReason.COMPLETED))
+        task.run.phase.value = Phase.Done
+        idle()
+        assertFalse(slot.view.value.busy)
+    }
+
+    /** A next `task_run`, waiting for the task shown to give way. */
+    private fun waitingForTheTaskShown(): Deferred<RunStart> {
+        val call = scope.async { withTimeout(TIMEOUT_MS) { slot.run("open mail", TaskOptions(unattended = true)) } }
+        idle()
+        assertEquals(TaskOrigin.RUN, slot.view.value.origin)
+        assertEquals(task.id, slot.view.value.task)
+        assertEquals("the task shown is stopped to give way", listOf(StopCause.USER), task.run.stops)
+        assertFalse(call.isCompleted)
+        return call
+    }
 
     /** The task's run stopped as the runtime records it: its turn ends, then its phase. */
     private fun stopped() {
@@ -178,6 +214,50 @@ class ToolServerRunStopTest {
         assertEquals(listOf(StopCause.USER), task.run.stops)
         assertTrue(paused())
         assertEquals(context.getString(R.string.toolserver_task_stopping), text())
+    }
+
+    @Test
+    fun aStopFromTheNotificationWhileATaskRunWaitsForTheTaskToGiveWayOpensNoTask() {
+        val service = working()
+        val stop = offeredStop()
+        turnOver()
+        val call = waitingForTheTaskShown()
+
+        service.onStartCommand(stop, 0, 2)
+        idle()
+        assertTrue(paused())
+        task.run.phase.value = Phase.Stopped(StopCause.USER)
+        idle()
+
+        assertEquals(RunStart.Busy, runBlocking { call.await() })
+        assertEquals("no task opened in its place", 1, openings)
+        assertEquals(emptyList<String>(), next.run.followups)
+        assertEquals(context.getString(R.string.toolserver_paused, FAKE_PORT), text())
+    }
+
+    @Test
+    fun aPauseFromTheNotificationWhileATaskRunWaitsForTheTaskToGiveWayOpensNoTask() {
+        val service = working()
+        turnOver()
+        assertEquals(
+            listOf(context.getString(R.string.toolserver_pause), context.getString(R.string.toolserver_turn_off)),
+            actions(),
+        )
+        val call = waitingForTheTaskShown()
+
+        service.started(ToolServerService.ACTION_PAUSE)
+        assertTrue(paused())
+        task.run.phase.value = Phase.Stopped(StopCause.USER)
+        idle()
+
+        assertEquals(RunStart.Busy, runBlocking { call.await() })
+        assertEquals("no task opened in its place", 1, openings)
+        assertEquals(emptyList<String>(), next.run.followups)
+        assertEquals(context.getString(R.string.toolserver_paused, FAKE_PORT), text())
+        assertEquals(
+            listOf(context.getString(R.string.toolserver_allow), context.getString(R.string.toolserver_turn_off)),
+            actions(),
+        )
     }
 
     @Test

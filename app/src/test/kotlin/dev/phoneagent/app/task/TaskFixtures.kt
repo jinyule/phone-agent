@@ -210,21 +210,26 @@ internal class FakeTask(
 /**
  * A server's computer tasks as the test drives them: the runs it publishes, whether one has work,
  * the pauses and the ends asked for. A pause stops the latest run, as the server does for a live task,
- * unless [pauseStopsRun] is off (the server's task had already ended).
+ * unless [pauseStopsRun] is off (the server's task had already ended); it is [paused] from then on,
+ * and it waits for [pauseGate] first, as the server's pause waits for its lock.
  */
 internal class FakeExternal : ExternalTasks {
     override val latest: MutableStateFlow<TaskRuntime?> = MutableStateFlow(null)
     override val working: MutableStateFlow<Boolean> = MutableStateFlow(false)
     override var open: TaskId? = null
     override var opening: Boolean = false
+    override var paused: Boolean = false
     var pauses = 0
     var pauseStopsRun = true
+    var pauseGate: CompletableDeferred<Unit>? = null
 
     /** The tasks the computer ended ([end]), each as asked. */
     val ends = mutableListOf<TaskId>()
 
     override suspend fun pause() {
         pauses++
+        pauseGate?.await()
+        paused = true
         if (pauseStopsRun) latest.value?.stop(StopCause.USER)
     }
 

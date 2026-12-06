@@ -621,7 +621,9 @@ internal class TaskController(
      * - [RunStart.ClientBusy] while the computer's own tool task is open ([ExternalTasks.open]).
      *
      * Else the task shown gives way as for [newTask] (the computer's tool task, which has ended,
-     * without pausing the computer), and the new task opens, is shown and is given [command]. It
+     * without pausing the computer), and the new task opens, is shown and is given [command]; but
+     * a stop given while the task shown gives way, or the user pausing the computer meanwhile
+     * ([ExternalTasks.paused]), opens no task, and this is [RunStart.Busy]. It
      * opens unplanned ([TaskOptions.planned]): on the main display, asking nothing, as no one may
      * be there to answer. A stop that comes while it opens stops it, and [command] is dropped.
      * [RunStart.Unavailable] when it cannot open: the chat then shows no task, and no problem (the
@@ -657,8 +659,17 @@ internal class TaskController(
                         }
 
                         else -> {
+                            val stopsBefore = stops
                             leave(pausing = false)
-                            if (closings == since) started(command, options, since) else RunStart.Busy
+                            when {
+                                closings != since -> RunStart.Busy
+
+                                // The user stopped the task shown, or paused the computer, while it gave way.
+                                // The stop counts at once, before the pause it gives has gone through.
+                                stops != stopsBefore || served?.paused == true -> RunStart.Busy
+
+                                else -> started(command, options, since)
+                            }
                         }
                     }
                 } finally {
