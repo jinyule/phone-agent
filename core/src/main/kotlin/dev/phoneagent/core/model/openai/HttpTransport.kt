@@ -180,6 +180,9 @@ internal class HttpReply(
      * Reads a successful body to the end, or until [onEvent] returns `true` (the protocol's
      * terminal event). A body whose first non-blank line starts with `{` is a whole JSON reply
      * (servers that ignore `stream:true`) and goes to [onJson] instead, whatever the content type.
+     * A caller cancelled by the time a read returns ends with its cancellation before anything is
+     * parsed from that read, the last event or whole JSON reply the end of the body completes
+     * included, also when the read returned without suspending.
      */
     suspend fun readEvents(
         onEvent: (SseEvent) -> Boolean,
@@ -189,7 +192,9 @@ internal class HttpReply(
         var json: StringBuilder? = null
         var started = false
         while (true) {
-            val lines = lines() ?: break
+            val lines = lines()
+            currentCoroutineContext().ensureActive()
+            if (lines == null) break
             for (line in lines) {
                 if (!started && line.isBlank()) continue
                 if (!started && line.trimStart().startsWith("{")) json = StringBuilder()

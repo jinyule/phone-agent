@@ -25,16 +25,18 @@ import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.ToolGroup
 import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.core.tools.PhaseOneTools
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -42,22 +44,27 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import dev.phoneagent.core.policy.rules.Refusal as PolicyRefusal
 
 /**
@@ -103,6 +110,29 @@ class ToolServerTest {
 
     /** A port that was free a moment ago. Only the test of the server's own binding uses one. */
     private fun freePort(): Int = ServerSocket(0, 1, loopback).use { it.localPort }
+
+    /**
+     * Starts a server that binds its configured port itself, as the app's does, on a port [freePort]
+     * found; returns that port and the address the server bound. The port is free only until it is let
+     * go, so another process may take it in between: that failure alone, a [BindException] from binding
+     * the port, starts another server on another port, [tries] times in all. The last try's failure is
+     * thrown as it is, and so is any other failure at once.
+     */
+    private fun startOwnBinding(
+        rig: HttpRig,
+        tries: Int = OWN_BINDING_TRIES,
+    ): Pair<Int, InetSocketAddress> {
+        val port = freePort()
+        val server = ToolServer(ToolServerConfig(port = port), rig.tokens, rig.dispatcher, rig.client.tasks)
+        servers += server
+        return try {
+            port to server.start(scope)
+        } catch (taken: BindException) {
+            // The port may have been taken after freePort let it go: another port, unless this was the last try.
+            if (tries == 1) throw taken
+            startOwnBinding(rig, tries - 1)
+        }
+    }
 
     /**
      * A server on a port the system picks. Its socket is bound here and stays open until [build]'s
@@ -222,12 +252,20 @@ class ToolServerTest {
 
     private fun JsonObject.isError(): Boolean = getValue("isError").jsonPrimitive.content == "true"
 
+    /**
+     * Waits up to 10 s for [check] to hold, then asserts the result of its last run; [check] is not
+     * run again once it holds.
+     */
     private suspend fun eventually(
         what: String,
         check: suspend () -> Boolean,
     ) {
-        withTimeout(10.seconds) { while (!check()) delay(20) }
-        assertTrue(check(), what)
+        val held =
+            withTimeoutOrNull(10.seconds) {
+                while (!check()) delay(20)
+                true
+            }
+        assertTrue(held == true, what)
     }
 
     private fun tap(
@@ -272,13 +310,13 @@ class ToolServerTest {
         assertThrows<IOException> { again.start(scope) }
         again.close()
         running.rig.server().close()
+    }
 
-        val rig = running.rig
-        val defaults = ToolServer(ToolServerConfig(port = freePort()), rig.tokens, rig.dispatcher, rig.client.tasks)
-        servers += defaults
-        val bound = defaults.start(scope)
-        assertEquals(loopback, bound.address)
-        assertEquals(200, exchange(bound.port, Http.list(extra = listOf("Connection" to "close"))).single().status)
+    @Test
+    fun `by default it binds 127·0·0·1 at its configured port itself`() {
+        val (port, bound) = startOwnBinding(serve().rig)
+        assertEquals(InetSocketAddress(loopback, port), bound)
+        assertEquals(200, exchange(port, Http.list(extra = listOf("Connection" to "close"))).single().status)
     }
 
     @Test
@@ -636,6 +674,15 @@ class ToolServerTest {
     }
 
     @Test
+    fun `the server runs on its own view of the IO it is given, limited to its configured threads`() {
+        val config = ToolServerConfig(maxConnections = 3, maxTurnedAway = 1)
+        val io = LimitRecorder()
+        val host = serverHost(config, TimeSource.Monotonic, {}, io = io)
+        assertEquals(listOf(config.threads), io.asked)
+        assertSame(io.view, host.io)
+    }
+
+    @Test
     @Timeout(PROBE_TIMEOUT_S)
     fun `the server accepts and answers while every IO thread of the app is taken`() {
         val running = serve()
@@ -727,14 +774,21 @@ class ToolServerTest {
 
     private fun eventually(check: () -> Boolean) = settles("the slot is free again", check)
 
-    /** Waits up to 10 s for [check] to hold, then asserts it does. */
+    /**
+     * Waits up to 10 s for [check] to hold, then asserts the result of its last run. [check] is not run
+     * again once it holds: a check that opens a connection takes a permit the server gives back later.
+     */
     private fun settles(
         what: String,
         check: () -> Boolean,
     ) {
         val until = System.nanoTime() + 10_000_000_000
-        while (!check() && System.nanoTime() < until) Thread.sleep(20)
-        assertTrue(check(), what)
+        var held = check()
+        while (!held && System.nanoTime() < until) {
+            Thread.sleep(20)
+            held = check()
+        }
+        assertTrue(held, what)
     }
 }
 
@@ -758,8 +812,30 @@ private class FailingAccepts(
     }
 }
 
+/** A dispatcher nothing runs on: it records each limited view asked of it, and hands out [view] for each. */
+private class LimitRecorder : CoroutineDispatcher() {
+    val asked = mutableListOf<Int>()
+    val view: CoroutineDispatcher = Executor { error("nothing runs on the recorded view") }.asCoroutineDispatcher()
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ): Unit = error("nothing runs on the recorder")
+
+    override fun limitedParallelism(
+        parallelism: Int,
+        name: String?,
+    ): CoroutineDispatcher {
+        asked += parallelism
+        return view
+    }
+}
+
 /** The backlog of a socket [ToolServerTest] binds for a server: the one the server binds its own with. */
 private const val BACKLOG = 16
+
+/** How many ports the test of the server's own binding tries, each found free, before it fails. */
+private const val OWN_BINDING_TRIES = 3
 
 /** How long one test connection may stay open: far past every answer here, well short of a hung run. */
 private val CONNECTION_LIMIT = 30.seconds

@@ -11,6 +11,8 @@ import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.ProviderProfile
 import dev.phoneagent.core.model.ReasoningLevel
 import dev.phoneagent.core.model.RequestSettings
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /**
@@ -84,8 +86,13 @@ public class ResponsesModel internal constructor(
     }
 }
 
-/** Reads the whole body of [reply] into this stream and returns its reply. */
+/**
+ * Reads the whole body of [reply] into this stream and returns its reply. A caller cancelled by the
+ * time the body ended ends with the cancellation, also when the last read returned without
+ * suspending, before the reply is judged.
+ */
 private suspend fun ResponsesStream.readAll(reply: HttpReply): ChatResponse {
     reply.readEvents(::accept, ::acceptJson)
+    currentCoroutineContext().ensureActive()
     return finish()
 }
