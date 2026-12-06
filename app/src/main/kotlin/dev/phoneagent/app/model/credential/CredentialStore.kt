@@ -12,6 +12,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.security.MessageDigest
 
 /**
@@ -114,11 +117,12 @@ internal class CredentialStore(
      * a new key and the settings, or between the settings and deleting the old key, leaves behind.
      * Only called once settings have loaded successfully. Returns whether none of them is left: a
      * key that could not be deleted stays, unused, for the next call. No directory means no keys;
-     * a directory that cannot be listed may still hold some, so that is `false`.
+     * a directory that cannot be listed or reached (its parent not searchable) may still hold some,
+     * so that is `false`.
      */
     fun retainOnly(keep: Set<SecretRef>): Boolean {
         val kept = keep.mapTo(HashSet()) { fileOf(it).name }
-        val files = dir.listFiles() ?: return !dir.exists()
+        val files = filesIn(dir) ?: return false
         return files
             .filter { STORED_NAME.matches(it.name.removeSuffix(TEMP_SUFFIX)) && it.name !in kept }
             .map { it.delete() || !it.exists() }
@@ -225,6 +229,18 @@ internal object CredentialFormat {
             Sealed(bytes.copyOfRange(1, 1 + IV_BYTES), bytes.copyOfRange(1 + IV_BYTES, bytes.size))
         }
 }
+
+/** The files in [dir]: none when there is no directory, `null` when it cannot be listed or reached. */
+private fun filesIn(dir: File): List<File>? =
+    try {
+        Files.newDirectoryStream(dir.toPath()).use { entries -> entries.map(Path::toFile) }
+    } catch (ignoredNone: NoSuchFileException) {
+        // No directory: no keys.
+        emptyList()
+    } catch (ignoredUnlisted: IOException) {
+        // There, or not known to be gone, but it cannot be listed: keys may be left.
+        null
+    }
 
 private fun sha256Hex(text: String): String =
     MessageDigest

@@ -322,6 +322,27 @@ class ModelServicesTest {
     }
 
     @Test
+    fun aResetThatCannotReachTheKeysDirectorySaysKeysAreLeft() {
+        services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
+        File(files, ModelSettingsFile.NAME).writeText("{ not json")
+        reload() as SettingsState.Broken
+        val parent = noBackup.toPath()
+        val searchable = Files.getPosixFilePermissions(parent)
+        // The keys' directory is there and readable, but its parent cannot be searched to reach it.
+        Files.setPosixFilePermissions(parent, searchable.filterNot { it.name.endsWith("_EXECUTE") }.toSet())
+        val reset =
+            try {
+                runBlocking { services.reset() }
+            } finally {
+                Files.setPosixFilePermissions(parent, searchable)
+            }
+        assertEquals(
+            listOf<Any>("Ready", setOf(ResetLeftover.KEYS), 1),
+            listOf(reset.state.javaClass.simpleName, reset.left, keyDir.listFiles()!!.size),
+        )
+    }
+
+    @Test
     fun aBrokenFileIsNotOverwrittenBySavingUntilTheUserResets() {
         services.credentials.put(SettingsFixtures.REF, "sk-test-not-a-real-key")
         val file = File(files, ModelSettingsFile.NAME)
