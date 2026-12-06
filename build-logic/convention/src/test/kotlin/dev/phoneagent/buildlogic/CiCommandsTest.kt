@@ -61,6 +61,32 @@ class CiCommandsTest {
     }
 
     @Test
+    fun aDoubleQuotedRunWithABackslashFailsNamingItsLine() {
+        // YAML reads `\"` as a quote and `\t` as a tab, which leaves the task out.
+        val escaped =
+            listOf(
+                "\"./gradlew :a:verifyDirect -x $BS\":a:verifyDirect$BS\"\"",
+                "\"./gradlew :a:verifyDirect -x${BS}t:a:verifyDirect\"",
+            )
+        assertEquals(
+            escaped.map { "failed: $CI_WORKFLOW:5: a backslash in a double-quoted scalar '$it'" },
+            escaped.map { missing(gated("      - run: $it\n")) },
+        )
+        val singleQuoted = "      - run: './gradlew :a:verifyDirect -x '':a:verifyDirect'''\n"
+        assertEquals(listOf(":a:verifyDirect"), missing(gated(singleQuoted)))
+    }
+
+    @Test
+    fun aByteOrderMarkAtTheStartIsLeftOutAndOtherSpacesDoNotIndent() {
+        val ifFalse = gated("      - name: x\n        if: false\n        run: ./gradlew :a:verifyDirect\n")
+        assertEquals(listOf(":a:verifyDirect"), missing("$BOM$ifFalse"))
+        assertEquals(emptyList<String>(), missing("$BOM$real", REAL_TASKS))
+        val noBreakSpace = ifFalse.replace("        if:", "        ${Char(0xA0)}if:")
+        assertTrue(noBreakSpace != ifFalse)
+        assertEquals("failed: $CI_WORKFLOW:6: indented with another character than a space", missing(noBreakSpace))
+    }
+
+    @Test
     fun theRealWorkflowReadsAndRunsTheChecks() {
         assertEquals(emptyList<String>(), missing(real, REAL_TASKS))
     }
@@ -68,3 +94,9 @@ class CiCommandsTest {
 
 /** What the `check` of the build [CiCommandsTest]'s workflows are checked against runs. */
 private val TASKS = setOf(":verifyCiRunsChecks", ":a:verifyDirect", ":a:koverVerify")
+
+/** A backslash. */
+private const val BS = "\\"
+
+/** U+FEFF, a byte order mark. */
+private val BOM = Char(0xFEFF)

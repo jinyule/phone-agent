@@ -67,8 +67,8 @@ class YamlBlocksTest {
         )
         assertEquals(mapOf("a" to "\"x #y\"", "b" to "'x #y'"), read("a: \"x #y\"\nb: 'x #y'\n"))
         assertEquals(
-            mapOf("a" to "\"x\"", "b" to "'it''s'", "c" to "\"k: v$BS\" #\"", "d" to listOf("\"k: v\"", "'#'")),
-            read("a: \"x\" # y\nb: 'it''s' # y\nc: \"k: v$BS\" #\"\nd:\n  - \"k: v\" # y\n  - '#'\n"),
+            mapOf("a" to "\"x\"", "b" to "'it''s'", "c" to "'k: v$BS'", "d" to listOf("\"k: v\"", "'#'")),
+            read("a: \"x\" # y\nb: 'it''s' # y\nc: 'k: v$BS' # \"\nd:\n  - \"k: v\" # y\n  - '#'\n"),
         )
         assertEquals(mapOf("a" to listOf("x", null)), read("a:\n  - x # trailing\n  - # an empty item\n"))
     }
@@ -96,6 +96,10 @@ class YamlBlocksTest {
                 "a: 1\n... # end\n" to "2: a document marker; one document only",
                 "a:\n\tb: 1\n" to "2: indented with a tab",
                 "a:\n  \tb: 1\n" to "2: indented with a tab",
+                "a:\n$NBSP b: 1\n" to "2: indented with another character than a space",
+                "a:\n  ${NBSP}b: 1\n" to "2: indented with another character than a space",
+                "a:\n${IDEOGRAPHIC_SPACE}b: 1\n" to "2: indented with another character than a space",
+                "a: 1\n${BOM}b: 2\n" to "2: a key this does not read '${BOM}b: 2'",
                 "a: |x\n  y\n" to "1: a block scalar header '|x'",
                 "a: |-+\n  y\n" to "1: a block scalar header '|-+'",
                 "a:\n    b: 1\n  c: 2\n" to "3: cannot place 'c: 2'",
@@ -131,6 +135,11 @@ class YamlBlocksTest {
                 "a: [!!str x]\n" to "1: a flow collection this does not read '[!!str x]'",
                 "a: {<<: *x}\n" to "1: a flow collection this does not read '{<<: *x}'",
                 "a: [\"x]\", y]\n" to "1: a flow collection this does not read '[\"x]\", y]'",
+                // A double-quoted scalar has no escapes: this would not undo them as YAML does.
+                "c: \"k: v$BS\" #\"\n" to "1: a backslash in a double-quoted scalar '\"k: v$BS\" #\"'",
+                "a: \"x${BS}ty\"\n" to "1: a backslash in a double-quoted scalar '\"x${BS}ty\"'",
+                "a:\n  - \"x $BS\"y$BS\"\" # c\n" to "2: a backslash in a double-quoted scalar '\"x $BS\"y$BS\"\" # c'",
+                "a: [\"x${BS}ty\"]\n" to "1: a flow collection this does not read '[\"x${BS}ty\"]'",
                 // A block scalar's lines are indented at least as deep as its first, so a tab cannot
                 // stand inside its indentation.
                 "a: |\n    x\n  y\nb: 1\n" to "3: a block scalar line indented less than its first",
@@ -151,6 +160,11 @@ class YamlBlocksTest {
                 runCatching { YamlBlocks(text).read() }.exceptionOrNull()?.let { (it as GradleException).message }
             }
         assertEquals(refused.mapValues { "$CI_WORKFLOW:${it.value}" }, messages)
+    }
+
+    @Test
+    fun aByteOrderMarkAtTheStartIsLeftOut() {
+        assertEquals(mapOf("a" to "1", "b" to "2"), read("${BOM}a: 1\nb: 2\n"))
     }
 
     @Test
@@ -183,5 +197,14 @@ class YamlBlocksTest {
 private const val BS = "\\"
 
 private const val FOLDED = "a folded block scalar "
+
+/** U+00A0, a no-break space. */
+private val NBSP = Char(0xA0)
+
+/** U+3000, a space as wide as an ideograph. */
+private val IDEOGRAPHIC_SPACE = Char(0x3000)
+
+/** U+FEFF, a byte order mark. */
+private val BOM = Char(0xFEFF)
 
 private const val ONLY_LITERAL = "; only literal ones ('|') are read"

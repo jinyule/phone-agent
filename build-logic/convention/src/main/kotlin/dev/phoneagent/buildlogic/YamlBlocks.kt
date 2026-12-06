@@ -16,7 +16,7 @@ import org.gradle.api.GradleException
  *   - a plain scalar: one line, which does not start with an indicator (`&`, `*`, `!`, `%`, `@`,
  *     a backquote, a quote, a bracket, a brace, `,`, `#`, `|`, `>`, or `-`, `?`, `:` and a
  *     blank), and has no `:` before a blank or at its end; a ` #` comment is left out;
- *   - a quoted scalar: one line, `"…"` (with `\` escapes) or `'…'` (with `''`), which keeps its
+ *   - a quoted scalar: one line, `"…"` without a backslash or `'…'` (with `''`), which keeps its
  *     quotes and any `:` or `#` inside them, maybe followed by a ` #` comment, which is left out;
  *   - a flow sequence on one line whose items are plain words (letters, digits, `_`, `.`, and
  *     also `/`, `*`, `+`, `~`, `-` after the first) or quoted text without commas, brackets or
@@ -24,21 +24,23 @@ import org.gradle.api.GradleException
  *   - a literal block scalar (`|`, maybe with a chomping `-`/`+` and an indentation digit, and a
  *     comment): its lines as they are, from the next line up to the first one that is not blank and
  *     is indented no deeper than its key or item, each indented at least as deep as the first;
- * - blank lines, comment lines, and indentation with spaces.
+ * - blank lines, comment lines, indentation with spaces, and a byte order mark at the start, which
+ *   is left out.
  *
  * Anything else fails: a key with a blank before its `:`, a quoted key, an anchor, alias, tag
  * (`&a`, `*a`, `!!str`) or merge key (`<<:`) wherever it is, a plain scalar over several lines, a
- * quoted one not closed on its line or followed by more than a comment, a flow collection over
- * several lines, nested, holding a mapping or anything but the items above, a folded block scalar
- * (`>`, which YAML folds into fewer lines than it is written on, so the shell would not get the
- * lines read here), a block scalar line indented less than its first (a tab inside the block's
- * indentation is that too), a document marker (`---`, `...`, also followed by a comment), a tab in
- * the indentation, and a line it cannot place.
+ * quoted one not closed on its line or followed by more than a comment, a double-quoted one with a
+ * backslash (an escape, which this would not undo), a flow collection over several lines, nested,
+ * holding a mapping or anything but the items above, a folded block scalar (`>`, which YAML folds
+ * into fewer lines than it is written on, so the shell would not get the lines read here), a block
+ * scalar line indented less than its first (a tab inside the block's indentation is that too), a
+ * document marker (`---`, `...`, also followed by a comment), a tab or any other character than a
+ * space in the indentation, and a line it cannot place.
  */
 internal class YamlBlocks(
     text: String,
 ) {
-    private val lines = text.lines().toMutableList()
+    private val lines = text.removePrefix(BYTE_ORDER_MARK).lines().toMutableList()
     private var next = 0
 
     fun read(): Any? {
@@ -58,7 +60,9 @@ internal class YamlBlocks(
         while (next < lines.size && lines[next].trim().let { it.isEmpty() || it.startsWith('#') }) next++
         val line = lines.getOrNull(next) ?: return null
         if (DOCUMENT_MARKER.matches(line.trim())) fail("a document marker; one document only")
-        if ('\t' in line.takeWhile { it.isWhitespace() }) fail("indented with a tab")
+        val indentation = line.takeWhile { it.isWhitespace() }
+        if ('\t' in indentation) fail("indented with a tab")
+        if (indentation.any { it != ' ' }) fail("indented with another character than a space")
         return line.indentation()
     }
 
@@ -140,7 +144,11 @@ internal class YamlBlocks(
         index: Int,
     ): String {
         val read = QUOTED.matchEntire(text) ?: FLOW.matchEntire(text)
-        if (read != null) return read.groupValues[1]
+        if (read != null) {
+            val value = read.groupValues[1]
+            if (value.startsWith('"') && '\\' in value) fail("a backslash in a double-quoted scalar '$text'", index)
+            return value
+        }
         val value = text.replace(YAML_COMMENT, "")
         when {
             text.first() in FLOW_START -> fail("a flow collection this does not read '$text'", index)
@@ -204,6 +212,9 @@ private val DOCUMENT_MARKER = Regex("""(?:---|\.\.\.)(?:\s.*)?""")
 
 /** What starts an anchor (`&`), an alias (`*`) or a tag (`!`). */
 private val NODE_PROPERTIES = setOf('&', '*', '!')
+
+/** U+FEFF, which an editor may write at the start of a file. */
+private val BYTE_ORDER_MARK = Char(0xFEFF).toString()
 
 /** What starts a literal block scalar, which this reads. */
 private const val LITERAL = '|'
