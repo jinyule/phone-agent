@@ -44,7 +44,9 @@ internal data class ModelSettings(
             }
 
             else -> {
-                providers.firstNotNullOfOrNull { it.problem() } ?: rolesProblem()
+                providers.withIndex().firstNotNullOfOrNull { (index, provider) ->
+                    provider.problemKind()?.let { SettingsProblem(it, providerAt(index)) }
+                } ?: rolesProblem()
             }
         }
 
@@ -127,17 +129,15 @@ internal data class StoredProvider(
     val wire: WireOptions?,
     val models: List<StoredModel>,
 ) {
-    fun problem(): SettingsProblem? {
-        val kind =
-            when {
-                profile.protocol !in SUPPORTED_PROTOCOLS -> SettingsProblemKind.UNSUPPORTED_PROTOCOL
-                !knowsPreset() -> SettingsProblemKind.UNKNOWN_PRESET
-                !fits() -> SettingsProblemKind.OPTIONS_DO_NOT_FIT
-                models.map { it.id }.toSet().size != models.size -> SettingsProblemKind.DUPLICATE_MODEL
-                else -> null
-            }
-        return kind?.let { SettingsProblem(it, "providers.${profile.id}") }
-    }
+    /** What is wrong with this provider alone, or `null`; [ModelSettings.problem] says where it is. */
+    fun problemKind(): SettingsProblemKind? =
+        when {
+            profile.protocol !in SUPPORTED_PROTOCOLS -> SettingsProblemKind.UNSUPPORTED_PROTOCOL
+            !knowsPreset() -> SettingsProblemKind.UNKNOWN_PRESET
+            !fits() -> SettingsProblemKind.OPTIONS_DO_NOT_FIT
+            models.map { it.id }.toSet().size != models.size -> SettingsProblemKind.DUPLICATE_MODEL
+            else -> null
+        }
 
     /** Whether the profile names no preset, or one of its protocol's. */
     private fun knowsPreset(): Boolean {
@@ -177,7 +177,11 @@ internal data class RoleBinding(
     val model: ModelId,
 )
 
-/** Why settings cannot be used; [where] is the field path, never a value from the file. */
+/**
+ * Why settings cannot be used; [where] is the field path, never a value from the file: a provider
+ * is named by its place in the list ([providerAt]), not by its id, which a hand-edited file could
+ * make anything, the key included.
+ */
 internal data class SettingsProblem(
     val kind: SettingsProblemKind,
     val where: String?,
@@ -248,3 +252,6 @@ internal enum class SettingsProblemKind {
 /** The protocols the app has adapters for. */
 internal val SUPPORTED_PROTOCOLS: Set<ModelProtocol> =
     setOf(ModelProtocol.OPENAI_CHAT_COMPLETIONS, ModelProtocol.OPENAI_RESPONSES, ModelProtocol.ANTHROPIC_MESSAGES)
+
+/** The [where] of the provider at [index] in [ModelSettings.providers]. */
+internal fun providerAt(index: Int): String = "providers[$index]"

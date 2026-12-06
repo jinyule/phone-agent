@@ -11,6 +11,7 @@ import dev.phoneagent.app.model.settings.SettingsLoad
 import dev.phoneagent.app.model.settings.SettingsProblem
 import dev.phoneagent.app.model.settings.SettingsProblemKind
 import dev.phoneagent.app.model.settings.StoredProvider
+import dev.phoneagent.app.model.settings.providerAt
 import dev.phoneagent.app.model.setup.ModelSetup
 import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
@@ -148,10 +149,9 @@ internal class ModelServices(
     }
 
     private fun ready(settings: ModelSettings?): SettingsState {
-        val leaking = settings?.providers?.firstOrNull(::keyInSettings)
-        if (leaking != null) {
-            val where = "providers.${leaking.profile.id}"
-            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, where))
+        val leaking = settings?.providers?.indexOfFirst(::keyInSettings) ?: -1
+        if (leaking >= 0) {
+            return SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, providerAt(leaking)))
         }
         credentials.retainOnly(settings?.refs().orEmpty())
         val keys =

@@ -85,8 +85,13 @@ class ModelSettingsTest {
         )
         val twice = provider(models = listOf(StoredModel(MAIN, verified), StoredModel(MAIN, verified)))
         assertEquals(
-            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers.deepseek"),
+            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers[0]"),
             problemOf(settings(providers = listOf(twice))),
+        )
+        val first = provider(profile = profile.copy(id = ProviderId("first")))
+        assertEquals(
+            SettingsProblem(SettingsProblemKind.DUPLICATE_MODEL, "providers[1]"),
+            problemOf(settings(providers = listOf(first, twice))),
         )
     }
 
@@ -125,11 +130,11 @@ class ModelSettingsTest {
     fun requestOptionsAreSavedExactlyForTheOpenAiProtocols() {
         val claude = SettingsFixtures.anthropic().providers.single()
         assertEquals(
-            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers.anthropic"),
+            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
             problemOf(SettingsFixtures.anthropic().copy(providers = listOf(claude.copy(wire = WireOptions())))),
         )
         assertEquals(
-            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers.deepseek"),
+            SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
             problemOf(settings(listOf(provider().copy(wire = null)))),
         )
     }
@@ -139,7 +144,7 @@ class ModelSettingsTest {
         val claude = SettingsFixtures.anthropic().providers.single()
         val chatClaude = claude.profile.copy(protocol = ModelProtocol.OPENAI_CHAT_COMPLETIONS)
         assertEquals(
-            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers.anthropic"),
+            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers[0]"),
             problemOf(
                 SettingsFixtures.anthropic().copy(
                     providers = listOf(claude.copy(profile = chatClaude, wire = WireOptions())),
@@ -149,7 +154,7 @@ class ModelSettingsTest {
         val anthropicDeepseek =
             profile.copy(protocol = ModelProtocol.ANTHROPIC_MESSAGES, reasoningField = null, echoReasoning = false)
         assertEquals(
-            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers.deepseek"),
+            SettingsProblem(SettingsProblemKind.UNKNOWN_PRESET, "providers[0]"),
             problemOf(settings(listOf(provider(profile = anthropicDeepseek).copy(wire = null)))),
         )
     }
@@ -217,7 +222,7 @@ class ModelSettingsTest {
         val recovers = WireOptions(chat = ChatQuirks(recoverLeakedCalls = setOf(LeakedCallFormat.TOOL_CALL_TAG)))
         for (wire in listOf(declares, recovers)) {
             assertEquals(
-                SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers.deepseek"),
+                SettingsProblem(SettingsProblemKind.OPTIONS_DO_NOT_FIT, "providers[0]"),
                 problemOf(settings(listOf(provider(wire = wire)))),
             )
         }

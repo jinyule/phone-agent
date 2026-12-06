@@ -14,6 +14,7 @@ import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.core.ids.ModelId
+import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
 import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelRole
@@ -215,13 +216,25 @@ class ModelServicesTest {
                 write(settings)
                 listOf(reload(), keyDir.listFiles()!!.size)
             }
-        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers.custom"))
+        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[0]"))
         assertEquals(files.mapValues { listOf(broken, 2) }, seen)
         write(gatewaySettings(ref))
         assertEquals(
             SettingsState.Ready(gatewaySettings(ref), mapOf(gateway.id to CredentialStatus.PRESENT)),
             reload(),
         )
+    }
+
+    @Test
+    fun brokenSettingsPointAtTheProviderByItsPlaceNotByAnIdThatHoldsTheKey() {
+        val ref = SecretRef("api-key/custom/saved")
+        val gateway = SettingsFixtures.gateway
+        val named = gatewaySettings(ref, main = ModelId("model-$KEY"), profile = gateway.copy(id = ProviderId(KEY)))
+        val before = gatewaySettings(SecretRef("api-key/first/saved"), profile = gateway.copy(id = ProviderId("first")))
+        write(named.copy(providers = before.providers + named.providers))
+        services.credentials.put(ref, KEY)
+        val broken = SettingsState.Broken(SettingsProblem(SettingsProblemKind.KEY_IN_SETTINGS, "providers[1]"))
+        assertEquals(broken, reload())
     }
 
     @Test
