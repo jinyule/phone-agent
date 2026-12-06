@@ -448,17 +448,6 @@ class AnthropicProbeTest {
 
             suspend fun floored(floor: Long? = FLOOR) =
                 probe().testAndSave(gateway, candidate, capabilities, token = TOKEN, contextFloor = floor)
-            server.enqueue(withWindow(""","max_input_tokens":149999"""))
-            assertEquals(
-                AnthropicProbeResult.Failed(
-                    AnthropicProbeStep.LIST_MODELS,
-                    null,
-                    "the listing gives gateway-model a context window of 149999; it needs at least 150000",
-                    window = AnthropicWindowBelowFloor(candidate, 149_999, FLOOR),
-                ),
-                floored(),
-            )
-            assertEquals(1, server.requestCount, "only the listing")
             // At the floor, with no floor, not on the page, without a window, without a listing: the trial runs.
             val passing =
                 listOf(
@@ -475,7 +464,20 @@ class AnthropicProbeTest {
                     floored(floor).javaClass.simpleName
                 }
             assertEquals(passing.map { "Passed" }, results)
-            assertEquals(1 + 2 * passing.size, server.requestCount)
+            assertEquals(2 * passing.size, server.requestCount)
+            // Below the floor: a trial that would pass is queued, and is not sent.
+            server.enqueue(withWindow(""","max_input_tokens":149999"""))
+            server.enqueueSse(trial())
+            assertEquals(
+                AnthropicProbeResult.Failed(
+                    AnthropicProbeStep.LIST_MODELS,
+                    null,
+                    "the listing gives gateway-model a context window of 149999; it needs at least 150000",
+                    window = AnthropicWindowBelowFloor(candidate, 149_999, FLOOR),
+                ),
+                floored(),
+            )
+            assertEquals(1 + 2 * passing.size, server.requestCount, "only the listing")
         }
 
     @Test

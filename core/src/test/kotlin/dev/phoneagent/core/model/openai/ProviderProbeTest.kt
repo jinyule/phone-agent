@@ -122,17 +122,6 @@ class ProviderProbeTest {
 
             suspend fun floored(floor: Long? = 150_000L) =
                 probe.testAndSave(profile, Kit.MODEL, Kit.capabilities(), token = "pa-1234", contextFloor = floor)
-            server.enqueue(withWindow(""","context_length":149999"""))
-            assertEquals(
-                ProbeResult.Failed(
-                    ProbeStep.LIST_MODELS,
-                    null,
-                    "the listing gives test-model a context window of 149999; it needs at least 150000",
-                    window = WindowBelowFloor(Kit.MODEL, 149_999, 150_000L),
-                ),
-                floored(),
-            )
-            assertEquals(1, server.requestCount, "only the listing")
             // At the floor, with no floor, not listed, without a window, without a listing: the trial runs.
             val passing =
                 listOf(
@@ -153,7 +142,20 @@ class ProviderProbeTest {
                     floored(floor).javaClass.simpleName
                 }
             assertEquals(passing.map { "Passed" }, results)
-            assertEquals(1 + 2 * passing.size, server.requestCount)
+            assertEquals(2 * passing.size, server.requestCount)
+            // Below the floor: a trial that would pass is queued, and is not sent.
+            server.enqueue(withWindow(""","context_length":149999"""))
+            server.enqueueSse(trialCall("{\"token\":\"pa-1234\"}"))
+            assertEquals(
+                ProbeResult.Failed(
+                    ProbeStep.LIST_MODELS,
+                    null,
+                    "the listing gives test-model a context window of 149999; it needs at least 150000",
+                    window = WindowBelowFloor(Kit.MODEL, 149_999, 150_000L),
+                ),
+                floored(),
+            )
+            assertEquals(1 + 2 * passing.size, server.requestCount, "only the listing")
         }
 
     @Test
