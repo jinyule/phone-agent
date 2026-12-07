@@ -85,6 +85,42 @@ class TaskReturnRaceTest {
     }
 
     @Test
+    fun aReadBegunWhileATakeBackMovesTheTaskDoesNotMakeItTheUsersAgain() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        val listTaken = CountDownLatch(1)
+        val takenBack = CountDownLatch(1)
+        val waited = Collections.synchronizedList(mutableListOf<Boolean>())
+        val reader = Thread({ helper.capabilities.tasks.topTask(TaskRow.MAIN_DISPLAY) }, "reader")
+        atm.afterRead = {
+            if (Thread.currentThread() === reader) {
+                listTaken.countDown()
+                waited += takenBack.await(WAIT_S, TimeUnit.SECONDS)
+            }
+        }
+        // The reader takes its list after the take-back has read its own, before the task moves.
+        atm.onMove = { taskId, displayId ->
+            if (taskId == AGENTS && displayId == display) {
+                atm.onMove = { _, _ -> }
+                reader.start()
+                assertTrue("the reader took its list", listTaken.await(WAIT_S, TimeUnit.SECONDS))
+                // The reader has its own copy of the list, as a parcel is on a device.
+                atm.tasks[0] = CapabilityHarness.task(AGENTS, TaskRow.MAIN_DISPLAY, NEWS)
+            }
+        }
+        assertTrue("taken back", helper.core.moveTask(AGENTS, display))
+        takenBack.countDown()
+        reader.finish()
+        assertEquals("the reader went on after the take-back", listOf(true), waited)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("the agent's own task is not the user's", emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
+    @Test
     fun aTaskTakenBackIsTheUsersAgainOnceALaterReadSeesItElsewhere() {
         val display = helper.display()
         atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
@@ -124,6 +160,19 @@ class TaskReturnRaceTest {
 
     @Test
     fun aReadDuringAReleaseThatFailsDoesNotMakeTheAgentsTaskTheUsers() {
+        readDuringAFailedRelease { display -> helper.capabilities.displays.releaseDisplay(display) }
+    }
+
+    @Test
+    fun aReadDuringAReleaseAllThatFailsDoesNotMakeTheAgentsTaskTheUsers() {
+        readDuringAFailedRelease { helper.capabilities.releaseAll() }
+    }
+
+    /**
+     * Reads the task list while [release], on its own thread, releases the display the agent's task
+     * is on and fails; then checks that the next releaseAll leaves that task with its display.
+     */
+    private fun readDuringAFailedRelease(release: (display: Int) -> Unit) {
         val display = helper.display()
         atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
         val releasing = CountDownLatch(1)
@@ -134,7 +183,7 @@ class TaskReturnRaceTest {
             releasing.countDown()
             waited += readDone.await(WAIT_S, TimeUnit.SECONDS)
         }
-        val releaser = Thread({ helper.capabilities.displays.releaseDisplay(display) }, "releaser")
+        val releaser = Thread({ release(display) }, "releaser")
         releaser.start()
         assertTrue("the release began", releasing.await(WAIT_S, TimeUnit.SECONDS))
         read()
