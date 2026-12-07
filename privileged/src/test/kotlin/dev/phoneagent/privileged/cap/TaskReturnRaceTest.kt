@@ -9,21 +9,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Where a task was seen, when the helper reads the task list on one thread while it moves a task
- * or releases a display on another: a read in flight does not make the agent's task the user's.
- * Each wait is bounded, so a test that goes wrong fails instead of hanging.
+ * or releases a display on another (or within the same call, as the list is being taken): a read
+ * in flight does not make the agent's task the user's, nor the user's task the agent's. Each wait
+ * is bounded, and so is each test as a whole, so a test that goes wrong fails instead of hanging;
+ * what a thread of a test throws fails that test.
  */
 @RunWith(RobolectricTestRunner::class)
 class TaskReturnRaceTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(TOTAL_S)
+
     private val helper by lazy { CapabilityHarness(stateDir = folder.root) }
     private val atm get() = helper.bridge.atm
 
@@ -48,10 +56,50 @@ class TaskReturnRaceTest {
         }
     }
 
-    /** Waits for this thread, at most [WAIT_S] seconds, and checks that it finished. */
-    private fun Thread.finish() {
-        join(TimeUnit.SECONDS.toMillis(WAIT_S))
-        assertFalse("$name finished", isAlive)
+    /**
+     * [body] on a thread of its own named [name], beside the test. What [body] throws is kept and
+     * rethrown on the test's thread by [finish], so it fails the test.
+     */
+    private class Peer(
+        name: String,
+        body: () -> Unit,
+    ) {
+        private val outcome = AtomicReference<Result<Unit>?>()
+        private val thread = Thread({ outcome.set(runCatching(body)) }, name)
+
+        val isCurrent: Boolean get() = Thread.currentThread() === thread
+
+        fun start() = thread.start()
+
+        /** Waits for the thread, at most [WAIT_S] seconds; how it ended is checked by [finish]. */
+        fun join() = thread.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+
+        /** Checks that the thread finished, and rethrows what [body] threw. */
+        fun finish() {
+            join()
+            assertFalse("${thread.name} finished", thread.isAlive)
+            val ended = checkNotNull(outcome.get()) { "${thread.name} was never started" }
+            ended.getOrThrow()
+        }
+    }
+
+    /**
+     * Runs [test] beside [peer], which waits on [gate]. Whether [test] passes or fails, [gate] is then
+     * opened and [peer] joined, so neither side is left waiting for the other; once [test] passed,
+     * [peer] must have finished, and what it threw fails the test.
+     */
+    private fun beside(
+        peer: Peer,
+        gate: CountDownLatch,
+        test: () -> Unit,
+    ) {
+        try {
+            test()
+        } finally {
+            gate.countDown()
+            peer.join()
+        }
+        peer.finish()
     }
 
     @Test
@@ -62,20 +110,21 @@ class TaskReturnRaceTest {
         val listTaken = CountDownLatch(1)
         val takenBack = CountDownLatch(1)
         val waited = Collections.synchronizedList(mutableListOf<Boolean>())
-        val reader = Thread({ helper.capabilities.tasks.topTask(TaskRow.MAIN_DISPLAY) }, "reader")
+        val reader = Peer("reader") { helper.capabilities.tasks.topTask(TaskRow.MAIN_DISPLAY) }
         atm.afterRead = {
-            if (Thread.currentThread() === reader) {
+            if (reader.isCurrent) {
                 listTaken.countDown()
                 waited += takenBack.await(WAIT_S, TimeUnit.SECONDS)
             }
         }
-        reader.start()
-        assertTrue("the reader took its list", listTaken.await(WAIT_S, TimeUnit.SECONDS))
-        // The reader has its own copy of the list, as a parcel is on a device; the system's goes on.
-        atm.tasks[0] = CapabilityHarness.task(AGENTS, TaskRow.MAIN_DISPLAY, NEWS)
-        assertTrue("taken back", helper.core.moveTask(AGENTS, display))
-        takenBack.countDown()
-        reader.finish()
+        beside(reader, takenBack) {
+            reader.start()
+            assertTrue("the reader took its list", listTaken.await(WAIT_S, TimeUnit.SECONDS))
+            // The reader has its own copy of the list, as a parcel is on a device; the system's goes on.
+            atm.tasks[0] = CapabilityHarness.task(AGENTS, TaskRow.MAIN_DISPLAY, NEWS)
+            assertTrue("taken back", helper.core.moveTask(AGENTS, display))
+            takenBack.countDown()
+        }
         assertEquals("the reader went on after the take-back", listOf(true), waited)
         atm.moved.clear()
 
@@ -92,9 +141,9 @@ class TaskReturnRaceTest {
         val listTaken = CountDownLatch(1)
         val takenBack = CountDownLatch(1)
         val waited = Collections.synchronizedList(mutableListOf<Boolean>())
-        val reader = Thread({ helper.capabilities.tasks.topTask(TaskRow.MAIN_DISPLAY) }, "reader")
+        val reader = Peer("reader") { helper.capabilities.tasks.topTask(TaskRow.MAIN_DISPLAY) }
         atm.afterRead = {
-            if (Thread.currentThread() === reader) {
+            if (reader.isCurrent) {
                 listTaken.countDown()
                 waited += takenBack.await(WAIT_S, TimeUnit.SECONDS)
             }
@@ -109,9 +158,10 @@ class TaskReturnRaceTest {
                 atm.tasks[0] = CapabilityHarness.task(AGENTS, TaskRow.MAIN_DISPLAY, NEWS)
             }
         }
-        assertTrue("taken back", helper.core.moveTask(AGENTS, display))
-        takenBack.countDown()
-        reader.finish()
+        beside(reader, takenBack) {
+            assertTrue("taken back", helper.core.moveTask(AGENTS, display))
+            takenBack.countDown()
+        }
         assertEquals("the reader went on after the take-back", listOf(true), waited)
         atm.moved.clear()
 
@@ -247,12 +297,13 @@ class TaskReturnRaceTest {
             releasing.countDown()
             waited += readDone.await(WAIT_S, TimeUnit.SECONDS)
         }
-        val releaser = Thread({ release(display) }, "releaser")
-        releaser.start()
-        assertTrue("the release began", releasing.await(WAIT_S, TimeUnit.SECONDS))
-        read()
-        readDone.countDown()
-        releaser.finish()
+        val releaser = Peer("releaser") { release(display) }
+        beside(releaser, readDone) {
+            releaser.start()
+            assertTrue("the release began", releasing.await(WAIT_S, TimeUnit.SECONDS))
+            read()
+            readDone.countDown()
+        }
         assertEquals("the release went on after the read", listOf(true), waited)
         assertEquals("its release failed, so it waits for cleanup", listOf(display), helper.releaseAttempts)
         helper.onRelease = {}
@@ -268,6 +319,7 @@ class TaskReturnRaceTest {
         const val USERS = 40
         const val AGENTS = 50
         const val WAIT_S = 5L
+        const val TOTAL_S = 30L
         val CLOCK = ComponentName("com.clock", "com.clock.Main")
         val NEWS = ComponentName("com.news", "com.news.Main")
     }

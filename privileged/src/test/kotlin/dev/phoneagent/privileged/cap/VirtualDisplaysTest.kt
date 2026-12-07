@@ -44,11 +44,13 @@ class VirtualDisplaysTest {
         assertEquals("the failure does not stop the others", 2, displays.releaseAll())
         assertEquals("none is usable", emptySet<Int>(), displays.ids())
         assertEquals("the failed one waits for cleanup", setOf(second), displays.pendingCleanup)
+        assertEquals("only the failed one is still held", setOf(second), displays.held)
         assertFalse(displays.owns(first) || displays.owns(second) || displays.owns(third))
 
         failing.clear()
         assertEquals(1, displays.releaseAll())
         assertEquals(emptySet<Int>(), displays.pendingCleanup)
+        assertEquals(emptySet<Int>(), displays.held)
     }
 
     @Test
@@ -59,10 +61,12 @@ class VirtualDisplaysTest {
         assertFalse("the app asked for its release; it is no longer usable", displays.owns(id))
         assertEquals(null, displays.sizeOf(id))
         assertEquals("releaseAll retries it", setOf(id), displays.pendingCleanup)
+        assertEquals("held until it is released", setOf(id), displays.held)
 
         failing.clear()
         assertEquals(1, displays.releaseAll())
         assertEquals(emptySet<Int>(), displays.pendingCleanup)
+        assertEquals(emptySet<Int>(), displays.held)
     }
 
     @Test
