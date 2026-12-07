@@ -32,11 +32,11 @@ private fun <T> released(
 
 /**
  * Runs the steps of a `releaseAll` in order, each on its own: a step that throws a
- * RuntimeException is logged and the later steps still run. Returns `name count` for every step,
- * or `name failed (exception)` for one that threw.
+ * RuntimeException is logged and the later steps still run. Returns `name result` for every step
+ * (a count, or what the step says it did), or `name failed (exception)` for one that threw.
  */
 @Suppress("TooGenericExceptionCaught") // One kind of resource failing must not keep the others held.
-internal fun releaseSteps(vararg steps: Pair<String, () -> Int>): String =
+internal fun releaseSteps(vararg steps: Pair<String, () -> Any>): String =
     steps.joinToString(", ") { (name, step) ->
         try {
             "$name ${step()}"

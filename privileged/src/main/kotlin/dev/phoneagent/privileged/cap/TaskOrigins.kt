@@ -35,6 +35,11 @@ internal class TaskOrigins(
         synchronized(lock) { outside -= taskId }
     }
 
+    /** Forgets every task; used by `releaseAll`, which releases every agent display first. */
+    fun clear() {
+        synchronized(lock) { outside.clear() }
+    }
+
     /** Whether a read saw [taskId] off the agent's displays. */
     fun cameFromElsewhere(taskId: Int): Boolean = synchronized(lock) { taskId in outside }
 }

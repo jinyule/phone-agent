@@ -215,6 +215,94 @@ class TaskReturnTest {
         assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
     }
 
+    @Test
+    fun releaseAllReturnsTheTasksOfEveryDisplayFirstAndSaysHowMany() {
+        val display = helper.display()
+        val other = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(SECOND, TaskRow.MAIN_DISPLAY, MAIL)
+        atm.tasks += CapabilityHarness.task(AGENTS, other, NEWS)
+        read()
+        systemMoves(USERS, display)
+        systemMoves(SECOND, other)
+        val releasesBeforeTheMoves = mutableListOf<Int>()
+        atm.onMove = { taskId, _ ->
+            releasesBeforeTheMoves += helper.releaseAttempts.size
+            check(taskId != SECOND) { "task $taskId is gone" }
+        }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertEquals("moved while the displays were still there", listOf(0, 0), releasesBeforeTheMoves)
+        assertEquals(setOf(display, other), helper.releaseAttempts.toSet())
+        assertTrue(summary, "tasks returned to the main screen 1, failed 1, displays released 2" in summary)
+    }
+
+    @Test
+    fun releaseAllReturnsTheTasksOfADisplayWaitingForCleanup() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        atm.onMove = { taskId, _ -> error("task $taskId cannot move now") }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+        helper.releaseFails = true
+        helper.core.releaseDisplay(display)
+        assertEquals("its release failed, so it waits for cleanup", listOf(display), helper.releaseAttempts)
+        atm.onMove = { _, _ -> }
+        helper.releaseFails = false
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertTrue(summary, "tasks returned to the main screen 1, failed 0, displays released 1" in summary)
+    }
+
+    @Test
+    fun theAgentsTaskOnADisplayWaitingForCleanupIsNotSeenAsElsewhere() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        helper.releaseFails = true
+        helper.core.releaseDisplay(display)
+        read()
+        helper.releaseFails = false
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
+        assertEquals(listOf(display, display), helper.releaseAttempts)
+    }
+
+    @Test
+    fun releaseAllSaysSoWhenTheTaskListCannotBeRead() {
+        helper.display()
+        atm.tornReads = 1
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertTrue(
+            summary,
+            "tasks returned to the main screen none, the task list is unreadable, displays released 1" in summary,
+        )
+    }
+
+    @Test
+    fun releaseAllForgetsWhereTasksWereSeen() {
+        helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        helper.capabilities.releaseAll()
+        atm.tasks.clear()
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, display, CLOCK)
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {

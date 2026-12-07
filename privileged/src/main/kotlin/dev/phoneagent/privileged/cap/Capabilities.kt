@@ -90,7 +90,8 @@ internal interface Capabilities {
     fun probe(): Bundle
 
     /**
-     * Undoes everything held for the app: mutes, displays, task ownership. Every kind and every
+     * Undoes everything held for the app: mutes, displays (after returning to the main screen the
+     * tasks on them that were seen elsewhere), task ownership. Every kind and every
      * resource within it is released on its own: a failure is logged, the rest still go, and the
      * resource that failed is kept for the next call. Returns what was released. Never throws.
      */
@@ -323,8 +324,14 @@ internal class AndroidCapabilities(
     override fun releaseAll(): String =
         releaseSteps(
             "mutes restored" to ops::unmuteAll,
+            "tasks returned to the main screen" to {
+                returnToMain(virtualDisplays.held) ?: "none, the task list is unreadable"
+            },
             "displays released" to virtualDisplays::releaseAll,
-            "tasks forgotten" to ownership::clear,
+            "tasks forgotten" to {
+                origins.clear()
+                ownership.clear()
+            },
         )
 
     override fun beginShutdown() {
