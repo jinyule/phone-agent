@@ -164,7 +164,9 @@ internal class AndroidCapabilities(
             ): Int = virtualDisplays.create(surface, width, height, dpi)
 
             override fun releaseDisplay(displayId: Int) {
-                returnToMain(setOf(displayId))
+                // Only a display the helper holds, usable or waiting for cleanup, has its tasks returned:
+                // the main screen and other displays are not released, so their tasks stay where they are.
+                if (displayId in virtualDisplays.held) returnToMain(setOf(displayId))
                 virtualDisplays.release(displayId)
             }
         }

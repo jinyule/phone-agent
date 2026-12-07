@@ -414,6 +414,47 @@ class TaskReturnTest {
         assertEquals(emptyList<List<String>>(), checkNotNull(atm.organizer).applied)
     }
 
+    @Test
+    fun releasingTheMainScreenLeavesItsTasksAlone() {
+        helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(SECOND, TaskRow.MAIN_DISPLAY, MAIL)
+        withToken(USERS)
+        read()
+        // The system refuses a move to the display a task is on, so each one would fall back to am.
+        atm.onMove = { taskId, displayId ->
+            require(displayId != TaskRow.MAIN_DISPLAY) { "task $taskId is on its display already" }
+        }
+        helper.commands.answer = { CommandResult(1, "Error") }
+
+        assertNothingDoneByTheReleaseOf(TaskRow.MAIN_DISPLAY)
+    }
+
+    @Test
+    fun releasingAnotherDisplayLeavesItsTasksThere() {
+        helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, FOREIGN, CLOCK)
+        withToken(USERS)
+        read()
+
+        assertNothingDoneByTheReleaseOf(FOREIGN)
+    }
+
+    /** Releases [displayId], not the helper's, and checks it read, moved, reordered and released nothing. */
+    private fun assertNothingDoneByTheReleaseOf(displayId: Int) {
+        val reads = atm.reads
+        ShadowLog.clear()
+
+        helper.core.releaseDisplay(displayId)
+
+        assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
+        assertEquals("no am fallback", emptyList<List<String>>(), helper.commands.of("am"))
+        assertEquals(emptyList<List<String>>(), checkNotNull(atm.organizer).applied)
+        assertEquals("the task list was not read", reads, atm.reads)
+        assertEquals(emptyList<Int>(), helper.releaseAttempts)
+        assertTrue(logged("releaseDisplay($displayId): not ours"))
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {
