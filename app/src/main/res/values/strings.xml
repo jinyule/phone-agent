@@ -178,7 +178,7 @@
     <string name="chat_model_retrying">The model request failed; retrying…</string>
     <string name="model_failed_hint_key">Check the model\'s key in the model settings, then start a new task.</string>
     <string name="model_failed_hint_other_model">Choose another model in the model settings, then start a new task.</string>
-    <string name="model_failed_hint_quota">Check the quota with the provider, then send a message to continue; or choose another model in the model settings and start a new task.</string>
+    <string name="model_failed_hint_quota">Check the quota with the provider, then send a message to continue once it is available again; or choose another model in the model settings and start a new task.</string>
     <string name="model_failed_hint_later">Send a message later to continue.</string>
     <string name="model_failed_hint_network">Check the network, then send a message to continue. If the model\'s address is wrong, fix it in the model settings and start a new task.</string>
     <string name="model_failed_hint_too_long">Start a new task; to avoid this, choose a model with a larger context window in the model settings first.</string>

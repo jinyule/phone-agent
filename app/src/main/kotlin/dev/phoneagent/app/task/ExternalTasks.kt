@@ -114,4 +114,13 @@ internal enum class TaskOrigin {
      * the phone's model, which the computer follows.
      */
     RUN,
+    ;
+
+    /**
+     * Whether the chat's commands go into a task of this origin: only into the user's own. A
+     * command to a task the computer opened stops the computer's work and starts a new task
+     * ([TaskController.send]); an answer to the task's question is not a command.
+     */
+    val takesCommands: Boolean
+        get() = this == CHAT
 }

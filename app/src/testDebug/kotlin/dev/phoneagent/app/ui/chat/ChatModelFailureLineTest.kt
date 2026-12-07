@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // runCurrent
+
 package dev.phoneagent.app.ui.chat
 
 import android.content.Context
@@ -19,12 +21,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.ChatState
+import dev.phoneagent.app.task.FakeExternal
+import dev.phoneagent.app.task.FakeTask
+import dev.phoneagent.app.task.TaskController
+import dev.phoneagent.app.task.TaskOptions
+import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -34,15 +42,23 @@ import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.StepEnded
+import dev.phoneagent.core.session.StepOutcome
 import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.Locale
+import kotlin.time.Duration.Companion.seconds
 import dev.phoneagent.app.ui.settings.kindText as errorKindText
 
 /** What the chat says of a turn a failed model request ended. */
@@ -56,13 +72,15 @@ class ChatModelFailureLineTest {
 
     private fun text(id: Int): String = context.getString(id)
 
-    /** A task whose last turn failed with [kind], its display lost if [lost]. */
+    /** A task opened by [origin] whose last turn failed with [kind], its display lost if [lost]. */
     private fun failed(
         kind: ModelErrorKind,
         lost: Boolean = false,
+        origin: TaskOrigin = TaskOrigin.CHAT,
     ) = TaskView(
         chat = ChatState(entries = listOf(ChatEntry.ModelFailed(kind)), phase = Phase.Idle),
         displayLost = lost,
+        origin = origin,
     )
 
     private fun shown(text: String): Boolean = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -178,6 +196,77 @@ class ChatModelFailureLineTest {
 
         assertEquals(emptyList<String>(), wrong)
     }
+
+    /**
+     * A command to a task a computer opened, or started with a command of its own, stops the
+     * computer's work and starts a new task (the composer says so): its failures do not say to send
+     * a message to continue either, its display kept; the user's own task's do.
+     */
+    @Test
+    fun aFailureOfATaskTheComputerOpenedDoesNotSayToContinue() {
+        var view by mutableStateOf(failed(ModelErrorKind.AUTH))
+        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
+
+        val wrong =
+            TaskOrigin.entries.flatMap { origin ->
+                ModelErrorKind.entries.mapNotNull { kind ->
+                    val (going, ended, _) = expectedHints.getValue(kind)
+                    view = failed(kind, origin = origin)
+                    compose.waitForIdle()
+                    val continues = origin == TaskOrigin.CHAT
+                    val hint = if (continues) going else ended
+                    val said = listOf(hint?.let { shown(text(it)) }, shown(text(going)))
+                    val expected = listOf(hint?.let { true }, continues || going == ended)
+                    if (said == expected) null else "$kind $origin: $said"
+                }
+            }
+
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    /**
+     * A task the computer started with a command fails on the quota, its display kept: the card does
+     * not say to send a message once the quota is back, since that message stops the task and
+     * starts a new one.
+     */
+    @Test
+    fun theQuotaFailureOfATaskTheComputerStartedSaysToStartANewTask() =
+        runTest(timeout = 15.seconds) {
+            val computer = FakeTask(id = TaskId("computer-run"))
+            val phone = FakeTask(id = TaskId("phone-task"))
+            val tasks =
+                TaskController(backgroundScope) { _, options ->
+                    if (options == TaskOptions()) phone.started else computer.started
+                }
+            tasks.serve(FakeExternal())
+            runCurrent()
+            val started = async { tasks.run("first", TaskOptions(unattended = true)) }
+            runCurrent()
+            started.await()
+            computer.append(TurnStarted(1))
+            computer.append(command("first"))
+            computer.append(StepStarted(1, 1))
+            computer.append(AssistantAttempt(1, ModelErrorKind.QUOTA_EXCEEDED, "quota exceeded"))
+            computer.append(StepEnded(1, 1, StepOutcome.FAILED))
+            computer.append(TurnEnded(1, TurnEndReason.FAILED))
+            computer.run.phase.value = Phase.Idle
+            runCurrent()
+            val failed = tasks.view.value
+            compose.setContent { MaterialTheme { ChatScreen(failed, actions, actions::openModels) } }
+
+            assertEquals(listOf(TaskOrigin.RUN, false), listOf(failed.origin, failed.displayLost))
+            compose.onNodeWithText(text(R.string.model_failed_hint_quota_short)).assertExists()
+            compose.onNodeWithText(text(R.string.model_failed_hint_quota)).assertDoesNotExist()
+            compose.onNodeWithText(text(R.string.chat_computer_hint)).assertExists()
+            tasks.send("after the quota is back")
+            runCurrent()
+            computer.run.phase.value = Phase.Stopped(StopCause.USER)
+            runCurrent()
+            assertEquals(listOf(StopCause.USER), computer.run.stops)
+            assertEquals(listOf("first"), computer.run.followups)
+            assertEquals(listOf("after the quota is back"), phone.run.followups)
+            assertEquals(TaskId("phone-task"), tasks.view.value.task)
+        }
 
     /** A task keeps the model it started with: every hint that leads to the settings ends with a new task. */
     @Test

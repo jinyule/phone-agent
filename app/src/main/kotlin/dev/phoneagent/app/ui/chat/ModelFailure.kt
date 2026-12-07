@@ -44,9 +44,10 @@ internal fun ModelFailure(
 
 /**
  * What the user can do after a model request failed with [kind], `null` for nothing to say. When
- * the task [continues], a failure that waiting or the network may fix says to send a message to
- * continue; otherwise (its agent display was lost: the problem shown says that the next message
- * starts a new task) the hint leaves that out ([endedHint]).
+ * the task [continues] (the next command goes into it, `TaskView.takesCommands`), a failure that
+ * waiting or the network may fix says to send a message to continue; otherwise (the computer opened
+ * the task, or its agent display was lost: the composer's hint or the problem shown says that the
+ * next message starts a new task) the hint leaves that out ([endedHint]).
  */
 @StringRes
 internal fun failureHintText(
@@ -73,8 +74,8 @@ private fun failureHint(kind: ModelErrorKind): Int =
     }
 
 /**
- * [hint] without sending a message to continue, for a task that cannot go on: `null` for a hint
- * that says nothing else.
+ * [hint] without sending a message to continue, for a task the next message does not go into:
+ * `null` for a hint that says nothing else.
  */
 @StringRes
 private fun endedHint(

@@ -39,8 +39,9 @@ internal fun kindText(kind: HandoffKind): Int =
     }
 
 /**
- * Why a run stopped; when the task [continues], each also says that the next message continues it
- * (not for a task whose agent display was lost: the problem shown says what the next message does).
+ * Why a run stopped; when the task [continues] (the next command goes into it,
+ * `TaskView.takesCommands`), each also says that the next message continues it. Otherwise the
+ * composer's hint or the problem shown says what the next message does.
  */
 @StringRes
 internal fun stopText(

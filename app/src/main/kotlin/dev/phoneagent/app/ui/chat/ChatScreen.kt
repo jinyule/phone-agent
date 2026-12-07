@@ -49,10 +49,11 @@ import dev.phoneagent.core.ports.ConfirmCard
  * above the status; a task on the main display says so at the top. Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
- * Once the task's agent display is lost ([TaskView.displayLost]), its stops say only why and its
- * model failures do not say to send a message to continue, also after another problem is shown or
- * while the next message is on its way: the problem of the loss says that the next message starts
- * a new task.
+ * Once a command would not go into the task ([TaskView.takesCommands]), its stops say only why and
+ * its model failures do not say to send a message to continue: for a task the computer opened the
+ * composer's hint says that a command starts a new task; once the task's agent display is lost the
+ * problem of the loss says so, also after another problem is shown or while the next message is on
+ * its way.
  */
 @Composable
 internal fun ChatScreen(
@@ -65,7 +66,7 @@ internal fun ChatScreen(
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         view.mainDisplay?.let { MainBanner(it) }
         val entries = chat?.entries.orEmpty()
-        val continues = !view.displayLost
+        val continues = view.takesCommands
         val list = rememberLazyListState()
         LaunchedEffect(entries.size) { if (entries.isNotEmpty()) list.animateScrollToItem(entries.lastIndex) }
         LazyColumn(
@@ -308,7 +309,7 @@ private fun Composer(
         when {
             view.origin == TaskOrigin.COMPUTER -> R.string.chat_computer_hint
             answering -> R.string.chat_answer_hint
-            view.origin == TaskOrigin.RUN -> R.string.chat_computer_hint
+            !view.origin.takesCommands -> R.string.chat_computer_hint
             else -> R.string.chat_input_hint
         }
     Row(
