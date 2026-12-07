@@ -222,6 +222,21 @@ class TaskReturnTest {
     }
 
     @Test
+    fun aTaskTheHelperMovesToTheMainScreenFromElsewhereStaysKnownAsSeenElsewhere() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        systemMoves(AGENTS, FOREIGN)
+        assertTrue("moved to the main screen from another display", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        systemMoves(AGENTS, display)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(AGENTS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
     fun aTaskMovedBetweenTheAgentsDisplaysStaysKnownAsSeenElsewhere() {
         val display = helper.display()
         val other = helper.display()
