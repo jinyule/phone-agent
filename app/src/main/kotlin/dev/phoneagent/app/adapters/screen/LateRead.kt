@@ -8,22 +8,25 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
 import kotlin.time.TimeMark
 
 /**
  * Where the second read of a late phase ([lateRead]) is made: in the port's own scope, not in the
  * action's, so the action can stop waiting for it (at its deadline, or when it is stopped) without
- * waiting for a blocking accessibility call to return. A read given up is cancelled, ends at its
- * next suspension or once its blocking call returns, and what it found is dropped. At most one read
- * runs here at a time: while one given up has not ended, no other is started ([unavailable]).
- * [close] cancels the scope; a read in it then ends the same way, and none is started any more.
+ * waiting for a blocking accessibility call to return. At most one read runs here at a time: its
+ * place is taken by the caller before the read is started and given back once the read ended,
+ * however it ended (it returned or threw, or was cancelled, before it ran too); while it is taken,
+ * no other read is started ([unavailable]). A read given up is cancelled, ends at its next
+ * suspension or once its blocking call returns, and what it found is dropped. [close] cancels the
+ * scope; a read in it then ends the same way, and none is started any more.
  *
  * @param io dispatcher of the blocking calls ([AndroidScreen.Options.io]).
  */
@@ -31,7 +34,7 @@ internal class LateReads(
     io: CoroutineDispatcher,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + io)
-    private val running = AtomicInteger()
+    private val running = AtomicBoolean()
 
     /** Whether [close] was called. */
     val closed: Boolean get() = !scope.isActive
@@ -44,33 +47,31 @@ internal class LateReads(
         get() =
             when {
                 closed -> "the port is closed"
-                running.get() > 0 -> "an abandoned read is still running"
+                running.get() -> "an abandoned read is still running"
                 else -> null
             }
 
     /**
-     * What [capture], made in the port's scope, found. A caller that stops waiting (cancelled,
-     * its timeout) cancels it and does not wait for it to end; what it throws in time is thrown here.
+     * What [capture], made in the port's scope, found; `null` when no read was started, as one has
+     * not ended. The place is taken here, before the read is started. A caller that stops waiting
+     * (cancelled, its timeout) cancels the read and does not wait for it to end; what it throws in
+     * time is thrown here.
      */
-    suspend fun captured(capture: suspend () -> Capture): Capture {
-        val reading = start(capture)
+    suspend fun captured(capture: suspend () -> Capture): Capture? {
+        if (!running.compareAndSet(false, true)) return null
+        val reading =
+            scope.async {
+                // Cancelled after it began to run, before the read: no blocking call is made.
+                ensureActive()
+                capture()
+            }
+        reading.invokeOnCompletion { running.set(false) }
         try {
             return reading.await()
         } finally {
             reading.cancel()
         }
     }
-
-    /** [capture] in the port's scope, counted while it runs, however it ends. */
-    private fun start(capture: suspend () -> Capture): Deferred<Capture> =
-        scope.async {
-            running.incrementAndGet()
-            try {
-                capture()
-            } finally {
-                running.decrementAndGet()
-            }
-        }
 
     /** Cancels the reads of this port; called once the port's last call returned. */
     override fun close() {
@@ -147,14 +148,7 @@ internal suspend fun lateRead(
     val unavailable = reads.unavailable
     val skipped = unavailable != null || left < firstTook
     var windowCame = false
-    val second =
-        if (skipped) {
-            null
-        } else {
-            withTimeoutOrNull(left) {
-                if (steps.awaitWindow { windowCame = true }) steps.register(reads.captured(steps.capture)) else null
-            }
-        }
+    val second = if (skipped) null else secondRead(left, reads, steps) { windowCame = true }
     val said =
         when {
             unavailable != null -> {
@@ -189,6 +183,22 @@ internal suspend fun lateRead(
         else -> ReadAfter(first)
     }
 }
+
+/**
+ * The second read of [lateRead], within [left]: once a window came ([LateSteps.awaitWindow], which
+ * calls [onWindow]) and the display settled, captured in [reads] and registered; `null` when no
+ * window came or [left] ran out first.
+ */
+private suspend fun secondRead(
+    left: Duration,
+    reads: LateReads,
+    steps: LateSteps,
+    onWindow: () -> Unit,
+): ScreenSnapshot? =
+    withTimeoutOrNull(left) {
+        val found = if (steps.awaitWindow(onWindow)) reads.captured(steps.capture) else null
+        found?.let { steps.register(it) }
+    }
 
 /** The screen an action reports as after it, with what its outcome notes about that read. */
 internal class ReadAfter(
