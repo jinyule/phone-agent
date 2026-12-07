@@ -29,10 +29,9 @@ import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * How a take-back of [HelperSurfaces] fails (design C5, C8; WP14 r1 B-B1): a
- * ScreenUnavailableException only when the app stays on the main display, a plain IOException when
- * where it is is unknown; once the helper moved it back, its packages are muted again however the
- * wait for it ends. The ticket is spent either way.
+ * How a take-back of [HelperSurfaces] fails: a ScreenUnavailableException only when the app stays
+ * on the main display, a plain IOException when where it is is unknown; once the helper moved it
+ * back, its packages are muted again however the wait for it ends. The ticket is spent either way.
  */
 @RunWith(AndroidJUnit4::class)
 class TakeBackTest {
@@ -186,7 +185,7 @@ class TakeBackTest {
             val surfaces = surfaces()
             val (display, ticket) = handedOver(surfaces)
             // The helper moves task 77 back and answers true; another task of the app (88, a dialog
-            // in its own task) is on top of the agent display (review probe P1).
+            // in its own task) is on top of the agent display.
             helper.move = { taskId, displayId ->
                 helper.top.entries.removeIf { it.value == taskId }
                 helper.top[displayId] = 88
@@ -260,8 +259,8 @@ class TakeBackTest {
         }
 
     /**
-     * A take-back whose caller, on [io] or not, is cancelled while the helper moves the app back
-     * (WP14 r2 S1): what is on top of the agent display then, and whether the app is muted again.
+     * A take-back whose caller, on [io] or not, is cancelled while the helper moves the app back:
+     * what is on top of the agent display then, and whether the app is muted again.
      */
     private suspend fun TestScope.cancelledWhileTheHelperMovesIt(callerOnIo: Boolean): String {
         val io = StandardTestDispatcher(testScheduler)
@@ -325,7 +324,7 @@ class TakeBackTest {
     fun aTakeBackDuringWhichTheHelperChangesIsNotUnavailableAndDoesNotReturn() =
         runTest {
             // The display goes with the old helper: a return would say the app is on it, an SUE
-            // that it stays with the user. Neither is known (WP14 r2 B).
+            // that it stays with the user. Neither is known.
             val atTheRemute = takeBackWhileTheHelperChanges({ "setAudioMuted com.mail true" }, destroyed = true)
             val onceOnTop = takeBackWhileTheHelperChanges({ "topTask $it" }, destroyed = false)
 
@@ -338,7 +337,7 @@ class TakeBackTest {
     @Test
     fun aHelperThatChangedIsNotAskedToMuteAgain() =
         runTest {
-            // Retired, it restores its mutes and exits; one it sets after the restore stays (WP14 r2 B-a).
+            // Retired, it restores its mutes and exits; one it sets after the restore stays.
             val duringTheMove = takeBackWhileTheHelperChanges({ "moveTask 77 $it" }, destroyed = false)
             val onceOnTop = takeBackWhileTheHelperChanges({ "topTask $it" }, destroyed = false)
 

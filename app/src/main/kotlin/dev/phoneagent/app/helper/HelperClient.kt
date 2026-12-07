@@ -55,8 +55,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * resumes.
  *
  * Listeners and `onLaunchNeeded` may run inside that lock. They must not wait for another handoff
- * (in-app launches, WP13, start the helper asynchronously): one they wait for on another thread
- * would deadlock, and one they start on their own thread fails with [IllegalStateException].
+ * (in-app launches start the helper asynchronously): one they wait for on another thread would
+ * deadlock, and one they start on their own thread fails with [IllegalStateException].
  * [forgetHelpers] called from any of them, for any change, fails the same way, and waiting for it
  * on another thread would deadlock too.
  *

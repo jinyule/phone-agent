@@ -255,7 +255,7 @@ class AndroidScreenTest {
     @Test
     fun aLabelThatAppearsOutsideListsGivesTheWindowNewRefsNoEarlierElementHad() =
         runTest {
-            // Fix list r3 B1 rule 1: the window's labels outside lists are what tells its controls apart.
+            // The window's labels outside lists are what tell its controls apart.
             show(button("OK", Rect(0, 1000, 500, 1100)), button("Cancel", Rect(500, 1000, 1000, 1100)))
             val screen = screen()
             val first = screen.snapshot()
@@ -405,7 +405,7 @@ class AndroidScreenTest {
     @Test
     fun onTheAgentDisplayPointsAreTappedThroughTheHelperThere() =
         runTest {
-            // WP14 D2: no accessibility gesture on the agent display, only the helper's injection.
+            // Touches on the agent display go through the helper's injection.
             show(button("OK", Rect(0, 1000, 500, 1100)), displayId = 5)
             host.sizes = mapOf(5 to Size(GEOMETRY.width, GEOMETRY.height))
             val injected = ArrayList<Pair<Int, Stroke>>()
@@ -603,7 +603,8 @@ class AndroidScreenTest {
     @Test
     fun aColdLaunchSaysItsProcessWasNotRestarted() =
         runTest {
-            // Fix list r1 S6: M1 only clears the task; killing the process waits for the helper (M2).
+            // A cold start on the main display clears the task. Restarting the process requires the
+            // helper.
             show(button("Home", Rect(0, 0, 500, 100)), pkg = "com.launcher")
 
             val outcome = screen().launch(LaunchTarget.App("com.mail", cold = true))
@@ -735,9 +736,9 @@ class AndroidScreenTest {
     @Test
     fun aCancelledActionIsPassedOnRatherThanGivenAnOutcome() =
         runTest {
-            // ScreenPort.act (WP01, fix list r4 rebase follow-up 3): how a cancelled action ended is
-            // the caller's to record (CANCELLED, TIMEOUT, or OUTCOME_UNKNOWN by repair); the port
-            // passes the cancellation on, even after the tap reached the device.
+            // ScreenPort.act: how a cancelled action ended is the caller's to record (CANCELLED,
+            // TIMEOUT, or OUTCOME_UNKNOWN by repair); the port passes the cancellation on, even
+            // after the tap reached the device.
             val ok = button("OK", Rect(0, 1000, 500, 1100))
             show(ok)
             val screen = screen()
@@ -760,8 +761,8 @@ class AndroidScreenTest {
     @Test
     fun aFrameAskedForWithMarksSaysItHasNone() =
         runTest {
-            // ScreenPort.frame (WP01, fix list r4 rebase follow-up 3): boxes that cannot be placed are
-            // left out and the frame says som = false. This port draws none before M3.
+            // ScreenPort.frame: boxes that cannot be placed are left out and the frame says som =
+            // false. This port draws none before M3.
             host.shot = Screenshot.Captured(Bitmap.createBitmap(500, 1000, Bitmap.Config.ARGB_8888))
             val screen = screen()
             assertEquals("no snapshot yet", false, screen.frame(som = true)!!.som)

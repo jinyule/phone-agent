@@ -126,7 +126,7 @@ class HelperSurfacesTest {
     @Test
     fun releaseAlsoUnmutesAForgottenPackageWhoseUnmuteTheHelperRefused() =
         runTest {
-            // WP14 r3 N-1: the display is released, not lost, so nothing else reports or retries it.
+            // The display is released, not lost, so nothing else reports or retries it.
             val surfaces = surfaces()
             connected()
             surfaces.ready(task)
@@ -221,8 +221,8 @@ class HelperSurfacesTest {
     @Test
     fun theSpillLedgerOfADisplayDoesNotOutliveItsHelper() =
         runTest {
-            // WP14 C r3: the ledger keeps the arrivals judged by the helper's numbers, which a new
-            // helper starts again from 0. It is part of the display, which goes with its helper.
+            // The ledger keeps the arrivals judged by the helper's numbers, which a new helper
+            // starts again from 0. It is part of the display, which goes with its helper.
             val surfaces = surfaces()
             connected()
             surfaces.ready(task)
@@ -260,7 +260,7 @@ class HelperSurfacesTest {
     @Test
     fun theMutesOfDisplaysLostWithTheirHelperAreKnownUntilAHelperStartsAgain() =
         runTest {
-            // WP14 r1 B-S6: a helper that is gone may leave its mutes set until a helper starts again.
+            // A helper that is gone may leave its mutes set until a helper starts again.
             val surfaces = surfaces(SurfaceConfig(maxDisplays = 2))
             connected()
             surfaces.ready(task)
@@ -316,8 +316,8 @@ class HelperSurfacesTest {
     @Test
     fun aLostDisplayReportsEveryPackageNotConfirmedUnmuted() =
         runTest {
-            // WP14 r2 S4: one unmuted for the handoff is not reported; one whose unmute the helper
-            // refused or did not answer is, though forgotten.
+            // One unmuted for the handoff is not reported; one whose unmute the helper refused or
+            // did not answer is, though forgotten.
             val refused: FakeHelperCore.() -> Unit = {
                 muteAnswer = { _, muted -> if (muted) MuteAnswer.DONE else MuteAnswer.UNCERTAIN }
             }
@@ -348,8 +348,8 @@ class HelperSurfacesTest {
     @Test
     fun aMuteTheHelperDidNotAnswerIsReportedOnceTheDisplayIsLost() =
         runTest {
-            // WP14 r3 S-2: a helper that died in the call may have muted it, and one that was killed
-            // does not restore it.
+            // A helper that died in the call may have muted it, and one that was killed does not
+            // restore it.
             val source = FakeSource()
             val helper = FakeHelperCore(pid = 300)
             val surfaces = helperSurfaces(source, FakeDevice(), SurfaceConfig(), StandardTestDispatcher(testScheduler))
@@ -490,8 +490,8 @@ class HelperSurfacesTest {
     @Test
     fun aCallerOffIoCancelledDuringTheMoveDropsTheHandoff() =
         runTest {
-            // WP14 r3 S-1: its ticket goes as withContext ends; the app is with the user, its mutes
-            // lifted, as if the user had opened it on the main display.
+            // Its ticket goes as withContext ends; the app is with the user, its mutes lifted, as
+            // if the user had opened it on the main display.
             val (surfaces, display, got) = cancelledDuringTheMove(callerOnIo = false)
             val onMain = helper.top[0]
             val handed = surfaces.displayOf(task)?.handed
@@ -625,7 +625,7 @@ class HelperSurfacesTest {
             assertEquals(display, surfaces.takeBack(ticket))
         }
 
-    // Configuration and shape (design §3.5)
+    // Configuration and shape
 
     @Test
     fun theAgentDisplayIsPortraitTheSameSizeInDpAndAtMostTheWidthAllowed() {

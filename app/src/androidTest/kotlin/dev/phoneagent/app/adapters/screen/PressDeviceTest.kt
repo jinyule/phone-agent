@@ -35,21 +35,22 @@ import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Presses by ref on [PressActivity] on the main display (fix list fwd S1): which element a press
- * goes to through a wrapper, at both details, short and long; that a press the screen gives to
- * another element since the plan is stale (MOVED) and touches nothing; and that a press the
- * element refuses is not made up for with a touch. Also touches at a point, a press by ref that no
- * element takes (a touch at the center of the text) and a tap at the text's center: made when
- * nothing came over the point since the plan, stale (MOVED) and not made when a popup window did,
- * whether it holds a button or a view that takes no click; and a tap at a point on the soft
- * keyboard, never made. Every count of the page is read back once the page is at rest, so a click
- * or touch made late would show; the gestures asked of the accessibility service are counted too,
- * at the boundary they are dispatched through, so a touch that changes nothing on the page (a key
- * that types nothing, a lone DOWN) shows there.
+ * Presses by ref on [PressActivity] on the main display: which element a press goes to through a
+ * wrapper, at both details, short and long; that a press the screen gives to another element since
+ * the plan is stale (MOVED) and touches nothing; and that a press the element refuses is not made
+ * up for with a touch. Also touches at a point, a press by ref that no element takes (a touch at
+ * the center of the text) and a tap at the text's center: made when nothing came over the point
+ * since the plan, stale (MOVED) and not made when a popup window did, whether it holds a button or
+ * a view that takes no click; and a tap at a point on the soft keyboard, never made. Every count of
+ * the page is read back once the page is at rest, so a click or touch made late would show; the
+ * gestures asked of the accessibility service are counted too, at the boundary they are dispatched
+ * through, so a touch that changes nothing on the page (a key that types nothing, a lone DOWN)
+ * shows there.
  *
- * Run as [AndroidScreenDeviceTest] says, with `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`;
- * it connects and restores the accessibility service the same way. Results are logged under tag
- * `WP07`. Each table runs every cell and then fails with all the cells that went wrong.
+ * Run as [AndroidScreenDeviceTest] says, with
+ * `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`; it connects and restores the
+ * accessibility service the same way. Results go to logcat. Each table runs every cell and then
+ * fails with all the cells that went wrong.
  */
 @RunWith(AndroidJUnit4::class)
 class PressDeviceTest {

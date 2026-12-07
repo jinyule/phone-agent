@@ -26,11 +26,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * The setup's work that outlives a screen (design §10.1): what the user starts from the setup or
- * the notification runs in the process's own scope, so leaving the page cuts nothing off. One per
- * process ([of]). Making it touches no disk, as the screens make it on the main thread: the
- * setup's preferences are first read on the scope's io dispatcher, or by the first read of
- * [pairingState] or [autoSetup]'s state (the facts read them on theirs).
+ * The setup's work that outlives a screen: what the user starts from the setup or the notification
+ * runs in the process's own scope, so leaving the page cuts nothing off. One per process ([of]).
+ * Making it touches no disk, as the screens make it on the main thread: the setup's preferences are
+ * first read on the scope's io dispatcher, or by the first read of [pairingState] or [autoSetup]'s
+ * state (the facts read them on theirs).
  */
 internal class SetupCoordinator private constructor(
     app: Context,
@@ -56,15 +56,15 @@ internal class SetupCoordinator private constructor(
             paired = { HelperAutoLaunch.startIfPaired(app) },
         )
 
-    /** The pairing the user does from the setup and the notification (design §3). */
+    /** The pairing the user does from the setup and the notification. */
     val pairing: PairingFlow = PairingFlow(pairingCore, notifier, scope, config.replyBudgetMs)
 
     /** Where that pairing stands; the first read reads the setup's preferences. */
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
     /**
-     * The app's background screens, for step 7 and "probe again" (design §2.3): `null` in a build
-     * where nothing provides them. WP14 D10 gives the app's one here.
+     * The app's background screens, for step 7 and "probe again": `null` in a build where nothing
+     * provides them.
      */
     val surfaces: HelperSurfaces? = null
 
@@ -73,7 +73,7 @@ internal class SetupCoordinator private constructor(
     private val settings = AndroidSecureSettings(app.contentResolver)
     private val switch = AccessibilitySwitch(settings, app.packageName, SERVICE)::turnOn
 
-    /** The automatic steps (design §2.5), which watch the helper and the service from the start. */
+    /** The automatic steps, which watch the helper and the service from the start. */
     val autoSetup: AutoSetup =
         AutoSetup(
             note = PrefsAgreementNote(app),
@@ -158,8 +158,8 @@ private fun adbClient(app: Context): PairingClient =
     }
 
 /**
- * [PairingNote] in the setup's preferences (design §2.4), by the problem's name; a name this
- * release does not know reads as none.
+ * [PairingNote] in the setup's preferences, by the problem's name; a name this release does not
+ * know reads as none.
  */
 internal class PrefsPairingNote(
     app: Context,
@@ -184,7 +184,7 @@ internal class PrefsPairingNote(
     }
 }
 
-/** [AgreementNote] in the setup's preferences (design §2.5); none there reads as not agreed. */
+/** [AgreementNote] in the setup's preferences; none there reads as not agreed. */
 internal class PrefsAgreementNote(
     app: Context,
 ) : AgreementNote {
@@ -238,7 +238,7 @@ internal class PrefsRepairLog(
     }
 }
 
-/** The setup's own preferences (design §2.4): small, and losing them only makes the setup ask again. */
+/** The setup's own preferences: small, and losing them only makes the setup ask again. */
 internal fun setupPrefs(context: Context): SharedPreferences =
     context.applicationContext.getSharedPreferences(SETUP_PREFS, Context.MODE_PRIVATE)
 

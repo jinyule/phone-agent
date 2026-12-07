@@ -4,10 +4,10 @@
  * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
  *
  * Modified by PhoneAgent contributors: rewritten in English; only isUserTap, decide and its verdict
- * are taken (the system chooser, the picked app and the sign-in pages are not, WP14 D5); arrivals
- * are the helper's MainArrival, and an action's start, window and top task are one Watch; a task
- * started with this app is not a spill, nor the user's app in use; a spill the user opens again
- * before it is moved back is theirs (Mika's decide kept the verdict on it).
+ * are taken (the system chooser, the picked app and the sign-in pages are not); arrivals are the
+ * helper's MainArrival, and an action's start, window and top task are one Watch; a task started
+ * with this app is not a spill, nor the user's app in use; a spill the user opens again before it
+ * is moved back is theirs (Mika's decide kept the verdict on it).
  */
 package dev.phoneagent.app.adapters.screen
 
@@ -16,11 +16,11 @@ import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.privileged.ArrivalKeys
 
 /**
- * Whether an action on the agent display opened an app on the user's main display (WP14 design
- * §4.2). An app that opens another one from the background (a service, a notification's
- * trampoline, a system chooser, a hand-over to another user) lands on the main display, where the
- * system puts such starts: the agent display shows no change, and the model would try again and
- * again. What is told apart here as opened by the action is moved back to the agent display.
+ * Whether an action on the agent display opened an app on the user's main display. An app that
+ * opens another one from the background (a service, a notification's trampoline, a system chooser,
+ * a hand-over to another user) lands on the main display, where the system puts such starts: the
+ * agent display shows no change, and the model would try again and again. What is told apart here
+ * as opened by the action is moved back to the agent display.
  *
  * Only the tasks that came up on top of the main display within an action's [Watch] are judged
  * spills; this app's starts are matched with all the arrivals read ([Hand.launched]), also those

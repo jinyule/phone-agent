@@ -54,11 +54,11 @@ private fun ChatState.finished(
     )
 
 /**
- * Where the app of a hand_to_user call is after [result] (wp09-notes, WP02 r6/r8), once its
- * handoff started: an ERROR or TIMEOUT that says the screen is unknown after a lost screen
- * leaves it unknown, a stop leaves it with the user; a handoff that ended without the app taken
- * back already said so (`handoff/end` NOT_TAKEN_BACK). Every other result says nothing: the app
- * is on the agent's screen, or was never moved.
+ * Where the app of a hand_to_user call is after [result], once its handoff started: an ERROR or
+ * TIMEOUT that says the screen is unknown after a lost screen leaves it unknown, a stop leaves it
+ * with the user; a handoff that ended without the app taken back already said so (`handoff/end`
+ * NOT_TAKEN_BACK). Every other result says nothing: the app is on the agent's screen, or was never
+ * moved.
  */
 private fun ChatState.placeOf(
     step: ChatEntry.Step,

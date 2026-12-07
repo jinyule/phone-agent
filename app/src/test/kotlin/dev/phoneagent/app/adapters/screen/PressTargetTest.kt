@@ -56,13 +56,12 @@ private class ChangeCase(
 )
 
 /**
- * A press by ref goes to the element the snapshot it was planned on gives it to (fix list r4,
- * 11:1x): the element, else the nearest of its ancestors in that snapshot that takes the press, is
- * enabled and covers the element's center, which is the element the policy judges; with none, a
- * press at the center. Ancestors are the snapshot's, at its detail, not the accessibility tree's.
- * When the screen has changed so that the same rule now gives the press to another element (or
- * to one where the snapshot gave none, or the other way round), the press is stale (MOVED) and
- * nothing is pressed (fix list r7 S1).
+ * A press by ref goes to the element the snapshot it was planned on gives it to: the element, else
+ * the nearest of its ancestors in that snapshot that takes the press, is enabled and covers the
+ * element's center, which is the element the policy judges; with none, a press at the center.
+ * Ancestors are the snapshot's, at its detail, not the accessibility tree's. When the screen has
+ * changed so that the same rule now gives the press to another element (or to one where the
+ * snapshot gave none, or the other way round), the press is stale (MOVED) and nothing is pressed.
  */
 @RunWith(AndroidJUnit4::class)
 class PressTargetTest {

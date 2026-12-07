@@ -96,7 +96,7 @@ class BuiltinAdbIdentityTest {
             val paired = AdbIdentity.loadOrCreate(store, NAME).identity
             AdbPairingRecord(prefs).pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), paired.fingerprint)
             // An unknown format: the next load replaces the identity, and the process dies before
-            // BuiltinAdb.identity tells the record (Codex r2).
+            // BuiltinAdb.identity tells the record.
             file.writeBytes(byteArrayOf(2))
             assertEquals(IdentityLoad.Origin.REPLACED, AdbIdentity.loadOrCreate(store, NAME).origin)
             val next = adb()
@@ -211,7 +211,7 @@ class BuiltinAdbIdentityTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a launch while the identity file cannot be opened fails and keeps it, each time`() =
         runBlocking {
-            // B r1 K2: before, the file read as absent, and the launch wrote a new identity over it.
+            // An unreadable identity file must stay in place after a refused launch.
             val paired = AdbIdentity.loadOrCreate(store, NAME).identity
             AdbPairingRecord(prefs).pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), paired.fingerprint)
             val before = file.readBytes()

@@ -28,7 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /**
- * Debug-only WP14 B device scenarios (design §8 B, 1–8) on an agent display, one step per broadcast:
+ * Debug-only device checks on an agent display, one step per broadcast:
  *
  * ```
  * adb shell am broadcast -n dev.phoneagent/dev.phoneagent.app.debug.HelperSelfCheckReceiver \
@@ -106,9 +106,9 @@ internal object SurfaceSelfCheck {
     }
 
     /**
-     * Scenario 0, risk ★1: the capability probe, with what its window check saw (how many windows
-     * accessibility reported on the helper's probe display, after how long). Probes once per helper:
-     * a later run reports the same probe until the helper is restarted.
+     * The capability probe, with what its window check saw (how many windows accessibility reported
+     * on the helper's probe display, after how long). Probes once per helper: a later run reports
+     * the same probe until the helper is restarted.
      */
     private suspend fun probe(
         manager: HelperSurfaces,

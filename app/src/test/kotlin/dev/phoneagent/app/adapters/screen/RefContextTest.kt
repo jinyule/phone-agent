@@ -294,7 +294,8 @@ class RefContextTest {
     @Test
     fun aFlatRowInsertedOnTopDoesNotHandItsRefsToAnotherProduct() =
         runTest {
-            // WP06 pairs screens by ref: a ref in both screens must name the same product's button.
+            // The diff pairs screens by ref: a ref in both screens must name the same product's
+            // button.
             host.show(flat(listOf("Kettle", "Toaster")))
             val port = mainPort(host)
             val s1 = port.snapshot(full)

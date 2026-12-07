@@ -28,7 +28,7 @@ import java.io.IOException
  *
  * @property orphanResumeMs at process start, how long a helper of the previous app process gets to
  *   hand off again with its resume nonce before a new one is launched. Such a helper notices the app
- *   at once and, when that fails, waits 1, 3 and 10 s between retries (WP12 `HelperLifecycle`): the
+ *   at once and, when that fails, waits 1, 3 and 10 s between retries (`HelperLifecycle`): the
  *   default covers the tries at 0, 1 and 4 s. Launching at once would start a second helper next to
  *   it on every app restart. 0..[MAX_WAIT_MS].
  * @property handoffTimeoutMs after the launch command ran, how long to wait for the handoff,

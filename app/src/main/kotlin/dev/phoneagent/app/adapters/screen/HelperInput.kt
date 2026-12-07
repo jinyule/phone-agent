@@ -11,8 +11,8 @@ import kotlin.math.roundToInt
 
 /**
  * [InputInjector] over the helper that owns the agent display ([HelperCore.injectStroke],
- * [HelperCore.injectKey]), the only touch input there (WP14 D2). Only BACK is ever injected as a
- * key: HOME acts on the whole device, not the agent's display, and ENTER is the field's own action.
+ * [HelperCore.injectKey]), the only touch input there. Only BACK is ever injected as a key: HOME
+ * acts on the whole device, not the agent's display, and ENTER is the field's own action.
  *
  * A press in place becomes a down and an up at one pixel; a moving stroke, the points [Strokes]
  * schedules along its path from the down at 0 to the up at its duration, the pace the policy judges

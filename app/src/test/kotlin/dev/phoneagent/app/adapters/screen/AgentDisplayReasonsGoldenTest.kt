@@ -37,13 +37,12 @@ import org.robolectric.Shadows.shadowOf
 import dev.phoneagent.privileged.StartResult as HelperStart
 
 /**
- * The model-visible reasons the agent display gives (WP14 B, AGENTS §5), in one golden file: a
- * launch for each answer of the helper, one covered by another app after it came and one under an
- * app window that cannot be read, links, HOME, touches without the helper or refused by it, a
- * refused click, typing no level could do; the effects of an app coming up on the main display;
- * the page of a display that shows no window. Produced by the real port, in
- * its [SpillWatch], over a fake helper; core's goldens pin how a tool result frames a reason and
- * an effect.
+ * The model-visible reasons the agent display gives (`AGENTS.md` §5), in one golden file: a launch
+ * for each answer of the helper, one covered by another app after it came and one under an app
+ * window that cannot be read, links, HOME, touches without the helper or refused by it, a refused
+ * click, typing no level could do; the effects of an app coming up on the main display; the page of
+ * a display that shows no window. Produced by the real port, in its [SpillWatch], over a fake
+ * helper; core's goldens pin how a tool result frames a reason and an effect.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentDisplayReasonsGoldenTest {
@@ -204,7 +203,7 @@ class AgentDisplayReasonsGoldenTest {
         return port().launch(LaunchTarget.App(MAIL, cold = true))
     }
 
-    /** A launch while the helper does not answer, its own text in the failure (WP14 r1 B-S4). */
+    /** A launch failure uses the helper's error text when the helper does not answer. */
     private suspend fun TestScope.launchWithTheHelperGone(): String {
         launcher()
         helper.fail = "SecurityException: $HELPER_TEXT"

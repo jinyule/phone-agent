@@ -25,11 +25,11 @@ import kotlin.math.roundToInt
  * a node is that node's action only ([tap]). Injection through the privileged helper is the third
  * level from M2 ([InputInjector]).
  *
- * On the agent display ([SurfaceKind.AGENT], WP14 D2, D3, D16) no accessibility gesture is used: whether
- * one really goes to the display it names is up to the ROM, and one that went to the main display
- * would touch the user's screen. Touches there are the helper's injection only, which never reaches
- * the main display; HOME fails, there being no home screen there; ENTER is the field's own IME
- * action only, the service's input connection may be bound to the user's field on the main display.
+ * On the agent display ([SurfaceKind.AGENT]) no accessibility gesture is used: whether one really
+ * goes to the display it names is up to the ROM, and one that went to the main display would touch
+ * the user's screen. Touches there are the helper's injection only, which never reaches the main
+ * display; HOME fails, there being no home screen there; ENTER is the field's own IME action only,
+ * the service's input connection may be bound to the user's field on the main display.
  *
  * @param ownAt whether a pixel lies on this app's own UI; no gesture or injected stroke starts there.
  */
@@ -326,7 +326,9 @@ internal class Actuator(
     }
 
     private companion object {
-        /** HOME on the agent display (WP14 D16): there is no launcher there, the model switches apps itself. */
+        /**
+         * HOME on the agent display: there is no launcher there, the model switches apps itself.
+         */
         const val NO_HOME = "there is no home screen on the background display; use phone_launch to switch apps"
 
         /**

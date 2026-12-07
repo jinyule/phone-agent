@@ -39,8 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.TimeSource
 
 /**
- * Debug-only WP14 C device scenarios (design §8 C, 1–6): the agent display's port in its
- * [SpillWatch], one step per broadcast:
+ * Debug checks for the agent display's port wrapped in [SpillWatch], one step per broadcast:
  *
  * ```
  * adb shell am broadcast -n dev.phoneagent/dev.phoneagent.app.debug.HelperSelfCheckReceiver \

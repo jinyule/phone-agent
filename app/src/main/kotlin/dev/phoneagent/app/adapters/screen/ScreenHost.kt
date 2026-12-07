@@ -86,12 +86,12 @@ internal interface ScreenHost {
 
     /**
      * Shows a 1x1 transparent window of the service that takes no focus on [displayId], for the
-     * capability probe to look for among [windowsOn] (WP14: the service must see windows on a
-     * display it did not create); it takes touches, as accessibility reports only windows that do.
-     * Closing [ProbeOverlay.Shown] removes it. Never on the main
-     * display. [ProbeOverlay.Refused], nothing shown, when the display is the main one or unknown,
-     * or the system refused the window; never throws but for cancellation, and a window shown after
-     * the caller was cancelled is removed again.
+     * capability probe to look for among [windowsOn] (the service must see windows on a display it
+     * did not create); it takes touches, as accessibility reports only windows that do. Closing
+     * [ProbeOverlay.Shown] removes it. Never on the main display. [ProbeOverlay.Refused], nothing
+     * shown, when the display is the main one or unknown, or the system refused the window; never
+     * throws but for cancellation, and a window shown after the caller was cancelled is removed
+     * again.
      */
     suspend fun showProbeWindow(displayId: Int): ProbeOverlay
 }

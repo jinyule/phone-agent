@@ -64,7 +64,7 @@ class SecureWindowTest {
     @Test
     fun aWindowThatDroppedFlagSecureIsNoLongerSecureForAConsumerThatSkipsFramesOfSecureScreens() =
         runTest {
-            // WP06 takes a frame only when the snapshot is not SECURE.
+            // The observe tool gets a frame only when the snapshot is not SECURE.
             host.takeWindowShot = { Screenshot.Secure }
             val port = mainPort(host)
             val observe =

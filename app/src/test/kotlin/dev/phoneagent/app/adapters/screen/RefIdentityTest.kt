@@ -20,9 +20,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Element identity across screens: a ref names one element for as long as
- * the port can tell it is the same one; when it cannot (same name, same view id, other row), the
- * element gets a new ref and the old ref is void. WP06's diff pairs screens only by ref.
+ * Element identity across screens: a ref names one element for as long as the port can tell it is
+ * the same one; when it cannot (same name, same view id, other row), the element gets a new ref and
+ * the old ref is void. The diff pairs screens only by ref.
  */
 @RunWith(AndroidJUnit4::class)
 class RefIdentityTest {

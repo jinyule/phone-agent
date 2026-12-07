@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** What [HeldDisplay] unmutes when the user takes a task that was moved back to it (WP14 C r2, S2). */
+/** What [HeldDisplay] unmutes when the user takes a task that was moved back to it. */
 @RunWith(AndroidJUnit4::class)
 class HeldDisplayMuteTest {
     private val helper = FakeHelperCore()

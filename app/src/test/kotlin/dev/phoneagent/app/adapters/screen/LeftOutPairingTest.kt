@@ -31,17 +31,17 @@ private val FIRST = Rect(0, 300, 1000, 1000)
 private val SECOND = Rect(100, 500, 1000, 1300)
 
 /**
- * The nodes above a Like that the read leaves out are paired as they would be were they kept (fix
- * list fwd2 B1, Codex fwd B1): the Like keeps its ref only below the very nodes it was planned
- * below, which are told apart from nodes alike by their bounds as kept nodes are. Each shape runs
- * with those nodes kept and left out, and the two must agree cell by cell. Read by the real walker;
- * each table runs every cell and then fails with all the cells that went wrong.
+ * The nodes above a Like that the read leaves out are paired as they would be were they kept: the
+ * Like keeps its ref only below the very nodes it was planned below, which are told apart from
+ * nodes alike by their bounds as kept nodes are. Each shape runs with those nodes kept and left
+ * out, and the two must agree cell by cell. Read by the real walker; each table runs every cell and
+ * then fails with all the cells that went wrong.
  */
 @RunWith(AndroidJUnit4::class)
 class LeftOutPairingTest {
     /** What the Like moves between, or what changes above it. */
     private enum class Shape {
-        /** (Codex) Two lists "Items" alike in a list: the Like leaves one, one alike comes in the other. */
+        /** Two lists "Items" alike in a list: the Like leaves one, one alike comes in the other. */
         PARENT_SWAPPED,
 
         /** Three nodes deep, two alike in the middle: the Like goes from below the first to below the second. */
@@ -261,7 +261,7 @@ class LeftOutPairingTest {
     @Test
     fun aGrownNodeAlikeToAnotherAboveTheLikeMakesItAmbiguousWhetherTheyAreKeptOrLeftOut() =
         runTest {
-            // Fix report fwd 4.7, a known difference until fwd2: kept, the containers are told apart by their bounds.
+            // When the read keeps the containers, it tells them apart by their bounds.
             val failures =
                 cells(Shape.ALIKE_GROWN).flatMap { cell ->
                     val kept = press(cell, leftOut = false, changed = true)

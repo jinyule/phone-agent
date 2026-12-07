@@ -15,13 +15,13 @@ import dev.phoneagent.app.helper.HelperCore
 import dev.phoneagent.app.helper.MainArrival
 
 /**
- * The user's taps on the main display, for [SpillJudge] (WP14 design §4.2): an event that
- * [SpillJudge.isUserTap] on display 0 that happens before the end a watch asked for
- * ([recordUntil]). Only its time and package are kept, at most [KEPT] (the oldest go first), in
- * memory; nothing of them is logged. A click in [ownPackage] is not kept: this app's own controls
- * are not the user opening another app; the system's touch events carry no such package. This app
- * starting another app for the user is kept apart ([ownLaunch], whose caller is not wired yet): it
- * vouches only for that app's first arrival. Thread-safe.
+ * The user's taps on the main display, for [SpillJudge]: an event that [SpillJudge.isUserTap] on
+ * display 0 that happens before the end a watch asked for ([recordUntil]). Only its time and
+ * package are kept, at most [KEPT] (the oldest go first), in memory; nothing of them is logged. A
+ * click in [ownPackage] is not kept: this app's own controls are not the user opening another app;
+ * the system's touch events carry no such package. This app starting another app for the user is
+ * kept apart ([ownLaunch], whose caller is not wired yet): it vouches only for that app's first
+ * arrival. Thread-safe.
  */
 internal class UserTaps(
     private val ownPackage: String,

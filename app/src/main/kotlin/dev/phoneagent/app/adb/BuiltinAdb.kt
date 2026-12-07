@@ -82,13 +82,13 @@ internal class BuiltinAdb(
 
     /**
      * The identity for a launch, loaded (or created, when nothing is stored) once per process. A
-     * launch does not replace the stored identity (decisions 11-21 02:4x): when it is not usable
-     * (its sealing key is gone, it does not authenticate, or it holds no usable key) this is `null`,
-     * nothing is written and the record is left as it is; nothing is kept either, so the next call
-     * reads the store again, and uses the identity should it open by then. Only [pair] replaces it.
-     * A new identity, or one other than the identity that paired, drops the pairing record: the
-     * device does not know its key. One that cannot be read now fails with [IOException] and stays,
-     * so a later call may read it.
+     * launch does not replace the stored identity: when it is not usable (its sealing key is gone,
+     * it does not authenticate, or it holds no usable key) this is `null`, nothing is written and
+     * the record is left as it is; nothing is kept either, so the next call reads the store again,
+     * and uses the identity should it open by then. Only [pair] replaces it. A new identity, or one
+     * other than the identity that paired, drops the pairing record: the device does not know its
+     * key. One that cannot be read now fails with [IOException] and stays, so a later call may read
+     * it.
      */
     suspend fun identity(): IdentityLoad? =
         identityLock.withLock {

@@ -21,9 +21,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 
 /**
- * Debug-only diagnosis for scenario 0 (risk ★1), without the capability probe: a display the helper
- * creates with the agent display's flags, Settings started on it, then what accessibility reports
- * there (windows, the overlay window). `diag` keeps the display so a script can read
+ * Debug-only diagnosis of background display support, without the capability probe: a display the
+ * helper creates with the agent display's flags, Settings started on it, then what accessibility
+ * reports there (windows, the overlay window). `diag` keeps the display so a script can read
  * `dumpsys accessibility` and `dumpsys display` meanwhile; `diag-release` releases it. The display
  * is one of the app's ([AppSurfaces], made by [HelperSurfaces.unprobedDisplay]) and held for
  * [task]: from `diag` to `diag-release` it takes a place of their limit, as a task's display does,
@@ -120,10 +120,11 @@ internal object SurfaceDiagnosis {
     }
 
     /**
-     * `reprobe`: a new connection of the accessibility service is probed again (WP14 B). [text] is
-     * `off` once the script turned the service off (the capability must say it is not connected),
-     * or `on` once it turned it on again (a new probe must pass: after `off` nothing else makes it
-     * Available). The process id tells the script whether [surfaces], the app's, lived on in between.
+     * `reprobe`: a new connection of the accessibility service is probed again. [text] is `off`
+     * once the script turned the service off (the capability must say it is not connected), or `on`
+     * once it turned it on again (a new probe must pass: after `off` nothing else makes it
+     * Available). The process id tells the script whether [surfaces], the app's, lived on in
+     * between.
      */
     suspend fun reprobe(
         surfaces: HelperSurfaces,
