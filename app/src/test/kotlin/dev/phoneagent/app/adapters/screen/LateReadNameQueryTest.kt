@@ -64,7 +64,8 @@ class NameQueryShadow : ShadowAccessibilityNodeInfo() {
  * An extra read given up at its deadline makes no more blocking calls once the call it was in
  * returns, those made to name an element included: the child queries that give a clickable
  * container without a label of its own the text of its descendants, and the query of the node
- * labelling a text field without a description.
+ * labelling a text field without a description, whether the read was blocked in the query right
+ * before it or in that query itself (which is then made once).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -165,21 +166,40 @@ class LateReadNameQueryTest {
             assertEquals("queries after the blocked one", emptyList<String>(), queriesAfter)
         }
 
+    /** A text field without a description, labelled by a text, in a page with [close]. */
+    private fun showALabelledField() {
+        val label =
+            node("android.widget.TextView", Rect(0, 400, 1000, 500)) {
+                text = "Network name"
+                viewIdResourceName = "$APP:id/name_label"
+            }
+        val field =
+            node("android.widget.EditText", Rect(0, 500, 1000, 600)) {
+                isEditable = true
+                viewIdResourceName = "$APP:id/name_field"
+            }
+        shadowOf(field).setLabeledBy(label)
+        host.show(close, label, field)
+    }
+
+    @Test
+    fun aReadGivenUpRightBeforeItNamesAFieldByItsLabelDoesNotQueryTheLabel() =
+        runTest(timeout = 10.seconds) {
+            showALabelledField()
+            val port = mainPort(host)
+            val top = port.snapshot()
+            assertEquals("named by its label", 1, top.elements.count { it.name == "Network name" && it.value != null })
+            clickBlocks("child", "$APP:id/name_field")
+
+            tapCloseAndWait(port, top)
+
+            assertEquals("queries after the blocked one", emptyList<String>(), queriesAfter)
+        }
+
     @Test
     fun aReadGivenUpWhileItNamesAFieldByItsLabelMakesNoOtherQueryOnceItReturns() =
         runTest(timeout = 10.seconds) {
-            val label =
-                node("android.widget.TextView", Rect(0, 400, 1000, 500)) {
-                    text = "Network name"
-                    viewIdResourceName = "$APP:id/name_label"
-                }
-            val field =
-                node("android.widget.EditText", Rect(0, 500, 1000, 600)) {
-                    isEditable = true
-                    viewIdResourceName = "$APP:id/name_field"
-                }
-            shadowOf(field).setLabeledBy(label)
-            host.show(close, label, field)
+            showALabelledField()
             val port = mainPort(host)
             val top = port.snapshot()
             assertEquals("named by its label", 1, top.elements.count { it.name == "Network name" && it.value != null })
