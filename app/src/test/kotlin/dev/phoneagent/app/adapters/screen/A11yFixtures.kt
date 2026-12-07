@@ -121,7 +121,13 @@ internal class FakeHost(
 
     override val events: Flow<A11yEvent> get() = flow.also { onEvents() }
 
-    override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> = windows[displayId].orEmpty()
+    /** Called each time [windowsOn] is asked, before it answers, e.g. to change the windows just then. */
+    var onWindows: () -> Unit = {}
+
+    override fun windowsOn(displayId: Int): List<AccessibilityWindowInfo> {
+        onWindows()
+        return windows[displayId].orEmpty()
+    }
 
     override fun displaySize(displayId: Int): Size? = sizes[displayId]
 

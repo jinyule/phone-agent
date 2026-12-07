@@ -89,7 +89,35 @@ internal class TypeStepBench(
 
     suspend fun searchPage() = page(searchField, SEARCH_PKG, SEARCH_ACTIVITY, windowId = 2)
 
+    /**
+     * Settings' search page in window 2 showing only a title, not its field, above a window of
+     * another app (window 3) that shows [otherField]: both on the display at once.
+     */
+    suspend fun searchPageBeside() {
+        page(title(), SEARCH_PKG, SEARCH_ACTIVITY, windowId = 2)
+        besideTheTitle()
+    }
+
+    /** Puts a window of another app (window 3) showing [otherField] under the windows shown now. */
+    fun besideTheTitle() {
+        val other = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER_PKG).with(otherField)
+        host.windows = mapOf(0 to host.windows.getValue(0) + window(other, id = 3, layer = 1))
+    }
+
+    /** Settings' search page without its field: only its title. */
+    fun title(): AccessibilityNodeInfo {
+        val bounds = Rect(0, 0, 400, 80)
+        return node("android.widget.TextView", bounds, SEARCH_PKG) { text = "Search settings" }
+    }
+
     suspend fun otherPage() = page(otherField, OTHER_PKG, OTHER_ACTIVITY, windowId = 3)
+
+    /**
+     * Another text field of the search app where [searchField] is, with a view id of its own: not
+     * the same element ([dev.phoneagent.app.adapters.screen.ElementIdentity]), so it gets a ref of its own.
+     */
+    fun anotherSearchField(): AccessibilityNodeInfo =
+        field(SEARCH_PKG).apply { viewIdResourceName = "$SEARCH_PKG:id/another_field" }
 
     /** Runs the type step of "wifi" on Settings, the click then running [after]; its lines. */
     suspend fun typeStep(after: suspend () -> Unit): List<String> {

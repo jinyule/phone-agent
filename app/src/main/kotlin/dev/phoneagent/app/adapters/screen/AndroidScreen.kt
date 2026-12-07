@@ -182,6 +182,17 @@ internal class AndroidScreen(
             }
         }
 
+    /**
+     * Id of the window snapshot [id]'s package and activity come from, as the same read found it
+     * (the top-most application window whose package could be read, [TreeRead.topWindow]), so a
+     * caller can tell that window's elements ([dev.phoneagent.core.ports.UiElement.window]) from
+     * those of other windows on the display; `null` when there is none or [id] is no longer kept.
+     */
+    fun topWindowOf(id: SnapshotId): Int? =
+        parts.observer.history
+            .get(id)
+            ?.topWindow
+
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         withContext(options.io) {
             val host = host()

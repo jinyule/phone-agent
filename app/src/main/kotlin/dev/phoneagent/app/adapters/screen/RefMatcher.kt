@@ -15,15 +15,17 @@ import dev.phoneagent.core.ports.SnapshotDetail
 
 /**
  * A snapshot the port showed, with the [detail] it was shown in, the [tree] behind it (every node
- * walked: each visible node with its ref, shown or not, and the nodes the read left out) and the
+ * walked: each visible node with its ref, shown or not, and the nodes the read left out), the
  * windows a touch could land on, top-most first, the soft keyboard included ([windows],
- * [TreeRead.touchWindows]).
+ * [TreeRead.touchWindows]), and the window its package and activity come from ([topWindow],
+ * [TreeRead.topWindow]).
  */
 internal class Observed(
     val snapshot: ScreenSnapshot,
     val detail: SnapshotDetail,
     val tree: List<TreeEntry>,
     val windows: List<TouchWindow>,
+    val topWindow: Int?,
 )
 
 /**

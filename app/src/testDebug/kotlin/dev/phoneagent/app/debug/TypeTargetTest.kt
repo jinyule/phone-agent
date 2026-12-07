@@ -2,7 +2,11 @@ package dev.phoneagent.app.debug
 
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.GEOMETRY
 import dev.phoneagent.app.adapters.screen.log
+import dev.phoneagent.app.adapters.screen.node
+import dev.phoneagent.app.adapters.screen.window
+import dev.phoneagent.app.adapters.screen.with
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -15,8 +19,9 @@ private const val SUGGESTIONS_ACTIVITY = "$SEARCH_PKG.SuggestionsActivity"
 
 /**
  * The type step types only into the field of Settings' search page, told by its package and
- * activity, and reads back only that page ([TypeStepBench]): another app's field that comes up
- * first or instead, or another page of the search app, is not typed into.
+ * activity and by the window the page is in, and reads back only that field ([TypeStepBench]):
+ * another app's field that comes up first or instead, another page of the search app, or another
+ * window on the display beside the search page, is not typed into nor taken for the read back.
  */
 @RunWith(AndroidJUnit4::class)
 class TypeTargetTest {
@@ -82,5 +87,118 @@ class TypeTargetTest {
             assertEquals(listOf("wifi"), bench.searchField.sent())
             val readBack = lines.single { it.startsWith("read back: ") }
             assertTrue(lines.toString(), readBack.startsWith("read back: FAILED ") && "pkg=$OTHER_PKG " in readBack)
+        }
+
+    @Test
+    fun aFieldOfAnotherWindowBesideTheSearchPageIsNotTypedInto() =
+        runTest {
+            val bench = TypeStepBench(this)
+            val lines =
+                bench.typeStep {
+                    delay(100)
+                    bench.searchPageBeside()
+                }
+
+            assertEquals(lines.toString(), emptyList<String>(), bench.otherField.sent())
+            assertTrue(lines.toString(), "; no search field after " in lines[0])
+            assertEquals("FAIL: type, read back", lines.last())
+        }
+
+    @Test
+    fun aFieldOfAnotherWindowBesideTheSearchPageIsNotTheReadBack() =
+        runTest {
+            val bench = TypeStepBench(this)
+            // The typing lands, then the search page loses its field while another window beside
+            // it happens to show the same text.
+            bench.otherField.text = "wifi"
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) launch { bench.searchPageBeside() }
+                true
+            }
+            val lines = bench.searchPageAfter(100)
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            assertEquals(lines.toString(), emptyList<String>(), bench.otherField.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
+        }
+
+    @Test
+    fun aFieldThatLeftTheSearchPagesWindowBeforeTheTypingIsNotTypedInto() =
+        runTest {
+            val bench = TypeStepBench(this)
+            var up = false
+            var seen = false
+            // The read that finds the search page's field is the last before the typing's own:
+            // that one finds the page showing only its title, beside another app's field.
+            bench.host.onWindows = {
+                if (seen) {
+                    val root = node("android.widget.FrameLayout", GEOMETRY.pixels, SEARCH_PKG).with(bench.title())
+                    bench.host.windows = mapOf(0 to listOf(window(root, id = 2, layer = 2)))
+                    bench.besideTheTitle()
+                    bench.host.onWindows = {}
+                }
+                seen = up
+            }
+            val lines =
+                bench.typeStep {
+                    delay(4_000)
+                    bench.searchPage()
+                    up = true
+                }
+
+            assertEquals(lines.toString(), emptyList<String>(), bench.searchField.sent())
+            assertEquals(lines.toString(), emptyList<String>(), bench.otherField.sent())
+            assertTrue(lines.toString(), lines[0].contains("; search field after "))
+            assertTrue(lines.toString(), lines[1].startsWith("type: FAILED the search field left window 2: "))
+            assertEquals("FAIL: type, read back", lines.last())
+        }
+
+    @Test
+    fun anotherFieldInTheSearchPagesWindowBeforeTheTypingIsNotTypedInto() =
+        runTest {
+            val bench = TypeStepBench(this)
+            val another = bench.anotherSearchField()
+            var up = false
+            var seen = false
+            // The read that finds the search page's field is the last before the typing's own:
+            // that one finds the same window showing another field in its place.
+            bench.host.onWindows = {
+                if (seen) {
+                    val root = node("android.widget.FrameLayout", GEOMETRY.pixels, SEARCH_PKG).with(another)
+                    bench.host.windows = mapOf(0 to listOf(window(root, id = 2, layer = 2)))
+                    bench.host.onWindows = {}
+                }
+                seen = up
+            }
+            val lines =
+                bench.typeStep {
+                    delay(4_000)
+                    bench.searchPage()
+                    up = true
+                }
+
+            assertEquals(lines.toString(), emptyList<String>(), another.sent())
+            assertEquals(lines.toString(), emptyList<String>(), bench.searchField.sent())
+            assertTrue(lines.toString(), lines[1].startsWith("type: FAILED the search field left window 2: "))
+            assertEquals("FAIL: type, read back", lines.last())
+        }
+
+    @Test
+    fun theSearchPageAloneIsTypedIntoAndReadBack() =
+        runTest {
+            val bench = TypeStepBench(this)
+            // Reads copy the fake node, so it shows the text once the original has it; the typing's
+            // own check reads its copy, which never does (the type line fails here, see the bench).
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) bench.searchField.text = "wifi"
+                true
+            }
+            val lines = bench.searchPageAfter(100)
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            assertTrue(lines.toString(), lines[0].contains("; search field after "))
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: ok field value wifi "))
         }
 }
