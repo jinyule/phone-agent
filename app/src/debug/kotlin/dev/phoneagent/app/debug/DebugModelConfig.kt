@@ -193,13 +193,9 @@ internal class DebugModelConfig(
     private fun parsed(bytes: ByteArray): DebugModelRequest? =
         try {
             JSON.decodeFromString(serializer<DebugModelRequest>(), bytes.toString(Charsets.UTF_8))
-        } catch (e: SerializationException) {
-            // Only where it broke: the input holds the key.
-            last = shown(state("broken") { put("where", ModelSettingsFile.locate(e.message)) })
-            null
-        } catch (ignoredInvalid: IllegalArgumentException) {
-            // A value refused itself while decoding; nothing of it is repeated.
-            last = shown(state("broken"))
+        } catch (malformed: SerializationException) {
+            // Decoding failures can quote the key, so only the location is shown.
+            last = shown(state("broken") { put("where", ModelSettingsFile.locate(malformed.message)) })
             null
         }
 

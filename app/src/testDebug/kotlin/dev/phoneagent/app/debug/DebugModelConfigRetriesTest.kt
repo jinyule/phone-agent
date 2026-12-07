@@ -93,6 +93,16 @@ class DebugModelConfigRetriesTest {
     }
 
     @Test
+    fun anOutOfRangeRetryCountReportsOnlyWhereDecodingFailed() {
+        val status = submit(request(extra = ""","retries":-1"""))
+        assertEquals(
+            mapOf("state" to "broken", "where" to "$"),
+            status.mapValues { it.value.jsonPrimitive.content },
+        )
+        assertEquals(emptyList<FakeProvider.Seen>(), provider.requests)
+    }
+
+    @Test
     fun aNullCountIsTheProductsDefaultAsNoCountIs() {
         assertEquals("passed", submit(request(extra = ""","retries":0""")).str("state"))
         val none = submit(request(extra = ""","retries":null"""))
