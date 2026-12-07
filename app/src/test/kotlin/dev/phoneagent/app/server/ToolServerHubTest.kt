@@ -6,7 +6,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.protocol.http.ToolServerConfig
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.Executors
 
 /** The process's MCP server, run by its settings and its pairing for as long as it is served. */
 @RunWith(AndroidJUnit4::class)
@@ -285,18 +289,43 @@ class ToolServerHubTest {
         assertNull(slot.served)
     }
 
+    /**
+     * The hub's main work runs on a thread of its own: each step waits for the hub's own signal (its
+     * state, a serve's end), not for the looper polled against a deadline. The ping goes out only
+     * once the first serve has ended, so only the second server can answer it.
+     */
     @Test
     fun aSecondServeWaitsForTheFirstToClose() {
         on()
         store.pair(digestOf(TOKEN))
-        val first = serve()
-        awaitState(listening())
-        val second = serve()
-        Thread.sleep(SETTLE_MS)
-        assertTrue("the second waits", second.isActive)
-        first.cancel()
-        awaitUntil("the second listens") { hub.state.value == listening() && status(TOKEN, port) == 200 }
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { main ->
+            val own = ToolServerHub(context, store, slot, main = main)
+            val serving = Serving(own)
+            try {
+                val first = serving.start()
+                awaited("the first listens") { own.state.first { it == listening() } }
+                val second = serving.start()
+                Thread.sleep(SETTLE_MS)
+                assertTrue("the second waits", second.isActive)
+                first.cancel()
+                awaited("the first closes") { first.join() }
+                awaited("the second listens") { own.state.first { it == listening() } }
+                assertEquals(200, status(TOKEN, port))
+                second.cancel()
+                awaited("the second closes") { second.join() }
+            } finally {
+                serving.close()
+            }
+        }
     }
+
+    /** [block]'s result, or a failure naming [what] once [AWAIT_MS] have passed without one. */
+    private fun <T : Any> awaited(
+        what: String,
+        block: suspend () -> T,
+    ): T =
+        runBlocking { withTimeoutOrNull(AWAIT_MS) { block() } }
+            ?: throw AssertionError("not within $AWAIT_MS ms: $what")
 
     @Test
     fun theComputersTasksAreServedWhileItListens() {
@@ -356,6 +385,12 @@ class ToolServerHubTest {
 
 /** The connections served at once by default. */
 private const val SERVED = 6
+
+/**
+ * How long a step that waits for the hub's own signal may take: loaded test machines have taken
+ * more than ten seconds to close one start and listen with the next.
+ */
+private const val AWAIT_MS = 60_000L
 
 /** Long enough for a server to have started anew, or a second serve to have listened, had it not waited. */
 private const val SETTLE_MS = 300L
