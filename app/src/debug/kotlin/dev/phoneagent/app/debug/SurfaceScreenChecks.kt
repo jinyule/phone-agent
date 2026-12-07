@@ -134,7 +134,8 @@ internal object SurfaceScreenChecks {
      * window-state events), is the page: a field of any other screen (another app that came up
      * meanwhile), of another window on the display beside the page, or of a window of the same app
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
-     * chosen field (its ref) in that window. The read back is the field typed into, in that window
+     * chosen field (its ref) in that window, else nothing is typed or read back; nothing is read
+     * back either when the port typed nothing ([typeInto]). The read back is the field typed into, in that window
      * ([SearchPages.readBack]): by its ref, else by its view id when no other field of the window
      * has it, nor had it in the read just before the typing, shown or not (what the typing brings
      * up beside the field, a clear button, gives the window new labels, so the field comes back
@@ -182,6 +183,12 @@ internal object SurfaceScreenChecks {
      * Types [text] into [field] when a fresh read still shows it on the search page, in the same
      * window: the outcome and its description, with the field as that read found it, the one to
      * read back; else no outcome, no field (nothing is read back) and a line naming that read.
+     * When the port did not type ([ActionOutcome.Status.StaleRef] or
+     * [ActionOutcome.Status.Refused]: nothing was done on the device), there is no field either. A
+     * [ActionOutcome.Status.Failed] typing may have put some of the text in, so its field is read
+     * back. An [ActionOutcome.Status.Ok] typing is read back too, though the port answers that
+     * without typing when the field already showed [text]: the read back confirms what the field
+     * shows, not that it was typed into.
      */
     private suspend fun typeInto(
         port: AndroidScreen,
@@ -195,7 +202,8 @@ internal object SurfaceScreenChecks {
             return Typing(null, "the search field left window ${field.window}: ${describeScreen(now)}", null)
         }
         val typed = port.act(UiAction.Type(Target.Ref(field.element.ref), text), now.id, judged = null)
-        return Typing(typed, describeOutcome(typed), checked)
+        val notTyped = typed.status is ActionOutcome.Status.StaleRef || typed.status is ActionOutcome.Status.Refused
+        return Typing(typed, describeOutcome(typed), checked.takeUnless { notTyped })
     }
 
     /**
@@ -339,8 +347,10 @@ private class SearchField(
 }
 
 /**
- * What typing into [field] gave: its [outcome], described by [how]; [outcome] and [field] are
- * `null` when it was not typed into.
+ * What typing into [field] gave: its [outcome], described by [how]. [outcome] is `null` when the
+ * read just before the typing refused it, and the port was not asked to type. [field] is `null`
+ * then too, and when the port did not type (its outcome is a stale ref or a refusal): no field is
+ * read back.
  */
 private class Typing(
     val outcome: ActionOutcome?,
