@@ -199,9 +199,15 @@ internal suspend fun lateRead(
  * window came or [left] ran out first. The one point where a second read is taken is the timeout
  * giving its capture back: that capture is then registered ([LateSteps.register]) outside the
  * timeout, so a read registered is always the one returned, and one not given back by the timeout
- * changes nothing. Registering makes no blocking call and does not suspend; its work may end the
- * action a few milliseconds after [left], which the deadline's margin before the tool's budget
- * covers ([ScreenTimings.lateDeadlineMs]).
+ * changes nothing. One exception, as for every read of the port: a stop from outside that comes
+ * while the read is registered does not stop the registering, which is done whole, and the action
+ * then ends cancelled, without that read. The model never sees that screen: the agent's record
+ * of the screens (`dev.phoneagent.core.agent.RecordingScreen`) drops a diff whose base is not the
+ * latest screen the model saw, so a diff against it is never shown either. Registering makes no
+ * blocking call and does not suspend; it is work for the processor alone, with no bound of its
+ * own on how long it takes (that is up to the scheduling and the size of the read), and it may end
+ * the action that long after [left]. The deadline is checked to leave 5 s of the tool's budget
+ * ([ScreenTimings.lateDeadlineMs]) for that and for the outcome.
  */
 private suspend fun secondRead(
     left: Duration,
