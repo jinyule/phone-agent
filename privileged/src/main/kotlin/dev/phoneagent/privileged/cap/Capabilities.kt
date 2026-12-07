@@ -291,9 +291,13 @@ internal class AndroidCapabilities(
      * Moves the tasks of [displayIds] that a read saw on another display back to the main screen
      * ([TaskOrigins]), from one read of the list made while the displays are still held. Nothing
      * here stops the release that follows: a list it cannot read (null), or a task it cannot move,
-     * is logged and left to go with its display.
+     * is logged and left to go with its display. No displays, nothing to return: the list is not read.
      */
-    private fun returnToMain(displayIds: Set<Int>): Returned? {
+    private fun returnToMain(displayIds: Set<Int>): Returned? =
+        if (displayIds.isEmpty()) Returned(0, 0) else readAndReturn(displayIds)
+
+    /** [returnToMain] for one display or more. */
+    private fun readAndReturn(displayIds: Set<Int>): Returned? {
         val read = readOrNull()
         if (read == null) {
             Log.e(TAG, "tasks of display ${displayIds.joinToString()} not returned")

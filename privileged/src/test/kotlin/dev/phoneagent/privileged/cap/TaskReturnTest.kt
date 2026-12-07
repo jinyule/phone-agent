@@ -557,6 +557,20 @@ class TaskReturnTest {
         )
     }
 
+    @Test
+    fun releaseAllWithoutDisplaysDoesNotReadTheTaskList() {
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tornReads = 1
+        val reads = atm.reads
+        ShadowLog.clear()
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals("the task list was not read", reads, atm.reads)
+        assertTrue(summary, "tasks returned to the main screen 0, failed 0, displays released 0" in summary)
+        assertFalse(logged("not returned"))
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {
