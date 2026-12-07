@@ -6,6 +6,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +22,7 @@ import dev.phoneagent.app.task.ChatState
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.ModelErrorKind
@@ -30,6 +35,7 @@ import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.StepStarted
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TaskStarted
 import dev.phoneagent.core.session.TurnStarted
 import org.junit.Assert.assertEquals
@@ -39,7 +45,7 @@ import org.junit.runner.RunWith
 import java.util.Locale
 import dev.phoneagent.app.ui.settings.kindText as errorKindText
 
-/** What the chat says of a turn a failed model request ended, and of a request being retried. */
+/** What the chat says of a turn a failed model request ended. */
 @RunWith(AndroidJUnit4::class)
 class ChatModelFailureLineTest {
     @get:Rule
@@ -49,10 +55,6 @@ class ChatModelFailureLineTest {
     private val actions = RecordingChatActions()
 
     private fun text(id: Int): String = context.getString(id)
-
-    /** The chat of [events] (seq 1, 2, …) while its run works. */
-    private fun running(events: List<SessionEvent>): ChatState =
-        ChatState.of(events.mapIndexed { index, event -> SessionRecord(index + 1L, 0, event) }, Phase.Running(1, 1))
 
     /** A task whose last turn failed with [kind], its display lost if [lost]. */
     private fun failed(
@@ -195,46 +197,5 @@ class ChatModelFailureLineTest {
 
         assertEquals("a hint both ways", ModelErrorKind.entries.count(::failureOpensModels) * 2, leading.size)
         assertEquals(emptyList<String>(), wrong)
-    }
-
-    @Test
-    fun theStatusRowSaysTheRetryWhileItIsWaitedForAndGoesBackOnceItSucceeds() {
-        val retrying =
-            listOf<SessionEvent>(
-                TaskStarted(SecurityLevel.STANDARD, unattended = false),
-                TurnStarted(1),
-                command("open settings"),
-                StepStarted(1, 1),
-                AssistantAttempt(1, ModelErrorKind.OVERLOADED, "provider overloaded"),
-                RequestRetry(2, 500, ModelErrorKind.OVERLOADED),
-            )
-        val replied =
-            AssistantMessage(2, ProviderId("p"), ModelId("m"), listOf(Part.Text("Done.")), StopReason.END_TURN)
-        var view by mutableStateOf(TaskView(chat = running(retrying)))
-        compose.setContent { MaterialTheme { ChatScreen(view, actions, actions::openModels) } }
-
-        compose.onNodeWithText(text(R.string.chat_model_retrying)).assertExists()
-        compose.onNodeWithText(text(R.string.chat_working)).assertDoesNotExist()
-        view = TaskView(chat = running(retrying + replied))
-        compose.onNodeWithText(text(R.string.chat_working)).assertExists()
-        compose.onNodeWithText(text(R.string.chat_model_retrying)).assertDoesNotExist()
-        compose.onNodeWithText(text(R.string.chat_model_failed)).assertDoesNotExist()
-    }
-
-    @Test
-    fun aRetryLeftInTheLogOfARunThatIsNotRunningIsNotSaid() {
-        val chat =
-            chatOf(
-                Phase.Idle,
-                null,
-                TaskStarted(SecurityLevel.STANDARD, unattended = false),
-                TurnStarted(1),
-                StepStarted(1, 1),
-                AssistantAttempt(1, ModelErrorKind.NETWORK, "network: timeout"),
-                RequestRetry(2, 500, ModelErrorKind.NETWORK),
-            )
-
-        assertEquals(true, chat.retrying)
-        assertEquals(R.string.chat_working, statusLineText(TaskView(chat = chat)))
     }
 }

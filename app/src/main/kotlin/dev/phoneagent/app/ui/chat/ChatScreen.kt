@@ -28,6 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatEntry
@@ -255,6 +258,10 @@ private fun Problem(
     }
 }
 
+/**
+ * What the task is doing, read out when it changes (a retry may come and go while the screen
+ * reader is elsewhere), with stop or new task.
+ */
 @Composable
 private fun Status(
     view: TaskView,
@@ -267,7 +274,10 @@ private fun Status(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val said = statusLineText(view)
-        Text(if (said == null) "" else stringResource(said), modifier = Modifier.weight(1f))
+        Text(
+            if (said == null) "" else stringResource(said),
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
         if (view.stoppable) {
             OutlinedButton(onClick = actions::stop, modifier = Modifier.testTag(ChatTags.STOP)) {
                 Text(stringResource(R.string.chat_stop))

@@ -3,6 +3,7 @@ package dev.phoneagent.app.task
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
+import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -38,6 +39,16 @@ class ChatModelFailureTest {
 
     private fun reply(text: String): AssistantMessage =
         AssistantMessage(2, ProviderId("p"), ModelId("m"), listOf(Part.Text(text)), StopReason.END_TURN)
+
+    /** A reply with a tool call and no text, as most of a task's steps get. */
+    private fun toolCall(): AssistantMessage =
+        AssistantMessage(
+            2,
+            ProviderId("p"),
+            ModelId("m"),
+            listOf(Part.ToolCall(ToolCallId("call-1"), "phone_tap", "{}")),
+            StopReason.TOOL_USE,
+        )
 
     /** A turn of [command] whose single step ran [events] and ended [outcome], the turn [reason]. */
     private fun turn(
@@ -166,7 +177,25 @@ class ChatModelFailureTest {
         assertTrue(state(*head, retry).retrying)
         assertFalse("another failure", state(*head, retry, attempt(2, ModelErrorKind.OVERLOADED)).retrying)
         assertFalse("a reply", state(*head, retry, reply("Done.")).retrying)
+        assertFalse("a reply of only a tool call", state(*head, retry, toolCall()).retrying)
         assertFalse("the turn's end", state(*head, retry, TurnEnded(1, TurnEndReason.STOPPED)).retrying)
+    }
+
+    /** Pruning and reasoning recovery retry at once: the retry is said until the next attempt ends all the same. */
+    @Test
+    fun aRetryWithNoWaitIsWaitedForUntilTheNextAttemptEnds() {
+        val retried =
+            arrayOf(
+                TaskStarted(SecurityLevel.STANDARD, unattended = false),
+                TurnStarted(1),
+                command("open settings"),
+                StepStarted(1, 1),
+                attempt(1, ModelErrorKind.CONTEXT_OVERFLOW),
+                RequestRetry(2, 0, ModelErrorKind.CONTEXT_OVERFLOW),
+            )
+
+        assertTrue(state(*retried).retrying)
+        assertFalse(state(*retried, toolCall()).retrying)
     }
 
     @Test

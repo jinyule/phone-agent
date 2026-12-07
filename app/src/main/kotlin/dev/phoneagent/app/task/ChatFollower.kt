@@ -44,13 +44,21 @@ internal class ChatFollower(
      * Shows [next], the task's current run, in place of the run before: subscribes to its events
      * first, then reads the log, so every record reaches the view one way or the other (seq keeps
      * one of each). Returns without waiting for the read: it runs in the watching job, and the
-     * run's phases are shown meanwhile, so a stop shows while the read still hangs. Follows the loss
-     * of the task's agent display until the next run is shown or [close].
+     * run's phases are shown meanwhile, so a stop shows while the read still hangs. A retry of the
+     * run before is not shown meanwhile: [next] did not retry anything yet. Follows the loss of the
+     * task's agent display until the next run is shown or [close].
      */
     fun follow(next: TaskRuntime) {
         watching?.cancel()
         runtime = next
-        view.update { it.copy(handed = 0, mainDisplay = task.plan as? SurfacePlan.Main, task = next.id) }
+        view.update {
+            it.copy(
+                chat = it.chat?.copy(retrying = false),
+                handed = 0,
+                mainDisplay = task.plan as? SurfacePlan.Main,
+                task = next.id,
+            )
+        }
         val job = Job(scope.coroutineContext[Job])
         watching = job
         val shown = CoroutineScope(scope.coroutineContext + job)
