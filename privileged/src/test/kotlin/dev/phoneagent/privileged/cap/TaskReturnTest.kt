@@ -151,6 +151,27 @@ class TaskReturnTest {
     }
 
     @Test
+    fun aMoveThatThrowsStopsNeitherTheOtherTasksNorTheRelease() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(SECOND, TaskRow.MAIN_DISPLAY, MAIL)
+        read()
+        systemMoves(USERS, display)
+        systemMoves(SECOND, display)
+        atm.onMove = { taskId, _ -> check(taskId != USERS) { "task $taskId is gone" } }
+        helper.commands.answer = { error("the shell went away") }
+        ShadowLog.clear()
+
+        val summary = runCatching { helper.capabilities.releaseAll() }
+
+        assertEquals("releaseAll did not fail", null, summary.exceptionOrNull())
+        assertEquals("the next task still went back", listOf(SECOND to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertEquals(listOf(display), helper.releaseAttempts)
+        assertTrue(summary.getOrThrow(), "tasks returned to the main screen 1, failed 1" in summary.getOrThrow())
+        assertTrue(logged("task $USERS could not be returned to the main screen"))
+    }
+
+    @Test
     fun theDisplayIsReleasedWhenTheTaskListCannotBeReadAgain() {
         val display = helper.display()
         atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
@@ -159,8 +180,9 @@ class TaskReturnTest {
         atm.tornReads = 1
         ShadowLog.clear()
 
-        helper.core.releaseDisplay(display)
+        val thrown = runCatching { helper.core.releaseDisplay(display) }.exceptionOrNull()
 
+        assertEquals("releaseDisplay did not fail", null, thrown)
         assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
         assertEquals(listOf(display), helper.releaseAttempts)
         assertTrue(logged("tasks of display $display not returned"))
