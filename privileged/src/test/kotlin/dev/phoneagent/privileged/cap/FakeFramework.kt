@@ -350,7 +350,10 @@ internal class CapabilityHarness(
     internal val capabilities = AndroidCapabilities.create(context, ServedApp(APP, APP_UID), platform)
     private val readers = mutableListOf<ImageReader>()
 
-    val wire = OverTheWire(PrivilegedCore(APP_UID, capabilities) {})
+    /** What `shutdown()` hands on to once the core has begun to shut down, as the helper posts it to its lifecycle. */
+    var onShutdown: () -> Unit = {}
+
+    val wire = OverTheWire(PrivilegedCore(APP_UID, capabilities) { onShutdown() })
 
     /** The helper as the app sees it. */
     val core: IPrivilegedCore = IPrivilegedCore.Stub.asInterface(wire)

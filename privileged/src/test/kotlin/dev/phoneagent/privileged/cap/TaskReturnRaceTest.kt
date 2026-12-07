@@ -2,6 +2,10 @@ package dev.phoneagent.privileged.cap
 
 import android.app.TaskInfo
 import android.content.ComponentName
+import android.os.Handler
+import android.os.HandlerThread
+import dev.phoneagent.privileged.helper.HelperLifecycle
+import dev.phoneagent.privileged.helper.LifecycleDriver
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -338,11 +342,136 @@ class TaskReturnRaceTest {
         assertTrue(summary, "tasks returned to the main screen 0, failed 0, displays released 1" in summary)
     }
 
+    @Test
+    fun aShutdownDuringAReleaseReturnsTheUsersTaskBeforeTheHelperExits() {
+        shutdownDuring(Hold.AFTER_READ) { display -> helper.core.releaseDisplay(display) }
+    }
+
+    @Test
+    fun aShutdownDuringAReleaseAllReturnsTheUsersTaskBeforeTheHelperExits() {
+        shutdownDuring(Hold.AFTER_READ) { helper.core.releaseAll() }
+    }
+
+    @Test
+    fun aShutdownDuringAReleaseThatCouldNotReadTheListReturnsTheUsersTaskBeforeTheHelperExits() {
+        shutdownDuring(Hold.IN_RELEASE) { display -> helper.core.releaseDisplay(display) }
+    }
+
+    @Test
+    fun aShutdownDuringAReleaseAllThatCouldNotReadTheListReturnsTheUsersTaskBeforeTheHelperExits() {
+        shutdownDuring(Hold.IN_RELEASE) { helper.core.releaseAll() }
+    }
+
+    /** Where [shutdownDuring] holds the release it runs beside. */
+    private enum class Hold {
+        /** It has read the task list and moved nothing yet. */
+        AFTER_READ,
+
+        /** Its read of the task list failed, so it moved nothing, and the display's release is under way. */
+        IN_RELEASE,
+    }
+
+    /**
+     * [release], on its own thread as on a Binder thread, is held at [hold] on the display the user's
+     * task is on when the app asks the helper to shut down; the lifecycle then runs as in the helper
+     * (its last releaseAll, then the exit). When the exit comes, which ends the process and destroys
+     * the display with whatever is on it, the user's task must already be back on the main screen.
+     */
+    private fun shutdownDuring(
+        hold: Hold,
+        release: (display: Int) -> Unit,
+    ) {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        val isHeld = CountDownLatch(1)
+        val shutDown = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        val waited = Collections.synchronizedList(mutableListOf<Boolean>())
+        val atExit = AtomicReference<Pair<Int, List<Int>>?>()
+        // The lifecycle runs on a thread of its own, as in the helper; shutdown() only posts to it.
+        val lifecycleThread = HandlerThread("lifecycle").apply { start() }
+        val host =
+            lifecycleHost {
+                atExit.set(taskDisplay(USERS) to helper.releaseAttempts.toList())
+                exited.countDown()
+            }
+        val driver = LifecycleDriver(HelperLifecycle(NONCE, GRACE_MS, CHECK_MS), Handler(lifecycleThread.looper), host)
+        helper.onShutdown = { driver.post(HelperLifecycle.Event.ShutdownRequested) }
+        val releaser = Peer("releaser") { release(display) }
+        val held = {
+            isHeld.countDown()
+            waited += shutDown.await(WAIT_S, TimeUnit.SECONDS)
+        }
+        when (hold) {
+            Hold.AFTER_READ -> {
+                atm.afterRead = {
+                    if (releaser.isCurrent) {
+                        // The releaser has its own copy of the list, as a parcel is on a device; the system's goes on.
+                        atm.tasks[0] = CapabilityHarness.task(USERS, display, CLOCK)
+                        held()
+                    }
+                }
+            }
+
+            Hold.IN_RELEASE -> {
+                atm.tornReads = 1
+                helper.onRelease = { if (releaser.isCurrent) held() }
+            }
+        }
+        try {
+            beside(releaser, shutDown) {
+                releaser.start()
+                assertTrue("the release is held", isHeld.await(WAIT_S, TimeUnit.SECONDS))
+                helper.core.shutdown()
+                assertTrue("the helper exited", exited.await(WAIT_S, TimeUnit.SECONDS))
+                assertEquals(
+                    "at the exit the user's task is back on the main screen, and the display's release has begun",
+                    TaskRow.MAIN_DISPLAY to listOf(display),
+                    atExit.get(),
+                )
+                shutDown.countDown()
+            }
+        } finally {
+            lifecycleThread.quitSafely()
+            lifecycleThread.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        }
+        assertEquals("the release went on after the shutdown", listOf(true), waited)
+        assertEquals(TaskRow.MAIN_DISPLAY, taskDisplay(USERS))
+    }
+
+    /** The lifecycle's host as the helper wires it, on [helper]; [exit] runs where the helper would end its process. */
+    private fun lifecycleHost(exit: () -> Unit) =
+        object : LifecycleDriver.Host {
+            override fun deliver(nonce: String) = HelperLifecycle.Outcome.Accepted(1, nonce)
+
+            override fun appRunning() = true
+
+            override fun appGenuine() = true
+
+            override fun beginShutdown() = helper.capabilities.beginShutdown()
+
+            override fun releaseAll() = helper.core.releaseAll()
+
+            override fun exit(
+                code: Int,
+                why: String,
+            ) = exit()
+        }
+
+    /** The display [taskId] is on in the system's list. */
+    private fun taskDisplay(taskId: Int): Int =
+        atm.tasks.single { it.taskId == taskId }.let { TaskInfo::class.java.getField("displayId").getInt(it) }
+
     private companion object {
         const val USERS = 40
         const val AGENTS = 50
         const val WAIT_S = 5L
         const val TOTAL_S = 30L
+        const val GRACE_MS = 10_000L
+        const val CHECK_MS = 30_000L
+        val NONCE = "a".repeat(64)
         val CLOCK = ComponentName("com.clock", "com.clock.Main")
         val NEWS = ComponentName("com.news", "com.news.Main")
     }
