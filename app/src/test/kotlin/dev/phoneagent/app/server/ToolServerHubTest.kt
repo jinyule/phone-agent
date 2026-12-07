@@ -3,6 +3,8 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.task.ExternalTasks
+import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerConfig
@@ -16,13 +18,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -297,8 +302,8 @@ class ToolServerHubTest {
     /**
      * The hub's main work and its serves share one thread, as on the app's main thread. The first
      * start's closing is held while its server is closed and its connections are waited for: until
-     * it goes on, the second serve has served the slot nothing and listened nowhere, though the
-     * thread has had turns enough to start it. Once it has, the second starts, and its server answers.
+     * it goes on, the first keeps its slot binding and the second has not started listening. Once
+     * the first releases the slot, the second takes it and its server answers.
      */
     @Test
     fun aSecondServeWaitsForTheFirstToClose() {
@@ -306,7 +311,15 @@ class ToolServerHubTest {
         store.pair(digestOf(TOKEN))
         val parts = HeldClosing()
         val thread = Executors.newSingleThreadExecutor()
-        val own = ToolServerHub(context, store, slot, main = thread.asCoroutineDispatcher(), parts = parts)
+        val bindings = CopyOnWriteArrayList<ExternalTasks?>()
+        val recordingSlot =
+            object : SharedTaskSlot by slot {
+                override fun serve(tasks: ExternalTasks?): Job? {
+                    bindings += tasks
+                    return slot.serve(tasks)
+                }
+            }
+        val own = ToolServerHub(context, store, recordingSlot, main = thread.asCoroutineDispatcher(), parts = parts)
         val serving = Serving(own, thread)
         AutoCloseable {
             parts.go.complete(Unit)
@@ -316,22 +329,28 @@ class ToolServerHubTest {
             awaited("the first listens") { own.state.first { it == listening() } }
             assertEquals(1, slot.servings.get())
             assertEquals(1, parts.listens.get())
+            val firstBinding = requireNotNull(slot.served) { "the first serves the slot" }
             val second = serving.start()
             serving.drain(TURNS)
             assertEquals("the second waits to serve the slot", 1, slot.servings.get())
+            assertSame("the first keeps the slot while the second waits", firstBinding, slot.served)
             first.cancel()
             awaited("the first's closing waits for its server") { parts.held.await() }
             serving.drain(TURNS)
             assertEquals("the second waits while the first closes", 1, slot.servings.get())
             assertEquals("the second listens only after the first closed", 1, parts.listens.get())
+            assertSame("the first keeps the slot while its closing is held", firstBinding, slot.served)
             parts.go.complete(Unit)
             awaited("the first closes") { first.join() }
             awaited("the second listens") { own.state.first { it == listening() } }
             assertEquals(2, slot.servings.get())
             assertEquals(2, parts.listens.get())
+            val secondBinding = requireNotNull(slot.served) { "the second serves the slot" }
+            assertNotSame(firstBinding, secondBinding)
             assertEquals(200, status(TOKEN, port))
             second.cancel()
             awaited("the second closes") { second.join() }
+            assertEquals(listOf(firstBinding, null, secondBinding, null), bindings.toList())
         }
     }
 
