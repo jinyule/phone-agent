@@ -21,6 +21,9 @@ import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.session.AssistantAttempt
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -117,6 +120,25 @@ class ToolServerRunStopTest {
         idle()
         assertTrue(slot.view.value.busy)
         return started.get()
+    }
+
+    @Test
+    fun aModelTaskTheComputerStartedShowsItsRetryAndFailure() {
+        working()
+        task.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+        assertEquals(context.getString(R.string.chat_model_retrying), text())
+        assertTrue(context.getString(R.string.toolserver_stop_task) in actions())
+
+        task.append(AssistantAttempt(2, ModelErrorKind.NETWORK, "error"))
+        task.append(TurnEnded(1, TurnEndReason.FAILED))
+        task.run.phase.value = Phase.Idle
+        idle()
+        val failure =
+            shadowOf(context.getSystemService(NotificationManager::class.java))
+                .getNotification(NotificationIds.MODEL_FAILURE)
+        assertEquals(context.getString(R.string.kind_network), failure?.extras?.getString(Notification.EXTRA_TEXT))
+        assertTrue(context.getString(R.string.toolserver_pause) in actions())
     }
 
     private fun ToolServerService.started(

@@ -247,8 +247,13 @@ class ToolServerService : Service() {
                 view: TaskView,
             ): Shown {
                 val listening = state as? ServerState.Listening
-                val text = if (view.origin != TaskOrigin.CHAT) taskText(view.status) else null
                 val run = view.origin == TaskOrigin.RUN
+                val text =
+                    when {
+                        run && view.status == TaskStatus.WORKING && view.retryingModel -> R.string.chat_model_retrying
+                        view.origin != TaskOrigin.CHAT -> taskText(view.status)
+                        else -> null
+                    }
                 val port = listening?.port?.takeIf { text == R.string.toolserver_working }
                 return when {
                     listening == null || text == null -> of(state)

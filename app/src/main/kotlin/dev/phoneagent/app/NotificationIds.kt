@@ -19,6 +19,9 @@ internal object NotificationIds {
     /** The MCP server's foreground notification (`ToolServerService`). */
     const val TOOL_SERVER: Int = 4
 
+    /** The model failure that ended a turn (`ModelFailureNotice`). */
+    const val MODEL_FAILURE: Int = 5
+
     /** Every id above, in the order declared. */
-    val all: List<Int> = listOf(TASK, HANDOFF, PAIRING, TOOL_SERVER)
+    val all: List<Int> = listOf(TASK, HANDOFF, PAIRING, TOOL_SERVER, MODEL_FAILURE)
 }

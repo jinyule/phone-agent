@@ -22,12 +22,16 @@ import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.ErrorDiagnostic
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.session.ApprovalAsked
+import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -38,6 +42,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,6 +80,11 @@ class TaskServiceTest {
 
     private fun shown(): Notification? =
         shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(NotificationIds.TASK)
+
+    private fun failureNotice(): Notification? =
+        shadowOf(
+            context.getSystemService(NotificationManager::class.java),
+        ).getNotification(NotificationIds.MODEL_FAILURE)
 
     private val prompt = PromptId("prompt-1")
 
@@ -148,6 +160,71 @@ class TaskServiceTest {
         assertEquals(atStart + 2, posts.size)
         assertEquals(context.getString(R.string.task_running), posts.last().text())
         assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+    }
+
+    @Test
+    fun aRetryUpdatesTheNotificationOnceOnTheWayInAndOnceOnTheWayOut() {
+        tasks.send("a")
+        idle()
+        started()
+        task.run.phase.value = Phase.Running(1, 1)
+        task.append(TurnStarted(1))
+        task.append(command("a"))
+        task.append(AssistantAttempt(1, ModelErrorKind.NETWORK, "provider's error"))
+        task.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+        val retry = shown()
+        assertEquals(context.getString(R.string.chat_model_retrying), retry?.text())
+
+        task.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+        assertSame("unchanged retry text was posted again", retry, shown())
+
+        task.append(reply("done"))
+        idle()
+        val working = shown()
+        assertNotSame(retry, working)
+        assertEquals(context.getString(R.string.task_running), working?.text())
+        task.append(reply("still done"))
+        idle()
+        assertSame("unchanged working text was posted again", working, shown())
+    }
+
+    @Test
+    fun aFailedTurnLeavesADismissibleKindNoticeAfterTheServiceStops() {
+        tasks.send("a")
+        idle()
+        val service = started()
+        val open = shadowOf(service.get()).lastForegroundNotification.contentIntent
+        task.run.phase.value = Phase.Running(1, 1)
+        task.append(TurnStarted(1))
+        task.append(command("a"))
+        idle()
+        val diagnostic = ErrorDiagnostic(401, ErrorDiagnostic.BodyShape.ERROR_OBJECT, requestId = "fake-request-id")
+        task.append(AssistantAttempt(1, ModelErrorKind.AUTH, "provider details", diagnostic = diagnostic))
+        task.run.phase.value = Phase.Idle
+        idle()
+        task.append(TurnEnded(1, TurnEndReason.FAILED, "more provider details"))
+        idle()
+
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+        assertEquals(context.getString(R.string.kind_auth), failureNotice()?.text())
+        val failure = checkNotNull(failureNotice())
+        assertEquals(context.getString(R.string.chat_model_failed), failure.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(open, failure.contentIntent)
+        assertEquals(300_000L, failure.timeoutAfter)
+        assertEquals(Notification.VISIBILITY_PRIVATE, failure.visibility)
+        assertTrue(failure.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertFalse(failure.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertTrue(failure.actions.isNullOrEmpty())
+        service.destroy()
+        assertSame(failure, failureNotice())
+
+        tasks.newTask()
+        task.run.phase.value = Phase.Stopped(StopCause.USER)
+        idle()
+        assertNull(failureNotice())
     }
 
     @Test

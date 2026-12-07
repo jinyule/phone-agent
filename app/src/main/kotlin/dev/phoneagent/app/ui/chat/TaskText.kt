@@ -6,7 +6,6 @@ import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.TaskView
-import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
@@ -116,11 +115,8 @@ internal fun taskStatusText(status: TaskStatus): Int? =
  * run works on a retry (`ChatState.retrying`), else [taskStatusText].
  */
 @StringRes
-internal fun statusLineText(view: TaskView): Int? {
-    val chat = view.chat
-    val retrying = chat != null && chat.retrying && chat.phase is Phase.Running
-    return if (retrying) R.string.chat_model_retrying else taskStatusText(view.status)
-}
+internal fun statusLineText(view: TaskView): Int? =
+    if (view.retryingModel) R.string.chat_model_retrying else taskStatusText(view.status)
 
 /** [money] as digits with two decimals (`Money.minor` is hundredths of the unit, whatever the currency). */
 internal fun amountDigits(money: Money): String =

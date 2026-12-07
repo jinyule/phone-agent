@@ -57,11 +57,11 @@ internal fun ChatState.folded(record: SessionRecord): ChatState =
         }
 
         is TurnStarted -> {
-            copy(openTurn = true)
+            copy(openTurn = true, turnFailure = null)
         }
 
         is TurnEnded -> {
-            turnEnded(event)
+            turnEnded(event, record.seq)
         }
 
         is TaskStopped -> {
@@ -97,10 +97,18 @@ private fun ChatState.requestFailed(event: SessionEvent): ChatState =
     }
 
 /** [this] after [event] closed the open turn: with the failure it ended on, if a model request's. */
-private fun ChatState.turnEnded(event: TurnEnded): ChatState {
+private fun ChatState.turnEnded(
+    event: TurnEnded,
+    seq: Long,
+): ChatState {
     val failure = failedAttempt?.takeIf { event.reason == TurnEndReason.FAILED }
     val shown = failure?.let { said(ChatEntry.ModelFailed(it)) } ?: this
-    return shown.copy(openTurn = false, failedAttempt = null, retrying = false)
+    return shown.copy(
+        openTurn = false,
+        failedAttempt = null,
+        retrying = false,
+        turnFailure = failure?.let { TurnFailure(seq, it) },
+    )
 }
 
 /** [this] with [entry] at the end of the conversation. */

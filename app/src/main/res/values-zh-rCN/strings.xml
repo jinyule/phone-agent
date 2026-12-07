@@ -294,6 +294,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">正在运行的任务</string>
+    <string name="model_failure_channel">模型请求失败</string>
+    <string name="model_failure_channel_description">模型请求失败而结束当前轮次时发出通知。</string>
     <string name="handoff_channel">需要你在手机上操作</string>
     <string name="handoff_notice_text">请在手机上完成这一步，然后点“%1$s”。</string>
     <string name="task_running">正在执行你的任务</string>

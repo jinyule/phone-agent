@@ -296,6 +296,8 @@
 
     <!-- Task service notification -->
     <string name="task_channel">Running tasks</string>
+    <string name="model_failure_channel">Model request failures</string>
+    <string name="model_failure_channel_description">Shows when a model request ends a task turn.</string>
     <string name="handoff_channel">Your turn on the phone</string>
     <string name="handoff_notice_text">Do this step on the phone, then tap “%1$s”.</string>
     <string name="task_running">Working on your task</string>
