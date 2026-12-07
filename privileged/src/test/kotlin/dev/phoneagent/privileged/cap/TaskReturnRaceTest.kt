@@ -159,6 +159,35 @@ class TaskReturnRaceTest {
     }
 
     @Test
+    fun aUsersTaskWhoseDisplayIsReleasedAsTheListIsTakenStaysTheUsers() {
+        val from = helper.display()
+        val between = helper.display()
+        val to = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, from)
+        var movedMeanwhile = false
+        // Once the move's read has its list, showing the task on the first display, the task goes to
+        // another one and the first is released, all before that read is done.
+        atm.afterRead = {
+            atm.afterRead = {}
+            // The read in flight has its own copy of the list, as a parcel is on a device.
+            atm.tasks[0] = CapabilityHarness.task(USERS, from, CLOCK)
+            movedMeanwhile = helper.core.moveTask(USERS, between)
+            helper.core.releaseDisplay(from)
+        }
+        assertTrue(helper.core.moveTask(USERS, to))
+        assertTrue("moved to another display while the list was taken", movedMeanwhile)
+        assertEquals(listOf(USERS to between, USERS to to), atm.moved)
+        assertEquals("the display it came from is gone", listOf(from), helper.releaseAttempts)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(to)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
     fun aReadDuringAReleaseThatFailsDoesNotMakeTheAgentsTaskTheUsers() {
         readDuringAFailedRelease { display -> helper.capabilities.displays.releaseDisplay(display) }
     }

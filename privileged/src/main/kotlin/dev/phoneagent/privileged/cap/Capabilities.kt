@@ -258,6 +258,7 @@ internal class AndroidCapabilities(
         taskId: Int,
         displayId: Int,
     ): Boolean {
+        val heldBeforeTheRead = virtualDisplays.held
         val rows =
             try {
                 taskTable.rows()
@@ -265,8 +266,9 @@ internal class AndroidCapabilities(
                 Log.e(TAG, "moveTask failed", e)
                 null
             }
-        // As they were at the read: a display released during the move still counts as the agent's.
-        val agentDisplays = virtualDisplays.held
+        // As they were at the read, taken before and after it: a display the agent held at either
+        // time still counts as the agent's, also one released while the list was taken or during the move.
+        val agentDisplays = heldBeforeTheRead + virtualDisplays.held
         val refusal =
             if (rows == null) {
                 "the task list is unreadable"
