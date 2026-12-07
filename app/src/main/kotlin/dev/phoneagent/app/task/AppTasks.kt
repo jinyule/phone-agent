@@ -242,7 +242,7 @@ internal class AppTaskSession(
     override suspend fun close() {
         // The port first, so no read starts any more. A read it gave up was cancelled then; one
         // still blocked in a call (it is not ended) may read the display given back until that call
-        // returns, and drops what it found.
+        // returns (and the other calls of its step, ScreenObserver.capture), and drops what it found.
         (setup.screen as? AutoCloseable)?.close()
         plan.release()
     }

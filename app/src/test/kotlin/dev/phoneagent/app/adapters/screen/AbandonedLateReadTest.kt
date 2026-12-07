@@ -67,10 +67,19 @@ class AbandonedLateReadTest {
     /** With [blocks] left, the next activity lookup blocks instead of the next window query. */
     private var blockActivity = false
 
+    /** What the blocked activity lookup answers once it returns. */
+    private var blockedIsActivity = true
+
+    /** With [blocks] left, the next picker lookup blocks instead of the next window query. */
+    private var blockPickers = false
+
+    /** The next picker lookup blocks ([blockPickers]). */
+    private var pickersArmed = false
+
     /** The blocking calls made by the port after the blocked call returned, in order. */
     private val callsAfter = mutableListOf<String>()
 
-    /** Counts the calls made after the blocked one returned; [blockActivity] blocks one lookup. */
+    /** Counts the calls made after the blocked one returned; [blockActivity], [blockPickers] block one lookup. */
     private val system =
         object : ScreenSystem by TestSystem() {
             override fun locked(): Boolean {
@@ -80,6 +89,10 @@ class AbandonedLateReadTest {
 
             override fun pickerPackages(): Set<String> {
                 if (unblocked) callsAfter += "pickers"
+                if (pickersArmed) {
+                    pickersArmed = false
+                    block()
+                }
                 return emptySet()
             }
 
@@ -91,6 +104,7 @@ class AbandonedLateReadTest {
                 if (armed) {
                     armed = false
                     block()
+                    return blockedIsActivity
                 }
                 return true
             }
@@ -120,7 +134,11 @@ class AbandonedLateReadTest {
                     delay(500)
                     if (blocks-- > 0) {
                         block = { blocked() }
-                        if (blockActivity) armed = true else host.onWindows = { blocked() }
+                        when {
+                            blockActivity -> armed = true
+                            blockPickers -> pickersArmed = true
+                            else -> host.onWindows = { blocked() }
+                        }
                     }
                     host.flow.emit(A11yEvent(0, AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 1))
                 }
@@ -286,6 +304,43 @@ class AbandonedLateReadTest {
             val outcome = port.tapClose(top)
             assertEquals(SnapshotId("s2"), outcome.after?.id)
             assertEquals(DEADLINE_MS, currentTime - start)
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+        }
+
+    @Test
+    fun aReadGivenUpBlockedInAnActivityLookupThatFoundNoneLooksUpNoOtherOnceItReturns() =
+        runTest(timeout = 10.seconds) {
+            blockActivity = true
+            blockedIsActivity = false
+            // The newest event, a dialog's, is looked up first; the activity under it would be next.
+            host.windowStates =
+                listOf(
+                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, PKG, "$PKG.Dialog", 1),
+                    A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, PKG, "$PKG.MainActivity", 1),
+                )
+            val (port, top) = screen()
+            val outcome = port.tapClose(top)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+        }
+
+    @Test
+    fun aReadGivenUpBlockedInItsPickerLookupDoesNotAskWhetherTheDeviceIsLockedOnceItReturns() =
+        runTest(timeout = 10.seconds) {
+            blockPickers = true
+            val (port, top) = screen()
+            val outcome = port.tapClose(top)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
 
             withTimeout(BLOCKED_MS) { returned.await() }
             testScheduler.advanceUntilIdle()
