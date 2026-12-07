@@ -46,9 +46,10 @@ import dev.phoneagent.core.ports.ConfirmCard
  * above the status; a task on the main display says so at the top. Commands given back
  * ([TaskView.unsent]: the run before still saved the task's log, or their start was cancelled) go
  * back into the composer once, oldest first, before what is typed there.
- * Once the task's agent display is lost ([TaskView.displayLost]), its stops say only why, also
- * after another problem is shown or while the next message is on its way: the problem of the loss
- * says that the next message starts a new task.
+ * Once the task's agent display is lost ([TaskView.displayLost]), its stops say only why and its
+ * model failures do not say to send a message to continue, also after another problem is shown or
+ * while the next message is on its way: the problem of the loss says that the next message starts
+ * a new task.
  */
 @Composable
 internal fun ChatScreen(
@@ -111,7 +112,7 @@ private fun Entry(
         }
 
         is ChatEntry.ModelFailed -> {
-            ModelFailure(entry, onModels)
+            ModelFailure(entry, continues, onModels)
         }
 
         is ChatEntry.Stopped -> {

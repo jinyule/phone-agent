@@ -174,16 +174,19 @@
     <string name="stopped_server_closed_short">电脑的连接已关闭，任务已停止。</string>
     <string name="chat_model_failed">模型请求失败。</string>
     <string name="chat_model_retrying">模型请求失败，正在重试…</string>
-    <string name="model_failed_hint_key">请在模型设置里检查模型的 key。</string>
-    <string name="model_failed_hint_other_model">请在模型设置里换一个模型。</string>
-    <string name="model_failed_hint_quota">请向服务商查看额度，或换一个模型。</string>
+    <string name="model_failed_hint_key">请在模型设置里检查模型的 key，改好后新开任务。</string>
+    <string name="model_failed_hint_other_model">请在模型设置里换一个模型，然后新开任务。</string>
+    <string name="model_failed_hint_quota">请向服务商查看额度，恢复后发消息接着做；或在模型设置里换一个模型，再新开任务。</string>
     <string name="model_failed_hint_later">稍后发消息可以接着做。</string>
-    <string name="model_failed_hint_network">请检查网络和模型的地址，再发消息接着做。</string>
-    <string name="model_failed_hint_too_long">请新开任务，或换一个上下文更长的模型。</string>
-    <string name="model_failed_hint_request">请在模型设置里检查模型名和选项。</string>
+    <string name="model_failed_hint_network">请检查网络后发消息接着做。如果模型的地址写错了，在模型设置里改好后新开任务。</string>
+    <string name="model_failed_hint_too_long">请新开任务；想避免这样，可以先在模型设置里换一个上下文更长的模型。</string>
+    <string name="model_failed_hint_request">请在模型设置里检查模型名和选项，然后新开任务。</string>
     <string name="model_failed_hint_refusal">换个说法再发一次。</string>
     <string name="model_failed_hint_again">发消息可以接着做；一直这样，就新开任务。</string>
-    <string name="model_failed_hint_reply">发消息可以接着做；一直这样，就换一个模型。</string>
+    <string name="model_failed_hint_reply">发消息可以接着做；一直这样，就在模型设置里换一个模型，再新开任务。</string>
+    <string name="model_failed_hint_quota_short">请向服务商查看额度，或在模型设置里换一个模型，然后新开任务。</string>
+    <string name="model_failed_hint_network_short">请检查网络后新开任务；如果模型的地址写错了，先在模型设置里改好。</string>
+    <string name="model_failed_hint_reply_short">一直这样的话，新开任务前先在模型设置里换一个模型。</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">进行中</string>
