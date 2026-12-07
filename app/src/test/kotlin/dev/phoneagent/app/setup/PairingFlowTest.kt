@@ -5,14 +5,17 @@ import dev.phoneagent.app.adb.PortChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -21,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -175,6 +179,29 @@ class PairingFlowTest {
             flow.reply("482913") {}
             runCurrent()
             assertEquals(listOf("replied", "pairing", "ask(WRONG_CODE, false)"), shown)
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a cancelled reply asks for the code again without a problem`() =
+        runTest {
+            val flow = started()
+            val submitting = CompletableDeferred<Job>()
+            answer = {
+                submitting.complete(currentCoroutineContext().job)
+                awaitCancellation()
+            }
+            var done = 0
+            flow.reply("482913") { done++ }
+            runCurrent()
+            assertEquals(listOf("replied", "pairing"), shown)
+            assertTrue("the client started pairing", submitting.isCompleted)
+            submitting.getCompleted().cancel()
+            runCurrent()
+
+            assertEquals(listOf("replied", "pairing", "ask(null, false)"), shown)
+            assertEquals(PairingState(PairingStage.SEARCHING, null), core.state.value)
+            assertEquals(listOf<PairingProblem?>(null), kept)
+            assertEquals(1, done)
         }
 
     @Test(timeout = TIMEOUT_MS)
