@@ -45,9 +45,7 @@ App 一侧（服务、电脑页、配对、任务槽）见 phase1 §8。
 - **批处理**：回 400 + `-32600`。
 - **客户端发来的 response**：回 400。
 - **id 和 progress token 的上限**：
-  - 字符串 id 最多 128 个字符，整数 id 要在 Long 范围内，写成 `1.0`、`1e2` 的不算整数。超出的请求回
-    400 + `-32600`。规格只要求 "a string or integer ID"，ToolServer 通过 `JsonRpcId` 另行限制字符串
-    长度和整数范围。
+  - 字符串 id 最多 128 个字符，整数 id 要在 Long 范围内，写成 `1.0`、`1e2` 的不算整数。超出的请求回 400 + `-32600`。规格只要求 "a string or integer ID"，ToolServer 通过 `JsonRpcId` 另行限制字符串长度和整数范围。
   - progress token 的类型照规格（"Progress tokens MUST be a string or integer value"）：不是字符串也不是整数的，比如 `1.5`，回 `-32602`。类型对、只是超出上面两个上限的，不发进度，调用照常执行，依据规格 Progress 的原文 "The receiver is not obligated to provide these notifications"。
 - **合法 JSON 的边界检查**：嵌套超过 64 层、对象里有重复的 key，都在解析前用一次线性扫描拒绝，不用正则。
 - **错误信息**：一律是固定的英文文字。除了 `-32022` 规格要求带回的 `requested`，不回显客户端的任何值。

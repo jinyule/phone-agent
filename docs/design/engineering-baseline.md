@@ -153,18 +153,7 @@ core/src/test/resources/sessions/<scenario>/
 
 **三种模式**（Gradle 属性 `-PsessionSnapshot=`，由约定插件 `phoneagent.session-replay` 解析并传给 `:core:test`）：
 - `replay`：默认，CI 只跑这个。取值非法，或 `CI=true` 时不是 `replay`，在配置阶段就失败。
-- `record`：跑录制来源并写出新 fixture。来源有两种：JVM 上的 authored 场景；从模拟器上用真模型跑的调
-  优池日志导入的 live 会话（模式 B，`-PliveSession`、`-PliveName`，导入器 `LiveLogSource`，命令见
-  `.agents/skills/record-session/SKILL.md` §2；`live.json` 写明 APK 构建时的 git commit，约定插件用
-  git 比它和当前检出，`core/src/main` 有差异就不导入，录出来的 `scenario.json` 也记下这个 commit）。
-  live 来源另有两条规则：JVM 上重跑出来的 `session.jsonl` 归一化以后，必须和手机日志归一化以后逐行相
-  同；本次运行的 key 在日志里或 fixture 里有一处，就失败。跑完自动归一化，先写到
-  `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进
-  `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored
-  且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets`
-  的来源直接失败。同时生成一份**人工隐私审查清单**
-  `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许
-  来自测试账号）。
+- `record`：跑录制来源并写出新 fixture。来源有两种：JVM 上的 authored 场景；从模拟器上用真模型跑的调优池日志导入的 live 会话（模式 B，`-PliveSession`、`-PliveName`，导入器 `LiveLogSource`，命令见 `.agents/skills/record-session/SKILL.md` §2；`live.json` 写明 APK 构建时的 git commit，约定插件用 git 比它和当前检出，`core/src/main` 有差异就不导入，录出来的 `scenario.json` 也记下这个 commit）。live 来源另有两条规则：JVM 上重跑出来的 `session.jsonl` 归一化以后，必须和手机日志归一化以后逐行相同；本次运行的 key 在日志里或 fixture 里有一处，就失败。跑完自动归一化，先写到 `core/build/session-record/<scenario>/fixture/` 暂存，在那里用 gitleaks 扫描；扫描干净才搬进 `src`。扫出泄漏或 gitleaks 自身出错时，`src` 一个字节都不动。本机没装 gitleaks 时，authored 且没有密钥的来源只警告（清单里写"未扫描"，CI 扫全历史兜底），`recording: live` 或带 `secrets` 的来源直接失败。同时生成一份**人工隐私审查清单** `core/build/session-record/<scenario>/privacy-checklist.md`（不提交；截图、通讯录、聊天内容只允许来自测试账号）。
 - `refresh`：无 key。用 fixture 里的模型回复、设备事实和外部输入跑一遍，先要求"走了同一条路"（模型和设备的脚本、外部输入都恰好用完，铁律 1 严格检查通过），再就地重写日志、请求文件、边车和 policy pin；模型回复和设备事实永远不会被它改掉。它不碰 prompt-surface 金样和 loop 金样：三者共用比对和接受的写法，各自一个接受开关。
 - `record` 和 `refresh` 只跑回放测试，并且不进缓存、不算 up-to-date（它们写 `src/`）。
 
@@ -189,24 +178,16 @@ core/src/test/resources/sessions/<scenario>/
 - `cart-cautious`、`cart-autonomous`：谨慎和自主两档下的 DELETE 和 SPEND（带金额）；自主档删除不问。
 - `steer-mid-reply`：回复流到一半被 steer 打断，前缀和 steer 进入下一个请求。authored 刺激带 `after`，就在回复流出的时候给出。
 - `prune-responses`（OpenAI Responses）：客户端裁剪真的生效。主模型能看图、窗口 10 000，五次带截图的 observe，第五条回复报的输入超过窗口的 60%；下一步先写 `compaction/start`、两条 `compaction/prune`、`compaction/end`，下一个请求里最早两条结果的截图和界面换成占位，后三条原样（默认各留 3）。
-- `prune-anthropic-append-only`：同一段会话走 Anthropic。裁剪记录照样写，但每个请求都只在前一个后面
-  追加，没有占位（`AGENTS.md` §3 铁律 7）。如果在 Anthropic 请求里应用客户端裁剪，这个回放会失败。
-- `late-page-new-app`（Chat Completions）：点按以后，别的 App 的页面在稳定以后才出来。见
-  `docs/design/phase1-architecture.md` §3.3 的"点按和 ENTER 多等一个窗口"。端口第一次读回还是旧屏，
-  等到窗口事件后重读，返回 NEW_APP 和重读的那一屏 s3；这个结果就是设备事实。锁定 `screen/action`、
-  对 s3 的 `screen/judged`、工具结果（新 App 的整页）和下一次请求。app 的 JVM 测试照旧管事件时序。
+- `prune-anthropic-append-only`：同一段会话走 Anthropic。裁剪记录照样写，但每个请求都只在前一个后面追加，没有占位（`AGENTS.md` §3 铁律 7）。如果在 Anthropic 请求里应用客户端裁剪，这个回放会失败。
+- `late-page-new-app`（Chat Completions）：点按以后，别的 App 的页面在稳定以后才出来。见 `docs/design/phase1-architecture.md` §3.3 的"点按和 ENTER 多等一个窗口"。端口第一次读回还是旧屏，等到窗口事件后重读，返回 NEW_APP 和重读的那一屏 s3；这个结果就是设备事实。锁定 `screen/action`、对 s3 的 `screen/judged`、工具结果（新 App 的整页）和下一次请求。app 的 JVM 测试照旧管事件时序。
 - `late-read-unfinished`（Chat Completions）：点按后首读没有变化，之后来了窗口事件但没来得及重读，结果带 `OutcomeNote.LATE_READ_UNFINISHED`，状态行不说"画面没有变化"，模型随后重新看屏；守护这条说明经过日志、回放的端口和从日志重建的请求。效果不是"没有变化"时（比如页面留在用户的主屏）状态行照常说效果、note 跟在后面，由 prompt-surface 金样守护。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
-- 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者
-  ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only`
-  守"Anthropic 路径不做客户端压缩"（铁律 7）。
-- `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：还没有对应的回放 fixture。
-  SurfaceManager 移屏失败的 hand-off 装载即失败。
+- 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 由第一个生产者 ContextPrune 写入，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。
+- `ask_user`（`question/*`）和 `hand_to_user`（`handoff/*`）：还没有对应的回放 fixture。SurfaceManager 移屏失败的 hand-off 装载即失败。
 - 被扣下的屏（`screen/judged` WITHHELD）、`side/*` 请求。带帧的 observe（vision、`screen/frame`、blobs）只有 `prune-*` 两个 fixture 走过，都是放行的屏、同一张两字节的图。帧的端口顺序和丢帧由 `RecordingRoundTripTest` 守护。
 - 停止、关闭和恢复（`task/stopped`、`session/resumed`）、中途切换档位、inject 输入：驱动支持，`SessionDriverTest` 覆盖了，但还没有 fixture。
-- live 录制：导入器有了，往返测试把每个 authored fixture 当成手机日志导入，逐字节得到原样（只有
-  `recording` 不同）；还没有从调优池会话导入的 live fixture。
+- live 录制：导入器有了，往返测试把每个 authored fixture 当成手机日志导入，逐字节得到原样（只有 `recording` 不同）；还没有从调优池会话导入的 live fixture。
 - 电脑驱动的任务（EXTERNAL）：还不能回放。`ReplayHarness` 走产品装配（`assemble`），和电脑任务的 `McpInstructions`、列给电脑的工具对不上。
 
 **原则**：修 fixture，不修归一化器。任何非平凡的、模型可见或用户可见的改动，**同一个 PR 里**就要更新相应的 fixture（`record-session` 技能列出要跑的命令）。
