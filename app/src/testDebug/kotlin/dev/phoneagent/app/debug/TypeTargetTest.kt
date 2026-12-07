@@ -216,8 +216,13 @@ class TypeTargetTest {
         runTest {
             val bench = TypeStepBench(this)
             // The typing lands, then the search page comes up again in a window of its own whose
-            // field happens to show the same text: not the window the field was typed in.
-            val again = bench.field(SEARCH_PKG).apply { text = "wifi" }
+            // field, of the same view id, happens to show the same text: not the window the field
+            // was typed in.
+            val again =
+                bench.field(SEARCH_PKG).apply {
+                    viewIdResourceName = bench.searchField.viewIdResourceName
+                    text = "wifi"
+                }
             bench.searchField.log.answer = { action, _ ->
                 if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
                     launch { bench.page(again, SEARCH_PKG, SEARCH_ACTIVITY, windowId = 4) }

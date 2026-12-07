@@ -136,10 +136,10 @@ internal object SurfaceScreenChecks {
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
      * chosen field (its ref) in that window. The read back is the field typed into, in that window
      * ([SearchPages.readBack]): by its ref, else by its view id when no other field of the window
-     * has it (what the typing brings up beside the field, a clear button, gives the window new
-     * labels, so the field comes back under another ref,
-     * [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the window is never
-     * it; when none is, the read back fails and says how many fields the window shows.
+     * has it, nor had it in the read just before the typing (what the typing brings up beside the
+     * field, a clear button, gives the window new labels, so the field comes back under another
+     * ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the window is
+     * never it; when none is, the read back fails and says how many fields the window shows.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -169,30 +169,32 @@ internal object SurfaceScreenChecks {
                 "search field after $ms ms (view id ${field.viewId})"
             }
         steps.note("tap search: ${describeOutcome(tapped)}; $found")
-        val (typed, how) = if (field == null) null to seen else typeInto(port, pages, field, text)
-        steps.check("type", typed?.status == ActionOutcome.Status.Ok, how)
+        val typing = field?.let { typeInto(port, pages, it, text) }
+        steps.check("type", typing?.outcome?.status == ActionOutcome.Status.Ok, typing?.how ?: seen)
         val after = port.snapshot()
-        val (read, which) = field?.let { pages.readBack(after, it) } ?: (null to "no field was typed into")
+        val (read, which) = typing?.let { pages.readBack(after, it.field) } ?: (null to "no field was typed into")
         steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}; $which")
         backTo(port, top.pkg)
     }
 
     /**
      * Types [text] into [field] when a fresh read still shows it on the search page, in the same
-     * window: the outcome and its description; else no outcome, and a line naming that read.
+     * window: the outcome and its description, with the field as that read found it; else no
+     * outcome, and a line naming that read.
      */
     private suspend fun typeInto(
         port: AndroidScreen,
         pages: SearchPages,
         field: SearchField,
         text: String,
-    ): Pair<ActionOutcome?, String> {
+    ): Typing {
         val now = port.snapshot()
-        if (pages.fieldOf(now)?.sameAs(field) != true) {
-            return null to "the search field left window ${field.window}: ${describeScreen(now)}"
+        val checked = pages.fieldOf(now)?.takeIf { it.sameAs(field) }
+        if (checked == null) {
+            return Typing(null, "the search field left window ${field.window}: ${describeScreen(now)}", field)
         }
         val typed = port.act(UiAction.Type(Target.Ref(field.element.ref), text), now.id, judged = null)
-        return typed to describeOutcome(typed)
+        return Typing(typed, describeOutcome(typed), checked)
     }
 
     /**
@@ -249,16 +251,19 @@ private class SearchPages(
      */
     fun fieldOf(snapshot: ScreenSnapshot): SearchField? =
         pageWindowOf(snapshot)?.let { window ->
-            fieldsOf(
-                snapshot,
-                window,
-            ).firstOrNull()?.let { SearchField(it, window, port.resourceIdOf(snapshot.id, it.ref)) }
+            val fields = fieldsOf(snapshot, window)
+            fields.firstOrNull()?.let { first ->
+                val viewId = port.resourceIdOf(snapshot.id, first.ref)
+                val sharing = viewId?.let { id -> fields.count { port.resourceIdOf(snapshot.id, it.ref) == id } } ?: 0
+                SearchField(first, window, viewId, sharing)
+            }
         }
 
     /**
      * [field] as [after] shows it, when [after] is still the search page in [field]'s window: the
-     * field of that window with [field]'s ref, else the only one with its view id; with how it was
-     * found, or why none was.
+     * field of that window with [field]'s ref, else the only one with its view id, when it was the
+     * only one with it in the read [field] comes from too (just before the typing); with how it
+     * was found, or why none was.
      */
     fun readBack(
         after: ScreenSnapshot,
@@ -274,6 +279,12 @@ private class SearchPages(
 
             byRef != null -> {
                 byRef to "by ref"
+            }
+
+            field.sharing > 1 -> {
+                null to
+                    "view id ${field.viewId} was on ${field.sharing} text fields of window ${field.window} " +
+                    "before the typing"
             }
 
             same.size == 1 -> {
@@ -309,15 +320,26 @@ private class SearchPages(
             }?.className == SEARCH_ACTIVITY
 }
 
-/** The search page's text field [element], in window [window] of the read that found it, with its [viewId]. */
+/**
+ * The search page's text field [element], in window [window] of the read that found it, with its
+ * [viewId] and how many fields of that window had that view id in that read ([sharing], 0 without one).
+ */
 private class SearchField(
     val element: UiElement,
     val window: Int,
     val viewId: String?,
+    val sharing: Int,
 ) {
     /** Whether [other] is the same field (ref) in the same window. */
     fun sameAs(other: SearchField): Boolean = element.ref == other.element.ref && window == other.window
 }
+
+/** What typing into [field] gave: its [outcome], `null` when not typed, described by [how]. */
+private class Typing(
+    val outcome: ActionOutcome?,
+    val how: String,
+    val field: SearchField,
+)
 
 /** Records that [name] could not run, as a statement for `?: return`. */
 internal fun SelfCheckSteps.stop(

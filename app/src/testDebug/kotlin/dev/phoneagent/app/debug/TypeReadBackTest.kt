@@ -29,6 +29,9 @@ private val FIELDS_TWO = Regex(" shows 2 text fields: none is e[0-9]+, 2 have vi
 /** How the read back fails with one field, without a view id, under a new ref. */
 private val FIELDS_ONE = Regex(" shows 1 text fields: none is e[0-9]+, 0 have view id null$")
 
+/** How the read back fails when the typed field's view id was another field's too before the typing. */
+private val SHARED_BEFORE = Regex(" view id search_src_text was on 2 text fields of window 2 before the typing$")
+
 /** How the tap search line names the chosen field's view id. */
 private val SAYS_VIEW_ID = Regex("; search field after [0-9]+ ms [(]view id search_src_text[)]$")
 
@@ -37,8 +40,9 @@ private val CLEAR = Rect(900, 100, 1000, 200)
 
 /**
  * The type step reads back the field it typed into ([TypeStepBench]): by its ref, else by its view
- * id when that is the only field of the window with it. Another field of the same window, one that
- * shows the text or one that does not, is not taken for it.
+ * id when that is the only field of the window with it, now and in the read just before the
+ * typing. Another field of the same window, one that shows the text or one that does not, is not
+ * taken for it.
  */
 @RunWith(AndroidJUnit4::class)
 class TypeReadBackTest {
@@ -150,6 +154,44 @@ class TypeReadBackTest {
             val lines = TypeStepBench(this).searchPageAfter(100)
 
             assertTrue(lines.toString(), SAYS_VIEW_ID.containsMatchIn(lines[0]))
+        }
+
+    @Test
+    fun aFieldThatSharedTheTypedOnesViewIdBeforeTheTypingIsNoReadBack() =
+        runTest(timeout = 10.seconds) {
+            val bench = TypeStepBench(this)
+            val twin =
+                bench.field(SEARCH_PKG).apply {
+                    viewIdResourceName = bench.searchField.viewIdResourceName
+                    setBoundsInScreen(Rect(0, 250, 1000, 350))
+                    text = "wifi"
+                }
+            // The page shows two fields of one view id, the second showing the text already; the
+            // first is typed into and goes, the second stays, the only one of that view id now.
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    launch { bench.page(twin, SEARCH_PKG, SEARCH_ACTIVITY, windowId = 2) }
+                }
+                true
+            }
+            val lines =
+                bench.typeStep {
+                    delay(100)
+                    bench.searchPage()
+                    val root =
+                        node(
+                            "android.widget.FrameLayout",
+                            GEOMETRY.pixels,
+                            SEARCH_PKG,
+                        ).with(bench.searchField, twin)
+                    bench.host.windows = mapOf(0 to listOf(window(root, id = 2, layer = 2)))
+                }
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            assertEquals(emptyList<String>(), twin.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
+            assertTrue(lines.toString(), SHARED_BEFORE.containsMatchIn(readBack))
         }
 
     /** Window 2 of the search page showing [above] over [TypeStepBench.searchField]. */
