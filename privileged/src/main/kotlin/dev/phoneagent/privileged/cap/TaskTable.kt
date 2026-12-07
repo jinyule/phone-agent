@@ -21,6 +21,8 @@ import java.lang.reflect.Field
 internal class TaskTable(
     private val bridge: SystemBridge,
     private val commands: CommandRunner = ShellCommands.runner,
+    /** Gets the rows of every read that did not fail, as [read] returns them, before its caller does. */
+    private val onRead: (List<TaskRow>) -> Unit = {},
 ) {
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
@@ -55,6 +57,7 @@ internal class TaskTable(
                 }
             } as? List<*> ?: throw CapabilityUnavailable("getTasks returned no list")
         val rows = reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        onRead(rows)
         return TaskRead(rows, cut = tasks.size >= MAX_TASKS)
     }
 

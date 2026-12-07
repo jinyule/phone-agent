@@ -50,6 +50,9 @@ internal class VirtualDisplays(
     /** Display ids the helper owns and the app may use; displays waiting for cleanup are not among them. */
     fun ids(): Set<Int> = synchronized(lock) { displays.keys.toSet() }
 
+    /** Every display the helper holds: the usable ones ([ids]) and those waiting for cleanup ([pendingCleanup]). */
+    val held: Set<Int> get() = synchronized(lock) { displays.keys + pending.keys }
+
     /** Displays the helper still has to release. No capability accepts them; [releaseAll] retries them. */
     val pendingCleanup: Set<Int> get() = synchronized(lock) { pending.keys.toSet() }
 

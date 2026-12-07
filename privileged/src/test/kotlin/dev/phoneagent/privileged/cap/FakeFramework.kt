@@ -75,6 +75,28 @@ internal class FakeActivityTaskManager {
         }
     }
 
+    /** Every `moveRootTaskToDisplay` that went through: the task and the display it went to, in order. */
+    val moved = mutableListOf<Pair<Int, Int>>()
+
+    /** Runs on each `moveRootTaskToDisplay` before it moves anything; throwing makes the call fail. */
+    var onMove: (taskId: Int, displayId: Int) -> Unit = { _, _ -> }
+
+    /** Moves the task to [displayId] in [tasks], as the system moves a root task. */
+    @Suppress("unused") // Signature of IActivityTaskManager.moveRootTaskToDisplay.
+    fun moveRootTaskToDisplay(
+        taskId: Int,
+        displayId: Int,
+    ) {
+        onMove(taskId, displayId)
+        moved += taskId to displayId
+        tasks.filter { it.taskId == taskId }.forEach {
+            TaskInfo::class.java
+                .getField(
+                    "displayId",
+                ).setInt(it, displayId)
+        }
+    }
+
     @Suppress("unused") // Signature of IActivityTaskManager.registerTaskStackListener.
     fun registerTaskStackListener(listener: Any?) {
         check(acceptsListener) { "no task stack listeners on this fake" }

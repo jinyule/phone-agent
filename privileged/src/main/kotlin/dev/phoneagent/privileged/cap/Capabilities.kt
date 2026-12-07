@@ -144,7 +144,8 @@ internal class AndroidCapabilities(
 ) : Capabilities {
     private val bridge = platform.bridge
     private val virtualDisplays = VirtualDisplays(bridge, platform.sdkInt, releaseDisplay = platform.releaseDisplay)
-    private val taskTable = TaskTable(bridge, platform.commands)
+    private val origins = TaskOrigins { virtualDisplays.held }
+    private val taskTable = TaskTable(bridge, platform.commands, origins::saw)
     private val ownership = TaskOwnership()
     private val injector = InputInjector(bridge, virtualDisplays)
     private val launcher = Launcher(platform, context, app, virtualDisplays, taskTable, ownership)
@@ -162,6 +163,7 @@ internal class AndroidCapabilities(
             ): Int = virtualDisplays.create(surface, width, height, dpi)
 
             override fun releaseDisplay(displayId: Int) {
+                returnToMain(setOf(displayId))
                 virtualDisplays.release(displayId)
             }
         }
@@ -269,6 +271,44 @@ internal class AndroidCapabilities(
             taskTable.moveToDisplay(taskId, displayId)
         }
     }
+
+    /**
+     * Moves the tasks of [displayIds] that a read saw on another display back to the main screen
+     * ([TaskOrigins]), from one read of the list made while the displays are still held. Nothing
+     * here stops the release that follows: a list it cannot read (null), or a task it cannot move,
+     * is logged and left to go with its display.
+     */
+    private fun returnToMain(displayIds: Set<Int>): Returned? {
+        val rows = rowsOrNull()
+        if (rows == null) {
+            Log.e(TAG, "tasks of display ${displayIds.joinToString()} not returned")
+            return null
+        }
+        val returned =
+            returnTasks(
+                rows,
+                displayIds,
+                origins,
+                { taskTable.moveToDisplay(it, TaskRow.MAIN_DISPLAY) },
+            ) { message, e ->
+                Log.w(TAG, message, e)
+            }
+        if (returned.moved + returned.failed > 0) Log.i(TAG, "tasks returned to the main screen: $returned")
+        return returned
+    }
+
+    /** One read of the task list, or null when it cannot be read. */
+    @Suppress("TooGenericExceptionCaught") // A list torn while it is read throws whatever the list throws.
+    private fun rowsOrNull(): List<TaskRow>? =
+        try {
+            taskTable.rows()
+        } catch (e: CapabilityUnavailable) {
+            Log.e(TAG, "the task list is unreadable", e)
+            null
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "the task list is unreadable", e)
+            null
+        }
 
     override fun releaseAll(): String =
         releaseSteps(

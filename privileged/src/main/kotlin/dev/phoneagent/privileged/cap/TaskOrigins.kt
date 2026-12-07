@@ -1,0 +1,69 @@
+package dev.phoneagent.privileged.cap
+
+/**
+ * Tasks a read of the task list saw off the agent's displays: the user's, and any other app's that
+ * the helper did not start there. An app on an agent display can still take such a task by
+ * starting one of its activities itself (a launcher trampoline does), which moves the task onto the
+ * agent display; a release would then destroy it. So before an agent display is released, the
+ * tasks on it that are recorded here go back to the main screen (phase1-architecture §3.5).
+ *
+ * [agentDisplays] are the displays that count as the agent's: the usable ones and those waiting for
+ * cleanup, whose tasks are still the agent's. Task ids are not reused while the device runs, so the
+ * record only grows until [clear]. A task a read left out (one cut at its limit) is not recorded.
+ */
+internal class TaskOrigins(
+    private val agentDisplays: () -> Set<Int>,
+) {
+    private val lock = Any()
+    private val outside = mutableSetOf<Int>()
+
+    /**
+     * Records the tasks of [rows], one read of the list, that are not on an agent display. The
+     * agent's displays are read after the list, so a display created since then holds no task of it.
+     */
+    fun saw(rows: List<TaskRow>) {
+        val agents = agentDisplays()
+        val seen = rows.filter { it.displayId !in agents }.map { it.taskId }
+        synchronized(lock) { outside += seen }
+    }
+
+    /** Whether a read saw [taskId] off the agent's displays. */
+    fun cameFromElsewhere(taskId: Int): Boolean = synchronized(lock) { taskId in outside }
+}
+
+/** What returning the tasks of agent displays to the main screen did. */
+internal data class Returned(
+    val moved: Int,
+    val failed: Int,
+) {
+    override fun toString(): String = "$moved, failed $failed"
+}
+
+/**
+ * Moves every task in [rows] that is on one of [displayIds] and [origins] saw elsewhere to the main
+ * screen with [move], each on its own: one that fails (false, or a RuntimeException) is logged with
+ * [log] and the others still go.
+ */
+@Suppress("TooGenericExceptionCaught") // A move may fail in any way; the display is released all the same.
+internal fun returnTasks(
+    rows: List<TaskRow>,
+    displayIds: Set<Int>,
+    origins: TaskOrigins,
+    move: (Int) -> Boolean,
+    log: (String, Throwable?) -> Unit,
+): Returned {
+    val tasks = rows.filter { it.displayId in displayIds && origins.cameFromElsewhere(it.taskId) }.map { it.taskId }
+    val failed =
+        tasks.count { taskId ->
+            val moved =
+                try {
+                    move(taskId)
+                } catch (e: RuntimeException) {
+                    log("task $taskId could not be returned to the main screen", e)
+                    return@count true
+                }
+            if (!moved) log("task $taskId could not be returned to the main screen", null)
+            !moved
+        }
+    return Returned(tasks.size - failed, failed)
+}

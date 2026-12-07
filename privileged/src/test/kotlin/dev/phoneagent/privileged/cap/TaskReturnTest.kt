@@ -1,0 +1,183 @@
+package dev.phoneagent.privileged.cap
+
+import android.app.TaskInfo
+import android.content.ComponentName
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
+
+/**
+ * Before an agent display is released, the tasks on it that an earlier read of the task list saw
+ * on another display go back to the main screen, so the release does not destroy them: a task of
+ * the user's that an app on the agent display (a launcher trampoline, say) moved there. Reached
+ * through the generated Proxy as the app reaches it.
+ */
+@RunWith(RobolectricTestRunner::class)
+class TaskReturnTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+    private val helper by lazy { CapabilityHarness(stateDir = folder.root) }
+    private val atm get() = helper.bridge.atm
+
+    @After
+    fun close() {
+        helper.close()
+        assertEquals("nothing reached the native boundary", emptyList<RuntimeException>(), helper.wire.uncaught)
+    }
+
+    /** One read of the task list, as any capability makes. */
+    private fun read() {
+        helper.core.topTask(TaskRow.MAIN_DISPLAY)
+    }
+
+    /** The system moving [taskId] to [displayId] on its own, as an app's start does. */
+    private fun systemMoves(
+        taskId: Int,
+        displayId: Int,
+    ) {
+        atm.tasks.filter { it.taskId == taskId }.forEach {
+            TaskInfo::class.java
+                .getField(
+                    "displayId",
+                ).setInt(it, displayId)
+        }
+    }
+
+    @Test
+    fun aTaskSeenOnTheMainScreenGoesBackThereBeforeItsDisplayIsReleased() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        val releasesBeforeTheMove = mutableListOf<Int>()
+        atm.onMove = { _, _ -> releasesBeforeTheMove += helper.releaseAttempts.size }
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertEquals("moved while the display was still there", listOf(0), releasesBeforeTheMove)
+        assertEquals(listOf(display), helper.releaseAttempts)
+    }
+
+    @Test
+    fun aTaskSeenOnAnyOtherDisplayGoesToTheMainScreenToo() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, FOREIGN, CLOCK)
+        read()
+        systemMoves(USERS, display)
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
+    fun tasksOnlyEverSeenOnTheAgentsDisplaysGoWithTheirDisplay() {
+        val display = helper.display()
+        val other = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        atm.tasks += CapabilityHarness.task(FROM_OTHER, other, MAIL)
+        read()
+        systemMoves(FROM_OTHER, display)
+        read()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("nothing moved", emptyList<Pair<Int, Int>>(), atm.moved)
+        assertEquals(listOf(display), helper.releaseAttempts)
+    }
+
+    @Test
+    fun onlyTheTasksOnTheReleasedDisplayMove() {
+        val display = helper.display()
+        val other = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(STILL_MAIN, TaskRow.MAIN_DISPLAY, MAIL)
+        read()
+        systemMoves(USERS, other)
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(
+            "the user's task is on the other display, the main one is left alone",
+            emptyList<Pair<Int, Int>>(),
+            atm.moved,
+        )
+    }
+
+    @Test
+    fun aTaskLeftOutOfACutReadIsNotKnownToBeTheUsersAndGoesWithTheDisplay() {
+        val display = helper.display()
+        repeat(MAX_TASKS) { atm.tasks += CapabilityHarness.task(FILLER + it, TaskRow.MAIN_DISPLAY, MAIL) }
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        atm.tasks.add(0, atm.tasks.removeAt(atm.tasks.lastIndex))
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("a known gap: only tasks a read saw elsewhere go back", emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
+    @Test
+    fun theDisplayIsReleasedWhenTheTaskCannotBeMoved() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(SECOND, TaskRow.MAIN_DISPLAY, MAIL)
+        read()
+        systemMoves(USERS, display)
+        systemMoves(SECOND, display)
+        atm.onMove = { taskId, _ -> check(taskId != USERS) { "task $taskId is gone" } }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+        ShadowLog.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(
+            "the am fallback was tried",
+            listOf(listOf("am", "display", "move-stack", "$USERS", "${TaskRow.MAIN_DISPLAY}")),
+            helper.commands.of("am"),
+        )
+        assertEquals("the next task still went back", listOf(SECOND to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertEquals(listOf(display), helper.releaseAttempts)
+        assertTrue(logged("task $USERS could not be returned to the main screen"))
+    }
+
+    @Test
+    fun theDisplayIsReleasedWhenTheTaskListCannotBeReadAgain() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        atm.tornReads = 1
+        ShadowLog.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
+        assertEquals(listOf(display), helper.releaseAttempts)
+        assertTrue(logged("tasks of display $display not returned"))
+        assertTrue(logged("the task list is unreadable"))
+    }
+
+    private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
+
+    private companion object {
+        const val USERS = 40
+        const val SECOND = 41
+        const val STILL_MAIN = 42
+        const val AGENTS = 50
+        const val FROM_OTHER = 51
+        const val FILLER = 1_000
+        const val FOREIGN = 9
+        val CLOCK = ComponentName("com.clock", "com.clock.Main")
+        val MAIL = ComponentName("com.mail", "com.mail.Inbox")
+        val NEWS = ComponentName("com.news", "com.news.Main")
+    }
+}
