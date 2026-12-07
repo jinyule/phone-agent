@@ -35,7 +35,6 @@ import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
-import dev.phoneagent.app.ui.settings.kindText
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ports.ConfirmCard
 
@@ -73,7 +72,7 @@ internal fun ChatScreen(
             if (entries.isEmpty()) {
                 item { Text(stringResource(R.string.chat_empty), modifier = Modifier.padding(vertical = 16.dp)) }
             }
-            itemsIndexed(entries) { _, entry -> Entry(entry, continues) }
+            itemsIndexed(entries) { _, entry -> Entry(entry, continues, onModels) }
         }
         view.question?.let { StartPrompt(it, actions) }
         chat?.waitingFor?.let { Prompt(it, actions) }
@@ -83,11 +82,15 @@ internal fun ChatScreen(
     }
 }
 
-/** [entry] of the conversation; a stop says that the next message continues the task when it [continues]. */
+/**
+ * [entry] of the conversation; a stop says that the next message continues the task when it
+ * [continues]; a model failure offers [onModels] when the settings are where to act.
+ */
 @Composable
 private fun Entry(
     entry: ChatEntry,
     continues: Boolean,
+    onModels: () -> Unit,
 ) {
     when (entry) {
         is ChatEntry.UserText -> {
@@ -108,11 +111,7 @@ private fun Entry(
         }
 
         is ChatEntry.ModelFailed -> {
-            Text(
-                stringResource(kindText(entry.kind)),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.error,
-            )
+            ModelFailure(entry, onModels)
         }
 
         is ChatEntry.Stopped -> {
@@ -266,7 +265,7 @@ private fun Status(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val said = taskStatusText(view.status)
+        val said = statusLineText(view)
         Text(if (said == null) "" else stringResource(said), modifier = Modifier.weight(1f))
         if (view.stoppable) {
             OutlinedButton(onClick = actions::stop, modifier = Modifier.testTag(ChatTags.STOP)) {

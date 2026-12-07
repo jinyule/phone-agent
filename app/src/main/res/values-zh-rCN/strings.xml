@@ -172,6 +172,18 @@
     <string name="stopped_limit_short">达到上限，任务已停止。</string>
     <string name="stopped_error_short">出错，任务已停止。</string>
     <string name="stopped_server_closed_short">电脑的连接已关闭，任务已停止。</string>
+    <string name="chat_model_failed">模型请求失败。</string>
+    <string name="chat_model_retrying">模型请求失败，正在重试…</string>
+    <string name="model_failed_hint_key">请在模型设置里检查模型的 key。</string>
+    <string name="model_failed_hint_other_model">请在模型设置里换一个模型。</string>
+    <string name="model_failed_hint_quota">请向服务商查看额度，或换一个模型。</string>
+    <string name="model_failed_hint_later">稍后发消息可以接着做。</string>
+    <string name="model_failed_hint_network">请检查网络和模型的地址，再发消息接着做。</string>
+    <string name="model_failed_hint_too_long">请新开任务，或换一个上下文更长的模型。</string>
+    <string name="model_failed_hint_request">请在模型设置里检查模型名和选项。</string>
+    <string name="model_failed_hint_refusal">换个说法再发一次。</string>
+    <string name="model_failed_hint_again">发消息可以接着做；一直这样，就新开任务。</string>
+    <string name="model_failed_hint_reply">发消息可以接着做；一直这样，就换一个模型。</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">进行中</string>

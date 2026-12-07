@@ -5,6 +5,9 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.task.StartOption
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskStatus
+import dev.phoneagent.app.task.TaskView
+import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
@@ -106,6 +109,61 @@ internal fun taskStatusText(status: TaskStatus): Int? =
         TaskStatus.WAITING_ANSWER -> R.string.task_waiting_user
         TaskStatus.WAITING_HANDOFF -> R.string.task_waiting_handoff
         TaskStatus.WAITING_UNLOCK -> R.string.task_waiting_lock
+    }
+
+/**
+ * What the chat's status row says of [view]: that the model request is being retried while the
+ * run works on a retry (`ChatState.retrying`), else [taskStatusText].
+ */
+@StringRes
+internal fun statusLineText(view: TaskView): Int? {
+    val chat = view.chat
+    val retrying = chat != null && chat.retrying && chat.phase is Phase.Running
+    return if (retrying) R.string.chat_model_retrying else taskStatusText(view.status)
+}
+
+/** What the user can do after a model request failed with [kind]. */
+@StringRes
+internal fun failureHintText(kind: ModelErrorKind): Int =
+    when (kind) {
+        ModelErrorKind.AUTH -> R.string.model_failed_hint_key
+        ModelErrorKind.SIGN_IN_EXPIRED -> R.string.model_failed_hint_other_model
+        ModelErrorKind.PLAN_NOT_ELIGIBLE -> R.string.model_failed_hint_other_model
+        ModelErrorKind.QUOTA_EXCEEDED -> R.string.model_failed_hint_quota
+        ModelErrorKind.RATE_LIMITED -> R.string.model_failed_hint_later
+        ModelErrorKind.OVERLOADED -> R.string.model_failed_hint_later
+        ModelErrorKind.SERVER -> R.string.model_failed_hint_later
+        ModelErrorKind.NETWORK -> R.string.model_failed_hint_network
+        ModelErrorKind.CONTEXT_OVERFLOW -> R.string.model_failed_hint_too_long
+        ModelErrorKind.INVALID_REQUEST -> R.string.model_failed_hint_request
+        ModelErrorKind.REFUSAL -> R.string.model_failed_hint_refusal
+        ModelErrorKind.PREFIX_BINDING_MISMATCH -> R.string.model_failed_hint_again
+        ModelErrorKind.BAD_RESPONSE -> R.string.model_failed_hint_reply
+    }
+
+/**
+ * Whether what [failureHintText] asks for after a failure of [kind] is done in the model settings:
+ * the chat then offers the way there. The settings cannot sign in again, so an expired sign-in
+ * and a plan that may not be used point to another model, which they can set.
+ */
+internal fun failureOpensModels(kind: ModelErrorKind): Boolean =
+    when (kind) {
+        ModelErrorKind.AUTH,
+        ModelErrorKind.SIGN_IN_EXPIRED,
+        ModelErrorKind.PLAN_NOT_ELIGIBLE,
+        ModelErrorKind.QUOTA_EXCEEDED,
+        ModelErrorKind.NETWORK,
+        ModelErrorKind.CONTEXT_OVERFLOW,
+        ModelErrorKind.INVALID_REQUEST,
+        ModelErrorKind.BAD_RESPONSE,
+        -> true
+
+        ModelErrorKind.RATE_LIMITED,
+        ModelErrorKind.OVERLOADED,
+        ModelErrorKind.SERVER,
+        ModelErrorKind.REFUSAL,
+        ModelErrorKind.PREFIX_BINDING_MISMATCH,
+        -> false
     }
 
 /** [money] as digits with two decimals (`Money.minor` is hundredths of the unit, whatever the currency). */
