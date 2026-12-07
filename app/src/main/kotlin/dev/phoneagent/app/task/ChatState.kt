@@ -5,6 +5,7 @@ import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Question
@@ -51,7 +52,8 @@ internal fun interface StepCards {
  * rebuilds it from the log ([ChatState.of]). Cards come from [cards], never from the events.
  *
  * @property entries the conversation in log order: the user's commands, the model's texts, one
- *   step per tool call (in the order of their `tool/call`), and the stops.
+ *   step per tool call (in the order of their `tool/call`), the turns a failed model request
+ *   ended, and the stops.
  * @property prompts every prompt asked and not yet closed (answered, expired, withdrawn).
  * @property phase the runtime's phase; [Phase.Stopped] once the run stopped.
  * @property lastSeq the seq of the last record folded in (or of a log read, [through]); a record at
@@ -61,6 +63,10 @@ internal fun interface StepCards {
  * @property openTurn whether the log has a `turn/start` not yet followed by its `turn/end`.
  * @property cards the cards of the task's tools.
  * @property handoffCalls the tool call each hand-off started for a call was asked by.
+ * @property failedAttempt the kind of the open turn's last failed model request when no retry or
+ *   reply followed it yet: what a `turn/end` FAILED next says the turn ended on.
+ * @property retrying whether the open turn's last failed model request is being retried: a
+ *   `request/retry` with no attempt, reply or end of the turn after it.
  */
 internal data class ChatState(
     val entries: List<ChatEntry> = emptyList(),
@@ -71,6 +77,8 @@ internal data class ChatState(
     val openTurn: Boolean = false,
     val cards: StepCards = StepCards.NONE,
     val handoffCalls: Map<PromptId, ToolCallId> = emptyMap(),
+    val failedAttempt: ModelErrorKind? = null,
+    val retrying: Boolean = false,
 ) {
     /** The prompt the task waits for now, or `null`. */
     val waitingFor: PendingPrompt?
@@ -151,6 +159,14 @@ internal sealed interface ChatEntry {
                 return if (shown == null) withheld.isNotEmpty() else withheld.any { it.value == shown }
             }
     }
+
+    /**
+     * The turn ended because the model request failed with [kind], after the retries the task
+     * makes. Only the kind is kept: the error's message and diagnostic may quote the provider.
+     */
+    data class ModelFailed(
+        val kind: ModelErrorKind,
+    ) : ChatEntry
 
     /** The run stopped for [cause]; the next command continues the task. */
     data class Stopped(

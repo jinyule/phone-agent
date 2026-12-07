@@ -35,6 +35,7 @@ import dev.phoneagent.app.task.PendingPrompt
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskProblem
 import dev.phoneagent.app.task.TaskView
+import dev.phoneagent.app.ui.settings.kindText
 import dev.phoneagent.core.agent.UserReply
 import dev.phoneagent.core.ports.ConfirmCard
 
@@ -104,6 +105,14 @@ private fun Entry(
 
         is ChatEntry.Step -> {
             StepCardView(entry)
+        }
+
+        is ChatEntry.ModelFailed -> {
+            Text(
+                stringResource(kindText(entry.kind)),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
 
         is ChatEntry.Stopped -> {

@@ -6,18 +6,21 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.ApprovalDecided
+import dev.phoneagent.core.session.AssistantAttempt
 import dev.phoneagent.core.session.AssistantMessage
 import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.PromptWithdrawn
 import dev.phoneagent.core.session.QuestionAnswered
 import dev.phoneagent.core.session.QuestionAsked
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.ScreenJudged
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionRecord
 import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.core.session.ToolResultRecorded
+import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.session.TurnStarted
 import dev.phoneagent.core.session.UserMessage
@@ -26,6 +29,11 @@ import dev.phoneagent.core.session.UserMessageKind
 /**
  * [this] after [record] was appended: the conversation, the steps ([stepped]) or the prompts it
  * changes. Every other record changes nothing the chat shows.
+ *
+ * A turn that ends FAILED right after a failed model request that nothing retried shows that
+ * failure's kind ([ChatEntry.ModelFailed]); a turn that failed on anything else shows none. A log
+ * repaired after the process died between a failed request and its retry reads the same way: the
+ * repair's FAILED shows that request's kind.
  */
 internal fun ChatState.folded(record: SessionRecord): ChatState =
     when (val event = record.event) {
@@ -38,11 +46,20 @@ internal fun ChatState.folded(record: SessionRecord): ChatState =
         }
 
         is AssistantMessage -> {
-            textOf(event.parts).takeIf(String::isNotBlank)?.let { said(ChatEntry.AssistantText(it)) } ?: this
+            val text = textOf(event.parts).takeIf(String::isNotBlank)
+            (text?.let { said(ChatEntry.AssistantText(it)) } ?: this).copy(retrying = false)
         }
 
-        is TurnStarted, is TurnEnded -> {
-            copy(openTurn = event is TurnStarted)
+        is AssistantAttempt, is RequestRetry -> {
+            requestFailed(event)
+        }
+
+        is TurnStarted -> {
+            copy(openTurn = true)
+        }
+
+        is TurnEnded -> {
+            turnEnded(event)
         }
 
         is TaskStopped -> {
@@ -65,6 +82,24 @@ internal fun ChatState.folded(record: SessionRecord): ChatState =
             this
         }
     }
+
+/**
+ * [this] after a model request failed ([AssistantAttempt]: the turn ends on it unless something
+ * follows) or its retry was decided ([RequestRetry]: the request is being retried).
+ */
+private fun ChatState.requestFailed(event: SessionEvent): ChatState =
+    when {
+        event is AssistantAttempt -> copy(failedAttempt = event.error, retrying = false)
+        event is RequestRetry -> copy(failedAttempt = null, retrying = true)
+        else -> this
+    }
+
+/** [this] after [event] closed the open turn: with the failure it ended on, if a model request's. */
+private fun ChatState.turnEnded(event: TurnEnded): ChatState {
+    val failure = failedAttempt?.takeIf { event.reason == TurnEndReason.FAILED }
+    val shown = failure?.let { said(ChatEntry.ModelFailed(it)) } ?: this
+    return shown.copy(openTurn = false, failedAttempt = null, retrying = false)
+}
 
 /** [this] with [entry] at the end of the conversation. */
 internal fun ChatState.said(entry: ChatEntry): ChatState = copy(entries = entries + entry)
