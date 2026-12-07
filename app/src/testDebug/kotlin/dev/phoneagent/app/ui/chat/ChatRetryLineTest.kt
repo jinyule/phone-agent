@@ -1,7 +1,6 @@
 package dev.phoneagent.app.ui.chat
 
 import android.content.Context
-import android.content.res.Configuration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,13 +10,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
-import dev.phoneagent.app.task.ChatEntry
 import dev.phoneagent.app.task.ChatState
 import dev.phoneagent.app.task.TaskView
 import dev.phoneagent.app.task.command
@@ -42,8 +38,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.Locale
-import dev.phoneagent.app.ui.settings.kindText as errorKindText
 
 /** What the chat's status row says while a failed model request is retried. */
 @RunWith(AndroidJUnit4::class)
@@ -86,7 +80,10 @@ class ChatRetryLineTest {
         compose.onNodeWithText(text(R.string.chat_model_failed)).assertDoesNotExist()
     }
 
-    /** A retry left in the log (a stop past its deadline, a log that failed) is said only while the run works. */
+    /**
+     * A retry left in the log (a stop past its deadline, a log that failed) is said only while the
+     * run works; in any other phase the row says what it says of that phase, the turn left open.
+     */
     @Test
     fun aRetryLeftInTheLogIsSaidOnlyWhileTheRunWorks() {
         val events =
@@ -97,20 +94,22 @@ class ChatRetryLineTest {
                 AssistantAttempt(1, ModelErrorKind.NETWORK, "network: timeout"),
                 RequestRetry(2, 500, ModelErrorKind.NETWORK),
             )
-        val phases =
+        val expected =
             listOf(
-                Phase.Running(1, 1),
-                Phase.Idle,
-                Phase.Done,
-                Phase.Stopped(StopCause.USER),
-                Phase.Waiting(WaitReason.LOCK, null),
+                Phase.Running(1, 1) to R.string.chat_model_retrying,
+                Phase.Idle to R.string.chat_working,
+                Phase.Done to R.string.chat_working,
+                Phase.Stopped(StopCause.USER) to null,
+                Phase.Waiting(WaitReason.USER, null) to R.string.task_waiting_user,
+                Phase.Waiting(WaitReason.HANDOFF, null) to R.string.task_waiting_handoff,
+                Phase.Waiting(WaitReason.LOCK, null) to R.string.task_waiting_lock,
             )
 
         val wrong =
-            phases.mapNotNull { phase ->
+            expected.mapNotNull { (phase, line) ->
                 val left = chat(events, phase)
-                val retrySaid = statusLineText(TaskView(chat = left)) == R.string.chat_model_retrying
-                if (left.retrying && retrySaid == (phase is Phase.Running)) null else "$phase: retry said $retrySaid"
+                val said = statusLineText(TaskView(chat = left))
+                if (left.retrying && said == line) null else "$phase: ${said?.let(::text)}"
             }
 
         assertEquals(emptyList<String>(), wrong)
