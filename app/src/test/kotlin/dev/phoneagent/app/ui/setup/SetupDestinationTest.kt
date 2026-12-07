@@ -46,6 +46,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -154,6 +155,12 @@ class SetupDestinationTest {
 
     /** The activity the page shows in, for the permission request. */
     private lateinit var activity: ComponentActivity
+
+    /** The developer options are on, as the facts say: pairing goes to them. */
+    @Before
+    fun developerOptionsOn() {
+        Settings.Global.putInt(app.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+    }
 
     private fun show() {
         compose.setContent {

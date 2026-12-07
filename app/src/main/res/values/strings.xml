@@ -403,6 +403,9 @@
     <string name="setup_notifications_text">Pairing asks for a 6-digit code that the system settings show, typed in a notification: leaving the settings closes the pairing dialog, and its code with it.</string>
     <string name="setup_notifications_ask">Continue</string>
     <string name="setup_notifications_skip">Without notification</string>
+    <string name="setup_developer_options_first_title">Turn on developer options first</string>
+    <string name="setup_developer_options_first_text">Wireless debugging is in the developer options, which are not on yet. In About phone, tap Build number repeatedly until the phone says you are a developer, then come back here.</string>
+    <string name="setup_developer_options_first_cancel">Cancel</string>
     <string name="setup_issue_unauthorized_retrying">Wireless debugging may not have authorized this app. Retrying.</string>
     <string name="setup_issue_unauthorized_retry">The system may not have authorized this app. Tap Retry.</string>
     <string name="setup_issue_unauthorized_persistent">Wireless debugging keeps refusing this app\'s key. Most often the system forgot the pairing: by default it forgets a wireless pairing 7 days after it was made, unless Disable adb authorization timeout is on in the developer options. The pairing may also have been removed in the system settings, or another app may be posing as wireless debugging. Pair again.</string>

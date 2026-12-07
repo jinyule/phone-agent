@@ -401,6 +401,9 @@
     <string name="setup_notifications_text">配对时要填系统设置里显示的 6 位码，而且要在通知里填：离开设置页时，系统会关掉配对对话框，码也跟着失效。</string>
     <string name="setup_notifications_ask">继续</string>
     <string name="setup_notifications_skip">不用通知</string>
+    <string name="setup_developer_options_first_title">请先打开开发者选项</string>
+    <string name="setup_developer_options_first_text">无线调试在开发者选项里，而开发者选项还没有打开。请在“关于手机”里连续点“版本号”（有的手机叫“软件版本号”），直到提示已处于开发者模式，再回到这里。</string>
+    <string name="setup_developer_options_first_cancel">取消</string>
     <string name="setup_issue_unauthorized_retrying">无线调试可能没有授权本 App，正在重试。</string>
     <string name="setup_issue_unauthorized_retry">系统可能没有授权本 App，请点“重试”。</string>
     <string name="setup_issue_unauthorized_persistent">无线调试一直拒绝本 App 的密钥。最常见的原因是系统忘掉了这次配对：默认在无线配对 7 天以后就会忘掉，除非在开发者选项里打开了“停用 adb 授权超时功能”。也可能是在系统设置里取消了配对，或者有别的应用在冒充无线调试。请重新配对。</string>

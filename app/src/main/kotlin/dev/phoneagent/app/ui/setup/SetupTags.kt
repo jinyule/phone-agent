@@ -20,6 +20,8 @@ internal object SetupTags {
     const val PAIRING_WRONG = "setup.pairing.wrong"
     const val NOTIFICATIONS_ASK = "setup.notifications.ask"
     const val NOTIFICATIONS_SKIP = "setup.notifications.skip"
+    const val DEVELOPER_OPTIONS_OPEN = "setup.developer_options.open"
+    const val DEVELOPER_OPTIONS_CANCEL = "setup.developer_options.cancel"
 
     /** The card of [step]. */
     fun step(step: SetupStep): String = "setup.step.${step.name}"

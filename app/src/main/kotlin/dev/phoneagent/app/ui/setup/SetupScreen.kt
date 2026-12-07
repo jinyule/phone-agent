@@ -58,6 +58,11 @@ import dev.phoneagent.app.setup.StepView
  * notification, as leaving the settings closes the dialog: where it cannot show, asked or not,
  * "pair" opens nothing and starts no search, and the pairing step asks to turn it on; only "open
  * wireless debugging" there pairs without it. A code typed on the page goes to the pairing.
+ *
+ * Pairing in any of these ways, and opening the developer options, first reads whether the
+ * developer options are on, as it is tapped ([developerOptionsOn]): off, the system would close
+ * their page at once, so nothing pairs, is searched for or opens, and a dialog asks to turn them on
+ * first, with About phone to do it in ([DeveloperOptionsFirst]).
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -80,12 +85,13 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
     // Explained and asked once per page; read as denied for good, asked without the explanation:
     // after that, the pairing step asks to turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
+    val developerOptionsFirst = rememberSaveable { mutableStateOf(false) }
     val permission = rememberNotificationsQuestion(viewModel, toPair)
     SetupScreen(
         state = state,
         copied = copied,
         onAction = { action ->
-            if (!viewModel.handled(action)) {
+            if (!viewModel.handled(action) && !developerOptionsFirst.askedFor(context, action)) {
                 when {
                     action == SetupAction.COPY_DIAGNOSTICS -> {
                         copy()
@@ -109,6 +115,7 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         onCopy = { copy() },
         onPair = viewModel::submitPairing,
     )
+    DeveloperOptionsFirst(developerOptionsFirst)
     if (explanation == Explanation.SHOWN) {
         NotificationsAsk(
             onAsk = {

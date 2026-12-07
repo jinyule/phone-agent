@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -13,7 +14,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.core.app.NotificationManagerCompat
@@ -111,6 +114,65 @@ internal enum class Explanation { DUE, SHOWN, GIVEN }
 
 /** Pairing, the first time or again: both go the same way. */
 internal val SetupAction.pairs: Boolean get() = this == SetupAction.START_PAIRING || this == SetupAction.RE_PAIR
+
+/**
+ * Whether [this] action leads to the developer options: pairing (the first time, again, or in the
+ * app), done in wireless debugging, which is in them, and opening them. With them off, the system
+ * closes their page as soon as it opens.
+ */
+internal val SetupAction.needsDeveloperOptions: Boolean
+    get() = pairs || this == SetupAction.PAIR_IN_APP || this == SetupAction.OPEN_DEVELOPER_OPTIONS
+
+/**
+ * Whether the developer options are on, read now (`development_settings_enabled`): the facts may be
+ * from before the user came back from the settings.
+ */
+internal fun developerOptionsOn(context: Context): Boolean =
+    Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+
+/**
+ * Shows [DeveloperOptionsFirst] instead of [action] when it leads to the developer options
+ * ([needsDeveloperOptions]) and they are off now ([developerOptionsOn]): their page would close at
+ * once, so nothing pairs, is searched for or opens. Returns whether it did.
+ */
+internal fun MutableState<Boolean>.askedFor(
+    context: Context,
+    action: SetupAction,
+): Boolean {
+    val off = action.needsDeveloperOptions && !developerOptionsOn(context)
+    if (off) value = true
+    return off
+}
+
+/**
+ * While [shown]: why an action that leads to the developer options did nothing, as they are off.
+ * Its button opens About phone, where they are turned on; either way it goes.
+ */
+@Composable
+internal fun DeveloperOptionsFirst(shown: MutableState<Boolean>) {
+    if (!shown.value) return
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = { shown.value = false },
+        title = { Text(stringResource(R.string.setup_developer_options_first_title)) },
+        text = { Text(stringResource(R.string.setup_developer_options_first_text)) },
+        confirmButton = {
+            val open = {
+                shown.value = false
+                if (!SettingsLinks.open(context, SetupAction.OPEN_DEVICE_INFO)) unavailable(context)
+            }
+            TextButton(onClick = open, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_OPEN)) {
+                Text(stringResource(R.string.setup_action_device_info))
+            }
+        },
+        dismissButton = {
+            val cancel = { shown.value = false }
+            TextButton(onClick = cancel, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_CANCEL)) {
+                Text(stringResource(R.string.setup_developer_options_first_cancel))
+            }
+        },
+    )
+}
 
 /**
  * The notification permission pairing asks for first: from Android 13, until it is granted;
