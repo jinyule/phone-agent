@@ -19,15 +19,19 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
@@ -35,7 +39,9 @@ import kotlin.time.Duration.Companion.seconds
  * The run a client's next call resumes after a call given up, when that call's stop was given up
  * at its deadline: input queued on the stopped run before the stop does not reach the resumed one.
  * While a write of the stopped run is still under way the task cannot go on: it ends, the call is
- * answered as not run, and the next call opens a new task. Bounded: every gate opens in a finally.
+ * answered as not run, and the next call opens a new task. A resume that fails otherwise ends the
+ * task the same way, its failure going on to whoever resumed it. Bounded: every gate opens in a
+ * finally.
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ClientTasksReviveTest {
@@ -128,11 +134,120 @@ class ClientTasksReviveTest {
             assertEquals(emptyList<Throwable>(), rig.uncaught)
         }
 
+    @Test
+    fun `a resume that fails ends the task, its call not run, and the server still closes`() =
+        runTest(timeout = TIMEOUT) {
+            val tap = FakeTool("phone_tap", risk = RiskClass.WRITE) { _, _ -> ToolResult.ok("点了") }
+            val rig = ClientRig(this, listOf(waiting(), tap))
+            val task = givenUp(rig)
+            rig.storage.beforeRead = unreadableLogs
+
+            val thrown = submitFailure(rig, call("phone_tap", id = 2))
+            assertEquals(UNREADABLE, thrown?.message, "the call that resumed it gets the failure")
+
+            rig.storage.beforeRead = {}
+            val closed =
+                async {
+                    rig.tasks.close()
+                    rig.tasks.awaitClosed()
+                }
+            runCurrent()
+            assertTrue(closed.isCompleted, "closing does not wait for a task that ended")
+            assertTrue(task.stopped, "nothing resumed its stopped run")
+            assertNull(rig.tasks.openTask, "the task ended")
+            assertEquals(0, tap.calls.size, "the call whose resume failed never ran")
+            assertFalse(rig.tasks.working.value)
+            assertEquals(emptyList<Throwable>(), rig.uncaught)
+        }
+
+    @Test
+    fun `after a resume that failed the next call opens a new task and runs only itself`() =
+        runTest(timeout = TIMEOUT) {
+            val tap = FakeTool("phone_tap", risk = RiskClass.WRITE) { _, _ -> ToolResult.ok("点了") }
+            val rig = ClientRig(this, listOf(waiting(), tap))
+            givenUp(rig)
+            rig.storage.beforeRead = unreadableLogs
+            assertEquals(UNREADABLE, submitFailure(rig, call("phone_tap", id = 2))?.message)
+            rig.storage.beforeRead = {}
+
+            val next = async { rig.tasks.submit(call("phone_tap", id = 3)).answer() }
+            runCurrent()
+            assertTrue(next.isCompleted, "the next call ran")
+            assertTrue("点了" in next.await().text())
+            assertEquals(2, rig.launches.size, "in a new task")
+            assertEquals(1, tap.calls.size, "the call whose resume failed did not run in it")
+            assertEquals(emptyList<Throwable>(), rig.uncaught)
+        }
+
+    @Test
+    fun `a call queued as the given-up run stops is answered not run when its resume fails`() =
+        runTest(timeout = TIMEOUT) {
+            val tap = FakeTool("phone_tap", risk = RiskClass.WRITE) { _, _ -> ToolResult.ok("点了") }
+            val rig = ClientRig(this, listOf(waiting(), tap))
+            val handle = rig.tasks.submit(call("phone_wait"))
+            runCurrent()
+            val task = (handle as QueuedCall).task
+            handle.cancel()
+            val queued = async { rig.tasks.submit(call("phone_tap", id = 2)).answer() }
+            rig.storage.beforeRead = unreadableLogs
+            runCurrent()
+
+            assertTrue(queued.isCompleted, "the queued call is answered")
+            assertEquals(rig.texts.notRun, queued.await().text())
+            assertTrue(task.stopped, "nothing resumed its stopped run")
+            assertNull(rig.tasks.openTask, "the task ended")
+            assertEquals(0, tap.calls.size)
+            assertEquals(listOf(UNREADABLE), rig.uncaught.map { it.message }, "the watcher's failure goes on")
+            rig.storage.beforeRead = {}
+            val closed =
+                async {
+                    rig.tasks.close()
+                    rig.tasks.awaitClosed()
+                }
+            runCurrent()
+            assertTrue(closed.isCompleted, "closing does not wait for a task that ended")
+        }
+
+    /** Fails every read of a session log, as a disk that cannot be read now; the audit stays readable. */
+    private val unreadableLogs: suspend (String) -> Unit = { path ->
+        if (path.startsWith("sessions/")) throw IOException(UNREADABLE)
+    }
+
+    /** A tool that waits until it is cancelled: a call given up stops its run at once. */
+    private fun waiting() = FakeTool("phone_wait", risk = RiskClass.WRITE) { _, _ -> awaitCancellation() }
+
+    /** Runs a call of [rig] and gives it up: the task is kept, its run stopped, for the next call. */
+    private suspend fun TestScope.givenUp(rig: ClientRig): ClientTask {
+        val handle = rig.tasks.submit(call("phone_wait"))
+        runCurrent()
+        val run = rig.tasks.latest.value!!
+        handle.cancel()
+        runCurrent()
+        assertEquals(Phase.Stopped(StopCause.USER), run.phase.value)
+        val task = (handle as QueuedCall).task
+        assertTrue(task.stopped, "kept for the next call")
+        assertEquals(task.taskId, rig.tasks.openTask)
+        return task
+    }
+
+    /** What submitting [call] to [rig] threw, `null` when it did not. */
+    private suspend fun submitFailure(
+        rig: ClientRig,
+        call: McpOutcome.Call,
+    ): IOException? =
+        try {
+            rig.tasks.submit(call)
+            null
+        } catch (expected: IOException) {
+            expected
+        }
+
     private fun ClientAnswer.text(): String =
         (this as ClientAnswer.Result).result.content.joinToString("") { (it as ContentBlock.Text).text }
 
     private companion object {
         const val STEERED = "手机上排队的插话"
+        const val UNREADABLE = "the log cannot be read now"
         val TIMEOUT = 10.seconds
     }
 }
