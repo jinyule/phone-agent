@@ -96,10 +96,11 @@ internal class TaskTable(
      * page the user is on; then puts it at the bottom with [token] (`TaskInfo.token`, the same
      * before and after the move): `IWindowOrganizerController.applyTransaction` with a
      * `WindowContainerTransaction` that reorders it to the bottom, which the shell user may apply
-     * (`MANAGE_ACTIVITY_TASKS`). For that moment the task is resumed on top, and the app the user
-     * is on pauses once. A task that cannot be put at the bottom (no token, no organizer controller,
-     * a refused transaction) is logged and left on top; it is back on the main screen all the same.
-     * Returns whether the move went through.
+     * (`MANAGE_ACTIVITY_TASKS`). For that moment the task is resumed on top: the app the user is on
+     * pauses and stops, then restarts and resumes, and the returned activity is recreated once by
+     * the display change, as on any configuration change. A task that cannot be put at the bottom
+     * (no token, no organizer controller, a refused transaction) is logged and left on top; it is
+     * back on the main screen all the same. Returns whether the move went through.
      */
     fun returnToMain(
         taskId: Int,
