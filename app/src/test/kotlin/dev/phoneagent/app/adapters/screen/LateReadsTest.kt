@@ -30,7 +30,7 @@ private const val RUNNING = "an abandoned read is still running"
 @RunWith(AndroidJUnit4::class)
 class LateReadsTest {
     private val found =
-        Capture(GEOMETRY, ScreenReader.read(emptyList(), GEOMETRY, "dev.phoneagent"), null, emptySet(), null)
+        Capture(GEOMETRY, ScreenReader.read(emptyList(), GEOMETRY, "dev.phoneagent"), null, emptySet(), null, null)
 
     private fun TestScope.reads(): LateReads = LateReads(StandardTestDispatcher(testScheduler))
 

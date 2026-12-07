@@ -1,5 +1,6 @@
 package dev.phoneagent.app.adapters.screen
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -12,6 +13,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tools.ToolsConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -221,5 +224,75 @@ class LateReadDeadlineTest {
             assertEquals(1, clicks)
             assertEquals(0, host.flow.subscriptionCount.value)
             assertTrue(script.isCompleted)
+        }
+
+    /**
+     * A secure port whose read back after the tap captures the window at once, and whose extra
+     * read's capture blocks in the request itself for 15 s (the virtual clock moving on while it
+     * blocks) and then gets the window: had it been taken, the window would no longer be secure.
+     * Captures after it tell nothing, so the next snapshot is secure only by the mark kept.
+     */
+    private suspend fun TestScope.blockedRequest(): Triple<AndroidScreen, ScreenSnapshot, CompletableDeferred<Unit>> {
+        val (port, top) = secureScreen(0)
+        val returned = CompletableDeferred<Unit>()
+        var shots = 0
+        host.takeWindowShot = {
+            when (++shots) {
+                1 -> {
+                    Screenshot.Secure
+                }
+
+                2 -> {
+                    testScheduler.advanceTimeBy(15_000)
+                    returned.complete(Unit)
+                    Screenshot.Captured(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+                }
+
+                else -> {
+                    null
+                }
+            }
+        }
+        return Triple(port, top, returned)
+    }
+
+    @Test
+    fun aBlockedScreenshotRequestInTheExtraReadEndsAtTheDeadline() =
+        runTest(timeout = 10.seconds) {
+            val (port, top, returned) = blockedRequest()
+            val start = currentTime
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals("the deadline, not the blocked request", DEADLINE_MS, currentTime - start)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
+            assertFalse("still blocked", returned.isCompleted)
+            withTimeout(15_000) { returned.await() }
+            testScheduler.advanceUntilIdle()
+            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            val next = port.snapshot()
+            assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
+            assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
+        }
+
+    @Test
+    fun aStopWhileTheExtraReadsScreenshotRequestIsBlockedEndsTheTapAtOnce() =
+        runTest(timeout = 10.seconds) {
+            val (port, top, returned) = blockedRequest()
+            val start = currentTime
+
+            val outcome = withTimeoutOrNull(8_000) { port.tapClose(top) }
+
+            assertNull(outcome)
+            assertEquals("the stop, not the blocked request", 8_000L, currentTime - start)
+            assertFalse("still blocked", returned.isCompleted)
+            withTimeout(15_000) { returned.await() }
+            testScheduler.advanceUntilIdle()
+            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            val next = port.snapshot()
+            assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
+            assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
         }
 }

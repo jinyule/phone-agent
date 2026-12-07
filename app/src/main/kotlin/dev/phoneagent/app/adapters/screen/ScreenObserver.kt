@@ -59,13 +59,15 @@ internal class ScreenObserver(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
-    ): ReadBack = register(host, capture(host, geometry), detail)
+    ): ReadBack = register(capture(host, geometry), detail)
 
     /**
      * Reads the display (again while the agent display shows no window, see the class comment):
-     * every blocking call of a read, and nothing registered. Reads [secure] but changes nothing of
-     * this observer, so a capture that is given up may go on to its end on another thread while
-     * the next read is made; what it found is then dropped ([register] is not called).
+     * every blocking call of a read, and nothing registered. A top window marked secure is
+     * captured again here ([SecureWindows.look]), the request included, and what that capture
+     * found is kept in the result. Reads [secure] but changes nothing of this observer, so a
+     * capture that is given up may go on to its end on another thread while the next read is
+     * made; what it found is then dropped ([register] is not called).
      */
     suspend fun capture(
         host: ScreenHost,
@@ -87,23 +89,22 @@ internal class ScreenObserver(
         }
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         val recheck = read.topWindow?.takeIf { it in secure }?.let { ScreenReader.topApp(windows)?.first?.id }
-        return Capture(geometry, read, activityOf(host, read.pkg), flagsOf(read), recheck)
+        val rechecked = recheck?.let { secure.look(host, it) }
+        return Capture(geometry, read, activityOf(host, read.pkg), flagsOf(read), recheck, rechecked)
     }
 
     /**
      * Registers [capture] as a new snapshot at [detail], which says how the display takes touches
-     * ([DisplayGeometry.touch]); refs carry over from the latest one. A window [capture] found
-     * marked secure is captured again first ([SecureWindows.look]); only once that is back do its
-     * mark, the snapshot's id, its refs and [history] change, all without suspending in between,
-     * so a caller cancelled here leaves them as they were.
+     * ([DisplayGeometry.touch]); refs carry over from the latest one. The mark of the window
+     * [capture] captured again changes as that capture found ([Capture.rechecked]), then the
+     * snapshot's id, its refs and [history]: all here, without a blocking call or a suspension.
      */
-    suspend fun register(
-        host: ScreenHost,
+    fun register(
         capture: Capture,
         detail: SnapshotDetail,
     ): ReadBack {
         val read = capture.read
-        val found = capture.recheck?.let { secure.look(host, it) }
+        val found = capture.rechecked
         if (capture.recheck != null && found != null) secure.mark(capture.recheck, found)
         val carried = RefCarrier.carry(history.newest()?.tree, read.nodes, lastRef)
         lastRef = carried.lastUsed
@@ -178,9 +179,10 @@ internal class ScreenObserver(
 
 /**
  * One read of the display by [ScreenObserver.capture], not registered: the [read] at [geometry],
- * the [activity] behind its package, its [flags] but [ScreenFlag.SECURE], and [recheck], the window
- * to capture again for that flag (the top application window, when the read's top window is marked
- * secure), or `null`.
+ * the [activity] behind its package, its [flags] but [ScreenFlag.SECURE], [recheck], the window
+ * captured again for that flag (the top application window, when the read's top window is marked
+ * secure), or `null`, and what that capture found ([SecureWindows.look]: `null` when it tells
+ * nothing or none was made).
  */
 internal class Capture(
     val geometry: DisplayGeometry,
@@ -188,6 +190,7 @@ internal class Capture(
     val activity: String?,
     val flags: Set<ScreenFlag>,
     val recheck: Int?,
+    val rechecked: Boolean?,
 )
 
 /**

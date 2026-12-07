@@ -90,7 +90,7 @@ internal class LateSteps(
     val read: suspend () -> ScreenSnapshot,
     val awaitWindow: suspend (onWindow: () -> Unit) -> Boolean,
     val capture: suspend () -> Capture,
-    val register: suspend (Capture) -> ScreenSnapshot,
+    val register: (Capture) -> ScreenSnapshot,
 ) {
     internal companion object {
         /**
@@ -112,7 +112,7 @@ internal class LateSteps(
                     }
                 },
                 capture = { parts.observer.capture(host, parts.samples.stamped(geometry)) },
-                register = { parts.observer.register(host, it, detail).snapshot },
+                register = { parts.observer.register(it, detail).snapshot },
             )
     }
 }
