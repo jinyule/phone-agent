@@ -65,7 +65,9 @@ class NameQueryShadow : ShadowAccessibilityNodeInfo() {
  * returns, those made to name an element included: the child queries that give a clickable
  * container without a label of its own the text of its descendants, and the query of the node
  * labelling a text field without a description, whether the read was blocked in the query right
- * before it or in that query itself (which is then made once).
+ * before them (the one that returns the container or the field; for the label, before API 36
+ * too) or in one of them (which is then made once). A read that is not given up queries a field's
+ * label once and names the field by it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -141,25 +143,48 @@ class LateReadNameQueryTest {
         }
     }
 
+    /** A clickable container without a label of its own, named by its two texts, in a page with [close]. */
+    private fun showAContainer() {
+        val container =
+            node("android.widget.LinearLayout", Rect(0, 500, 1000, 700)) {
+                isClickable = true
+                viewIdResourceName = "$APP:id/row"
+            }.with(
+                node("android.widget.TextView", Rect(0, 500, 1000, 600)) {
+                    text = "First label"
+                    viewIdResourceName = "$APP:id/first_label"
+                },
+                node("android.widget.TextView", Rect(0, 600, 1000, 700)) {
+                    text = "Second label"
+                    viewIdResourceName = "$APP:id/second_label"
+                },
+            )
+        host.show(close, container)
+    }
+
     @Test
     fun aReadGivenUpWhileItNamesAContainerQueriesNoOtherChildOnceItsQueryReturns() =
         runTest(timeout = 10.seconds) {
-            val container =
-                node("android.widget.LinearLayout", Rect(0, 500, 1000, 700)) { isClickable = true }.with(
-                    node("android.widget.TextView", Rect(0, 500, 1000, 600)) {
-                        text = "First label"
-                        viewIdResourceName = "$APP:id/first_label"
-                    },
-                    node("android.widget.TextView", Rect(0, 600, 1000, 700)) {
-                        text = "Second label"
-                        viewIdResourceName = "$APP:id/second_label"
-                    },
-                )
-            host.show(close, container)
+            showAContainer()
             val port = mainPort(host)
             val top = port.snapshot()
             assertEquals("named by its children", 1, top.elements.count { it.name == "First label Second label" })
             clickBlocks("child", "$APP:id/first_label")
+
+            tapCloseAndWait(port, top)
+
+            assertEquals("queries after the blocked one", emptyList<String>(), queriesAfter)
+        }
+
+    @Test
+    fun aReadGivenUpRightBeforeItNamesAContainerDoesNotQueryItsFirstChild() =
+        runTest(timeout = 10.seconds) {
+            showAContainer()
+            val port = mainPort(host)
+            val top = port.snapshot()
+            assertEquals("named by its children", 1, top.elements.count { it.name == "First label Second label" })
+            // The walk's query that returns the container itself.
+            clickBlocks("child", "$APP:id/row")
 
             tapCloseAndWait(port, top)
 
@@ -208,5 +233,38 @@ class LateReadNameQueryTest {
             tapCloseAndWait(port, top)
 
             assertEquals("queries after the blocked one", emptyList<String>(), queriesAfter)
+        }
+
+    @Test
+    @Config(sdk = [33])
+    fun beforeApi36AReadGivenUpRightBeforeItNamesAFieldByItsLabelDoesNotQueryTheLabel() =
+        runTest(timeout = 10.seconds) {
+            showALabelledField()
+            val port = mainPort(host)
+            val top = port.snapshot()
+            assertEquals("named by its label", 1, top.elements.count { it.name == "Network name" && it.value != null })
+            clickBlocks("child", "$APP:id/name_field")
+
+            tapCloseAndWait(port, top)
+
+            assertEquals("queries after the blocked one", emptyList<String>(), queriesAfter)
+        }
+
+    @Test
+    @Config(sdk = [30, 36])
+    fun aReadThatIsNotGivenUpQueriesAFieldsLabelOnceAndNamesTheFieldByIt() =
+        runTest(timeout = 10.seconds) {
+            showALabelledField()
+            val labels = mutableListOf<String?>()
+            NameQueryShadow.seen = { kind, viewId -> if (kind == "label") labels += viewId }
+            val port = mainPort(host)
+            try {
+                val field = port.snapshot().elements.single { it.value != null }
+
+                assertEquals("the label's text, as the read shows it", "Network name", field.name)
+                assertEquals("label queries in one read", listOf<String?>("$APP:id/name_label"), labels)
+            } finally {
+                port.close()
+            }
         }
 }
