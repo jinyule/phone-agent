@@ -238,6 +238,29 @@ class TaskReturnRaceTest {
     }
 
     @Test
+    fun aUsersTaskOnADisplayMadeAsTheListIsTakenStaysTheUsers() {
+        val to = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        var made = -1
+        // Once the move's read has its list, a new display is made and the system puts the task on
+        // it, before that read is done; the read shows the task there.
+        atm.afterRead = {
+            atm.afterRead = {}
+            made = helper.display()
+            systemMoves(USERS, made)
+        }
+        assertTrue(helper.core.moveTask(USERS, to))
+        assertTrue("a new display: $made", made >= 0)
+        assertEquals(listOf(USERS to to), atm.moved)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(to)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
     fun aReadBegunBeforeAReleaseAllRecordsNothingForTheDisplaysAfterIt() {
         val first = helper.display()
         atm.tasks += CapabilityHarness.task(AGENTS, first, NEWS)
