@@ -303,6 +303,80 @@ class TaskReturnTest {
         assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
     }
 
+    /** Gives [taskId] a window container token, as the system reports one; returns its binder. */
+    private fun withToken(taskId: Int): Any {
+        val (token, binder) = FakeWindowOrganizerController.windowToken()
+        atm.tasks.filter { it.taskId == taskId }.forEach { TaskInfo::class.java.getField("token").set(it, token) }
+        return binder
+    }
+
+    @Test
+    fun aReturnedTaskIsPutAtTheBottomOfTheMainScreenAfterTheMove() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        val binder = withToken(USERS)
+        read()
+        systemMoves(USERS, display)
+        val organizer = checkNotNull(atm.organizer)
+        val movesBeforeTheTransaction = mutableListOf<List<Pair<Int, Int>>>()
+        organizer.onApply = { movesBeforeTheTransaction += atm.moved.toList() }
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(listOf("reorder $binder bottom")), organizer.applied)
+        assertEquals("after the move", listOf(listOf(USERS to TaskRow.MAIN_DISPLAY)), movesBeforeTheTransaction)
+    }
+
+    @Test
+    fun aReturnedTaskTheSystemWillNotPutAtTheBottomStillCountsAsReturned() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        withToken(USERS)
+        read()
+        systemMoves(USERS, display)
+        checkNotNull(atm.organizer).onApply = { throw SecurityException("needs MANAGE_ACTIVITY_TASKS") }
+        ShadowLog.clear()
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertTrue(summary, "tasks returned to the main screen 1, failed 0, displays released 1" in summary)
+        assertTrue(logged("task $USERS is back on the main screen, on top"))
+    }
+
+    @Test
+    fun aReturnedTaskWithoutATokenOrOrganizerIsLeftOnTop() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        atm.tasks += CapabilityHarness.task(SECOND, TaskRow.MAIN_DISPLAY, MAIL)
+        withToken(SECOND)
+        read()
+        systemMoves(USERS, display)
+        systemMoves(SECOND, display)
+        val organizer = checkNotNull(atm.organizer)
+        atm.onMove = { taskId, _ -> if (taskId == SECOND) atm.organizer = null }
+        ShadowLog.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY, SECOND to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertEquals(emptyList<List<String>>(), organizer.applied)
+        assertTrue(logged("task $USERS is back on the main screen, on top"))
+        assertTrue(logged("task $SECOND is back on the main screen, on top"))
+        assertEquals(listOf(display), helper.releaseAttempts)
+    }
+
+    @Test
+    fun aTaskHandedToTheUserStaysOnTop() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        withToken(AGENTS)
+
+        assertTrue(helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+
+        assertEquals(emptyList<List<String>>(), checkNotNull(atm.organizer).applied)
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {

@@ -9,6 +9,7 @@
  */
 package dev.phoneagent.privileged.cap
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.util.Log
@@ -56,9 +57,11 @@ internal class TaskTable(
                     bridge.method(atm, "getTasks", 3).invoke(atm, MAX_TASKS, false, false)
                 }
             } as? List<*> ?: throw CapabilityUnavailable("getTasks returned no list")
-        val rows = reflecting("TaskInfo fields") { tasks.filterNotNull().mapIndexed(fields::read) }
+        val infos = tasks.filterNotNull()
+        val rows = reflecting("TaskInfo fields") { infos.mapIndexed(fields::read) }
+        val tokens = reflecting("TaskInfo.token") { infos.associate(fields::token) }
         onRead(rows)
-        return TaskRead(rows, cut = tasks.size >= MAX_TASKS)
+        return TaskRead(rows, cut = tasks.size >= MAX_TASKS, tokens = tokens)
     }
 
     /** The task on top of [displayId], or -1. */
@@ -84,6 +87,51 @@ internal class TaskTable(
         }
     }
 
+    /**
+     * Returns [taskId] to the main screen ([moveToDisplay]), which puts it on top there, over the
+     * page the user is on; then puts it at the bottom with [token] (`TaskInfo.token`, the same
+     * before and after the move): `IWindowOrganizerController.applyTransaction` with a
+     * `WindowContainerTransaction` that reorders it to the bottom, which the shell user may apply
+     * (`MANAGE_ACTIVITY_TASKS`). For that moment the task is resumed on top, and the app the user
+     * is on pauses once. A task that cannot be put at the bottom (no token, no organizer controller,
+     * a refused transaction) is logged and left on top; it is back on the main screen all the same.
+     * Returns whether the move went through.
+     */
+    fun returnToMain(
+        taskId: Int,
+        token: Any?,
+    ): Boolean {
+        val moved = moveToDisplay(taskId, TaskRow.MAIN_DISPLAY)
+        if (moved) {
+            try {
+                toBottom(token ?: throw CapabilityUnavailable("the system reported no window container token"))
+            } catch (e: CapabilityUnavailable) {
+                Log.w(TAG, "task $taskId is back on the main screen, on top: it cannot be put at the bottom", e)
+            }
+        }
+        return moved
+    }
+
+    // WindowContainerTransaction has no public equivalent; without it the task stays on top.
+    @SuppressLint("PrivateApi")
+    private fun toBottom(token: Any) {
+        val atm = bridge.activityTaskManager
+        reflecting("IWindowOrganizerController.applyTransaction") {
+            val organizer =
+                bridge.method(atm, "getWindowOrganizerController", 0).invoke(atm)
+                    ?: throw CapabilityUnavailable("no window organizer controller")
+            val transactionType = Class.forName("android.window.WindowContainerTransaction")
+            val transaction = transactionType.getConstructor().newInstance()
+            transactionType
+                .getMethod(
+                    "reorder",
+                    Class.forName("android.window.WindowContainerToken"),
+                    Boolean::class.javaPrimitiveType,
+                ).invoke(transaction, token, false)
+            bridge.method(organizer, "applyTransaction", 1).invoke(organizer, transaction)
+        }
+    }
+
     private companion object {
         const val TAG = "PhoneAgentHelper"
 
@@ -105,6 +153,8 @@ internal const val MAX_TASKS = 100
 internal class TaskRead(
     val rows: List<TaskRow>,
     val cut: Boolean,
+    /** `TaskInfo.token` of each task id from the same read, null when not reported: the system's handle on the task. */
+    val tokens: Map<Int, Any?> = emptyMap(),
 )
 
 /** The `TaskInfo` fields a [TaskRow] is built from; optional ones are missing on some builds. */
@@ -120,6 +170,10 @@ private class TaskFields(
     private val topActivityType = optional(taskInfo, "topActivityType")
     private val realActivity = optional(taskInfo, "realActivity")
     private val baseIntent = optional(taskInfo, "baseIntent")
+    private val token = optional(taskInfo, "token")
+
+    /** The task's id and its `TaskInfo.token`, null when the system does not report one. */
+    fun token(task: Any): Pair<Int, Any?> = taskId.getInt(task) to token?.get(task)
 
     /** [index] is the position in the order the system returned, used when visibility is missing. */
     fun read(

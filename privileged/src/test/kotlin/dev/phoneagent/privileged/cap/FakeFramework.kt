@@ -11,7 +11,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.PixelFormat
 import android.media.ImageReader
+import android.os.Binder
 import android.os.Bundle
+import android.os.IBinder
 import android.view.InputEvent
 import androidx.test.core.app.ApplicationProvider
 import dev.phoneagent.privileged.IPrivilegedCore
@@ -97,6 +99,12 @@ internal class FakeActivityTaskManager {
         }
     }
 
+    /** What `getWindowOrganizerController` answers; null makes it throw, as a build without it would. */
+    var organizer: FakeWindowOrganizerController? = FakeWindowOrganizerController()
+
+    @Suppress("unused") // Signature of IActivityTaskManager.getWindowOrganizerController.
+    fun getWindowOrganizerController(): Any = organizer ?: error("no window organizer controller on this build")
+
     @Suppress("unused") // Signature of IActivityTaskManager.registerTaskStackListener.
     fun registerTaskStackListener(listener: Any?) {
         check(acceptsListener) { "no task stack listeners on this fake" }
@@ -128,6 +136,46 @@ internal class FakeActivityTaskManager {
         check(!startUnavailable) { "startActivityAsUser is not available on this build" }
         started += intent to userId
         return startResult
+    }
+}
+
+/** Stands in for `IWindowOrganizerController`: records each transaction it is asked to apply. */
+internal class FakeWindowOrganizerController {
+    /** Each transaction applied, as its hierarchy operations: `reorder <container> top|bottom`. */
+    val applied = mutableListOf<List<String>>()
+
+    /** Runs before a transaction is applied; throwing makes `applyTransaction` fail. */
+    var onApply: () -> Unit = {}
+
+    @Suppress("unused") // Signature of IWindowOrganizerController.applyTransaction.
+    fun applyTransaction(transaction: Any?) {
+        onApply()
+        val ops = transaction!!.javaClass.getMethod("getHierarchyOps").invoke(transaction) as List<*>
+        applied +=
+            ops.map { op ->
+                val type = op!!.javaClass
+                val container = type.getMethod("getContainer").invoke(op)
+                val toTop = type.getMethod("getToTop").invoke(op) as Boolean
+                "${opName(type.getMethod("getType").invoke(op) as Int)} $container ${if (toTop) "top" else "bottom"}"
+            }
+    }
+
+    private fun opName(type: Int): String = if (type == HIERARCHY_OP_TYPE_REORDER) "reorder" else "op $type"
+
+    companion object {
+        /** `WindowContainerTransaction.HierarchyOp.HIERARCHY_OP_TYPE_REORDER`. */
+        const val HIERARCHY_OP_TYPE_REORDER = 1
+
+        /** A `WindowContainerToken`, a hidden class, built the way the framework builds one, and its binder. */
+        fun windowToken(): Pair<Any, IBinder> {
+            val binder = Binder()
+            val stub = Class.forName("android.window.IWindowContainerToken\$Stub")
+            val token = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val type = Class.forName("android.window.WindowContainerToken")
+            val tokenInterface = Class.forName("android.window.IWindowContainerToken")
+            return type.getDeclaredConstructor(tokenInterface).apply { isAccessible = true }.newInstance(token) to
+                binder
+        }
     }
 }
 

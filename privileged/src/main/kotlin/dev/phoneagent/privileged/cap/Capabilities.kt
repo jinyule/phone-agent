@@ -290,17 +290,17 @@ internal class AndroidCapabilities(
      * is logged and left to go with its display.
      */
     private fun returnToMain(displayIds: Set<Int>): Returned? {
-        val rows = rowsOrNull()
-        if (rows == null) {
+        val read = readOrNull()
+        if (read == null) {
             Log.e(TAG, "tasks of display ${displayIds.joinToString()} not returned")
             return null
         }
         val returned =
             returnTasks(
-                rows,
+                read.rows,
                 displayIds,
                 origins,
-                { taskTable.moveToDisplay(it, TaskRow.MAIN_DISPLAY) },
+                { taskTable.returnToMain(it, read.tokens[it]) },
             ) { message, e ->
                 Log.w(TAG, message, e)
             }
@@ -310,9 +310,9 @@ internal class AndroidCapabilities(
 
     /** One read of the task list, or null when it cannot be read. */
     @Suppress("TooGenericExceptionCaught") // A list torn while it is read throws whatever the list throws.
-    private fun rowsOrNull(): List<TaskRow>? =
+    private fun readOrNull(): TaskRead? =
         try {
-            taskTable.rows()
+            taskTable.read()
         } catch (e: CapabilityUnavailable) {
             Log.e(TAG, "the task list is unreadable", e)
             null
