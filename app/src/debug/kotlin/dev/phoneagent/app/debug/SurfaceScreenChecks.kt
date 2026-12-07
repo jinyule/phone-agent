@@ -135,8 +135,10 @@ internal object SurfaceScreenChecks {
      * typed into and read back, a field of the window the page is in ([searchFieldOf]): a field of
      * any other screen (another app that came up meanwhile), or of another window on the display
      * beside the page, is not touched. Just before typing, a fresh read must still show the chosen
-     * field in that window, and the read back is that field in that window: when it is gone, the
-     * read back fails, whatever another field shows.
+     * field (its ref) in that window. The read back is the page's field in that window, whatever
+     * its ref: what the typing brings up beside the field (a clear button) gives the window new
+     * labels, so the field comes back as another element ([dev.phoneagent.app.adapters.screen.ElementIdentity]).
+     * When the window shows no field, the read back fails, whatever another window shows.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -160,7 +162,7 @@ internal object SurfaceScreenChecks {
         val (typed, how) = if (field == null) null to seen else typeInto(port, field, text)
         steps.check("type", typed?.status == ActionOutcome.Status.Ok, how)
         val after = port.snapshot()
-        val read = field?.let { chosen -> searchFieldOf(port, after)?.takeIf { it.sameAs(chosen) } }?.element
+        val read = field?.let { chosen -> searchFieldOf(port, after)?.takeIf { it.window == chosen.window } }?.element
         steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}")
         backTo(port, top.pkg)
     }

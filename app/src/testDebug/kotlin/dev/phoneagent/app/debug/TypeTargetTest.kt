@@ -1,8 +1,10 @@
 package dev.phoneagent.app.debug
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.adapters.screen.GEOMETRY
+import dev.phoneagent.app.adapters.screen.button
 import dev.phoneagent.app.adapters.screen.log
 import dev.phoneagent.app.adapters.screen.node
 import dev.phoneagent.app.adapters.screen.window
@@ -19,9 +21,10 @@ private const val SUGGESTIONS_ACTIVITY = "$SEARCH_PKG.SuggestionsActivity"
 
 /**
  * The type step types only into the field of Settings' search page, told by its package and
- * activity and by the window the page is in, and reads back only that field ([TypeStepBench]):
- * another app's field that comes up first or instead, another page of the search app, or another
- * window on the display beside the search page, is not typed into nor taken for the read back.
+ * activity and by the window the page is in, and reads back only the field of that window
+ * ([TypeStepBench]): another app's field that comes up first or instead, another page of the
+ * search app, or another window on the display beside the search page, is not typed into nor
+ * taken for the read back.
  */
 @RunWith(AndroidJUnit4::class)
 class TypeTargetTest {
@@ -182,6 +185,50 @@ class TypeTargetTest {
             assertEquals(lines.toString(), emptyList<String>(), bench.searchField.sent())
             assertTrue(lines.toString(), lines[1].startsWith("type: FAILED the search field left window 2: "))
             assertEquals("FAIL: type, read back", lines.last())
+        }
+
+    @Test
+    fun theSearchFieldReadBackAfterItsWindowChangedAroundIt() =
+        runTest {
+            val bench = TypeStepBench(this)
+            // The typing lands and a button comes up beside the field (on the device the page shows
+            // one more element once typed into): a new label in the window is a new context, so the
+            // field comes back under a new ref.
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    bench.searchField.text = "wifi"
+                    val clear = button("Clear", Rect(900, 100, 1000, 200), SEARCH_PKG)
+                    val root =
+                        node("android.widget.FrameLayout", GEOMETRY.pixels, SEARCH_PKG).with(bench.searchField, clear)
+                    bench.host.windows = mapOf(0 to listOf(window(root, id = 2, layer = 2)))
+                }
+                true
+            }
+            val lines = bench.searchPageAfter(100)
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: ok field value wifi "))
+        }
+
+    @Test
+    fun theSearchPageInANewWindowIsNotTheReadBack() =
+        runTest {
+            val bench = TypeStepBench(this)
+            // The typing lands, then the search page comes up again in a window of its own whose
+            // field happens to show the same text: not the window the field was typed in.
+            val again = bench.field(SEARCH_PKG).apply { text = "wifi" }
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    launch { bench.page(again, SEARCH_PKG, SEARCH_ACTIVITY, windowId = 4) }
+                }
+                true
+            }
+            val lines = bench.searchPageAfter(100)
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED field value null "))
         }
 
     @Test
