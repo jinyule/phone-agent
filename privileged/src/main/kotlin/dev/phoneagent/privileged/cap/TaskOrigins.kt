@@ -35,7 +35,10 @@ internal class TaskOrigins(
         synchronized(lock) { outside -= taskId }
     }
 
-    /** Forgets every task; used by `releaseAll`, which releases every agent display first. */
+    /**
+     * Forgets every task; used by `releaseAll` once every agent display, including those waiting for
+     * cleanup, is released. While one is still held its tasks are kept for the next `releaseAll`.
+     */
     fun clear() {
         synchronized(lock) { outside.clear() }
     }

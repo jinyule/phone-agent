@@ -331,7 +331,8 @@ internal class AndroidCapabilities(
             },
             "displays released" to virtualDisplays::releaseAll,
             "tasks forgotten" to {
-                origins.clear()
+                // A display whose release failed waits for the next releaseAll, which still returns its tasks.
+                if (virtualDisplays.held.isEmpty()) origins.clear()
                 ownership.clear()
             },
         )

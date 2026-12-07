@@ -455,6 +455,24 @@ class TaskReturnTest {
         assertTrue(logged("releaseDisplay($displayId): not ours"))
     }
 
+    @Test
+    fun aReleaseAllThatLeavesADisplayForCleanupKeepsWhereItsTasksWereSeen() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        atm.tornReads = 1
+        helper.releaseFails = true
+        helper.capabilities.releaseAll()
+        assertEquals("its release failed, so it waits for cleanup", listOf(display), helper.releaseAttempts)
+        helper.releaseFails = false
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+        assertTrue(summary, "tasks returned to the main screen 1, failed 0, displays released 1" in summary)
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {
