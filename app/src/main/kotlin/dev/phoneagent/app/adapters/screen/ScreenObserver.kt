@@ -76,13 +76,16 @@ internal class ScreenObserver(
      *
      * Cancelled, it makes no more blocking calls: right before each one that follows another
      * without a suspension between them, it checks whether it is cancelled, and stops there. The
-     * checks come before each query of a window's root or of a node's child ([ScreenReader.read]),
-     * each lookup of whether a class is an activity, the lookup of the picker packages, asking
-     * whether the device is locked, and the request of that capture (whose answer is waited for in
-     * a suspension). Two of these steps make more than one call in a row, without a check between
-     * them: the picker lookup, the first time it is made (it resolves several intents), and asking
-     * whether the device is locked (the keyguard, then the power manager). A call it is blocked in
-     * is not ended: it stops at the next check once that call returns.
+     * checks come before each query of a window's root, of a node's child (in the walk, and among
+     * the descendants that name a clickable container without a label of its own) and of the
+     * nodes labelling a text field ([ScreenReader.read]), each lookup of whether a class is an
+     * activity, the lookup of the picker packages, asking whether the device is locked, and the
+     * request of that capture (whose answer is waited for in a suspension). Three of these steps
+     * make more than one call in a row, without a check between them: the query of the nodes
+     * labelling a text field, on API 36 (the system queries each of them in that one call), the
+     * picker lookup, the first time it is made (it resolves several intents), and asking whether
+     * the device is locked (the keyguard, then the power manager). A call it is blocked in is not
+     * ended: it stops at the next check once that call returns.
      */
     suspend fun capture(
         host: ScreenHost,

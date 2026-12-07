@@ -354,9 +354,10 @@ internal object ScreenReader {
 
     /**
      * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's. [going] is
-     * called before each query of a window's root and of a node's child, each one a blocking call
-     * into the system (every node: such a call costs far more than the check): a read its caller
-     * no longer wants ends there, with what [going] throws.
+     * called before each query of a window's root, of a node's child (the descendants naming a
+     * clickable container too) and of the nodes labelling a text field ([NodeText.nameOf]), each
+     * one a blocking call into the system (every node: such a call costs far more than the check):
+     * a read its caller no longer wants ends there, with what [going] throws.
      */
     fun read(
         windows: List<AccessibilityWindowInfo>,
@@ -441,7 +442,8 @@ internal object ScreenReader {
 
     /**
      * One read's mutable state: the node budget, what was walked and what was kept so far;
-     * [going] is called before each child is queried.
+     * [going] is called before each child is queried and before each name that queries the system
+     * ([NodeText.nameOf]).
      */
     private class Walker(
         private val geometry: DisplayGeometry,
@@ -529,7 +531,7 @@ internal object ScreenReader {
                     place.windowId,
                     role,
                     node.viewIdResourceName?.substringAfter(":id/")?.ifBlank { null },
-                    NodeText.identityNameOf(node, role),
+                    NodeText.identityNameOf(node, role, going),
                     context = null,
                 )
             val index = if (node.isVisibleToUser) keep(node, identity, place) else null
@@ -628,7 +630,8 @@ internal object ScreenReader {
                         it.height() >= MIN_SIDE_PX
                 }
             val bounds = pixels?.let(geometry::normalize)
-            val name = NodeText.nameOf(node, role)
+            // A text field's name is its identity's: its label is not queried again.
+            val name = if (role == ElementRole.INPUT) identity.name else NodeText.nameOf(node, role, going)
             val value = NodeText.valueOf(node, role)
             val interactive = NodeFacts.interactive(node)
             val unique =

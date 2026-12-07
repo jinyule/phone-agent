@@ -27,8 +27,9 @@ import kotlin.time.TimeMark
  * no other read is started ([unavailable]). A read given up is cancelled and what it found is
  * dropped. Cancelling does not end a blocking call: once cancelled, the read makes no more
  * blocking calls but those of the step it is in ([ScreenObserver.capture] checks between its
- * steps, each one call but for two lookups of the system), so it ends once the call it is blocked
- * in returns, and gives its place back then. Until then, no other read is started, and
+ * steps, each one call but for three: the labels of a text field and two lookups of the
+ * system), so it ends once the call it is blocked in returns, and gives its place back then.
+ * Until then, no other read is started, and
  * the read may go on using the accessibility connection alongside the port's next reads: the
  * framework's node cache is locked for each use but not kept fresh, so a node that blocked
  * query brings back late may be cached after a newer read or an event that cleared it.
