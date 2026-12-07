@@ -251,9 +251,9 @@ internal class SearchPages(
 ) {
     /**
      * The text field of [snapshot] when it is Settings' search page, taken only from the window the
-     * page is in as the same read found it ([AndroidScreen.topWindowOf]), when that window is of the
+     * page is in as the same read found it ([AndroidScreen.DeviceChecks.topWindowOf]), when that window is of the
      * search package and the newest activity it said it is (its own window-state events on the
-     * display that name an activity, [AndroidScreen.isActivity]) is the search activity. The
+     * display that name an activity, [AndroidScreen.DeviceChecks.isActivity]) is the search activity. The
      * snapshot's activity is not looked at: the read gives the package's activity from the
      * package's latest event, which another window of the same app, above or under the page, may
      * have sent. Else `null`. A field of another window on the display at the same time is never it.
@@ -264,8 +264,8 @@ internal class SearchPages(
         pageWindowOf(snapshot)?.let { window ->
             val fields = fieldsOf(snapshot, window)
             fields.firstOrNull()?.let { first ->
-                val viewId = port.resourceIdOf(snapshot.id, first.ref)
-                val sharing = viewId?.let { port.fieldsWithResourceId(snapshot.id, window, it) }
+                val viewId = port.deviceChecks.resourceIdOf(snapshot.id, first.ref)
+                val sharing = viewId?.let { port.deviceChecks.fieldsWithResourceId(snapshot.id, window, it) }
                 SearchField(first, window, viewId, sharing)
             }
         }
@@ -285,7 +285,11 @@ internal class SearchPages(
     ): Pair<UiElement?, String> {
         val fields = if (pageWindowOf(after) == field.window) fieldsOf(after, field.window) else null
         val byRef = fields?.firstOrNull { it.ref == field.element.ref }
-        val same = field.viewId?.let { id -> fields?.filter { port.resourceIdOf(after.id, it.ref) == id } }.orEmpty()
+        val same =
+            field.viewId
+                ?.let { id ->
+                    fields?.filter { port.deviceChecks.resourceIdOf(after.id, it.ref) == id }
+                }.orEmpty()
         return when {
             fields == null -> {
                 null to "not the search page in window ${field.window}"
@@ -320,7 +324,7 @@ internal class SearchPages(
 
     /** The window [snapshot] shows the search page in, when it does. */
     private fun pageWindowOf(snapshot: ScreenSnapshot): Int? =
-        port.topWindowOf(snapshot.id)?.takeIf { snapshot.pkg == SEARCH_PACKAGE && saidSearch(it) }
+        port.deviceChecks.topWindowOf(snapshot.id)?.takeIf { snapshot.pkg == SEARCH_PACKAGE && saidSearch(it) }
 
     /** The text fields of [snapshot] in [window], in screen order. */
     private fun fieldsOf(
@@ -335,7 +339,7 @@ internal class SearchPages(
             .orEmpty()
             .firstOrNull { event ->
                 event.windowId == window && event.packageName == SEARCH_PACKAGE &&
-                    event.className?.let { port.isActivity(SEARCH_PACKAGE, it) } == true
+                    event.className?.let { port.deviceChecks.isActivity(SEARCH_PACKAGE, it) } == true
             }?.className == SEARCH_ACTIVITY
 }
 

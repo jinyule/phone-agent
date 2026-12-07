@@ -195,7 +195,7 @@ class AbandonedLateReadTest {
                 lateWaitLogs(),
             )
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
             assertEquals("no id taken by the read given up", SnapshotId("s3"), port.snapshot().id)
         }
 
@@ -254,7 +254,7 @@ class AbandonedLateReadTest {
             port.close()
 
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
             val second = port.tapClose(requireNotNull(first.after))
             assertEquals(SnapshotId("s3"), second.after?.id)
             assertEquals("late wait skipped: the port is closed; s3 returned", lateWaitLogs().last())
@@ -276,8 +276,8 @@ class AbandonedLateReadTest {
             assertEquals(0, host.flow.subscriptionCount.value)
             assertTrue("no late outcome logged: ${lateWaitLogs()}", lateWaitLogs().isEmpty())
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
-            assertNotNull(port.topWindowOf(SnapshotId("s1")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNotNull(port.deviceChecks.topWindowOf(SnapshotId("s1")))
         }
 
     @Test
@@ -388,6 +388,6 @@ class AbandonedLateReadTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
         }
 }

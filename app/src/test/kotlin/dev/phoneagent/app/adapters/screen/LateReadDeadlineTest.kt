@@ -280,7 +280,7 @@ class LateReadDeadlineTest {
             assertFalse("still blocked", returned.isCompleted)
             withTimeout(15_000) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
             val next = port.snapshot()
             assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
             assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
@@ -299,7 +299,7 @@ class LateReadDeadlineTest {
             assertFalse("still blocked", returned.isCompleted)
             withTimeout(15_000) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
             val next = port.snapshot()
             assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
             assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
@@ -319,7 +319,7 @@ class LateReadDeadlineTest {
         } else {
             assertEquals(SnapshotId("s2"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
-            assertNull("a read not returned is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("a read not returned is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
             assertEquals("nor takes an id", SnapshotId("s3"), port.snapshot().id)
         }
     }

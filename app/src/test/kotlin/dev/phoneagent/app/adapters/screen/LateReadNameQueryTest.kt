@@ -135,7 +135,7 @@ class LateReadNameQueryTest {
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             withTimeout(BLOCKED_MS) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
         } finally {
             port.close()
         }

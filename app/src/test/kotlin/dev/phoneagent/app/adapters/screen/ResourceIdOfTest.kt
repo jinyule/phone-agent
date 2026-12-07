@@ -10,8 +10,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * [AndroidScreen.resourceIdOf] gives an element's view id as the read that found it had it;
- * [AndroidScreen.fieldsWithResourceId] counts the text fields of a window with a view id in a read,
+ * [AndroidScreen.DeviceChecks.resourceIdOf] gives an element's view id as the read that found it had it;
+ * [AndroidScreen.DeviceChecks.fieldsWithResourceId] counts the text fields of a window with a view id in a read,
  * those it does not show too.
  */
 @RunWith(AndroidJUnit4::class)
@@ -31,11 +31,11 @@ class ResourceIdOfTest {
             val field = screen.elements.single { it.name == null }.ref
             val row = screen.elements.single { it.name == "Network" }.ref
 
-            assertEquals("search_src_text", port.resourceIdOf(screen.id, field))
-            assertNull("no view id", port.resourceIdOf(screen.id, row))
-            assertNull("not a snapshot of the port", port.resourceIdOf(SnapshotId("s9"), field))
+            assertEquals("search_src_text", port.deviceChecks.resourceIdOf(screen.id, field))
+            assertNull("no view id", port.deviceChecks.resourceIdOf(screen.id, row))
+            assertNull("not a snapshot of the port", port.deviceChecks.resourceIdOf(SnapshotId("s9"), field))
             search.viewIdResourceName = "$APP:id/query"
-            assertEquals("as read, not as now", "search_src_text", port.resourceIdOf(screen.id, field))
+            assertEquals("as read, not as now", "search_src_text", port.deviceChecks.resourceIdOf(screen.id, field))
         }
 
     @Test
@@ -80,10 +80,17 @@ class ResourceIdOfTest {
                         it.name == null
                 },
             )
-            assertEquals("the one not shown too", 2, port.fieldsWithResourceId(screen.id, 1, "search_src_text"))
-            assertEquals("another view id", 1, port.fieldsWithResourceId(screen.id, 1, "query"))
-            assertEquals("another window", 1, port.fieldsWithResourceId(screen.id, 2, "search_src_text"))
-            assertEquals("no such window", 0, port.fieldsWithResourceId(screen.id, 3, "search_src_text"))
-            assertNull("not a snapshot of the port", port.fieldsWithResourceId(SnapshotId("s9"), 1, "query"))
+            assertEquals(
+                "the one not shown too",
+                2,
+                port.deviceChecks.fieldsWithResourceId(screen.id, 1, "search_src_text"),
+            )
+            assertEquals("another view id", 1, port.deviceChecks.fieldsWithResourceId(screen.id, 1, "query"))
+            assertEquals("another window", 1, port.deviceChecks.fieldsWithResourceId(screen.id, 2, "search_src_text"))
+            assertEquals("no such window", 0, port.deviceChecks.fieldsWithResourceId(screen.id, 3, "search_src_text"))
+            assertNull(
+                "not a snapshot of the port",
+                port.deviceChecks.fieldsWithResourceId(SnapshotId("s9"), 1, "query"),
+            )
         }
 }

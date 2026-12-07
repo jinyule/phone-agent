@@ -161,53 +161,66 @@ internal class AndroidScreen(
             }
         }
 
-    /**
-     * Id of the window snapshot [id]'s package and activity come from, as the same read found it
-     * (the top-most application window whose package could be read, [TreeRead.topWindow]), so a
-     * caller can tell that window's elements ([dev.phoneagent.core.ports.UiElement.window]) from
-     * those of other windows on the display; `null` when there is none or [id] is no longer kept.
-     */
-    fun topWindowOf(id: SnapshotId): Int? =
-        parts.observer.history
-            .get(id)
-            ?.topWindow
+    /** This port's [DeviceChecks]. */
+    val deviceChecks: DeviceChecks = DeviceChecks()
 
     /**
-     * The view id (the part after `:id/`) of element [ref] of snapshot [id], as the read that
-     * found it had it ([ElementIdentity.resourceId]); `null` when the element has none, [id] is no
-     * longer kept or has no such element. For checks on the device; not a part of the screen.
+     * What this port's kept snapshots and its system say, for checks on the device and for tests;
+     * not a part of the screen.
      */
-    fun resourceIdOf(
-        id: SnapshotId,
-        ref: ElementRef,
-    ): String? =
-        parts.observer.history
-            .get(id)
-            ?.tree
-            ?.firstOrNull { it.ref == ref }
-            ?.identity
-            ?.resourceId
+    inner class DeviceChecks internal constructor() {
+        /**
+         * Id of the window snapshot [id]'s package and activity come from, as the same read found
+         * it (the top-most application window whose package could be read, [TreeRead.topWindow]),
+         * so a caller can tell that window's elements ([dev.phoneagent.core.ports.UiElement.window])
+         * from those of other windows on the display; `null` when there is none or [id] is no
+         * longer kept.
+         */
+        fun topWindowOf(id: SnapshotId): Int? =
+            parts.observer.history
+                .get(id)
+                ?.topWindow
 
-    /**
-     * How many text fields with a view id (the part after `:id/`) the read of a snapshot walked in
-     * a window: those it shows, and those it left out too (not visible to the user, alike to
-     * another); `null` when the snapshot is no longer kept. For checks on the device; not a part
-     * of the screen.
-     */
-    val fieldsWithResourceId: (id: SnapshotId, window: Int, resourceId: String) -> Int?
-        get() = { id, window, resourceId ->
+        /**
+         * The view id (the part after `:id/`) of element [ref] of snapshot [id], as the read that
+         * found it had it ([ElementIdentity.resourceId]); `null` when the element has none, [id] is
+         * no longer kept or has no such element.
+         */
+        fun resourceIdOf(
+            id: SnapshotId,
+            ref: ElementRef,
+        ): String? =
+            parts.observer.history
+                .get(id)
+                ?.tree
+                ?.firstOrNull { it.ref == ref }
+                ?.identity
+                ?.resourceId
+
+        /**
+         * How many text fields with view id [resourceId] (the part after `:id/`) the read of
+         * snapshot [id] walked in window [window]: those it shows, and those it left out too (not
+         * visible to the user, alike to another); `null` when [id] is no longer kept.
+         */
+        fun fieldsWithResourceId(
+            id: SnapshotId,
+            window: Int,
+            resourceId: String,
+        ): Int? =
             parts.observer.history.get(id)?.tree?.count {
                 val identity = it.identity
                 identity.window == window && identity.role == ElementRole.INPUT && identity.resourceId == resourceId
             }
-        }
 
-    /**
-     * Whether a class is an activity of a package, as this port tells a window-state event of an
-     * activity from one of a dialog or a pane ([ScreenSystem.isActivity]). For checks on the
-     * device; not a part of the screen.
-     */
-    val isActivity: (packageName: String, className: String) -> Boolean get() = parts.system::isActivity
+        /**
+         * Whether [className] is an activity of [packageName], as this port tells a window-state
+         * event of an activity from one of a dialog or a pane ([ScreenSystem.isActivity]).
+         */
+        fun isActivity(
+            packageName: String,
+            className: String,
+        ): Boolean = parts.system.isActivity(packageName, className)
+    }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         withContext(options.io) {
