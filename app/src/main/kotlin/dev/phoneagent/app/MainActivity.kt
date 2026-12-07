@@ -75,20 +75,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** An intent asking for a page ([EXTRA_PAGE], [EXTRA_OPEN_SETUP]) opens it, also while the app is open. */
+    /**
+     * An intent asking for a page ([EXTRA_PAGE], [EXTRA_OPEN_SETUP]) opens it, also while the app is
+     * open. It opens the app as [onStart] does: one that comes while the app shows already, which
+     * goes through no start, starts the MCP server's service all the same ([startServerIfOn]).
+     */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         asked.value = pageOf(intent)
+        startServerIfOn()
+    }
+
+    /** The app opening starts the MCP server's service when its setting is on ([startServerIfOn]). */
+    override fun onStart() {
+        super.onStart()
+        startServerIfOn()
     }
 
     /**
-     * Starts the MCP server's service when its setting is on: the app opening is one of the two
-     * places it starts (the other is the setting turned on); a foreground service may start only
-     * while the app is visible, so never at boot.
+     * Starts the MCP server's service when its setting is on, once the app is visible: the app
+     * opening, as it comes to the front ([onStart]) or is opened while in front ([onNewIntent], how
+     * the shell has it start after turning the setting on), is one of the two places it starts (the
+     * other is the setting turned on on the computer page); a foreground service may start only
+     * while the app is visible, so never at boot. Started again while it runs, it goes on as it was.
      */
-    override fun onStart() {
-        super.onStart()
+    private fun startServerIfOn() {
         lifecycleScope.launch {
             if (ToolServerHub
                     .of(
