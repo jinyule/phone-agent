@@ -35,7 +35,9 @@ internal class TypeStepBench(
     private val scope: TestScope,
 ) {
     val host = FakeHost()
-    val searchField = field(SEARCH_PKG)
+
+    /** The search page's field, with the view id Settings' search field has. */
+    val searchField = field(SEARCH_PKG).apply { viewIdResourceName = "$SEARCH_PKG:id/search_src_text" }
     val otherField = field(OTHER_PKG)
 
     /** Tells the pages of these cells apart from their other windows, as the device does. */

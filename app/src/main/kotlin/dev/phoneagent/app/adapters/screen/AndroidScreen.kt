@@ -5,6 +5,7 @@ import android.util.Log
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.Press
@@ -137,7 +138,7 @@ internal class AndroidScreen(
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
                 val screens = NamedScreens(on, planned, allowed)
-                val presses = pressesOf(action, screens, baseline, geometry)
+                val presses = pressesOf(action, screens, parts, baseline, geometry)
                 when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
@@ -160,31 +161,6 @@ internal class AndroidScreen(
         }
 
     /**
-     * The presses [action] may make at a point, to be checked there before it is made: a tap's,
-     * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
-     * read, as the policy judges it ([NamedScreens.presses]); none for other actions.
-     */
-    private fun pressesOf(
-        action: UiAction,
-        screens: NamedScreens,
-        baseline: Baseline,
-        geometry: DisplayGeometry,
-    ): Set<Press> =
-        when (action) {
-            is UiAction.Tap -> {
-                setOf(if (action.long) Press.LONG else Press.SHORT)
-            }
-
-            is UiAction.Swipe -> {
-                screens.presses(action, parts, baseline, geometry)
-            }
-
-            is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
-                emptySet()
-            }
-        }
-
-    /**
      * Id of the window snapshot [id]'s package and activity come from, as the same read found it
      * (the top-most application window whose package could be read, [TreeRead.topWindow]), so a
      * caller can tell that window's elements ([dev.phoneagent.core.ports.UiElement.window]) from
@@ -194,6 +170,22 @@ internal class AndroidScreen(
         parts.observer.history
             .get(id)
             ?.topWindow
+
+    /**
+     * The view id (the part after `:id/`) of element [ref] of snapshot [id], as the read that
+     * found it had it ([ElementIdentity.resourceId]); `null` when the element has none, [id] is no
+     * longer kept or has no such element. For checks on the device; not a part of the screen.
+     */
+    fun resourceIdOf(
+        id: SnapshotId,
+        ref: ElementRef,
+    ): String? =
+        parts.observer.history
+            .get(id)
+            ?.tree
+            ?.firstOrNull { it.ref == ref }
+            ?.identity
+            ?.resourceId
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         withContext(options.io) {
@@ -302,6 +294,32 @@ internal class AndroidScreen(
         ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
     }
 }
+
+/**
+ * The presses [action] may make at a point, to be checked there before it is made: a tap's,
+ * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
+ * read, as the policy judges it ([NamedScreens.presses], by [parts]); none for other actions.
+ */
+private fun pressesOf(
+    action: UiAction,
+    screens: NamedScreens,
+    parts: PortParts,
+    baseline: Baseline,
+    geometry: DisplayGeometry,
+): Set<Press> =
+    when (action) {
+        is UiAction.Tap -> {
+            setOf(if (action.long) Press.LONG else Press.SHORT)
+        }
+
+        is UiAction.Swipe -> {
+            screens.presses(action, parts, baseline, geometry)
+        }
+
+        is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
+            emptySet()
+        }
+    }
 
 /** No frame of [displayId], whose screenshot failed with [code]; thrown when the display is gone. */
 private fun unavailableIfDisplayGone(
