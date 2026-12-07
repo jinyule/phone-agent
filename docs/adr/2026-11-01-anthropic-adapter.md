@@ -7,7 +7,7 @@
 
 `docs/design/model-layer.md` §3.3 原计划用官方 SDK `com.anthropic:anthropic-java` 实现 Anthropic 适配器，并要求 M1 先做 Android spike：minSdk 30 能不能跑、APK 增加多少、R8 是否兼容；不过关就改用 OkHttp 直接实现，并记 ADR。
 
-除了 spike 的三项，WP04 对适配器还有这些硬约束：
+除了 spike 的三项，适配器还须满足这些约束：
 
 - **每次尝试只发一个 HTTP 请求**。重试归主循环（phase1 §3.7），适配器和 HTTP 客户端都不能自己重发、跟随重定向或做认证 follow-up。
 - **线路设置只从 `request.wire` 快照读**。请求体是"日志 + 快照"的纯函数，要能做逐字节金样（AGENTS.md §3 铁律 1）。
@@ -62,7 +62,7 @@
   这三项是 SDK 本体和它的序列化栈，不能靠裁掉 okhttp client 模块省下来。
 - **R8**：`spike-rules.pro` 里只有一条 `-dontwarn com.google.auto.value.AutoValue`。这一条是 AGP 在 sdk 变体报缺失类时生成的（`missing_rules.txt`）；none 和 direct 用同一份规则文件构建，它们不引用 AutoValue，这一条对它们不起作用。spike 构建的 `lintVital` 没有报错。
 - **minSdk 30**：静态扫描 dex 中引用的 API 级别。高于 30 的只有一处：`okio.Buffer$inputStream$1.transferTo`（API 33），它是对 `InputStream.transferTo` 的覆写，在 API 30 上不会被调用到。direct 和 sdk 都有这一处，因为都依赖 okio。
-  - **没有在设备或模拟器上运行**（WP04 不允许碰 adb 设备）。"能运行"的结论只来自 API 级别扫描和 lintVital。
+  - **没有在设备或模拟器上运行**。"能运行"的结论只来自 API 级别扫描和 lintVital。
 - **行为**（对照 SDK 3.3.0 源码和 OkHttp 5.5.1 的字节码确认，2026-11-02 改正）：
   - 重试：默认 `maxRetries` 是 2（`ClientOptions`），`maxRetries(0)` 可以关掉；SDK 的 OkHttp 客户端本来就关了 `retryOnConnectionFailure`。
   - 重定向：可以关，按请求设 `RequestOptions.builder().followRedirects(false)`（`RequestOptions.kt`；client-okhttp 的 `OkHttpClient.newCall` 据此设置 OkHttp）。
@@ -90,7 +90,7 @@
 ### 实现要点
 
 - **入口**：`AnthropicAdapters(credentials, timeouts, clock).model(profile, model, capabilities, blobs)`，按 `ModelProtocol.ANTHROPIC_MESSAGES` 创建 `ChatModel`。
-- **HTTP 客户端**：和 OpenAI 系适配器（WP03）的行为一致。
+- **HTTP 客户端**：和 OpenAI 系适配器的行为一致。
   - 关掉连接失败重试（`retryOnConnectionFailure(false)`）、重定向和 SSL 重定向跟随。
   - 3xx 映射成**不可重试**的 `InvalidRequest(param = null)`：同一个地址再发还是重定向，这是用户要改的配置。`detail` 里带上 `Location`：原样或标准转义写出的本次密钥打码成 `***`，其余地址保留；剩下的文字有转义、解码后含密钥或凭据形状，就整段换成固定说明（`Redactor.quote`，model-layer §2），再截断。
   - SSE 的行结尾认 LF、CRLF 和单独的 CR。
@@ -105,7 +105,9 @@
   - `x-api-key` 或 `Authorization: Bearer`；
   - `Accept: text/event-stream`。
 - **映射版本 1**：`AnthropicWire.MAPPING_VERSION = 1`。
-  - 快照由 `ChatModel.prepare(reasoning)` 生成（WP01 的契约）：模型创建时拿到 profile、能力和用户保存的 `AnthropicSettings` 并冻结，同一档位总是得到同样的快照。`complete()` 不生成快照，只读 `request.wire`。
+  - 快照由 `ChatModel.prepare(reasoning)` 生成：模型创建时拿到 profile、能力和用户保存的
+    `AnthropicSettings` 并冻结，同一档位总是得到同样的快照。`complete()` 不生成快照，只读
+    `request.wire`。
   - 快照的 `options` 只认 `anthropic.*` 下的八个名字，未知名字、取值不合法、映射版本或凭据类型不符，一律在发送前报 `InvalidRequest`。
   - 带工具时总是发 `tool_choice:{type:"auto", disable_parallel_tool_use:true}`（主循环每步只执行一个动作）。快照写 `disableParallelToolCalls = true`，写 `false` 的快照在发送前被拒；要改这条规则，就要升 `MAPPING_VERSION`。
   - `output_config.effort` 走 `reasoningEffort` 字段，按 `request.reasoning` 显式设置，`MINIMAL` 映射为 `low`。
@@ -131,7 +133,9 @@
   - 终止事件缺失或无效时报 `BadResponse`；在 `message_stop` 之前断流报 `Network`。
   - `end_turn` 而回复里有保留下来的客户端调用时，报 `StopReason.TOOL_USE`：转换网关可能把调用那一轮报成 `end_turn`，和 OpenAI 适配器"带调用就是 TOOL_USE"一致。`providerMetadata.stop_reason` 保留线路上的原值。
   - `refusal` 抛出 `ModelError.Refusal(category)`，category 先脱敏。
-- **工具参数**：保留原始 `input_json_delta` 文本，适配器不解析。按 schema 校验放在边界，即构造工具调用的地方（WP02 的 `ToolCall` 契约）。适配器报告 `MAX_TOKENS` 或 `Refusal`，主循环据此不执行工具。
+- **工具参数**：保留原始 `input_json_delta` 文本，适配器不解析。按 schema 校验放在边界，
+  即构造工具调用的地方（`ToolCall` 的契约）。适配器报告 `MAX_TOKENS` 或 `Refusal`，
+  主循环据此不执行工具。
 - **错误映射**：
   - 先看 `error.type`，再看状态码；429 先于一切短语判断。
   - 绑定类短语映射为 `PrefixBindingMismatch`，上下文类短语映射为 `ContextOverflow`。
@@ -149,7 +153,9 @@ SDK 的源码和 claude-api 文档只作为线路格式的参考（字段名、b
   - 头和请求体：`X-Stainless-*` 头默认就带。请求体要逐字节可控，可 SDK 的 builder 要经过 Jackson 序列化，拿它做金样比直接构造 JSON 更绕。
 - **只用 SDK 的模型类和 accumulator，传输自己做**（用 `anthropic-java-core` 加自定义 `HttpClient`）。体积大头正好在 `com.anthropic.models`、Jackson 和 `kotlin.reflect`，所以这样省不下多少。另外两套 JSON 栈（Jackson 和 kotlinx.serialization）会并存。
 - **模型内容里的密钥打码，而不是整条拒绝**（曾经这样实现过一版）。不采用：Anthropic 把 thinking 绑定到它之前的整段对话，改写已经返回的正文或 `tool_use.input`，下一次请求就会报 prefix mismatch，在 `prefixMismatch=ERROR` 下是不可重试的 400；改写调用参数还会改掉要执行的操作。为了打码而扣住"可能是密钥开头"的增量，又会让预览卡顿。所以按两个适配器的统一规则：整条拒绝，增量不推迟。
-- **和 OpenAI 系适配器共用 `HttpTransport`、`Sse`、`Redactor`、`EchoGuard`**。现行规则是 capability 包之间不能互相引用。所以先复制一份，在 KDoc 里注明"keep them in step"。把它们提成契约层的公共包，需要另一个 WP 先改依赖规则。
+- **和 OpenAI 系适配器共用 `HttpTransport`、`Sse`、`Redactor`、`EchoGuard`**。现行规则是 capability
+  包之间不能互相引用。所以先复制一份，在 KDoc 里注明"keep them in step"。把它们提成契约层的公共包，
+  需要先改依赖规则。
 
 ## 后果
 
@@ -164,7 +170,9 @@ SDK 的源码和 claude-api 文档只作为线路格式的参考（字段名、b
   本机网关（gpt-6-luna）的 e2e 只证明线路格式能通。
 - `HttpTransport`、`Sse`、`Redactor`、`EchoGuard` 有两份副本，改一处要同步另一处，直到有公共包。`JsonEscapes` 也一样，两边的测试数据要保持一致。
 - **密钥回显检测和诊断打码有已知缺口**：清单只维护在 model-layer §2，这里不重复。回显检测的缺口在"Anthropic 适配器的做法"下，诊断出口的缺口在"服务商的错误说明"下。另一方面，降级前被放弃的块照样检查，比出口原则的最低要求更严。
-- **后续项**：WP03 和 WP04 都合入以后，单独开一个改动，把公共传输层（`HttpTransport`、`Sse`、`Redactor`，以及 3xx、`Retry-After` 这些共同的映射规则）抽到一个中立的包里，两个适配器都改为引用它。这要先改包依赖规则，所以不放在本 WP 里做。
+- **后续项**：把公共传输层（`HttpTransport`、`Sse`、`Redactor`，以及 3xx、`Retry-After`
+  这些共同的映射规则）抽到一个中立的包里，两个适配器都改为引用它。
+  抽取公共传输层之前需要先改包依赖规则。
 - **什么情况下重新评估**：
   - SDK 去掉 Jackson 或 kotlin-reflect 这类运行时反射依赖，体积降到和 direct 同一量级；
   - 体积不再是约束，比如 APK 预算放宽；

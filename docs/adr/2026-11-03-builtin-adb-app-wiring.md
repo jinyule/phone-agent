@@ -5,7 +5,7 @@
 
 ## 背景
 
-`core.adb`（WP13 A 段）只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
+`core.adb`只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
 
 - 平台 TLS exporter；
 - 身份私钥的存储；
@@ -14,7 +14,7 @@
 
 约束：
 
-- WP12 的 HelperClient 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接；
+- `HelperClient` 会在一把锁里调用监听者和 `onLaunchNeeded`，所以拉起不能在回调里同步等待交接；
 - App 重启时，上一个进程留下的孤儿助手会带着续接口令回来，不能每次重启都并发拉起一个新助手；
 - 口令只走 stdin；
 - 扫描只扫回环，并且排除 App 自己占用的端口；
@@ -42,7 +42,8 @@
    - 端口缓存只在交接成功（`Launched`）以后写，`AdbConnectPort` 连上时自己的写入被丢掉（`portCache`）。搜索试过缓存端口而没有在它上面连上，就清掉缓存（失败在哪都算：被拒、超时、TLS、连不上；最后从别处连上了也算）；在缓存端口上连上以后，`NoHandoff`、`CommandFailed` 也清掉它，`AlreadyConnected`、`NoNonce` 不动它。清掉以后，下一次搜索回到 mDNS 和扫描。
 
    重新配对成功以后，本进程立即请求一次拉起（`startIfPaired` 第二次调用时转给 `requestLaunch`，仍受 `minLaunchIntervalMs` 约束），不用等进程重启。写丢了的代价只有这些：下次搜索多花点时间，多要一次配对，或者"上次被拒"晚一次才准。
-4. **自动拉起是异步的，不改 WP12。** `HelperAutoLaunch` 挂在 HelperClient 上，作为一个普通监听者，`onLaunchNeeded` 保持原样：
+4. **自动拉起是异步的，沿用现有交接接口。** `HelperAutoLaunch` 挂在 HelperClient 上，
+   作为一个普通监听者，`onLaunchNeeded` 保持原样：
    - 监听者和启动检查只负责发请求，拉起在协程里执行；
    - 同一时间只跑一次拉起，期间来的请求合并成之后再跑一次；
    - 每次真正拉起之前，先看是不是已经连上；
@@ -78,11 +79,14 @@
   - Keystore 封存的代价只是密钥丢失时重新配对一次；
   - 所以不选。
 - **用 androidx.security 的 EncryptedFile**：要新增依赖，而且这个库已经弃用；自己用 Keystore 加 GCM 只要几十行。不选。
-- **改 WP12 的 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；改成监听者，就不用改 WP12 的接口。不选。
-- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，WP12 已知缺口要求的"并发"就成了常态。不选。
+- **改 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；
+  改成监听者，就不用改 交接接口。不选。
+- **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，两次交接并发就会成为常态，触发
+  `docs/adr/2026-11-01-privileged-handoff.md` 决定 3 的口令窗口。不选。
 - **失败后自动重试，或者盯着无线调试开关拉起**：
   - 无线调试关着、或者没配对时，重试只是空转；
-  - 设置开关的监听属于断线恢复流程（phase1 §7.1），交给 WP15 的向导和 TaskService；
+  - 设置开关的监听属于断线恢复流程（`docs/design/phase1-architecture.md` §7.1），交给设置向导和
+    TaskService；
   - 这里先只记日志。
 - **给 core 加一个平台钩子，由宿主判断异常是不是对端 alert**：
   - 判断依据还是 BoringSSL 的原因，放到宿主里也一样要匹配文本；

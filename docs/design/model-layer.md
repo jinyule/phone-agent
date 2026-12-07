@@ -98,24 +98,54 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
 `rejected`：第一次要值时是 `null`；401 以后是那次请求发出去的值。ChatGPT 登录的令牌原样发送：空的、含空白或可打印 ASCII 以外字符的令牌，适配器不改写，直接报 `SignInExpired`，所以交回的 `rejected` 和 resolver 给出的值逐字节相同；API Key 照旧去掉首尾空白再发。会续期的 resolver（ChatGPT 登录）在当前值不等于 `rejected` 时直接给当前值（别的请求已经续过了），相等才续期；Key 存储忽略它。会续期的 resolver 只发放仍然可用的值（没过期、登录没结束），不发放已被替换的值；等同一次续期的调用方共享同一个结果（值或失败），不再各自续期。
 
 - 密钥不进日志、异常消息和 `toString`。服务商的响应可能回显密钥：错误体、流内的 error 事件、解析失败的原文和 cause、OpenRouter 的 `metadata.raw`，进入 `ModelError`、探测结果之前一律脱敏（`core.model.openai.Redactor`）。响应头也算服务商的原文：OkHttp 校验服务端发来的值时抛的 `IllegalArgumentException` 会整段引用被拒的值，所以 `Retry-After` 搬运时不做值校验、原样保留，HTTP 不允许的值（比如含非 ASCII 字符）解析不出等待时间，就当没有这个头；传输边界再把 OkHttp 的这类异常换成固定文字的 `BadResponse`，不带 cause，并取消调用、关闭已经拿到的响应（两个适配器相同）。JSON 解析失败时（流的数据行、整段 JSON 回复、模型列表），错误只说哪一种数据不是 JSON、有多长，不引用原文（见下一条的"诊断不引用原文"），kotlinx 的异常也不进 message、不挂成 cause：它的 message 会按固定宽度引用出错位置附近的输入（`JSON input: …`）。本次调用发出过的每个密钥（套餐模式刷新前被拒的旧令牌也算）都换成 `***`，原样的和标准 JSON 转义后的（`"` → `\"`、`\` → `\\`）都算，再按形状兜底（`Bearer …`、`sk-…`、JWT）；错误体先解析、后按形状兜底，顺序见下面"诊断不引用原文"第二类。错误码和类型只用来匹配，脱敏会改动它们时就当没有；`param` 按服务商写的字段处理。成功的回复也一样，都用含本次实际请求密钥的 redactor 处理；"测试并保存"的诊断不引用模型的回答和试调用参数，只说哪里不对、文字有多长、参数是什么形状；**业务标识不改写**，列出的模型 id 和 `providerMetadata` 里服务端回显的 id、model、结束原因、状态，只要脱敏会改动它（`Redactor.verbatim` 为 `null`），就整条（整项）省略，不输出 `***` 形式的假 id。"测试并保存"生成 `Passed` 之前，列表再按这一轮发过的全部密钥（包括取得列表以后才换上的 key）过滤一次。`candidateListed` 在内部用通过合法性校验的原始 id 比较，原始 id 不进任何结果。
-- **模型产生的内容里出现本次请求的密钥，整条回复按 `BadResponse` 拒绝，不改写**（和 WP04 同一条规则，WP01 A11 写进契约）。模型产生的内容包括正文、调用参数（包括从正文还原出来的调用）、调用 id 和名字、推理摘要、推理的 opaque（Responses 的 `encrypted_content`、Chat 的推理字段；成员名和值都查）。opaque 按读到的写法查一次，再按日志写回的写法查一次：日志和由日志重建的请求用的是 kotlinx.serialization 写回的文字，它会改写数字（`1.23456e5`、`1.23456E+5`、`12345.6e1` 都写成 `123456.0`），所以很短的纯数字 key 可能只在写回的写法里出现。写不回去的数字（`1e400` 超出 double 的范围，日志根本记不下这条回复）让整条回复报 `BadResponse`，固定文字，不引用值。只有 Responses 的推理条目保留模型的 JSON 并原样写回；Chat 的推理是文字，调用参数按收到的文字保留，不重新写数字。
+- **模型产生的内容里出现本次请求的密钥，整条回复按 `BadResponse` 拒绝，不改写**（见
+  `docs/adr/2026-11-01-core-contracts.md` §13）。模型产生的内容包括正文、
+  调用参数（包括从正文还原出来的调用）、调用 id 和名字、推理摘要、推理的 opaque（Responses 的
+  `encrypted_content`、Chat 的推理字段；成员名和值都查）。opaque 按读到的写法查一次，
+  再按日志写回的写法查一次：日志和由日志重建的请求用的是 kotlinx.serialization 写回的文字，
+  它会改写数字（`1.23456e5`、`1.23456E+5`、`12345.6e1` 都写成 `123456.0`），所以很短的纯数字 key
+  可能只在写回的写法里出现。写不回去的数字（`1e400` 超出 double 的范围，日志根本记不下这条回复）
+  让整条回复报 `BadResponse`，固定文字，不引用值。只有 Responses 的推理条目保留模型的 JSON
+  并原样写回；Chat 的推理是文字，调用参数按收到的文字保留，不重新写数字。
   - 为什么不改写：改写调用参数会改掉要执行的操作；我们从不把密钥放进上下文，模型输出里出现密钥本身就说明出了问题，宁可失败，也不落盘。
-  - 出口原则：凡是会到达出口的模型内容都要检查，出口包括 delta、最终回复的 parts、日志、诊断文字和下一次请求；在到达任何出口之前就被丢弃的内容，不要求检查（WP04 连被放弃的块也查，比这条最低要求更严，两者不冲突）。OpenAI 适配器丢弃的路径，每条都有测试证明它的内容（原样的和转义写出的密钥）不出现在发出的 delta、最终的 parts 和按日志形状序列化后的回复里：Chat 一个 chunk 里第一个以后的 choice、旧式的 `delta.function_call`；Responses 不认识的 output 条目（`web_search_call`、`custom_tool_call` 等）、`response.output_item.added` 条目里的参数、`response.function_call_arguments.done` 里的参数、没有对应调用的参数增量。一个 chunk 只带一个 choice 时不看它的 `index`，按第一个 choice 读，内容到达出口，照常检查。被最终 output 替换掉的流式参数已经作为 delta 发出过，属于到达出口，按下面"已显示的参数整段再查"处理。
+  - 出口原则：凡是会到达出口的模型内容都要检查，出口包括 delta、最终回复的 parts、日志、
+    诊断文字和下一次请求；在到达任何出口之前就被丢弃的内容，不要求检查（Anthropic
+    适配器也检查被放弃的块）。OpenAI 适配器丢弃的路径，
+    每条都有测试证明它的内容（原样的和转义写出的密钥）不出现在发出的 delta、最终的 parts
+    和按日志形状序列化后的回复里：Chat 一个 chunk 里第一个以后的 choice、旧式的
+    `delta.function_call`；Responses 不认识的 output 条目（`web_search_call`、`custom_tool_call`
+    等）、`response.output_item.added` 条目里的参数、`response.function_call_arguments.done`
+    里的参数、没有对应调用的参数增量。一个 chunk 只带一个 choice 时不看它的 `index`，按第一个 choice
+    读，内容到达出口，照常检查。被最终 output 替换掉的流式参数已经作为 delta 发出过，属于到达出口，
+    按下面"已显示的参数整段再查"处理。
   - 诊断不引用原文：两个适配器相同，合在下面"脱敏"一条里（"诊断不引用原文"，分三类）。
   - 只做精确匹配：原样的和 JSON 转义后的形式都算，不按形状兜底，否则屏幕上正常出现的 token 也会被误拒。"测试并保存"一轮里发过的旧密钥也算。
-  - 调用参数在每个调用结束时按**完整文本**查三种形式：原样的；能解析成 JSON 时，按标准转义重写后的；宽松解码后的（`JsonEscapes.lenientDecode`）。宽松解码不要求文本是合法 JSON：从左到右解一遍 `\uXXXX`（包括代理对）、`\/`、`\"`、`\\`、`\n`、`\t`、`\r`、`\b`、`\f`，先解 `\\`（所以 `\\u0070` 是一个反斜杠加 `u0070`，不会再解成 `p`），不认识的序列、不完整的 `\u`、落单的代理原样保留；结果只用来匹配，不改写内容。参数被截断（`MAX_TOKENS`）或者写坏（比如多一个 `}`）时，工具层照样会按 JSON 解码它们，所以转义写出的密钥照样要查出来。查的是完整文本，转义被切到几个片段里也不影响结果。从正文还原出来的调用，参数走同一套检查。WP04 有一份同名、同规则、同测试数据的 helper，两边合入后归进公共传输层。
+  - 调用参数在每个调用结束时按**完整文本**查三种形式：原样的；能解析成 JSON 时，按标准转义重写后的；
+    宽松解码后的（`JsonEscapes.lenientDecode`）。宽松解码不要求文本是合法 JSON：从左到右解一遍
+    `\uXXXX`（包括代理对）、`\/`、`\"`、`\\`、`\n`、`\t`、`\r`、`\b`、`\f`，先解 `\\`（所以
+    `\\u0070` 是一个反斜杠加 `u0070`，不会再解成 `p`），不认识的序列、不完整的 `\u`、
+    落单的代理原样保留；结果只用来匹配，不改写内容。参数被截断（`MAX_TOKENS`）或者写坏（比如多一个
+    `}`）时，工具层照样会按 JSON 解码它们，所以转义写出的密钥照样要查出来。查的是完整文本，
+    转义被切到几个片段里也不影响结果。从正文还原出来的调用，参数走同一套检查。Anthropic
+    适配器有一份同名、同规则、同测试数据的 helper，提取公共传输层时可合并两份实现。
   - 回复在终止事件之前失败时（流断开、解析失败、流内 error 事件，或者别的错误），先对已经作为 delta 发出的每个调用的参数整段做同样的检查，查到密钥就报带标记的 `BadResponse`，不报原来的错误（比如 `Network`）。日志不受这条影响（中断前缀只记文字 delta）；这条是为了让显示过参数增量的界面能撤回它们。正常结束时也对已显示的参数整段再查一次：Responses 的最终 output 可能替换掉流式参数，被替换掉的增量已经显示过了。
   - 已知缺口：正文、推理文字、还原失败后留在正文里的标记，以及 DSML 里没闭合的字符串参数值，都是字面文字，下游不会把它们当 JSON 解码，字面的反斜杠写法不是密钥，所以不做宽松解码。具体有两种情况：DSML 参数里没闭合的字符串，会把转义原文按字面写进 argsJson（重新转义成字符串值，解码后仍然是反斜杠文字）；截断的 `<tool_call>` 标记还原不了，原样作为正文留进日志。正文里用转义、空格、编码等方式改写过的密钥不检测：检测只认原样的、标准 JSON 转义的，以及调用参数宽松解码后的形式。另外，检测按通道分开：尾部窗口和结束时的整段再查都是每个通道（正文、推理、每个调用的参数）各查各的，如果一个密钥被拆在两个通道里（比如正文一半、推理一半），或者拆在两个调用的参数里，就检测不到；只有每一半都另外凑成某个密钥时，才会被拦下。usage 的计数读成有类型的整数，不和密钥比较：纯数字的 key 作为计数出现时，会进 usage 和日志；真实的 key 不会是纯数字。key 是很短的纯数字时，可能和推理条目里的计数、编号重合（数字也按子串匹配，key 是 `1` 时任何含数字 1 的值都会命中），含这些数字的 opaque 会让整条回复被拒。服务商错误说明的已知缺口（更多层转义、形状认的字符、转义写出的 `Bearer` 空白、64 KiB 截断）两个适配器共用，见下面"诊断不引用原文"第二类。
   - 增量边发边查，不推迟发布：每个通道（正文、推理、每个调用的参数）保留一个"最长形式减 1"的尾部窗口，凑出密钥的那一片不发出，之前的片段照常即时显示；流结束时再查最终的各个 part。
-  - 拒绝用固定文字，带"已流出内容不保留"的标记：runtime 不把这次 attempt 已经流出的前缀记成 interrupted 的消息，只记 attempt 和固定原因；显示过片段的界面按这个错误清掉（见下面 `discardsStreamed` 一条）。标记是 WP01 的 `ModelError.discardsStreamed`（`CredentialEcho.error()` 设上它）。
+  - 拒绝用固定文字，带"已流出内容不保留"的标记：runtime 不把这次 attempt 已经流出的前缀记成
+    interrupted 的消息，只记 attempt 和固定原因；显示过片段的界面按这个错误清掉（见下面
+    `discardsStreamed` 一条）。标记是 `ModelError.discardsStreamed`（`CredentialEcho.error()`
+    设上它）。
 - 密钥不论多长都做精确匹配：设任何长度阈值，短的真实凭据都会直接漏出去，而 `test` 这类值按形状也认不出来。不需要认证的本地服务（Ollama、LM Studio 等）用 `Credential.None`，不要填占位 key：本地服务如果填了占位 key，它就和真密钥一样处理：在错误和诊断里被屏蔽，含它的模型 id（比如 key 填 `qwen`、模型叫 `qwen3:8b`）不出现在列表里，填成候选模型时直接拒绝、不发请求（见下面两条），出现在模型的回复里会导致整条回复被拒。
   - "测试并保存"替用户指出 key 本身的问题，`ProbeResult.Failed.reason` 是有类型的原因，界面据此提示，不比对文字：key 是试调用请求自身内容的子串时（模型名、token、工具名、描述和 schema、提示文字、正确回复的参数 `{"token":"…"}`；比如 key 填 `token`、`pa`、`a`，或者模型名里粘进了 key），任何正确的回复都会回显它，所以不发任何请求，直接返回 `CREDENTIAL_IN_TRIAL`；试调用的回复因为回显密钥被拒时，返回 `CREDENTIAL_ECHOED`，文字就是固定说明，不再过 Redactor（它不含服务商原文，屏蔽它只会把 1 个字符的 key 变成乱码）。
   - 设置入口（两种协议）在发请求、报告正在检查的模型、保存之前，先拿已解析的 key（新填的，或沿用的已存 key）查表单里其他会发出、显示或保存的字段：地址、请求头的名和值、主/轻/视觉模型名。key 是其中任何一个的子串时，就是输入错误 `KEY_IN_OTHER_FIELD`：不发请求、不保存，也不把这些字段改写成掩码。
     - 比较的是线上会出现的形状：地址除了原文，还比 OkHttp 实际发出的形式（规范化后的整个地址：主机小写、IPv6 压缩、端口去掉前导零、`.` 和 `..` 段折叠；以及它解码后的 path），解析出的 host（不分大小写，HTTP 客户端按小写发）和解码后的 path（服务端读到的）；请求头的名不分大小写（HTTP/2 按小写发）；请求头的值和模型名按原文。已存的 key 先去掉前后空白，和适配器发送前一样。
     - 已经存盘的设置在加载时用同一个检查：某个服务商能读出的 key 出现在它的地址、请求头或模型名里（旧版本存的，或者手改的文件），设置就算损坏（`KEY_IN_SETTINGS`），任务不用它建模型，设置页照损坏的做法只给重置，不引用原文、不删任何东西。key 暂时读不出时不查，照旧只提示重新填 key。比较和可用状态出自同一次解密：这次读不出，状态就是读不出；下一次加载重新解密、比较过了，才算可用。
-  - WP09/WP10 的义务：`needsKey = false` 的预设（Ollama、LM Studio）默认用 `Credential.None`，不显示 key 输入框；出现 `CREDENTIAL_IN_TRIAL` 或 `CREDENTIAL_ECHOED` 时，提示换一个 key，或者改成不需要 key。
+  - App 的模型设置：`needsKey = false` 的预设（Ollama、LM Studio）默认用 `Credential.None`，不显示
+    key 输入框；出现 `CREDENTIAL_IN_TRIAL` 或 `CREDENTIAL_ECHOED` 时，提示换一个 key，或者改成不需要
+    key。
 - 任何截断都发生在用完整密钥集合脱敏之后。错误体最多读 64 KiB：多读"最长密钥长度（JSON 转义后的形式也算）减 1"个字节，把读到的全文里本次密钥的精确形式换掉（形状在解析以后才匹配，见"诊断不引用原文"第二类）；正文还没读完时，去掉末尾被读取切开的 UTF-8 字符和可能是密钥开头的部分（某个密钥的前缀，或者太短、还没成形的 `sk-…`、JWT），再按字符截到上限，不切开代理对；截掉了文字时，截下来的部分末尾再按同样的规则去掉一次（跨在上限上的形状被截成太短、认不出形状的开头）。"测试并保存"一轮里先后发出的每个密钥（换过的 key 也算）从每个请求一开始就进它的 redactor，所以 500 字的错误 detail、300 字的重定向地址和诊断片段，截断之前都已经用全部密钥脱敏过。
-- **脱敏**（本次请求用到的密钥；契约写在 `CredentialResolver` 的 KDoc，WP03、WP04 各自实现，两边规则相同）：
+- **脱敏**（本次请求用到的密钥；契约写在 `CredentialResolver` 的 KDoc，OpenAI 和 Anthropic
+  适配器各自实现，两边规则相同）：
   - **统一规则（出口原则）**：会到达出口的模型内容都要检查。出口包括 delta、最终回复、日志、诊断文字和下一次请求。到达任何出口之前就被丢弃的内容，最低要求是不查。
   - **模型产生的内容一律不改写**。密钥出现在其中任何地方（正文、调用参数、推理预览、opaque 和签名块：Anthropic 的 `thinking`、`redacted_thinking`、`tool_use`，OpenAI 的 `reasoning`、`encrypted_content`，以及其他协议里的同类内容），**整条回复按 `BadResponse` 拒绝**，返回固定文字，并设上 `ModelError.discardsStreamed`。不改写的原因：Anthropic 把 thinking 绑定到它之前的整段对话，改写已经返回的正文或 `tool_use.input`，下一次请求就会报 prefix mismatch；改写调用参数还会改掉要执行的操作。我们从不把密钥放进上下文，模型输出里出现密钥本身就说明出了问题。
   - **`discardsStreamed`**：这次 attempt 已经流出的内容不保留。runtime 不把它记成 interrupted 的 `assistant/message`，只记 `assistant/attempt` 和固定原因；App 目前不显示流式片段：对话只从 session 日志折叠，`LoopEvent.Streamed` 不上屏（app 的 `StreamedFragmentsTest` 钉住）。将来显示 `Streamed` 的界面，在 attempt 以带 `discardsStreamed` 的错误失败时，要撤回或标记作废这个 attempt 已经显示的片段，并在同一个改动里补测试：预览可能带只有宽松解码才认得出的密钥（下一条）。
@@ -145,7 +175,12 @@ fun interface BlobSource {              // 读当前会话 BlobStore 里 Part.Im
         - `bearer` 只认 ASCII 字母（大小写都认）。看上去像它、其实是别的字符的写法，后面的 token 照原样显示：全角的 `Ｂｅａｒｅｒ x`，词里夹着格式字符的 `Be<ZWSP>arer x`。字段值里字面写着反斜杠 u 的间隔（`Bearer\u200b…`）见上面"间隔如果是用转义写的"那条；带引号的 token 里带反斜杠的引号（`Bearer "ab\"cd"`）见上面"带引号的 token 里面有转义的引号"那条。
         - 错误体在读取上限（64 KiB）处截断时，如果截断点正好落在用非标准转义（反斜杠 u、`\/` 等）写出的本次密钥里，读取时的精确打码和 openEnd 都认不出这半截（openEnd 只认精确形式和原样写出的形状），解码以后只剩 key 的前一段，`Redactor.quote` 也认不出。
           - 触发条件：服务商用非标准的转义回显请求里的 key，回显又恰好跨在读取上限上；错误页还要以将近 64 KiB 的空白开头，截断处才会落在错误说明的前 500 个字符里，用户才看得到。
-          - 范围（WP04 r6 在 Anthropic 适配器上实测）：服务商格式的 key（`sk-ant-api03-…`）前面是空白或标点时，只会留下公开前缀（`sk-ant-api` 这一段），其余截断点解码以后认得出形状，整段替换；前面紧挨着字母或数字时，形状要求的词边界不成立，会留下 key 的大部分；不是 `sk-` 形状的 key（比如网关的 key）会留下片段，转义写在最后一个字符上时，除了最后一个字符都可见；含 `/` 的 key 用 `\/` 写出时，和不是 `sk-` 形状的 key 那一档相同（WP04 r8 评审在两个适配器上实测）。
+          - 范围（在 Anthropic 适配器上实测）：服务商格式的 key（`sk-ant-api03-…`）
+            前面是空白或标点时，只会留下公开前缀（`sk-ant-api` 这一段），
+            其余截断点解码以后认得出形状，整段替换；前面紧挨着字母或数字时，形状要求的词边界不成立，
+            会留下 key 的大部分；不是 `sk-` 形状的 key（比如网关的 key）会留下片段，
+            转义写在最后一个字符上时，除了最后一个字符都可见；含 `/` 的 key 用 `\/` 写出时，和不是
+            `sk-` 形状的 key 那一档相同（在两个适配器上实测）。
           - 代价是错误说明里出现 key 的一段。要补，得让 openEnd 认带转义的前缀。两个适配器的读取是同一个做法，这条两边都适用。
     - **传输异常只写类型**：OkHttp 的 `IOException` 的 message 会引用服务端的原始字节（读不懂的状态行、分块长度行、连接复用时被当成状态行的多余字节；读不完的头部行和读断的行按十六进制写出），所以 `Network` 的说明按异常类型给固定文字加类名，cause 只保留类名和堆栈，不带 message。Anthropic 适配器的固定文字分超时、连不上、主机名解析失败、TLS 失败、违反 HTTP 协议、连接提前结束、连接失败，还写出所处阶段（发请求、读回复、读错误体），cause 换成替身（`Unquoted.io`、`Unquoted.bare`）。会引用回复内容的三种情况都有本机原始 socket 的测试（OpenAI 的两种协议，加上"测试并保存"的结果）：分块长度写短，下一行被当成块长度引用；`Content-Length` 写少、连接被复用，多出的行被当成下一个状态行引用；body 截在行中间，读到的内容按十六进制写进 `EOFException`。
   - **服务端写的元数据**（`providerMetadata`）：打码会改动的字段整项省略，不写半截打码的值；字段里的成员名也算，数字和布尔值也算（`123456`、`true` 这样的密钥同样命中），打码会改动其中任何一个，整个字段同样省略。值按到达出口的写法比较：按 JSON 里写出的样子比较一次，数字再按序列化以后的样子比较一次，因为写进日志、`ChatResponse` 的 JSON 和由日志重建的请求的是后者（`1.23456e5` 会变成 `123456.0`）。
@@ -204,8 +239,13 @@ data class WireProfile(
   }
   data class RequestSettings(val reasoning: ReasoningLevel?, val wire: WireProfile)
   ```
-  - 适配器（WP03/WP04）实现它：按 `clampTo` 把档位钳制到 `info.capabilities.reasoningLevels`，再按自己 `mappingVersion` 的规则映射成 `reasoningEffort` 等线路项。钳制和映射在同一步完成，调用方不自己算。`ProviderProfile.wire(mappingVersion)` 是给适配器用的辅助函数，填来自 profile 的部分（凭据种类、headers 副本、推理字段与回传）。
-  - 调用方：主循环（WP02）写 `request/header` 前调用，能力包写 `side/request` 前调用；两者把 `reasoning` 放进 `ChatRequest.reasoning`，把 `wire` 放进 `ChatRequest.wire`，并原样记进日志。**回放不调用 `prepare`**，两项都从日志取。
+  - 适配器实现它：按 `clampTo` 把档位钳制到 `info.capabilities.reasoningLevels`，再按自己
+    `mappingVersion` 的规则映射成 `reasoningEffort` 等线路项。钳制和映射在同一步完成，
+    调用方不自己算。`ProviderProfile.wire(mappingVersion)` 是给适配器用的辅助函数，填来自 profile
+    的部分（凭据种类、headers 副本、推理字段与回传）。
+  - 调用方：主循环写 `request/header` 前调用，能力包写 `side/request` 前调用；两者把 `reasoning`
+    放进 `ChatRequest.reasoning`，把 `wire` 放进 `ChatRequest.wire`，并原样记进日志。
+    **回放不调用 `prepare`**，两项都从日志取。
   - `ModelRouter` 把任务绑定到模型时，把 profile、能力和映射版本冻结进 ChatModel 实例，所以任务中途改设置不会改变 `prepare` 的结果。
   - 适配器测试继承 core 测试源里的 `ChatModelContract`（稳定性、钳制、`prepare` 的结果能被 `complete` 接受、外来 `mappingVersion` 或凭据种类在发送前被拒；`complete` 不改动已经给出的 settings（包括发出去的那份，原地修改也算）和之后 `prepare` 给出的 settings）。被测模型必须声明档位的真子集（不能是全部档位，也不能是 null），让某个档位真的被钳制，否则"先钳制再映射"查不出来，契约直接失败；真实模型档位未知时，测试里用声明了真子集的能力构造适配器。`ChatModelContractStrengthTest` 用带缺陷的 fake 证明这些检查会失败。
 - 回放时，同一个 `mappingVersion` 的规则加上日志里的请求，必须逐字节重建当时发出的请求。
@@ -222,7 +262,18 @@ data class WireProfile(
 - **连接复用**（两个适配器的 HTTP 客户端，规则相同：OpenAI 适配器的 `HttpTimeouts.idleConnectionKeepAlive`，Responses 也用它；Anthropic 适配器的 `AnthropicTimeouts.idleConnectionKeepAlive`）：默认不复用空闲连接，每个 attempt 新建连接（默认 `Duration.ZERO`，加载时校验，范围 0 到 5 分钟）。原因：服务端可以不打招呼（不带 `Connection: close`）关掉空闲的 keep-alive 连接，而 OkHttp 只对空闲满 10 秒的连接做健康检查；连接失败重试又是关着的（保住"一个 attempt 只发一个请求"），所以复用一条已经被关掉的连接，这次请求一定失败（`Network`），白白占掉 `requestError` 的一次重试和一段退避。常见的本地服务（uvicorn、Node http、cpp-httplib）空闲超时在 5 秒左右，正好落在两步之间的间隔里。多一次 TCP/TLS 握手，和模型的延迟比可以忽略。**什么时候可以调大**：已经知道服务端的空闲超时比这个值长时（比如自己部署、配置可查的服务）。**调大以后仍然会碰到**：服务端的超时比这个值短，或者服务端在超时之前因为别的原因（重启、负载均衡切换）关掉连接时，下一次请求照样失败一次；这个剩下的竞争窗口交给 `requestError` 重试，不打开 OkHttp 的连接失败重试。
 - **结束原因**（`finish_reason` → `stopReason`）：`length` / `max_tokens` → `MAX_TOKENS`；`content_filter`、`sensitive` 和 `refusal` 报 `Refusal`，带不带调用都一样。正常结束（`stop`、`end_turn`、`eos`、`tool_calls`、`function_call` 或没有原因）时，带调用就是 `TOOL_USE`（Ollama 带调用时也报 `stop`），不带调用就是 `END_TURN`（`tool_calls` / `function_call` 不带调用是 `OTHER`）。不认识的值一律 `OTHER`，带着的调用不执行。
 - **推理内容**：字段名和"要不要回传"各家不同（`reasoning_content` 等）。在 `ProviderProfile.reasoningField` 和 `ProviderProfile.echoReasoning` 里按服务商配置，由能力探测确认；**探测不了的标"未验证"**。写请求头时这两项冻结进 `wire`（§2"线路快照"）。
-- **工具调用漏成文字**：有的模型会把工具调用写成正文里的标记（DeepSeek DSML、`<tool_call>` 等），参考 Mika 的 `LeakedToolMarkup`。还原**默认关闭，所有预设（包括 DeepSeek、通义、Ollama）都不打开**：还原出来的调用没走服务商的工具通道，而 PolicyEngine 现在还不能对还原出来的调用要求用户确认。以后作为用户显式开启的兼容选项提供（UI 由 WP09 决定）。预设的 `leakedCallFormats` 记下这条线路有证据会漏出的格式（DeepSeek 是 DSML，通义和 Ollama 是 `<tool_call>`）。`ChatQuirks.recoverLeakedCalls` 只能开启这条线路允许的格式（`WireOptions.allowedLeakedCalls`）：预设线路的预设按 `WireOptions.defaultsFor` 的方式解析（指向官方 host 的自定义 profile 也算这个预设），允许的就是预设的 `leakedCallFormats`，线路自己不能再声明；自定义线路默认什么都不允许，必须在 `ChatQuirks.leakedCallFormats` 里显式声明实际会用到的格式，开启的格式必须是声明的子集。创建模型和开始"测试并保存"时校验，不满足就抛 `IllegalArgumentException`，不发请求。设置界面（WP09/WP10）的开关只能列出这条线路允许的格式。开启后，下面几条都满足才还原，否则正文原样保留：
+- **工具调用漏成文字**：有的模型会把工具调用写成正文里的标记（DeepSeek DSML、`<tool_call>` 等），
+  参考 Mika 的 `LeakedToolMarkup`。还原**默认关闭，所有预设（包括 DeepSeek、通义、Ollama）
+  都不打开**：还原出来的调用没走服务商的工具通道，而 PolicyEngine
+  现在还不能对还原出来的调用要求用户确认。以后作为用户显式开启的兼容选项提供。预设的
+  `leakedCallFormats` 记下这条线路有证据会漏出的格式（DeepSeek 是 DSML，通义和 Ollama 是
+  `<tool_call>`）。`ChatQuirks.recoverLeakedCalls` 只能开启这条线路允许的格式（
+  `WireOptions.allowedLeakedCalls`）：预设线路的预设按 `WireOptions.defaultsFor`
+  的方式解析（指向官方 host 的自定义 profile 也算这个预设），允许的就是预设的 `leakedCallFormats`，
+  线路自己不能再声明；自定义线路默认什么都不允许，必须在 `ChatQuirks.leakedCallFormats`
+  里显式声明实际会用到的格式，开启的格式必须是声明的子集。创建模型和开始"测试并保存"时校验，
+  不满足就抛 `IllegalArgumentException`，不发请求。设置界面的开关只能列出这条线路允许的格式。
+  开启后，下面几条都满足才还原，否则正文原样保留：
   - 本次请求声明了工具，原生 `tool_calls` 里没有调用；
   - 整段正文去掉空白以后，只由某一种已开启格式的完整调用块组成（标记里的空白只认 ASCII 的六个，所有平台相同：标记里夹着别的空白就不是调用块，正文原样保留）：DSML 是 `function_calls` 外层里的闭合 invoke；`<tool_call>` 要有 `name` 和对象形式的参数，而且调用外壳的键集合只能是 `{name, arguments}` 或 `{name, parameters}`，多出任何别的键（比如 `note`），或者两种参数键同时出现，都保留正文。这条只管外壳，不管参数对象里有哪些键，也不读参数里的自然语言去猜要不要执行；
   - 前后有任何说明、引用、示例前缀或"不要执行"之类的话，都不还原；两种格式混在一起也不还原；
@@ -230,7 +281,7 @@ data class WireProfile(
 
   判断不了就保留正文。还原出的调用 ID 记在 `providerMetadata.recovered_tool_calls` 里（会进日志）；"测试并保存"时，试调用如果是从正文还原的，算失败。
 - **缓存**：靠服务端隐式前缀缓存，所以历史要尽量只追加；命中情况从 usage 里读。
-- **实现约定**（`core.model.openai`，WP03）：
+- **实现约定**（`core.model.openai`）：
   - `ToolResult.isError` 在 OpenAI 两种协议里都没有对应字段，失败只靠结果文字说明。
   - `tool` 消息只能带文字：连续的若干条 TOOL 消息算一组（回答同一轮调用的结果可能分在几条消息里），组里所有结果的图片在这一组 `tool` 消息全部结束之后用一条 user 消息补上（每个结果以 "Images from tool call <id>:" 开头），中间不插别的消息；只有图片的结果，`tool` 消息写占位文字。不支持看图的模型，图片一律换成固定占位文字，保证前缀稳定。
   - 线路选项（`WireOptions`）是创建模型时传入的固定输入，适配器运行时不协商、没有可变状态：一次 `complete()` 只发一个请求，同一个模型对同一请求发出的线路总是一样，所有重试都归 `requestError`。
@@ -259,7 +310,7 @@ data class WireProfile(
 
   适配器在套餐模式下**校验并剔除**不允许的字段；单测里要有"会被拒绝的反例"。
 
-- **实现约定**（WP03）：
+- **实现约定**：
   - 发不发 `include`（`WireOptions.responses`）也只在"测试并保存"时协商：只认结构化的 `error.param == "include"`（这个词太常见，不看消息；`input[n].encrypted_content` 之类的错误不算）。运行时拒绝 `include` 的 400 是 `InvalidRequest(param = "include")`，和其他 400 一样交给上层。
   - 套餐模式遇到 401，先按下一条分类：归为 `Auth`、分类时用的那个码又不是授权上下文类（`chatpass_v2_scope_not_authorized`、`chatpass_v2_invalid_authorization_context`，同一个授权换了令牌也改变不了）时，把被拒绝的令牌作为 `rejected` 交回 `CredentialResolver`，拿到新令牌后重发一次；重发的失败照分类报。用 `CredentialResolver.refused` 告诉 resolver 最后发出的那个令牌彻底被拒（每个请求只告诉一次，下一次请求它先续租），只有两种情形：
     - 重发又得到一个照上面的条件该续租的 401：报这次的 `Auth`，带诊断，不报 `SignInExpired`；
@@ -294,7 +345,11 @@ data class WireProfile(
   - App 每个任务都按当时保存的档案新建模型（`ModelAdapters`），所以端点改了以后开始的任务生成并记一份新快照（新的 `request/header`）；进行中的任务继续用开始时冻结的那份设置和快照（`RoleModels`），不会拿旧快照发到新端点。
   - 快照总是写 `disableParallelToolCalls = true`，写 `false` 的快照在发送前报 `InvalidRequest(param = "wire.disableParallelToolCalls")`；带工具时据此发 `tool_choice.disable_parallel_tool_use:true`（主循环每步只执行一个动作）。
 - **服务端上下文管理**（§5）：`AnthropicSettings.serverContext`，类型是 `ContextEditPolicy.ServerSide`，`null` 表示不开。
-  - 和降级、`prefixMismatch` 走同一套三关（WP17 的 D2）：推荐设置只在官方端点、预设认识的模型（`AnthropicPresets.hasServerContext`：Opus 5.5、Sonnet 5.5、Haiku 5.5，文档里这三个都支持 context editing 和按阈值的 compaction）上打开；`effectiveFor` 在别的端点和模型上关掉；`requireFits` 遇到明确开了而端点或模型不支持的，在创建模型时报 `settings.serverContext`；发送前再核对端点。不做自由填写的 beta 清单。
+  - 和降级、`prefixMismatch` 走同一套三关：推荐设置只在官方端点、预设认识的模型（
+    `AnthropicPresets.hasServerContext`：Opus 5.5、Sonnet 5.5、Haiku 5.5，文档里这三个都支持 context
+    editing 和按阈值的 compaction）上打开；`effectiveFor` 在别的端点和模型上关掉；`requireFits`
+    遇到明确开了而端点或模型不支持的，在创建模型时报 `settings.serverContext`；发送前再核对端点。
+    不做自由填写的 beta 清单。
   - `prepare` 把它作为 `RequestSettings.contextEdits` 给出（没开就是 `ClientSide`），调用方写进 `ChatRequest.contextEdits`，随 `request/header` 或 `side/request` 记进日志；它不进快照的 `options`。
   - 加载时校验：至少开一项；开了清理（`clear_tool_uses`）就必须设 `clearAtLeastTokens`（> 0），让每次清理都清掉一大块，而不是越过阈值以后每步清一点、每步都让缓存失效；compaction 的触发值不低于 50 000（Claude API 文档的下限，`ServerSide.MIN_COMPACT_ABOVE_TOKENS`）；两个阈值都要低于模型的上下文窗口（`capabilities.contextTokens`），在创建模型时校验。
     - 窗口的下限只有一处定义：`AnthropicSettings.smallestContextWindow()`，最高阈值加 1，没开服务端上下文管理时是 1。App 的表单（`CONTEXT_BELOW_COMPACTION`）、"测试并保存"和设置加载（`MAIN_CONTEXT_TOO_SMALL`，其他角色是 `CONTEXT_BELOW_SERVER_THRESHOLD`）都用它对推荐设置算出的值提前拦下：官方端点上预设认识的模型是 150 001。
@@ -437,9 +492,9 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 协议 | 做法 |
 |---|---|
 | **Anthropic** | **不在客户端改写历史。** 官方端点默认用服务端 compaction（beta `compact-2026-01-12`，`compact_20260112`，输入到 150 000 token 时触发，带自定义 `instructions`），**并且必须把返回的完整 `response.content`（包括 compaction 块）追加回历史**。服务端 context editing（beta `context-management-2025-06-27`，`clear_tool_uses_20250919`）清理旧的工具结果，包括里面的截图；它默认关，用户可以在设置里打开，打开时必须设 `clear_at_least`。另外设置兜底：`thinking.block_binding.prefix_mismatch_behavior:"drop_block"`（beta `thinking-binding-controls-2026-08-01`），把返回的 `input_transformations` 记进 session 日志。配置和三关见 §3.3"服务端上下文管理" |
-| **Responses / Chat Completions** | 在客户端做确定性裁剪（`compaction/prune`，Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。由 `PressurePrune` 在输入越过窗口的 60% 时做，遇到 `ContextOverflow` 时由 `OverflowPrune` 不看阈值强制做一次再重试：截图和界面正文各保留最近 3 次（可配 1–20），界面一直保留到最近一次模型看过的整页，更早的换成固定的占位文字，状态和错误这些文字、调用 id 都不动（phase1 §3.8"客户端裁剪"）。"折叠旧往返"要一次旁路的摘要请求，不在 WP17 里做，是已知缺口 |
+| **Responses / Chat Completions** | 在客户端做确定性裁剪（`compaction/prune`，Replace），但**只在越过阈值时做一次，不要每步都做**，因为每次都会让前缀缓存失效。由 `PressurePrune` 在输入越过窗口的 60% 时做，遇到 `ContextOverflow` 时由 `OverflowPrune` 不看阈值强制做一次再重试：截图和界面正文各保留最近 3 次（可配 1–20），界面一直保留到最近一次模型看过的整页，更早的换成固定的占位文字，状态和错误这些文字、调用 id 都不动（`docs/design/phase1-architecture.md` §3.8"客户端裁剪"）。"折叠旧往返"要一次旁路的摘要请求，当前尚未实现 |
 
-**为什么默认只开 compaction**（WP17 的 D4）：
+**为什么默认只开 compaction**：
 - context editing 是腾窗口的手段，不是省钱的手段：每次清理都会改写已经缓存的对话，平台文档实测的那次运行里它花的比省的多。compaction 在长会话里大约省下三分之一。
 - clear 和 compact 能不能放在同一个请求里，没有在真实 Claude 上验证过。默认只开一个，就不会让所有官方端点的用户都去冒这个险。
 
@@ -449,15 +504,24 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 - 以后要保留最近几轮原文、或者不想让任务停下来等摘要时，再评估它。
 
 **已知缺口**：
-- **不发 beta 的端点**（网关和其他 Anthropic 协议端点）：历史只追加，服务端也不裁剪，长任务会一直涨到 `ContextOverflow` 然后失败。适配器在失败文字里写明原因（端点不是 Claude API，没有服务端 compaction；或者是官方端点但设置里关了 compaction）。要不要对这类端点放开客户端裁剪，要改铁律 7 的措辞并写 ADR，留到 M2 收尾时再决定（WP17 的 D5）。
-- **请求体只增不减**：服务端会丢掉 compaction 块之前的内容，客户端照样每步全发。API 有硬限制（每个请求最多 600 张图，请求体最多 128 MB）。文档允许客户端自己丢掉 compaction 块之前的消息，但这样做会不会让块之后的 thinking 签名失效，文档没写清楚，要在真实 Claude 上验证，不在 WP17 里做（D11）。
+- **不发 beta 的端点**（网关和其他 Anthropic 协议端点）：历史只追加，服务端也不裁剪，
+  长任务会一直涨到 `ContextOverflow` 然后失败。适配器在失败文字里写明原因（端点不是 Claude API，
+  没有服务端 compaction；或者是官方端点但设置里关了 compaction）。要不要对这类端点放开客户端裁剪，
+  要改铁律 7 的措辞并写 ADR，留到 M2 收尾时再决定。
+- **请求体只增不减**：服务端会丢掉 compaction 块之前的内容，客户端照样每步全发。API
+  有硬限制（每个请求最多 600 张图，请求体最多 128 MB）。文档允许客户端自己丢掉 compaction
+  块之前的消息，但这样做会不会让块之后的 thinking 签名失效，文档没写清楚，要在真实 Claude 上验证。
 - **跨 provider**：换了另一个 Anthropic 档案（provider id 不同）以后，旧 provider 的 compaction 块不回传，新端点看到的是没压缩的完整历史。
 
 **模型分工与缓存**：缓存和思考块都按模型隔离。轻量模型（意图判断、结局判定）和看图模型（描述界面、看图定位）**一律作为旁路请求**，用自己的短上下文，**不在主对话里切换模型**。
 
 **恢复兜底**：如果收到 `PrefixBindingMismatch` 这类 400，去掉历史里所有的推理块（thinking、redacted_thinking，以及其他协议里 `ReasoningKind.isReasoning` 的块）后重试一次，并记日志（`context/reasoning-dropped`）。**compaction 块不去掉**：它装的是压缩后的历史，去掉它服务端就要重新处理压缩前的整段历史，可能撞上上下文上限，成本也会突增；文字和工具调用同样保留。这是一次性的恢复手段，不是常规路径：由 `ReasoningDropRecovery` 做，它在默认的 `requestError` 链里，每次失配最多重试一次（规则见 phase1 §3.8）。
 
-**中断前缀里的 compaction 块**：被中断的回复（`assistant/message(interrupted=true)`）进入模型视图时，去掉其中所有的 `Part.Reasoning`，compaction 块也在内。回复不完整，其中的 compaction 块不回传，之后的请求由服务端重新压缩。视图是对日志的纯函数，前缀进入视图以后，每次请求里它的样子都相同，所以不违反"Anthropic 历史只追加"。契约写在 `SessionEvent` 的 KDoc（模型视图一节），WP17 复查。
+**中断前缀里的 compaction 块**：被中断的回复（`assistant/message(interrupted=true)`）
+进入模型视图时，去掉其中所有的 `Part.Reasoning`，compaction 块也在内。回复不完整，其中的 compaction
+块不回传，之后的请求由服务端重新压缩。视图是对日志的纯函数，前缀进入视图以后，
+每次请求里它的样子都相同，所以不违反"Anthropic 历史只追加"。契约写在 `SessionEvent` 的
+KDoc（模型视图一节）。
 
 ---
 
@@ -478,5 +542,5 @@ OpenAI 在 DevDay 2026 推出的这个通道，面向"开源、在本地运行"�
 | 里程碑 | 内容 |
 |---|---|
 | M1 | 三种协议的 API Key 模式；`ModelRouter` 的三种用途；"测试并保存"；线路格式单测和 SSE 回放；Anthropic SDK 的 Android spike（已完成，结论是不用 SDK，见 ADR `2026-11-01-anthropic-adapter`） |
-| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计（core 投影 `tokenStats`，WP17；界面在 M4） |
+| M2 | ChatGPT 套餐登录（要先确定 §4.2 的适用范围）；Anthropic 服务端 context editing / compaction 接入；Token 和缓存命中统计（core 投影 `tokenStats`；界面在 M4） |
 | M4 | 更多协议（如 Gemini）、更多服务商预设 |

@@ -5,7 +5,10 @@
 
 ## 背景
 
-M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、屏幕格式与工具、Android ScreenPort 会并行开发，它们共用 `:core` 的类型和接口（WP01）。这些契约一旦有人依赖就很难改，尤其是 session 日志：**已写下的日志必须永远能按原意读回**（phase1 §3.9 规则 4），而"模型可见 ⟺ 已记录"要求日志里的信息足够重建每次请求。
+M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、屏幕格式与工具、Android ScreenPort
+会并行开发，它们共用 `:core` 的类型和接口。这些契约一旦有人依赖就很难改，尤其是 session 日志：
+**已写下的日志必须永远能按原意读回**（`docs/design/phase1-architecture.md` §3.9 规则 4），
+而"模型可见 ⟺ 已记录"要求日志里的信息足够重建每次请求。
 
 需要定下来的问题：可空性怎么用；id 长什么样；事件 type 怎么命名；错误分几层；多态类型怎么序列化；core 内部的包怎么划分、用什么工具守住依赖方向。
 
@@ -45,7 +48,7 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
   - `approval/*`、`question/*`、`handoff/*`、`prompt/withdrawn`；
   - `compaction/start|end`、`screen/*`。
 
-  `policy/verdict` 和 `session/resumed` 在第 3 轮改为不可忽略（第 13 节）。
+  `policy/verdict` 和 `session/resumed` 是不可忽略的事件（第 13 节）。
 - 名字和 `ignorable` 发布后不再改。改负载形状就升格式版本，并写迁移函数。
 
 ### 4. 错误分层
@@ -72,7 +75,10 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 - **格式版本**：
   - 第一行文件头 `{"format":"phoneagent.session","version":N,…}`；
   - `SessionMigration(fromVersion)` 在原始 envelope JSON 上把版本 v 迁到 v+1；迁移链必须连续到当前版本；
-  - **v1 格式的发布点（冻结点）是第一个 M1 PR。** 在那之前，`core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务；从那之后永不改写。WP01 内的几次重新生成：第 9 节的补充要求一次，第 11、12、13 节各一次。WP01 合入前没有任何代码在测试之外写过 v1 日志。
+  - **v1 格式的发布点（冻结点）是第一个 M1 PR。** 在那之前，
+    `core/src/test/resources/session-format/v1/session.jsonl` 允许重新生成，只用下一条的生成任务；
+    从那之后永不改写。第 9、11、12、13 节的契约变更各重新生成一次。冻结前没有任何代码在测试之外写过
+    v1 日志。
   - **新增不升版本**：新增 enum 常量或事件类型，只在同一个提交里登记进 `format-names.txt`，不升版本，也不加迁移（`FormatNamesTest` 只对改名和删除要求新版本）。旧构建读新构建写出的日志不受支持：侧载不能降级安装，同一台手机上不会有旧构建去读它。改名、删除、加字段仍要升版本。
   - fixture 只由 `./gradlew :core:generateSessionFormatFixture` 生成（约定插件 `phoneagent.session-format`），它拒绝写入已经存在的版本目录；测试只读 fixture，没有写回开关。
 - **代码里写 `serializer<X>()`，不写 `X.serializer()`**：detekt 做类型解析时不跑 serialization 插件，后者在它看来是未解析的引用。
@@ -115,7 +121,7 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
 - `ConfirmCard` 和 `Money` 放在 `core.ports`，不在 `core.policy`（见第 9 节）。
 - `TaskRuntime.answer` 返回 `Boolean`；`UserReply` 是 `Approve` / `Reject` / `Answer` / `Decline` / `HandoffDone`。
 
-### 9. 等待用户、工具控制信号、共用的风险词表（协调者补充要求）
+### 9. 等待用户、工具控制信号、共用的风险词表
 
 - **`UserInteraction`**（`core.ports`）：`ask(Question): AskResult`、`confirm(ConfirmCard): ConfirmResult`、`handOff(kind, reason): HandoffResult`。三个方法都是 suspend，由运行时实现。`ask` 和 `handOff` 由工具和运行时（处理 `Verdict.HandOff` 时）调用；`confirm` 只由运行时在处理 `Verdict.Confirm` 时调用。工具经 `ToolContext.interaction` 拿到的是只有 `ask` 和 `handOff` 的 `ToolInteraction`（第 12 节），每次调用一个实例。`request_confirmation` 也走 PolicyEngine 得到 Confirm（addendum §5），确认 UI 和 `approval/*` 事件只有一条路径。
   - 每个方法有自己的结果类型，工具不会收到不可能的回复，`when` 可以穷举。
@@ -126,10 +132,11 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
   - 放在 `ports` 是因为它是 core 通向用户的端口，而 `ToolContext`（`tool`，第 2 层）必须能引用它和 `ConfirmCard`。`ConfirmCard` 的 `kind: IntentKind` 改成 `reason: ConfirmReason`：确认的理由除了意图类型，还有"本任务首次进入某 App"和"模型用 `request_confirmation` 主动申报"。
 - **`ToolResult.control: ToolControl?`**（`core.tool`）：目前只有 `EndTurn(reason: EndReason, summary)`，只能出现在 `OK` 结果上。主循环只认这个信号，不认工具名；`end_not_done` 返回它，本 turn 以 `END_NOT_DONE` 结束。
 - **`RiskLexicon`**（`core.policy`，`fun interface`）：`activationRisk(element, screen): ElementRisk?`，`ElementRisk.kind` 只能是 OUTWARD / SPEND / DELETE / SETTINGS。
-  - 实现在 policy 能力包（WP05）；屏幕格式化器（`screen` 能力包）和 PolicyEngine 都只依赖这个契约，所以 ⚠ 标记和判定用的是同一份词表。
+  - 实现在 policy 能力包；屏幕格式化器（`screen` 能力包）和 PolicyEngine 都只依赖这个契约，所以 ⚠
+    标记和判定用的是同一份词表。
   - ⚠ 表示"高风险，可能触发确认"。是否真的弹出确认卡，还取决于安全级别和任务历史，格式化器不知道这些。
 
-### 10. 契约补充 #1 的其余各项（协调者决定）
+### 10. 契约的其他补充
 
 这些都是只给接口、实现在别处的端口。新增的类型都不进日志，所以 v1 格式不变。
 
@@ -142,73 +149,144 @@ M1/M2 的主循环、OpenAI 系适配器、Anthropic 适配器、PolicyEngine、
   - KDoc 写明 `operatedPackages` 和 `outwardConfirmedPackages` 怎么从日志算出来；
   - `PolicyContext` 本身仍不序列化，但必须能从日志推导。
 - **`core.model.CredentialResolver` / `BlobSource`**：构造适配器时注入。`ChatModel.complete` 的签名不变，密钥和 blob 字节都不进请求以外的地方。
-- **`phone_intent` 的字段键名**：以 phase1 §5 的字段表为准（表由 WP06 维护），`LaunchTarget.SystemIntent` 的 KDoc 引用它；类型不变，仍是 `Map<String, String>`。
+- **`phone_intent` 的字段键名**：以 `docs/design/phase1-architecture.md` §5 的字段表为准，
+  `LaunchTarget.SystemIntent` 的 KDoc 引用它；类型不变，仍是 `Map<String, String>`。
 
-### 11. 修复清单第 1 轮（fix-list-r1，协调者评审）
+### 11. 请求快照、日志事件与校验
 
 这些改动都发生在 v1 发布之前，v1 fixture 重新生成了一次（第 5 节）。
 
-- **线路快照 `WireProfile`**（B1）：`request/header.wire` 和 `ChatRequest.wire` 带上一切影响线路字节、但不属于中性内容的设置，字段见 `model-layer.md` §2。只记凭据的种类，不记密钥引用的解析值；baseUrl 这类不影响模型输入的不记。
+- **线路快照 `WireProfile`**：`request/header.wire` 和 `ChatRequest.wire` 带上一切影响线路字节、
+  但不属于中性内容的设置，字段见 `docs/design/model-layer.md` §2。只记凭据的种类，
+  不记密钥引用的解析值；baseUrl 这类不影响模型输入的不记。
   - 适配器只从 `request.wire` 读这些项，不读实时的 `ProviderProfile`。`credential` 种类或 `mappingVersion` 对不上时，发送前以 `InvalidRequest` 拒绝。
   - `mappingVersion` 是适配器映射规则的版本，和 session 格式版本互相独立：同样的输入会发出不同字节时就升。回放用同版本的规则重建字节。
-  - 具体取值由 WP03 的规则决定；core 只固定字段、校验和 `toString` 不输出 header 值。还没有专门字段的设置先放进 `options`（小写名字，不放秘密）。
+  - 具体取值由协议适配器的映射规则决定；core 只固定字段、校验和 `toString` 不输出 header 值。
+    还没有专门字段的设置先放进 `options`（小写名字，不放秘密）。
   - `ChatRequest.reasoning` 记钳制以后的有效档位（`ReasoningLevel.clampTo`），线路上的字段和值在 `wire.reasoningEffort`。
-- **旁路请求**（B2）：`request/header` 去掉 `role`，它和 `assistant/message` 只属于主对话。看图、轻量请求记成可忽略的 `side/request`（role、provider、model、protocol、完整的 `ChatRequest`）和 `side/response`（`Completed(response)` 或 `Failed(kind, message, httpStatus, retryAfterMs)`）。`side/response` 的 sources 恰好是一条还没有回复的 `side/request`；`side/request` 的 sources 指向触发它的主对话位置。
-- **任务设置进日志**（B3）：选了不可忽略的 `task/start(level, unattended)` 事件，不放进文件头。
+- **旁路请求**：`request/header` 去掉 `role`，它和 `assistant/message` 只属于主对话。看图、
+  轻量请求记成可忽略的 `side/request`（role、provider、model、protocol、完整的 `ChatRequest`）和
+  `side/response`（`Completed(response)` 或 `Failed(kind, message, httpStatus, retryAfterMs)`）。
+  `side/response` 的 sources 恰好是一条还没有回复的 `side/request`；`side/request` 的 sources
+  指向触发它的主对话位置。
+- **任务设置进日志**：选了不可忽略的 `task/start(level, unattended)` 事件，不放进文件头。
   - 文件头不经过迁移链（`SessionMigration` 只迁 envelope），在头里加字段以后就没法再改；而级别变化本来就要一个事件（`task/level-changed`），初值和变化用同一种机制，推导也只读事件。
   - `SessionStore.create` 把文件头和 `task/start` 一次原子写入，读取时第 1 条记录必须是它（被跳过的未知记录也不能顶替），其他位置不能出现。
   - `PolicyContextSourcesTest` 为 `PolicyContext` 的每个属性列出日志来源，新增属性不补来源就失败。
-- **去掉 thinking 重试**（B5）：选了不可忽略的事件 `context/reasoning-dropped(upToSeq)`，不给请求头加字段。决定发生在 `requestError`，按日志顺序记一次就够；放在头里，之后每个头都得重复它。推导规则：之后的请求丢掉 seq ≤ upToSeq 的 `Part.Reasoning`，文字、工具调用和工具结果不变，丢光 parts 的消息整条省略。
-- **中断前缀的投影**（B6）：interrupted 的 `assistant/message` 是否进模型视图，看它后面先出现的是另一条 `assistant/message`（同一 step 的重试取代了它，只给 UI 看）还是 `user/message`（steer、或 stop / 最终失败之后的下一次输入，前缀跟着进视图）。现有的记录顺序足够判断，不加新字段；interrupted 的消息 parts 不能为空。规则写在 `SessionEvent` 的 KDoc 里，样例在测试源码的 `DeriveRuleSamples`，WP02 的推导测试逐条运行。
-- **`ModelError.retryAfterMs`**（B7）：基类属性，默认 `null`；`RateLimited`、`Overloaded`、`Server` 可以带上服务端给的延迟。
-- **跨记录不变量**（S4）：写入和读取都检查 `SessionInvariants`（surfaceOp 和类型匹配、每个调用 id 最多一条 `tool/call` 和一条 `tool/result`、上面几条 B2/B3/B5 的规则）。
-- **追加与取消**（S2、S3）：等锁时可以取消，什么都不写；拿到锁以后先检查取消；开始写的记录一定写完并计入，即使调用方已被取消（方法返回记录，job 报取消，调用方以 `records()` 为准）。写入过程中的任何失败都让 store 进入失败状态。收尾代码在 `withContext(NonCancellable)` 里追加。
-- **存储的持久性**（B4、S8）：新建目录后，从最深的新目录往上逐个 fsync 父目录，直到第一个原本存在的祖先；写入失败删除临时文件。（第 12 节改成每次都同步整条链。）`StoragePort.openAppender` 的契约：调用方在拿到句柄前被取消时，由实现关闭句柄。
-- **工具参数的 schema 子集**（S5）：注册时只接受 `core.tool.ToolSchema` 的 KDoc 列出的子集（每个 schema 一个 `type`；object / array / string / integer / number / boolean 各自允许的关键字；计数非负、下限不高于上限、enum 非空且不重复），并递归检查每一层。WP02 的参数校验器照这个子集实现，模型看到的 schema 就都能被完整执行。`ToolRegistry` 的 `expanded` 改为 `List<ToolGroup>`，展开顺序由调用方给出。
-- **`ProviderProfile` 不泄漏密钥**（S6）：baseUrl 不能带 user info，出错信息不回显 URL；header 名里含 key、token、secret、auth、cookie 的一律拒绝（和 `WireProfile.headers` 同一条规则）；`toString` 只列 header 名。明文 http 只允许本机和局域网：loopback、私有、link-local、unique-local 地址字面量，`localhost` 和 `*.local`，只看文本、不查 DNS。没有另设"本地服务器"标记：地址本身就能判断，多一个开关就多一种配错的方式。
-- **值域校验**（S9）：turn、step、attempt ≥ 1，`request/retry.attempt` ≥ 2，延迟 ≥ 0，请求头按它产生的 `ChatRequest` 校验。坏值在解码时成为所在行的 `SessionCorruptedException`。
+- **去掉 thinking 重试**：选了不可忽略的事件 `context/reasoning-dropped(upToSeq)`，
+  不给请求头加字段。决定发生在 `requestError`，按日志顺序记一次就够；放在头里，
+  之后每个头都得重复它。推导规则：之后的请求丢掉 seq ≤ upToSeq 的 `Part.Reasoning`，文字、
+  工具调用和工具结果不变，丢光 parts 的消息整条省略。
+- **中断前缀的投影**：interrupted 的 `assistant/message` 是否进模型视图，看它后面先出现的是另一条
+  `assistant/message`（同一 step 的重试取代了它，只给 UI 看）还是 `user/message`（steer、或 stop /
+  最终失败之后的下一次输入，前缀跟着进视图）。现有的记录顺序足够判断，不加新字段；interrupted 的消息
+  parts 不能为空。规则写在 `SessionEvent` 的 KDoc 里，样例在测试源码的 `DeriveRuleSamples`，
+  `deriveMessages` 的测试逐条运行。
+- **`ModelError.retryAfterMs`**：基类属性，默认 `null`；`RateLimited`、`Overloaded`、`Server`
+  可以带上服务端给的延迟。
+- **跨记录不变量**：写入和读取都检查 `SessionInvariants`（surfaceOp 和类型匹配、每个调用 id 最多一条
+  `tool/call` 和一条 `tool/result`、上面的旁路请求、任务设置和去掉推理的规则）。
+- **追加与取消**：等锁时可以取消，什么都不写；拿到锁以后先检查取消；开始写的记录一定写完并计入，
+  即使调用方已被取消（方法返回记录，job 报取消，调用方以 `records()` 为准）。
+  写入过程中的任何失败都让 store 进入失败状态。收尾代码在 `withContext(NonCancellable)` 里追加。
+- **存储的持久性**：新建目录后，从最深的新目录往上逐个 fsync 父目录，直到第一个原本存在的祖先；
+  写入失败删除临时文件。（第 12 节改成每次都同步整条链。）`StoragePort.openAppender` 的契约：
+  调用方在拿到句柄前被取消时，由实现关闭句柄。
+- **工具参数的 schema 子集**：注册时只接受 `core.tool.ToolSchema` 的 KDoc 列出的子集（每个 schema
+  一个 `type`；object / array / string / integer / number / boolean 各自允许的关键字；计数非负、
+  下限不高于上限、enum 非空且不重复），并递归检查每一层。工具参数校验器照这个子集实现，模型看到的
+  schema 就都能被完整执行。`ToolRegistry` 的 `expanded` 改为 `List<ToolGroup>`，
+  展开顺序由调用方给出。
+- **`ProviderProfile` 不泄漏密钥**：baseUrl 不能带 user info，出错信息不回显 URL；header 名里含
+  key、token、secret、auth、cookie 的一律拒绝（和 `WireProfile.headers` 同一条规则）；`toString`
+  只列 header 名。明文 http 只允许本机和局域网：loopback、私有、link-local、unique-local
+  地址字面量，`localhost` 和 `*.local`，只看文本、不查 DNS。没有另设"本地服务器"标记：
+  地址本身就能判断，多一个开关就多一种配错的方式。
+- **值域校验**：turn、step、attempt ≥ 1，`request/retry.attempt` ≥ 2，延迟 ≥ 0，请求头按它产生的
+  `ChatRequest` 校验。坏值在解码时成为所在行的 `SessionCorruptedException`。
 
-### 12. 修复清单第 2 轮（fix-list-r2，协调者评审）
+### 12. 持久性、请求准备与执行记录
 
 v1 仍未发布，fixture 和 `format-names.txt` 按新事件重新生成（生成器拒绝覆盖，先删旧的 v1 目录）。
 
-- **目录链的持久性**（B1）：每次 `writeAtomically` 和 `openAppender` 都 fsync 整条链：文件所在目录、它上面直到根的每一层、根的父目录。目录是不是这次新建的不再参与判断：上一次同步失败后，目录已经存在，"只同步新目录"的重试会漏掉上级。代价是每次写多几次目录 fsync。根在构造时转成绝对路径（S1）。rename 之后的同步失败仍然抛错，此时新内容已经就位但不知道是否持久（S6，`StoragePort` 的 KDoc 写明调用方不能假设旧内容还在）。
-- **线路快照的生成入口**（B2）：`ChatModel.prepare(reasoning): RequestSettings(reasoning, wire)`，适配器实现，把档位钳制和线路映射放在同一步；主循环写 `request/header`、能力包写 `side/request` 之前调用，回放不调用。同一实例对同一档位结果稳定（`ModelRouter` 冻结 profile、能力和映射版本）。`ChatModelContract` 是测试源码里的抽象契约测试，适配器测试继承它；core 里用 fake 跑一遍。`WireProfile.parallelToolCalls` 改名 `disableParallelToolCalls`（S9），true 才发"禁止并行"的线路字段。
-- **执行事实和停止进日志**（B3）：
+- **目录链的持久性**：每次 `writeAtomically` 和 `openAppender` 都 fsync 整条链：文件所在目录、
+  它上面直到根的每一层、根的父目录。目录是不是这次新建的不再参与判断：上一次同步失败后，
+  目录已经存在，"只同步新目录"的重试会漏掉上级。代价是每次写多几次目录 fsync。
+  根在构造时转成绝对路径。rename 之后的同步失败仍然抛错，此时新内容已经就位但不知道是否持久（
+  `StoragePort` 的 KDoc 写明调用方不能假设旧内容还在）。
+- **线路快照的生成入口**：`ChatModel.prepare(reasoning): RequestSettings(reasoning, wire)`，
+  适配器实现，把档位钳制和线路映射放在同一步；主循环写 `request/header`、能力包写 `side/request`
+  之前调用，回放不调用。同一实例对同一档位结果稳定（`ModelRouter` 冻结 profile、能力和映射版本）。
+  `ChatModelContract` 是测试源码里的抽象契约测试，适配器测试继承它；core 里用 fake 跑一遍。
+  `WireProfile.parallelToolCalls` 改名 `disableParallelToolCalls`，true 才发"禁止并行"的线路字段。
+- **执行事实和停止进日志**：
   - `tool/started(callId, verdictSeq)`：真正调用 `Tool.execute` 之前追加并刷盘；`verdictSeq` 必须是这个调用最新的 verdict，而且是 Allow。拒绝、转交、审批未通过、拦截器短路都没有它。修复按它区分 NOT_STARTED 和 OUTCOME_UNKNOWN。
   - `tool/executed(callId, status)`：execute 返回后、`toolPostExecute` 之前写原始状态；取消和超时不写。
-  - `task/stopped(cause)`：停止流程的最后一条。第 2 轮曾把 `USER`、`LIMIT` 定为终态；**第 3 轮撤回**，四种原因都只结束当前这次运行，见第 13 节。`StopCause` 从 `core.agent` 移到 `core.session`（session 在第 4 层，不能引用第 5 层的 agent）。
+  - `task/stopped(cause)`：停止流程的最后一条。四种原因都只结束当前这次运行，见第 13 节。`StopCause`
+    从 `core.agent` 移到 `core.session`（session 在第 4 层，不能引用第 5 层的 agent）。
   - 三者都不可忽略。`PolicyContext.operatedPackages` 和 `outwardConfirmedPackages` 改为按执行事实推导（KDoc），`PolicyContextSamples` 给出样例日志和期望值，`PolicyContextSourcesTest` 用参考推导核对样例并证明它们能区分常见的错误推导。
-  - 不变量补充：结果之后不能再声明同一个调用（S7）；`tool/started` 要求已声明、没有结果、没开始过；`tool/executed` 要求已开始、没有结果、没记过。
-- **工具拿不到 `confirm`**（B4）：`ToolContext.interaction` 的类型是 `ToolInteraction`（`ask`、`handOff`）；`UserInteraction` 继承它并加上 `confirm`。运行时用 `forTools()` 包一层视图交给工具，强转也拿不到 `confirm`。确认卡只来自 PolicyEngine 的 Confirm 判定。
-- **其他**：integer 的上下界按 64 位整数比较（S3）；`retryAfterMs` 在构造时要求 ≥ 0，解析不了或为负的由适配器转成 `null`（S8）；推理去掉记录按 seq 生效、多条累加，中断前缀进视图时去掉其中的 `Part.Reasoning`（S5、S10），样例在 `DeriveRuleSamples`，参考投影核对。
+  - 不变量补充：结果之后不能再声明同一个调用；`tool/started` 要求已声明、没有结果、没开始过；
+    `tool/executed` 要求已开始、没有结果、没记过。
+- **工具拿不到 `confirm`**：`ToolContext.interaction` 的类型是 `ToolInteraction`（`ask`、
+  `handOff`）；`UserInteraction` 继承它并加上 `confirm`。运行时用 `forTools()` 包一层视图交给工具，
+  强转也拿不到 `confirm`。确认卡只来自 PolicyEngine 的 Confirm 判定。
+- **其他**：integer 的上下界按 64 位整数比较；`retryAfterMs` 在构造时要求 ≥ 0，
+  解析不了或为负的由适配器转成 `null`；推理去掉记录按 seq 生效、多条累加，中断前缀进视图时去掉其中的
+  `Part.Reasoning`，样例在 `DeriveRuleSamples`，参考投影核对。
 
-### 13. 修复清单第 3 轮（fix-list-r3，协调者评审）
+### 13. 停止与恢复、工具配对与模型投影
 
 v1 仍未发布（冻结点是第一个 M1 PR）。`session/resumed` 和 `policy/verdict` 改成不可忽略，fixture 和 `format-names.txt` 重新生成（先删旧的 v1 目录），不升版本。
 
-- **停止没有终态**（A1，回到 D14）：`USER`、`LIMIT`、`SHUTDOWN`、`ERROR` 都只结束当前这次运行，同一个 session 可以继续。新的不变量放在 `core.session.RunRules`，`SessionInvariants` 在写入和读取两端都调用它：
-  - **需要答复的调用**（B2）：每条 `assistant/message` 里的工具调用（interrupted 的消息没有调用）加上每个 `tool/call`。它们在 `step/end`、`turn/end`、`task/stopped`、`session/resumed` 之前都要有 `tool/result`。停止、崩溃修复、截断跳过和模型视图配对都用这一个集合。只在 `task/stopped` 上检查不够：崩溃修复不写 `task/stopped`，缩小了范围的修复会让之后的每个请求都被服务端拒绝。
+- **停止没有终态**（`docs/design/phase1-architecture.md` §1 决策 D14）：`USER`、`LIMIT`、
+  `SHUTDOWN`、`ERROR` 都只结束当前这次运行，同一个 session 可以继续。新的不变量放在
+  `core.session.RunRules`，`SessionInvariants` 在写入和读取两端都调用它：
+  - **需要答复的调用**：每条 `assistant/message` 里的工具调用（interrupted 的消息没有调用）加上每个
+    `tool/call`。它们在 `step/end`、`turn/end`、`task/stopped`、`session/resumed` 之前都要有
+    `tool/result`。停止、崩溃修复、截断跳过和模型视图配对都用这一个集合。只在 `task/stopped`
+    上检查不够：崩溃修复不写 `task/stopped`，缩小了范围的修复会让之后的每个请求都被服务端拒绝。
   - `turn/end(STOPPED)` 后面紧跟 `task/stopped`；`task/stopped` 和 `session/resumed` 时没有打开的 turn；`task/stopped` 之前这次运行的所有 append（录入 inbox 的也算）都已完成，之后的下一条已知记录是 `session/resumed`，四种 cause 一样。
-  - **不自动续跑**（B1）：每个 `task/stopped` 和 `session/resumed` 之后进入"等待用户输入"，只有 turn 里一条 kind = USER 的 `user/message` 能结束它。等待期间可以先记后台消息（WP02 先记排着队的后台消息、再记用户的"继续"），但不能有 step、请求、回复、调用、提示、旁路请求或上下文改动。检查条件是"第一个 step 之前有 USER 输入"，不是"新 turn 的第一条输入是 USER"。
-  - **半截停止**（B3）：日志可以停在 `turn/end(STOPPED)`；下一条已知记录必须是 `task/stopped`，恢复时写 `task/stopped(ERROR)`，含义是"停止收尾没有完成"，不猜原因。
-  - **未知的可忽略记录对这些规则透明**（B3、A4）：store 重新打开时只从它认识的记录恢复状态，读取端如果更严，store 自己写出的日志下次就读不回来。读写两端用同一份实现，未知记录只受"第 1 条是 `task/start`"这条信封规则约束。
+  - **不自动续跑**：每个 `task/stopped` 和 `session/resumed` 之后进入"等待用户输入"，只有 turn
+    里一条 kind = USER 的 `user/message` 能结束它。
+    等待期间可以先记后台消息（例如先记录排队中的后台消息，再记录用户的"继续"），但不能有 step、
+    请求、回复、调用、提示、旁路请求或上下文改动。检查条件是"第一个 step 之前有 USER 输入"，不是"新
+    turn 的第一条输入是 USER"。
+  - **半截停止**：日志可以停在 `turn/end(STOPPED)`；下一条已知记录必须是 `task/stopped`，恢复时写
+    `task/stopped(ERROR)`，含义是"停止收尾没有完成"，不猜原因。
+  - **未知的可忽略记录对这些规则透明**：store 重新打开时只从它认识的记录恢复状态，读取端如果更严，
+    store 自己写出的日志下次就读不回来。读写两端用同一份实现，未知记录只受"第 1 条是 `task/start`
+    "这条信封规则约束。
   - 修复写的结果跟着落盘的 `tool/started` 走：有 `tool/started` 的不能是 NOT_STARTED，没有的不能是 OUTCOME_UNKNOWN。
-  - `session/resumed` 的定义放宽为"新的 runtime 实例接管日志"（B7）：包括进程重建，也包括同一进程里停止以后由新实例继续。停下的实例不再接受输入，所以每次停止以后都由新实例写 `session/resumed`。
-- **截断的调用**（A8）：`MAX_TOKENS` 带调用时 `assistant/message` 原样记录，每个调用补一条 `tool/result(SKIPPED)`，不写 `tool/call`：截断的参数可能解析不出合法的 `ToolCall`，而 `tool/call` 装的是校验过的调用。`OTHER` 带调用是 BadResponse。
-- **compaction 块不随推理去掉**（A9）：`ReasoningKind.isReasoning` 标出推理类；`context/reasoning-dropped` 只去掉推理类，`ANTHROPIC_COMPACTION` 保留。没有把 compaction 从 `Part.Reasoning` 拆出去：它和推理块一样是服务商私有、只回传给同一 provider 的不透明块，拆出去要多一种 Part、改所有适配器和 v1 格式，换来的只是去掉一个布尔属性。
-- **跨模型回传**（A7）：`Part.Reasoning` 只回传给同一 provider；同一 provider 换了 model 以后回不回传由该 provider 的适配器决定。Anthropic 一律原样回传，由 API 略过当前模型读不了的块。
-- **回复里出现密钥**（A11）：适配器不改写模型产生的任何内容，整条回复按 `BadResponse` 拒绝，返回固定文字。`ModelError` 加 `discardsStreamed`（只有这种 `BadResponse` 为 true）：runtime 不把已流出的前缀记成 interrupted 的 `assistant/message`，只记 `assistant/attempt`，UI 撤回或标记作废已显示的片段（预览 delta 照常即时发布，不为检测密钥扣住）。匹配只做精确匹配（含 JSON 转义形式），不设最短长度。没有选"加一种 ModelError"：它仍是一次违反约定的回复，分类还是 BAD_RESPONSE，只是已流出的内容不能留；也没有选"改写成 `***`"：会破坏 Anthropic 的推理绑定，改写调用参数还会改掉要执行的操作。
-- **外发免确认资格**（A2）：只认 `tool/started.verdictSeq` 那条 Allow 之前这个调用最后一张 APPROVED 的卡，并且要求它是 OUTWARD、pkg 等于那条 Allow 的 intent.pkg。
+  - `session/resumed` 的定义放宽为"新的 runtime 实例接管日志"：包括进程重建，
+    也包括同一进程里停止以后由新实例继续。停下的实例不再接受输入，所以每次停止以后都由新实例写
+    `session/resumed`。
+- **截断的调用**：`MAX_TOKENS` 带调用时 `assistant/message` 原样记录，每个调用补一条
+  `tool/result(SKIPPED)`，不写 `tool/call`：截断的参数可能解析不出合法的 `ToolCall`，而 `tool/call`
+  装的是校验过的调用。`OTHER` 带调用是 BadResponse。
+- **compaction 块不随推理去掉**：`ReasoningKind.isReasoning` 标出推理类；`context/reasoning-dropped`
+  只去掉推理类，`ANTHROPIC_COMPACTION` 保留。没有把 compaction 从 `Part.Reasoning` 拆出去：
+  它和推理块一样是服务商私有、只回传给同一 provider 的不透明块，拆出去要多一种 Part、改所有适配器和
+  v1 格式，换来的只是去掉一个布尔属性。
+- **跨模型回传**：`Part.Reasoning` 只回传给同一 provider；同一 provider 换了 model 以后回不回传由该
+  provider 的适配器决定。Anthropic 一律原样回传，由 API 略过当前模型读不了的块。
+- **回复里出现密钥**：适配器不改写模型产生的任何内容，整条回复按 `BadResponse` 拒绝，返回固定文字。
+  `ModelError` 加 `discardsStreamed`（只有这种 `BadResponse` 为 true）：runtime 不把已流出的前缀记成
+  interrupted 的 `assistant/message`，只记 `assistant/attempt`，UI 撤回或标记作废已显示的片段（预览
+  delta 照常即时发布，不为检测密钥扣住）。匹配只做精确匹配（含 JSON 转义形式），不设最短长度。
+  没有选"加一种 ModelError"：它仍是一次违反约定的回复，分类还是 BAD_RESPONSE，
+  只是已流出的内容不能留；也没有选"改写成 `***`"：会破坏 Anthropic 的推理绑定，
+  改写调用参数还会改掉要执行的操作。
+- **外发免确认资格**：只认 `tool/started.verdictSeq` 那条 Allow 之前这个调用最后一张 APPROVED 的卡，
+  并且要求它是 OUTWARD、pkg 等于那条 Allow 的 intent.pkg。
 
-### 14. 快照的详细度（WP02 合入前，协调者决定）
+### 14. 快照的详细度
 
 v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口实际按什么详细度读的这一屏，由端口填写（`snapshot` 是请求的那一档，动作和启动之后的回读是端口回读用的那一档）。字段带 `@EncodeDefault(NEVER)`：BRIEF 不写进日志，v1 fixture 逐字节不变，没有这个字段的日志读出来是 BRIEF，所以不升版本、不重新生成 fixture；`format-names.txt` 加上 `SnapshotDetail`。
 
 - 用途：批准后复核读 S′ 时按计划屏（判定时的 `PolicyContext.screen`）的详细度读，和执行器对齐计划快照时数层用的详细度相同（phase1 §3.3"对齐的前提"、§3.8 批准后复核）。
 - 它是元数据：屏幕格式不打印它，不进模型请求。
 
-### 15. 收不回来的交接（WP02 合入前，协调者决定）
+### 15. 收不回来的交接
 
 `HandoffResult` 加 `NOT_TAKEN_BACK`。原来的 FAILED 同时代表两种结局：交出时端口抛 `ScreenUnavailableException`，什么都没移动；用户答完以后收回时端口抛 IOException，App 留在主屏，用户做了什么也不知道。`handOff` 的调用方分不出这两种，hand_to_user 的卡片也就没法只在位置未知时显示 UNKNOWN。
 
@@ -217,21 +295,27 @@ v1 仍未发布。`ScreenSnapshot` 加 `detail: SnapshotDetail = BRIEF`：端口
 - policy 不读 `HandoffResult`：`handoff/start`、`handoff/end` 不论结局都是作废边界，`operatedPackages` 和 `outwardConfirmedPackages` 都不看交接，所以加这个值不会让任何判定变松。
 - v1 未发布（第一个 M1 PR 才冻结），加枚举值不升版本；v1 fixture 里的 FAILED 样本照旧有效，`format-names.txt` 加上新值。
 
-### 16. 工具读到的屏先判定（policy-rules §6.4，WP02b，协调者决定）
+### 16. 工具读到的屏先判定
 
 工具读到的每一屏（读屏、动作和启动的回读、截图前后的两屏），runtime 先合成一次 `phone_observe`（`core.policy.SCREEN_JUDGMENT_TOOL`，没有参数）交给 PolicyEngine，只有 Allow 才交给工具（phase1 §3.8"屏幕判定"）。为此改了这些契约：
 
 - `screen/judged`（`ScreenJudged`，ignorable = false）：`callId`、`snapshot`、`purpose`（`TOOL` / `FRAME_PRECHECK`）、`outcome`（`SHOWN` / `WITHHELD`）、`rule?`、`hint?`。扣下时必须有 `rule`（规则名，或者 `confirm`、`hand_off`），只有扣下时才能有 `hint`，加载时校验。两个枚举和其他枚举一样按常量名大写序列化。每次判定都记，不只记被拒的：设备重执行要逐条比判定，"没有记录"也就不能当作放行。
 - `ScreenFlag.WITHHELD`：扣下的屏给工具的副本带它，只留 id、surface、pkg、detail。
-- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 就是模型最近看到的那一屏时给差分，否则给整页（phase1 §3.8"屏幕判定"，WP17 B r2 B1）：基准是模型没看过的屏时，差分会把它的内容当成"去掉的行"带出来；基准是更早看过的屏时，模型会把差分没列出的行当成最近那一屏的样子。
+- `ScreenDiff.base` 必填：差分是和哪一屏比的。runtime 只在 base 就是模型最近看到的那一屏时给差分，
+  否则给整页（`docs/design/phase1-architecture.md` §3.8 "屏幕判定"）：基准是模型没看过的屏时，
+  差分会把它的内容当成"去掉的行"带出来；基准是更早看过的屏时，
+  模型会把差分没列出的行当成最近那一屏的样子。
 - `ScreenFrame` 的 `som`、`snapshotId`、`checkedOn` 都必填：截图之前读的 S（编号框按它画）和截图之后核对、给模型看的 S2。只在图随 S2 返回时记。
-- `ToolContext.framedSnapshot` 和 `FramedSnapshot`（`core.tool` 的公共契约，在 WP02b 的授权范围内）：工具要图只走这里，`ToolContext.screen` 的 `frame()` 返回 null。截图前后各读一屏（S、S2），图只在 S2 放行、和 S 同包时随 S2 返回；带编号框的图还要求 S2 的元素编号和位置与 S 一致，因为框是按 S 画的（协调者确认）。接口方法没有默认实现，所有 `ToolContext` 实现都要跟着改。
+- `ToolContext.framedSnapshot` 和 `FramedSnapshot`（`core.tool` 的公共契约）：工具要图只走这里，
+  `ToolContext.screen` 的 `frame()` 返回 null。截图前后各读一屏（S、S2），图只在 S2 放行、和 S
+  同包时随 S2 返回；带编号框的图还要求 S2 的元素编号和位置与 S 一致，因为框是按 S 画的。
+  接口方法没有默认实现，所有 `ToolContext` 实现都要跟着改。
 - `ToolResult.SCREEN`（`details.screen`）是契约："结果显示的那一屏"。runtime 按它认模型看过的屏、给扣下的屏追加提示。
 - `LoopTexts.screenWithheld`、`reasonWithheld`：扣下时的说明和替换端口自由文字的固定文字。
 
 v1 未发布（第一个 M1 PR 才冻结），以上都不升版本；v1 fixture 原地补字段和样本，`format-names.txt` 跟着加。
 
-### 17. 每次运行记下判定用的规则（WP09 B，协调者决定 run 元数据）
+### 17. 每次运行记下判定用的规则
 
 - `policy/rules`（`PolicyRulesRecorded`，ignorable = true）：`rulesVersion`（`PolicyTuning.RULES_VERSION`，加载时校验 >= 1）和 `tuning`（`PolicyTuning.byName()` 的全部字段，含默认值，按声明顺序写成 JSON 对象）。
 - 由 runtime 写，来源是 `AgentSetup.rules`：`start` 在 `task/start` 之后写一条，刷盘以后才接收输入；`resume` 在 `session/resumed` 之后再写一条，因为两次运行之间升级了 App，规则就可能变。每个 `policy/verdict` 归它前面最近的一条。`AgentSetup.rules` 为 null 时不写（只有测试这样用，产品装配总会给）。
@@ -241,7 +325,7 @@ v1 未发布（第一个 M1 PR 才冻结），以上都不升版本；v1 fixture
 
 v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条记录是新样本，其余只是 seq 顺延），`format-names.txt` 跟着加。
 
-### 18. 共用的空白字符集：`core.text`（WP-ICU，2026-11-13 修订，协调者决定）
+### 18. 共用的空白字符集：`core.text`（2026-11-13 修订）
 
 正则在 JVM 和 Android 上要读法相同（engineering-baseline §2）。所以"哪些字符是空白"只定义一处：`core.text` 的 `UNICODE_SPACES`（Unicode White_Space 全部 25 个）和 `ASCII_SPACES`。policy、screen、tools、model 和 app 都引用它们，adb 也要用。
 
@@ -256,7 +340,7 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
   反过来，装配包和 core 里别的包都不能引用隔离能力包，只由 App 接进来（phase1 §2.1）。
 - 反例：`adb/UsesIds.kt`、`adb/UsesModel.kt`（adb 用 `ids`、`model`，被拒绝）、`model/chatgpt/UsesIds.kt`、`model/chatgpt/UsesText.kt`、`model/chatgpt/ImplementsTool.kt`（`model.chatgpt` 用 `ids`、`text`、`tool`，被拒绝）、`text/UsesIds.kt`（`text` 引用别的包，被拒绝）；`model/chatgpt/Allowed.kt` 是许可的写法。
 
-### 19. App 在哪、开在用户 App 里的页面（WP14 A 段，协调者决定 D7、D8）
+### 19. App 在哪、开在用户 App 里的页面
 
 - `handoff/moved`（`HandoffMoved`，ignorable = true）：`promptId`、`to`（`HandoffPlace`：`USER` / `AGENT` / `UNKNOWN`，和其他枚举一样按常量名大写序列化）。
   - `Prompts.Moves` 在 `NonCancellable` 里写：交出返回 ticket 写 `USER`；交出没有落定写 `UNKNOWN`；交出时端口抛 `ScreenUnavailableException` 什么都没移动，不写。
@@ -268,9 +352,10 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 - `ActionOutcome.Effect.OPENED_FOR_USER`：后台屏上的动作在用户正在用的主屏 App 里开了页面，页面留给用户，没有挪动。效果行告诉模型不要重复这个动作，需要时 ask_user（模型可见，金样 `results/effect-lines.expected.txt`）。
 - v1 未发布，以上都不升版本：v1 fixture 原地重新生成，只多了三条 `handoff/moved` 样本；`format-names.txt` 加上 `HandoffPlace` 和新的 Effect 值。
 
-### 20. 工具结果的界面部分（WP17 B1，2026-11-13，协调者决定）
+### 20. 工具结果的界面部分（2026-11-13）
 
-客户端裁剪（WP17 D8）要把旧结果里的界面换成占位文字，同时保留状态、效果和错误这些文字。原来这些和界面拼在同一个 `Part.Text` 里，只能按字符串去猜。改成按结构认：
+客户端裁剪要把旧结果里的界面换成占位文字，同时保留状态、效果和错误这些文字。原来这些和界面拼在同一个
+`Part.Text` 里，只能按字符串去猜。改成按结构认：
 
 - 结果里显示一屏的文字（`ScreenPresenter` 给的整页、差分或"没读到屏"的一行）单独放一个 `Part.Text`；工具自己的话是别的 Text；主循环追加的提示（`noted()`）也各自成一个 Text，接在最后。
 - `details.screenPart`（`ToolResult.SCREEN_PART`）：这段文字在 `content` 里的下标。`details.screenForm`（`SCREEN_FORM`）：`page`、`diff` 或 `note`（`ScreenForm.value`）。
@@ -280,7 +365,7 @@ v1 未发布，不升版本；v1 fixture 用生成任务重新生成（第 2 条
 
 v1 未发布，不升版本：`details` 本来就是自由的 JSON 对象，v1 fixture 原地重新生成，样本里的 `phone_tap` 结果带上这两个键。
 
-### 21. 快照带上屏幕怎么接触摸（协调者决定）
+### 21. 快照带上屏幕怎么接触摸
 
 policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch slop 和长按时间：固定的 24 个归一化坐标在窄屏、高密度或调大了"显示大小"的屏上比 Android 的 8 dp 小。
 
@@ -291,7 +376,7 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - 取点的节奏（`Strokes`）也挪进 `core.ports`，app 注入和 policy 判定用同一个函数。
 - 格和像素的换算也在 `core.ports`（`ScreenPixels`）：端口按它瞄准一格（`aim`）、把像素归到格（`cellOf`），policy 按它算一次按坐标的触摸按下点可能落进的格（`reach`，policy-rules §2）。宽高每边至少 64 px（`TouchSurface.MIN_SIDE_PX`，端口建的最小的屏）：轴越短，一个像素占的格越多，这个下限限住了每次触摸要看的格子数。
 
-### 22. 屏幕端口知道调用是在哪一屏上放行的（协调者决定）
+### 22. 屏幕端口知道调用是在哪一屏上放行的
 
 执行器按计划快照 `on` 找回目标、对齐按压目标，PolicyEngine 判的却是 `PolicyContext.screen`。普通流程里两者是同一屏（带 ref 的调用必须用最新一屏，`call.stale_screen`）；批准后复核时 policy 判的是新读的 S′。S′ 之后屏幕又变回 S 的话，执行器在 S 上对齐成功，按到的却可能是 policy 在 S′ 上没判过的元素。所以端口要知道放行用的是哪一屏：
 
@@ -324,18 +409,29 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - **给 `Tool` 加 `plan(call): PlannedEffect`，由工具自己申报效果**：要改每个工具和 fake，而且安全结论会依赖工具的申报（AGENTS.md §3.3）。所以改用 policy 里的 `IntentResolver`。
 - **`ScreenPort` 实现自带指纹和差分算法**：Android 侧和 core 会各有一套，回放和单测对不上。
 
-- **任务设置放进 `SessionHeader`**（B3 的另一个选项）：文件头不经过迁移链，字段一旦发布就改不了；级别变化仍然需要事件，同一个事实会有两种来源。
-- **`RequestHeader.dropReasoningUpTo`**（B5 的另一个选项）：每个后续请求头都要重复它，漏写一次就会把旧 Reasoning 又发出去。
+- **任务设置放进 `SessionHeader`**（第 11 节）：文件头不经过迁移链，字段一旦发布就改不了；
+  级别变化仍然需要事件，同一个事实会有两种来源。
+- **`RequestHeader.dropReasoningUpTo`**（第 11 节）：每个后续请求头都要重复它，漏写一次就会把旧
+  Reasoning 又发出去。
 - **`request/header` 保留 `role`，旁路请求也写请求头**：主视图推导就得按 role 过滤所有头和回复，旁路的回复还会混进 `assistant/message`。
 - **线路设置在回放时从当时的 `ProviderProfile` 取**：profile 会被用户修改，日志就不再能单独重建请求。
 - **fixture 用环境变量开关写回**：一次误设就会改写已发布的版本；改用拒绝覆盖的生成任务。
-- **执行事实从现有事件推导，不加 `tool/started`**（B3 的另一个选项）：WP02 实测了两个反例。工具进入 execute 后再 handOff，最后一条是 `handoff/start`，却已执行一次；真实执行返回 OK 和 `toolExecute` 拦截器短路返回 OK，日志完全相同，执行次数却是 1 和 0。
+- **执行事实从现有事件推导，不加 `tool/started`**（第 12 节）：有两个反例。工具进入 execute 后再
+  handOff，最后一条是 `handoff/start`，却已执行一次；真实执行返回 OK 和 `toolExecute` 拦截器短路返回
+  OK，日志完全相同，执行次数却是 1 和 0。
 - **停止只写进 `turn/end`**：停在 turn 之外时没有 `turn/end`，而且 stop 前后日志相同，恢复时分不清"被用户停了"和"进程被杀"。
-- **`ChatModel.wire(reasoning): WireProfile`，档位由调用方用 `clampTo` 自己算**（B2 的另一个选项）：钳制和映射分在两处，主循环和能力包可能各算出不同的档位；`RequestSettings` 把两者一次给出。
-- **只同步这次新建的目录，失败的记在内存里下次补**（B1 的另一个选项）：换一个 port 实例或进程重启就丢了；整条链每次都同步，不需要记状态。
+- **`ChatModel.wire(reasoning): WireProfile`，档位由调用方用 `clampTo` 自己算**（第 12 节）：
+  钳制和映射分在两处，主循环和能力包可能各算出不同的档位；`RequestSettings` 把两者一次给出。
+- **只同步这次新建的目录，失败的记在内存里下次补**（第 12 节）：换一个 port 实例或进程重启就丢了；
+  整条链每次都同步，不需要记状态。
 - **`ToolContext` 保留 `confirm`，运行时忽略工具造的卡**：工具造的卡仍然会显示给用户，而且"安全历史只认策略来源的卡"要在运行时另记来源；从类型上去掉更简单。
-- **`USER`、`LIMIT` 作为终态**（第 2 轮的做法，第 3 轮撤回）：和 D14 的"停止后说'继续'"冲突。用户每停一次都得重开任务，丢掉整段上下文；跨 turn 的续跑上限（`StopCause.LIMIT`）一到，session 也就再也不能继续。改用"等待用户输入"状态，用不变量保证不会自动续跑。
-- **`USER`、`LIMIT` 停止以后由同一个实例直接开新 turn，不写 `session/resumed`**（第 3 轮初稿的做法）：`task/stopped` 和下一个 turn 之间就能夹进 inbox 等记录，"停止之后写了什么"要按 cause 分别判断；而 WP02 的 TaskRuntime 停止以后本来就不再接受输入，继续的总是新实例。统一成"每次停止之后先 `session/resumed`"，规则和恢复路径只有一条。
+- **`USER`、`LIMIT` 作为终态**（第 12、13 节）：与 `docs/design/phase1-architecture.md` §1 决策 D14
+  的恢复语义冲突。用户每停一次都得重开任务，丢掉整段上下文；跨 turn 的续跑上限（`StopCause.LIMIT`）
+  一到，session 也就再也不能继续。改用"等待用户输入"状态，用不变量保证不会自动续跑。
+- **`USER`、`LIMIT` 停止以后由同一个实例直接开新 turn，不写 `session/resumed`**（第 13 节）：
+  `task/stopped` 和下一个 turn 之间就能夹进 inbox 等记录，"停止之后写了什么"要按 cause 分别判断；而
+  `TaskRuntime` 停止以后本来就不再接受输入，继续的总是新实例。统一成"每次停止之后先
+  `session/resumed`"，规则和恢复路径只有一条。
 - **密钥按最短长度兜底**（短于 8 个字符视为占位值、不匹配）：任何阈值都会让短的真实凭据漏出去。不需要认证的本地服务用 `Credential.None`。
 - **`turn/end(STOPPED)` 和 `task/stopped` 之间不许出现未知记录**：store 重新打开时看不到未知记录，读写两端的判断就会不一致，停在这个位置的日志也无法恢复。
 - **只在 `task/stopped` 检查未答复的调用**：崩溃修复不写 `task/stopped`，漏补结果的修复拦不住；所以 `step/end`、`turn/end`、`session/resumed` 上也检查。
@@ -353,12 +449,20 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - **没有放行的新屏时，自由文字回退到 Gate 的屏或旧的放行屏**（第 16 节 v2）：失败的新读报的文字不一定来自旧屏（A 放行以后界面进了被拒的 B，读 B 失败，异常里写的是 B 的内容）。
 - **由 formatter 判断差分基线能不能用**（第 16 节）：formatter 不读日志，不知道模型看过哪些屏；base 也不在差分里。
 - **关掉截图**（第 16 节）：树读不全的页面（游戏、画布、WebView）只能靠图。
-- **只靠 WP07 给 frame 带上包名**（第 16 节）：只能看出截图时的 App，看不出那一屏能不能给模型看。
+- **截图只带上包名**（第 16 节）：只能看出截图时的 App，看不出那一屏能不能给模型看。
 - **截图以后给模型看 S，`latestSnapshot` 跳过 S2**（第 16 节 v2）：S2 放行、同包，但同一坐标上的控件可能已经从"返回"变成"发送"；下一个调用在旧屏 S 上判，会绕过确认。
-- **差分的基准只要是模型看过的任何一屏**（第 16 节原来的规则，WP17 B r2 B1 以前）：基准是更早看过的屏时，模型会把差分套在它最近看到的那一屏上，把差分没列出的行当成最近那一屏的样子；Anthropic 路径上更早那一屏的整页还在历史里也一样误导。
-- **按下一次请求的协议和裁剪后的视图判断：基准还在那个视图里就给差分**（第 16 节，WP17 B r2 B1 时考虑过）：结果记下时，下一次请求走哪个协议还不在日志里，最新的请求头只是猜测；core 允许任务中途换协议（WP17 r1 的 P2 探针走过 Responses → Anthropic → Responses），在 Anthropic 时记下的差分，切回 OpenAI 以后就会被裁掉基准，而结果记下以后不再改，所以判断要对所有协议都安全。而且基准即使还在视图里，只要不是最近看到的那一屏，差分照样误导（上一条）。代价写在 phase1 §3.8：规则读的是原始日志，以后接入摘要或服务端清理时要重新核对。
+- **差分的基准只要是模型看过的任何一屏**（第 16 节）：基准是更早看过的屏时，
+  模型会把差分套在它最近看到的那一屏上，把差分没列出的行当成最近那一屏的样子；Anthropic
+  路径上更早那一屏的整页还在历史里也一样误导。
+- **按下一次请求的协议和裁剪后的视图判断：基准还在那个视图里就给差分**（第 16 节）：结果记下时，
+  下一次请求走哪个协议还不在日志里，最新的请求头只是猜测；core 允许任务中途换协议（例如 Responses →
+  Anthropic → Responses），在 Anthropic 时记下的差分，切回 OpenAI 以后就会被裁掉基准，
+  而结果记下以后不再改，所以判断要对所有协议都安全。而且基准即使还在视图里，
+  只要不是最近看到的那一屏，差分照样误导（上一条）。代价写在 `docs/design/phase1-architecture.md`
+  §3.8：规则读的是原始日志，以后接入摘要或服务端清理时要重新核对。
 - **给 `handoff/end` 加位置字段，不加新事件**（第 19 节）：截断和意外结束的接管只有 `prompt/withdrawn`，没有 `handoff/end`，字段覆盖不到；交出成功、用户还没答复时也没有记录可放。
-- **UI 解析结果正文判断 App 在哪**（第 19 节，WP09 的临时做法）：正文是给模型看的中文，随时会改；截断的接管还会被换成异常类名。
+- **UI 解析结果正文判断 App 在哪**（第 19 节）：正文是给模型看的中文，随时会改；
+  截断的接管还会被换成异常类名。
 - **`handoff/moved` 带 detail**（第 19 节，设计清单的写法）：正常收回的失败原因已经在 `handoff/end` 的 detail 里；截断后的收回失败只有动作名或异常类名，UI 用不上。字段少一个，回放归一化也少登记一项。
 - **只写确定的位置，不写 `UNKNOWN`**（第 19 节）：收回失败以后最后一条还是交出时的 `USER`，可 App 可能已经回到后台屏，或者停在半路。
 - **不预写，只在挪动落定后写一条**（第 19 节，A 段初稿）：停止或崩溃落在收回途中时，最后一条仍是交出时的 `USER`，可收回可能已经完成，日志说的不是实话。

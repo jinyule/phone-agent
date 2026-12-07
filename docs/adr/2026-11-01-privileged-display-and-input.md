@@ -1,12 +1,16 @@
 # 后台虚拟屏与输入：助手自己保证的边界、反射的降级方式、能力探针
 
 - 日期：2026-11-01
-- 状态：提议（WP12 B 段，待评审）
-- 修订：2026-11-13（WP14 A 段）。Alternatives 里"用 `UiAutomation` 或无障碍手势注入"一条按 WP14 D2 改写：原文说无障碍手势是 WP14（后台屏）的路径、和助手注入并存，D2 定了后台屏上不用无障碍手势，原文和 phase1 §3.3 不一致。决定 1 里 HOME 的拒绝原因写成英文原文（WP14 D16）。
+- 状态：提议
+- 修订：2026-11-13。按 `docs/design/phase1-architecture.md` §3.3 核对了后台屏的触摸路径，并在决定 1
+  记录了 HOME 的英文拒绝原因。
 
 ## 背景
 
-phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报告 §2.4 给出了虚拟屏的通用配方，§5.3 第 7 条要求"所有隐藏 API 调用都要能力探针 + 软降级，并把失败原因回传给模型"。A 段（ADR `2026-11-01-privileged-handoff.md`）已经把助手进程、交接和身份做完，B 段要实现能力本身。
+`docs/design/phase1-architecture.md` §3.5 列出了 `IPrivilegedCore` 的能力面，
+`docs/research/phone-agent-tech-routes.md` §2.4 给出了虚拟屏的通用配方。同一份调研的 §5.3 第 7
+条要求"所有隐藏 API 调用都要能力探针 + 软降级，并把失败原因回传给模型"。助手进程、交接和身份见
+`docs/adr/2026-11-01-privileged-handoff.md` 的"决定"。本文定义助手可提供的能力。
 
 落地时要回答的问题：
 1. 助手在多大程度上替 App 把关？安全判定本该只在 PolicyEngine（D8、§6），但助手是 uid 2000，一个写错的参数就能打扰用户、甚至把用户正在用的 App 挪走。
@@ -44,7 +48,10 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
      - Bundle、数组、列表、ContentValues 共用一个嵌套深度上限；extras 读不出来也拒绝。
    - 只支持主用户：`userId` 必须是助手自己的用户或 `USER_CURRENT`，`USER_CURRENT` 按助手自己的用户处理（协议 6 起）。分身和工作资料留到以后。
    - `injectKey` 只放行导航和编辑键（`PressKeys`）。音量、电源、Home、最近任务、助手、相机、媒体键作用于整机而不是 agent 的屏，一律拒绝。
-     `phone_key` 的 schema 仍然有 `home`（phase1 §5）：主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort（WP14）直接返回 Failed，不调用 `injectKey`。原因和别的端口原因一样是英文："there is no home screen on the background display; use phone_launch to switch apps"（意思是后台屏上没有桌面，请用 phone_launch 切换 App；WP14 D16）。
+     `phone_key` 的 schema 仍然有 `home`（`docs/design/phase1-architecture.md` §5）：
+     主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort直接返回 Failed，不调用
+     `injectKey`。原因和别的端口原因一样是英文："there is no home screen on the background display;
+     use phone_launch to switch apps"（意思是后台屏上没有桌面，请用 phone_launch 切换 App）。
    - `injectStroke` 校验点数（≤1024）、时间从 0 开始且单调不减、总时长 ≤10 秒、每个点都在本屏尺寸内。
    - `grantSelf` 只接受 `WRITE_SECURE_SETTINGS`，而且写完回读 `checkPermission` 再报成功。
 
@@ -72,35 +79,57 @@ phase1-architecture §3.5 列出了 `IPrivilegedCore` 的能力面，调研报�
    - 判断逻辑全部写成纯函数或纯状态类（`DisplaySpec`、`PressKeys`、`StrokeSpec`、`LaunchGate`、`TaskOwnership`、`MainScreenLog`、`AudioMuteLedger`、`GrantSpec`），JVM 单测覆盖每个分支，并用变异（去掉某项保护看测试是否变红）证明断言有效。
    - 反射和系统交互在授权的模拟器上验证，入口是 debug 构建里的自检广播（`display` 和 `launch` 两个场景），它把每一步打进 logcat 并用 `PASS`/`FAIL` 作为广播结果，可以脚本化。
 
-7. **屏固定竖向**：不加 `VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT`。坐标契约是"建屏时的尺寸"：`injectStroke` 的坐标、截图的尺寸始终是建屏的宽高，不会因为 App 要横屏而对调。想横屏的 App 由系统 letterbox。WP14 的 ScreenPort 按这个契约换算坐标。
+7. **屏固定竖向**：不加 `VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT`。坐标契约是"建屏时的尺寸"：
+   `injectStroke` 的坐标、截图的尺寸始终是建屏的宽高，不会因为 App 要横屏而对调。想横屏的 App 由系统
+   letterbox。ScreenPort 按这个契约换算坐标。
 
 ## Alternatives considered
 
 - **助手不做任何把关，全交给 PolicyEngine**（接近 Mika 的 `phone_system_command` 思路）。一个参数写错就能打扰用户；而且助手是 uid 2000，错误代价比 App 大。现在这几条都是"不越界"而不是"判断内容"，不会和 PolicyEngine 的职责重叠。
-- **从 `phone_key` 的 schema 里去掉 `home`**（B 段最初的做法）。工具清单要保持稳定；主屏模式下 `home` 由无障碍实现，是能用的。所以 schema 保留 `home`，后台屏上由 ScreenPort 给出带原因的失败，助手照样拒绝注入 HOME。
+- **从 `phone_key` 的 schema 里去掉 `home`**（最初的做法）。工具清单要保持稳定；主屏模式下 `home`
+  由无障碍实现，是能用的。所以 schema 保留 `home`，后台屏上由 ScreenPort 给出带原因的失败，
+  助手照样拒绝注入 HOME。
 - **启动边界只查"已导出"和"Activity 自己声明的权限"**（最初的 `LaunchTargets`）。application 级权限、app op、action 绑定的运行时权限都会漏掉，"属于本 App"按包名判断也和系统不一致；am 回退和冷启动是否过了同一个检查，也只能靠评审确认。后来改成按系统的检查逐条复刻，并让所有启动路径只接受检查的结果（`Allowed`）。
 - **由 App 自己启动，让系统做检查**（App 进程调用 `startActivity` 带 `setLaunchDisplayId`，或交给助手一个 App 创建的 `PendingIntent`）。启动方就是 App，系统的检查原样生效，也不存在"启动方是 shell"的差别（见"后果"）。但 App 往 shell 建的虚拟屏上启动，要过系统对显示屏访问的检查，这一点没有验证；而且要改协议和 App 侧的启动流程。现在先在助手里复刻系统检查，并用矩阵钉住。
 - **助手也做 intent 白名单**（Mika 的 `ShellLinks` / `SystemIntents`）。那会出现两份规则，而设计明确要求判定点只有一个（D8）。助手只处理与身份有关的东西：启动边界（只启动 App 自己也能启动的 Activity，清掉 URI 授权标志），拒绝嵌套 intent。
 - **`moveTask` 不做归属检查**（Mika 的做法）。那样 App 一个错误的 taskId 就能把用户正在用的 App 拉进后台屏。代价是跳出回收需要 `watchMainScreen` 的窗口配合，见"后果"。
-- **用 `UiAutomation` 或无障碍手势注入**，而不是 `injectInputEvent`。无障碍手势（`dispatchGesture` + `setDisplayId`）只用在主屏模式，照旧是 phase1 §3.3 "点击逐级回退"里的一级。后台屏上不用无障碍手势（WP14 D2）：找不到接点击的元素时的中心按压，以及按坐标点、滑动、滚动，都直接走助手的 `injectStroke`。理由是手势绝不能落到用户的屏上：无障碍手势是否真按 displayId 分发要看 ROM，助手的注入则只往自己的屏去、主屏一律拒绝（决定 1）。所以在后台屏上，助手的注入不是最底层的回退，而是唯一的触摸路径。`ACTION_CLICK` 答 false 时两种屏都不补（ADR 2026-11-12-no-touch-after-refused-press）。
+- **用 `UiAutomation` 或无障碍手势注入**，而不是 `injectInputEvent`。无障碍手势（`dispatchGesture` +
+  `setDisplayId`）只用在主屏模式，照旧是 `docs/design/phase1-architecture.md` §3.3
+  "点击逐级回退"里的一级。后台屏上不用无障碍手势：找不到接点击的元素时的中心按压，以及按坐标点、
+  滑动、滚动，都直接走助手的 `injectStroke`。理由是手势绝不能落到用户的屏上：无障碍手势是否真按
+  displayId 分发要看 ROM，助手的注入则只往自己的屏去、主屏一律拒绝（决定 1）。所以在后台屏上，
+  助手的注入不是最底层的回退，而是唯一的触摸路径。`ACTION_CLICK` 答 false 时两种屏都不补（
+  `docs/adr/2026-11-12-no-touch-after-refused-press.md` 决定 1）。
 - **`createDisplay` 用 `VirtualDisplayConfig`**（API 34+ 的新接口，可以设更多属性）。它要求构造隐藏的 builder，收益只有几个暂时用不上的属性，不如 6 参数重载稳。
 - **appops / grant 用反射**。签名在 API 30–36 之间变化多（`setMode` 有 int 和 String 两种 op 形式，`unsafeCheckOpRawNoThrow` 有四个重载），而命令形式是稳定的。真要省掉一次 fork，以后可以在反射成功时优先走反射。
 - **把 `PLAY_AUDIO` 恢复成显式 `default`**。那会让 App 一直没声音（Mika 踩过）；没设置过的恢复成 `allow` 与系统默认一致，`appops get` 也回到"没有设置"的语义。
-- **屏跟着内容旋转**（`ROTATES_WITH_CONTENT`，Mika 的做法）。横屏 App 会让屏的宽高对调，agent 正在用的坐标和截图尺寸随之失效，WP14 还得跟踪旋转。固定竖向更简单，代价是横屏 App 有黑边。
+- **屏跟着内容旋转**（`ROTATES_WITH_CONTENT`，Mika 的做法）。横屏 App 会让屏的宽高对调，agent
+  正在用的坐标和截图尺寸随之失效，ScreenPort 还得跟踪旋转。固定竖向更简单，代价是横屏 App 有黑边。
 - **主屏监视用轮询**。轮询有延迟也耗电；`ITaskStackListener` 是系统主动通知，只当"变了"的信号用（各版本回调参数不同，不解析），注册不上时才退回轮询。
 - **帧在助手侧编码后经 Binder 回传**。那要在 Binder 上传大块数据，还要在助手里做图像处理。App 自己的 `ImageReader` 直接拿到 Surface，帧不多走一跳。
 
 ## 后果
 
-- 跳出回收依赖 App 先调 `watchMainScreen`：没开窗口时冒到主屏的任务不算 `spilled`，`moveTask` 会拒绝。§7.2 的主循环本来就在每个动作前调它，WP14 实现 ScreenPort 时要保证这一点。
-- 窗口内冒到主屏的任务都可以被挪回，包括用户在这 3 秒内自己切换到的 App。窗口短、且只有 App 显式调用才会挪，但这是一个真实的权衡；要更严格的话，需要把"是不是 agent 引起的"判定（Mika 的 `MainScreenSpill`）也做进来，那属于 WP14 的 ScreenPort。
+- 跳出回收依赖 App 先调 `watchMainScreen`：没开窗口时冒到主屏的任务不算 `spilled`，`moveTask`
+  会拒绝。ScreenPort 在每个动作前开窗，见 `docs/design/phase1-architecture.md` §7.2 第 6 步。
+- 窗口内冒到主屏的任务都可以被挪回，包括用户在这 3 秒内自己切换到的 App。窗口短、且只有 App
+  显式调用才会挪，但这是一个真实的权衡；要更严格的话，需要把"是不是 agent 引起的"判定（Mika 的
+  `MainScreenSpill`）也做进来，那属于 App 的 ScreenPort。
 - 只支持主用户：分身、工作资料里的 App 现在启动不了（`StartResult.REFUSED`）。
 - 启动边界复刻的是系统的检查，系统以后加了新的维度，助手要跟着补。矩阵按 `ActivityTaskSupervisor` 当前的规则写；升 compileSdk 或 targetSdk 时要对照新版本复核一遍。
 - 启动边界管的是"启动哪个 Activity、带什么权限"，管不到两点：
   - 目标 Activity 看到的启动方是 shell（uid 2000），不是 App。用 `startActivityAsUser` 或 `am start` 启动时，这一点改不了；要让启动方变成 App，需要换启动方式（见 Alternatives 第二条），这属于协议层面的改动。
   - 时机：App 在后台时自己启动不了 Activity，助手可以。后台屏本来就要这样用。
-- 有多个 App 能处理的链接（比如装了两个浏览器）会被拒绝：助手问不了用户选哪个。WP14 要先在 App 侧解析出用户的默认处理者，再把明确的 component 传进来。
-- WP14 的 ScreenPort 要在后台屏上把 `phone_key home` 直接变成 Failed（原因见决定 1），不能交给 `injectKey`：助手的拒绝只是一个 false，模型看不到原因。
+- 有多个 App 能处理的链接（比如装了两个浏览器）会被拒绝：助手问不了用户选哪个。ScreenPort 要先在 App
+  侧解析出用户的默认处理者，再把明确的 component 传进来。
+- ScreenPort 要在后台屏上把 `phone_key home` 直接变成 Failed（原因见决定 1），不能交给 `injectKey`：
+  助手的拒绝只是一个 false，模型看不到原因。
 - 只在 API 36 模拟器上验证过。API 30–33 没有 `OWN_FOCUS`，虚拟屏会抢主屏焦点，这正是 D2 "后台屏要求 API 34+"的原因，所以协议 3 起这些版本上直接拒绝建屏；API 34/35 的行为未实测。
-- `releaseAll` 会解除静音、释放所有屏、清掉任务归属，屏上的任务随之销毁（`DESTROY_CONTENT_ON_REMOVAL`）。三类资源分开释放，每类里的每个资源（每块屏、每个被静音的包）也单独释放：某一个抛异常只记日志，其余照常释放，失败的那个留到下一次 `releaseAll` 再试；`releaseAll` 本身不抛（与 A 段 `HeldResource` 的语义一致，代码在 `cap/Release.kt`）。单独的 `releaseDisplay` 失败时，屏同样进"待清理"集合：App 已经要求释放，它不再可用，只由下一次 `releaseAll` 重试。App 死后的宽限期语义不变（A 段 ADR），所以 App 重启后虚拟屏上的任务不会保留。要让任务跨 App 重启存活，需要新的协议方法，见 A 段 ADR 的"后果"。
+- `releaseAll` 会解除静音、释放所有屏、清掉任务归属，屏上的任务随之销毁（
+  `DESTROY_CONTENT_ON_REMOVAL`）。三类资源分开释放，每类里的每个资源（每块屏、每个被静音的包）
+  也单独释放：某一个抛异常只记日志，其余照常释放，失败的那个留到下一次 `releaseAll` 再试；
+  `releaseAll` 本身不抛（与 `HeldResource` 的语义一致，代码在 `cap/Release.kt`）。单独的
+  `releaseDisplay` 失败时，屏同样进"待清理"集合：App 已经要求释放，它不再可用，只由下一次
+  `releaseAll` 重试。App 死后的宽限期语义不变，所以 App 重启后虚拟屏上的任务不会保留。要让任务跨 App
+  重启存活，需要新的协议方法，见 `docs/adr/2026-11-01-privileged-handoff.md` 的"后果"。
 - `probe()` 会建一块小屏并注入一次点击，大约几百毫秒；它只在 onboarding 和诊断时调用。
