@@ -15,7 +15,7 @@ description: Use when a phone-agent change touches anything model-visible or use
 |---|---|
 | 模型输入没变，只是产品输出变了（提示词措辞、工具反馈、事件内容、判定、`RULES_VERSION`、analyzer） | `refresh` |
 | 新场景，或者场景的剧情（模型怎么回、屏幕上有什么、用户怎么答）要变 | 改 `AuthoredScenarios.kt`（新场景要加进 `ALL`），再 `record` |
-| 真模型在模拟器上跑出来的会话（WP11 模式 B，调优池） | `./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>`（见第 2 节）；必须做第 4 节的隐私审查 |
+| 真模型在模拟器上的调优池会话（模式 B） | `./gradlew :core:test -PsessionSnapshot=record -PliveSession=<拉回来的目录> -PliveName=<名字>`（见第 2 节）；必须做第 4 节的隐私审查 |
 
 `refresh` 永远不会改模型回复和设备事实。如果改动让录下的模型回复不再合理（比如工具改名了），那是剧情变了，走第二行。
 
