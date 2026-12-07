@@ -21,6 +21,7 @@ import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.Frame
@@ -103,6 +104,7 @@ class TaskScreenLeaseTest {
                 action: UiAction,
                 on: SnapshotId?,
                 judged: SnapshotId?,
+                check: ActionCheck,
             ): ActionOutcome = error("not used")
 
             override suspend fun launch(target: LaunchTarget): ActionOutcome = error("not used")

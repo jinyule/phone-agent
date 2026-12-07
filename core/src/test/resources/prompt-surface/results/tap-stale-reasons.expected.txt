@@ -49,3 +49,9 @@ KEYBOARD
 COVERED
 --- part 1: text ---
 无法确认这个元素的中心会落在已核对的窗口内容上，这一步没有执行。返回和回主屏请用 phone_key。先 phone_observe 读最新一屏，再用新的 screen 和编号。
+
+=====
+
+REJUDGED
+--- part 1: text ---
+执行前重新读了一次屏，按现在这一屏重新判定，这一步和计划或批准时判的不一样了（可能要用户确认、要交给用户，或者不允许），所以没有执行，也没有问用户。先 phone_observe 读最新一屏，再用新的 screen 和编号。

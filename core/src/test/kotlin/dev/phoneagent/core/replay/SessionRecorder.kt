@@ -11,6 +11,7 @@ import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.Delta
 import dev.phoneagent.core.model.ModelInfo
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -152,7 +153,8 @@ class FactRecorder(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
-    ): ActionOutcome = call(DevicePort.ACT) { analyzer.analyzed(port.act(action, on, judged)) }
+        check: ActionCheck,
+    ): ActionOutcome = call(DevicePort.ACT) { analyzer.analyzed(port.act(action, on, judged, check)) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         call(DevicePort.LAUNCH) { analyzer.analyzed(port.launch(target)) }

@@ -384,6 +384,14 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
 - 不记进日志，v1 格式不变，因为日志推得出来：看 `tool/started.verdictSeq` 指向的那条 Allow。它是这个调用的第一次判定时，`judged` 就是那次判定的 `PolicyContext.screen`，也就是它之前记的最新一屏（`latestSnapshot`）；否则调用经过批准，`judged` 是这条 Allow 和这个调用前一次判定之间记在调用名下的 `screen/snapshot`（复核读的 S′），没有这一条（复核没读到屏）就是 null。测试钉住"日志推出来的屏 = 实际传给 `act` 的屏"。
 - 不给默认值，免得新的调用方不知不觉漏传：不经过 Gate 的调用方（测试、调试自检）显式传 null，工具也传 null（由 runtime 换成判定用的屏）；包在端口外面的适配器原样转交收到的值。null 时端口只按 `on` 判，和以前一样。
 
+### 23. 执行前重新裁定
+
+PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动作前另读一屏，只按配对把目标找回来。配对只看标签上下文：同一行的输入框移走、焦点换了、草稿改了、别的行变了，配对都照样成立，沿用旧裁定照做。所以执行前要在执行器读的那一屏上再判一次（理由和备选见 ADR `2026-12-08-rejudge-at-execution`）。
+
+- `ScreenPort.act` 加参数 `check: ActionCheck`（`core.ports` 的 fun interface，`proceed(read)`；`ActionCheck.UNCHECKED` 一律放行），没有默认值，和 `judged` 同理：工具传 `UNCHECKED`，由 runtime 换成自己的；不经过 Gate 的调用方（测试、调试自检）显式写 `UNCHECKED`；包在端口外面的适配器原样转交。
+- 端口在自己的核对都通过以后、碰设备以前，把动作开始时读的那一屏登记成快照，问 `check` 一次；答 false 就什么都不做，返回 `StaleRef(REJUDGED)`，那一屏作为 `after`。按引用的动作要求找回的元素在那一屏上就是调用写的编号，否则 MOVED，不问。契约写在 `ScreenPort.act` 的 KDoc 里，phase1 §3.3"执行前重新裁定"。
+- `StaleReason.REJUDGED`：新增枚举常量，按第 5 节不升版本，`format-names.txt` 跟着加。工具结果用自己的一段话（中文，和别的过期文字同构），`hint` 只是说明，到不了模型。
+
 ## Alternatives considered
 
 - **id 用裸 `String` 或 typealias**：编译器分不清 `TaskId` 和 `SessionId`，传错参数只能靠测试发现。

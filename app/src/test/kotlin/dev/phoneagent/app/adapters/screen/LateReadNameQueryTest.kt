@@ -133,11 +133,11 @@ class LateReadNameQueryTest {
                     judged = top.id,
                 )
             assertEquals("the deadline, not the blocked query", DEADLINE_MS, currentTime - start)
-            assertEquals("the first read back", SnapshotId("s2"), outcome.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             withTimeout(BLOCKED_MS) { returned.await() }
             testScheduler.advanceUntilIdle()
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
         } finally {
             port.close()
         }

@@ -49,7 +49,8 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   refused (neither is repeated with a gesture); below the platform's 5 s interaction timeout.
  * @property screenshotWaitMs longest wait for a screenshot (the system's retry interval included);
  *   then the frame is reported as unavailable.
- * @property snapshotsKept how many recent snapshots act(on = …) can still resolve refs against.
+ * @property snapshotsKept how many recent snapshots act(on = …) can still resolve refs against; an
+ *   action made registers two (the read it is judged again on, then the one after it).
  * @property noWindowWaitMs how long a read of the agent display that finds no window is made again
  *   before the screen is given as one without a window (`ScreenFlag.NO_WINDOW`): an app
  *   coming up, or a window list that lags a task's move; the reads' own time counts. At most
@@ -75,7 +76,7 @@ internal data class ScreenTimings(
     val gestureSlackMs: Long = 2_000,
     val clickUncertainMs: Long = 4_000,
     val screenshotWaitMs: Long = 10_000,
-    val snapshotsKept: Int = 8,
+    val snapshotsKept: Int = 12,
     val noWindowWaitMs: Long = 2_000,
     val noWindowPollMs: Long = 50,
     val readDeadlineMs: Long = LoopConfig.DEFAULT_RECHECK_SCREEN_TIMEOUT_MS,

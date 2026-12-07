@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.policy.rules.PolicyTuning
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
@@ -41,6 +42,9 @@ import kotlin.time.TimeSource
  *   for a press, the same element to press ([JudgedScreen]); a target that no longer matches yields
  *   `StaleRef` with its [ActionOutcome.StaleReason] without touching the device (the log gets the
  *   reason, the ref and the screen ids only);
+ * - an action nothing found stale is judged again before it is made: the read it began with is
+ *   registered as a snapshot and given to `act`'s check, and it is made only when the check lets it
+ *   ([ActionRun]);
  * - after an action the display settles on accessibility events ([ChangeWatch]) and is read back
  *   at the detail of the screen the action was based on;
  * - on the agent display a snapshot or read-back that finds no window is read again for a while,
@@ -124,6 +128,7 @@ internal class AndroidScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome =
         withContext(options.io) {
             val started = options.clock.markNow()
@@ -143,8 +148,8 @@ internal class AndroidScreen(
                 when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
-                        val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn)
-                        run.perform(action, resolved.aim)
+                        val run = ActionRun(parts, host, geometry, baseline, base?.snapshot, judgedOn, check)
+                        numberedOtherwise(resolved.aim, baseline) ?: run.perform(action, resolved.aim)
                     }
 
                     is Resolution.Stale -> {
@@ -160,6 +165,28 @@ internal class AndroidScreen(
                 }
             }
         }
+
+    /**
+     * Stale (MOVED) when [aim] is an element that the read the action is made on ([baseline]),
+     * registered, would number otherwise than the ref it was planned by: that read is judged again
+     * by the ref the call names (`ScreenPort.act`'s check), so it must be this element's. `null`
+     * otherwise. Nothing is registered.
+     */
+    private fun numberedOtherwise(
+        aim: Aim,
+        baseline: Baseline,
+    ): ActionOutcome? {
+        val element = aim as? Aim.AtElement ?: return null
+        val ref = parts.observer.refsOf(baseline.read)[baseline.read.elements.indexOf(element.element)]
+        return if (ref == element.planned.ref) {
+            null
+        } else {
+            // Only refs and screen ids: nothing of what the screen shows.
+            val planned = "@${element.planned.ref} planned on ${element.planned.on}"
+            Log.i(TAG, "$planned is stale: MOVED (the read it is made on gives @$ref)")
+            Outcomes.stale(ActionOutcome.StaleReason.MOVED)
+        }
+    }
 
     /** This port's [DeviceChecks]. */
     val deviceChecks: DeviceChecks = DeviceChecks()

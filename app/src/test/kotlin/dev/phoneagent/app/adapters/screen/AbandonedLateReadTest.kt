@@ -184,19 +184,19 @@ class AbandonedLateReadTest {
 
             assertEquals(ActionOutcome.Status.Ok, outcome.status)
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
-            assertEquals("the first read back", SnapshotId("s2"), outcome.after?.id)
+            assertEquals("the first read back", SnapshotId("s3"), outcome.after?.id)
             assertEquals("the deadline, not the blocked call", DEADLINE_MS, endedAt)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             assertFalse("still blocked", returned.isCompleted)
             assertEquals(1, clicks)
             assertEquals(0, host.flow.subscriptionCount.value)
             assertEquals(
-                listOf("late wait: a window changed, then the deadline passed before the second read; s2 returned"),
+                listOf("late wait: a window changed, then the deadline passed before the second read; s3 returned"),
                 lateWaitLogs(),
             )
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
-            assertEquals("no id taken by the read given up", SnapshotId("s3"), port.snapshot().id)
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
+            assertEquals("no id taken by the read given up", SnapshotId("s4"), port.snapshot().id)
         }
 
     @Test
@@ -209,10 +209,10 @@ class AbandonedLateReadTest {
             val second = port.tapClose(requireNotNull(first.after))
 
             assertFalse("still blocked", returned.isCompleted)
-            assertEquals(SnapshotId("s3"), second.after?.id)
+            assertEquals(SnapshotId("s5"), second.after?.id)
             assertEquals("no wait, nothing to note", emptySet<OutcomeNote>(), second.notes)
             assertEquals(
-                "late wait skipped: an abandoned read is still running; s3 returned",
+                "late wait skipped: an abandoned read is still running; s5 returned",
                 lateWaitLogs().last(),
             )
             withTimeout(BLOCKED_MS) { returned.await() }
@@ -231,7 +231,7 @@ class AbandonedLateReadTest {
             afterBlock = { throw ScreenUnavailableException("the accessibility service is not connected") }
             val (port, top) = screen()
             val first = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), first.after?.id)
+            assertEquals(SnapshotId("s3"), first.after?.id)
 
             withTimeout(BLOCKED_MS) { returned.await() }
             val second = port.tapClose(requireNotNull(first.after))
@@ -240,7 +240,7 @@ class AbandonedLateReadTest {
                 "late wait: a window changed; the second read ${second.after?.id} returned",
                 lateWaitLogs().last(),
             )
-            assertEquals(SnapshotId("s4"), second.after?.id)
+            assertEquals(SnapshotId("s6"), second.after?.id)
             assertEquals(2, clicks)
         }
 
@@ -254,10 +254,10 @@ class AbandonedLateReadTest {
             port.close()
 
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
             val second = port.tapClose(requireNotNull(first.after))
-            assertEquals(SnapshotId("s3"), second.after?.id)
-            assertEquals("late wait skipped: the port is closed; s3 returned", lateWaitLogs().last())
+            assertEquals(SnapshotId("s5"), second.after?.id)
+            assertEquals("late wait skipped: the port is closed; s5 returned", lateWaitLogs().last())
         }
 
     @Test
@@ -276,7 +276,7 @@ class AbandonedLateReadTest {
             assertEquals(0, host.flow.subscriptionCount.value)
             assertTrue("no late outcome logged: ${lateWaitLogs()}", lateWaitLogs().isEmpty())
             withTimeout(BLOCKED_MS) { returned.await() }
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
             assertNotNull(port.deviceChecks.topWindowOf(SnapshotId("s1")))
         }
 
@@ -285,7 +285,7 @@ class AbandonedLateReadTest {
         runTest(timeout = 10.seconds) {
             val (port, top) = screen()
             val outcome = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
 
             withTimeout(BLOCKED_MS) { returned.await() }
             testScheduler.advanceUntilIdle()
@@ -302,7 +302,7 @@ class AbandonedLateReadTest {
             val (port, top) = screen()
             val start = currentTime
             val outcome = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals(DEADLINE_MS, currentTime - start)
 
             withTimeout(BLOCKED_MS) { returned.await() }
@@ -324,7 +324,7 @@ class AbandonedLateReadTest {
                 )
             val (port, top) = screen()
             val outcome = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
 
             withTimeout(BLOCKED_MS) { returned.await() }
@@ -339,7 +339,7 @@ class AbandonedLateReadTest {
             blockPickers = true
             val (port, top) = screen()
             val outcome = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
             assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
 
             withTimeout(BLOCKED_MS) { returned.await() }
@@ -368,7 +368,7 @@ class AbandonedLateReadTest {
             }
 
             val outcome = port.tapClose(top)
-            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(SnapshotId("s3"), outcome.after?.id)
 
             withTimeout(BLOCKED_MS) { returned.await() }
             testScheduler.advanceUntilIdle()
@@ -388,6 +388,6 @@ class AbandonedLateReadTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
-            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s3")))
+            assertNull("the read given up is not registered", port.deviceChecks.topWindowOf(SnapshotId("s4")))
         }
 }

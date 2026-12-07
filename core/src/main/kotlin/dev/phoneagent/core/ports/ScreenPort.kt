@@ -41,11 +41,24 @@ public interface ScreenPort {
      * newest screen recorded before it, as the policy context derives it. Else the call was
      * approved, and it is the `screen/snapshot` recorded under the call between the Allow and the
      * verdict before it (the re-check's S'), or `null` when no S' was read.
+     *
+     * [check] is asked once the port has read the display for the action and found nothing stale,
+     * before anything reaches the device: with that read registered as a snapshot of this port
+     * (its own id, refs carried as for any snapshot, read at the detail of the screen the action was
+     * planned on). The action is made only when it answers `true`; else nothing is done and the
+     * outcome is [ActionOutcome.Status.StaleRef] with [ActionOutcome.StaleReason.REJUDGED], that read
+     * as its `after` and no diff. It is asked at most once per call of [act], and not at all when
+     * the action is stale, refused or not attempted before it. A target by ref is the element of
+     * that read with the very ref the action names; when the read gives the element found again
+     * another ref, the action is stale (MOVED) and [check] is not asked. When [check] throws,
+     * nothing is done and the exception goes on. Like [judged] it has no default: the runtime
+     * always passes its own (phase1 §3.8), and every other caller passes [ActionCheck.UNCHECKED].
      */
     public suspend fun act(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome
 
     /** Opens [target] on this surface. */
@@ -77,6 +90,22 @@ public interface ScreenPort {
     public companion object {
         /** Longest frame edge sent to models (model-layer §3.3: ≤ 1280). */
         public const val DEFAULT_FRAME_EDGE: Int = 1280
+    }
+}
+
+/**
+ * What a [ScreenPort] asks, in [ScreenPort.act], before it makes an action: whether the action may
+ * be made on [proceed]'s read, the display as the port read it for that action. The runtime answers
+ * by judging the call again on that read (phase1 §3.8 "执行前重新裁定").
+ */
+public fun interface ActionCheck {
+    /** Whether the action may be made now, [read] being the display as the port read it for it. */
+    public suspend fun proceed(read: ScreenSnapshot): Boolean
+
+    /** The answer of callers that judge nothing: tools (the runtime replaces it), tests, debug self-checks. */
+    public companion object {
+        /** Lets every action through. */
+        public val UNCHECKED: ActionCheck = ActionCheck { true }
     }
 }
 

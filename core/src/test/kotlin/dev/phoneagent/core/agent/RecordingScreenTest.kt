@@ -11,6 +11,7 @@ import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status
@@ -418,6 +419,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -664,6 +666,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw failure
 
                     override suspend fun launch(target: LaunchTarget): ActionOutcome = throw failure
@@ -699,6 +702,7 @@ class RecordingScreenTest {
                         action: UiAction,
                         on: SnapshotId?,
                         judged: SnapshotId?,
+                        check: ActionCheck,
                     ): ActionOutcome = throw bug
                 }
             val screen = screen(broken)

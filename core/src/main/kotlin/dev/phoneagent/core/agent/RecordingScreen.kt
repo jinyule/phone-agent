@@ -3,6 +3,7 @@ package dev.phoneagent.core.agent
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.model.Part
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status.Failed
@@ -129,10 +130,13 @@ internal class RecordingScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome =
         shown(
             unavailable(reasonWithheld) {
-                moving({ port.act(action, on, this.judged) }) { log.record(ScreenActed(callId, on, action, it)) }
+                moving({ port.act(action, on, this.judged, ActionCheck.UNCHECKED) }) {
+                    log.record(ScreenActed(callId, on, action, it))
+                }
             },
         )
 

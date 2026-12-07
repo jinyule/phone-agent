@@ -3,6 +3,7 @@ package dev.phoneagent.core.replay
 import dev.phoneagent.core.ids.BlobRef
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ids.ToolCallId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -65,6 +66,7 @@ class ReplayScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome {
         val step =
             next(DevicePort.ACT) { recorded ->

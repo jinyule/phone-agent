@@ -231,7 +231,8 @@ class AndroidScreenTest {
             assertEquals(listOf("OK", "Done"), outcome.after?.elements?.map { it.name })
             assertEquals(listOf("Done"), outcome.diff?.added?.map { it.name })
             assertEquals("the diff is based on the planned screen", planned.id, outcome.diff?.base)
-            assertEquals("the after-screen is registered", SnapshotId("s2"), outcome.after?.id)
+            // s2 is the read the tap was made on, judged again before it.
+            assertEquals("the after-screen is registered", SnapshotId("s3"), outcome.after?.id)
             assertTrue(host.gestures.isEmpty())
             // No event came: the settle wait ran to its cap, in virtual time.
             assertEquals(ScreenTimings().settleCapMs, currentTime)

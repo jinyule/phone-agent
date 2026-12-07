@@ -1,6 +1,7 @@
 package dev.phoneagent.core.testing
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -67,6 +68,7 @@ class ScriptedScreen(
         action: UiAction,
         on: SnapshotId?,
         judged: SnapshotId?,
+        check: ActionCheck,
     ): ActionOutcome {
         actions += action to on
         this.judged += judged

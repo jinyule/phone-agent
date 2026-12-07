@@ -8,6 +8,7 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rules.PolicyRules
 import dev.phoneagent.core.policy.rules.Refusal
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.Effect
 import dev.phoneagent.core.ports.ActionOutcome.Status
@@ -473,7 +474,8 @@ class AgentLoopWithheldScreenTest {
             action: UiAction,
             on: SnapshotId?,
             judged: SnapshotId?,
-        ): ActionOutcome = if (act) throw failure else scripted.act(action, on, judged)
+            check: ActionCheck,
+        ): ActionOutcome = if (act) throw failure else scripted.act(action, on, judged, check)
 
         override suspend fun launch(target: LaunchTarget): ActionOutcome {
             if (act) throw failure

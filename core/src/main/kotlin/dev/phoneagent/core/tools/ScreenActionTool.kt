@@ -1,6 +1,7 @@
 package dev.phoneagent.core.tools
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ScreenCoordinates
 import dev.phoneagent.core.ports.Target
@@ -54,8 +55,10 @@ internal abstract class ScreenActionTool(
         ctx: ToolContext,
     ): ToolResult {
         val screen = ctx.screen ?: return ToolResults.NO_SCREEN
-        // The tool does not know the screen the policy judged; the runtime passes it in place of null.
-        return when (val acted = screenCall { screen.act(plan.action, plan.on, judged = null) }) {
+        // The tool knows neither the screen the policy judged nor how to judge the action again;
+        // the runtime passes its own in place of these.
+        val acted = screenCall { screen.act(plan.action, plan.on, judged = null, check = ActionCheck.UNCHECKED) }
+        return when (acted) {
             is ScreenCall.Done -> {
                 // A stale result names where a swipe starts, or the point a tap was aimed at.
                 val swiped = (plan.action as? UiAction.Swipe)?.let { swipeFrom(it.from) }

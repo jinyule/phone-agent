@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
@@ -51,6 +52,7 @@ class SurfaceLeasesTest {
             action: UiAction,
             on: SnapshotId?,
             judged: SnapshotId?,
+            check: ActionCheck,
         ): ActionOutcome {
             planned += on to judged
             throw ScreenUnavailableException("acted")

@@ -4,6 +4,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.PressRules
@@ -72,7 +73,14 @@ internal class PortParts(
  * the display now samples gestures more slowly than the snapshot it was planned on says
  * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
  * ([GestureSamples.stamped]).
+ *
+ * Once nothing above found the action stale, refused or not to be attempted, and before anything
+ * reaches the device, [baseline] is registered as a snapshot and [check] asked on it, once
+ * (`judgedAgain`); the action is made only when it answers `true`, else it is stale (REJUDGED) with
+ * that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
+ * ref it was planned by, which [AndroidScreen] makes sure of before the run.
  */
+@Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
 internal class ActionRun(
     private val parts: PortParts,
     private val host: ScreenHost,
@@ -80,6 +88,7 @@ internal class ActionRun(
     private val baseline: Baseline,
     private val compareWith: ScreenSnapshot?,
     private val judgedOn: ScreenSnapshot? = null,
+    private val check: ActionCheck = ActionCheck.UNCHECKED,
 ) {
     private val lateDeadline = baseline.started + parts.timings.lateDeadlineMs.milliseconds
     private val displayId = parts.surface.displayId
@@ -147,10 +156,11 @@ internal class ActionRun(
             }
 
             else -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
-                }
+                judgedAgain(parts.observer, baseline, check, aim)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
+                    }
             }
         }
     }
@@ -264,15 +274,16 @@ internal class ActionRun(
             }
 
             is Press.To -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    val probe =
-                        WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
-                            host.windowsOn(displayId)
-                        }
-                    val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
-                    finish(result, watch, timings.settleCapMs, late = true)
-                }
+                judgedAgain(parts.observer, baseline, check, aim)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        val probe =
+                            WatchProbe(watch, parts.system, timings, ClickedWindow(aim.element, before)) {
+                                host.windowsOn(displayId)
+                            }
+                        val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
+                        finish(result, watch, timings.settleCapMs, late = true)
+                    }
             }
         }
     }
@@ -313,10 +324,11 @@ internal class ActionRun(
             }
 
             else -> {
-                ChangeWatch.watching(host.events, displayId, timings) { watch ->
-                    watch.ignore(before.systemBars)
-                    typeInto(field, shown, action, watch)
-                }
+                judgedAgain(parts.observer, baseline, check, aim)
+                    ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
+                        watch.ignore(before.systemBars)
+                        typeInto(field, shown, action, watch)
+                    }
             }
         }
     }
@@ -646,4 +658,24 @@ private class ClickedWindow(
             ScreenReader.contentWindows(now).any { it.id !in known && ownPackage(it.root?.packageName?.toString()) }
         return opened || (front && ScreenReader.topApp(now)?.first?.id != id)
     }
+}
+
+/**
+ * `null` when the action aimed by [aim] may be made: [baseline], registered by [observer] as a
+ * snapshot, judged again by [check]. Else what it ends with, nothing done: stale (REJUDGED) with
+ * the snapshot as its screen after when [check] answers `false`. An element aimed at by ref has, on
+ * that snapshot, the ref it was planned by: [AndroidScreen] makes sure of that before the run.
+ */
+private suspend fun judgedAgain(
+    observer: ScreenObserver,
+    baseline: Baseline,
+    check: ActionCheck,
+    aim: Aim,
+): ActionOutcome? {
+    val read = observer.register(baseline.capture, baseline.detail).snapshot
+    if (check.proceed(read)) return null
+    // Only refs and screen ids: nothing of what the screen shows.
+    val subject = (aim as? Aim.AtElement)?.let { "@${it.planned.ref} planned on ${it.planned.on}" } ?: "the action"
+    Log.i(AndroidScreen.TAG, "$subject is stale: ${StaleReason.REJUDGED} (judged again on ${read.id})")
+    return ActionOutcome(ActionOutcome.Status.StaleRef(StaleReason.REJUDGED), ActionOutcome.Effect.UNKNOWN, read)
 }
