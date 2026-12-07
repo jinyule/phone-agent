@@ -473,6 +473,90 @@ class TaskReturnTest {
         assertTrue(summary, "tasks returned to the main screen 1, failed 0, displays released 1" in summary)
     }
 
+    @Test
+    fun aTaskThatCannotBeMovedIsNotPutAtTheBottom() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        withToken(USERS)
+        read()
+        systemMoves(USERS, display)
+        atm.onMove = { taskId, _ -> error("task $taskId cannot move now") }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("no transaction", emptyList<List<String>>(), checkNotNull(atm.organizer).applied)
+        assertEquals(listOf(display), helper.releaseAttempts)
+    }
+
+    @Test
+    fun aUsersTaskMovedOffADisplayWaitingForCleanupStaysTheUsers() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        assertTrue("moved on the same display", helper.core.moveTask(USERS, display))
+        atm.onMove = { taskId, _ -> error("task $taskId cannot move now") }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+        helper.releaseFails = true
+        helper.core.releaseDisplay(display)
+        atm.onMove = { _, _ -> }
+        helper.releaseFails = false
+        val other = helper.display()
+        assertTrue("moved off the display waiting for cleanup", helper.core.moveTask(USERS, other))
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(other)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
+    fun aTaskTakenBackFromAnotherDisplayIsTheAgents() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        read()
+        systemMoves(AGENTS, FOREIGN)
+        assertTrue("taken back from the other display", helper.core.moveTask(AGENTS, display))
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("the agent's own task is not the user's", emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
+    @Test
+    fun releaseDisplayReleasesWhenTheTaskListIsUnavailable() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, display, CLOCK)
+        helper.bridge.taskInfoClass = Any::class.java
+        ShadowLog.clear()
+
+        val thrown = runCatching { helper.core.releaseDisplay(display) }.exceptionOrNull()
+
+        assertEquals("releaseDisplay did not fail", null, thrown)
+        assertEquals(listOf(display), helper.releaseAttempts)
+        assertTrue(logged("tasks of display $display not returned"))
+    }
+
+    @Test
+    fun releaseAllReleasesWhenTheTaskListIsUnavailable() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, display, CLOCK)
+        helper.bridge.taskInfoClass = Any::class.java
+
+        val summary = runCatching { helper.capabilities.releaseAll() }
+
+        assertEquals("releaseAll did not fail", null, summary.exceptionOrNull())
+        assertEquals(listOf(display), helper.releaseAttempts)
+        assertTrue(
+            summary.getOrThrow(),
+            "tasks returned to the main screen none, the task list is unreadable, displays released 1" in
+                summary.getOrThrow(),
+        )
+    }
+
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }
 
     private companion object {
