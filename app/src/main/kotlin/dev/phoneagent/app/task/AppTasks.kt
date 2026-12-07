@@ -216,7 +216,8 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
 /**
  * One task of the app on its [setup], where [plan] put it: the first run, the next ones on the
  * same log, the log. Every run uses the same parts (model, screen port, catalog), so snapshot ids
- * keep counting up within the task. [close] gives back what the plan holds.
+ * keep counting up within the task. [close] closes the screen port (`AndroidScreen.close`) and
+ * gives back what the plan holds.
  */
 internal class AppTaskSession(
     /** What every run of the task runs with, its limits among them. */
@@ -239,6 +240,8 @@ internal class AppTaskSession(
     override val cards: StepCards = StepCards.of(setup.registry)
 
     override suspend fun close() {
+        // The port first: a read it gave up must not outlive the display given back.
+        (setup.screen as? AutoCloseable)?.close()
         plan.release()
     }
 

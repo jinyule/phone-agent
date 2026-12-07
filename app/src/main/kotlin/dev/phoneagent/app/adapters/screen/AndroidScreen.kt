@@ -51,7 +51,8 @@ import kotlin.time.TimeSource
  *   secure content is **not detected**: frames come back with it blacked out and snapshots never
  *   carry `SECURE`.
  *
- * Calls are serialized by the caller (ScreenPort contract).
+ * Calls are serialized by the caller (ScreenPort contract). The extra read after a tap or ENTER
+ * is made in the port's own scope ([LateReads]), which [close] cancels.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -61,7 +62,8 @@ internal class AndroidScreen(
     system: ScreenSystem,
     analyzer: SnapshotAnalyzer,
     private val options: Options = Options(),
-) : ScreenPort {
+) : ScreenPort,
+    AutoCloseable {
     /**
      * Construction options.
      *
@@ -225,7 +227,7 @@ internal class AndroidScreen(
                 }
 
                 is Screenshot.Failed -> {
-                    unavailableIfDisplayGone(shot.code)
+                    unavailableIfDisplayGone(displayId, shot.code)
                 }
             }
         }
@@ -250,6 +252,18 @@ internal class AndroidScreen(
             .toSet()
     }
 
+    /** Whether [close] was called. */
+    val closed: Boolean get() = parts.lateReads.closed
+
+    /**
+     * Ends the port: a tap's extra read given up and still blocked in a call ends once the call
+     * returns, and registers nothing; later taps and ENTERs get no extra read. Called once the
+     * port's last call returned (its task is forgotten).
+     */
+    override fun close() {
+        parts.lateReads.close()
+    }
+
     private fun host(): ScreenHost =
         connection() ?: throw ScreenUnavailableException("the accessibility service is not connected")
 
@@ -258,13 +272,6 @@ internal class AndroidScreen(
         val geometry = DisplayGeometry(size.width, size.height, host.touchOf(displayId, size))
         // On the main display, the touch says the slowest sample of a gesture seen (GestureSamples).
         return parts.samples.sampled(host, displayId, geometry)
-    }
-
-    private fun unavailableIfDisplayGone(code: Int): Frame? {
-        if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY) {
-            throw ScreenUnavailableException("display $displayId cannot be captured")
-        }
-        return null
     }
 
     internal companion object {
@@ -293,4 +300,15 @@ internal class AndroidScreen(
             judged: SnapshotId?,
         ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
     }
+}
+
+/** No frame of [displayId], whose screenshot failed with [code]; thrown when the display is gone. */
+private fun unavailableIfDisplayGone(
+    displayId: Int,
+    code: Int,
+): Frame? {
+    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY) {
+        throw ScreenUnavailableException("display $displayId cannot be captured")
+    }
+    return null
 }

@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.LeasedScreen
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.model.ModelServices
 import dev.phoneagent.app.model.SettingsState
@@ -41,6 +43,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -277,5 +280,21 @@ class AppTasksTest {
                 SurfaceLeases.PROCESS.give(Display.DEFAULT_DISPLAY)
             }
             job.cancelAndJoin()
+        }
+
+    @Test
+    fun closingATaskClosesItsScreenPort() =
+        runBlocking {
+            save(keyless)
+            val job = SupervisorJob()
+            val started = AppTaskLauncher(context, services).start(CoroutineScope(job), TaskOptions())
+            job.cancelAndJoin()
+            val session = started.session as AppTaskSession
+            val port = (session.setup.screen as LeasedScreen).port as AndroidScreen
+            assertFalse(port.closed)
+
+            session.close()
+
+            assertTrue(port.closed)
         }
 }

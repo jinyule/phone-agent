@@ -141,6 +141,28 @@ class LateReadDeadlineTest {
             assertEquals("the first read back and the cancelled one", 2, host.windowShots.size - captures)
             assertEquals(1, clicks)
             assertEquals(0, host.flow.subscriptionCount.value)
+            assertEquals(
+                "late wait: a window changed, then the deadline passed before the second read; s2 returned",
+                lateWaitLog(),
+            )
+            val next = port.snapshot()
+            assertEquals("the read given up took no id", SnapshotId("s3"), next.id)
+            assertTrue("its cancelled capture left the mark", ScreenFlag.SECURE in next.flags)
+        }
+
+    @Test
+    fun aDeadlineReachedWhileWaitingForAWindowEndsTheWait() =
+        runTest(timeout = 10.seconds) {
+            clicksSend(windowChange = false)
+            val port = mainPort(host, timings = ScreenTimings(lateDeadlineMs = 1_000))
+            val top = port.snapshot()
+            val start = currentTime
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals("the deadline, before the 2 s wait for a window ends", 1_000L, currentTime - start)
             assertEquals("late wait: the deadline passed first; s2 returned", lateWaitLog())
         }
 

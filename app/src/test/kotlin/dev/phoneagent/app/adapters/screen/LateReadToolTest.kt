@@ -53,10 +53,14 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val PKG = "com.example.settings"
 
+/** How long the first capture of the window after the click takes, with a blocked call after it. */
+private const val FIRST_CAPTURE_MS = 5_000L
+
 /**
  * A tap the policy lets through, on a secure screen whose read backs are slow (each capture of
  * the window runs out its wait), through the agent loop: the tool reports the tap and its first
- * read back within the tool's budget, the same to the log and to the next model request.
+ * read back within the tool's budget, the same to the log and to the next model request; so it does
+ * when a window query of the extra read blocks past the late phase's deadline.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -90,15 +94,29 @@ class LateReadToolTest {
 
     /**
      * The window is marked secure; once Close is clicked, the click sends its own event at once and
-     * a windows change 500 ms later, and each capture of the window runs out its wait.
+     * a windows change 500 ms later. Without [blockedMs], each capture of the window runs out its
+     * wait. With it, the first capture takes 5 s, and the window query of the read after that one
+     * blocks for [blockedMs] (the virtual clock moves on while it blocks).
      */
-    private suspend fun TestScope.slowOnceClicked(port: AndroidScreen) {
+    private suspend fun TestScope.slowOnceClicked(
+        port: AndroidScreen,
+        blockedMs: Long?,
+    ) {
         host.takeWindowShot = { Screenshot.Secure }
         assertNull(port.frame())
         close.log.answer = { action, _ ->
             if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+                var captures = 0
                 host.takeWindowShot = {
-                    delay(ScreenTimings().screenshotWaitMs + 1)
+                    if (blockedMs != null && captures++ == 0) {
+                        delay(FIRST_CAPTURE_MS)
+                        host.onWindows = {
+                            host.onWindows = {}
+                            testScheduler.advanceTimeBy(blockedMs)
+                        }
+                    } else {
+                        delay(ScreenTimings().screenshotWaitMs + 1)
+                    }
                     Screenshot.Secure
                 }
                 script =
@@ -112,11 +130,17 @@ class LateReadToolTest {
         }
     }
 
-    /** Runs "Close the dialog." with [model] on the port of the product's assembly until done; the log. */
-    private suspend fun TestScope.runTask(model: FakeChatModel): List<SessionRecord> {
+    /**
+     * Runs "Close the dialog." with [model] on the port of the product's assembly until done, the
+     * screen as [slowOnceClicked] makes it with [blockedMs]; the log.
+     */
+    private suspend fun TestScope.runTask(
+        model: FakeChatModel,
+        blockedMs: Long? = null,
+    ): List<SessionRecord> {
         val product = assemble(model, ProductConfig(setOf(OWN), setOf("PhoneAgent")))
         val port = mainPort(host, analyzer = product.analyzer)
-        slowOnceClicked(port)
+        slowOnceClicked(port, blockedMs)
         val files = SessionFiles(InMemoryStoragePort(), StoragePath("sessions/late-read"))
         val setup =
             product.setup(
@@ -177,6 +201,27 @@ class LateReadToolTest {
             val text = delivered.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
             assertTrue(text, "画面没有变化" in text)
             assertEquals("settle, then one read back", 10_300L, resultAt - startedAt)
+            assertEquals(1, close.log.ids.count { it == AccessibilityNodeInfo.ACTION_CLICK })
+        }
+
+    @Test
+    fun aBlockedWindowQueryInTheExtraReadDoesNotTurnTheTapIntoATimeout() =
+        runTest(timeout = 10.seconds) {
+            val model = model()
+
+            val records = runTask(model, blockedMs = 15_000)
+
+            val events = records.map { it.event }
+            val result = events.filterIsInstance<ToolResultRecorded>().single { it.callId == tapCall }
+            val acted = events.filterIsInstance<ScreenActed>().single { it.callId == tapCall }
+            val startedAt = records.single { (it.event as? ToolStarted)?.callId == tapCall }.time
+            val resultAt = records.single { it.event == result }.time
+            model.assertConsumed()
+            assertEquals(ToolStatus.OK, result.result.status)
+            assertEquals(ActionOutcome.Status.Ok, acted.outcome.status)
+            assertEquals(ActionOutcome.Effect.NO_CHANGE, acted.outcome.effect)
+            assertEquals("the first read back", SnapshotId("s2"), acted.outcome.after?.id)
+            assertEquals("the late phase's deadline, not the blocked call", 12_000L, resultAt - startedAt)
             assertEquals(1, close.log.ids.count { it == AccessibilityNodeInfo.ACTION_CLICK })
         }
 }

@@ -59,7 +59,18 @@ internal class ScreenObserver(
         host: ScreenHost,
         geometry: DisplayGeometry,
         detail: SnapshotDetail,
-    ): ReadBack {
+    ): ReadBack = register(host, capture(host, geometry), detail)
+
+    /**
+     * Reads the display (again while the agent display shows no window, see the class comment):
+     * every blocking call of a read, and nothing registered. Reads [secure] but changes nothing of
+     * this observer, so a capture that is given up may go on to its end on another thread while
+     * the next read is made; what it found is then dropped ([register] is not called).
+     */
+    suspend fun capture(
+        host: ScreenHost,
+        geometry: DisplayGeometry,
+    ): Capture {
         val start = system.uptimeMs()
         var windows = host.windowsOn(surface.displayId)
         var read = ScreenReader.read(windows, geometry, system.ownPackage)
@@ -75,25 +86,49 @@ internal class ScreenObserver(
             waited = max(paused, system.uptimeMs() - start)
         }
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
-        if (read.topWindow?.let { it in secure } == true) secure.probe(host, windows)
+        val recheck = read.topWindow?.takeIf { it in secure }?.let { ScreenReader.topApp(windows)?.first?.id }
+        return Capture(geometry, read, activityOf(host, read.pkg), flagsOf(read), recheck)
+    }
+
+    /**
+     * Registers [capture] as a new snapshot at [detail], which says how the display takes touches
+     * ([DisplayGeometry.touch]); refs carry over from the latest one. A window [capture] found
+     * marked secure is captured again first ([SecureWindows.look]); only once that is back do its
+     * mark, the snapshot's id, its refs and [history] change, all without suspending in between,
+     * so a caller cancelled here leaves them as they were.
+     */
+    suspend fun register(
+        host: ScreenHost,
+        capture: Capture,
+        detail: SnapshotDetail,
+    ): ReadBack {
+        val read = capture.read
+        val found = capture.recheck?.let { secure.look(host, it) }
+        if (capture.recheck != null && found != null) secure.mark(capture.recheck, found)
         val carried = RefCarrier.carry(history.newest()?.tree, read.nodes, lastRef)
         lastRef = carried.lastUsed
         val elements = read.project(carried.refs, detail)
-        val activity = activityOf(host, read.pkg)
-        val flags = flagsOf(read)
+        val flags =
+            if (read.topWindow?.let { it in secure } ==
+                true
+            ) {
+                setOf(ScreenFlag.SECURE) + capture.flags
+            } else {
+                capture.flags
+            }
         val snapshot =
             ScreenSnapshot(
                 id = snapshotIds(),
                 surface = surface,
                 pkg = read.pkg,
-                activity = activity,
+                activity = capture.activity,
                 elements = elements,
                 ocr = null,
                 quality = analyzer.quality(elements, surface, flags),
                 flags = flags,
-                fingerprint = analyzer.fingerprint(read.pkg, activity, elements, ocr = null),
+                fingerprint = analyzer.fingerprint(read.pkg, capture.activity, elements, ocr = null),
                 detail = detail,
-                touch = geometry.touch,
+                touch = capture.geometry.touch,
             )
         history.put(Observed(snapshot, detail, carried.tree, read.touchWindows, read.topWindow))
         return ReadBack(snapshot, read.topApplication, read.topUnreadable)
@@ -116,13 +151,13 @@ internal class ScreenObserver(
         return Baseline(read, detail, fingerprint, started)
     }
 
+    /** The flags of [read] but [ScreenFlag.SECURE], which [register] adds. */
     private fun flagsOf(read: TreeRead): Set<ScreenFlag> =
         buildSet {
-            if (read.topWindow?.let { it in secure } == true) add(ScreenFlag.SECURE)
             if (read.keyboard) add(ScreenFlag.KEYBOARD)
             if (read.pkg != null && read.pkg in system.pickerPackages()) add(ScreenFlag.SYSTEM_PICKER)
             if (system.locked()) add(ScreenFlag.LOCKED)
-            // Called by observe after its reads again: no window here is no window to the end of the wait.
+            // Called by capture after its reads again: no window here is no window to the end of the wait.
             if (agentDisplay && read.noWindow) add(ScreenFlag.NO_WINDOW)
         }
 
@@ -140,6 +175,20 @@ internal class ScreenObserver(
                 }?.className
         }
 }
+
+/**
+ * One read of the display by [ScreenObserver.capture], not registered: the [read] at [geometry],
+ * the [activity] behind its package, its [flags] but [ScreenFlag.SECURE], and [recheck], the window
+ * to capture again for that flag (the top application window, when the read's top window is marked
+ * secure), or `null`.
+ */
+internal class Capture(
+    val geometry: DisplayGeometry,
+    val read: TreeRead,
+    val activity: String?,
+    val flags: Set<ScreenFlag>,
+    val recheck: Int?,
+)
 
 /**
  * A snapshot [ScreenObserver.readBack] registered, with [topApplication] and [topUnreadable] of

@@ -1,0 +1,188 @@
+package dev.phoneagent.app.adapters.screen
+
+import android.util.Log
+import android.view.accessibility.AccessibilityEvent
+import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotDetail
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.TimeMark
+
+/**
+ * Where the second read of a late phase ([lateRead]) is made: in the port's own scope, not in the
+ * action's, so the action can stop waiting for it (at its deadline, or when it is stopped) without
+ * waiting for a blocking accessibility call to return. A read given up is cancelled, ends at its
+ * next suspension or once its blocking call returns, and what it found is dropped. At most one read
+ * runs here at a time: while one given up has not ended, no other is started ([unavailable]).
+ * [close] cancels the scope; a read in it then ends the same way, and none is started any more.
+ *
+ * @param io dispatcher of the blocking calls ([AndroidScreen.Options.io]).
+ */
+internal class LateReads(
+    io: CoroutineDispatcher,
+) : AutoCloseable {
+    private val scope = CoroutineScope(SupervisorJob() + io)
+    private val running = AtomicInteger()
+
+    /** Whether [close] was called. */
+    val closed: Boolean get() = !scope.isActive
+
+    /**
+     * Why no second read can be made now, for the log: the port is closed, or a read given up has
+     * not ended; `null` when one can.
+     */
+    val unavailable: String?
+        get() =
+            when {
+                closed -> "the port is closed"
+                running.get() > 0 -> "an abandoned read is still running"
+                else -> null
+            }
+
+    /**
+     * What [capture], made in the port's scope, found. A caller that stops waiting (cancelled,
+     * its timeout) cancels it and does not wait for it to end; what it throws in time is thrown here.
+     */
+    suspend fun captured(capture: suspend () -> Capture): Capture {
+        val reading = start(capture)
+        try {
+            return reading.await()
+        } finally {
+            reading.cancel()
+        }
+    }
+
+    /** [capture] in the port's scope, counted while it runs, however it ends. */
+    private fun start(capture: suspend () -> Capture): Deferred<Capture> =
+        scope.async {
+            running.incrementAndGet()
+            try {
+                capture()
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+
+    /** Cancels the reads of this port; called once the port's last call returned. */
+    override fun close() {
+        scope.cancel()
+    }
+}
+
+/**
+ * The parts of an action's read back that [lateRead] takes turns with: [read] reads the display
+ * back in the action; [awaitWindow] waits for a window to come up or change and for the display
+ * to settle again, calling its argument once that window event came, and says whether one came;
+ * [capture] and [register] are the two halves of the second read ([ScreenObserver.capture],
+ * [ScreenObserver.register]).
+ */
+internal class LateSteps(
+    val read: suspend () -> ScreenSnapshot,
+    val awaitWindow: suspend (onWindow: () -> Unit) -> Boolean,
+    val capture: suspend () -> Capture,
+    val register: suspend (Capture) -> ScreenSnapshot,
+) {
+    internal companion object {
+        /**
+         * The steps of an action on [host] by [parts] that is read back at [detail], the display
+         * at [geometry] as the action found it, its events from [watch].
+         */
+        fun of(
+            parts: PortParts,
+            host: ScreenHost,
+            geometry: DisplayGeometry,
+            detail: SnapshotDetail,
+            watch: ChangeWatch,
+        ): LateSteps =
+            LateSteps(
+                read = { parts.observer.observe(host, parts.samples.stamped(geometry), detail) },
+                awaitWindow = { onWindow ->
+                    watch.awaitChange(parts.timings.lateWindowMs) { event ->
+                        isWindowChange(event).also { if (it) onWindow() }
+                    }
+                },
+                capture = { parts.observer.capture(host, parts.samples.stamped(geometry)) },
+                register = { parts.observer.register(host, it, detail).snapshot },
+            )
+    }
+}
+
+/**
+ * Reads the display back after a tap or ENTER ([LateSteps.read]). When that read shows no change
+ * since [baseline], the late phase follows: it waits for a window to come up or change and for the
+ * display to settle again ([LateSteps.awaitWindow]), then reads it again, all by [deadline]. The
+ * second read's blocking calls are made in [reads], which the action stops waiting for at
+ * [deadline]; it is registered ([LateSteps.register]) only once it is back by then, so a read
+ * given up changes no snapshot, ref or secure mark.
+ *
+ * Returns that second read, or the first when it showed a change, when no window came, when
+ * [reads] cannot make one ([LateReads.unavailable]: there is then no wait), when what was left
+ * until [deadline] after the first read is shorter than that read took (no wait either), or when
+ * [deadline] passed first (the wait, the settle or the read is given up). Only the deadline's own
+ * timeout is caught: a cancellation from outside ends the action, and the second read with it.
+ * Logs which read the late phase returned and why, with ids only.
+ */
+internal suspend fun lateRead(
+    baseline: Baseline,
+    deadline: TimeMark,
+    reads: LateReads,
+    steps: LateSteps,
+): ScreenSnapshot {
+    val readFrom = deadline.elapsedNow()
+    val first = steps.read()
+    val firstTook = deadline.elapsedNow() - readFrom
+    if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return first
+    val left = -deadline.elapsedNow()
+    val unavailable = reads.unavailable
+    val skipped = unavailable != null || left < firstTook
+    var windowCame = false
+    val second =
+        if (skipped) {
+            null
+        } else {
+            withTimeoutOrNull(left) {
+                if (steps.awaitWindow { windowCame = true }) steps.register(reads.captured(steps.capture)) else null
+            }
+        }
+    val said =
+        when {
+            unavailable != null -> {
+                "late wait skipped: $unavailable; ${first.id} returned"
+            }
+
+            skipped -> {
+                "late wait skipped: ${left.inWholeMilliseconds} ms left, the read back took " +
+                    "${firstTook.inWholeMilliseconds} ms; ${first.id} returned"
+            }
+
+            second != null -> {
+                "late wait: a window changed; the second read ${second.id} returned"
+            }
+
+            windowCame -> {
+                "late wait: a window changed, then the deadline passed before the second read; ${first.id} returned"
+            }
+
+            deadline.hasPassedNow() -> {
+                "late wait: the deadline passed first; ${first.id} returned"
+            }
+
+            else -> {
+                "late wait: no window changed; ${first.id} returned"
+            }
+        }
+    Log.i(AndroidScreen.TAG, said)
+    return second ?: first
+}
+
+/** A window came up, went away or changed what it shows as a whole (an activity, a dialog). */
+private fun isWindowChange(event: A11yEvent): Boolean =
+    event.type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED

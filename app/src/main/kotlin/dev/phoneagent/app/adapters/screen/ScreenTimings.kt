@@ -21,12 +21,15 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   launched.
  * @property lateDeadlineMs by when, counted from the start of the action, the wait of
  *   [lateWindowMs], its second settle and its extra read end: an extra read still running then is
- *   cancelled and the action reports its first read back, with that read's marks (such as
- *   SECURE); when less is left than the first read back took, there is no such wait. So these
- *   never make the action end later than this. At most the tools' default action budget
- *   ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are left for the outcome to be presented
- *   and recorded: one read back of a secure window may take [screenshotWaitMs] (10 s), and with
- *   the default no tap or ENTER whose reads are that slow turns into a tool timeout.
+ *   given up and the action reports its first read back, with that read's marks (such as
+ *   SECURE); when less is left than the first read back took, there is no such wait. The extra
+ *   read's blocking accessibility calls are made off the action, so one that blocks does not hold
+ *   the action past this either; the read given up changes no snapshot, ref or mark. So these
+ *   never make the action end later than this. It bounds only this late phase: the first read
+ *   back and the read before the action have no deadline of their own. At most the tools' default
+ *   action budget ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are left for the outcome
+ *   to be presented and recorded: one read back of a secure window may take [screenshotWaitMs]
+ *   (10 s), and with the default no tap or ENTER whose reads are that slow turns into a tool timeout.
  * @property readbackCapMs longest wait for a text field to report what was typed before the next
  *   input fallback is tried.
  * @property pasteWaitMs longest wait for a pasted field to change before the clipboard is restored.

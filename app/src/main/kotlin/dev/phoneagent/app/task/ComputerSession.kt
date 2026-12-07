@@ -25,7 +25,10 @@ internal class ComputerSession(
 
     override val plan: SurfacePlan = SurfacePlan.Main(reason = null)
 
-    override suspend fun close() = Unit
+    /** Closes the task's screen port (its extra reads, `AndroidScreen.close`); nothing else is held. */
+    override suspend fun close() {
+        (setup.screen as? AutoCloseable)?.close()
+    }
 
     override val lost: Flow<Unit> = emptyFlow()
 }

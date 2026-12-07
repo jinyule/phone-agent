@@ -14,9 +14,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeMark
 
 /**
  * What every run of one [AndroidScreen] shares.
@@ -49,6 +47,9 @@ internal class PortParts(
 
     /** How often the display samples a gesture, as far as this port has seen. */
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, press)
+
+    /** Where the second read of a tap's or ENTER's late phase is made ([lateRead]). */
+    val lateReads: LateReads = LateReads(options.io)
 }
 
 /**
@@ -405,8 +406,11 @@ internal class ActionRun(
      * the click's own events have gone quiet. That bound is for the wait for a window event only:
      * once one came, the display settles again (at most [ScreenTimings.settleCapMs]) and is read
      * back again, and the wait, that settle and that read all end by [lateDeadline]
-     * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). Other events in
-     * that time (content changing in a window) neither end the wait nor make another read.
+     * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). The blocking calls
+     * of that read are made off the action ([LateReads]), so the deadline holds while one of them
+     * blocks; the first read back and the read before the action have no such deadline, and a
+     * blocking call in them holds the action until it returns. Other events in that time (content
+     * changing in a window) neither end the wait nor make another read.
      *
      * With the defaults, a page drawn up to about 2.3 s after the click (0.3 s of quiet, then the
      * 2 s wait) is this action's only when the click's own event came at once, the first read back
@@ -432,12 +436,12 @@ internal class ActionRun(
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
-        val read = suspend { parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail) }
+        val steps = LateSteps.of(parts, host, geometry, baseline.detail, watch)
         val after =
             if (late && result is Actuator.Result.Done) {
-                lateRead(baseline, lateDeadline, read) { watch.awaitChange(timings.lateWindowMs, ::isWindowChange) }
+                lateRead(baseline, lateDeadline, parts.lateReads, steps)
             } else {
-                read()
+                steps.read()
             }
         val diff = compareWith?.let { parts.analyzer.diff(it, after) }
         return when (result) {
@@ -464,56 +468,6 @@ internal class ActionRun(
 /** Whether [action] may open a page that comes up after the display settled: a tap, or ENTER. */
 private fun opensPages(action: UiAction): Boolean =
     action is UiAction.Tap || (action is UiAction.Key && action.key == SystemKey.ENTER)
-
-/**
- * Reads the display back after a tap or ENTER ([read]). When that read shows no change since
- * [baseline], the late phase follows: it waits for a window to come up or change and for the
- * display to settle again ([awaitWindow]), then reads it again, all by [deadline]. Returns that
- * second read, or the first when it showed a change, when no window came, when what was left
- * until [deadline] after the first read is shorter than that read took (there is then no wait),
- * or when [deadline] passed first (the wait or the read is cancelled). Only the deadline's own
- * timeout is caught: a cancellation from outside ends the action. Logs which read the late phase
- * returned and why, with ids only.
- */
-private suspend fun lateRead(
-    baseline: Baseline,
-    deadline: TimeMark,
-    read: suspend () -> ScreenSnapshot,
-    awaitWindow: suspend () -> Boolean,
-): ScreenSnapshot {
-    val readFrom = deadline.elapsedNow()
-    val first = read()
-    val firstTook = deadline.elapsedNow() - readFrom
-    if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return first
-    val left = -deadline.elapsedNow()
-    val skipped = left < firstTook
-    val second = if (skipped) null else withTimeoutOrNull(left) { if (awaitWindow()) read() else null }
-    val said =
-        when {
-            skipped -> {
-                "late wait skipped: ${left.inWholeMilliseconds} ms left, the read back took " +
-                    "${firstTook.inWholeMilliseconds} ms; ${first.id} returned"
-            }
-
-            second != null -> {
-                "late wait: a window changed; the second read ${second.id} returned"
-            }
-
-            deadline.hasPassedNow() -> {
-                "late wait: the deadline passed first; ${first.id} returned"
-            }
-
-            else -> {
-                "late wait: no window changed; ${first.id} returned"
-            }
-        }
-    Log.i(AndroidScreen.TAG, said)
-    return second ?: first
-}
-
-/** A window came up, went away or changed what it shows as a whole (an activity, a dialog). */
-private fun isWindowChange(event: A11yEvent): Boolean =
-    event.type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 
 /**
  * Why a swipe on the main display was not made when the display samples gestures more slowly now

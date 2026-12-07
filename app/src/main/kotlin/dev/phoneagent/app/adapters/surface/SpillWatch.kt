@@ -96,7 +96,8 @@ internal class SpillWatch(
     connection: () -> ScreenHost?,
     system: ScreenSystem,
     options: Options = Options(),
-) : ScreenPort by port {
+) : ScreenPort by port,
+    AutoCloseable {
     /**
      * Construction options.
      *
@@ -128,6 +129,11 @@ internal class SpillWatch(
     ): ActionOutcome = watched { port.act(action, on, judged) }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome = watched { port.launch(target) }
+
+    /** Closes [port] when it is [AutoCloseable]. */
+    override fun close() {
+        (port as? AutoCloseable)?.close()
+    }
 
     private suspend fun watched(action: suspend () -> ActionOutcome): ActionOutcome {
         val last = main.last()
