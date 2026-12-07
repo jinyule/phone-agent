@@ -58,7 +58,7 @@ import java.io.IOException
  * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
  * directory from a Context creates it when missing).
  */
-@Suppress("LongParameterList") // The directories and ciphers the app wires; tests replace the rest by name.
+@Suppress("LongParameterList") // The directories and ciphers the app wires; tests pass the rest, mostly by name.
 internal class ModelServices(
     filesDir: Lazy<File>,
     noBackupDir: Lazy<File>,
@@ -129,7 +129,7 @@ internal class ModelServices(
      * Deletes the settings and every key, then loads (finding none): the only way out of broken
      * settings. What could not be deleted is in [ResetResult.left]: a settings file that is still
      * there (deleting it failed) loads as before, its keys kept; keys left behind are retried by
-     * the next load.
+     * the next load. ChatGPT sign-ins are not deleted here: [chatGptVault] keeps its records.
      */
     suspend fun reset(): ResetResult =
         lock.withLock {

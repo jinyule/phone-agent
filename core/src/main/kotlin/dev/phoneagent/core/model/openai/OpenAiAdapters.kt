@@ -36,7 +36,7 @@ import kotlin.time.Duration.Companion.minutes
  * [HttpTimeouts.idleConnectionKeepAlive]) that every model it creates shares. OkHttp stays an
  * implementation detail of `:core`.
  */
-@Suppress("LongParameterList") // The parts tests replace one by one; production passes only the first five.
+@Suppress("LongParameterList") // The parts tests replace one by one; production passes all but planRoute.
 public class OpenAiAdapters internal constructor(
     http: OkHttpClient,
     credentials: CredentialResolver,
