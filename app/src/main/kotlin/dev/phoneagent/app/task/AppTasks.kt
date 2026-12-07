@@ -38,9 +38,8 @@ import java.util.UUID
 private val NAME_LOCALES = listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)
 
 /**
- * The product's configuration in this app (wp09-notes): the app's package, and every name it is
- * shown under in every language it has, for the policy to know its icon and its settings pages —
- * the launcher label, and the accessibility service's label on the system's accessibility page.
+ * Gives the policy the app's package and its labels in every supported language so it can
+ * recognize the app's launcher icon and accessibility service in system settings.
  *
  * It reads the names in each language and changes no locale (lint's `AppBundleLocaleChanges` is
  * about app bundles split by language; PhoneAgent is a sideloaded APK with every language in it).

@@ -68,9 +68,9 @@ internal class ReadElement(
 }
 
 /**
- * One node a read walked, kept or not, as [RefCarrier] pairs it: a node the read leaves out (out
- * of view, too small, alike to a kept one) is paired as it would be were it kept (fix list fwd2
- * B1), so what is below it keeps its ref only below the very node it was below.
+ * A node visited during a read, including nodes left out because they are out of view, too
+ * small, or duplicates of kept nodes. [RefCarrier] pairs these nodes by the same rules so that
+ * a descendant keeps its ref only under the same ancestor.
  *
  * @property identity the identity it has, or would have had kept ([Identities.of]).
  * @property bounds where it is, as a kept node's [UiElement.bounds]; `null` when off the display.
@@ -232,8 +232,8 @@ internal class TreeRead(
 }
 
 /**
- * Turns accessibility windows into [UiElement]s (phase1 §3.3). Stateless; every call walks the
- * live trees again and keeps every visible node; refs are given by [RefCarrier].
+ * Turns accessibility windows into [UiElement]s. Each call walks the live trees again and keeps
+ * every visible node. [RefCarrier] assigns refs.
  *
  * Shown in [SnapshotDetail.BRIEF]: visible nodes with a name or an interaction (clickable,
  * editable, scrollable, checkable, range), and unnamed leaf views covering at least

@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
  * adb -s <device> shell am instrument -w -e class dev.phoneagent.app.platform.PlatformTextDeviceTest \
  *     dev.phoneagent.test/androidx.test.runner.AndroidJUnitRunner
  * ```
- * Every cell is logged under tag `WPICU` with what it gave, so the run is evidence on its own.
+ * Logs the actual value of every cell and the mismatch count under [TAG].
  */
 @RunWith(AndroidJUnit4::class)
 class PlatformTextDeviceTest {
@@ -27,6 +27,6 @@ class PlatformTextDeviceTest {
     }
 
     private companion object {
-        const val TAG = "WPICU"
+        const val TAG = "PlatformTextDeviceTest"
     }
 }

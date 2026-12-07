@@ -37,11 +37,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * What the agent display's port does about the main display around an action (WP14 design §4.2,
- * §4.3, D4, D6, D7, D13), late and around a handoff too: over a fake helper, a fake port under it,
- * in virtual time. Which arrivals are
- * spills is [dev.phoneagent.app.adapters.screen.SpillJudgeTest]'s; here, that the watch feeds the
- * judge what it needs and acts on each verdict.
+ * With a fake helper and port in virtual time, checks that the watch collects the arrivals the
+ * judge needs and acts on its verdicts around actions, late arrivals and handoffs.
+ * [dev.phoneagent.app.adapters.screen.SpillJudgeTest] covers which arrivals count as spills.
  */
 @RunWith(AndroidJUnit4::class)
 class SpillWatchTest {
@@ -519,7 +517,7 @@ class SpillWatchTest {
             assertEquals(SnapshotId("r2"), outcome.after?.id)
         }
 
-    // Late (D6, design §4.3)
+    // Late arrivals from the previous watch window.
 
     /** [spill], but 2 s into the watch: after the action returned. */
     private val late = spill.copy(at = SINCE + 2_000)
@@ -698,7 +696,7 @@ class SpillWatchTest {
             assertEquals(listOf("act", "act"), inner.calls)
         }
 
-    // Handoffs (design §4.3)
+    // Watch behavior during a handoff.
 
     @Test
     fun whileAnAppIsWithTheUserNoWatchIsOpened() =

@@ -41,39 +41,40 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The agent display's [ScreenPort] with what spills onto the main display moved back (WP14 design
- * §4, D4): a decorator around [port], the port of [held]'s display, and no interception point of
- * the loop. Everything but [act], [launch] and [snapshot] is [port]'s as it is.
+ * Decorates the [port] of [held]'s display to move spills off the main display. It wraps [act],
+ * [launch] and [snapshot] and delegates the other calls to [port]. The agent loop has no
+ * interception point for this behavior. See `docs/design/phase1-architecture.md` §3.8.
  *
  * Around each action: its start (`since`, [ScreenSystem.uptimeMs]) and the task then on top of the
  * main display (the helper's `watchMainScreen`, which keeps watching for
  * [SurfaceConfig.spillWindowMs]); the user's taps on the main display are recorded up to
  * `since + window` ([ScreenHost.userTaps]). After the action, the helper's arrivals since `since`
  * are judged together ([SpillJudge]; this app and the home apps are never spills):
- * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display and muted (D13): the app of
- *   its top page and the app it was started with, which differ when another app's page (a
- *   permission dialog) is on top. Just before each move the user's taps and this app's starts for
- *   the user are read again: one the user tapped since it came up is left with them, neither moved
- *   nor muted, and reported as a [SpillJudge.Verdict.InUse] is; so is one this app started for
- *   them. The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
+ * - a [SpillJudge.Verdict.PullBack] is moved back to the agent display. Both the app of its top
+ *   page and the app it was started with are muted. They may differ if another app's page (such
+ *   as a permission dialog) is on top. Just before each move, the watch reads the user's taps
+ *   and the launches this app made for the user again. A task the user tapped since it came up,
+ *   or one this app started for them, stays in place without a new mute and is reported as in use.
+ *   The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
  *   [ActionOutcome.Effect.SPILLED_BACK].
  * - a [SpillJudge.Verdict.InUse] is left with the user. Effect
- *   [ActionOutcome.Effect.OPENED_FOR_USER] (D7), which wins over a move: the model must not repeat
+ *   [ActionOutcome.Effect.OPENED_FOR_USER] takes precedence over a move. The model must not repeat
  *   what opened a page in the user's app.
- * - an arrival from the agent display itself is the user taking the app (design §4.3): its packages
- *   are unmuted and forgotten, and those muted when its task was moved back ([HeldDisplay.taken]);
- *   it is never moved, and the effect stays.
- * The status stays the action's. Apps on the policy's lists are moved back too (D17): the runtime's
- * judgment of the screen withholds them. An app this app started for the user
+ * - an arrival from the agent display itself means the user took the app. [HeldDisplay.taken]
+ *   unmutes and forgets its packages and those muted when its task was moved back. The task is
+ *   left in place and the effect stays.
+ *
+ * The status stays the action's. Apps on the policy's lists are moved back too. The runtime
+ * withholds their screens when it judges the resulting screen. An app this app started for the user
  * ([UserTaps.ownLaunch], whose caller is not wired yet) is no spill: its first arrival within
  * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
  * top, whether or not a watch was open as it started.
  *
- * Late (D6, design §4.3): an action first opens its own watch; then, while the last action's
- * window is open, that action's arrivals are judged again, with the taps recorded since. So they
- * are before a [snapshot], which opens no watch. Each arrival is judged once, by the watch whose
+ * An action first opens its own watch. While the previous action's window is open, arrivals for
+ * that window are judged again with the taps recorded since. A [snapshot] checks the previous
+ * window too and opens no watch. Each arrival is judged once, by the watch whose
  * window it is in ([SpillLedger]): what comes up as the action starts is in one of the two. A
  * spill found then is moved back as above; the action is not done and gives
  * [ActionOutcome.Status.Failed] with effect SPILLED_BACK and the screen read again: it was planned
@@ -82,9 +83,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * the taps stay recorded to the dropped watch's end. A snapshot is simply of the screen after the
  * move.
  *
- * Handoffs (design §4.3): handing an app to the user ends the last watch ([SpillLedger.clear]),
- * and no watch opens while one is with the user ([HeldDisplay.handed]); nothing the user opens on
- * the main display meanwhile, or as the app comes back, is taken for a spill.
+ * Handing an app to the user ends the last watch ([SpillLedger.clear]). No watch opens while
+ * the app is with the user ([HeldDisplay.handed]). Apps opened on the main display during
+ * or at the end of that handoff do not count as spills.
  *
  * A helper call that is not answered ([HelperCallException]) is logged and leaves the outcome as
  * the step before it left it: nothing more of the main display is known then. Logs name tasks, not
@@ -430,8 +431,8 @@ private inline fun <T> asked(
 
 /**
  * What [SpillWatch] keeps of the main display for one agent display ([HeldDisplay.spills]): the
- * last action's watch, for the late check (D6), and the arrivals judged, so that none is acted on
- * twice. Thread-safe.
+ * last action's watch for late arrivals and the arrivals already judged so each is handled once.
+ * Thread-safe.
  */
 internal class SpillLedger {
     private var watch: SpillJudge.Watch? = null
@@ -481,7 +482,7 @@ internal class SpillLedger {
         synchronized(this) { arrivals.forEach { judged.remove(it.seq) } }
     }
 
-    /** Ends the last action's watch: an app goes to the user (design §4.3). */
+    /** Ends the last action's watch when an app goes to the user. */
     fun clear() {
         synchronized(this) { watch = null }
     }

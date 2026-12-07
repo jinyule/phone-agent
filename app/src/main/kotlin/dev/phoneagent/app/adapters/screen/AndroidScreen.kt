@@ -27,10 +27,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.TimeSource
 
 /**
- * [ScreenPort] over the accessibility service (phase1 §3.3), for any display: everything is keyed by
- * [surface]'s display id. On the agent display ([SurfaceKind.AGENT]) input differs (WP14 D2, D3,
- * D16, see [Actuator]): touches only through [Options.injector], HOME fails, and typing skips the
- * service's input connection.
+ * [ScreenPort] over the accessibility service, keyed by [surface]'s display id. On the agent
+ * display ([SurfaceKind.AGENT]), [Actuator] sends touches only through [Options.injector], HOME
+ * fails, and typing skips the service's input connection. See `docs/design/phase1-architecture.md`
+ * §3.3.
  *
  * - snapshots read the display's windows ([ScreenReader]); ids come from [Options.snapshotIds],
  *   refs are carried from screen to screen ([RefCarrier]), quality and fingerprint come from the
@@ -72,7 +72,7 @@ internal class AndroidScreen(
      * @property timings waits and gesture durations.
      * @property snapshotIds source of snapshot ids, unique within the task (seed it when resuming).
      * @property injector privileged input: the last fallback on the main display, the only touch
-     *   input on the agent display (WP14 D2); `null` without the helper.
+     *   input on the agent display. It is `null` without the helper.
      * @property io dispatcher for the blocking accessibility calls.
      * @property tuning the policy's tuning, the very one the assembly gives its policy
      *   (`ProductConfig.tuning`), so the port judges a swipe by what the policy judged it by: its

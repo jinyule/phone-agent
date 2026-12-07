@@ -383,8 +383,8 @@ internal class ActionRun(
             TextEntry.Level.SET_TEXT to EntryLevels.setText(field),
             TextEntry.Level.IME_CONNECTION to
                 if (agentDisplay) {
-                    // WP14 D3: the connection goes to the system's input target, never the agent
-                    // display, which cannot take the top focus; it may be the user's field.
+                    // The connection goes to the system's input target, which may be the user's
+                    // field. The agent display cannot take the top focus.
                     TextEntry.Attempt { TextEntry.Sent.Skipped("not used on the background display") }
                 } else {
                     EntryLevels.imeConnection(field, host) {
@@ -586,7 +586,7 @@ private fun said(touch: TouchSurface?): String =
 
 /**
  * [ClickProbe] over the action's open [watch]: within [ScreenTimings.quietMs], an event the click
- * may have caused counts as its change (fix list r3 S4):
+ * may have caused counts as its change:
  * - any event of the [clicked] window;
  * - a window state change of the clicked window's package (a dialog or screen of its own);
  * - a windows change after which [windows] show the click's mark ([ClickedWindow.changedIn]).
