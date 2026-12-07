@@ -6,6 +6,7 @@ import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.Press
@@ -186,6 +187,20 @@ internal class AndroidScreen(
             ?.firstOrNull { it.ref == ref }
             ?.identity
             ?.resourceId
+
+    /**
+     * How many text fields with a view id (the part after `:id/`) the read of a snapshot walked in
+     * a window: those it shows, and those it left out too (not visible to the user, alike to
+     * another); `null` when the snapshot is no longer kept. For checks on the device; not a part
+     * of the screen.
+     */
+    val fieldsWithResourceId: (id: SnapshotId, window: Int, resourceId: String) -> Int?
+        get() = { id, window, resourceId ->
+            parts.observer.history.get(id)?.tree?.count {
+                val identity = it.identity
+                identity.window == window && identity.role == ElementRole.INPUT && identity.resourceId == resourceId
+            }
+        }
 
     /**
      * Whether a class is an activity of a package, as this port tells a window-state event of an

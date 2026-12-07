@@ -136,10 +136,11 @@ internal object SurfaceScreenChecks {
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
      * chosen field (its ref) in that window. The read back is the field typed into, in that window
      * ([SearchPages.readBack]): by its ref, else by its view id when no other field of the window
-     * has it, nor had it in the read just before the typing (what the typing brings up beside the
-     * field, a clear button, gives the window new labels, so the field comes back under another
-     * ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the window is
-     * never it; when none is, the read back fails and says how many fields the window shows.
+     * has it, nor had it in the read just before the typing, shown or not (what the typing brings
+     * up beside the field, a clear button, gives the window new labels, so the field comes back
+     * under another ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of
+     * the window is never it; when none is, the read back fails and says how many fields the
+     * window shows.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -248,13 +249,15 @@ private class SearchPages(
      * snapshot's activity is not looked at: the read gives the package's activity from the
      * package's latest event, which another window of the same app, above or under the page, may
      * have sent. Else `null`. A field of another window on the display at the same time is never it.
+     * How many fields of the window have its view id counts every one the read walked, those it
+     * does not show (not visible to the user) too: one may show once the field is typed into.
      */
     fun fieldOf(snapshot: ScreenSnapshot): SearchField? =
         pageWindowOf(snapshot)?.let { window ->
             val fields = fieldsOf(snapshot, window)
             fields.firstOrNull()?.let { first ->
                 val viewId = port.resourceIdOf(snapshot.id, first.ref)
-                val sharing = viewId?.let { id -> fields.count { port.resourceIdOf(snapshot.id, it.ref) == id } } ?: 0
+                val sharing = viewId?.let { port.fieldsWithResourceId(snapshot.id, window, it) } ?: 0
                 SearchField(first, window, viewId, sharing)
             }
         }
@@ -322,7 +325,8 @@ private class SearchPages(
 
 /**
  * The search page's text field [element], in window [window] of the read that found it, with its
- * [viewId] and how many fields of that window had that view id in that read ([sharing], 0 without one).
+ * [viewId] and how many fields of that window had that view id in that read, shown or not ([sharing], 0
+ * without one).
  */
 private class SearchField(
     val element: UiElement,

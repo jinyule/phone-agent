@@ -9,7 +9,11 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** [AndroidScreen.resourceIdOf] gives an element's view id as the read that found it had it. */
+/**
+ * [AndroidScreen.resourceIdOf] gives an element's view id as the read that found it had it;
+ * [AndroidScreen.fieldsWithResourceId] counts the text fields of a window with a view id in a read,
+ * those it does not show too.
+ */
 @RunWith(AndroidJUnit4::class)
 class ResourceIdOfTest {
     @Test
@@ -32,5 +36,54 @@ class ResourceIdOfTest {
             assertNull("not a snapshot of the port", port.resourceIdOf(SnapshotId("s9"), field))
             search.viewIdResourceName = "$APP:id/query"
             assertEquals("as read, not as now", "search_src_text", port.resourceIdOf(screen.id, field))
+        }
+
+    @Test
+    fun theFieldsOfAViewIdAreCountedInTheirWindowShownOrNot() =
+        runTest {
+            val host = FakeHost()
+
+            fun field(
+                id: String,
+                top: Int,
+                shown: Boolean = true,
+            ) = node("android.widget.EditText", Rect(0, top, 1000, top + 100)) {
+                isEditable = true
+                isVisibleToUser = shown
+                viewIdResourceName = "$APP:id/$id"
+            }
+            val label =
+                node("android.widget.TextView", Rect(0, 700, 1000, 800)) {
+                    viewIdResourceName = "$APP:id/search_src_text"
+                    text = "Search"
+                }
+            val other =
+                node(
+                    "android.widget.FrameLayout",
+                    GEOMETRY.pixels,
+                    "com.example.other",
+                ).with(field("search_src_text", 100))
+            host.show(
+                field("search_src_text", 100),
+                field("search_src_text", 300, shown = false),
+                field("query", 500),
+                label,
+                extra = listOf(window(other, id = 2, layer = 0)),
+            )
+            val port = mainPort(host)
+            val screen = port.snapshot()
+
+            assertEquals(
+                1,
+                screen.elements.count {
+                    it.resourceId == "search_src_text" && it.window == 1 &&
+                        it.name == null
+                },
+            )
+            assertEquals("the one not shown too", 2, port.fieldsWithResourceId(screen.id, 1, "search_src_text"))
+            assertEquals("another view id", 1, port.fieldsWithResourceId(screen.id, 1, "query"))
+            assertEquals("another window", 1, port.fieldsWithResourceId(screen.id, 2, "search_src_text"))
+            assertEquals("no such window", 0, port.fieldsWithResourceId(screen.id, 3, "search_src_text"))
+            assertNull("not a snapshot of the port", port.fieldsWithResourceId(SnapshotId("s9"), 1, "query"))
         }
 }
