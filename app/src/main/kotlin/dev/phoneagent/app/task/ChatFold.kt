@@ -30,10 +30,12 @@ import dev.phoneagent.core.session.UserMessageKind
  * [this] after [record] was appended: the conversation, the steps ([stepped]) or the prompts it
  * changes. Every other record changes nothing the chat shows.
  *
- * A turn that ends FAILED right after a failed model request that nothing retried shows that
- * failure's kind ([ChatEntry.ModelFailed]); a turn that failed on anything else shows none. A log
- * repaired after the process died between a failed request and its retry reads the same way: the
- * repair's FAILED shows that request's kind.
+ * A turn that ends FAILED while a failed model request is pending (nothing retried or answered
+ * it) shows that failure's kind ([ChatEntry.ModelFailed]). That includes a turn that failed on
+ * something else between a failed request and its retry: the process died (the repair writes the
+ * FAILED), a `requestError` interceptor threw, or the log failed; that request did fail all the
+ * same. A turn that ends FAILED with no failed request pending (none was made, or its retry was
+ * already decided) shows none.
  */
 internal fun ChatState.folded(record: SessionRecord): ChatState =
     when (val event = record.event) {
