@@ -2,6 +2,7 @@ package dev.phoneagent.eval.device
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -52,6 +53,8 @@ class ProcessAdbTest {
             listOf(failure?.javaClass, failure?.message),
             "after $reads reads of the clock: $failure",
         )
+        assertEquals(READS_BEFORE_THE_JUMP + 1, reads, "clock reads through the process wait")
+        assertNull(failure?.cause, "the deadline ended the process wait")
     }
 
     @Test
