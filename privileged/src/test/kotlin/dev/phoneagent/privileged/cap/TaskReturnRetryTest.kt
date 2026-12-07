@@ -4,6 +4,7 @@ import android.app.TaskInfo
 import android.content.ComponentName
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,7 +14,8 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * A release that failed is retried: the tasks of a display waiting for cleanup still go back first,
- * and once every display is released, where tasks were seen is forgotten.
+ * and once every display is released, where tasks were seen is forgotten. Which tasks the agent
+ * started is forgotten by every releaseAll, a display waiting for cleanup or not.
  */
 @RunWith(RobolectricTestRunner::class)
 class TaskReturnRetryTest {
@@ -87,8 +89,30 @@ class TaskReturnRetryTest {
         assertEquals("forgotten once every display was released", emptyList<Pair<Int, Int>>(), atm.moved)
     }
 
+    @Test
+    fun aReleaseAllThatLeavesADisplayForCleanupStillForgetsWhichTasksTheAgentStarted() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        assertTrue("taken back while the session lasts", helper.core.moveTask(AGENTS, display))
+        assertTrue("handed to the user again", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        helper.releaseFails = true
+        helper.capabilities.releaseAll()
+        assertEquals("its release failed, so it waits for cleanup", listOf(display), helper.releaseAttempts)
+        helper.releaseFails = false
+        val next = helper.display()
+        atm.moved.clear()
+
+        val taken = helper.core.moveTask(AGENTS, next)
+
+        assertFalse("the task on the main screen is the user's now", taken)
+        assertEquals(emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
     private companion object {
         const val USERS = 40
+        const val AGENTS = 50
         val CLOCK = ComponentName("com.clock", "com.clock.Main")
+        val NEWS = ComponentName("com.news", "com.news.Main")
     }
 }

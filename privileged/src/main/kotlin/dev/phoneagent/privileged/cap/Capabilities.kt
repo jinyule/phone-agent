@@ -341,6 +341,9 @@ internal class AndroidCapabilities(
             "tasks forgotten" to {
                 // A display whose release failed waits for the next releaseAll, which still returns its tasks.
                 if (virtualDisplays.held.isEmpty()) origins.clear()
+                // Cleared even then: ownership only decides whether moveTask refuses, and what goes back
+                // is decided by origins alone. Kept, it would let the next session move a task handed
+                // to the user off the main screen.
                 ownership.clear()
             },
         )
