@@ -146,7 +146,7 @@ internal class AndroidCapabilities(
     private val bridge = platform.bridge
     private val virtualDisplays = VirtualDisplays(bridge, platform.sdkInt, releaseDisplay = platform.releaseDisplay)
     private val origins = TaskOrigins { virtualDisplays.held }
-    private val taskTable = TaskTable(bridge, platform.commands, origins::saw)
+    private val taskTable = TaskTable(bridge, platform.commands, origins::beginRead)
     private val ownership = TaskOwnership()
     private val injector = InputInjector(bridge, virtualDisplays)
     private val launcher = Launcher(platform, context, app, virtualDisplays, taskTable, ownership)
@@ -265,6 +265,8 @@ internal class AndroidCapabilities(
                 Log.e(TAG, "moveTask failed", e)
                 null
             }
+        // As they were at the read: a display released during the move still counts as the agent's.
+        val agentDisplays = virtualDisplays.held
         val refusal =
             if (rows == null) {
                 "the task list is unreadable"
@@ -277,10 +279,10 @@ internal class AndroidCapabilities(
         } else {
             // A task handed to the user stays ours, so it can be taken back.
             ownership.remember(taskId)
-            val from = rows?.firstOrNull { it.taskId == taskId }?.displayId
+            val fromOutside = rows?.firstOrNull { it.taskId == taskId }?.displayId !in agentDisplays
             taskTable.moveToDisplay(taskId, displayId).also { moved ->
                 // Brought onto an agent display from off them by the helper: the agent's, not the user's.
-                if (moved && displayId != TaskRow.MAIN_DISPLAY && from !in virtualDisplays.held) origins.forget(taskId)
+                if (moved && displayId != TaskRow.MAIN_DISPLAY && fromOutside) origins.forget(taskId)
             }
         }
     }

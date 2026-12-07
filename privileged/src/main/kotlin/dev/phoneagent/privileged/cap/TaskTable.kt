@@ -22,8 +22,11 @@ import java.lang.reflect.Field
 internal class TaskTable(
     private val bridge: SystemBridge,
     private val commands: CommandRunner = ShellCommands.runner,
-    /** Gets the rows of every read that did not fail, as [read] returns them, before its caller does. */
-    private val onRead: (List<TaskRow>) -> Unit = {},
+    /**
+     * Called as each read begins, before the list is taken; what it returns gets the rows of that
+     * read if it did not fail, as [read] returns them, before its caller does.
+     */
+    private val beginRead: () -> (List<TaskRow>) -> Unit = { {} },
 ) {
     private val fields by lazy { TaskFields(bridge.taskInfo) }
 
@@ -47,6 +50,7 @@ internal class TaskTable(
 
     /** Every task on every display ([rows]) from one read, and whether that read was cut. */
     fun read(): TaskRead {
+        val onRead = beginRead()
         val atm = bridge.activityTaskManager
         val withDisplay = atm.javaClass.methods.firstOrNull { it.name == "getTasks" && it.parameterTypes.size == 4 }
         val tasks =

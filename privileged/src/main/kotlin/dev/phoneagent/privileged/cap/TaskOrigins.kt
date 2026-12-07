@@ -17,22 +17,43 @@ internal class TaskOrigins(
     private val lock = Any()
     private val outside = mutableSetOf<Int>()
 
+    /** How many reads have begun; guarded by [lock]. */
+    private var reads = 0L
+
+    /** For each task [forget] was called on, how many reads had begun by then; guarded by [lock]. */
+    private val forgottenAt = mutableMapOf<Int, Long>()
+
     /**
-     * Records the tasks of [rows], one read of the list, that are not on an agent display. The
-     * agent's displays are read after the list, so a display created since then holds no task of it.
+     * Begins one read of the list; call it before the list is taken. Returns what records the rows
+     * of that read: the tasks that are not on an agent display. The agent's displays are read after
+     * the list, so a display created since then holds no task of it. A task [forget] was called on
+     * after the read began is not recorded from it: that list may show the task where it was before
+     * the helper moved it.
      */
-    fun saw(rows: List<TaskRow>) {
+    fun beginRead(): (List<TaskRow>) -> Unit {
+        val started = synchronized(lock) { ++reads }
+        return { rows -> saw(rows, started) }
+    }
+
+    private fun saw(
+        rows: List<TaskRow>,
+        started: Long,
+    ) {
         val agents = agentDisplays()
         val seen = rows.filter { it.displayId !in agents }.map { it.taskId }
-        synchronized(lock) { outside += seen }
+        synchronized(lock) { seen.filterTo(outside) { (forgottenAt[it] ?: 0L) < started } }
     }
 
     /**
      * Forgets [taskId]: the helper itself moved it onto an agent display from off them (a task handed
      * to the user and taken back, a spill brought back), so it is the agent's and goes with its display.
+     * A read that began before this does not record it again; one that begins after does.
      */
     fun forget(taskId: Int) {
-        synchronized(lock) { outside -= taskId }
+        synchronized(lock) {
+            outside -= taskId
+            forgottenAt[taskId] = reads
+        }
     }
 
     /**
@@ -40,7 +61,10 @@ internal class TaskOrigins(
      * cleanup, is released. While one is still held its tasks are kept for the next `releaseAll`.
      */
     fun clear() {
-        synchronized(lock) { outside.clear() }
+        synchronized(lock) {
+            outside.clear()
+            forgottenAt.clear()
+        }
     }
 
     /** Whether a read saw [taskId] off the agent's displays. */
