@@ -194,6 +194,29 @@ class TypeReadBackTest {
             assertTrue(lines.toString(), SHARED_BEFORE.containsMatchIn(readBack))
         }
 
+    @Test
+    fun theFieldUnderAnotherAppsPageIsNoReadBack() =
+        runTest(timeout = 10.seconds) {
+            val bench = TypeStepBench(this)
+            // The typing lands, then another app's page comes up over the search page, whose
+            // window and field are still there under it.
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    bench.searchField.text = "wifi"
+                    val other = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER_PKG).with(bench.otherField)
+                    bench.host.windows =
+                        mapOf(0 to listOf(window(other, id = 3, layer = 3)) + bench.host.windows.getValue(0))
+                }
+                true
+            }
+            val lines = bench.searchPageAfter(100)
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
+            assertTrue(lines.toString(), readBack.endsWith("; not the search page in window 2"))
+        }
+
     /** Window 2 of the search page showing [above] over [TypeStepBench.searchField]. */
     private fun TypeStepBench.showAboveTheField(
         above: AccessibilityNodeInfo,

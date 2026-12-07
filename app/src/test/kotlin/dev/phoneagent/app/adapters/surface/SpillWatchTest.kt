@@ -136,6 +136,27 @@ class SpillWatchTest {
         }
 
     @Test
+    fun aScreenReadAgainAfterTheMoveBackKeepsANoteThatIsNotAboutTheActionsReadBack() =
+        runTest {
+            comingUp(spill)
+            inner.clock = { testScheduler.currentTime }
+            val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
+            // A cold launch the helper did not confirm: a fact of the launch, not of its read back.
+            val notRestarted =
+                object : ScreenPort by inner {
+                    override suspend fun launch(target: LaunchTarget): ActionOutcome =
+                        inner.launch(target).copy(notes = setOf(OutcomeNote.NOT_RESTARTED))
+                }
+
+            val outcome =
+                SpillWatch(notRestarted, held, { host }, system, options).launch(LaunchTarget.App(MAIL, cold = true))
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(SnapshotId("r1"), outcome.after?.id)
+            assertEquals("read after the move back", setOf(OutcomeNote.NOT_RESTARTED), outcome.notes)
+        }
+
+    @Test
     fun anAppThatCameUpOnTheMainDisplayDuringAnActionIsMovedBackMutedAndTheScreenReadAgain() =
         runTest {
             comingUp(spill)
