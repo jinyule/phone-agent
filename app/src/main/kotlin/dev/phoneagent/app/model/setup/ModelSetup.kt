@@ -37,10 +37,10 @@ import java.util.UUID
  * model first: [ProviderProbe] for the OpenAI protocols, each model starting from the request
  * options the previous one passed with, and [AnthropicCheck] for Anthropic Messages, which
  * negotiates nothing and saves no request options. Only when all pass is
- * anything written, in this order: the new key, then the settings (atomically), then the keys
- * no saved provider uses any more, then the caller is told what was saved. A crash in between
- * leaves only keys nobody references, which the next successful load deletes
- * ([CredentialStore.retainOnly]). A failure writes nothing.
+ * anything written, in this order: the new key, then the settings (atomically), then the caller
+ * is told what was saved so it can prune unused keys and publish the settings. A crash in between
+ * may leave keys nobody references, which the next successful load deletes. A check failure
+ * writes nothing.
  *
  * The checks can be cancelled at any point and then write nothing. The writes cannot: once begun,
  * they run to the end, so what is on disk and what the caller publishes never disagree, and a
@@ -152,7 +152,6 @@ internal class ModelSetup(
                 }
 
                 else -> {
-                    credentials.retainOnly(settings.refs())
                     onSaved(settings)
                     SetupOutcome.Saved(settings, run.checks)
                 }

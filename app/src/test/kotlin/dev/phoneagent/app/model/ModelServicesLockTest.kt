@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -71,6 +73,42 @@ class ModelServicesLockTest {
                 ),
                 listOf(waited, services.credentials.status(ref), services.reload()),
             )
+        }
+
+    @Test
+    fun aTaskStartingAfterAQueuedResetCannotTakeTheSettingsBeingReplaced() =
+        runTest {
+            val services =
+                ModelServices(
+                    temp.newFolder("files"),
+                    temp.newFolder("no_backup"),
+                    SoftwareCipher(),
+                    io = StandardTestDispatcher(testScheduler),
+                )
+            val form =
+                ProviderForm
+                    .start(
+                        null,
+                    ).copy(baseUrl = provider.baseUrl, apiKey = OLD_KEY, mainModel = "main-model")
+            val old = (services.testAndSave(form) as SetupOutcome.Saved).settings.refs().single()
+            val live = checkNotNull(services.takeTaskSettings()?.key)
+            val hold = provider.holdTrials()
+            val saving = async { services.testAndSave(form.copy(apiKey = NEW_KEY)) }
+            hold.arrival.await()
+            val resetting = async(start = CoroutineStart.UNDISPATCHED) { services.reset() }
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { services.takeTaskSettings() }
+            try {
+                assertFalse("reset waits for the save", resetting.isCompleted)
+                assertFalse("opening waits for the reset", opening.isCompleted)
+            } finally {
+                hold.release()
+            }
+            val saved = (saving.await() as SetupOutcome.Saved).settings.refs().single()
+            assertEquals(emptySet<ResetLeftover>(), resetting.await().left)
+            assertNull(opening.await())
+            assertEquals(CredentialStatus.MISSING, services.credentials.status(old))
+            assertEquals(CredentialStatus.MISSING, services.credentials.status(saved))
+            live.release()
         }
 
     /** A [Mutex] that says when a [lock] call finds it held by someone else. */

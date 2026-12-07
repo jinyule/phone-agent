@@ -24,8 +24,11 @@ import dev.phoneagent.app.model.setup.keyInFields
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.ProviderId
 import dev.phoneagent.core.model.Credential
+import dev.phoneagent.core.model.ModelRole
+import dev.phoneagent.core.model.SecretRef
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,8 +45,9 @@ import java.io.IOException
  * Settings are in `filesDir`, keys in `noBackupFilesDir` (see [CredentialStore] for what happens
  * when settings arrive without their keys); ChatGPT sign-in records in a directory of their own
  * there ([chatGptVault]), sealed by `vaultCipher` (in the app, under a Keystore key of their own),
- * which nothing here deletes. Keys nobody references are deleted only after the settings loaded
- * successfully: while the file is broken, nothing is saved or deleted until an explicit [reset].
+ * which nothing here deletes. Keys neither the settings nor an open task references are deleted
+ * only with usable settings: while the file is broken, nothing is saved or deleted until an
+ * explicit [reset].
  * Settings in which a provider's readable key is part of its address, a header or a model name
  * ([keyInFields], as "test and save" checks a form) are broken too
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
@@ -51,8 +55,9 @@ import java.io.IOException
  *
  * [reload], [reset] and [testAndSave] hold one [lock] from start to end, the state they publish
  * included: a load can never delete a key that a save running beside it has just written, and
- * the UI and the debug injection cannot interleave saves. A save publishes its settings as part
- * of its writes ([ModelSetup]), so cancelling it never leaves [state] behind what is on disk.
+ * the UI and the debug injection cannot interleave saves. A task takes its snapshot and holds its
+ * key under the same lock. A save publishes its settings as part of its writes ([ModelSetup]), so
+ * cancelling it never leaves [state] behind what is on disk.
  *
  * Making it does no disk I/O, so view model factories may make it on the main thread: [filesDir]
  * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
@@ -87,24 +92,76 @@ internal class ModelServices(
     private val file = ModelSettingsFile(lazy { File(filesDir.value, ModelSettingsFile.NAME) })
     private val setup = ModelSetup(credentials, file, checks, io)
     private val current = MutableStateFlow<SettingsState>(SettingsState.Loading)
+    private val taskKeys = mutableSetOf<TaskKey>()
 
     /** The settings as last loaded or saved. */
     val state: StateFlow<SettingsState> = current.asStateFlow()
 
-    /** Reads the settings again, and on success deletes the keys they no longer use. */
+    /** Reads the settings again, and on success deletes keys neither they nor open tasks use. */
     suspend fun reload(): SettingsState = lock.withLock { load() }
 
     private suspend fun load(): SettingsState =
         withContext(io) {
-            val next =
-                when (val load = file.load()) {
-                    SettingsLoad.Empty -> ready(null)
-                    is SettingsLoad.Loaded -> ready(load.settings)
-                    is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
-                }
-            current.value = next
-            next
+            publish(read())
         }
+
+    private fun read(): SettingsState =
+        when (val load = file.load()) {
+            SettingsLoad.Empty -> ready(null)
+            is SettingsLoad.Loaded -> ready(load.settings)
+            is SettingsLoad.Broken -> SettingsState.Broken(load.problem)
+        }
+
+    private fun publish(next: SettingsState): SettingsState {
+        if (next is SettingsState.Ready) retainKeys(next.settings)
+        current.value = next
+        return next
+    }
+
+    /**
+     * The snapshot for a new task and a hold on its readable API key, if it uses one. The caller
+     * releases the hold if opening fails, or when the task can no longer be resumed.
+     */
+    suspend fun takeTaskSettings(): TaskModelSettings? =
+        lock.withLock {
+            val ready = (current.value.takeUnless { it == SettingsState.Loading } ?: load()) as? SettingsState.Ready
+            val settings = ready?.settings ?: return@withLock null
+            val provider = settings.binding(ModelRole.MAIN).provider
+            val apiKey =
+                settings.providers
+                    .first { it.profile.id == provider }
+                    .profile.credential as? Credential.ApiKey
+            val missing = apiKey != null && ready.keys[provider] != CredentialStatus.PRESENT
+            val held = apiKey?.takeUnless { missing }?.let { TaskKey(it.secretRef).also(taskKeys::add) }
+            TaskModelSettings(settings, missing, held)
+        }
+
+    /** The saved settings and the key (if any) reserved for their main model. */
+    data class TaskModelSettings(
+        val settings: ModelSettings,
+        val keyMissing: Boolean,
+        val key: TaskKey?,
+    )
+
+    /** One task's hold on [ref]. Taking it never copies the key itself. */
+    inner class TaskKey(
+        val ref: SecretRef,
+    ) {
+        /** Gives up this hold once, including when the task's start was cancelled. */
+        suspend fun release() {
+            withContext(NonCancellable) {
+                lock.withLock {
+                    if (!taskKeys.remove(this@TaskKey)) return@withLock
+                    val ready = current.value as? SettingsState.Ready ?: return@withLock
+                    withContext(io) { retainKeys(ready.settings) }
+                }
+            }
+        }
+    }
+
+    private fun retainKeys(settings: ModelSettings?) {
+        credentials.retainOnly(settings?.refs().orEmpty() + taskKeys.map { it.ref })
+    }
 
     /**
      * "Test and save" of [form] against the current settings (loaded first if they never were);
@@ -121,30 +178,32 @@ internal class ModelServices(
             val now = current.value.takeUnless { it == SettingsState.Loading } ?: load()
             if (now is SettingsState.Broken) return@withLock SetupOutcome.SettingsBroken
             setup.testAndSave(form, (now as? SettingsState.Ready)?.settings, onModel) { saved ->
-                current.value = ready(saved)
+                publish(ready(saved))
             }
         }
 
     /**
-     * Deletes the settings and every key, then loads (finding none): the only way out of broken
-     * settings. What could not be deleted is in [ResetResult.left]: a settings file that is still
-     * there (deleting it failed) loads as before, its keys kept; keys left behind are retried by
-     * the next load. ChatGPT sign-ins are not deleted here: [chatGptVault] keeps its records.
+     * Deletes the settings and every key, including ones held by open tasks: the only way out of
+     * broken settings. A settings file that could not be deleted loads as before, its keys kept.
+     * [ResetResult.left] reports what remains; the next load retries unused keys. ChatGPT sign-ins
+     * stay in [chatGptVault].
      */
     suspend fun reset(): ResetResult =
         lock.withLock {
-            val settingsGone = withContext(io) { deleted(file) }
-            val state = load()
-            val keysGone =
-                state !is SettingsState.Ready ||
-                    withContext(io) { credentials.retainOnly(state.settings?.refs().orEmpty()) }
-            ResetResult(
-                state,
-                setOfNotNull(
-                    ResetLeftover.SETTINGS.takeUnless { settingsGone },
-                    ResetLeftover.KEYS.takeUnless { keysGone },
-                ),
-            )
+            withContext(io + NonCancellable) {
+                val settingsGone = deleted(file)
+                if (settingsGone) taskKeys.clear()
+                val next = read()
+                val keysGone = next !is SettingsState.Ready || credentials.retainOnly(next.settings?.refs().orEmpty())
+                current.value = next
+                ResetResult(
+                    next,
+                    setOfNotNull(
+                        ResetLeftover.SETTINGS.takeUnless { settingsGone },
+                        ResetLeftover.KEYS.takeUnless { keysGone },
+                    ),
+                )
+            }
         }
 
     /** Whether [file] is gone after [ModelSettingsFile.reset]; one that cannot be deleted stays as it was. */
@@ -174,7 +233,6 @@ internal class ModelServices(
             }
             keys[provider.profile.id] = status
         }
-        credentials.retainOnly(settings?.refs().orEmpty())
         return SettingsState.Ready(settings, keys)
     }
 
