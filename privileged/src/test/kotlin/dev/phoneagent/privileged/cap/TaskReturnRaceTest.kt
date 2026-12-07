@@ -188,6 +188,41 @@ class TaskReturnRaceTest {
     }
 
     @Test
+    fun aReadBegunBeforeAReleaseAllRecordsNothingForTheDisplaysAfterIt() {
+        val first = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, first, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        var takenBack = false
+        var handedOutAgain = false
+        var summary = ""
+        var next = -1
+        // While a read that has its list (the task on the main screen) is not done: the task is taken
+        // back and handed out again, every display is released, a new one is made, and the system
+        // moves the task onto it with no read in between.
+        atm.afterRead = {
+            atm.afterRead = {}
+            // The read in flight has its own copy of the list, as a parcel is on a device.
+            atm.tasks[0] = CapabilityHarness.task(AGENTS, TaskRow.MAIN_DISPLAY, NEWS)
+            takenBack = helper.core.moveTask(AGENTS, first)
+            handedOutAgain = helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY)
+            summary = helper.capabilities.releaseAll()
+            next = helper.display()
+            systemMoves(AGENTS, next)
+        }
+        read()
+        assertTrue("taken back", takenBack)
+        assertTrue("handed out again", handedOutAgain)
+        assertTrue(summary, "displays released 1" in summary)
+        assertTrue("a new display: $next", next >= 0)
+        assertEquals(listOf(first), helper.releaseAttempts)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(next)
+
+        assertEquals("no read since the releaseAll saw it elsewhere", emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
+    @Test
     fun aReadDuringAReleaseThatFailsDoesNotMakeTheAgentsTaskTheUsers() {
         readDuringAFailedRelease { display -> helper.capabilities.displays.releaseDisplay(display) }
     }

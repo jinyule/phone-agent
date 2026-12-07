@@ -23,12 +23,15 @@ internal class TaskOrigins(
     /** For each task [forget] was called on, how many reads had begun by then; guarded by [lock]. */
     private val forgottenAt = mutableMapOf<Int, Long>()
 
+    /** How many reads had begun at the last [clear]; guarded by [lock]. */
+    private var clearedAt = 0L
+
     /**
      * Begins one read of the list; call it before the list is taken. Returns what records the rows
      * of that read: the tasks that are not on an agent display. The agent's displays are read after
      * the list, so a display created since then holds no task of it. A task [forget] was called on
      * after the read began is not recorded from it: that list may show the task where it was before
-     * the helper moved it.
+     * the helper moved it. Nothing is recorded from a read that began before a [clear].
      */
     fun beginRead(): (List<TaskRow>) -> Unit {
         val started = synchronized(lock) { ++reads }
@@ -41,7 +44,9 @@ internal class TaskOrigins(
     ) {
         val agents = agentDisplays()
         val seen = rows.filter { it.displayId !in agents }.map { it.taskId }
-        synchronized(lock) { seen.filterTo(outside) { (forgottenAt[it] ?: 0L) < started } }
+        synchronized(lock) {
+            if (started > clearedAt) seen.filterTo(outside) { (forgottenAt[it] ?: 0L) < started }
+        }
     }
 
     /**
@@ -58,12 +63,15 @@ internal class TaskOrigins(
 
     /**
      * Forgets every task; used by `releaseAll` once every agent display, including those waiting for
-     * cleanup, is released. While one is still held its tasks are kept for the next `releaseAll`.
+     * cleanup, is released. While one is still held its tasks are kept for the next `releaseAll`. A
+     * read that began before this records nothing, even when it is done after: its list may be from
+     * before a [forget] this also forgets.
      */
     fun clear() {
         synchronized(lock) {
             outside.clear()
             forgottenAt.clear()
+            clearedAt = reads
         }
     }
 
