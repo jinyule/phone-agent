@@ -26,8 +26,8 @@ private val ABOVE = Rect(0, 20, 1000, 90)
 /** How the read back fails with two fields of the typed one's view id. */
 private val FIELDS_TWO = Regex(" shows 2 text fields: none is e[0-9]+, 2 have view id search_src_text$")
 
-/** How the read back fails with one field, without a view id, under a new ref. */
-private val FIELDS_ONE = Regex(" shows 1 text fields: none is e[0-9]+, 0 have view id null$")
+/** How the read back fails for a field without a view id. */
+private const val NO_VIEW_ID = "; the field has no view id to confirm the read back"
 
 /** How the read back fails when the typed field's view id was another field's too before the typing. */
 private val SHARED_BEFORE = Regex(" view id search_src_text was on 2 text fields of window 2 before the typing$")
@@ -144,7 +144,7 @@ class TypeReadBackTest {
 
             val readBack = lines.single { it.startsWith("read back: ") }
             assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
-            assertTrue(lines.toString(), FIELDS_ONE.containsMatchIn(readBack))
+            assertTrue(lines.toString(), readBack.endsWith(NO_VIEW_ID))
             assertTrue(lines.toString(), lines[0].endsWith(" (view id null)"))
         }
 
