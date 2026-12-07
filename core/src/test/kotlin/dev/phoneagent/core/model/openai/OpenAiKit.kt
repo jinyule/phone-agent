@@ -34,6 +34,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -262,6 +263,24 @@ internal object Kit {
     }
 
     /**
+     * Answers every request from now on with a 404 at once, however many come. For a test that
+     * pins "no request is sent": a regression that sends one gets its answer and ends, so the
+     * test fails on its assertions instead of waiting for a reply that never comes.
+     */
+    fun MockWebServer.answerEveryRequestWith404() {
+        dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse
+                        .Builder()
+                        .code(HTTP_NOT_FOUND)
+                        .addHeader("Content-Type", "application/json")
+                        .body("{}")
+                        .build()
+            }
+    }
+
+    /**
      * The address every test server binds and every test client dials. Never `localhost`: OkHttp
      * tries `[::1]` first for it, and whatever listens there at the same port (an emulator's
      * ephemeral port) would get the request.
@@ -303,6 +322,7 @@ internal object Kit {
     private const val ACTUAL_DIR = "build/wire-actual"
     private const val BLOB_REF_LENGTH = 64
     private const val TAKE_TIMEOUT_S = 5L
+    private const val HTTP_NOT_FOUND = 404
 }
 
 /**

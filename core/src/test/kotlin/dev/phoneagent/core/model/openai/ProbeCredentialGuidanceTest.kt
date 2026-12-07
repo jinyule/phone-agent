@@ -2,6 +2,7 @@ package dev.phoneagent.core.model.openai
 
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.model.openai.Kit.answerEveryRequestWith404
 import dev.phoneagent.core.model.openai.Kit.base
 import dev.phoneagent.core.model.openai.Kit.enqueueError
 import dev.phoneagent.core.model.openai.Kit.enqueueSse
@@ -53,6 +54,8 @@ class ProbeCredentialGuidanceTest {
     fun `a candidate whose name holds the key, in full or in part, fails before any request`() =
         runTest {
             val names = listOf(Kit.FAKE_KEY, "model-${Kit.FAKE_KEY}", "${Kit.FAKE_KEY}-latest")
+            // Whatever a regression would send is answered at once: it fails on the assertions, not on a wait.
+            server.answerEveryRequestWith404()
             val failed =
                 names.associateWith { name ->
                     val result =
