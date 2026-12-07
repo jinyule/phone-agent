@@ -550,11 +550,13 @@ class AnthropicProbeTest {
     @Test
     fun `the recording resolver hands out what it gets and keeps each secret as sent`() =
         runTest {
-            val recording = RecordingCredentials(Keys("  spaced-key  ", null, ""))
+            val keys = Keys("  spaced-key  ", null, "")
+            val recording = RecordingCredentials(keys)
             assertEquals(SecretValue("  spaced-key  "), recording.secret(Kit.KEY, rejected = null))
             assertNull(recording.secret(Kit.KEY, rejected = SecretValue("spaced-key")))
             assertEquals(SecretValue(""), recording.secret(Kit.KEY, rejected = null))
             assertEquals(listOf("spaced-key"), recording.known())
+            assertEquals(listOf(null, SecretValue("spaced-key"), null), keys.asked.map { it.second })
         }
 
     @Test

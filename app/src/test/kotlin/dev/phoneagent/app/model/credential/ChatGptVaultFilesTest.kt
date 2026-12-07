@@ -3,7 +3,15 @@ package dev.phoneagent.app.model.credential
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.model.ModelServices
+import dev.phoneagent.app.model.ResetResult
+import dev.phoneagent.app.model.SettingsState
+import dev.phoneagent.app.model.settings.ModelSettings
+import dev.phoneagent.app.model.settings.ModelSettingsFile
+import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.core.model.SecretRef
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,6 +100,35 @@ class ChatGptVaultFilesTest {
                 .name
                 .matches(Regex("[0-9a-f]{64}\\.bin")),
         )
+    }
+
+    @Test
+    fun aResetAndTheLoadsAfterItKeepEveryRecord() {
+        // A ref whose file name has as many hex digits as an API key file's.
+        val longRef = SecretRef("chatgpt/0123456789abcdef01234567")
+        val orphan = SecretRef("api-key/test/0a1b2c3d")
+        val later = SecretRef("api-key/other/1")
+        val files = temp.newFolder("files")
+        val settingsFile = File(files, ModelSettingsFile.NAME)
+        val services = ModelServices(files, noBackup, cipher)
+        services.chatGptVault.store(longRef, record())
+        services.credentials.put(orphan, KEY)
+        settingsFile.writeText("{ not json")
+
+        val reset = runBlocking { services.reset() }
+        val afterReset = services.chatGptVault.refs()
+        settingsFile.writeText(Json.encodeToString(serializer<ModelSettings>(), SettingsFixtures.settings()))
+        services.credentials.put(later, KEY)
+        val reloaded = runBlocking { services.reload() }
+
+        assertEquals(
+            listOf<Any>(ResetResult(SettingsState.Ready(null, emptyMap()), emptySet()), CredentialStatus.MISSING),
+            listOf(reset, services.credentials.status(orphan)),
+        )
+        assertTrue("$reloaded", reloaded is SettingsState.Ready && reloaded.settings != null)
+        assertEquals(CredentialStatus.MISSING, services.credentials.status(later))
+        assertEquals(listOf(setOf(longRef), setOf(longRef)), listOf(afterReset, services.chatGptVault.refs()))
+        assertEquals(RECORD, loaded(longRef, services.chatGptVault))
     }
 
     @Test
