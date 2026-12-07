@@ -42,8 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Decorates the [port] of [held]'s display to move spills off the main display. It wraps [act],
- * [launch] and [snapshot] and delegates the other calls to [port]. The agent loop has no
- * interception point for this behavior. See `docs/design/phase1-architecture.md` §3.8.
+ * [launch] and [snapshot] and delegates the other calls to [port]. This is a port decorator,
+ * not one of the loop's interception points. See `docs/design/phase1-architecture.md` §3.8.
  *
  * Around each action: its start (`since`, [ScreenSystem.uptimeMs]) and the task then on top of the
  * main display (the helper's `watchMainScreen`, which keeps watching for
@@ -54,7 +54,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   page and the app it was started with are muted. They may differ if another app's page (such
  *   as a permission dialog) is on top. Just before each move, the watch reads the user's taps
  *   and the launches this app made for the user again. A task the user tapped since it came up,
- *   or one this app started for them, stays in place without a new mute and is reported as in use.
+ *   or one this app started for them, stays in place without a new mute and is reported as a
+ *   [SpillJudge.Verdict.InUse] is.
  *   The last one moved is waited for on top ([SurfaceConfig.takeBackWaitMs]), the display
  *   for its events to settle, and the screen is read again, at the detail of the action's `after`,
  *   as the outcome's `after`, without a diff: another app is on it now. Effect
@@ -72,9 +73,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * [SurfaceConfig.ownLaunchValidMs] of the start, and the next pages of that task while it stays on
  * top, whether or not a watch was open as it started.
  *
- * An action first opens its own watch. While the previous action's window is open, arrivals for
- * that window are judged again with the taps recorded since. A [snapshot] checks the previous
- * window too and opens no watch. Each arrival is judged once, by the watch whose
+ * Late arrivals: An action first opens its own watch. While the previous action's window is
+ * open, arrivals for that window are judged again with the taps recorded since. A [snapshot]
+ * checks the previous window too and opens no watch. Each arrival is judged once, by the watch whose
  * window it is in ([SpillLedger]): what comes up as the action starts is in one of the two. A
  * spill found then is moved back as above; the action is not done and gives
  * [ActionOutcome.Status.Failed] with effect SPILLED_BACK and the screen read again: it was planned
@@ -83,8 +84,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * the taps stay recorded to the dropped watch's end. A snapshot is simply of the screen after the
  * move.
  *
- * Handing an app to the user ends the last watch ([SpillLedger.clear]). No watch opens while
- * the app is with the user ([HeldDisplay.handed]). Apps opened on the main display during
+ * Handoffs: Handing an app to the user ends the last watch ([SpillLedger.clear]). No watch
+ * opens while the app is with the user ([HeldDisplay.handed]). Apps opened on the main display during
  * or at the end of that handoff do not count as spills.
  *
  * A helper call that is not answered ([HelperCallException]) is logged and leaves the outcome as

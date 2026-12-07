@@ -338,9 +338,9 @@ object AuthoredScenarios {
     private fun thinking(text: String) = block(ReasoningKind.ANTHROPIC_THINKING, "thinking", text, summary = text)
 
     /**
-     * The Anthropic path uses a 4096 output cap and HIGH reasoning. The model's `prepare` uses
-     * the Claude API's default server-side context management with the product's compaction
-     * instructions (see `docs/design/model-layer.md` §5). Guards:
+     * The main requests on the Anthropic path ask for a 4096 output cap and HIGH reasoning.
+     * The model's `prepare` uses the Claude API's default server-side context management with
+     * the product's compaction instructions (see `docs/design/model-layer.md` §5). Guards:
      * - thinking blocks sent back with their replies, and a compaction block kept in the history;
      * - a reply cut by a network failure mid-stream and retried in the same step: the prefix is
      *   UI-only and stays out of the retry;
@@ -484,7 +484,8 @@ object AuthoredScenarios {
     /**
      * 自主 (AUTONOMOUS), the loosest level. Deleting a cart item runs without confirmation
      * (DELETE). Paying still asks for confirmation with the amount (SPEND), gets approved, and
-     * runs after the re-read screen allows it.
+     * runs after the re-read screen allows it. Guards the DELETE and SPEND rows of the policy
+     * matrix at this level: a rule that asked before deleting here would fail it.
      */
     val CART_AUTONOMOUS: AuthoredScenario =
         AuthoredScenario(
@@ -612,8 +613,9 @@ object AuthoredScenarios {
     /**
      * The same session on the Anthropic path: PressurePrune writes the same compaction records,
      * and every request is the one before it with the new turn appended, without placeholders.
-     * The server trims old content (see `docs/design/model-layer.md` §5). At the replay layer,
-     * `deriveMessages` applies no compaction once the latest request header is Anthropic.
+     * The server trims old content (see `docs/design/model-layer.md` §5). Guards `AGENTS.md` §3
+     * iron rule 7 at the replay layer: `deriveMessages` applies no compaction once the latest
+     * request header is Anthropic.
      */
     val PRUNE_ANTHROPIC_APPEND_ONLY: AuthoredScenario =
         AuthoredScenario(
