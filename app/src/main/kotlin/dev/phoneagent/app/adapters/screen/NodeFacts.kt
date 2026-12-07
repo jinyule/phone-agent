@@ -199,10 +199,11 @@ internal object NodeText {
     }
 
     /**
-     * The name [node] has in its [ElementIdentity]: [nameOf] at any length, without the text of
-     * visible descendants a clickable container borrows (it changes as they scroll out of view;
-     * the container's row holds all of them). Only a text field's makes a blocking call, as
-     * [nameOf] does, after [going]; that name is the one [nameOf] gives.
+     * The name [node] has in its [ElementIdentity]. For any role but a text field, the label the
+     * node has itself, kept at any length, without the text of visible descendants a clickable
+     * container borrows (it changes as they scroll out of view; the container's row holds all of
+     * them). For a text field, the name it shows: [nameOf], trimmed and cut to [MAX_TEXT] as
+     * there, and the only one that makes a blocking call, as [nameOf] does, after [going].
      */
     fun identityNameOf(
         node: AccessibilityNodeInfo,

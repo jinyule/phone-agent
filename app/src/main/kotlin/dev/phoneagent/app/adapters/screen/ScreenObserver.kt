@@ -80,12 +80,16 @@ internal class ScreenObserver(
      * the descendants that name a clickable container without a label of its own) and of the
      * nodes labelling a text field ([ScreenReader.read]), each lookup of whether a class is an
      * activity, the lookup of the picker packages, asking whether the device is locked, and the
-     * request of that capture (whose answer is waited for in a suspension). Three of these steps
-     * make more than one call in a row, without a check between them: the query of the nodes
-     * labelling a text field, on API 36 (the system queries each of them in that one call), the
-     * picker lookup, the first time it is made (it resolves several intents), and asking whether
-     * the device is locked (the keyguard, then the power manager). A call it is blocked in is not
-     * ended: it stops at the next check once that call returns.
+     * request of that capture (whose answer is waited for in a suspension). So a check comes
+     * before each call this app makes into the platform, but for two steps that make more than one
+     * in a row, without a check between them: the picker lookup, the first time it is made (it
+     * resolves several intents), and asking whether the device is locked (the keyguard, then the
+     * power manager). One call of the platform's API may also make more than one request of the
+     * system inside the framework, where this app cannot check between them: on API 36, the query
+     * of the nodes labelling a text field queries each of them; the query of a child that is the
+     * root of an embedded view hierarchy (a leashed child, such as what a SurfaceView embeds) asks
+     * for that hierarchy's window, then, unless the node is cached, for the node. A call it is
+     * blocked in is not ended: it stops at the next check once that call returns.
      */
     suspend fun capture(
         host: ScreenHost,

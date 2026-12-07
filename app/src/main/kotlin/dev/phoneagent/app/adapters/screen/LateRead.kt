@@ -26,11 +26,12 @@ import kotlin.time.TimeMark
  * however it ended (it returned or threw, or was cancelled, before it ran too); while it is taken,
  * no other read is started ([unavailable]). A read given up is cancelled and what it found is
  * dropped. Cancelling does not end a blocking call: once cancelled, the read makes no more
- * blocking calls but those of the step it is in ([ScreenObserver.capture] checks between its
- * steps, each one call but for three: the labels of a text field and two lookups of the
- * system), so it ends once the call it is blocked in returns, and gives its place back then.
- * Until then, no other read is started, and
- * the read may go on using the accessibility connection alongside the port's next reads: the
+ * blocking calls but those of the step it is in ([ScreenObserver.capture] checks before each
+ * call it makes into the platform, but for two lookups of the system that make a few in a row;
+ * and one call may make more than one request of the system inside the framework, as the query
+ * of a text field's labels on API 36 does), so it ends once the call it is blocked in returns,
+ * and gives its place back then. Until then, no other read is started, and the read may go on
+ * using the accessibility connection alongside the port's next reads: the
  * framework's node cache is locked for each use but not kept fresh, so a node that blocked
  * query brings back late may be cached after a newer read or an event that cleared it.
  *
@@ -210,7 +211,9 @@ internal suspend fun lateRead(
  * the port's refs count it all the same, so the next screen's refs carry over from its tree, and
  * screens after it give and show refs as usual. A diff against it is never shown: the agent's
  * record of the screens (`dev.phoneagent.core.agent.RecordingScreen`) drops a diff whose base is
- * not the latest screen the model saw, so the model gets the next screen whole. Registering
+ * not the latest screen the model saw. So an action that names no screen, and a read of the
+ * screen, give the model the next screen whole; an action on the latest screen the model saw
+ * gives the diff against that screen, as usual. Registering
  * makes no blocking call and does not suspend; it is work for the processor alone, with no bound
  * of its own on how long it takes (that is up to the scheduling and the size of the read), and it
  * may end the action that long after [left]. The deadline is checked to leave 5 s of the tool's
