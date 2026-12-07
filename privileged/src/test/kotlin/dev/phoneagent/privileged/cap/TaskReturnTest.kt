@@ -4,6 +4,7 @@ import android.app.TaskInfo
 import android.content.ComponentName
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -164,6 +165,54 @@ class TaskReturnTest {
         assertEquals(listOf(display), helper.releaseAttempts)
         assertTrue(logged("tasks of display $display not returned"))
         assertTrue(logged("the task list is unreadable"))
+    }
+
+    @Test
+    fun aTaskTheHelperTookBackOntoTheDisplayGoesWithIt() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        read()
+        assertTrue("taken back", helper.core.moveTask(AGENTS, display))
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals("the agent's own task is not the user's", emptyList<Pair<Int, Int>>(), atm.moved)
+    }
+
+    @Test
+    fun aTakeBackThatFailsLeavesTheTaskKnownAsSeenElsewhere() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        assertTrue("handed to the user", helper.core.moveTask(AGENTS, TaskRow.MAIN_DISPLAY))
+        read()
+        atm.onMove = { taskId, _ -> error("task $taskId cannot move now") }
+        helper.commands.answer = { CommandResult(1, "Error: no such task") }
+        assertFalse("not taken back", helper.core.moveTask(AGENTS, display))
+        atm.onMove = { _, _ -> }
+        systemMoves(AGENTS, display)
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(display)
+
+        assertEquals(listOf(AGENTS to TaskRow.MAIN_DISPLAY), atm.moved)
+    }
+
+    @Test
+    fun aTaskMovedBetweenTheAgentsDisplaysStaysKnownAsSeenElsewhere() {
+        val display = helper.display()
+        val other = helper.display()
+        atm.tasks += CapabilityHarness.task(USERS, TaskRow.MAIN_DISPLAY, CLOCK)
+        read()
+        systemMoves(USERS, display)
+        assertTrue("moved on the same display", helper.core.moveTask(USERS, display))
+        assertTrue("moved to the other display", helper.core.moveTask(USERS, other))
+        atm.moved.clear()
+
+        helper.core.releaseDisplay(other)
+
+        assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
     }
 
     private fun logged(text: String): Boolean = ShadowLog.getLogsForTag("PhoneAgentHelper").any { text in it.msg }

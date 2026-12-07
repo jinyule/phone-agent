@@ -27,6 +27,14 @@ internal class TaskOrigins(
         synchronized(lock) { outside += seen }
     }
 
+    /**
+     * Forgets [taskId]: the helper itself moved it onto an agent display from off them (a task handed
+     * to the user and taken back, a spill brought back), so it is the agent's and goes with its display.
+     */
+    fun forget(taskId: Int) {
+        synchronized(lock) { outside -= taskId }
+    }
+
     /** Whether a read saw [taskId] off the agent's displays. */
     fun cameFromElsewhere(taskId: Int): Boolean = synchronized(lock) { taskId in outside }
 }

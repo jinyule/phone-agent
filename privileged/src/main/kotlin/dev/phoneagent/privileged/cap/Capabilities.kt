@@ -255,12 +255,18 @@ internal class AndroidCapabilities(
         taskId: Int,
         displayId: Int,
     ): Boolean {
-        val refusal =
+        val rows =
             try {
-                ownership.refuse(taskId, displayId, taskTable.rows(), virtualDisplays.ids(), watch.spilled())
+                taskTable.rows()
             } catch (e: CapabilityUnavailable) {
                 Log.e(TAG, "moveTask failed", e)
+                null
+            }
+        val refusal =
+            if (rows == null) {
                 "the task list is unreadable"
+            } else {
+                ownership.refuse(taskId, displayId, rows, virtualDisplays.ids(), watch.spilled())
             }
         return if (refusal != null) {
             Log.w(TAG, "moveTask refused: $refusal")
@@ -268,7 +274,11 @@ internal class AndroidCapabilities(
         } else {
             // A task handed to the user stays ours, so it can be taken back.
             ownership.remember(taskId)
-            taskTable.moveToDisplay(taskId, displayId)
+            val from = rows?.firstOrNull { it.taskId == taskId }?.displayId
+            taskTable.moveToDisplay(taskId, displayId).also { moved ->
+                // Brought onto an agent display from off them by the helper: the agent's, not the user's.
+                if (moved && displayId != TaskRow.MAIN_DISPLAY && from !in virtualDisplays.held) origins.forget(taskId)
+            }
         }
     }
 
