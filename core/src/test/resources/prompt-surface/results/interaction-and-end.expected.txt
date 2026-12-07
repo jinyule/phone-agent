@@ -9,7 +9,7 @@
 =====
 
 --- part 1: text ---
-切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先用 phone_observe 重读一次。若已等过且这次仍没有可读窗口，调用 end_not_done，cause 用 blocked，summary 说明卡在哪里。
+切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先用 phone_observe 重读一次。若已等过且这次仍没有可读窗口，调用 end_not_done（cause 用 blocked，summary 说明卡在哪、用户可以怎么办）。
 
 =====
 

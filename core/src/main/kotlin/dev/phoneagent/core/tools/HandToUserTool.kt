@@ -74,7 +74,7 @@ internal class HandToUserTool(
             HandoffResult.DECLINED -> {
                 ToolResult.failure(
                     ToolStatus.ERROR,
-                    "用户没有处理就把任务交回来了。不要绕过这一步：问用户怎么办（ask_user），或者 end_not_done(cause=blocked)。",
+                    "用户没有处理就把任务交回来了。不要绕过这一步：问用户怎么办（ask_user），或者 ${ToolResults.END_BLOCKED}。",
                 )
             }
 
@@ -83,7 +83,7 @@ internal class HandToUserTool(
             }
 
             HandoffResult.UNAVAILABLE -> {
-                ToolResult.failure(ToolStatus.ERROR, "现在没有人能接手（无人值守的任务）。这一步只能用户来做：end_not_done(cause=blocked)。")
+                ToolResult.failure(ToolStatus.ERROR, "现在没有人能接手（无人值守的任务）。这一步只能用户来做：${ToolResults.END_BLOCKED}。")
             }
 
             // Nothing moved (SurfaceManager.handToUser): the app is where it was. On a page with no
@@ -93,7 +93,7 @@ internal class HandToUserTool(
                 ToolResult.failure(
                     ToolStatus.ERROR,
                     "切换屏幕失败：没能把 App 交到用户手上，用户没有接手。先用 phone_observe 重读一次。" +
-                        "若已等过且这次仍没有可读窗口，调用 end_not_done，cause 用 blocked，summary 说明卡在哪里。",
+                        "若已等过且这次仍没有可读窗口，调用 ${ToolResults.END_BLOCKED}。",
                 )
             }
 
