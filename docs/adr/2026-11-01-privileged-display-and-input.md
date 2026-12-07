@@ -2,8 +2,9 @@
 
 - 日期：2026-11-01
 - 状态：提议
-- 修订：2026-11-13。按 `docs/design/phase1-architecture.md` §3.3 核对了后台屏的触摸路径，并在决定 1
-  记录了 HOME 的英文拒绝原因。
+- 修订：2026-11-13。改写 Alternatives considered 中“用 UiAutomation 或无障碍手势注入”一条。
+  原文称后台屏上无障碍手势和助手注入并存。按 `docs/design/phase1-architecture.md` §3.3，修订后明确
+  后台屏上不用无障碍手势。决定 1 补上了 HOME 拒绝原因的英文原文。
 
 ## 背景
 
@@ -49,7 +50,7 @@
    - 只支持主用户：`userId` 必须是助手自己的用户或 `USER_CURRENT`，`USER_CURRENT` 按助手自己的用户处理（协议 6 起）。分身和工作资料留到以后。
    - `injectKey` 只放行导航和编辑键（`PressKeys`）。音量、电源、Home、最近任务、助手、相机、媒体键作用于整机而不是 agent 的屏，一律拒绝。
      `phone_key` 的 schema 仍然有 `home`（`docs/design/phase1-architecture.md` §5）：
-     主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort直接返回 Failed，不调用
+     主屏模式下由无障碍的 `performGlobalAction` 实现；后台屏上由 ScreenPort 直接返回 Failed，不调用
      `injectKey`。原因和别的端口原因一样是英文："there is no home screen on the background display;
      use phone_launch to switch apps"（意思是后台屏上没有桌面，请用 phone_launch 切换 App）。
    - `injectStroke` 校验点数（≤1024）、时间从 0 开始且单调不减、总时长 ≤10 秒、每个点都在本屏尺寸内。

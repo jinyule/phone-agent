@@ -5,7 +5,7 @@
 
 ## 背景
 
-`core.adb`只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
+`core.adb` 只提供协议：配对、连接、跑固定命令。App 侧要补上这几件事：
 
 - 平台 TLS exporter；
 - 身份私钥的存储；
@@ -56,7 +56,8 @@
    - 启动时已经是 NeedsLaunch（过期助手在监听者挂上之前就被拒了），就立即拉起，不等。
 6. **拉起命令和 `scripts/start-helper.sh` 同形**：`read n; (echo "$n" | CLASSPATH=… setsid app_process … &); sleep 1`。stdin 是口令加 `\n`；`exec:` 下 stdin 不会关闭，`read` 要靠这个 `\n` 才能返回。口令在发命令之前才申请（`issueLaunchNonce`），所以不会出现在命令行和日志里。命令的输出也不进日志：冒充 adbd 的一方可以把 stdin 原样回显，所以 `CommandFailed` 只留退出码、失败类型和输出的长度，`LaunchOutcome` 的 `toString`（自动拉起按它记日志）里没有原始输出。
 7. **在 Conscrypt 上靠 BoringSSL 的原因认出对端 alert**（core 改动）：
-   - 实测未配对的 key 收到的是 `SSLProtocolException`，消息里带着 `SSLV3_ALERT_CERTIFICATE_UNKNOWN`，而 A 段只看类型，会把它误判成 TLS；
+   - 实测未配对的 key 收到的是 `SSLProtocolException`，消息里带着
+     `SSLV3_ALERT_CERTIFICATE_UNKNOWN`，而 `core.adb` 原来只看类型，会把它误判成 TLS；
    - 现在，消息里报的是对端 alert 的 `SSLProtocolException`，不再算我们自己的错误，在可能是拒绝的阶段归为 UNAUTHORIZED。JDK 收到的 alert 也按同一规则认，具体写法见 phase1 §7.1；
    - BoringSSL 把收到的 alert 记成原因码 1000 + alert 编号：有名字的写成 `SSLV3_*` / `TLSV1_*`（Android 12 起都带 `ALERT_`；Android 11 的表里 1110–1116 没有 `ALERT_`，例如 `TLSV1_CERTIFICATE_REQUIRED`），没有名字的写成 `reason(1NNN)`。它自己发现的错误都有自己的名字，没有以这两个前缀开头的（例如 `DECRYPTION_FAILED_OR_BAD_RECORD_MAC`、`BAD_ALERT`），仍然算 TLS。不按原因码的数值判断，因为它自己的原因也有 1000 以上的（1122 `PAKE_AND_KEY_SHARE_NOT_ALLOWED`）。
 8. **扫描范围**：App 读不到 `/proc/sys/net/ipv4/ip_local_port_range`（Android 16 上是 EACCES），就退回 `LocalPortScan.FALLBACK_RANGE`（30000..65535），覆盖 Linux 默认的 32768..60999。`ownPorts` 现在为空：App 还没监听任何端口；ToolServer（phase1 §8）落地时要把自己的端口加进去。扫描只由 `loopbackScan` 构造，`BuiltinAdb` 和 debug 自检的 scan 场景用的是同一个。
@@ -80,7 +81,7 @@
   - 所以不选。
 - **用 androidx.security 的 EncryptedFile**：要新增依赖，而且这个库已经弃用；自己用 Keystore 加 GCM 只要几十行。不选。
 - **改 `onLaunchNeeded`，在回调里直接拉起**：这个回调在 HelperClient 的锁里执行，等交接会死锁；
-  改成监听者，就不用改 交接接口。不选。
+  改成监听者，就不用改交接接口。不选。
 - **进程启动时立即拉起**：每次重启都会让新旧两个助手同时交接，两次交接并发就会成为常态，触发
   `docs/adr/2026-11-01-privileged-handoff.md` 决定 3 的口令窗口。不选。
 - **失败后自动重试，或者盯着无线调试开关拉起**：

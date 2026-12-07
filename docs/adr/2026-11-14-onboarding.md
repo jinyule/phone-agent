@@ -26,8 +26,8 @@ App 拿到 WRITE_SECURE_SETTINGS 以后，自己就能改安全设置：
 - 进程里哪些代码能改。
 
 另外，`docs/design/phase1-architecture.md` §1 决策 D3 原本写着"已装 Shizuku 的用户可选 Shizuku"。
-按公钥钉住 adbd（TOFU）的取舍见 `docs/adr/2026-11-03-adb-trust-model.md` 决定 3 和 Alternatives
-considered。
+按公钥钉住 adbd（TOFU）的取舍见 `docs/adr/2026-11-03-adb-trust-model.md` 决定 1，
+以及其中 Alternatives considered 的 TOFU 一条。
 
 设置向导分为三部分：
 
@@ -62,7 +62,14 @@ considered。
      - 没有定时重试。
 3. **写安全设置只允许在 `app.setup` 包里。**
    - 门禁是编译后的 class 检查：`verify<Variant>SettingsWriters`（在 `check` 里）读 App 每个 variant 编出来的 class，以及链进 App 的项目模块（`:core`、`:privileged`）的 class，看常量池里的方法引用（Methodref、InterfaceMethodref）。指向下面方法表任何一项的就拒绝；经扫描范围里的子类去调，也按父类算。只放过 App 自己的 `AndroidSecureSettings`，以及 SourceFile 和它相同的 `$` 类（嵌套类、合成类）：`$` 类的 SourceFile 属性要和 `AndroidSecureSettings` 本身的相同，拿不到 SourceFile 就不放过。`AndroidSecureSettings` 本身只按类名认，App 里同名的类只能有一个。同一个包里的其他类、别的包里同名的类、别的文件用 `@file:JvmName` 或反引号名字取的 `AndroidSecureSettings$…`、Java 写的 `AndroidSecureSettings$…`，以及链进来的模块里的任何类（不管声明的是哪个包），都不放过。第三方库不扫。Java 源文件、`@Suppress` 都绕不过它。
-   - detekt 的 ForbiddenMethodCall（`secureSettings`）用同一张方法表，是写代码时的早提示；build-logic 的测试断言两份一致。`@Suppress` 只压得住 detekt，压不住门禁。方法表：`Settings` 上全部公开的静态写入口：`Settings.Secure.put*`、`Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、`Settings.Secure.setLocationProviderEnabled`；只对 `app.setup` 里写设置的那一个文件 `SecureSettings.kt`（`AndroidSecureSettings`）放开（B 段加，带 canary）。`app.setup` 的其他文件也不能直接写，要经过 `SecureSettings`。
+   - detekt 的 ForbiddenMethodCall（`secureSettings`）用同一张方法表，是写代码时的早提示；
+     build-logic 的测试断言两份一致。`@Suppress` 只压得住 detekt，压不住门禁。
+     方法表包括 `Settings` 上全部公开的静态写入口：`Settings.Secure.put*`、
+     `Settings.Global.put*`、`Settings.System.put*`、`Settings.System.putConfiguration`，
+     以及已废弃的 `Settings.System.setShowGTalkServiceStatus`、
+     `Settings.Secure.setLocationProviderEnabled`。只有写设置的 `SecureSettings.kt`
+     （`AndroidSecureSettings`）放开，有 canary 覆盖。`app.setup` 的其他文件也不能直接写，
+     要经过 `SecureSettings`。
      - `Settings.System` 也禁：App 拿到 WRITE_SECURE_SETTINGS 以后，写 system 表不用再另外授权；App 自己用不到它。
      - 三张表共同的父类 `Settings.NameValueTable` 有一个 protected 的静态 `putString`，按 URI 写任何一张表，子类里就能调到，一起禁掉。它只属于设置，按名字禁不会误伤别的 provider。
    - 设置 provider 自己的 `call` 也禁掉，`ContentResolver.call` 和 `ContentProviderClient.call` 都禁，不分 authority。canary 对每个方法各有一个反例，删掉任何一条映射，`verifyDetektCanary` 都会失败。

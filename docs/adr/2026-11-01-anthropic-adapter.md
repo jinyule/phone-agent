@@ -7,7 +7,7 @@
 
 `docs/design/model-layer.md` §3.3 原计划用官方 SDK `com.anthropic:anthropic-java` 实现 Anthropic 适配器，并要求 M1 先做 Android spike：minSdk 30 能不能跑、APK 增加多少、R8 是否兼容；不过关就改用 OkHttp 直接实现，并记 ADR。
 
-除了 spike 的三项，适配器还须满足这些约束：
+除了 spike 的三项，适配器还须满足这些硬约束：
 
 - **每次尝试只发一个 HTTP 请求**。重试归主循环（phase1 §3.7），适配器和 HTTP 客户端都不能自己重发、跟随重定向或做认证 follow-up。
 - **线路设置只从 `request.wire` 快照读**。请求体是"日志 + 快照"的纯函数，要能做逐字节金样（AGENTS.md §3 铁律 1）。

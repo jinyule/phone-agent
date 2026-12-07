@@ -75,7 +75,7 @@ phase1-architecture §2.2 / §3.5 和 engineering-baseline §6 定了特权助�
    拒绝，不动口令；为此 App 一直持有这个助手的 Binder，直到它死掉，因为同一个远端 Binder
    只有在代理对象一直被持有时才会以同一个对象到达。状态监听者和 `onLaunchNeeded`
    可能在这把锁里运行，不能同步等待另一次交接：在别的线程上等会死锁，在自己线程上发起会抛
-   `IllegalStateException`。内置 ADB要异步拉起助手。
+   `IllegalStateException`。内置 ADB 要异步拉起助手。
 
 4. **三种一次性口令**，都是 32 字节随机数的十六进制，比较时用常量时间：
    - **启动口令**：App 自己拉起助手时签发，30 秒有效；
@@ -150,7 +150,7 @@ phase1-architecture §2.2 / §3.5 和 engineering-baseline §6 定了特权助�
   - 让新助手去杀旧助手，前提是新助手已经跑起来，而且被杀的旧助手来不及释放虚拟屏和静音。
   - 通过 Binder 让旧助手 `shutdown()`，它可以先释放资源再退出。
 - **"未实现"用负数错误码或 `ServiceSpecificException` 表示**。
-  - 负数会和 各能力方法自己的错误返回值混在一起，`void` 和 `Bundle` 方法也没地方放错误码；
+  - 负数会和各能力方法自己的错误返回值混在一起，`void` 和 `Bundle` 方法也没地方放错误码；
   - `ServiceSpecificException` 不在公开 SDK 里，编译不过。
 - **App 死后立刻 `releaseAll`**。`docs/design/phase1-architecture.md` §2.2 要求先等一段时间，
   所以保留宽限期。代价见"后果"。
@@ -169,8 +169,8 @@ phase1-architecture §2.2 / §3.5 和 engineering-baseline §6 定了特权助�
 ## 后果
 
 - **shell 身份就是信任边界**。任何 shell 进程都能 `arm` 自己的口令，再交一个假助手给 App。但它本来就拥有 shell 的全部权限，伪装助手并不能多得到什么。真正要防的是非 shell 调用方（靠 uid 检查和 Provider 权限挡住），以及重复的或过期的助手（靠口令和版本检查挡住）。
-- 宽限期只是推迟释放：App 回来时也会先释放。如果 `SurfaceManager`需要让虚拟屏跨 App 重启存活（例如用
-  `VirtualDisplay.setSurface` 换成新的 Surface），要在新的协议版本里加一个显式的接管方法，并改
+- 宽限期只是推迟释放：App 回来时也会先释放。如果 `SurfaceManager` 需要让虚拟屏跨 App 重启存活
+  （例如用 `VirtualDisplay.setSurface` 换成新的 Surface），要在新的协议版本里加一个显式的接管方法，并改
   `Orphaned` 状态的语义。届时重新评估本条，连同决定 3 的已知缺口（Alternatives 的方案 (a)）。
 - 只支持主用户（uid 必须小于 100000）。工作资料和多用户以后再说。
 - API 30 上 `IContentProvider.call` 的参数和 31 以上不同，已按版本分开处理，但只在 API 36 模拟器上实测过。
