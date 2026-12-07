@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.NotificationIds
+import dev.phoneagent.app.R
 import dev.phoneagent.app.task.FakeExternal
 import dev.phoneagent.app.task.FakeTask
 import dev.phoneagent.app.task.RunStart
@@ -18,6 +19,8 @@ import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.session.RequestRetry
 import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.session.TurnEndReason
 import dev.phoneagent.core.session.TurnEnded
@@ -172,6 +175,28 @@ class TaskServiceRunTaskTest {
         service.get().onStartCommand(Intent(context, TaskService::class.java).setAction(TaskService.ACTION_STOP), 0, 2)
         idle()
         assertEquals("a stop from the service's notification stops nothing", emptyList<StopCause>(), computer.run.stops)
+        service.destroy()
+    }
+
+    @Test
+    fun whileTakingTheSlotBackThePhoneDoesNotShowTheComputersRetry() {
+        val service = serviceThatLetGo()
+        val call = runForTheComputer()
+        assertTrue(call.getCompleted() is RunStart.Started)
+        computer.run.phase.value = Phase.Running(1, 1)
+        computer.append(TurnStarted(1))
+        computer.append(command("open settings"))
+        computer.append(RequestRetry(2, 0, ModelErrorKind.NETWORK))
+        idle()
+
+        tasks.send("phone command")
+        idle()
+        assertEquals(TaskOrigin.RUN, tasks.view.value.origin)
+        assertTrue(tasks.view.value.retryingModel)
+        assertEquals(1, tasks.view.value.queued)
+        service.get().onStartCommand(Intent(context, TaskService::class.java), 0, 2)
+        idle()
+        assertEquals(context.getString(R.string.task_running), shownText())
         service.destroy()
     }
 
