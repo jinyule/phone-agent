@@ -313,10 +313,10 @@ class MessagesModelTest {
         }
 
     /**
-     * The collections a model is made from belong to the caller, who may edit them afterwards
-     * (fix-list r6, 16:2x): a snapshot given out before still completes, one request is sent, and it
-     * carries the snapshot's headers and effort. A header the adapter sets itself, added to the
-     * caller's map, would get a snapshot that shared the map refused before anything is sent.
+     * The collections a model is made from belong to the caller, who may edit them afterwards: a
+     * snapshot given out before still completes, one request is sent, and it carries the snapshot's
+     * headers and effort. A header the adapter sets itself, added to the caller's map, would get a
+     * snapshot that shared the map refused before anything is sent.
      */
     @Test
     fun `an earlier snapshot still completes after the caller edits the collections the model was made from`() =

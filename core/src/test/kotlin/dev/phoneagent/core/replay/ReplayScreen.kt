@@ -16,11 +16,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
 /**
- * The device of a replayed session (WP08 design §4), passed as `AgentSetup.screen`: each port call
- * takes the next step of the current call's queue ([DeviceScript]) and must be the call the
- * recording made there — same method, and for an action or launch the same action on the same
- * snapshot, or the same target. Then, after the step's delay in virtual time, it returns what was
- * recorded, throws what was recorded, or hangs until cancelled.
+ * The device of a replayed session, passed as `AgentSetup.screen`: each port call takes the next
+ * step of the current call's queue ([DeviceScript]) and must be the call the recording made there —
+ * same method, and for an action or launch the same action on the same snapshot, or the same
+ * target. Then, after the step's delay in virtual time, it returns what was recorded, throws what
+ * was recorded, or hangs until cancelled.
  *
  * Snapshots (and an outcome's `after`) get their fingerprint and quality from [analyzer], the
  * current one, so a change of the analysis shows in replay; diffs are given as recorded (they

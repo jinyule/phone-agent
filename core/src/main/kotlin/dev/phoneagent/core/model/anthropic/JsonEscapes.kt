@@ -5,7 +5,7 @@ package dev.phoneagent.core.model.anthropic
  * invalid still reach a step that decodes them as JSON (model-layer §2), so [EchoGuard] matches
  * them decoded. The result is only matched, never stored or shown.
  *
- * Same name, rules and test data as the OpenAI adapters' copy (WP03); keep them in step.
+ * Same name, rules and test data as the OpenAI adapters' copy; keep them in step.
  */
 internal object JsonEscapes {
     /**

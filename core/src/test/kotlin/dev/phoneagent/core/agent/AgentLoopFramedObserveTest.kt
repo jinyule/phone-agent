@@ -38,10 +38,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * `phone_observe` with a frame (policy-rules §6.4), with the WP05 rules and the phase-1 tools of a
- * model that reads images: the page shown is the screen read after the capture (S2), the frame
- * goes with it only when it fits, and the next call is judged on S2. What must not show is a
- * marker (`MARK…`), checked on the requests the model got.
+ * `phone_observe` with a frame (`docs/design/policy-rules.md` §6.4), with the product rules and the
+ * phase-1 tools of a model that reads images: the page shown is the screen read after the capture
+ * (S2), the frame goes with it only when it fits, and the next call is judged on S2. What must not
+ * show is a marker (`MARK…`), checked on the requests the model got.
  */
 class AgentLoopFramedObserveTest {
     private val rules = PolicyRules(setOf("dev.phoneagent"), setOf("PhoneAgent"))

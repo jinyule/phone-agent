@@ -25,12 +25,12 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * OkHttp quotes the server's bytes in the `IOException`s of a broken HTTP exchange, as text or in
- * hex (model-layer §2). WP04's raw socket repro found three ways a reply's content gets there; a
+ * hex (`docs/design/model-layer.md` §2). The tests cover three ways a reply's content gets there; a
  * loopback server answers with those bytes, the next line carrying the secret in the call
- * arguments, spelled four ways ([Spelling]), in each protocol's stream. The [ModelError.Network]
- * of a call names the failure by its type only, and neither it nor its cause chain holds a piece
- * of the secret, as text or in hex; nor does the [ProbeResult] of a "test and save" whose trial
- * call breaks the same way. Assertions never print the secret.
+ * arguments, spelled four ways ([Spelling]), in each protocol's stream. The [ModelError.Network] of
+ * a call names the failure by its type only, and neither it nor its cause chain holds a piece of
+ * the secret, as text or in hex; nor does the [ProbeResult] of a "test and save" whose trial call
+ * breaks the same way. Assertions never print the secret.
  */
 class RawSocketQuoteTest {
     /** A data line whose call arguments carry [spelling]. */

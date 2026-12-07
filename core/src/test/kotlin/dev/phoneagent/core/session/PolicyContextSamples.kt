@@ -20,9 +20,9 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Samples of the execution facts `PolicyContext` is derived from (its KDoc): small logs and the
- * `operatedPackages` and `outwardConfirmedPackages` a runtime derives once the log ends there.
- * WP02 derives both sets from every [cases] entry and compares; `PolicyContextSourcesTest` keeps
- * the samples consistent with the documented rules.
+ * `operatedPackages` and `outwardConfirmedPackages` a runtime derives once the log ends there. The
+ * runtime tests derive and compare both sets for every [cases] entry; `PolicyContextSourcesTest`
+ * keeps the samples consistent with the documented rules.
  */
 object PolicyContextSamples {
     /** One situation; the expected sets hold after the last record. */

@@ -333,7 +333,7 @@ class ProviderTextQuoteTest {
         const val INTERNAL = 500
         const val TEMPORARY_REDIRECT = 307
 
-        /** The fixed text for withheld provider text: the OpenAI adapters' (WP03), so both read alike. */
+        /** The fixed text for withheld provider text: the OpenAI adapters', so both read alike. */
         const val WITHHELD = "(not shown: it holds a credential)"
 
         /** The error object without a message, masked and written back. */

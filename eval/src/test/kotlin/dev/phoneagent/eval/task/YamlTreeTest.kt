@@ -96,8 +96,8 @@ class YamlTreeTest {
 
     @Test
     fun theSignOfAnIntegerIsNotOneOfItsDigits() {
-        // wp04's N4: the smallest Long has 19 digits after its sign; 20 after a sign are one too many.
-        // wp04's a-r6 N5: a plus sign is no digit either.
+        // The smallest Long has 19 digits after its sign; 20 after a sign are one too many. A plus
+        // sign is no digit either.
         assertEquals(
             listOf(
                 """{"a":-9223372036854775808}""",
@@ -349,9 +349,9 @@ class YamlTreeTest {
 
     @Test
     fun aLongLineCostsWhatItsCharactersCostOnShortLines() {
-        // wp08's probe (WP11 A r9 Q9): one line of 64 000 characters allocated some 12 times what the same
-        // characters on lines of 1 000 did, and the factor grew with the line. Bytes allocated by this thread
-        // do not depend on the load; each text is parsed first, so nothing is measured cold.
+        // One line of 64 000 characters allocated some 12 times what the same characters on lines
+        // of 1 000 did, and the factor grew with the line. Bytes allocated by this thread do not
+        // depend on the load; each text is parsed first, so nothing is measured cold.
         val x = "x".repeat(LONG_LINE)
         val shapes =
             mapOf(
@@ -515,9 +515,10 @@ class YamlTreeTest {
 
     @Test
     fun aCharacterTheReaderRefusesFailsAtItsPositionBeforeTheParserReadsTheText() {
-        // Codex's a-r10 S1 (WP11 r10 R1): since the reader takes the whole text at once (r9 Q9), a character it
-        // refuses anywhere failed with no position, ahead of a syntax error before it; U+FFFE and U+FFFF got past
-        // the check of the text. That check runs before the parser, so its failure comes first, at the character.
+        // Since the reader takes the whole text at once, a character it refuses anywhere failed
+        // with no position, ahead of a syntax error before it; U+FFFE and U+FFFF got past the check
+        // of the text. That check runs before the parser, so its failure comes first, at the
+        // character.
         val classes =
             mapOf(
                 "c0" to 0x0001,
@@ -531,7 +532,7 @@ class YamlTreeTest {
                 "u-fffe" to 0xFFFE,
                 "u-ffff" to 0xFFFF,
             )
-        // Codex's shapes: past a long comment, alone, after a syntax error and after a directive.
+        // Past a long comment, alone, after a syntax error and after a directive.
         val longComment = "#" + "x".repeat(2_048) + Char(0xFFFE) + "\n"
         val fffe = "character U+FFFE is not allowed"
         // Each cell: the text, then the failure it gives.
@@ -558,9 +559,9 @@ class YamlTreeTest {
 
     @Test
     fun everyCharacterTheReaderRefusesFailsAtItsPositionAfterASyntaxError() {
-        // WP11 r10 R1, against snakeyaml's own rule: whatever its reader refuses, the check of the text fails
-        // first, at the character, so no failure of the reader's, which has no position, is left. The reader
-        // refuses C0 but tab, LF and CR (29), C1 but U+0085 (31), the surrogates (2,048), U+FFFE and U+FFFF.
+        // Whatever its reader refuses, the check of the text fails first, at the character, so no
+        // failure of the reader's, which has no position, is left. The reader refuses C0 but tab,
+        // LF and CR (29), C1 but U+0085 (31), the surrogates (2,048), U+FFFE and U+FFFF.
         val refused = (0..Character.MAX_CODE_POINT).filterNot { StreamReader.isPrintable(it) }
         val text = { code: Int -> "a: b: c\n# ${String(Character.toChars(code))}\n" }
         val wrong =
@@ -613,7 +614,7 @@ class YamlTreeTest {
 
     @Test
     fun aFormatCharacterFailsAsTheByteOrderMarkDoesWhereItIsNotSeen() {
-        // wp04's a-r6 N1: a reader does not see these, so a file does not hold them.
+        // A reader does not see these, so a file does not hold them.
         val unseen =
             mapOf(
                 0x00AD to "U+00AD",

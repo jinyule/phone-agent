@@ -32,11 +32,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * The loop assembled as the app assembles it: the policy capability (WP05 [PolicyRules]: its
- * resolver and engine, the presenter's lexicon) and the phase-1 tools (WP06). A screen that cannot
- * be read leaves the policy no screen (phase1 §3.8), and the policy, not the runtime, refuses a
- * screen action then (`call.no_screen`): the device is not touched. Without that rule both runs
- * below would reach the device or the user again; the merge order (WP05 before WP02) rests on it.
+ * The loop assembled as the app assembles it: the policy capability ([PolicyRules]: its resolver
+ * and engine, the presenter's lexicon) and the phase-1 tools. A screen that cannot be read leaves
+ * the policy no screen (`docs/design/phase1-architecture.md` §3.8), and the policy, not the
+ * runtime, refuses a screen action then (`call.no_screen`): the device is not touched. Without that
+ * rule both runs below would reach the device or the user again.
  */
 class AgentLoopRealPolicyTest {
     private val c1 = ToolCallId("c1")

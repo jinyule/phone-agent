@@ -17,8 +17,8 @@ import okhttp3.Headers
  *
  * Fields named after wire fields use the adapter's own spelling (for example
  * `max_completion_tokens`); `null` means nothing is sent for it. The adapter produces the whole
- * snapshot in [ChatModel.prepare], by its own rules (WP03, WP04); [ProviderProfile.wire] fills the
- * part that comes from the profile.
+ * snapshot in [ChatModel.prepare], by its own rules; [ProviderProfile.wire] fills the part that
+ * comes from the profile.
  *
  * @property mappingVersion version of the adapter's mapping rules (neutral request plus this
  *   snapshot to wire bytes), >= 1. An adapter bumps it whenever the same inputs would produce

@@ -5,9 +5,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
 
 /**
- * Order labels and card words read the same on every platform (WP-ICU S1, N2, N4): lower case by
- * Locale.ROOT, ſ, ß and the Latin ligatures written out, case-sensitive ASCII regexes. Android
- * used to read them with ICU's case-insensitive matching and the JVM with ASCII case folding.
+ * Order labels and card words read the same on every platform: lower case by Locale.ROOT, ſ, ß and
+ * the Latin ligatures written out, case-sensitive ASCII regexes. Android used to read them with
+ * ICU's case-insensitive matching and the JVM with ASCII case folding.
  */
 class SensitiveNumbersLabelsTest {
     private fun mask(text: String) = SensitiveNumbers.mask(text)

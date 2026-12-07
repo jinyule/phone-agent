@@ -71,7 +71,7 @@ internal object Elements {
     ): Boolean = element.ref != target.ref && (target.window == null || element.window == target.window)
 }
 
-/** Which element a touch reaches, as the actuator (WP07) delivers taps. */
+/** Which element a touch reaches, as the actuator delivers taps. */
 internal object Tree {
     /** How many ancestors a tap by ref climbs to find the control that takes the click (as the actuator does). */
     private const val MAX_ANCESTORS = 8

@@ -51,7 +51,7 @@ class RedactorTest {
         assertEquals("*** ***", base.with("second-secret").text("first-secret second-secret"))
     }
 
-    /** The OpenAI adapters' cases (WP03), so the two copies of [Redactor.quote] are held to one rule. */
+    /** The OpenAI adapters' cases, so the two copies of [Redactor.quote] are held to one rule. */
     @Test
     fun `provider text is quoted masked, or not at all when an escape hides a credential`() {
         val slashed = "placeholder/with-slash-00001"

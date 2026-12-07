@@ -11,10 +11,10 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
 /**
- * Typed reads of tool arguments, by the rules the tools read them with (WP06 `ArgReader`,
- * policy-rules.md §7): JSON `null` counts as absent; numbers and booleans may come as strings;
- * refs are `@e5` or `e5` with surrounding blanks ignored. Every read returns `null` instead of
- * throwing.
+ * Typed reads of tool arguments, by the rules the tools read them with (`ArgReader`,
+ * `docs/design/policy-rules.md` §7): JSON `null` counts as absent; numbers and booleans may come as
+ * strings; refs are `@e5` or `e5` with surrounding blanks ignored. Every read returns `null`
+ * instead of throwing.
  */
 internal object Args {
     private val REF = Regex("[a-z]+[1-9][0-9]*")

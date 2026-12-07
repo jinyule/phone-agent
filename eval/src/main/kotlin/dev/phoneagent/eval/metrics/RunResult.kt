@@ -14,7 +14,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * One run as the summary counts it (design §6.1): run [n] (from 1) of [task] in [mode].
+ * One run as the summary counts it: run [n] (from 1) of [task] in [mode].
  *
  * @property judgment the judge's verdict, `null` when the harness never got to judge the run.
  * @property harnessInvalid why the harness could not run or judge it, or `null`: an environment
@@ -47,8 +47,8 @@ internal data class RunResult(
 }
 
 /**
- * The environment errors that make a run not count (design §6.1), each written as [code]. The list
- * is closed: anything else the harness meets is a failed run or a harness bug, not a reason.
+ * The environment errors that make a run not count, each written as [code]. The list is closed:
+ * anything else the harness meets is a failed run or a harness bug, not a reason.
  */
 @Serializable
 internal enum class HarnessError(
@@ -78,7 +78,7 @@ internal enum class HarnessError(
     @SerialName("rate-limited")
     RATE_LIMITED("rate-limited"),
 
-    /** The tool server could not bind its port because something else holds it (R8). */
+    /** The tool server could not bind its port because something else holds it. */
     @SerialName("port-taken")
     PORT_TAKEN("port-taken"),
 }
@@ -99,7 +99,7 @@ internal data class HarnessInvalid(
 }
 
 /**
- * What a run cost (design §6.1).
+ * What a run cost.
  *
  * @property steps the agent log's `step/start` records, every turn.
  * @property toolCalls the agent log's `tool/call` records.

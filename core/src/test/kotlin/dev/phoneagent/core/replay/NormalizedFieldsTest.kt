@@ -17,10 +17,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Lock (c) of the normalizer (WP08 design §6): every numeric and id field that the session log and
- * the requests file can hold has exactly one normalization class in
- * `replay/normalized-fields.txt`. A new field fails here until it is classified, so a new time or
- * id cannot slip into fixtures unnormalized, and a stale line fails too.
+ * Every numeric and id field that the session log and the requests file can hold has exactly one
+ * normalization class in `replay/normalized-fields.txt`. A new field fails here until it is
+ * classified, so a new time or id cannot slip into fixtures unnormalized, and a stale line fails
+ * too.
  */
 class NormalizedFieldsTest {
     private val actualFile: Path = Path.of("build/replay/normalized-fields.actual.txt")

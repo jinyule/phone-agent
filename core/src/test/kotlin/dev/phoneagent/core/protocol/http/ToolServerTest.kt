@@ -68,8 +68,8 @@ import kotlin.time.TimeSource
 import dev.phoneagent.core.policy.rules.Refusal as PolicyRefusal
 
 /**
- * The server on a real loopback socket, over the loop assembled as the app assembles it (WP05
- * rules, the phase-1 tools the computer is given, a scripted screen), in real time (design §9 B).
+ * The server on a real loopback socket, over the loop assembled as the app assembles it (the
+ * product rules, the phase-1 tools the computer is given, a scripted screen), in real time.
  */
 @Suppress("InjectDispatcher") // Real sockets: the loop and the clients need real threads.
 class ToolServerTest {

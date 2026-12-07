@@ -28,9 +28,9 @@ import kotlinx.serialization.json.put
 
 /**
  * Rule samples of the model view (`SessionEvent` KDoc, "Model view"): given these records, the
- * messages `deriveMessages` must return. WP02's `deriveMessages` tests run every [cases] entry:
- * for each [View], derive from the records with `seq <= afterSeq` and compare with [View.messages].
- * The run-rule samples (stop, resume, calls that need a result) are [RunRuleSamples], included.
+ * messages `deriveMessages` must return. The `deriveMessages` tests run every [cases] entry: for
+ * each [View], derive from the records with `seq <= afterSeq` and compare with [View.messages]. The
+ * run-rule samples (stop, resume, calls that need a result) are [RunRuleSamples], included.
  * `DeriveRuleSamplesTest` keeps the samples themselves consistent with the rules.
  */
 object DeriveRuleSamples : RuleSampleKit() {

@@ -20,9 +20,8 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * A replay must fail when the run and the recording part (WP08 design §10): each kind of
- * difference in its own test, on a copy of a committed fixture changed in one place, against the
- * unchanged copy as the control.
+ * A replay must fail when the run and the recording part: each kind of difference in its own test,
+ * on a copy of a committed fixture changed in one place, against the unchanged copy as the control.
  */
 class SessionReplayNegativeTest {
     @TempDir

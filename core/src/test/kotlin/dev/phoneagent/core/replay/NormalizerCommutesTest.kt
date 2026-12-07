@@ -20,12 +20,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertAll
 
 /**
- * Lock (a) of WP08 design §6: normalizing commutes with deriving the requests. Deriving them from
- * the log and normalizing the result gives, byte for byte, what normalizing the log first and
- * deriving from it gives. So normalized fixtures say what the raw session said to the model, and
- * replay can compare normalized requests. Checked on every committed session at its requests, and
- * on [SessionSamples] (compaction, reasoning drops, images, side requests, every screen event) at
- * every point, also with a key in its wire headers (N5).
+ * Normalizing commutes with deriving the requests. Deriving them from the log and normalizing the
+ * result gives, byte for byte, what normalizing the log first and deriving from it gives. So
+ * normalized fixtures say what the raw session said to the model, and replay can compare normalized
+ * requests. Checked on every committed session at its requests, and on [SessionSamples]
+ * (compaction, reasoning drops, images, side requests, every screen event) at every point, also
+ * with a key in its wire headers (N5).
  */
 class NormalizerCommutesTest {
     /** A committed fixture's session with ids no normalizer would choose, as a live recording has them. */
