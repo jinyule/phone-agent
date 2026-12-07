@@ -132,8 +132,9 @@ internal class LateSteps(
  * since [baseline], the late phase follows: it waits for a window to come up or change and for the
  * display to settle again ([LateSteps.awaitWindow]), then reads it again, all by [deadline]. The
  * second read's blocking calls are made in [reads], which the action stops waiting for at
- * [deadline]; it is registered ([LateSteps.register]) only once it is back by then, and then
- * always returned, so a read given up changes no snapshot, ref or secure mark.
+ * [deadline]; it is registered ([LateSteps.register]) only once it is back by then (checked again
+ * on [deadline] itself, whether or not the wait's timeout fired first), and then always returned,
+ * so a read given up changes no snapshot, ref or secure mark.
  *
  * Returns that second read, or the first when it showed a change, when no window came, when
  * [reads] cannot make one ([LateReads.unavailable]: there is then no wait), when what was left
@@ -158,7 +159,7 @@ internal suspend fun lateRead(
     val unavailable = reads.unavailable
     val skipped = unavailable != null || left < firstTook
     var windowCame = false
-    val second = if (skipped) null else secondRead(left, reads, steps) { windowCame = true }
+    val second = if (skipped) null else secondRead(left, deadline, reads, steps) { windowCame = true }
     val said =
         when {
             unavailable != null -> {
@@ -196,13 +197,16 @@ internal suspend fun lateRead(
 
 /**
  * The second read of [lateRead]: once a window came ([LateSteps.awaitWindow], which calls
- * [onWindow]) and the display settled, captured in [reads], all within [left]; `null` when no
- * window came or [left] ran out first. The one point where a second read is taken is the timeout
- * giving its capture back: that capture is then registered ([LateSteps.register]) outside the
- * timeout, so a read registered is always the one returned, and one not given back by the timeout
- * changes nothing. One exception, as for every read of the port: a stop from outside that comes
- * while the read is registered does not stop the registering, which is done whole, and the action
- * then ends cancelled, without that read. The model never sees that screen, and its id is skipped;
+ * [onWindow]) and the display settled, captured in [reads], all within [left], which is what was
+ * left until [deadline]; `null` when no window came or [left] ran out first. The one point where a
+ * second read is taken is the timeout giving its capture back while [deadline] has not passed:
+ * that capture is then registered ([LateSteps.register]) outside the timeout, so a read registered
+ * is always the one returned, and one not given back by the timeout changes nothing. A capture the
+ * timeout gives back once [deadline] has passed, as the timeout's own timer had not had its turn
+ * yet, is dropped all the same: what it holds is the read alone, with nothing to free. One
+ * exception, as for every read of the port: a stop from outside that comes while the read is
+ * registered does not stop the registering, which is done whole, and the action then ends
+ * cancelled, without that read. The model never sees that screen, and its id is skipped;
  * the port's refs count it all the same, so the next screen's refs carry over from its tree, and
  * screens after it give and show refs as usual. A diff against it is never shown: the agent's
  * record of the screens (`dev.phoneagent.core.agent.RecordingScreen`) drops a diff whose base is
@@ -214,13 +218,14 @@ internal suspend fun lateRead(
  */
 private suspend fun secondRead(
     left: Duration,
+    deadline: TimeMark,
     reads: LateReads,
     steps: LateSteps,
     onWindow: () -> Unit,
 ): ScreenSnapshot? =
     withTimeoutOrNull(left) {
         if (steps.awaitWindow(onWindow)) reads.captured(steps.capture) else null
-    }?.let(steps.register)
+    }?.takeUnless { deadline.hasPassedNow() }?.let(steps.register)
 
 /** The screen an action reports as after it, with what its outcome notes about that read. */
 internal class ReadAfter(

@@ -11,6 +11,7 @@ import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.Target
@@ -36,7 +37,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.shadows.ShadowLog
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 private const val PKG = "com.example.settings"
 
@@ -409,5 +412,52 @@ class LateReadDeadlineTest {
             val outcome = port.tapClose(top)
 
             assertEquals("the activity of the tree read", "$PKG.BeforeActivity", outcome.after?.activity)
+        }
+
+    @Test
+    fun aCaptureBackAfterTheDeadlineIsDroppedThoughItsTimeoutHasNotFiredYet() =
+        runTest(timeout = 10.seconds) {
+            val port = mainPort(host)
+            // The deadline's clock, apart from the timeout's: the capture comes back after the
+            // deadline by this clock, before the timeout of the late phase had a turn to fire.
+            val clock = TestTimeSource()
+            val start = clock.markNow()
+            val deadline = start + DEADLINE_MS.milliseconds
+            val reads = LateReads(StandardTestDispatcher(testScheduler))
+            val first = port.snapshot()
+            val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
+            val baseline = Baseline(read, SnapshotDetail.BRIEF, first.fingerprint, start)
+            var registered = 0
+            val steps =
+                LateSteps(
+                    read = { first },
+                    awaitWindow = { onWindow ->
+                        onWindow()
+                        true
+                    },
+                    capture = {
+                        clock += (DEADLINE_MS + 1).milliseconds
+                        Capture(GEOMETRY, read, null, emptySet(), null, null)
+                    },
+                    register = {
+                        registered++
+                        first.copy(id = SnapshotId("s2"))
+                    },
+                )
+            try {
+                val after = lateRead(baseline, deadline, reads, steps)
+
+                assertTrue("the deadline passed", deadline.hasPassedNow())
+                assertEquals("a capture back after the deadline is not registered", 0, registered)
+                assertEquals("the first read back", first.id, after.snapshot.id)
+                assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), after.notes)
+                assertEquals(
+                    "late wait: a window changed, then the deadline passed before the second read; s1 returned",
+                    lateWaitLog(),
+                )
+            } finally {
+                reads.close()
+                port.close()
+            }
         }
 }
