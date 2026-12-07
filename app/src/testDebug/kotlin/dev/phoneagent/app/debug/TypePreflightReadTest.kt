@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,6 +122,64 @@ class TypePreflightReadTest {
             val readBack = lines.single { it.startsWith("read back: ") }
             assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
             assertTrue(lines.toString(), SHARED_BEFORE.containsMatchIn(readBack))
+        }
+
+    @Test
+    fun aFieldOfTheTypedOnesViewIdThatTakesItsPlaceIsNoReadBackByItsRef() =
+        runTest(timeout = 10.seconds) {
+            val bench = TypeStepBench(this)
+            val twin = bench.twin().apply { isVisibleToUser = false }
+            // Once the field is typed into, the twin shows alone where the field was: the same
+            // element as far as the refs go, so it gets the field's ref.
+            bench.searchField.log.answer = { action, _ ->
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    twin.isVisibleToUser = true
+                    twin.setBoundsInScreen(Rect().also(bench.searchField::getBoundsInScreen))
+                    launch { bench.page(twin, SEARCH_PKG, SEARCH_ACTIVITY, windowId = 2) }
+                }
+                true
+            }
+            val lines =
+                bench.typeStep {
+                    delay(PAGE_AFTER_MS)
+                    bench.searchPage()
+                    bench.showInThePage(bench.searchField, twin)
+                }
+
+            assertEquals(listOf("wifi"), bench.searchField.sent())
+            assertEquals(emptyList<String>(), twin.sent())
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
+            assertTrue(lines.toString(), SHARED_BEFORE.containsMatchIn(readBack))
+        }
+
+    @Test
+    fun aFieldWhoseViewIdsBeforeTheTypingAreNotKnownIsNoReadBack() =
+        runTest(timeout = 10.seconds) {
+            val bench = TypeStepBench(this)
+            bench.searchPage()
+            val port = mainPort(bench.host, bench.system)
+            try {
+                val pages = SearchPages(port) { bench.host }
+                val page = port.snapshot()
+                val field = requireNotNull(pages.fieldOf(page)) { "the search field" }
+                assertEquals("search_src_text", field.viewId)
+                assertEquals(1, field.sharing)
+                val after = port.snapshot()
+                assertEquals("by ref", pages.readBack(after, field).second)
+                // The read before the typing is no longer kept: how many fields had the view id is not known.
+                val unknown = SearchField(field.element, field.window, field.viewId, sharing = null)
+
+                val (read, which) = pages.readBack(after, unknown)
+
+                assertNull(read)
+                assertEquals(
+                    "which text fields of window 2 had view id search_src_text before the typing is not known",
+                    which,
+                )
+            } finally {
+                port.close()
+            }
         }
 
     @Test

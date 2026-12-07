@@ -135,13 +135,13 @@ internal object SurfaceScreenChecks {
      * meanwhile), of another window on the display beside the page, or of a window of the same app
      * that did not say so, is not touched. Just before typing, a fresh read must still show the
      * chosen field (its ref) in that window, else nothing is typed or read back; nothing is read
-     * back either when the port typed nothing ([typeInto]). The read back is the field typed into, in that window
-     * ([SearchPages.readBack]): by its ref, else by its view id when no other field of the window
-     * has it, nor had it in the read just before the typing, shown or not (what the typing brings
-     * up beside the field, a clear button, gives the window new labels, so the field comes back
-     * under another ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of
-     * the window is never it; when none is, the read back fails and says how many fields the
-     * window shows.
+     * back either when the port typed nothing ([typeInto]). The read back is the field typed into,
+     * in that window ([SearchPages.readBack]), and only when no other field of the window had its
+     * view id in the read just before the typing, shown or not, as far as is known: by its ref,
+     * else by its view id when no other field of the window has it (what the typing brings up
+     * beside the field, a clear button, gives the window new labels, so the field comes back under
+     * another ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the
+     * window is never it; when none is, the read back fails and says why.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -245,7 +245,7 @@ private const val SEARCH_PACKAGE = "com.google.android.settings.intelligence"
 private const val SEARCH_ACTIVITY = "$SEARCH_PACKAGE.modules.search.activity.SearchActivity"
 
 /** Settings' search page as [port] reads it, its window told by [host]'s window-state events. */
-private class SearchPages(
+internal class SearchPages(
     private val port: AndroidScreen,
     private val host: () -> ScreenHost?,
 ) {
@@ -265,16 +265,19 @@ private class SearchPages(
             val fields = fieldsOf(snapshot, window)
             fields.firstOrNull()?.let { first ->
                 val viewId = port.resourceIdOf(snapshot.id, first.ref)
-                val sharing = viewId?.let { port.fieldsWithResourceId(snapshot.id, window, it) } ?: 0
+                val sharing = viewId?.let { port.fieldsWithResourceId(snapshot.id, window, it) }
                 SearchField(first, window, viewId, sharing)
             }
         }
 
     /**
      * [field] as [after] shows it, when [after] is still the search page in [field]'s window: the
-     * field of that window with [field]'s ref, else the only one with its view id, when it was the
-     * only one with it in the read [field] comes from too (just before the typing); with how it
-     * was found, or why none was.
+     * field of that window with [field]'s ref, else the only one with its view id; with how it was
+     * found, or why none was. A field with a view id is read back, by its ref or its view id, only
+     * when it was the only field of the window with that view id in the read [field] comes from
+     * (just before the typing), shown or not: another one may take the field's place, and its ref,
+     * once the field is typed into. When how many had it is not known (that read is no longer
+     * kept), none is read back either.
      */
     fun readBack(
         after: ScreenSnapshot,
@@ -288,14 +291,19 @@ private class SearchPages(
                 null to "not the search page in window ${field.window}"
             }
 
-            byRef != null -> {
-                byRef to "by ref"
+            field.viewId != null && field.sharing != 1 -> {
+                null to
+                    if (field.sharing == null) {
+                        "which text fields of window ${field.window} had view id ${field.viewId} before the typing " +
+                            "is not known"
+                    } else {
+                        "view id ${field.viewId} was on ${field.sharing} text fields of window ${field.window} " +
+                            "before the typing"
+                    }
             }
 
-            field.sharing > 1 -> {
-                null to
-                    "view id ${field.viewId} was on ${field.sharing} text fields of window ${field.window} " +
-                    "before the typing"
+            byRef != null -> {
+                byRef to "by ref"
             }
 
             same.size == 1 -> {
@@ -333,14 +341,15 @@ private class SearchPages(
 
 /**
  * The search page's text field [element], in window [window] of the read that found it, with its
- * [viewId] and how many fields of that window had that view id in that read, shown or not ([sharing], 0
- * without one).
+ * [viewId] and how many fields of that window had that view id in that read, shown or not
+ * ([sharing]); [sharing] is `null` without a view id, or when that read was no longer kept to
+ * count them.
  */
-private class SearchField(
+internal class SearchField(
     val element: UiElement,
     val window: Int,
     val viewId: String?,
-    val sharing: Int,
+    val sharing: Int?,
 ) {
     /** Whether [other] is the same field (ref) in the same window. */
     fun sameAs(other: SearchField): Boolean = element.ref == other.element.ref && window == other.window
