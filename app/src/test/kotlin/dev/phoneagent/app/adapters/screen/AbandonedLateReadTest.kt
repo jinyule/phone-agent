@@ -294,6 +294,35 @@ class AbandonedLateReadTest {
         }
 
     @Test
+    fun aReadGivenUpBlockedInItsSecureWindowsCaptureMakesNoMoreCallsOnceItReturns() =
+        runTest(timeout = 10.seconds) {
+            blocks = 0
+            host.windowStates =
+                listOf(A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, PKG, "$PKG.MainActivity", 1))
+            host.takeWindowShot = { Screenshot.Secure }
+            clicksSend()
+            val port = mainPort(host, system)
+            assertNull(port.frame())
+            val top = port.snapshot()
+            var shots = 0
+            // The tap's read back captures the window marked secure again; the extra read's
+            // capture of it blocks.
+            host.takeWindowShot = {
+                if (++shots == 2) blocked()
+                Screenshot.Secure
+            }
+
+            val outcome = port.tapClose(top)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(2, shots)
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+        }
+
+    @Test
     fun aReadGivenUpOnAPortClosedMeanwhileMakesNoMoreCallsOnceItsBlockedCallReturns() =
         runTest(timeout = 10.seconds) {
             val (port, top) = screen()
