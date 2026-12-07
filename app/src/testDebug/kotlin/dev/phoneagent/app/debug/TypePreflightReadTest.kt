@@ -30,7 +30,8 @@ private val SHARED_BEFORE = Regex(" view id search_src_text was on 2 text fields
 
 /**
  * The type step reads back by view id only a field whose view id no other field of the window had
- * in the read just before the typing, that read's fields counted whether they showed or not.
+ * in the read just before the typing, that read's fields counted whether they showed or not; when
+ * that read refused the typing, nothing is read back.
  */
 @RunWith(AndroidJUnit4::class)
 class TypePreflightReadTest {
@@ -120,5 +121,47 @@ class TypePreflightReadTest {
             val readBack = lines.single { it.startsWith("read back: ") }
             assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
             assertTrue(lines.toString(), SHARED_BEFORE.containsMatchIn(readBack))
+        }
+
+    @Test
+    fun aFieldThatCameBackAfterTheReadBeforeTheTypingRefusedItIsNoReadBack() =
+        runTest(timeout = 10.seconds) {
+            val bench = TypeStepBench(this)
+            bench.searchField.text = "wifi"
+            bench.clickBrings {
+                delay(PAGE_AFTER_MS)
+                bench.searchPage()
+            }
+            // The read after the one the page was found in (the read just before the typing) shows
+            // another app's page; the reads after it show the search page again, with its field
+            // showing the text.
+            var found = false
+            var reads = 0
+            bench.host.onWindows = {
+                if (found && ++reads == 1) {
+                    val search = bench.host.windows
+                    val other = node("android.widget.FrameLayout", GEOMETRY.pixels, OTHER_PKG).with(bench.otherField)
+                    bench.host.windows = mapOf(0 to listOf(window(other, id = 3, layer = 3)))
+                    bench.host.onWindows = { bench.host.windows = search }
+                }
+            }
+            val steps = SelfCheckSteps()
+            val port = mainPort(bench.host, bench.system)
+            try {
+                SurfaceScreenChecks.type(port, steps, "wifi") {
+                    found = true
+                    bench.host
+                }
+            } finally {
+                port.close()
+            }
+
+            assertEquals(emptyList<String>(), bench.searchField.sent())
+            assertEquals(emptyList<String>(), bench.otherField.sent())
+            val lines = steps.lines()
+            assertTrue(lines.toString(), lines.any { it.startsWith("type: FAILED the search field left window 2:") })
+            val readBack = lines.single { it.startsWith("read back: ") }
+            assertTrue(lines.toString(), readBack.startsWith("read back: FAILED "))
+            assertTrue(lines.toString(), readBack.endsWith("; no field was typed into"))
         }
 }

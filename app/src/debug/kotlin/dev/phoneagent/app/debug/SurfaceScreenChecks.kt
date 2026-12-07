@@ -173,15 +173,15 @@ internal object SurfaceScreenChecks {
         val typing = field?.let { typeInto(port, pages, it, text) }
         steps.check("type", typing?.outcome?.status == ActionOutcome.Status.Ok, typing?.how ?: seen)
         val after = port.snapshot()
-        val (read, which) = typing?.let { pages.readBack(after, it.field) } ?: (null to "no field was typed into")
+        val (read, which) = typing?.field?.let { pages.readBack(after, it) } ?: (null to "no field was typed into")
         steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}; $which")
         backTo(port, top.pkg)
     }
 
     /**
      * Types [text] into [field] when a fresh read still shows it on the search page, in the same
-     * window: the outcome and its description, with the field as that read found it; else no
-     * outcome, and a line naming that read.
+     * window: the outcome and its description, with the field as that read found it, the one to
+     * read back; else no outcome, no field (nothing is read back) and a line naming that read.
      */
     private suspend fun typeInto(
         port: AndroidScreen,
@@ -192,7 +192,7 @@ internal object SurfaceScreenChecks {
         val now = port.snapshot()
         val checked = pages.fieldOf(now)?.takeIf { it.sameAs(field) }
         if (checked == null) {
-            return Typing(null, "the search field left window ${field.window}: ${describeScreen(now)}", field)
+            return Typing(null, "the search field left window ${field.window}: ${describeScreen(now)}", null)
         }
         val typed = port.act(UiAction.Type(Target.Ref(field.element.ref), text), now.id, judged = null)
         return Typing(typed, describeOutcome(typed), checked)
@@ -338,11 +338,14 @@ private class SearchField(
     fun sameAs(other: SearchField): Boolean = element.ref == other.element.ref && window == other.window
 }
 
-/** What typing into [field] gave: its [outcome], `null` when not typed, described by [how]. */
+/**
+ * What typing into [field] gave: its [outcome], described by [how]; [outcome] and [field] are
+ * `null` when it was not typed into.
+ */
 private class Typing(
     val outcome: ActionOutcome?,
     val how: String,
-    val field: SearchField,
+    val field: SearchField?,
 )
 
 /** Records that [name] could not run, as a statement for `?: return`. */
