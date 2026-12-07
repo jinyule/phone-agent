@@ -379,4 +379,35 @@ class LateReadDeadlineTest {
             assertEquals(3, judged)
             assertTakenWholeOrNotAtAll(port, outcome)
         }
+
+    @Test
+    fun aTapsReadBackOfAWindowMarkedSecureTakesTheActivityOfWhenItsTreeWasRead() =
+        runTest(timeout = 10.seconds) {
+            fun state(activity: String) =
+                A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, PKG, "$PKG.$activity", 1)
+            host.windowStates = listOf(state("BeforeActivity"))
+            host.takeWindowShot = { Screenshot.Secure }
+            val system =
+                object : ScreenSystem by TestSystem() {
+                    override fun isActivity(
+                        packageName: String,
+                        className: String,
+                    ) = true
+                }
+            val port = mainPort(host, system, timings = ScreenTimings(lateWindowMs = 0))
+            assertNull(port.frame())
+            val top = port.snapshot()
+            assertEquals("$PKG.BeforeActivity", top.activity)
+            clicksSend(windowChange = false)
+            // While the window is captured again, another activity of the app says it came up.
+            host.takeWindowShot = {
+                host.windowStates = listOf(state("LaterActivity")) + host.windowStates
+                delay(1_000)
+                Screenshot.Secure
+            }
+
+            val outcome = port.tapClose(top)
+
+            assertEquals("the activity of the tree read", "$PKG.BeforeActivity", outcome.after?.activity)
+        }
 }

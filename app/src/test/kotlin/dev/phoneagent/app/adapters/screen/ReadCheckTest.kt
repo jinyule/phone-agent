@@ -187,4 +187,28 @@ class ReadCheckTest {
             assertTrue("stopped in its read", looks >= stopAt && capture.isCancelled)
             assertEquals("windows captured once stopped", shots, host.windowShots.size)
         }
+
+    @Test
+    fun aCaptureStoppedWhileItAsksWhetherTheDeviceIsLockedDoesNotCaptureTheSecureWindowAgain() =
+        runTest(timeout = 10.seconds) {
+            val host = FakeHost()
+            var stopping = false
+            lateinit var capture: Job
+            val system =
+                object : ScreenSystem by TestSystem() {
+                    override fun locked(): Boolean {
+                        if (stopping) capture.cancel()
+                        return false
+                    }
+                }
+            val port = markedSecure(host, system) {}
+            val shots = host.windowShots.size
+            stopping = true
+
+            capture = launch { port.snapshot() }
+            testScheduler.advanceUntilIdle()
+
+            assertTrue(capture.isCancelled)
+            assertEquals("windows captured once stopped", shots, host.windowShots.size)
+        }
 }

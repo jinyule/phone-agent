@@ -67,7 +67,9 @@ internal class ScreenObserver(
      * Reads the display (again while the agent display shows no window, see the class comment):
      * every blocking call of a read, and nothing registered. A top window marked secure, the one
      * the read found on top ([TreeRead.topWindow]), is captured again here ([SecureWindows.look]),
-     * the request included, and what that capture found is kept in the result. Reads [secure] but
+     * the request included, last: the activity and the flags are taken first, as close to the
+     * read of the tree as can be, not after the wait for that capture. What that capture found is
+     * kept in the result. Reads [secure] but
      * changes nothing of this observer, so a capture that is given up may still run on another
      * thread while the next read is made; what it found is then dropped ([register] is not
      * called).
@@ -100,6 +102,9 @@ internal class ScreenObserver(
             // The pauses alone count where the clock does not move with them (virtual time).
             waited = max(paused, system.uptimeMs() - start)
         }
+        // What the snapshot says besides the tree is taken right after it, before the capture's wait.
+        val activity = activityOf(host, read.pkg, going)
+        val flags = flagsOf(read, going)
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         val recheck = read.topWindow?.takeIf { it in secure }
         val rechecked =
@@ -107,8 +112,7 @@ internal class ScreenObserver(
                 going()
                 secure.look(host, it)
             }
-        val activity = activityOf(host, read.pkg, going)
-        return Capture(geometry, read, activity, flagsOf(read, going), recheck, rechecked)
+        return Capture(geometry, read, activity, flags, recheck, rechecked)
     }
 
     /**
