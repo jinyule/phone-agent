@@ -32,7 +32,7 @@ import kotlinx.coroutines.test.TestScope
 
 /**
  * The product loop of a session fixture, assembled by the product's own assembly ([assemble], as
- * the app assembles it; `docs/adr/2026-11-13-product-assembly.md`, Decisions): [ProductConfig] with
+ * the app assembles it; `docs/adr/2026-11-13-product-assembly.md`, "决定"): [ProductConfig] with
  * the scenario's own packages, labels and tuning and every other config at its default, the main
  * model's vision. Over the product's request plan go the scenario's output cap and reasoning level
  * (`Assembly.maxOutputTokens`, `Assembly.reasoning`), which the product does not set yet. The rest

@@ -126,7 +126,7 @@ internal class HelperSurfaces(
      * did not answer a mute of it, or answered a mute of it as uncertain (it may have written),
      * also after it was forgotten ([HeldDisplay.maybeMuted]); one confirmed unmuted is not, nor is
      * one whose unmute was then not done, nor one whose mute the system dropped. Empty while a
-     * helper is connected. For the UI to tell the user (D segment).
+     * helper is connected. For the UI to tell the user.
      */
     val mutedOnLostDisplays: StateFlow<Set<String>> = leftMuted.asStateFlow()
 

@@ -203,7 +203,7 @@ class AgentDisplayReasonsGoldenTest {
         return port().launch(LaunchTarget.App(MAIL, cold = true))
     }
 
-    /** A launch failure uses the helper's error text when the helper does not answer. */
+    /** The model-facing launch failure reason omits the unavailable helper's raw error text. */
     private suspend fun TestScope.launchWithTheHelperGone(): String {
         launcher()
         helper.fail = "SecurityException: $HELPER_TEXT"

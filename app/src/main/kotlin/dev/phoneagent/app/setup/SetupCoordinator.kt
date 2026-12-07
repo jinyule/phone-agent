@@ -63,8 +63,8 @@ internal class SetupCoordinator private constructor(
     val pairingState: StateFlow<PairingState> get() = pairingCore.state
 
     /**
-     * The app's background screens, for step 7 and "probe again": `null` in a build where nothing
-     * provides them.
+     * The app's background screens for step 7 and "probe again". The setup flow has yet to
+     * receive [HelperSurfaces], so this is always `null` and "probe again" does nothing.
      */
     val surfaces: HelperSurfaces? = null
 

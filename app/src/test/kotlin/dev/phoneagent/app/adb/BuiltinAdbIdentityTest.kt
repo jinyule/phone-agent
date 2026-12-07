@@ -211,7 +211,7 @@ class BuiltinAdbIdentityTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a launch while the identity file cannot be opened fails and keeps it, each time`() =
         runBlocking {
-            // An unreadable identity file must stay in place after a refused launch.
+            // A launch that fails to read the identity file must leave the file in place.
             val paired = AdbIdentity.loadOrCreate(store, NAME).identity
             AdbPairingRecord(prefs).pairingEnded(PairingResult.Paired(PairedDevice("adb-guid")), paired.fingerprint)
             val before = file.readBytes()

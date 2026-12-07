@@ -426,8 +426,9 @@ policy 判按压式的滑动（policy-rules §2）要知道那块屏的 touch sl
   整条链每次都同步，不需要记状态。
 - **`ToolContext` 保留 `confirm`，运行时忽略工具造的卡**：工具造的卡仍然会显示给用户，而且"安全历史只认策略来源的卡"要在运行时另记来源；从类型上去掉更简单。
 - **`USER`、`LIMIT` 作为终态**（第 13 节撤回的早先做法）：与
-  `docs/design/phase1-architecture.md` §1 决策 D14 的"停止后说‘继续’"冲突。用户每停一次都得重开任务，
-  丢掉整段上下文；跨 turn 的续跑上限（`StopCause.LIMIT`）一到，session 也就再也不能继续。改用"等待用户输入"状态，用不变量保证不会自动续跑。
+  `docs/design/phase1-architecture.md` §1 决策 D14 的"停止后说‘继续’"冲突。
+  用户每停一次都得重开任务，丢掉整段上下文。跨 turn 的续跑上限（`StopCause.LIMIT`）一到，
+  session 也就再也不能继续。改用"等待用户输入"状态，用不变量保证不会自动续跑。
 - **`USER`、`LIMIT` 停止以后由同一个实例直接开新 turn，不写 `session/resumed`**（第 13 节）：
   `task/stopped` 和下一个 turn 之间就能夹进 inbox 等记录，"停止之后写了什么"要按 cause 分别判断；而
   `TaskRuntime` 停止以后本来就不再接受输入，继续的总是新实例。统一成"每次停止之后先

@@ -559,9 +559,9 @@ class YamlTreeTest {
 
     @Test
     fun everyCharacterTheReaderRefusesFailsAtItsPositionAfterASyntaxError() {
-        // Whatever its reader refuses, the check of the text fails first, at the character, so no
-        // failure of the reader's, which has no position, is left. The reader refuses C0 but tab,
-        // LF and CR (29), C1 but U+0085 (31), the surrogates (2,048), U+FFFE and U+FFFF.
+        // For each character rejected by SnakeYAML's StreamReader, the text check fails first and
+        // reports the character's position. The reader rejects C0 except tab, LF and CR (29),
+        // C1 except U+0085 (31), the surrogates (2,048), U+FFFE and U+FFFF.
         val refused = (0..Character.MAX_CODE_POINT).filterNot { StreamReader.isPrintable(it) }
         val text = { code: Int -> "a: b: c\n# ${String(Character.toChars(code))}\n" }
         val wrong =

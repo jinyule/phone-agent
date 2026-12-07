@@ -49,8 +49,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Run as [AndroidScreenDeviceTest] says, with
  * `-e class dev.phoneagent.app.adapters.screen.PressDeviceTest`; it connects and restores the
- * accessibility service the same way. Results go to logcat. Each table runs every cell and then
- * fails with all the cells that went wrong.
+ * accessibility service the same way. Results are logged under [TAG]. Each table runs every
+ * cell and then fails with all the cells that went wrong.
  */
 @RunWith(AndroidJUnit4::class)
 class PressDeviceTest {
@@ -444,7 +444,7 @@ class PressDeviceTest {
     }
 
     companion object {
-        private const val TAG = "WP07"
+        private const val TAG = "PressDeviceTest"
 
         /** Cells of the 0–999 grid across and down. */
         private const val CELLS = 1000

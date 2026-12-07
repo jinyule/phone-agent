@@ -21,7 +21,7 @@ import dev.phoneagent.core.ExcludeFromCoverage
 @ExcludeFromCoverage(
     reason =
         "the refusals come from the system's window manager; layout and placement are in ProbeWindowTest, " +
-            "the refusals checked on the device (WP14 B scenario 0)",
+            "window manager refusals are checked on the device",
 )
 internal object ProbeWindow {
     private const val TAG = "PhoneAgentProbeWindow"

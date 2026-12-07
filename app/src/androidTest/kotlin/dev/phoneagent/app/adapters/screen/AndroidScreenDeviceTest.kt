@@ -55,7 +55,8 @@ import java.io.File
  * binds it in the instrumented process), and afterwards restores the value it read, also when
  * connecting fails. Check with `adb -s <device> shell settings get secure enabled_accessibility_services`.
  *
- * Results are logged to logcat, and the captured frame is saved in the app's files directory.
+ * Results are logged under [TAG]. The captured frame is saved as [FRAME_FILE_NAME]
+ * in the app's files directory.
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidScreenDeviceTest {
@@ -388,7 +389,7 @@ class AndroidScreenDeviceTest {
             val frame = screen.frame()
             assertNotNull(frame)
             frame!!
-            val file = File(context.filesDir, "wp07-frame.jpg")
+            val file = File(context.filesDir, FRAME_FILE_NAME)
             file.writeBytes(frame.bytes)
             log("frame ${frame.width}x${frame.height} ${frame.mime} ${frame.bytes.size} bytes -> ${file.absolutePath}")
             assertEquals("image/jpeg", frame.mime)
@@ -586,7 +587,8 @@ class AndroidScreenDeviceTest {
     }
 
     companion object {
-        private const val TAG = "WP07"
+        private const val TAG = "ScreenDeviceTest"
+        private const val FRAME_FILE_NAME = "device-test-frame.jpg"
         private const val SETTINGS = "com.android.settings"
         private const val LOGGED_ELEMENTS = 40
         private const val QUIET_PROBE_MS = 1_000L

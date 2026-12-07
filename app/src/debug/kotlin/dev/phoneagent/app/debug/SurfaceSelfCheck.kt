@@ -119,7 +119,7 @@ internal object SurfaceSelfCheck {
         steps.check("probe", capability is SurfaceCapability.Available, "$capability")
     }
 
-    /** Scenario 1: probe, a display for the task, Settings started on it and read back. */
+    /** Probes display support, then opens and reads Settings on the task's display. */
     private suspend fun open(
         context: Context,
         manager: HelperSurfaces,
@@ -152,9 +152,8 @@ internal object SurfaceSelfCheck {
     }
 
     /**
-     * Scenario 5, first half: the task's app goes to the main display; a second task then gets no
-     * display, the app's limit being one. That a second handoff fails while one is open needs two
-     * displays: it is in the unit tests only.
+     * Moves the task's app to the main display and checks that a second task cannot allocate a
+     * display. The app allows one display. Unit tests cover concurrent handoffs, which need two.
      */
     private suspend fun handOff(
         manager: HelperSurfaces,
@@ -169,7 +168,7 @@ internal object SurfaceSelfCheck {
         manager.release(second)
     }
 
-    /** Scenario 5, second half: the app comes back on top of the agent display and is read again. */
+    /** Returns the app to the foreground of the agent display and reads it again. */
     private suspend fun takeBack(
         manager: HelperSurfaces,
         steps: SelfCheckSteps,
@@ -185,7 +184,7 @@ internal object SurfaceSelfCheck {
         }
     }
 
-    /** Scenario 7: release; the display goes away (the script checks the mutes with `appops get`). */
+    /** Checks that the released display disappears. The script checks mutes with `appops get`. */
     private suspend fun release(
         context: Context,
         manager: HelperSurfaces,
@@ -199,7 +198,7 @@ internal object SurfaceSelfCheck {
         steps.check("display gone", gone, "display $id")
     }
 
-    /** Scenario 8, a measurement only: this app starts Settings on a display the helper made. */
+    /** Measures whether this app can start Settings on a display the helper created. */
     private suspend fun p3(
         context: Context,
         manager: HelperSurfaces,
@@ -227,7 +226,7 @@ internal object SurfaceSelfCheck {
         manager.release(task)
     }
 
-    /** Scenario 9's app side: every display released, the diagnosis's too. */
+    /** Releases all self-check displays, including the diagnosis display. */
     private suspend fun cleanup(
         manager: HelperSurfaces,
         steps: SelfCheckSteps,

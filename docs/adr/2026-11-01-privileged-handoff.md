@@ -170,8 +170,8 @@ phase1-architecture §2.2 / §3.5 和 engineering-baseline §6 定了特权助�
 
 - **shell 身份就是信任边界**。任何 shell 进程都能 `arm` 自己的口令，再交一个假助手给 App。但它本来就拥有 shell 的全部权限，伪装助手并不能多得到什么。真正要防的是非 shell 调用方（靠 uid 检查和 Provider 权限挡住），以及重复的或过期的助手（靠口令和版本检查挡住）。
 - 宽限期只是推迟释放：App 回来时也会先释放。如果 `SurfaceManager` 需要让虚拟屏跨 App 重启存活
-  （例如用 `VirtualDisplay.setSurface` 换成新的 Surface），要在新的协议版本里加一个显式的接管方法，并改
-  `Orphaned` 状态的语义。届时重新评估本条，连同决定 3 的已知缺口（Alternatives 的方案 (a)）。
+  （例如用 `VirtualDisplay.setSurface` 换成新的 Surface），要在新的协议版本里加一个显式的接管方法，
+  并改 `Orphaned` 状态的语义。届时重新评估本条，连同决定 3 的已知缺口（Alternatives 的方案 (a)）。
 - 只支持主用户（uid 必须小于 100000）。工作资料和多用户以后再说。
 - API 30 上 `IContentProvider.call` 的参数和 31 以上不同，已按版本分开处理，但只在 API 36 模拟器上实测过。
 - 改 AIDL 的人除了升 `VERSION`，还要追加 history 行；检查任务会给出这一行的内容。

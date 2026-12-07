@@ -158,8 +158,7 @@ internal interface FrameImage : AutoCloseable {
 @ExcludeFromCoverage(
     reason =
         "Robolectric's ImageReader gives images without planes (legacy) or loops (native graphics); " +
-            "its calls run on the frame thread only, close posted there; checked on the device " +
-            "(WP14 B scenario 3)",
+            "its calls run on the frame thread only, close posted there; checked on the device",
 )
 internal class ImageReaderFrames(
     width: Int,
