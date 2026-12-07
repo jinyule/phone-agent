@@ -337,9 +337,13 @@ internal class CapabilityHarness(
     /** Display ids whose release was attempted, in order, whether it worked or not. */
     val releaseAttempts = mutableListOf<Int>()
 
+    /** Runs on each `VirtualDisplay.release`, with the display's id, before it succeeds or fails. */
+    var onRelease: (Int) -> Unit = {}
+
     private val platform =
         Platform(bridge, sdkInt, commands, stateDir) { display ->
             releaseAttempts += display.display.displayId
+            onRelease(display.display.displayId)
             check(!releaseFails) { "releasing display ${display.display.displayId} failed" }
             display.release()
         }

@@ -122,6 +122,35 @@ class TaskReturnRaceTest {
         assertEquals(listOf(USERS to TaskRow.MAIN_DISPLAY), atm.moved)
     }
 
+    @Test
+    fun aReadDuringAReleaseThatFailsDoesNotMakeTheAgentsTaskTheUsers() {
+        val display = helper.display()
+        atm.tasks += CapabilityHarness.task(AGENTS, display, NEWS)
+        val releasing = CountDownLatch(1)
+        val readDone = CountDownLatch(1)
+        val waited = Collections.synchronizedList(mutableListOf<Boolean>())
+        helper.releaseFails = true
+        helper.onRelease = {
+            releasing.countDown()
+            waited += readDone.await(WAIT_S, TimeUnit.SECONDS)
+        }
+        val releaser = Thread({ helper.capabilities.displays.releaseDisplay(display) }, "releaser")
+        releaser.start()
+        assertTrue("the release began", releasing.await(WAIT_S, TimeUnit.SECONDS))
+        read()
+        readDone.countDown()
+        releaser.finish()
+        assertEquals("the release went on after the read", listOf(true), waited)
+        assertEquals("its release failed, so it waits for cleanup", listOf(display), helper.releaseAttempts)
+        helper.onRelease = {}
+        helper.releaseFails = false
+
+        val summary = helper.capabilities.releaseAll()
+
+        assertEquals("the agent's own task is not the user's", emptyList<Pair<Int, Int>>(), atm.moved)
+        assertTrue(summary, "tasks returned to the main screen 0, failed 0, displays released 1" in summary)
+    }
+
     private companion object {
         const val USERS = 40
         const val AGENTS = 50
