@@ -127,19 +127,19 @@ internal object SurfaceScreenChecks {
      * Scenario 4 (and 6, with the script typing on the main display meanwhile): SET_TEXT read back.
      * The search page belongs to another app and may come up after the tap has settled, so the
      * screen is read again until it is that page ([SEARCH_PACKAGE], [SEARCH_ACTIVITY]) with its
-     * text field, for at most [READ_WAIT_MS] from the start of the search, its first read
-     * included; the tap's outcome, how long the page took and the field's view id are noted. Only
-     * that page's field is typed into and read back, a field of the window the page is in
-     * ([SearchPages.fieldOf]), which said itself it is the page ([host]'s recent window-state
-     * events): a field of any other screen (another app that came up meanwhile), of another window
-     * on the display beside the page, or of a window of the same app that did not say so, is not
-     * touched. Just before typing, a fresh read must still show the chosen field (its ref) in that
-     * window. The read back is the field typed into, in that window ([SearchPages.readBack]): by
-     * its ref, else by its view id when no other field of the window has it (what the typing
-     * brings up beside the field, a clear button, gives the window new labels, so the field comes
-     * back under another ref, [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field
-     * of the window is never it; when none is, the read back fails and says how many fields the
-     * window shows.
+     * text field, for at most [READ_WAIT_MS] from the start of the search, its first read included;
+     * the tap's outcome, how long the page took and the field's view id are noted. Only that page's
+     * field is typed into and read back, a field of the window the page is in
+     * ([SearchPages.fieldOf]), whose newest activity, as that window said itself ([host]'s recent
+     * window-state events), is the page: a field of any other screen (another app that came up
+     * meanwhile), of another window on the display beside the page, or of a window of the same app
+     * that did not say so, is not touched. Just before typing, a fresh read must still show the
+     * chosen field (its ref) in that window. The read back is the field typed into, in that window
+     * ([SearchPages.readBack]): by its ref, else by its view id when no other field of the window
+     * has it (what the typing brings up beside the field, a clear button, gives the window new
+     * labels, so the field comes back under another ref,
+     * [dev.phoneagent.app.adapters.screen.ElementIdentity]). Another field of the window is never
+     * it; when none is, the read back fails and says how many fields the window shows.
      */
     suspend fun type(
         port: AndroidScreen?,
@@ -239,12 +239,13 @@ private class SearchPages(
     private val host: () -> ScreenHost?,
 ) {
     /**
-     * The text field of [snapshot] when it is Settings' search page (package and activity), taken
-     * only from the window the page is in as the same read found it ([AndroidScreen.topWindowOf]),
-     * when that very window said it is the search activity (one of its recent window-state
-     * events names it): the read gives the package's activity from the package's latest event, so
-     * another window of the same app on top would get the search page's activity too. Else `null`.
-     * A field of another window on the display at the same time is never it.
+     * The text field of [snapshot] when it is Settings' search page, taken only from the window the
+     * page is in as the same read found it ([AndroidScreen.topWindowOf]), when that window is of the
+     * search package and the newest activity it said it is (its own window-state events on the
+     * display that name an activity, [AndroidScreen.isActivity]) is the search activity. The
+     * snapshot's activity is not looked at: the read gives the package's activity from the
+     * package's latest event, which another window of the same app, above or under the page, may
+     * have sent. Else `null`. A field of another window on the display at the same time is never it.
      */
     fun fieldOf(snapshot: ScreenSnapshot): SearchField? =
         pageWindowOf(snapshot)?.let { window ->
@@ -289,9 +290,7 @@ private class SearchPages(
 
     /** The window [snapshot] shows the search page in, when it does. */
     private fun pageWindowOf(snapshot: ScreenSnapshot): Int? =
-        port.topWindowOf(snapshot.id)?.takeIf {
-            snapshot.pkg == SEARCH_PACKAGE && snapshot.activity == SEARCH_ACTIVITY && saidSearch(it)
-        }
+        port.topWindowOf(snapshot.id)?.takeIf { snapshot.pkg == SEARCH_PACKAGE && saidSearch(it) }
 
     /** The text fields of [snapshot] in [window], in screen order. */
     private fun fieldsOf(
@@ -299,12 +298,15 @@ private class SearchPages(
         window: Int,
     ): List<UiElement> = snapshot.elements.filter { it.role == ElementRole.INPUT && it.window == window }
 
-    /** Whether window [window] itself said it is the search activity. */
+    /** Whether the newest activity window [window] itself said it is, is the search activity. */
     private fun saidSearch(window: Int): Boolean =
         host()
             ?.recentWindowStates(port.surface.displayId)
             .orEmpty()
-            .any { it.windowId == window && it.packageName == SEARCH_PACKAGE && it.className == SEARCH_ACTIVITY }
+            .firstOrNull { event ->
+                event.windowId == window && event.packageName == SEARCH_PACKAGE &&
+                    event.className?.let { port.isActivity(SEARCH_PACKAGE, it) } == true
+            }?.className == SEARCH_ACTIVITY
 }
 
 /** The search page's text field [element], in window [window] of the read that found it, with its [viewId]. */

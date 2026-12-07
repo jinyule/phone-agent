@@ -187,6 +187,13 @@ internal class AndroidScreen(
             ?.identity
             ?.resourceId
 
+    /**
+     * Whether a class is an activity of a package, as this port tells a window-state event of an
+     * activity from one of a dialog or a pane ([ScreenSystem.isActivity]). For checks on the
+     * device; not a part of the screen.
+     */
+    val isActivity: (packageName: String, className: String) -> Boolean get() = parts.system::isActivity
+
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         withContext(options.io) {
             val host = host()
