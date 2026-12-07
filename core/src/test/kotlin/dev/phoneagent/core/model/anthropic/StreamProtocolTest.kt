@@ -139,6 +139,36 @@ class StreamProtocolTest {
     }
 
     @Test
+    fun `with no fallback block the served model is the last fallback round's, not message_start's`() {
+        val rounds =
+            """{"iterations":[""" +
+                """{"type":"fallback_message","model":"claude-opus-5","input_tokens":1,"output_tokens":0},""" +
+                """{"type":"fallback_message","model":"claude-opus-4-8","input_tokens":1,"output_tokens":1},""" +
+                """{"type":"message","model":"claude-opus-5-5","input_tokens":1,"output_tokens":1}]}"""
+        val reply = run(START, TEXT0, STOP0, messageDelta("""{"stop_reason":"end_turn"}""", rounds), STOP)
+        assertEquals("\"claude-opus-4-8\"", reply.providerMetadata!!["served_model"].toString())
+    }
+
+    @Test
+    fun `a fallback block's target comes before the rounds`() {
+        val rounds =
+            """{"iterations":[""" +
+                """{"type":"fallback_message","model":"claude-opus-4-8","input_tokens":1,"output_tokens":1}]}"""
+        val reply =
+            run(
+                START,
+                blockStart(
+                    0,
+                    """{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}}""",
+                ),
+                STOP0,
+                messageDelta("""{"stop_reason":"end_turn"}""", rounds),
+                STOP,
+            )
+        assertEquals("\"claude-opus-5\"", reply.providerMetadata!!["served_model"].toString())
+    }
+
+    @Test
     fun `empty text blocks leave no part`() {
         val reply =
             run(
