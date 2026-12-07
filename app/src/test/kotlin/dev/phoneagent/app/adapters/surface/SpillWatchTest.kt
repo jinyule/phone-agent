@@ -17,6 +17,8 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
+import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
@@ -86,6 +88,52 @@ class SpillWatchTest {
         at: Long,
         pkg: String?,
     ) = host.userTaps.offer(A11yEvent(SpillJudge.MAIN, AccessibilityEvent.TYPE_VIEW_CLICKED, pkg, null, at = at))
+
+    /** [inner], its actions' outcomes noting a late read that did not finish (NO_CHANGE, its first read). */
+    private val lateUnfinished =
+        object : ScreenPort by inner {
+            override suspend fun act(
+                action: UiAction,
+                on: SnapshotId?,
+                judged: SnapshotId?,
+            ): ActionOutcome =
+                inner.act(action, on, judged).copy(
+                    effect = ActionOutcome.Effect.NO_CHANGE,
+                    notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
+                )
+        }
+
+    @Test
+    fun aScreenReadAgainAfterTheMoveBackDropsTheNoteOnTheActionsUnfinishedLateRead() =
+        runTest {
+            comingUp(spill)
+            inner.clock = { testScheduler.currentTime }
+            val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
+
+            val outcome = SpillWatch(lateUnfinished, held, { host }, system, options).act(tap, null, judged = null)
+
+            assertEquals(ActionOutcome.Effect.SPILLED_BACK, outcome.effect)
+            assertEquals(SnapshotId("r1"), outcome.after?.id)
+            assertEquals("read after the move back", emptySet<OutcomeNote>(), outcome.notes)
+        }
+
+    @Test
+    fun anAppLeftOnTheMainDisplayKeepsTheNoteOnTheActionsUnfinishedLateRead() =
+        runTest {
+            comingUp(spill)
+            val during = inner.during
+            inner.during = {
+                during()
+                userTap(SINCE + 400, CHAT)
+            }
+            inner.clock = { testScheduler.currentTime }
+            val options = SpillWatch.Options(io = StandardTestDispatcher(testScheduler))
+
+            val outcome = SpillWatch(lateUnfinished, held, { host }, system, options).act(tap, null, judged = null)
+
+            assertEquals(ActionOutcome.Effect.OPENED_FOR_USER, outcome.effect)
+            assertEquals("not read again", setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
+        }
 
     @Test
     fun anAppThatCameUpOnTheMainDisplayDuringAnActionIsMovedBackMutedAndTheScreenReadAgain() =

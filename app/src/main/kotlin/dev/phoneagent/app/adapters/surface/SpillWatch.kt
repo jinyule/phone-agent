@@ -24,6 +24,7 @@ import dev.phoneagent.app.helper.MainArrival
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
@@ -161,7 +162,14 @@ internal class SpillWatch(
         return if (moved) {
             val after = port.snapshot(SnapshotOptions(outcome.after?.detail ?: latest))
             latest = after.detail
-            outcome.copy(effect = effect, after = after, diff = null)
+            // The screen is read anew: a note on the action's own read back no longer holds.
+            outcome.copy(
+                effect = effect,
+                after = after,
+                diff = null,
+                notes =
+                    outcome.notes - OutcomeNote.LATE_READ_UNFINISHED,
+            )
         } else {
             outcome.copy(effect = effect)
         }

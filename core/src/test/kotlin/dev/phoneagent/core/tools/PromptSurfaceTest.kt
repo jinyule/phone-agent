@@ -38,6 +38,7 @@ import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -279,6 +280,23 @@ class PromptSurfaceTest {
                     run(call.first, call.second, outcome)
                 }.joinToString("\n\n=====\n\n")
             Golden.assertMatches("results/tap-late-read-unfinished.expected.txt", text)
+        }
+
+    @Test
+    fun `results - a page left on the user's display after a late read that did not finish`() =
+        runTest {
+            // The late read did not finish and the page came up on the main display, where it was
+            // left for the user: the status line says that effect, the note says the screen may be old.
+            val outcome =
+                ActionOutcome(
+                    ActionOutcome.Status.Ok,
+                    ActionOutcome.Effect.OPENED_FOR_USER,
+                    Samples.chatWith(id = "s13"),
+                    notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
+                )
+            val text = run("phone_tap", """{"screen":"s12","ref":"e7"}""", outcome)
+            assertTrue("页面开在了用户正在用的主屏 App" in text, text)
+            Golden.assertMatches("results/tap-late-read-unfinished-opened-for-user.expected.txt", text)
         }
 
     @Test

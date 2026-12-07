@@ -169,16 +169,17 @@ internal object ToolResults {
      * The status line of a done action. The port's NO_CHANGE compares the screen right before and
      * right after the action; the diff compares with the screen the model last read. When the
      * port saw no change but the diff is not empty, the line says both, so the model neither
-     * takes the changes for the action's effect nor hears "no change" over a diff. When a window
-     * changed after that read and the display was not read again ([OutcomeNote.LATE_READ_UNFINISHED]),
-     * the line says only what was done: its note says the rest, and "no change" may be wrong.
+     * takes the changes for the action's effect nor hears "no change" over a diff. When the port
+     * saw no change and a window changed after that read without the display being read again
+     * ([OutcomeNote.LATE_READ_UNFINISHED]), the line says only what was done: its note says the
+     * rest, and "no change" may be wrong. Any other effect is said as ever, with the note after it.
      */
     private fun okLine(
         done: String,
         outcome: ActionOutcome,
     ): String =
         when {
-            OutcomeNote.LATE_READ_UNFINISHED in outcome.notes -> {
+            outcome.effect == ActionOutcome.Effect.NO_CHANGE && OutcomeNote.LATE_READ_UNFINISHED in outcome.notes -> {
                 "$done。"
             }
 
