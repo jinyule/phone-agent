@@ -700,6 +700,47 @@ object AuthoredScenarios {
             },
         )
 
+    /**
+     * A tap whose late read did not finish (phase1 §3.3): the port's first read back (s2) showed
+     * Settings unchanged, then a window came up but the display was not read again by the
+     * action's deadline. The outcome is that first read back, NO_CHANGE, with
+     * [OutcomeNote.LATE_READ_UNFINISHED]; the result tells the model the screen may be out of
+     * date, and the model looks again (s3, the search page) before going on. Guards the note
+     * through the log, the replayed port and the requests rebuilt from the log.
+     */
+    val LATE_READ_UNFINISHED: AuthoredScenario =
+        AuthoredScenario(
+            name = "late-read-unfinished",
+            description =
+                "Tap Settings' search bar; a window comes up but is not read in time, so the model looks again.",
+            info = model("test-chat", "chat-test", ModelProtocol.OPENAI_CHAT_COMPLETIONS),
+            stimuli = listOf(followup("打开设置里的搜索")),
+            replies = { model ->
+                model
+                    .calls(call("c1", "phone_observe", """{"reason":"看看设置首页"}"""))
+                    .calls(
+                        call(
+                            "c2",
+                            "phone_tap",
+                            """{"screen":"s1","ref":"{{fromRequest:@(e\\d+)[^\\n]*\"搜索设置\"}}","reason":"打开搜索"}""",
+                        ),
+                    ).calls(call("c3", "phone_observe", """{"reason":"点完以后的画面没读完，重新看一下"}"""))
+                    .answers("已经打开了设置的搜索页。")
+            },
+            screens = {
+                val firstReadBack = settingsHome.copy(id = SnapshotId("s2"))
+                ScriptedScreen(settingsHome, settingsSearch).answers(
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NO_CHANGE,
+                        firstReadBack,
+                        ScreenAnalyzer().diff(settingsHome, firstReadBack),
+                        notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
+                    ),
+                )
+            },
+        )
+
     /** Every authored scenario, each recorded into the fixture directory of its name. */
     val ALL: List<AuthoredScenario> =
         listOf(
@@ -716,5 +757,6 @@ object AuthoredScenarios {
             PRUNE_RESPONSES,
             PRUNE_ANTHROPIC_APPEND_ONLY,
             LATE_PAGE_NEW_APP,
+            LATE_READ_UNFINISHED,
         )
 }

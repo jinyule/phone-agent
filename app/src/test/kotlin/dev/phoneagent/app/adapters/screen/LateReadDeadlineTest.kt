@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.Target
@@ -120,6 +121,7 @@ class LateReadDeadlineTest {
                 "late wait skipped: 1700 ms left, the read back took 10000 ms; s2 returned",
                 lateWaitLog(),
             )
+            assertEquals("no wait, nothing to note", emptySet<OutcomeNote>(), outcome?.notes)
             withTimeout(1_000) { script.join() }
         }
 
@@ -145,6 +147,7 @@ class LateReadDeadlineTest {
                 "late wait: a window changed, then the deadline passed before the second read; s2 returned",
                 lateWaitLog(),
             )
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             val next = port.snapshot()
             assertEquals("the read given up took no id", SnapshotId("s3"), next.id)
             assertTrue("its cancelled capture left the mark", ScreenFlag.SECURE in next.flags)
@@ -164,6 +167,30 @@ class LateReadDeadlineTest {
             assertEquals(SnapshotId("s2"), outcome.after?.id)
             assertEquals("the deadline, before the 2 s wait for a window ends", 1_000L, currentTime - start)
             assertEquals("late wait: the deadline passed first; s2 returned", lateWaitLog())
+            assertEquals("no window came", emptySet<OutcomeNote>(), outcome.notes)
+        }
+
+    @Test
+    fun aWindowThatCameButDidNotSettleByTheDeadlineIsNoted() =
+        runTest(timeout = 10.seconds) {
+            // The click settles 300 ms in; the window change 500 ms in would settle 800 ms in.
+            clicksSend(windowChange = true)
+            val port = mainPort(host, timings = ScreenTimings(lateDeadlineMs = 700))
+            val top = port.snapshot()
+            val start = currentTime
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(ActionOutcome.Status.Ok, outcome.status)
+            assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
+            assertEquals(700L, currentTime - start)
+            assertEquals(
+                "late wait: a window changed, then the deadline passed before the second read; s2 returned",
+                lateWaitLog(),
+            )
+            withTimeout(1_000) { script.join() }
         }
 
     @Test

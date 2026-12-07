@@ -66,6 +66,21 @@ class SessionEventRoundTripTest {
     }
 
     @Test
+    fun `an action's late-read note survives encode and decode by its name`() {
+        val acted = SessionSamples.events.filterIsInstance<ScreenActed>().first()
+        val noted =
+            SessionRecord(
+                2,
+                0,
+                acted.copy(outcome = acted.outcome.copy(notes = setOf(OutcomeNote.LATE_READ_UNFINISHED))),
+            )
+        val line = codec.encode(noted)
+
+        assertTrue(""""notes":["LATE_READ_UNFINISHED"]""" in line, line)
+        assertEquals(DecodedLine.Event(noted), codec.decode(line, version = 1, lineNumber = 2))
+    }
+
+    @Test
     fun `samples cover every event type and the registry knows exactly the sealed subclasses`() {
         val sealedNames =
             serializer<SessionEvent>()

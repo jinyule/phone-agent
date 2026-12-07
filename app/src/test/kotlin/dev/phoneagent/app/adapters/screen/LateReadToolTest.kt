@@ -19,6 +19,7 @@ import dev.phoneagent.core.model.StopReason
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Clock
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.SessionFiles
@@ -222,6 +223,18 @@ class LateReadToolTest {
             assertEquals(ActionOutcome.Effect.NO_CHANGE, acted.outcome.effect)
             assertEquals("the first read back", SnapshotId("s2"), acted.outcome.after?.id)
             assertEquals("the late phase's deadline, not the blocked call", 12_000L, resultAt - startedAt)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), acted.outcome.notes)
+            val delivered =
+                model.requests
+                    .last()
+                    .messages
+                    .flatMap { it.parts }
+                    .filterIsInstance<Part.ToolResult>()
+                    .single { it.id == tapCall }
+            assertEquals(result.result.content, delivered.parts)
+            val text = delivered.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+            assertTrue(text, "没来得及重新读屏" in text)
+            assertFalse(text, "画面没有变化" in text)
             assertEquals(1, close.log.ids.count { it == AccessibilityNodeInfo.ACTION_CLICK })
         }
 }

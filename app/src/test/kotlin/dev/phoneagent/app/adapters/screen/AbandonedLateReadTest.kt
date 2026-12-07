@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.Target
@@ -122,6 +123,7 @@ class AbandonedLateReadTest {
             assertEquals(ActionOutcome.Effect.NO_CHANGE, outcome.effect)
             assertEquals("the first read back", SnapshotId("s2"), outcome.after?.id)
             assertEquals("the deadline, not the blocked call", DEADLINE_MS, endedAt)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
             assertFalse("still blocked", returned.isCompleted)
             assertEquals(1, clicks)
             assertEquals(0, host.flow.subscriptionCount.value)
@@ -145,6 +147,7 @@ class AbandonedLateReadTest {
 
             assertFalse("still blocked", returned.isCompleted)
             assertEquals(SnapshotId("s3"), second.after?.id)
+            assertEquals("no wait, nothing to note", emptySet<OutcomeNote>(), second.notes)
             assertEquals(
                 "late wait skipped: an abandoned read is still running; s3 returned",
                 lateWaitLogs().last(),

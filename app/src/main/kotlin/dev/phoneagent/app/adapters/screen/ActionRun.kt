@@ -409,8 +409,11 @@ internal class ActionRun(
      * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). The blocking calls
      * of that read are made off the action ([LateReads]), so the deadline holds while one of them
      * blocks; the first read back and the read before the action have no such deadline, and a
-     * blocking call in them holds the action until it returns. Other events in that time (content
-     * changing in a window) neither end the wait nor make another read.
+     * blocking call in them holds the action until it returns. A window that came while the display
+     * was then not settled and read again in time is noted on the outcome
+     * ([dev.phoneagent.core.ports.OutcomeNote.LATE_READ_UNFINISHED]), whose screen is the first read
+     * back. Other events in that time (content changing in a window) neither end the wait nor make
+     * another read.
      *
      * With the defaults, a page drawn up to about 2.3 s after the click (0.3 s of quiet, then the
      * 2 s wait) is this action's only when the click's own event came at once, the first read back
@@ -437,16 +440,17 @@ internal class ActionRun(
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
         val steps = LateSteps.of(parts, host, geometry, baseline.detail, watch)
-        val after =
+        val read =
             if (late && result is Actuator.Result.Done) {
                 lateRead(baseline, lateDeadline, parts.lateReads, steps)
             } else {
-                steps.read()
+                ReadAfter(steps.read())
             }
+        val after = read.snapshot
         val diff = compareWith?.let { parts.analyzer.diff(it, after) }
         return when (result) {
             is Actuator.Result.Done -> {
-                ActionOutcome(ActionOutcome.Status.Ok, baseline.effectOf(after), after, diff)
+                ActionOutcome(ActionOutcome.Status.Ok, baseline.effectOf(after), after, diff, read.notes)
             }
 
             is Actuator.Result.NotDone -> {

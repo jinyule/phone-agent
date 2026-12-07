@@ -169,17 +169,27 @@ internal object ToolResults {
      * The status line of a done action. The port's NO_CHANGE compares the screen right before and
      * right after the action; the diff compares with the screen the model last read. When the
      * port saw no change but the diff is not empty, the line says both, so the model neither
-     * takes the changes for the action's effect nor hears "no change" over a diff.
+     * takes the changes for the action's effect nor hears "no change" over a diff. When a window
+     * changed after that read and the display was not read again ([OutcomeNote.LATE_READ_UNFINISHED]),
+     * the line says only what was done: its note says the rest, and "no change" may be wrong.
      */
     private fun okLine(
         done: String,
         outcome: ActionOutcome,
     ): String =
-        if (outcome.effect == ActionOutcome.Effect.NO_CHANGE && outcome.diff?.isEmpty == false) {
-            "$done，但动作前后画面没有变化：可能还在加载（可以 phone_wait），也可能这个动作在这里不起作用。" +
-                "和你上次看到的画面相比的变化见下面，不一定是这个动作造成的。"
-        } else {
-            effectLine(done, outcome.effect)
+        when {
+            OutcomeNote.LATE_READ_UNFINISHED in outcome.notes -> {
+                "$done。"
+            }
+
+            outcome.effect == ActionOutcome.Effect.NO_CHANGE && outcome.diff?.isEmpty == false -> {
+                "$done，但动作前后画面没有变化：可能还在加载（可以 phone_wait），也可能这个动作在这里不起作用。" +
+                    "和你上次看到的画面相比的变化见下面，不一定是这个动作造成的。"
+            }
+
+            else -> {
+                effectLine(done, outcome.effect)
+            }
         }
 
     /** What [note] adds to a done action's status line. */
@@ -187,6 +197,11 @@ internal object ToolResults {
         when (note) {
             OutcomeNote.NOT_RESTARTED -> {
                 "这次没有确认它的进程已经重启，App 里原来的状态可能还在。"
+            }
+
+            OutcomeNote.LATE_READ_UNFINISHED -> {
+                "之后有窗口出现或变化，但没来得及重新读屏，下面是刚做完时读到的画面，可能已经过时：" +
+                    "先 phone_wait 等一下或者 phone_observe 重新看屏，再决定下一步，不要直接重复这一步。"
             }
         }
 

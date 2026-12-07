@@ -550,9 +550,15 @@ class LiveLogSourceTest {
 
         /**
          * What each fixture's templates resolve to: observe-tap taps 张三's row, @e3 ("已点击 @e3。"),
-         * refused-and-moved's tap by ref goes to the same row, and late-page-new-app taps Settings'
-         * search bar, @e2.
+         * refused-and-moved's tap by ref goes to the same row, and late-page-new-app and
+         * late-read-unfinished tap Settings' search bar, @e2.
          */
-        val RESOLVED = mapOf("observe-tap" to "e3", "refused-and-moved" to "e3", "late-page-new-app" to "e2")
+        val RESOLVED =
+            mapOf(
+                "observe-tap" to "e3",
+                "refused-and-moved" to "e3",
+                "late-page-new-app" to "e2",
+                "late-read-unfinished" to "e2",
+            )
     }
 }

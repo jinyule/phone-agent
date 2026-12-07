@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
@@ -127,6 +128,7 @@ class LatePageTest {
             assertEquals(ActionOutcome.Effect.NEW_APP, tap.outcome.effect)
             assertEquals(SEARCH, tap.pkg)
             assertEquals("the page, then the quiet window", 1_228 + QUIET_MS, tap.ms)
+            assertEquals("read again in time", emptySet<OutcomeNote>(), tap.outcome.notes)
         }
 
     @Test
@@ -158,6 +160,7 @@ class LatePageTest {
             assertEquals(ActionOutcome.Effect.NO_CHANGE, tap.outcome.effect)
             assertEquals(SETTINGS, tap.pkg)
             assertEquals(QUIET_MS + LATE_MS, tap.ms)
+            assertEquals("no window came in the wait", emptySet<OutcomeNote>(), tap.outcome.notes)
         }
 
     @Test

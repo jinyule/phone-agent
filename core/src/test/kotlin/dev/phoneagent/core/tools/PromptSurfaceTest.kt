@@ -255,6 +255,33 @@ class PromptSurfaceTest {
         }
 
     @Test
+    fun `results - tap and enter whose late read did not finish`() =
+        runTest {
+            // The port read the screen right after the action, saw no change, then a window came
+            // up and the screen was not read again in time: the status line must not say "no change".
+            val unchanged = Samples.chatWith(id = "s13")
+            val message = el("e11", ElementRole.TEXT, "张三：在吗", box(40, 400, 700, 460)).copy(parent = ElementRef("e5"))
+            val newMessage = Screens.CHAT.copy(id = SnapshotId("s13"), elements = Screens.CHAT_ELEMENTS + message)
+            val text =
+                listOf(
+                    "phone_tap" to """{"screen":"s12","ref":"e7"}""" to unchanged,
+                    "phone_tap" to """{"screen":"s12","ref":"e7"}""" to newMessage,
+                    "phone_key" to """{"key":"enter"}""" to unchanged,
+                ).map { (call, after) ->
+                    val outcome =
+                        ActionOutcome(
+                            ActionOutcome.Status.Ok,
+                            ActionOutcome.Effect.NO_CHANGE,
+                            after,
+                            ScreenDiffer().diff(Screens.CHAT, after),
+                            notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
+                        )
+                    run(call.first, call.second, outcome)
+                }.joinToString("\n\n=====\n\n")
+            Golden.assertMatches("results/tap-late-read-unfinished.expected.txt", text)
+        }
+
+    @Test
     fun `results - stale ref, refused, failed`() =
         runTest {
             val stale =

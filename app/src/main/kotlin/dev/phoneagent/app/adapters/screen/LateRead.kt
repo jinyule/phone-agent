@@ -3,6 +3,7 @@ package dev.phoneagent.app.adapters.screen
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import kotlinx.coroutines.CoroutineDispatcher
@@ -126,20 +127,22 @@ internal class LateSteps(
  * Returns that second read, or the first when it showed a change, when no window came, when
  * [reads] cannot make one ([LateReads.unavailable]: there is then no wait), when what was left
  * until [deadline] after the first read is shorter than that read took (no wait either), or when
- * [deadline] passed first (the wait, the settle or the read is given up). Only the deadline's own
- * timeout is caught: a cancellation from outside ends the action, and the second read with it.
- * Logs which read the late phase returned and why, with ids only.
+ * [deadline] passed first (the wait, the settle or the read is given up). The first read comes
+ * with [OutcomeNote.LATE_READ_UNFINISHED] when a window did come up or change but the display was
+ * not settled and read again by [deadline]. Only the deadline's own timeout is caught: a
+ * cancellation from outside ends the action, and the second read with it. Logs which read the late
+ * phase returned and why, with ids only.
  */
 internal suspend fun lateRead(
     baseline: Baseline,
     deadline: TimeMark,
     reads: LateReads,
     steps: LateSteps,
-): ScreenSnapshot {
+): ReadAfter {
     val readFrom = deadline.elapsedNow()
     val first = steps.read()
     val firstTook = deadline.elapsedNow() - readFrom
-    if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return first
+    if (baseline.effectOf(first) != ActionOutcome.Effect.NO_CHANGE) return ReadAfter(first)
     val left = -deadline.elapsedNow()
     val unavailable = reads.unavailable
     val skipped = unavailable != null || left < firstTook
@@ -180,8 +183,18 @@ internal suspend fun lateRead(
             }
         }
     Log.i(AndroidScreen.TAG, said)
-    return second ?: first
+    return when {
+        second != null -> ReadAfter(second)
+        windowCame -> ReadAfter(first, setOf(OutcomeNote.LATE_READ_UNFINISHED))
+        else -> ReadAfter(first)
+    }
 }
+
+/** The screen an action reports as after it, with what its outcome notes about that read. */
+internal class ReadAfter(
+    val snapshot: ScreenSnapshot,
+    val notes: Set<OutcomeNote> = emptySet(),
+)
 
 /** A window came up, went away or changed what it shows as a whole (an activity, a dialog). */
 private fun isWindowChange(event: A11yEvent): Boolean =
