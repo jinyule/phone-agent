@@ -68,16 +68,15 @@ internal class ModelServices(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val lock: Mutex = Mutex(),
 ) {
-    /** Services on directories that are already known. */
+    /** Services on directories that are already known, with the sign-in records sealed by [cipher] too. */
     constructor(
         filesDir: File,
         noBackupDir: File,
         cipher: SecretCipher,
         checks: ProviderChecks = ProviderChecks(),
-        vaultCipher: SecretCipher = cipher,
         io: CoroutineDispatcher = Dispatchers.IO,
         lock: Mutex = Mutex(),
-    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, vaultCipher, io, lock)
+    ) : this(lazyOf(filesDir), lazyOf(noBackupDir), cipher, checks, cipher, io, lock)
 
     /** The keys. */
     val credentials: CredentialStore = CredentialStore(lazy { credentialsDir(noBackupDir.value) }, cipher, io)
