@@ -240,7 +240,9 @@ internal class AppTaskSession(
     override val cards: StepCards = StepCards.of(setup.registry)
 
     override suspend fun close() {
-        // The port first: a read it gave up must not outlive the display given back.
+        // The port first, so no read starts any more. A read it gave up was cancelled then; one
+        // still blocked in a call (it is not ended) may read the display given back until that call
+        // returns, and drops what it found.
         (setup.screen as? AutoCloseable)?.close()
         plan.release()
     }

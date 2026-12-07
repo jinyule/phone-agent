@@ -256,9 +256,10 @@ internal class AndroidScreen(
     val closed: Boolean get() = parts.lateReads.closed
 
     /**
-     * Ends the port: a tap's extra read given up and still blocked in a call ends once the call
-     * returns, and registers nothing; later taps and ENTERs get no extra read. Called once the
-     * port's last call returned (its task is forgotten).
+     * Ends the port: later taps and ENTERs get no extra read. Called only once the port's last
+     * call returned (its task is forgotten): a tap's extra read still blocked in a call then was
+     * given up and cancelled by that tap; it ends once the call returns, makes no other, and
+     * registers nothing ([LateReads.close]).
      */
     override fun close() {
         parts.lateReads.close()

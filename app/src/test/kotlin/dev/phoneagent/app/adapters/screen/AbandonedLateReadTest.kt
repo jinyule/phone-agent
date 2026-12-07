@@ -61,6 +61,47 @@ class AbandonedLateReadTest {
     /** What the blocked call does once the time passed: return, or throw. */
     private var afterBlock: () -> Unit = {}
 
+    /** Whether the blocked call returned (or threw). */
+    private var unblocked = false
+
+    /** With [blocks] left, the next activity lookup blocks instead of the next window query. */
+    private var blockActivity = false
+
+    /** The blocking calls made by the port after the blocked call returned, in order. */
+    private val callsAfter = mutableListOf<String>()
+
+    /** Counts the calls made after the blocked one returned; [blockActivity] blocks one lookup. */
+    private val system =
+        object : ScreenSystem by TestSystem() {
+            override fun locked(): Boolean {
+                if (unblocked) callsAfter += "locked"
+                return false
+            }
+
+            override fun pickerPackages(): Set<String> {
+                if (unblocked) callsAfter += "pickers"
+                return emptySet()
+            }
+
+            override fun isActivity(
+                packageName: String,
+                className: String,
+            ): Boolean {
+                if (unblocked) callsAfter += "isActivity"
+                if (armed) {
+                    armed = false
+                    block()
+                }
+                return true
+            }
+        }
+
+    /** The next activity lookup blocks ([blockActivity]). */
+    private var armed = false
+
+    /** Blocks the call it is made in, as [TestScope.blocked] does; set by the cell. */
+    private var block: () -> Unit = {}
+
     init {
         host.show(close, pkg = PKG)
         ShadowLog.clear()
@@ -77,7 +118,10 @@ class AbandonedLateReadTest {
                 launch {
                     host.flow.emit(A11yEvent(0, AccessibilityEvent.TYPE_VIEW_CLICKED, PKG, null, 1))
                     delay(500)
-                    if (blocks-- > 0) host.onWindows = { blocked() }
+                    if (blocks-- > 0) {
+                        block = { blocked() }
+                        if (blockActivity) armed = true else host.onWindows = { blocked() }
+                    }
                     host.flow.emit(A11yEvent(0, AccessibilityEvent.TYPE_WINDOWS_CHANGED, null, null, 1))
                 }
             }
@@ -86,9 +130,10 @@ class AbandonedLateReadTest {
     }
 
     private fun TestScope.blocked() {
-        host.onWindows = {}
+        host.onWindows = { if (unblocked) callsAfter += "windowsOn" }
         try {
             testScheduler.advanceTimeBy(BLOCKED_MS)
+            unblocked = true
             afterBlock()
         } finally {
             returned.complete(Unit)
@@ -97,7 +142,7 @@ class AbandonedLateReadTest {
 
     private suspend fun TestScope.screen(): Pair<AndroidScreen, ScreenSnapshot> {
         clicksSend()
-        val port = mainPort(host)
+        val port = mainPort(host, system)
         return port to port.snapshot()
     }
 
@@ -215,5 +260,50 @@ class AbandonedLateReadTest {
             withTimeout(BLOCKED_MS) { returned.await() }
             assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
             assertNotNull(port.topWindowOf(SnapshotId("s1")))
+        }
+
+    @Test
+    fun aReadGivenUpMakesNoMoreCallsOnceItsBlockedCallReturns() =
+        runTest(timeout = 10.seconds) {
+            val (port, top) = screen()
+            val outcome = port.tapClose(top)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+        }
+
+    @Test
+    fun aReadGivenUpBlockedInItsActivityLookupMakesNoMoreCallsOnceItReturns() =
+        runTest(timeout = 10.seconds) {
+            blockActivity = true
+            host.windowStates =
+                listOf(A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, PKG, "$PKG.MainActivity", 1))
+            val (port, top) = screen()
+            val start = currentTime
+            val outcome = port.tapClose(top)
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(DEADLINE_MS, currentTime - start)
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+        }
+
+    @Test
+    fun aReadGivenUpOnAPortClosedMeanwhileMakesNoMoreCallsOnceItsBlockedCallReturns() =
+        runTest(timeout = 10.seconds) {
+            val (port, top) = screen()
+            port.tapClose(top)
+            port.close()
+
+            withTimeout(BLOCKED_MS) { returned.await() }
+            testScheduler.advanceUntilIdle()
+
+            assertEquals("calls after the blocked one", emptyList<String>(), callsAfter)
+            assertNull("the read given up is not registered", port.topWindowOf(SnapshotId("s3")))
         }
 }

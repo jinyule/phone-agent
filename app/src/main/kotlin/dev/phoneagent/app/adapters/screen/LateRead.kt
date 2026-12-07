@@ -24,9 +24,13 @@ import kotlin.time.TimeMark
  * waiting for a blocking accessibility call to return. At most one read runs here at a time: its
  * place is taken by the caller before the read is started and given back once the read ended,
  * however it ended (it returned or threw, or was cancelled, before it ran too); while it is taken,
- * no other read is started ([unavailable]). A read given up is cancelled, ends at its next
- * suspension or once its blocking call returns, and what it found is dropped. [close] cancels the
- * scope; a read in it then ends the same way, and none is started any more.
+ * no other read is started ([unavailable]). A read given up is cancelled and what it found is
+ * dropped. Cancelling does not end a blocking call: the read makes no more blocking calls once
+ * cancelled ([ScreenObserver.capture] checks between them), so it ends once the call it is
+ * blocked in returns, and gives its place back then. Until then, no other read is started, and
+ * the read may go on using the accessibility connection alongside the port's next reads: the
+ * framework's node cache is locked for each use but not kept fresh, so a node that blocked
+ * query brings back late may be cached after a newer read or an event that cleared it.
  *
  * @param io dispatcher of the blocking calls ([AndroidScreen.Options.io]).
  */
@@ -73,7 +77,11 @@ internal class LateReads(
         }
     }
 
-    /** Cancels the reads of this port; called once the port's last call returned. */
+    /**
+     * No read is started any more ([closed]). Called only once the port's last call returned: a
+     * read still running then was given up, and so cancelled, by that call. Cancelling the scope
+     * here is a fallback for a read that was not.
+     */
     override fun close() {
         scope.cancel()
     }

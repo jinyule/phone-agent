@@ -8,7 +8,9 @@ import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.TimeMark
@@ -66,16 +68,23 @@ internal class ScreenObserver(
      * every blocking call of a read, and nothing registered. A top window marked secure is
      * captured again here ([SecureWindows.look]), the request included, and what that capture
      * found is kept in the result. Reads [secure] but changes nothing of this observer, so a
-     * capture that is given up may go on to its end on another thread while the next read is
-     * made; what it found is then dropped ([register] is not called).
+     * capture that is given up may still run on another thread while the next read is made; what
+     * it found is then dropped ([register] is not called). Cancelled, it makes no more blocking
+     * calls: it stops at the next check between two of them (one before each node query of
+     * [ScreenReader.read]), or at its next suspension. A call it is blocked in is not ended: it
+     * stops once that call returns.
      */
     suspend fun capture(
         host: ScreenHost,
         geometry: DisplayGeometry,
     ): Capture {
+        // Called between two blocking calls: a capture cancelled meanwhile makes no more of them.
+        val context = currentCoroutineContext()
+        val going = { context.ensureActive() }
         val start = system.uptimeMs()
         var windows = host.windowsOn(surface.displayId)
-        var read = ScreenReader.read(windows, geometry, system.ownPackage)
+        going()
+        var read = ScreenReader.read(windows, geometry, system.ownPackage, going)
         var paused = 0L
         var waited = system.uptimeMs() - start
         while (agentDisplay && read.noWindow && waited < timings.noWindowWaitMs) {
@@ -83,14 +92,19 @@ internal class ScreenObserver(
             delay(pause)
             paused += pause
             windows = host.windowsOn(surface.displayId)
-            read = ScreenReader.read(windows, geometry, system.ownPackage)
+            going()
+            read = ScreenReader.read(windows, geometry, system.ownPackage, going)
             // The pauses alone count where the clock does not move with them (virtual time).
             waited = max(paused, system.uptimeMs() - start)
         }
+        going()
         // A consumer may skip frames of SECURE screens, so the mark is checked here, not only by frame().
         val recheck = read.topWindow?.takeIf { it in secure }?.let { ScreenReader.topApp(windows)?.first?.id }
         val rechecked = recheck?.let { secure.look(host, it) }
-        return Capture(geometry, read, activityOf(host, read.pkg), flagsOf(read), recheck, rechecked)
+        going()
+        val activity = activityOf(host, read.pkg)
+        going()
+        return Capture(geometry, read, activity, flagsOf(read), recheck, rechecked)
     }
 
     /**
