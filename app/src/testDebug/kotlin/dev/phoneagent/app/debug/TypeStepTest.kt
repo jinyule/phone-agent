@@ -106,7 +106,7 @@ class TypeStepTest {
         assertNull(port.frame())
         val steps = SelfCheckSteps()
 
-        SurfaceScreenChecks.type(port, steps, "wifi")
+        SurfaceScreenChecks.type(port, steps, "wifi", host = { bench.host })
 
         assertEquals("the search starts as the tap returns", TAP_SETTLED_MS, searchFrom)
         return Search(currentTime - searchFrom, steps.lines())

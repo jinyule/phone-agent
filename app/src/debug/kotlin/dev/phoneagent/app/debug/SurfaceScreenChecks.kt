@@ -3,6 +3,7 @@ package dev.phoneagent.app.debug
 import android.graphics.BitmapFactory
 import androidx.core.graphics.get
 import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.ScreenHost
 import dev.phoneagent.app.adapters.screen.Screenshot
 import dev.phoneagent.app.adapters.screen.release
 import dev.phoneagent.app.service.AgentAccessibility
@@ -28,10 +29,6 @@ internal object SurfaceScreenChecks {
     private const val READ_WAIT_MS = 5_000L
     private const val READ_POLL_MS = 100L
     private val SEARCH_NAMES = listOf("Search", "搜索")
-
-    /** Settings' search page, which another app shows: the only page whose field the step types into. */
-    private const val SEARCH_PACKAGE = "com.google.android.settings.intelligence"
-    private const val SEARCH_ACTIVITY = "$SEARCH_PACKAGE.modules.search.activity.SearchActivity"
 
     /**
      * Observes again after the take-back, as its caller must: accessibility may list the app's
@@ -132,18 +129,21 @@ internal object SurfaceScreenChecks {
      * screen is read again until it is that page ([SEARCH_PACKAGE], [SEARCH_ACTIVITY]) with its
      * text field, for at most [READ_WAIT_MS] from the start of the search, its first read
      * included; the tap's outcome and how long the page took are noted. Only that page's field is
-     * typed into and read back, a field of the window the page is in ([searchFieldOf]): a field of
+     * typed into and read back, a field of the window the page is in ([SearchPages.fieldOf]): a field of
      * any other screen (another app that came up meanwhile), or of another window on the display
      * beside the page, is not touched. Just before typing, a fresh read must still show the chosen
      * field (its ref) in that window. The read back is the page's field in that window, whatever
      * its ref: what the typing brings up beside the field (a clear button) gives the window new
      * labels, so the field comes back as another element ([dev.phoneagent.app.adapters.screen.ElementIdentity]).
-     * When the window shows no field, the read back fails, whatever another window shows.
+     * When the window shows no field, the read back fails, whatever another window shows. The page's
+     * window is told by its own window-state event ([SearchPages.fieldOf], [host]'s recent ones): a window
+     * of the same app without one is not the page, whatever activity the read gives the package.
      */
     suspend fun type(
         port: AndroidScreen?,
         steps: SelfCheckSteps,
         text: String,
+        host: () -> ScreenHost? = { AgentAccessibility.host.value },
     ) {
         val top = port?.snapshot()
         val search = top?.find { element -> SEARCH_NAMES.any { element.name?.contains(it, ignoreCase = true) == true } }
@@ -153,16 +153,17 @@ internal object SurfaceScreenChecks {
         }
         val tapped = port.act(UiAction.Tap(Target.Ref(search.ref)), top.id, judged = null)
         val start = TimeSource.Monotonic.markNow()
-        val page = untilSearchField(port)
+        val pages = SearchPages(port, host)
+        val page = untilSearchField(port, pages)
         val ms = start.elapsedNow().inWholeMilliseconds
-        val field = page?.let { searchFieldOf(port, it) }
+        val field = page?.let(pages::fieldOf)
         val seen = page?.let(::describeScreen) ?: "no read finished"
         val found = if (field == null) "no search field after $ms ms: $seen" else "search field after $ms ms"
         steps.note("tap search: ${describeOutcome(tapped)}; $found")
-        val (typed, how) = if (field == null) null to seen else typeInto(port, field, text)
+        val (typed, how) = if (field == null) null to seen else typeInto(port, pages, field, text)
         steps.check("type", typed?.status == ActionOutcome.Status.Ok, how)
         val after = port.snapshot()
-        val read = field?.let { chosen -> searchFieldOf(port, after)?.takeIf { it.window == chosen.window } }?.element
+        val read = field?.let { chosen -> pages.fieldOf(after)?.takeIf { it.window == chosen.window } }?.element
         steps.check("read back", read?.value == text, "field value ${read?.value} on ${describeScreen(after)}")
         backTo(port, top.pkg)
     }
@@ -173,11 +174,12 @@ internal object SurfaceScreenChecks {
      */
     private suspend fun typeInto(
         port: AndroidScreen,
+        pages: SearchPages,
         field: SearchField,
         text: String,
     ): Pair<ActionOutcome?, String> {
         val now = port.snapshot()
-        if (searchFieldOf(port, now)?.sameAs(field) != true) {
+        if (pages.fieldOf(now)?.sameAs(field) != true) {
             return null to "the search field left window ${field.window}: ${describeScreen(now)}"
         }
         val typed = port.act(UiAction.Type(Target.Ref(field.element.ref), text), now.id, judged = null)
@@ -189,33 +191,19 @@ internal object SurfaceScreenChecks {
      * [READ_WAIT_MS] passed without one, counted from the start of the search (its first read
      * included); `null` when not even the first read finished in that time.
      */
-    private suspend fun untilSearchField(port: AndroidScreen): ScreenSnapshot? {
+    private suspend fun untilSearchField(
+        port: AndroidScreen,
+        pages: SearchPages,
+    ): ScreenSnapshot? {
         var page: ScreenSnapshot? = null
         withTimeoutOrNull(READ_WAIT_MS) {
             page = port.snapshot()
-            while (page?.let { searchFieldOf(port, it) } == null) {
+            while (page?.let(pages::fieldOf) == null) {
                 delay(READ_POLL_MS)
                 page = port.snapshot()
             }
         }
         return page
-    }
-
-    /**
-     * The text field of [snapshot] when it is Settings' search page (package and activity), taken
-     * only from the window the page is in as the same read found it ([AndroidScreen.topWindowOf]);
-     * else `null`. A field of another window on the display at the same time is never it.
-     */
-    private fun searchFieldOf(
-        port: AndroidScreen,
-        snapshot: ScreenSnapshot,
-    ): SearchField? {
-        val window = port.topWindowOf(snapshot.id)
-        val field =
-            snapshot
-                .find { it.role == ElementRole.INPUT && it.window == window }
-                ?.takeIf { snapshot.pkg == SEARCH_PACKAGE && snapshot.activity == SEARCH_ACTIVITY }
-        return if (window != null && field != null) SearchField(field, window) else null
     }
 
     /** BACK until [pkg] is on top again, at most [MAX_BACKS] times: one more would leave the app. */
@@ -231,6 +219,38 @@ internal object SurfaceScreenChecks {
 }
 
 internal const val SETTINGS = "com.android.settings"
+
+/** Settings' search page, which another app shows: the only page whose field the type step types into. */
+private const val SEARCH_PACKAGE = "com.google.android.settings.intelligence"
+private const val SEARCH_ACTIVITY = "$SEARCH_PACKAGE.modules.search.activity.SearchActivity"
+
+/** Settings' search page as [port] reads it, its window told by [host]'s window-state events. */
+private class SearchPages(
+    private val port: AndroidScreen,
+    private val host: () -> ScreenHost?,
+) {
+    /**
+     * The text field of [snapshot] when it is Settings' search page (package and activity), taken
+     * only from the window the page is in as the same read found it ([AndroidScreen.topWindowOf]),
+     * when that very window said it is the search activity (one of its recent window-state
+     * events names it): the read gives the package's activity from the package's latest event, so
+     * another window of the same app on top would get the search page's activity too. Else `null`.
+     * A field of another window on the display at the same time is never it.
+     */
+    fun fieldOf(snapshot: ScreenSnapshot): SearchField? {
+        val window = port.topWindowOf(snapshot.id) ?: return null
+        val page = snapshot.pkg == SEARCH_PACKAGE && snapshot.activity == SEARCH_ACTIVITY && saidSearch(window)
+        val field = snapshot.elements.firstOrNull { it.role == ElementRole.INPUT && it.window == window }
+        return if (page && field != null) SearchField(field, window) else null
+    }
+
+    /** Whether window [window] itself said it is the search activity. */
+    private fun saidSearch(window: Int): Boolean =
+        host()
+            ?.recentWindowStates(port.surface.displayId)
+            .orEmpty()
+            .any { it.windowId == window && it.packageName == SEARCH_PACKAGE && it.className == SEARCH_ACTIVITY }
+}
 
 /** The search page's text field [element], in window [window] of the read that found it. */
 private class SearchField(

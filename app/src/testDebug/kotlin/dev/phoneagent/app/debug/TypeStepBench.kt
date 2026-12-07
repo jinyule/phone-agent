@@ -123,7 +123,7 @@ internal class TypeStepBench(
     suspend fun typeStep(after: suspend () -> Unit): List<String> {
         clickBrings(after)
         val steps = SelfCheckSteps()
-        SurfaceScreenChecks.type(scope.mainPort(host, system), steps, "wifi")
+        SurfaceScreenChecks.type(scope.mainPort(host, system), steps, "wifi", host = { host })
         return steps.lines()
     }
 
