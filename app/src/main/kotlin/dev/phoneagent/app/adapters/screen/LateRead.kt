@@ -122,8 +122,8 @@ internal class LateSteps(
  * since [baseline], the late phase follows: it waits for a window to come up or change and for the
  * display to settle again ([LateSteps.awaitWindow]), then reads it again, all by [deadline]. The
  * second read's blocking calls are made in [reads], which the action stops waiting for at
- * [deadline]; it is registered ([LateSteps.register]) only once it is back by then, so a read
- * given up changes no snapshot, ref or secure mark.
+ * [deadline]; it is registered ([LateSteps.register]) only once it is back by then, and then
+ * always returned, so a read given up changes no snapshot, ref or secure mark.
  *
  * Returns that second read, or the first when it showed a change, when no window came, when
  * [reads] cannot make one ([LateReads.unavailable]: there is then no wait), when what was left
@@ -185,9 +185,14 @@ internal suspend fun lateRead(
 }
 
 /**
- * The second read of [lateRead], within [left]: once a window came ([LateSteps.awaitWindow], which
- * calls [onWindow]) and the display settled, captured in [reads] and registered; `null` when no
- * window came or [left] ran out first.
+ * The second read of [lateRead]: once a window came ([LateSteps.awaitWindow], which calls
+ * [onWindow]) and the display settled, captured in [reads], all within [left]; `null` when no
+ * window came or [left] ran out first. The one point where a second read is taken is the timeout
+ * giving its capture back: that capture is then registered ([LateSteps.register]) outside the
+ * timeout, so a read registered is always the one returned, and one not given back by the timeout
+ * changes nothing. Registering makes no blocking call and does not suspend; its work may end the
+ * action a few milliseconds after [left], which the deadline's margin before the tool's budget
+ * covers ([ScreenTimings.lateDeadlineMs]).
  */
 private suspend fun secondRead(
     left: Duration,
@@ -196,9 +201,8 @@ private suspend fun secondRead(
     onWindow: () -> Unit,
 ): ScreenSnapshot? =
     withTimeoutOrNull(left) {
-        val found = if (steps.awaitWindow(onWindow)) reads.captured(steps.capture) else null
-        found?.let { steps.register(it) }
-    }
+        if (steps.awaitWindow(onWindow)) reads.captured(steps.capture) else null
+    }?.let(steps.register)
 
 /** The screen an action reports as after it, with what its outcome notes about that read. */
 internal class ReadAfter(

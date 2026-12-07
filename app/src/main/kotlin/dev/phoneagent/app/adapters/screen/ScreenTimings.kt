@@ -24,8 +24,10 @@ private const val ACTION_RESULT_MARGIN_MS = 5_000L
  *   given up and the action reports its first read back, with that read's marks (such as
  *   SECURE); when less is left than the first read back took, there is no such wait. The extra
  *   read's blocking accessibility calls are made off the action, so one that blocks does not hold
- *   the action past this either; the read given up changes no snapshot, ref or mark. So these
- *   never make the action end later than this. It bounds only this late phase: the first read
+ *   the action past this either; the read given up changes no snapshot, ref or mark. An extra
+ *   read back by then is registered and returned: that makes no blocking call and does not
+ *   suspend, and may end the action a few milliseconds after this. So these never make the
+ *   action end later than that. It bounds only this late phase: the first read
  *   back and the read before the action have no deadline of their own. At most the tools' default
  *   action budget ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are left for the outcome
  *   to be presented and recorded: one read back of a secure window may take [screenshotWaitMs]

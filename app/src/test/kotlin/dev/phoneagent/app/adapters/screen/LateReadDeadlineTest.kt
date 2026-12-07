@@ -10,14 +10,20 @@ import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.OutcomeNote
 import dev.phoneagent.core.ports.ScreenFlag
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.SnapshotAnalyzer
+import dev.phoneagent.core.ports.SurfaceKind
+import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
+import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tools.ToolsConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -294,5 +300,83 @@ class LateReadDeadlineTest {
             val next = port.snapshot()
             assertEquals("no id taken by the read given up", SnapshotId("s3"), next.id)
             assertTrue("the mark is as it was", ScreenFlag.SECURE in next.flags)
+        }
+
+    /**
+     * The extra read is taken whole or not at all: it is the tap's screen, or it left no snapshot
+     * (the next one is s3) and the tap notes the read as unfinished.
+     */
+    private suspend fun assertTakenWholeOrNotAtAll(
+        port: AndroidScreen,
+        outcome: ActionOutcome,
+    ) {
+        if (outcome.after?.id == SnapshotId("s3")) {
+            assertEquals("the second read, taken", emptySet<OutcomeNote>(), outcome.notes)
+            assertEquals("late wait: a window changed; the second read s3 returned", lateWaitLog())
+        } else {
+            assertEquals(SnapshotId("s2"), outcome.after?.id)
+            assertEquals(setOf(OutcomeNote.LATE_READ_UNFINISHED), outcome.notes)
+            assertNull("a read not returned is not registered", port.topWindowOf(SnapshotId("s3")))
+            assertEquals("nor takes an id", SnapshotId("s3"), port.snapshot().id)
+        }
+    }
+
+    @Test
+    fun theDeadlinePassingWhileTheExtraReadIsRegisteredLeavesItWholeOrUntaken() =
+        runTest(timeout = 10.seconds) {
+            var n = 0
+            val ids: () -> SnapshotId = {
+                n++
+                // The third id is the extra read's: the deadline passes while it is taken.
+                if (n == 3) testScheduler.advanceTimeBy(DEADLINE_MS)
+                SnapshotId("s$n")
+            }
+            clicksSend(windowChange = true)
+            val port =
+                AndroidScreen(
+                    surface = SurfaceRef(0, SurfaceKind.MAIN),
+                    connection = { host },
+                    system = TestSystem(),
+                    analyzer = RefDiffAnalyzer(),
+                    options =
+                        AndroidScreen.Options(
+                            snapshotIds = ids,
+                            io = StandardTestDispatcher(testScheduler),
+                            clock = testScheduler.timeSource,
+                        ),
+                )
+            val top = port.snapshot()
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(3, n)
+            assertTakenWholeOrNotAtAll(port, outcome)
+        }
+
+    @Test
+    fun theDeadlinePassingWhileTheExtraReadIsJudgedLeavesItWholeOrUntaken() =
+        runTest(timeout = 10.seconds) {
+            val delegate = RefDiffAnalyzer()
+            var judged = 0
+            val analyzer =
+                object : SnapshotAnalyzer by delegate {
+                    override fun quality(
+                        elements: List<UiElement>,
+                        surface: SurfaceRef,
+                        flags: Set<ScreenFlag>,
+                    ): TreeQuality {
+                        // The third is the extra read's: the deadline passes while it is judged.
+                        if (++judged == 3) testScheduler.advanceTimeBy(DEADLINE_MS)
+                        return delegate.quality(elements, surface, flags)
+                    }
+                }
+            clicksSend(windowChange = true)
+            val port = mainPort(host, analyzer = analyzer)
+            val top = port.snapshot()
+
+            val outcome = port.tapClose(top)
+
+            assertEquals(3, judged)
+            assertTakenWholeOrNotAtAll(port, outcome)
         }
 }
