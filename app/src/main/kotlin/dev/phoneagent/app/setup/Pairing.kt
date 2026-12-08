@@ -213,15 +213,12 @@ internal class Pairing(
      * caller, with any failure restoring the stage or notifying the listener suppressed; nothing
      * is kept in [note] for the interrupted try. Otherwise listener failures propagate as they
      * occur: [SubmitListener.failed] and [SubmitListener.paired] run after the outcome is stored
-     * and the stage is updated. Paired, the search's end and the stage IDLE are written under the
-     * search's lock ([PairingSearch.stop]): a [start] comes wholly before them (its search ends with
-     * this one) or wholly after (a new one). [successes] counts it before any of that shows: a code sent once the
-     * pairing shows as done is sent after it, and is tried.
+     * and the stage is updated. If [SubmitListener.paired] throws, the [paired] callback for
+     * automatic helper launches is skipped. Paired, the search's end and the stage IDLE are
+     * written under the search's lock ([PairingSearch.stop]): a [start] comes wholly before them
+     * (its search ends with this one) or wholly after (a new one). [successes] counts it before any
+     * of that shows: a code sent once the pairing shows as done is sent after it, and is tried.
      */
-    @Suppress(
-        "TooGenericExceptionCaught", // Cancellation and errors both need their original cause preserved.
-        "SuspendFunSwallowedCancellation", // Rethrown unchanged after the stage is restored.
-    )
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
@@ -232,16 +229,7 @@ internal class Pairing(
             if (successes != after) return@withLock null
             listener.accepted()
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
-            var interrupted: Throwable? = null
-            val problem =
-                try {
-                    tried(code, port)
-                } catch (failure: Throwable) {
-                    interrupted = failure
-                    throw failure
-                } finally {
-                    interrupted?.let { endInterruptedSubmit(listener, it) }
-                }
+            val problem = triedOrRestored(code, port, listener)
             if (problem == null) {
                 successes++
                 note.write(null)
@@ -258,6 +246,22 @@ internal class Pairing(
             problem
         }
 
+    @Suppress(
+        "TooGenericExceptionCaught", // Only cancellation and errors escape tried.
+        "SuspendFunSwallowedCancellation", // Rethrows the same object after restoring the stage without suspension.
+    )
+    private suspend fun triedOrRestored(
+        code: PairingDigits,
+        port: Int?,
+        listener: SubmitListener,
+    ): PairingProblem? =
+        try {
+            tried(code, port)
+        } catch (interrupted: Throwable) {
+            endInterruptedSubmit(listener, interrupted)
+            throw interrupted
+        }
+
     @Suppress("TooGenericExceptionCaught") // Any cleanup failure must travel with the original cause.
     private fun endInterruptedSubmit(
         listener: SubmitListener,
@@ -266,7 +270,7 @@ internal class Pairing(
         try {
             endStage(listener) { copy(stage = it) }
         } catch (cleanupFailure: Throwable) {
-            if (cleanupFailure !== interrupted) interrupted.addSuppressed(cleanupFailure)
+            interrupted.addSuppressed(cleanupFailure)
         }
     }
 
@@ -276,7 +280,7 @@ internal class Pairing(
         port: Int?,
     ): PairingProblem? =
         try {
-            attempt(code, port)
+            attempt(client, search, code, port)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unforeseen: Exception) {
@@ -304,20 +308,22 @@ internal class Pairing(
             if (searching) listener.failed(now.problem)
         }
     }
+}
 
-    private suspend fun attempt(
-        code: PairingDigits,
-        port: Int?,
-    ): PairingProblem? {
-        val at =
-            if (port == null) {
-                search.port()
-            } else {
-                search.extend()
-                port
-            }
-        return if (at == null) PairingProblem.NO_SERVICE else problemOf(client.pair(at, code))
-    }
+private suspend fun attempt(
+    client: PairingClient,
+    search: PairingSearch,
+    code: PairingDigits,
+    port: Int?,
+): PairingProblem? {
+    val at =
+        if (port == null) {
+            search.port()
+        } else {
+            search.extend()
+            port
+        }
+    return if (at == null) PairingProblem.NO_SERVICE else problemOf(client.pair(at, code))
 }
 
 /** What [outcome] tells the user, `null` for none: it paired. */

@@ -226,29 +226,34 @@ class PairingTest {
     @Test(timeout = TIMEOUT_MS)
     fun `a failed notice during cancellation is suppressed by the original cancellation`() =
         runTest {
-            supervisorScope {
-                val pairing = searching()
-                client.answer = { awaitCancellation() }
-                val cancelled = SubmitCancelled()
-                val noticeFailure = IllegalStateException("the notice failed")
-                val submit = async { pairing.submit(code, port = null, listener = failingNotice(noticeFailure)) }
-                runCurrent()
-                assertEquals(PairingStage.PAIRING, pairing.state.value.stage)
-
-                submit.cancel(cancelled)
-                runCurrent()
-
-                assertTrue("the submit completed", submit.isCompleted)
-                assertSame(
-                    "the original cancellation reaches the caller",
-                    cancelled,
-                    submit.getCompletionExceptionOrNull(),
-                )
-                assertEquals(listOf<Throwable>(noticeFailure), cancelled.suppressed.toList())
-                assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
-                assertNull(note.kept)
-            }
+            assertNoticeSuppressedDuringCancellation(IllegalStateException("the notice failed"))
         }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `an error from the notice during cancellation is suppressed by the original cancellation`() =
+        runTest {
+            assertNoticeSuppressedDuringCancellation(LinkageError("the notice failed"))
+        }
+
+    private suspend fun TestScope.assertNoticeSuppressedDuringCancellation(noticeFailure: Throwable) {
+        supervisorScope {
+            val pairing = searching()
+            client.answer = { awaitCancellation() }
+            val cancelled = SubmitCancelled()
+            val submit = async { pairing.submit(code, port = null, listener = failingNotice(noticeFailure)) }
+            runCurrent()
+            assertEquals(PairingStage.PAIRING, pairing.state.value.stage)
+
+            submit.cancel(cancelled)
+            runCurrent()
+
+            assertTrue("the submit completed", submit.isCompleted)
+            assertSame("the original cancellation reaches the caller", cancelled, submit.getCompletionExceptionOrNull())
+            assertEquals(listOf(noticeFailure), cancelled.suppressed.toList())
+            assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
+            assertNull(note.kept)
+        }
+    }
 
     @Test(timeout = TIMEOUT_MS)
     fun `a failed notice during a client error is suppressed by the original error`() =
@@ -266,6 +271,23 @@ class PairingTest {
                 assertEquals(listOf<Throwable>(noticeFailure), clientError.suppressed.toList())
                 assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
                 assertNull(note.kept)
+            }
+        }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun `a notice rethrowing the original error leaves nothing suppressed`() =
+        runTest {
+            supervisorScope {
+                val pairing = searching()
+                val clientError = LinkageError("the client failed")
+                client.answer = { throw clientError }
+                val submit = async { pairing.submit(code, port = null, listener = failingNotice(clientError)) }
+                runCurrent()
+
+                assertTrue("the submit completed", submit.isCompleted)
+                assertSame("the original error reaches the caller", clientError, submit.getCompletionExceptionOrNull())
+                assertTrue(clientError.suppressed.isEmpty())
+                assertEquals(PairingState(PairingStage.SEARCHING, null), pairing.state.value)
             }
         }
 
