@@ -76,7 +76,7 @@ class ReplayScreen(
                     .takeIf { recorded.action != action || recorded.on != on }
             }
         step.checked?.let { read ->
-            val made = check.proceed(analyzer.analyzed(read))
+            val made = check.proceed(analyzer.analyzed(read), step.match)
             val status = (step.result as? DeviceResult.Outcome)?.outcome?.status
             val refused = status == ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.REJUDGED)
             if (made == refused) {

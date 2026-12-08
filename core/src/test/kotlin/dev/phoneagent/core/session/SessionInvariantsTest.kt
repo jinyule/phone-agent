@@ -10,6 +10,7 @@ import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.StoragePath
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.testing.InMemoryStoragePort
 import dev.phoneagent.core.testing.ScriptedScreen
 import dev.phoneagent.core.tool.ToolCall
@@ -98,6 +99,7 @@ class SessionInvariantsTest {
         ToolCallId(id),
         verdictSeq,
         ScriptedScreen.snapshotOf("s9"),
+        TouchMatch.EXACT,
         ActionIntent(IntentKind.INPUT, "com.example"),
         Verdict.Allow,
     )

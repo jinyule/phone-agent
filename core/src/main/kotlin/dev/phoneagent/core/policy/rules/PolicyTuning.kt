@@ -188,8 +188,11 @@ public data class PolicyTuning(
          * names is not checked; a risky kind the level lets through without an approval is refused
          * there unless it is of the kind it was allowed as and asks the same card on both screens
          * (`call.changed_at_execution`, policy-rules.md §6.5).
+         * 11: at execution, a touch the screen port found only with the digits of its window's
+         * labels left out runs only without an approval and as a READ or a NAVIGATE
+         * (`call.changed_digits`, policy-rules.md §6.5).
          */
-        public const val RULES_VERSION: Int = 10
+        public const val RULES_VERSION: Int = 11
 
         private const val MAX_LENGTH = 1000
         private const val MAX_LIMIT = 10_000_000

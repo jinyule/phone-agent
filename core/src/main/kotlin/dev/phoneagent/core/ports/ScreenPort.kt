@@ -51,7 +51,11 @@ public interface ScreenPort {
      * the action is stale, refused or not attempted before it. A target by ref is the element of
      * that read with the very ref the action names; when the read gives the element found again
      * another ref, the action is stale (MOVED) and [check] is not asked. When [check] throws,
-     * nothing is done and the exception goes on. Like [judged] it has no default: the runtime
+     * nothing is done and the exception goes on. The port asks it with how it found what a touch at
+     * a point reaches ([ActionCheck.proceed] with a [TouchMatch]): [TouchMatch.DIGITS_ONLY] only
+     * when that touch is stale (MOVED) by the pairing alone and not once the digits of the labels
+     * of its window outside lists are left out; [TouchMatch.EXACT] for every other action. Like
+     * [judged] it has no default: the runtime
      * always passes its own (phase1 §3.8), and every other caller passes [ActionCheck.UNCHECKED].
      */
     public suspend fun act(
@@ -98,15 +102,45 @@ public interface ScreenPort {
  * be made on [proceed]'s read, the display as the port read it for that action. The runtime answers
  * by judging the call again on that read (phase1 §3.8 "执行前重新裁定").
  */
+@JvmDefaultWithoutCompatibility // Only Kotlin implements it: no bridge class for older callers.
 public fun interface ActionCheck {
-    /** Whether the action may be made now, [read] being the display as the port read it for it. */
+    /**
+     * Whether the action may be made now, [read] being the display as the port read it for it, and
+     * what the action aims at found on it exactly ([TouchMatch.EXACT]).
+     */
     public suspend fun proceed(read: ScreenSnapshot): Boolean
+
+    /**
+     * Whether the action may be made now, [read] being the display as the port read it for it, and
+     * [match] how what the action aims at was found on it: the one the port asks. Only an exact
+     * match is let through here, as [proceed] answers it; a check that judges a looser one
+     * overrides this.
+     */
+    public suspend fun proceed(
+        read: ScreenSnapshot,
+        match: TouchMatch,
+    ): Boolean = match == TouchMatch.EXACT && proceed(read)
 
     /** The answer of callers that judge nothing: tools (the runtime replaces it), tests, debug self-checks. */
     public companion object {
-        /** Lets every action through. */
+        /** Lets every action through whose aim was found exactly. */
         public val UNCHECKED: ActionCheck = ActionCheck { true }
     }
+}
+
+/**
+ * How a screen port found, on its read for an action, what a touch at a point reaches
+ * ([ActionCheck.proceed]): by the pairing that carries refs ([EXACT]), or only once the digits of
+ * the labels around it in its window, outside lists, were left out ([DIGITS_ONLY]: a clock, a
+ * countdown, a counter changed there, nothing else).
+ */
+@Serializable
+public enum class TouchMatch {
+    /** Found as the pairing finds it. */
+    EXACT,
+
+    /** Found only with the digits of its window's labels outside lists left out. */
+    DIGITS_ONLY,
 }
 
 /**

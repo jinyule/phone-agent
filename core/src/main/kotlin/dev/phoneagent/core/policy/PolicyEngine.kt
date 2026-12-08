@@ -5,6 +5,7 @@ import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.Money
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiElement
 import dev.phoneagent.core.tool.ToolCall
 import kotlinx.serialization.SerialName
@@ -176,11 +177,13 @@ public data class PolicyContext(
 /**
  * What a call judged again at execution was allowed on (`PolicyContext.execution`): the screen of
  * the Allow it runs on, [judged] (`null` when that verdict had none), and the intent the call
- * resolved to there, [intent].
+ * resolved to there, [intent]; and [match], how the screen port found on its read what the touch
+ * reaches.
  */
 public data class ExecutionRead(
     val judged: ScreenSnapshot?,
     val intent: ActionIntent,
+    val match: TouchMatch,
 )
 
 /** Security levels (phase1 §6). Spending needs confirmation at every level. */

@@ -13,6 +13,7 @@ import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
 import kotlin.time.Duration.Companion.milliseconds
@@ -67,17 +68,19 @@ internal class PortParts(
  * tap by ref made as a touch at the element's center) when the display is no longer the size that
  * snapshot was read at ([resized]). A tap at a point, and a swipe that presses where it starts
  * ([Aim.AtPixel.presses]), is made only when it would reach there what the screens it names show
- * ([PointCheck]). A swipe is not made either when the display takes touches otherwise than on
- * the screen the policy judged it on, [judgedOn], when the action begins ([touchChanged]), or
- * otherwise than then just before any level makes it ([touchNow]), nor, on the main display, when
- * the display now samples gestures more slowly than the snapshot it was planned on says
+ * ([PointCheck]), or would once the digits of the labels of windows are left out (a clock ticked):
+ * then [check] is told so ([PointCheck.found], [TouchMatch.DIGITS_ONLY]). A swipe is not made
+ * either when the display takes touches otherwise than on the screen the policy judged it on,
+ * [judgedOn], when the action begins ([touchChanged]), or otherwise than then just before any level
+ * makes it ([touchNow]), nor, on the main display, when the display now samples gestures more
+ * slowly than the snapshot it was planned on says
  * ([GestureSamples.slowerThan]); the screen read after any action says the slowest sample seen
  * ([GestureSamples.stamped]).
  *
  * Once nothing above found the action stale, refused or not to be attempted, and before anything
- * reaches the device, [baseline] is registered as a snapshot and [check] asked on it, once
- * (`judgedAgain`); the action is made only when it answers `true`, else it is stale (REJUDGED) with
- * that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
+ * reaches the device, [baseline] is registered as a snapshot and [check] asked on it, once, with
+ * how the aim was found (`judgedAgain`); the action is made only when it answers `true`, else it
+ * is stale (REJUDGED) with that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
  * ref it was planned by, which [AndroidScreen] makes sure of before the run.
  */
 @Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
@@ -128,10 +131,8 @@ internal class ActionRun(
     ): ActionOutcome {
         // A tap at a point, or a swipe that presses where it starts.
         val point = (aim as? Aim.AtPixel)?.takeIf { it.presses.isNotEmpty() }
-        val stale =
-            point?.let { at ->
-                at.touches.firstNotNullOfOrNull { PointCheck.check(at.screens, before, it, ownPackage) }
-            }
+        val found = foundAt(point, before, ownPackage)
+        val stale = found.stale
         return when {
             Aims.onOwnUi(aim, before, ownPackage) -> {
                 Outcomes.OWN_UI
@@ -156,7 +157,7 @@ internal class ActionRun(
             }
 
             else -> {
-                judgedAgain(parts.observer, baseline, check, aim)
+                judgedAgain(parts.observer, baseline, check, aim, found.match)
                     ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
                         watch.ignore(before.systemBars)
                         finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
@@ -661,19 +662,40 @@ private class ClickedWindow(
 }
 
 /**
+ * What [PointCheck.found] finds on [read] of the presses of [point]: the first reason one of them is
+ * stale; [TouchMatch.DIGITS_ONLY] when one was found only with digits left out, so the check is
+ * told. Without a point, nothing is stale and the match is exact.
+ */
+private fun foundAt(
+    point: Aim.AtPixel?,
+    read: TreeRead,
+    ownPackage: String,
+): PointFinding {
+    val found = point?.touches?.map { PointCheck.found(point.screens, read, it, ownPackage) }.orEmpty()
+    val digits = found.any { it.match == TouchMatch.DIGITS_ONLY }
+    return PointFinding(
+        found.firstNotNullOfOrNull(PointFinding::stale),
+        if (digits) TouchMatch.DIGITS_ONLY else TouchMatch.EXACT,
+    )
+}
+
+/**
  * `null` when the action aimed by [aim] may be made: [baseline], registered by [observer] as a
- * snapshot, judged again by [check]. Else what it ends with, nothing done: stale (REJUDGED) with
- * the snapshot as its screen after when [check] answers `false`. An element aimed at by ref has, on
- * that snapshot, the ref it was planned by: [AndroidScreen] makes sure of that before the run.
+ * snapshot, judged again by [check], told how what the action aims at was found on it ([match]:
+ * [TouchMatch.DIGITS_ONLY] for a touch at a point found only with digits left out,
+ * [PointCheck.found]). Else what it ends with, nothing done: stale (REJUDGED) with the snapshot as
+ * its screen after when [check] answers `false`. An element aimed at by ref has, on that snapshot,
+ * the ref it was planned by: [AndroidScreen] makes sure of that before the run.
  */
 private suspend fun judgedAgain(
     observer: ScreenObserver,
     baseline: Baseline,
     check: ActionCheck,
     aim: Aim,
+    match: TouchMatch = TouchMatch.EXACT,
 ): ActionOutcome? {
     val read = observer.register(baseline.capture, baseline.detail).snapshot
-    if (check.proceed(read)) return null
+    if (check.proceed(read, match)) return null
     // Only refs and screen ids: nothing of what the screen shows.
     val subject = (aim as? Aim.AtElement)?.let { "@${it.planned.ref} planned on ${it.planned.on}" } ?: "the action"
     Log.i(AndroidScreen.TAG, "$subject is stale: ${StaleReason.REJUDGED} (judged again on ${read.id})")

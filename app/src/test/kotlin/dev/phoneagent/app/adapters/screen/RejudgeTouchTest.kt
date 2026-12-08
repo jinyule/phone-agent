@@ -19,6 +19,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.Target
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
@@ -36,7 +37,10 @@ import kotlin.time.Duration.Companion.seconds
  * element saying all it said and pairing as before: the port's check, the production policy
  * judging the call again on the port's read with what it was allowed in (`rejudge`), keeps the
  * touch from being made when the policy would no longer allow it (REJUDGED, no stroke), and lets
- * it through when the page is the same. Each at both details, on the real port and rules.
+ * it through when the page is the same. A clock that ticked in the window lets a touch through as
+ * found with digits left out (DIGITS_ONLY) only where the policy lets that through: a plain
+ * navigation; a word or a count in the name of what is tapped is not left out (MOVED). Each at
+ * both details, on the real port and rules.
  */
 @RunWith(AndroidJUnit4::class)
 class RejudgeTouchTest {
@@ -110,17 +114,37 @@ class RejudgeTouchTest {
         ctx: PolicyContext,
     ): Verdict = rules.engine.evaluate(call, rules.resolver.resolve(call, RiskClass.WRITE, ctx.screen), ctx)
 
-    /** The production check for [call] allowed in [allowedIn], noting each verdict in [verdicts]. */
+    /** The production check for [call] allowed in [allowedIn], noting each match and verdict in [verdicts]. */
     private fun checkOf(
         call: ToolCall,
         allowedIn: PolicyContext,
-        verdicts: MutableList<Verdict>,
+        verdicts: MutableList<Pair<TouchMatch, Verdict>>,
     ): ActionCheck =
-        ActionCheck { read ->
-            val verdict = rejudge(call, RiskClass.WRITE, read, allowedIn, rules.resolver, rules.engine).verdict
-            verdicts += verdict
-            verdict == Verdict.Allow
+        object : ActionCheck {
+            override suspend fun proceed(read: ScreenSnapshot): Boolean = proceed(read, TouchMatch.EXACT)
+
+            override suspend fun proceed(
+                read: ScreenSnapshot,
+                match: TouchMatch,
+            ): Boolean {
+                val verdict =
+                    rejudge(
+                        call,
+                        RiskClass.WRITE,
+                        read,
+                        match,
+                        allowedIn,
+                        rules.resolver,
+                        rules.engine,
+                    ).verdict
+                verdicts += match to verdict
+                return verdict == Verdict.Allow
+            }
         }
+
+    /** A verdict at execution as shown, the match before it unless exact. */
+    private fun Pair<TouchMatch, Verdict>.shown(): String =
+        listOfNotNull(first.takeIf { it != TouchMatch.EXACT }?.name, second.shown()).joinToString(" ")
 
     private fun Verdict.shown(): String =
         when (this) {
@@ -170,7 +194,7 @@ class RejudgeTouchTest {
             }
         assertEquals("allowed first", Verdict.Allow, judged(call, allowedIn))
         host.(shape.page)(changed)
-        val verdicts = mutableListOf<Verdict>()
+        val verdicts = mutableListOf<Pair<TouchMatch, Verdict>>()
         val outcome =
             port.act(
                 UiAction.Tap(point),
@@ -248,6 +272,46 @@ class RejudgeTouchTest {
                         button("发送", small, viewId = "send"),
                     )
                 },
+            "the clock ticked before a tap that opens a page" to
+                Shape(SecurityLevel.STANDARD, approve = false) { changed ->
+                    show(clock(if (changed) "10:00" else "09:59"), button("查看详情", small, viewId = "open"))
+                },
+            "the clock ticked before a deletion the level lets through" to
+                Shape(SecurityLevel.AUTONOMOUS, approve = false) { changed ->
+                    show(clock(if (changed) "10:00" else "09:59"), button("删除", small, viewId = "delete"))
+                },
+            "the clock ticked after the send was approved" to
+                Shape(SecurityLevel.STANDARD, approve = true) { changed ->
+                    show(
+                        clock(if (changed) "10:00" else "09:59"),
+                        edit("draft one", Rect(100, 900, 900, 1000), focused = true),
+                        button("发送", small, viewId = "send"),
+                    )
+                },
+            "the total gained a digit after the pay was approved" to
+                Shape(SecurityLevel.STANDARD, approve = true) { changed ->
+                    show(
+                        text("确认订单"),
+                        text(if (changed) "合计 ¥1280.00" else "合计 ¥128.00", Rect(100, 1300, 900, 1370)),
+                        button("确认付款", box, viewId = "pay"),
+                    )
+                },
+            "the record number changed before a deletion the level lets through" to
+                Shape(SecurityLevel.AUTONOMOUS, approve = false) { changed ->
+                    show(text(if (changed) "订单 1002" else "订单 1001"), button("删除", box, viewId = "delete"))
+                },
+            "a count changed in the name of what is tapped" to
+                Shape(SecurityLevel.STANDARD, approve = false) { changed ->
+                    show(clock("09:59"), button(if (changed) "查看 4 条回复" else "查看 3 条回复", small, viewId = "open"))
+                },
+            "a word changed beside the clock before a tap that opens a page" to
+                Shape(SecurityLevel.STANDARD, approve = false) { changed ->
+                    show(
+                        clock("09:59"),
+                        text(if (changed) "确认订单" else "商品详情"),
+                        button("查看详情", small, viewId = "open"),
+                    )
+                },
         )
 
     @Test
@@ -255,6 +319,7 @@ class RejudgeTouchTest {
         runTest(timeout = 120.seconds) {
             val made = { verdict: String -> Seen(ActionOutcome.Status.Ok, 1, verdict) }
             val refused = { verdict: String -> Seen(rejudged, 0, verdict) }
+            val moved = Seen(ActionOutcome.Status.StaleRef(StaleReason.MOVED), 0, "unasked")
             val expected =
                 mapOf(
                     "the field in 清空's row moved away" to listOf(refused("Confirm DELETE"), made("Allow")),
@@ -268,6 +333,18 @@ class RejudgeTouchTest {
                         listOf(refused("Confirm SPEND 12800"), made("Allow")),
                     "the draft changed before a send the level lets through" to
                         listOf(refused("Refuse call.changed_at_execution"), made("Allow")),
+                    "the clock ticked before a tap that opens a page" to
+                        listOf(made("DIGITS_ONLY Allow"), made("Allow")),
+                    "the clock ticked before a deletion the level lets through" to
+                        listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
+                    "the clock ticked after the send was approved" to
+                        listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
+                    "the total gained a digit after the pay was approved" to
+                        listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
+                    "the record number changed before a deletion the level lets through" to
+                        listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
+                    "a count changed in the name of what is tapped" to listOf(moved, made("Allow")),
+                    "a word changed beside the clock before a tap that opens a page" to listOf(moved, made("Allow")),
                 ).mapValues { (_, cells) -> cells + cells }
 
             val seen = shapes.mapValues { (_, shape) -> both(shape) }

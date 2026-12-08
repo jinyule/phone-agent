@@ -13,6 +13,7 @@ import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.ports.UiElement
@@ -26,7 +27,7 @@ import dev.phoneagent.core.ports.UiElement
  *
  * An action about to be made (its outcome, queued or not, is [ActionOutcome.Status.Ok]) first asks
  * `act`'s check, as a port must, on the next of [reads], else on the latest screen this port
- * returned (unchanged since it was read); when the check says no, the action is stale (REJUDGED)
+ * returned (unchanged since it was read), as found by [match]; when the check says no, the action is stale (REJUDGED)
  * with that read as its screen after, and its outcome stays queued. Every read asked about is in
  * [checked].
  */
@@ -45,6 +46,9 @@ class ScriptedScreen(
 
     /** The reads the next actions are made on, in order (see the class comment). */
     val reads = ArrayDeque<ScreenSnapshot>()
+
+    /** How the next actions' aims are found on their reads, for the check. */
+    var match: TouchMatch = TouchMatch.EXACT
 
     /** Every read an action's check was asked on, in order. */
     val checked = mutableListOf<ScreenSnapshot>()
@@ -91,7 +95,7 @@ class ScriptedScreen(
         if (queued == null || queued.status == ActionOutcome.Status.Ok) {
             val read = reads.removeFirstOrNull() ?: latest ?: snapshots.first()
             checked += read
-            if (!check.proceed(read)) {
+            if (!check.proceed(read, match)) {
                 return ActionOutcome(
                     ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.REJUDGED),
                     ActionOutcome.Effect.UNKNOWN,

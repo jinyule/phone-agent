@@ -9,6 +9,7 @@ import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.tool.ToolCall
 
 /**
@@ -31,7 +32,8 @@ import dev.phoneagent.core.tool.ToolCall
  * kind the level lets through without an approval runs only as it was allowed: of the same kind,
  * and with the card that kind asks for equal on both screens; otherwise it is refused
  * ([Refusal.CHANGED_AT_EXECUTION]; its hint does not reach the model, as the action is then not made
- * and the screen port says so).
+ * and the screen port says so). A touch the port found only once digits were left out runs only
+ * as a plain READ or NAVIGATE ([Refusal.CHANGED_DIGITS]).
  */
 internal class RulesEngine(
     private val hard: HardRules,
@@ -47,6 +49,7 @@ internal class RulesEngine(
         return gate(call, step, intent, ctx)
             ?: hard.refusal(step, intent, ctx.screen)
             ?: hard.handOff(step, intent, ctx.screen)
+            ?: looseMatch(intent, ctx)?.verdict()
             ?: confirmation(call, step, intent, ctx)
             ?: cards.unchanged(call, step, intent, ctx)?.verdict()
             ?: Verdict.Allow
@@ -207,6 +210,23 @@ private fun Cards.unchanged(
             )
     return if (same) null else Refusal.CHANGED_AT_EXECUTION
 }
+
+/**
+ * At execution, a touch the screen port found only with the digits of its window's labels left out
+ * ([TouchMatch.DIGITS_ONLY]: a clock ticked there) runs only without an approval and as a READ or a
+ * NAVIGATE: the refusal otherwise. What else changed in those labels is then left to the kind.
+ */
+private fun looseMatch(
+    intent: ActionIntent,
+    ctx: PolicyContext,
+): Refusal? {
+    val loose = ctx.execution?.match == TouchMatch.DIGITS_ONLY
+    val plain = ctx.approved == null && intent.kind in LOOSE_KINDS
+    return if (loose && !plain) Refusal.CHANGED_DIGITS else null
+}
+
+/** The kinds a touch found only with digits left out may run as ([looseMatch]). */
+private val LOOSE_KINDS = setOf(IntentKind.READ, IntentKind.NAVIGATE)
 
 /** Whether the call is judged on the screen it names: neither on the re-check nor at execution. */
 private fun PolicyContext.plans(): Boolean = approved == null && execution == null

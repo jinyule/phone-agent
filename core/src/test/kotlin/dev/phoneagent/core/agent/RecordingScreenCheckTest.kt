@@ -15,6 +15,7 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.SessionEvent
@@ -95,6 +96,43 @@ class RecordingScreenCheckTest {
             assertEquals(listOf<SnapshotId?>(SnapshotId("s0")), port.judged)
             assertEquals(Status.StaleRef(ActionOutcome.StaleReason.REJUDGED), outcome.status)
             assertEquals(ScreenActed(c1, SnapshotId("s1"), back, stale), recorded.first())
+        }
+
+    @Test
+    fun `a port that asks without saying how it found the aim asks the loop's check as exact`() =
+        runTest {
+            val matches = mutableListOf<TouchMatch>()
+            val loop =
+                object : ActionCheck {
+                    override suspend fun proceed(read: ScreenSnapshot): Boolean = error("asked with its match")
+
+                    override suspend fun proceed(
+                        read: ScreenSnapshot,
+                        match: TouchMatch,
+                    ): Boolean {
+                        matches += match
+                        return true
+                    }
+                }
+            val made = ActionOutcome(Status.Ok, Effect.CHANGED, s2)
+            val oneArgument =
+                object : ScreenPort by port {
+                    override suspend fun act(
+                        action: UiAction,
+                        on: SnapshotId?,
+                        judged: SnapshotId?,
+                        check: ActionCheck,
+                    ): ActionOutcome = made.takeIf { check.proceed(s1) } ?: error("not let through")
+                }
+
+            val outcome =
+                screen(
+                    oneArgument,
+                    rejudge = loop,
+                ).act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
+
+            assertEquals(Status.Ok, outcome.status)
+            assertEquals(listOf(TouchMatch.EXACT), matches)
         }
 
     @Test

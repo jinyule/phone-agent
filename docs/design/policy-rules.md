@@ -314,6 +314,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    | DELETE、SETTINGS | 确认 | 确认 | 放行 |
    | 其他非 READ，且 `pkg` 已知、不在 `operatedPackages` 里 | 确认（FIRST_IN_APP） | 放行 | 放行 |
 
+   - **只差数字**（只在 `ctx.execution.match` 是 `TouchMatch.DIGITS_ONLY` 时，§6.5：端口只在把窗口里标签的数字去掉以后才找回触点上的目标）：调用有批准、或者 kind 不是 READ、NAVIGATE → Refuse `call.changed_digits`，先于这一步的确认和复核。
    - 一次调用只出一张卡，原因按表里从上到下取第一个。包名比较不分大小写。
    - 无人值守（`ctx.unattended`）时，SPEND 一律 Refuse `spend.unattended`，提示模型如实告诉用户付款没有完成。其他确认照常返回 Confirm，由 runtime 的 `UserInteraction` 返回 UNAVAILABLE，调用不执行。
    - **批准后复核**（`ctx.approved` 不为 null）是独立的一支，在第 2、3 步之后：不论当前档位和历史还要不要确认，都在新屏 S' 上算出这次调用的卡（原因取档位给的；档位不再要求时取 kind 对应的原因：SPEND、OUTWARD、DELETE、SETTINGS；都没有时用已批准卡的原因），按 §6.3 和已批准的卡比较。SPEND 在无人值守时照样拒绝。
@@ -338,6 +339,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 | `call.no_screen` | 屏幕动作时还没有屏幕 | 先 `phone_observe` |
 | `call.stale_screen` | 点击、输入、滚动的 `screen` 不是最新一屏，或者没给 | 先 `phone_observe`，再按这一屏重新确定 ref 或坐标，填它的 screen 编号 |
 | `call.changed_at_execution` | 执行前重新裁定时（§6.5），没有批准的有风险放行在执行那一屏上 kind 或卡和放行时不同 | 这一步没有执行；先 `phone_observe` 看清当前屏幕，再决定下一步 |
+| `call.changed_digits` | 执行前重新裁定时（§6.5），触点只在去掉数字后才找回，而调用有批准或者不是 READ、NAVIGATE | 这一步没有执行；先 `phone_observe` 看清当前屏幕，再决定下一步 |
 | `call.launch_package` | `phone_launch` 的 `app` 不是包名 | 先用 `phone_apps` 查到包名再启动 |
 | `call.link_scheme` | 链接的 scheme 不允许 | 只能开网页、地图、邮件、应用商店链接；开 App 先查包名 |
 | `call.swipe_in_place` | `phone_swipe` 起止几乎在同一处（slop 以内，§2） | 这是点按，没有执行；点按用 `phone_tap`，长按用 `phone_tap` 加 `long=true` |
@@ -389,11 +391,12 @@ policy 只判定，下面这些由 runtime 做，集成测试覆盖这部分契�
 
 PolicyEngine 在 `toolPreExecute` 判的是计划时那一屏（批准以后是复核读的 S'）；执行器动作前另读一屏，只按配对把目标找回来（phase1 §3.3）。同一行的输入框移走、焦点换了、草稿改了、列表里别的行变了，配对都照样成立。所以每次动作前，runtime 在端口读的那一屏 E 上再判一次（phase1 §3.8"执行前重新裁定"，ADR `2026-12-08-rejudge-at-execution`）：
 
-- **怎么判**：同一个 `IntentResolver` 在 E 上解析同一个调用，同一个 `PolicyEngine` 判；`PolicyContext` 是这个调用放行那次判定的那一份（日志截到那条 Allow，所以这个调用自己的 `tool/started`、它之前的动作都不算进 `operatedPackages`），`screen` 换成 E，`approved` 照旧（批准过的就是批准的卡），`execution` 是放行那一屏和它上面解析出的 intent（`ExecutionRead`）。入口是 `rejudge(call, risk, read, allowedIn, resolver, engine)`。
+- **怎么判**：同一个 `IntentResolver` 在 E 上解析同一个调用，同一个 `PolicyEngine` 判；`PolicyContext` 是这个调用放行那次判定的那一份（日志截到那条 Allow，所以这个调用自己的 `tool/started`、它之前的动作都不算进 `operatedPackages`），`screen` 换成 E，`approved` 照旧（批准过的就是批准的卡），`execution` 是放行那一屏和它上面解析出的 intent（`ExecutionRead`）。入口是 `rejudge(call, risk, read, match, allowedIn, resolver, engine)`。
 - **跳过快照核对**：调用的 `screen` 写的是计划那一屏，E 总是新的一屏（§6.1 第 1 步）。别的第 1–4 步照常：E 已经是名单 App、敏感设置页、要转交的页面，照样拒绝或转交；批准过的调用走复核那一支，E 上的卡要整张等于批准的卡（§6.3）。
 - **执行时没变**（§6.1 第 5 步）：档位不要求确认就放行的 OUTWARD、SPEND、DELETE、SETTINGS（自主档、已经确认过的包），只比结论挡不住"自主档里换了草稿的发送"。所以执行时 kind 要和放行时相同，并且按这个 kind 的原因（`SPEND`、`OUTWARD`、`DELETE`、`SETTINGS`）在放行那一屏和 E 上各建一张卡，两张相同才放行，否则 `call.changed_at_execution`。执行时才变成这四类之一的（导航变成删除），第 4 步会先要求确认；档位也放行时，由这一步按 kind 不同拒绝。READ、NAVIGATE、INPUT 只看结论。
-- **结论**：只有 Allow 才做。Confirm、HandOff、Refuse 都不做，不问用户也不转交：端口返回 `StaleRef(REJUDGED)`，附上 E，模型重新出招，下一次调用照常判定（phase1 §3.3）。每次重判记一条 `policy/rejudged`（调用、它执行所凭的 Allow 的 seq、E 全文、intent、结论），记完才回答端口；回放按记下的 E 重判、比对结论。
-- 没有 `execution` 的判定（计划、复核、读屏判定）和 9 相同。
+- **只差数字**（§6.1 第 4 步）：端口按坐标点的时候，触点所在窗口（列表外）的标签只有数字变了（时钟、倒计时、计数），按配对算 MOVED、把这些数字去掉以后才找回同一个目标，就带 `TouchMatch.DIGITS_ONLY` 来问（`ExecutionRead.match`，phase1 §3.3）。这样的触点只在没有批准、E 上解析出 READ 或 NAVIGATE 时放行，否则 `call.changed_digits`，在确认之前：批准的动作不放松，有风险的 kind 在数字变了的窗口里不做，模型重读以后再来。别的一律是 `TouchMatch.EXACT`，按上面判。
+- **结论**：只有 Allow 才做。Confirm、HandOff、Refuse 都不做，不问用户也不转交：端口返回 `StaleRef(REJUDGED)`，附上 E，模型重新出招，下一次调用照常判定（phase1 §3.3）。每次重判记一条 `policy/rejudged`（调用、它执行所凭的 Allow 的 seq、E 全文、端口怎么找回的目标 `match`、intent、结论），记完才回答端口；回放按记下的 E 重判、比对结论。
+- 没有 `execution` 的判定（计划、复核、读屏判定）和 9 相同；`execution.match` 是 EXACT 的判定和 10 相同。
 
 ---
 
@@ -455,9 +458,12 @@ U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+
 px 宽的屏上从"发送"左边一格点或滑，标准档放行）；
 这些格里没有元素的格比所有候选都严时（支付页上的空白），intent 不点名旁边的控件，金额按整页读，
 不读它标签里的价格（§2、§4）。
-现在是 10：执行前重新裁定（§6.5）：`ctx.execution` 不为 null 时跳过快照核对；没有批准、档位放行的
+10：执行前重新裁定（§6.5）：`ctx.execution` 不为 null 时跳过快照核对；没有批准、档位放行的
 OUTWARD、SPEND、DELETE、SETTINGS 在执行时 kind 变了、或者放行那一屏和执行那一屏上按 kind 建的卡不同，
 按 `call.changed_at_execution` 拒绝。没有 `execution` 的判定和 9 相同。
+现在是 11：执行时端口只在去掉数字后才找回触点（`TouchMatch.DIGITS_ONLY`，§6.5）的，只在没有批准、
+kind 是 READ 或 NAVIGATE 时放行，否则按 `call.changed_digits` 拒绝；10 里这样的点击端口按 MOVED
+直接不做，不来问。别的判定和 10 相同。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 

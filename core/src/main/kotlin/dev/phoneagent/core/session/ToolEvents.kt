@@ -12,6 +12,7 @@ import dev.phoneagent.core.ports.HandoffKind
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.Question
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.tool.ToolCall
 import dev.phoneagent.core.tool.ToolResult
 import dev.phoneagent.core.tool.ToolStatus
@@ -135,6 +136,7 @@ public data class PolicyVerdictRecorded(
  * @property callId the call.
  * @property verdictSeq seq of the `policy/verdict` the call runs on (its `tool/started`'s).
  * @property snapshot the port's read, in full.
+ * @property match how the port found on [snapshot] what the action aims at.
  * @property intent the call resolved on [snapshot].
  * @property verdict the decision.
  */
@@ -144,6 +146,7 @@ public data class PolicyRejudged(
     val callId: ToolCallId,
     val verdictSeq: Long,
     val snapshot: ScreenSnapshot,
+    val match: TouchMatch,
     val intent: ActionIntent,
     val verdict: Verdict,
 ) : SessionEvent {

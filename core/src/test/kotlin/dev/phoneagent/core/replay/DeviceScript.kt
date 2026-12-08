@@ -6,6 +6,7 @@ import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.HandoffStarted
@@ -117,8 +118,9 @@ sealed interface DeviceResult {
  * One port call of a recording: the [op]-th port call made for [call], what replay must ask
  * ([port], and for an action or launch the [action] on [on], or the [target]), and what it then
  * does, after [delayMs] of virtual time. For a frame, [on] is the screen read before the capture.
- * For an action whose check the recording asked, [checked] is the read it was asked on (the
- * `policy/rejudged` of the call right before its `screen/action`).
+ * For an action whose check the recording asked, [checked] is the read it was asked on and [match]
+ * how the port found the action's aim there (the `policy/rejudged` of the call right before its
+ * `screen/action`).
  *
  * @property seq the fixture record it comes from (for a frame, its `screen/frame`, or the judgment
  *   that allowed the capture when the log kept no frame), or `null` for a fact of
@@ -135,6 +137,7 @@ data class DeviceStep(
     val target: LaunchTarget? = null,
     val delayMs: Long = 0,
     val checked: ScreenSnapshot? = null,
+    val match: TouchMatch = TouchMatch.EXACT,
 )
 
 /**
@@ -170,12 +173,12 @@ object DeviceScript {
     private fun logged(records: List<SessionRecord>): Map<ToolCallId?, List<DeviceStep>> {
         val open = OpenCall()
         val logged = Logged()
-        val rejudged = HashMap<ToolCallId?, ScreenSnapshot>()
+        val rejudged = HashMap<ToolCallId?, PolicyRejudged>()
         for (record in records) {
             val event = record.event
             open.take(event)
             val call = open.current
-            if (event is PolicyRejudged) rejudged[call] = event.snapshot
+            if (event is PolicyRejudged) rejudged[call] = event
             val named = (event as? ScreenObserved)?.callId
             require(event !is ScreenObserved || named == call) {
                 "seq ${record.seq}: a screen/snapshot of ${named?.value} while ${call?.value} is the open call; " +
@@ -190,7 +193,7 @@ object DeviceScript {
                         if (step.port ==
                             DevicePort.ACT
                         ) {
-                            step.copy(checked = rejudged.remove(call))
+                            rejudged.remove(call)?.let { step.copy(checked = it.snapshot, match = it.match) } ?: step
                         } else {
                             step
                         },

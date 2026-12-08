@@ -6,6 +6,7 @@ import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.Rejudgment
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.SecurityLevel.AUTONOMOUS
+import dev.phoneagent.core.policy.SecurityLevel.CAUTIOUS
 import dev.phoneagent.core.policy.SecurityLevel.STANDARD
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.policy.rejudge
@@ -21,6 +22,7 @@ import dev.phoneagent.core.policy.rules.Fx.text
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.ScreenSnapshot
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.tool.RiskClass
 import dev.phoneagent.core.tool.ToolCall
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -51,7 +53,8 @@ class ExecutionTest {
         call: ToolCall,
         read: ScreenSnapshot,
         context: PolicyContext,
-    ): Rejudgment = rejudge(call, RiskClass.WRITE, read, context, policy.resolver, policy.engine)
+        match: TouchMatch = TouchMatch.EXACT,
+    ): Rejudgment = rejudge(call, RiskClass.WRITE, read, match, context, policy.resolver, policy.engine)
 
     private fun chat(
         draft: String,
@@ -172,15 +175,68 @@ class ExecutionTest {
         val seen = ArrayList<PolicyContext>()
         val read = page("删除", "s2")
 
-        rejudge(tap, RiskClass.WRITE, read, allowedIn(allowedOn), policy.resolver) { _, _, ctx ->
+        rejudge(
+            tap,
+            RiskClass.WRITE,
+            read,
+            TouchMatch.DIGITS_ONLY,
+            allowedIn(allowedOn),
+            policy.resolver,
+        ) { _, _, ctx ->
             seen += ctx
             Verdict.Allow
         }
 
         val intent = policy.resolver.resolve(tap, RiskClass.WRITE, allowedOn)
         assertEquals(
-            listOf(allowedIn(allowedOn).copy(screen = read, execution = ExecutionRead(allowedOn, intent))),
+            listOf(
+                allowedIn(
+                    allowedOn,
+                ).copy(screen = read, execution = ExecutionRead(allowedOn, intent, TouchMatch.DIGITS_ONLY)),
+            ),
             seen,
+        )
+    }
+
+    @Test
+    fun `a touch found only with digits left out runs only as a plain read or navigation`() {
+        val tap = tap("e1")
+        val refused = Refusal.CHANGED_DIGITS.verdict()
+        val loose = { read: ScreenSnapshot, context: PolicyContext ->
+            assertEquals(Verdict.Allow, first(tap, context))
+            again(tap, read, context, TouchMatch.DIGITS_ONLY).verdict
+        }
+        val navigation = allowedIn(page("查看详情", "s1"))
+        val deletion = allowedIn(page("删除", "s1"), AUTONOMOUS)
+        val card =
+            assertInstanceOf(
+                Verdict.Confirm::class.java,
+                first(tap, allowedIn(page("查看详情", "s1"), CAUTIOUS).copy(operatedPackages = emptySet())),
+            ).card
+        val approved = allowedIn(page("查看详情", "s1"), CAUTIOUS, card).copy(operatedPackages = emptySet())
+
+        val cells =
+            mapOf(
+                "plain navigation" to loose(page("查看详情", "s2"), navigation),
+                "navigation, exact" to again(tap, page("查看详情", "s2"), navigation).verdict,
+                "plain navigation that now pays" to loose(page("立即支付 ¥128.00", "s2"), navigation),
+                "deletion the level lets through" to loose(page("删除", "s2"), deletion),
+                "deletion, exact" to again(tap, page("删除", "s2"), deletion).verdict,
+                "approved navigation" to loose(page("查看详情", "s2"), approved),
+                "approved navigation, exact" to again(tap, page("查看详情", "s2"), approved).verdict,
+            )
+
+        assertEquals(
+            mapOf(
+                "plain navigation" to Verdict.Allow,
+                "navigation, exact" to Verdict.Allow,
+                "plain navigation that now pays" to refused,
+                "deletion the level lets through" to refused,
+                "deletion, exact" to Verdict.Allow,
+                "approved navigation" to refused,
+                "approved navigation, exact" to Verdict.Allow,
+            ),
+            cells,
         )
     }
 

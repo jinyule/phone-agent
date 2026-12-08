@@ -36,6 +36,7 @@ enum ports.SnapshotDetail: BRIEF, FULL
 enum ports.SurfaceKind: AGENT, MAIN
 enum ports.SystemIntentKind: ALARM, TIMER, CALENDAR, SHARE, DIAL, NAVIGATE, SETTINGS
 enum ports.SystemKey: BACK, HOME, ENTER
+enum ports.TouchMatch: EXACT, DIGITS_ONLY
 enum ports.TreeQuality: GOOD, SPARSE, EMPTY
 enum session.CompactionOutcome: COMPLETED, SKIPPED, FAILED
 enum session.CompactionTrigger: PRESSURE, OVERFLOW, MANUAL

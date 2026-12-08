@@ -20,6 +20,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.TaskStarted
@@ -157,7 +158,16 @@ class FactRecorder(
     ): ActionOutcome =
         call(DevicePort.ACT) {
             // The read is analyzed as a real port analyzes every snapshot it registers.
-            analyzer.analyzed(port.act(action, on, judged) { read -> check.proceed(analyzer.analyzed(read)) })
+            val analyzed =
+                object : ActionCheck {
+                    override suspend fun proceed(read: ScreenSnapshot): Boolean = check.proceed(analyzer.analyzed(read))
+
+                    override suspend fun proceed(
+                        read: ScreenSnapshot,
+                        match: TouchMatch,
+                    ): Boolean = check.proceed(analyzer.analyzed(read), match)
+                }
+            analyzer.analyzed(port.act(action, on, judged, analyzed))
         }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =

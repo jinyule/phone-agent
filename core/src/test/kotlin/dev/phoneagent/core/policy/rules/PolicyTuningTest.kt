@@ -46,11 +46,10 @@ class PolicyTuningTest {
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
-        // 10: a call is judged again on the port's read before it is made, where its screen is not
-        // checked and a risky kind the level lets through runs only as it was allowed. A change that
-        // can alter a verdict bumps this and updates the expected value here; one that does not bump
-        // it is stopped in review.
-        assertEquals(10, PolicyTuning.RULES_VERSION)
+        // 11: at execution, a touch the port found only with digits left out runs only as a plain
+        // READ or NAVIGATE. A change that can alter a verdict bumps this and updates the expected
+        // value here; one that does not bump it is stopped in review.
+        assertEquals(11, PolicyTuning.RULES_VERSION)
     }
 
     @Test

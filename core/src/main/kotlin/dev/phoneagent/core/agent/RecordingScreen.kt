@@ -16,6 +16,7 @@ import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.ScreenUnavailableException
 import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SurfaceRef
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.BlobStore
 import dev.phoneagent.core.session.JudgmentOutcome
@@ -154,9 +155,14 @@ internal class RecordingScreen(
         var once = false
             private set
 
-        override suspend fun proceed(read: ScreenSnapshot): Boolean {
+        override suspend fun proceed(read: ScreenSnapshot): Boolean = proceed(read, TouchMatch.EXACT)
+
+        override suspend fun proceed(
+            read: ScreenSnapshot,
+            match: TouchMatch,
+        ): Boolean {
             once = true
-            return check.proceed(read)
+            return check.proceed(read, match)
         }
     }
 

@@ -13,6 +13,7 @@ import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
 import dev.phoneagent.core.ports.SystemKey
+import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
 import dev.phoneagent.core.session.ApprovalAsked
 import dev.phoneagent.core.session.PolicyRejudged
@@ -55,9 +56,11 @@ class AgentLoopRejudgeTest {
         policy: ScriptedPolicy,
         vararg reads: String,
         taps: Int = 1,
+        match: TouchMatch = TouchMatch.EXACT,
     ): Run {
         val screen = ScriptedScreen(s1, snapshotOf("s2"))
         reads.forEach { screen.reads.addLast(snapshotOf(it)) }
+        screen.match = match
         val look =
             FakeTool("look") { _, ctx ->
                 ctx.screen!!.snapshot()
@@ -105,7 +108,7 @@ class AgentLoopRejudgeTest {
                 assertEquals(PolicyVerdictRecorded::class, allowed.event::class)
                 val rejudged = records[1].event as PolicyRejudged
                 assertEquals(
-                    PolicyRejudged(c1, allowed.seq, snapshotOf("e1"), rejudged.intent, atExecution),
+                    PolicyRejudged(c1, allowed.seq, snapshotOf("e1"), TouchMatch.EXACT, rejudged.intent, atExecution),
                     rejudged,
                 )
                 val acted = (records[2].event as ScreenActed).outcome
@@ -130,12 +133,40 @@ class AgentLoopRejudgeTest {
                 listOf(
                     "e1",
                     "e2",
-                ).map { allowedIn.copy(screen = snapshotOf(it), execution = ExecutionRead(s1, intent)) },
+                ).map {
+                    allowedIn.copy(
+                        screen = snapshotOf(it),
+                        execution = ExecutionRead(s1, intent, TouchMatch.EXACT),
+                    )
+                },
                 contexts.drop(2),
                 "neither the call's own start nor its first action changes what it is judged in",
             )
             val seqs = run.c1().map { (it.event as? PolicyRejudged)?.verdictSeq }.filterNotNull()
             assertEquals(List(2) { run.c1().first().seq }, seqs)
+        }
+
+    @Test
+    fun `how the port found the aim goes into the judgment and its record`() =
+        runTest {
+            val run =
+                run(
+                    ScriptedPolicy(Verdict.Allow, Verdict.Allow, judgesExecutions = true),
+                    "e1",
+                    match = TouchMatch.DIGITS_ONLY,
+                )
+            run.loop.followup(text("看了再点"))
+            run.loop.awaitPhase(Phase.Done)
+
+            assertEquals(
+                TouchMatch.DIGITS_ONLY,
+                run.policy.contexts
+                    .last()
+                    .execution
+                    ?.match,
+            )
+            val rejudged = run.c1().single { it.event is PolicyRejudged }.event as PolicyRejudged
+            assertEquals(TouchMatch.DIGITS_ONLY, rejudged.match)
         }
 
     @Test
