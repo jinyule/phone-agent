@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.app.adb.WirelessDebuggingSetting
 import dev.phoneagent.app.setup.AutoSetupActions
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
@@ -38,6 +39,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
@@ -183,13 +185,27 @@ class DeveloperOptionsNotificationsTest {
         assertEquals(listOf("touch"), pairing.asked)
     }
 
-    @Test
-    fun `turned off before the system's answer, granted does not go on to pair`() {
+    private fun requestNotificationsForPairing() {
         developerOptions(on = true)
         tapPair()
         compose.onNodeWithTag(SetupTags.NOTIFICATIONS_ASK).performClick()
         compose.waitForIdle()
         assertEquals("not before the answer", listOf("touch"), pairing.asked)
+    }
+
+    @Test
+    fun `turned off before the system's answer, granted does not go on to pair`() {
+        requestNotificationsForPairing()
+        developerOptions(on = false)
+        answerGranted()
+        assertTurnOnFirst()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `on Android 16, granted with the master switch off and wireless debugging still on does not pair`() {
+        Settings.Global.putInt(app.contentResolver, WirelessDebuggingSetting.NAME, 1)
+        requestNotificationsForPairing()
         developerOptions(on = false)
         answerGranted()
         assertTurnOnFirst()

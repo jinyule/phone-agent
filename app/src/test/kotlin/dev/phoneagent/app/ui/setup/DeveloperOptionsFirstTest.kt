@@ -38,12 +38,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
@@ -55,9 +55,9 @@ private const val SETTINGS_APP = "com.android.settings"
  * their page as soon as it opens. Every way to them on the setup page (pair, pair again, "open
  * wireless debugging" and "open developer options") reads whether they are on as it is tapped, the
  * facts on the page being maybe older: off, it starts nothing and opens nothing, and a dialog says
- * to turn them on, with About phone to do it in. Wireless debugging on reads them on. From Android
- * 17, where the system may give the app 0 whatever they are, 0 is unknown: the dialog says so, and
- * its "continue" does what was tapped.
+ * to turn them on, with About phone to do it in. From Android 17, the master switch may be hidden:
+ * wireless debugging on also reads them on, otherwise 0 is unknown. The dialog says so, and its
+ * "continue" does what was tapped.
  */
 @RunWith(AndroidJUnit4::class)
 class DeveloperOptionsFirstTest {
@@ -259,24 +259,26 @@ class DeveloperOptionsFirstTest {
     }
 
     @Test
-    fun `pair with the developer options reading off but wireless debugging on pairs as usual`() {
-        // As where the system hides that they are on: wireless debugging is in them.
+    fun `on Android 17, pair with the master switch reading off and wireless debugging on pairs as usual`() {
         developerOptions(on = false)
         Settings.Global.putInt(app.contentResolver, WirelessDebuggingSetting.NAME, 1)
         val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
-        tap(notPaired.copy(developerOptions = false, wirelessDebugging = true), pair)
-        compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
-        assertEquals(listOf("start"), pairing.asked)
-        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        onAndroid17 {
+            tap(notPaired.copy(developerOptions = false, wirelessDebugging = true), pair)
+            compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_OPEN).assertDoesNotExist()
+            assertEquals(listOf("start"), pairing.asked)
+            assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        }
     }
 
     @Test
-    fun `below Android 17, pair with the developer options reading off offers no continue`() {
-        assertTrue("these cells run below Android 17", Build.VERSION.SDK_INT < REDACTING_SDK)
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `on Android 16, pair with the master switch off and wireless debugging still on asks to turn them on`() {
         developerOptions(on = false)
+        Settings.Global.putInt(app.contentResolver, WirelessDebuggingSetting.NAME, 1)
         tap(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
-        compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertDoesNotExist()
         assertTurnOnFirst()
+        compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertDoesNotExist()
     }
 
     @Test

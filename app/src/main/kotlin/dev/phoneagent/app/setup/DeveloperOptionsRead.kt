@@ -14,19 +14,21 @@ internal const val REDACTING_SDK = 37
 
 /** Whether the developer options are on, as far as this app can tell ([readDeveloperOptions]). */
 internal enum class DeveloperOptionsRead {
-    /** On: `development_settings_enabled` reads 1, or wireless debugging, which is in them, is on. */
+    /** The master switch reads 1, or from [REDACTING_SDK], wireless debugging reads on. */
     ON,
 
-    /** Off: neither, below [REDACTING_SDK]. */
+    /** Below [REDACTING_SDK], the master switch does not read 1. */
     OFF,
 
-    /** Neither from [REDACTING_SDK], where the system may hide that they are on. */
+    /** From [REDACTING_SDK], neither setting reads on and the master switch may be hidden. */
     UNKNOWN,
 }
 
 /**
- * The developer options as read now, on [sdk]. Wireless debugging reading on says they are on, as
- * the settings turn it off with them; unset or unreadable, it says nothing.
+ * Below [REDACTING_SDK], only the master switch is authoritative: Settings turns it off before
+ * clearing wireless debugging. From [REDACTING_SDK], a master switch that reads off may be hidden,
+ * so wireless debugging reading on is treated as [DeveloperOptionsRead.ON]. That reading can also
+ * occur during the same shutdown transition, which is indistinguishable from a hidden switch.
  */
 internal fun readDeveloperOptions(
     resolver: ContentResolver,
@@ -34,8 +36,9 @@ internal fun readDeveloperOptions(
 ): DeveloperOptionsRead {
     val on = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
     return when {
-        on || WirelessDebuggingSetting.read(resolver) == true -> DeveloperOptionsRead.ON
-        sdk >= REDACTING_SDK -> DeveloperOptionsRead.UNKNOWN
-        else -> DeveloperOptionsRead.OFF
+        on -> DeveloperOptionsRead.ON
+        sdk < REDACTING_SDK -> DeveloperOptionsRead.OFF
+        WirelessDebuggingSetting.read(resolver) == true -> DeveloperOptionsRead.ON
+        else -> DeveloperOptionsRead.UNKNOWN
     }
 }

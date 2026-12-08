@@ -49,7 +49,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.util.ReflectionHelpers
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -166,13 +168,20 @@ class AndroidFactsTest {
     }
 
     @Test
-    fun `the developer options reading 0 with wireless debugging on read as on`() {
-        // As where the system hides that they are on: wireless debugging is in them.
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `wireless debugging on makes developer options read on only from Android 17`() {
         Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0)
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
-        assertTrue(facts.read().developerOptions)
-        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
-        assertFalse(facts.read().developerOptions)
+        assertFalse("the master switch reads off below Android 17", facts.read().developerOptions)
+        val sdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", REDACTING_SDK)
+        try {
+            assertTrue(facts.read().developerOptions)
+            Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
+            assertFalse(facts.read().developerOptions)
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        }
     }
 
     @Test

@@ -16,9 +16,8 @@ private const val ANDROID_16 = 36
 private const val ANDROID_17 = 37
 
 /**
- * The developer options as read: `development_settings_enabled` at 1, or wireless debugging on,
- * is on; else off below Android 17 and unknown from it, where the system may give the app 0
- * whatever it is.
+ * The master switch decides below Android 17. From Android 17, wireless debugging on is also
+ * enough to read on, and a reading without either signal is unknown.
  */
 @RunWith(RobolectricTestRunner::class)
 class DeveloperOptionsReadTest {
@@ -49,7 +48,7 @@ class DeveloperOptionsReadTest {
                 put(WirelessDebuggingSetting.NAME, debugging)
                 val expected =
                     when {
-                        options == 1 || debugging == 1 -> DeveloperOptionsRead.ON
+                        options == 1 || (sdk == ANDROID_17 && debugging == 1) -> DeveloperOptionsRead.ON
                         sdk == ANDROID_17 -> DeveloperOptionsRead.UNKNOWN
                         else -> DeveloperOptionsRead.OFF
                     }
