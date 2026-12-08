@@ -57,15 +57,16 @@ internal class ModelSetup(
     private val file: ModelSettingsFile,
     private val checks: ProviderChecks,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val newGeneration: () -> String = { UUID.randomUUID().toString().take(GENERATION_CHARS) },
+    private val newGeneration: () -> String = { UUID.randomUUID().toString() },
 ) {
     /**
      * Tests [form] and saves it as the only provider, replacing [current] (the loaded settings, or
      * `null`). A blank key keeps the stored key of the same provider when it is readable and the
-     * address is on the origin it was saved for ([storedKeyRef]). [onModel] is told on [io] which
-     * model is being checked; [onSaved] gets the saved settings as the last step of the writes,
-     * before anything else can run, cancellation included. The writes of a passed run, [onSaved]
-     * among them, run inside [writing]; the checks do not.
+     * address is on the origin it was saved for ([storedKeyRef]); a typed key is stored under a new
+     * ref ending in a whole random UUID, so it does not replace a key an open task may still use.
+     * [onModel] is told on [io] which model is being checked; [onSaved] gets the saved settings as
+     * the last step of the writes, before anything else can run, cancellation included. The writes
+     * of a passed run, [onSaved] among them, run inside [writing]; the checks do not.
      */
     suspend fun testAndSave(
         form: ProviderForm,
@@ -485,8 +486,6 @@ internal enum class SaveFailure {
     /** Writing the settings file. */
     SETTINGS,
 }
-
-private const val GENERATION_CHARS = 8
 
 /** Where a passed save's writes run: [run] calls `writes` once and returns what it returns. */
 internal fun interface WriteSection {
