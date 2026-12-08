@@ -83,7 +83,10 @@ internal class PortParts(
  * reaches the device, [baseline] is registered as a snapshot and [check] asked on it, once, with
  * how the aim was found (`judgedAgain`); the action is made only when it answers `true`, else it
  * is stale (REJUDGED) with that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
- * ref it was planned by, which [AndroidScreen] makes sure of before the run.
+ * ref it was planned by, which [AndroidScreen] makes sure of before the run. ENTER and typing
+ * without a target go to the field holding input focus, looked at once [check] answered, only when
+ * it is the focused field of that snapshot the policy judged them by ([FocusedField.kept]); else
+ * they are stale (MOVED), nothing done.
  */
 @Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
 internal class ActionRun(
@@ -238,17 +241,33 @@ internal class ActionRun(
 
     /**
      * Presses [key] unless it would act on this app: ENTER on its focused field, BACK and HOME on
-     * the window in front (the focused one, else the top-most).
+     * the window in front (the focused one, else the top-most). ENTER goes to the field holding
+     * input focus only when it is the one the policy judged it by on [before] ([FocusedField.kept]);
+     * another one is stale (MOVED).
      */
     private suspend fun key(key: SystemKey): Actuator.Result {
         // Only ENTER acts on a field; BACK and HOME skip the focus lookup.
-        val field = if (key == SystemKey.ENTER) Aims.focusedEditable(host.windowsOn(displayId)) else null
+        val windows = if (key == SystemKey.ENTER) host.windowsOn(displayId) else emptyList()
+        val field = if (key == SystemKey.ENTER) Aims.focusedEditable(windows) else null
         val own =
             when (key) {
                 SystemKey.ENTER -> field?.packageName?.toString() == ownPackage
                 SystemKey.BACK, SystemKey.HOME -> before.frontPackage == ownPackage
             }
-        return if (own) Actuator.Result.Refused else actuator.key(key, field)
+        return when {
+            own -> {
+                Actuator.Result.Refused
+            }
+
+            !FocusedField.kept(field, windows, before, baseline.detail) -> {
+                Log.i(AndroidScreen.TAG, "ENTER is stale: ${StaleReason.MOVED} ($FOCUS_MOVED)")
+                Actuator.Result.Stale(StaleReason.MOVED)
+            }
+
+            else -> {
+                actuator.key(key, field)
+            }
+        }
     }
 
     /**
@@ -327,7 +346,12 @@ internal class ActionRun(
             }
 
             else -> {
+                // Without a target, the field is the focused one, looked at once the check answered.
+                val focusMoved = {
+                    aim == Aim.Anywhere && !FocusedField.kept(field, host.windowsOn(displayId), before, baseline.detail)
+                }
                 judgedAgain(parts.observer, baseline, check, aim)
+                    ?: (if (focusMoved()) moved("typing into the focused field", FOCUS_MOVED) else null)
                     ?: ChangeWatch.watching(host.events, displayId, timings) { watch ->
                         watch.ignore(before.systemBars)
                         typeInto(field, shown, action, watch)
@@ -496,6 +520,12 @@ private fun opensPages(action: UiAction): Boolean =
 private const val SAMPLED_SLOWER =
     "the display now sends the moves of a swipe more slowly than when the screen was read, so the " +
         "swipe was not made"
+
+/**
+ * Why ENTER or typing without a target was not made: the field holding input focus is not the one
+ * the policy judged it by ([FocusedField.kept]). Fixed text, nothing the screen shows.
+ */
+private const val FOCUS_MOVED = "the field with input focus is not the focused field of the read it was judged on"
 
 /**
  * Not made: what [subject] names is stale (MOVED), for [why]. Only refs, screen ids and sizes are

@@ -36,7 +36,12 @@ private val logs = IdentityHashMap<AccessibilityNodeInfo, NodeLog>()
 /** The action log of a node made by [node]. */
 internal val AccessibilityNodeInfo.log: NodeLog get() = logs.getValue(this)
 
-/** A visible, enabled node of [className] at [bounds] (pixels) in [pkg], configured by [setup]. */
+/**
+ * A visible, enabled node of [className] at [bounds] (pixels) in [pkg], configured by [setup].
+ * It equals its copies and no other node, as the nodes of one view do on a device: Robolectric
+ * gives a node the id it compares nodes by only when the node is first copied, and gives that
+ * first copy none, so one copy is made and dropped here.
+ */
 internal fun node(
     className: String,
     bounds: Rect,
@@ -44,6 +49,8 @@ internal fun node(
     setup: AccessibilityNodeInfo.() -> Unit = {},
 ): AccessibilityNodeInfo {
     val node = AccessibilityNodeInfo()
+    @Suppress("DEPRECATION") // The copy Robolectric shadows; the copy constructor does not set the id.
+    AccessibilityNodeInfo.obtain(node)
     val log = NodeLog()
     logs[node] = log
     shadowOf(node).setOnPerformActionListener { action, args ->
