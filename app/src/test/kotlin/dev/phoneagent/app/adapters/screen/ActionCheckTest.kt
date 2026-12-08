@@ -16,6 +16,10 @@ import dev.phoneagent.core.ports.SnapshotOptions
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -103,29 +107,42 @@ class ActionCheckTest {
             assertEquals(ActionOutcome.Status.Ok, again.status)
         }
 
+    /** A button, a focused text field and a list shown afresh, nothing done on the display yet. */
+    private class Display(
+        host: FakeHost,
+    ) {
+        val go = button("Go", Rect(200, 550, 800, 650), viewId = "go")
+        val field =
+            node("android.widget.EditText", Rect(100, 900, 900, 1000)) {
+                text = "draft"
+                isEditable = true
+                isFocused = true
+                viewIdResourceName = "$APP:id/field"
+            }
+        val list =
+            node("androidx.recyclerview.widget.RecyclerView", Rect(0, 1100, 1000, 1900)) {
+                isScrollable = true
+                addAction(AccessibilityAction.ACTION_SCROLL_DOWN)
+                viewIdResourceName = "$APP:id/list"
+            }.with(node("android.widget.TextView", Rect(0, 1100, 1000, 1200)) { text = "row" })
+
+        init {
+            host.gestures.clear()
+            host.globalActions.clear()
+            host.show(go, field, list)
+        }
+
+        /** Actions on the nodes. */
+        fun nodeActions(): Int = go.log.actions.size + field.log.actions.size + list.log.actions.size
+    }
+
     @Test
     fun everyKindOfActionIsCheckedOnceBeforeAnythingIsDoneAndNotDoneWhenRefused() =
         runTest(timeout = 60.seconds) {
             for (answer in listOf(true, false)) {
-                val go = button("Go", box, viewId = "go")
-                val field =
-                    node("android.widget.EditText", Rect(100, 900, 900, 1000)) {
-                        text = "draft"
-                        isEditable = true
-                        isFocused = true
-                        viewIdResourceName = "$APP:id/field"
-                    }
-                val list =
-                    node("androidx.recyclerview.widget.RecyclerView", Rect(0, 1100, 1000, 1900)) {
-                        isScrollable = true
-                        addAction(AccessibilityAction.ACTION_SCROLL_DOWN)
-                        viewIdResourceName = "$APP:id/list"
-                    }.with(node("android.widget.TextView", Rect(0, 1100, 1000, 1200)) { text = "row" })
-                host.gestures.clear()
-                host.globalActions.clear()
-                host.show(go, field, list)
+                val display = Display(host)
                 val (port, planned) = planned()
-                val nodeActions = { go.log.actions.size + field.log.actions.size + list.log.actions.size }
+                val nodeActions = display::nodeActions
                 val actions =
                     listOf(
                         UiAction.Tap(Target.Ref(planned.ref("Go"))),
@@ -150,6 +167,59 @@ class ActionCheckTest {
                     if (answer) assertTrue("$action let through: done", after > before)
                 }
             }
+        }
+
+    /**
+     * Each of five kinds of action, on a fresh [Display], cancelled while its check runs: the check
+     * is asked once, then the call of `act` ends by the cancellation, nothing done on the display.
+     */
+    private suspend fun TestScope.cancelledWhileChecked(check: ActionCheck) {
+        val kinds =
+            listOf<(ScreenSnapshot) -> UiAction>(
+                { UiAction.Key(SystemKey.BACK) },
+                { UiAction.Tap(Target.Point(500, 300)) },
+                { UiAction.Tap(Target.Ref(it.ref("Go"))) },
+                { planned ->
+                    UiAction.Type(Target.Ref(planned.elements.single { it.resourceId == "field" }.ref), "text")
+                },
+                { UiAction.Scroll(null, Direction.DOWN) },
+            )
+        val seen =
+            kinds.map { kind ->
+                val display = Display(host)
+                val (port, planned) = planned()
+                val action = kind(planned)
+                var asked = 0
+                var returned = false
+                val job =
+                    launch {
+                        port.act(action, planned.id, planned.id) { read ->
+                            asked++
+                            check.proceed(read)
+                        }
+                        returned = true
+                    }
+                job.join()
+                val done = host.gestures.size + host.globalActions.size + display.nodeActions()
+                "$action: asked $asked, cancelled ${job.isCancelled && !returned}, done $done"
+            }
+
+        assertEquals(seen.map { it.substringBefore(':') + ": asked 1, cancelled true, done 0" }, seen)
+    }
+
+    @Test
+    fun anActionCancelledWhileItsCheckRanTouchesNothingThoughTheCheckLetsItThrough() =
+        runTest(timeout = 60.seconds) {
+            cancelledWhileChecked {
+                currentCoroutineContext().cancel()
+                true
+            }
+        }
+
+    @Test
+    fun aCheckThatThrowsTheCancellationLeavesTheDeviceUntouched() =
+        runTest(timeout = 60.seconds) {
+            cancelledWhileChecked { throw CancellationException("stopped") }
         }
 
     @Test

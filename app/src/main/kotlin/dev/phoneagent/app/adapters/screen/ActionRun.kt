@@ -16,6 +16,8 @@ import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -684,7 +686,8 @@ internal fun foundAt(
  * snapshot, judged again by [check], told how what the action aims at was found on it ([match]:
  * [TouchMatch.DIGITS_ONLY] for a touch at a point found only with digits left out,
  * [PointCheck.found]). Else what it ends with, nothing done: stale (REJUDGED) with the snapshot as
- * its screen after when [check] answers `false`. An element aimed at by ref has, on that snapshot,
+ * its screen after when [check] answers `false`. When it answers `true` once the action was
+ * cancelled, the cancellation is thrown, nothing done. An element aimed at by ref has, on that snapshot,
  * the ref it was planned by: [AndroidScreen] makes sure of that before the run.
  */
 private suspend fun judgedAgain(
@@ -695,7 +698,12 @@ private suspend fun judgedAgain(
     match: TouchMatch = TouchMatch.EXACT,
 ): ActionOutcome? {
     val read = observer.register(baseline.capture, baseline.detail).snapshot
-    if (check.proceed(read, match)) return null
+    if (check.proceed(read, match)) {
+        // A check may answer after the action was cancelled (the runtime's finishes writing its
+        // judgment first): nothing reaches the device then, and the cancellation goes on.
+        currentCoroutineContext().ensureActive()
+        return null
+    }
     // Only refs and screen ids: nothing of what the screen shows.
     val subject = (aim as? Aim.AtElement)?.let { "@${it.planned.ref} planned on ${it.planned.on}" } ?: "the action"
     Log.i(AndroidScreen.TAG, "$subject is stale: ${StaleReason.REJUDGED} (judged again on ${read.id})")

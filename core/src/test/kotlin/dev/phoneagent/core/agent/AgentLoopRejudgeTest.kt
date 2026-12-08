@@ -8,10 +8,12 @@ import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.policy.ExecutionRead
 import dev.phoneagent.core.policy.PolicyContext
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ConfirmCard
 import dev.phoneagent.core.ports.ConfirmReason
+import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchMatch
 import dev.phoneagent.core.ports.UiAction
@@ -20,6 +22,8 @@ import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.ScreenActed
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TaskStopped
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.FakeTool
@@ -57,10 +61,12 @@ class AgentLoopRejudgeTest {
         vararg reads: String,
         taps: Int = 1,
         match: TouchMatch? = TouchMatch.EXACT,
+        port: (ScriptedScreen) -> ScreenPort = { it },
     ): Run {
-        val screen = ScriptedScreen(s1, snapshotOf("s2"))
-        reads.forEach { screen.reads.addLast(snapshotOf(it)) }
-        screen.match = match
+        val scripted = ScriptedScreen(s1, snapshotOf("s2"))
+        reads.forEach { scripted.reads.addLast(snapshotOf(it)) }
+        scripted.match = match
+        val screen = port(scripted)
         val look =
             FakeTool("look") { _, ctx ->
                 ctx.screen!!.snapshot()
@@ -177,6 +183,33 @@ class AgentLoopRejudgeTest {
         }
 
     @Test
+    fun `a stop while the judgment at execution is written is thrown to the port instead of an answer`() =
+        runTest {
+            var answers: Answers? = null
+            val run =
+                run(
+                    ScriptedPolicy(Verdict.Allow, Verdict.Allow, Verdict.Allow, judgesExecutions = true),
+                    "e1",
+                    port = { Answers(it).also { noted -> answers = noted } },
+                )
+            run.harness.storage.beforeAppendOf = { bytes ->
+                if (bytes.decodeToString().contains("\"policy/rejudged\"")) run.loop.stop(StopCause.USER)
+            }
+            run.loop.followup(text("看了再点"))
+            run.loop.awaitStopped()
+
+            val port = answers!!
+            assertEquals(emptyList<Boolean>(), port.answered, "the check threw instead of answering")
+            assertEquals(0, port.returned, "the cancellation went on through the port")
+            val records = run.c1()
+            val rejudged = records.single { it.event is PolicyRejudged }.event as PolicyRejudged
+            assertEquals(Verdict.Allow, rejudged.verdict, "written in full")
+            val acted = records.single { it.event is ScreenActed }.event as ScreenActed
+            assertEquals(ActionOutcome.Status.Failed("did not finish"), acted.outcome.status, "nothing made")
+            assertEquals(TaskStopped(StopCause.USER), run.harness.events().last())
+        }
+
+    @Test
     fun `an approved call is judged again with its card on the read, and not asked about again`() =
         runTest {
             val policy =
@@ -210,6 +243,28 @@ class AgentLoopRejudgeTest {
                     .size,
             )
         }
+}
+
+/**
+ * [inner], noting what its checks answered ([answered]) and how many of its actions returned
+ * ([returned]); a check that threw answers nothing.
+ */
+private class Answers(
+    private val inner: ScreenPort,
+) : ScreenPort by inner {
+    val answered = mutableListOf<Boolean>()
+    var returned = 0
+        private set
+
+    override suspend fun act(
+        action: UiAction,
+        on: SnapshotId?,
+        judged: SnapshotId?,
+        check: ActionCheck,
+    ): ActionOutcome {
+        val noted = ActionCheck { read -> check.proceed(read).also { answered += it } }
+        return inner.act(action, on, judged, noted).also { returned++ }
+    }
 }
 
 /** The call of a verdict, a judgment at execution or an action; null for other records. */

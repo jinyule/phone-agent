@@ -51,8 +51,9 @@ public interface ScreenPort {
      * the action is stale, refused or not attempted before it. A target by ref is the element of
      * that read with the very ref the action names; when the read gives the element found again
      * another ref, the action is stale (MOVED) and [check] is not asked. When [check] throws,
-     * nothing is done and the exception goes on. The port asks it with how it found what a touch at
-     * a point reaches ([ActionCheck.proceed] with a [TouchMatch]): [TouchMatch.DIGITS_ONLY] only
+     * nothing is done and the exception goes on; when it answers `true` after the call of [act] was
+     * cancelled, nothing is done either and the cancellation goes on. The port asks it with how it
+     * found what a touch at a point reaches ([ActionCheck.proceed] with a [TouchMatch]): [TouchMatch.DIGITS_ONLY] only
      * when that touch is stale (MOVED) by the pairing alone and not once the digits of the labels
      * of its window outside lists are left out; [TouchMatch.EXACT] for every other action. Like
      * [judged] it has no default: the runtime
