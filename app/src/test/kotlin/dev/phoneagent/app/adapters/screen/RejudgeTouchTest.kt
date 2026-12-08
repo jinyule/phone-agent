@@ -1,6 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
 import android.graphics.Rect
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SessionId
@@ -32,6 +33,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.time.Duration.Companion.seconds
 
+/** The system settings app. */
+private const val SETTINGS = "com.android.settings"
+
 /**
  * A tap allowed on one page and made once the page around the element at the point changed, the
  * element saying all it said and pairing as before: the port's check, the production policy
@@ -53,6 +57,15 @@ class RejudgeTouchTest {
     private val box = Rect(200, 550, 800, 650)
 
     private val rejudged = ActionOutcome.Status.StaleRef(StaleReason.REJUDGED)
+
+    /** Takes every class of a window-state change for an activity, so the snapshot names it. */
+    private val activities: ScreenSystem =
+        object : ScreenSystem by TestSystem() {
+            override fun isActivity(
+                packageName: String,
+                className: String,
+            ): Boolean = true
+        }
 
     /** What a tap came to: its status, the strokes made, and the verdict it was made or refused on. */
     private data class Seen(
@@ -180,7 +193,7 @@ class RejudgeTouchTest {
         changed: Boolean,
     ): Seen {
         val host = FakeHost()
-        val port = mainPort(host)
+        val port = mainPort(host, activities)
         host.(shape.page)(false)
         val planned = port.snapshot(SnapshotOptions(detail = detail))
         val call = tap(planned)
@@ -300,6 +313,32 @@ class RejudgeTouchTest {
                 Shape(SecurityLevel.AUTONOMOUS, approve = false) { changed ->
                     show(text(if (changed) "订单 1002" else "订单 1001"), button("删除", box, viewId = "delete"))
                 },
+            "the recipient at the top changed after the send was approved" to
+                Shape(SecurityLevel.STANDARD, approve = true) { changed ->
+                    // A header in a list: the window around the button reads alike.
+                    val header =
+                        node("androidx.recyclerview.widget.RecyclerView", Rect(0, 0, 1000, 200)) {
+                            isScrollable = true
+                            collectionInfo = AccessibilityNodeInfo.CollectionInfo(-1, 1, false)
+                        }.with(
+                            node("android.widget.FrameLayout", Rect(0, 50, 1000, 150))
+                                .with(text(if (changed) "李四" else "张三", Rect(100, 60, 900, 130))),
+                        )
+                    show(
+                        header,
+                        edit("draft one", Rect(100, 900, 900, 1000), focused = true),
+                        button("发送", small, viewId = "send"),
+                    )
+                },
+            "the settings page turned into a sensitive one before a tap the level lets through" to
+                Shape(SecurityLevel.AUTONOMOUS, approve = false) { changed ->
+                    val activity = if (changed) "AccessibilitySettings" else "SubSettings"
+                    show(button("查看详情", small, SETTINGS, viewId = "open"), pkg = SETTINGS)
+                    windowStates =
+                        listOf(
+                            A11yEvent(0, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SETTINGS, "$SETTINGS.$activity"),
+                        )
+                },
             "a count changed in the name of what is tapped" to
                 Shape(SecurityLevel.STANDARD, approve = false) { changed ->
                     show(clock("09:59"), button(if (changed) "查看 4 条回复" else "查看 3 条回复", small, viewId = "open"))
@@ -343,6 +382,10 @@ class RejudgeTouchTest {
                         listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
                     "the record number changed before a deletion the level lets through" to
                         listOf(refused("DIGITS_ONLY Refuse call.changed_digits"), made("Allow")),
+                    "the recipient at the top changed after the send was approved" to
+                        listOf(refused("Confirm OUTWARD draft one"), made("Allow")),
+                    "the settings page turned into a sensitive one before a tap the level lets through" to
+                        listOf(refused("Refuse hard.sensitive_settings"), made("Allow")),
                     "a count changed in the name of what is tapped" to listOf(moved, made("Allow")),
                     "a word changed beside the clock before a tap that opens a page" to listOf(moved, made("Allow")),
                 ).mapValues { (_, cells) -> cells + cells }

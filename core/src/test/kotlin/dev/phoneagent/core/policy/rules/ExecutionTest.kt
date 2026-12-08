@@ -61,9 +61,10 @@ class ExecutionTest {
     private fun chat(
         draft: String,
         id: String,
+        to: String = "张三",
     ): ScreenSnapshot =
         screen(
-            text("t1", "张三", box(0, 40, 500, 100)),
+            text("t1", to, box(0, 40, 500, 100)),
             field("e2", hint = "发消息", focused = true).copy(value = draft),
             el("e1", "发送", bounds = box(820, 900, 999, 960)),
             id = id,
@@ -111,6 +112,35 @@ class ExecutionTest {
         assertEquals(Verdict.Allow, again(tap, chat("明天见", "s3"), context).verdict)
         val other = again(tap, chat("转我1000", "s3"), context).verdict
         assertEquals("转我1000", assertInstanceOf(Verdict.Confirm::class.java, other).card.content)
+    }
+
+    @Test
+    fun `an approval holds only for the recipient it was given for`() {
+        val tap = tap("e1")
+        val card = assertInstanceOf(Verdict.Confirm::class.java, first(tap, allowedIn(chat("明天见", "s1")))).card
+        val context = allowedIn(chat("明天见", "s2"), approved = card)
+        assertEquals(Verdict.Allow, first(tap, context))
+
+        val other = again(tap, chat("明天见", "s3", to = "李四"), context).verdict
+
+        assertEquals("张三", card.target)
+        assertEquals(card.copy(target = "李四"), assertInstanceOf(Verdict.Confirm::class.java, other).card)
+        assertEquals(Verdict.Allow, again(tap, chat("明天见", "s3"), context).verdict)
+    }
+
+    @Test
+    fun `a page refused outright is refused on the read the call is made on`() {
+        val tap = tap("e1")
+        val settings = { activity: String, id: String ->
+            screen(el("e1", "查看详情"), pkg = Pages.SETTINGS, id = id).copy(activity = activity)
+        }
+        val context = allowedIn(settings("com.android.settings.SubSettings", "s1"), AUTONOMOUS)
+        assertEquals(Verdict.Allow, first(tap, context))
+
+        val sensitive = again(tap, settings("com.android.settings.AccessibilitySettings", "s2"), context)
+
+        assertEquals(Refusal.SENSITIVE_SETTINGS.verdict(), sensitive.verdict)
+        assertEquals(Verdict.Allow, again(tap, settings("com.android.settings.SubSettings", "s2"), context).verdict)
     }
 
     @Test
