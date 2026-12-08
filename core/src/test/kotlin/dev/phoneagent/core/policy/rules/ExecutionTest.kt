@@ -148,6 +148,24 @@ class ExecutionTest {
     }
 
     @Test
+    fun `a dialog's button the level lets through runs only as the kind it was allowed as, though its card is alike`() {
+        val tap = tap("e1")
+        val dialog = { message: String, id: String ->
+            screen(
+                text("t1", message, box(100, 800, 900, 860)),
+                el("e1", "确定", bounds = box(600, 900, 999, 960)),
+                id = id,
+            )
+        }
+        val context = allowedIn(dialog("删除这条消息？", "s1"), AUTONOMOUS)
+        assertEquals(Verdict.Allow, first(tap, context))
+        val judged = again(tap, dialog("转发给张三？", "s2"), context)
+
+        assertEquals(IntentKind.OUTWARD, judged.intent.kind)
+        assertEquals(Refusal.CHANGED_AT_EXECUTION.verdict(), judged.verdict)
+    }
+
+    @Test
     fun `what the call was allowed on goes into the context`() {
         val tap = tap("e1")
         val allowedOn = page("删除", "s1")

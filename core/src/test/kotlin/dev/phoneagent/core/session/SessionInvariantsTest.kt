@@ -109,7 +109,9 @@ class SessionInvariantsTest {
             store.append(ToolCallRecorded(call("c1")))
             val allowed = store.append(verdict("c1")).seq
             assertThrows<IllegalArgumentException>("no tool/call") { store.append(rejudged("c0", allowed)) }
-            assertThrows<IllegalArgumentException>("before the start") { store.append(rejudged("c1", allowed)) }
+            val early =
+                assertThrows<IllegalArgumentException>("before the start") { store.append(rejudged("c1", allowed)) }
+            assertTrue("policy/rejudged for c1 needs its tool/started first" in early.message.orEmpty(), early.message)
             store.append(started("c1", allowed))
             val before = store.lastSeq
             assertThrows<IllegalArgumentException>("another verdict") { store.append(rejudged("c1", allowed - 1)) }
