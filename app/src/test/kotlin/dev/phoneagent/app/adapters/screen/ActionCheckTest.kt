@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -29,6 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -37,9 +39,15 @@ import kotlin.time.Duration.Companion.seconds
  * does not let through touches nothing and shows that read.
  */
 @RunWith(AndroidJUnit4::class)
+@Config(shadows = [FocusShadow::class])
 class ActionCheckTest {
     private val host = FakeHost()
     private val box = Rect(200, 550, 800, 650)
+
+    @After
+    fun noFocus() {
+        FocusShadow.focused = null
+    }
 
     /** Answers [answer], keeping each read it was asked on and what the device had done by then. */
     private class Recording(
@@ -107,7 +115,7 @@ class ActionCheckTest {
             assertEquals(ActionOutcome.Status.Ok, again.status)
         }
 
-    /** A button, a focused text field and a list shown afresh, nothing done on the display yet. */
+    /** A button, a text field holding input focus and a list shown afresh, nothing done on the display yet. */
     private class Display(
         host: FakeHost,
     ) {
@@ -118,6 +126,7 @@ class ActionCheckTest {
                 isEditable = true
                 isFocused = true
                 viewIdResourceName = "$APP:id/field"
+                addAction(AccessibilityAction.ACTION_IME_ENTER)
             }
         val list =
             node("androidx.recyclerview.widget.RecyclerView", Rect(0, 1100, 1000, 1900)) {
@@ -130,6 +139,7 @@ class ActionCheckTest {
             host.gestures.clear()
             host.globalActions.clear()
             host.show(go, field, list)
+            FocusShadow.focused = field
         }
 
         /** Actions on the nodes. */
@@ -146,19 +156,24 @@ class ActionCheckTest {
                 val actions =
                     listOf(
                         UiAction.Tap(Target.Ref(planned.ref("Go"))),
-                        UiAction.Tap(Target.Point(500, 300)),
+                        UiAction.Tap(Target.Ref(planned.ref("Go")), long = true),
                         UiAction.Type(Target.Ref(planned.elements.single { it.resourceId == "field" }.ref), "text"),
+                        UiAction.Tap(Target.Point(500, 300)),
+                        UiAction.Tap(Target.Point(500, 300), long = true),
+                        UiAction.Type(Target.Point(500, 475), "text"),
+                        UiAction.Type(null, "text"),
                         UiAction.Scroll(null, Direction.DOWN),
                         UiAction.Swipe(Target.Point(500, 700), Target.Point(500, 300), 300),
                         UiAction.Key(SystemKey.BACK),
+                        UiAction.Key(SystemKey.ENTER),
                     )
                 for (action in actions) {
                     val before = host.gestures.size + host.globalActions.size + nodeActions()
                     val check = Recording(host, answer, nodeActions)
-                    // Planned on the latest screen, as the runtime has it.
+                    // Planned on the latest screen, as the runtime has it; by ref on the first one,
+                    // which the port still remembers for the actions by ref, made first.
                     val latest = port.snapshot()
-                    val ref = (action as? UiAction.Tap)?.target as? Target.Ref
-                    val on = if (ref != null || action is UiAction.Type) planned.id else latest.id
+                    val on = if (targetOf(action) is Target.Ref) planned.id else latest.id
                     port.act(action, on, on, check)
                     assertEquals("$action, check asked once", 1, check.reads.size)
                     assertEquals("$action, nothing done before the check", listOf(before), check.doneBefore)
