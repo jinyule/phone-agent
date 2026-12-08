@@ -7,6 +7,7 @@ import dev.phoneagent.app.adapters.screen.IdentityContext.Scope
 import dev.phoneagent.core.ports.ActionOutcome.StaleReason
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.ElementRole
+import dev.phoneagent.core.ports.Press
 import dev.phoneagent.core.ports.SnapshotDetail
 import dev.phoneagent.core.ports.Target
 import dev.phoneagent.core.ports.TouchMatch
@@ -21,7 +22,7 @@ import org.junit.runner.RunWith
  * Finding what a touch reaches past a clock that ticked: labels told without digits
  * ([LabelKey.withoutDigits]), a window's context keyed so too ([IdentityContext.digitless]), the
  * pairing by it ([RefCarrier.pair] with `withoutDigits`), and the check that tells such a find
- * apart ([PointCheck.found]).
+ * apart ([PointCheck.found], and for all the presses of a point, `foundAt`).
  */
 @RunWith(AndroidJUnit4::class)
 class DigitlessMatchTest {
@@ -98,6 +99,10 @@ class DigitlessMatchTest {
         assertEquals(Scope.ROW to row.key, row.scope to row.digitless)
         assertNotEquals("a row keeps its digits", row.digitless, otherRow.digitless)
         assertEquals(plainRow.key, plainRow.digitless)
+        val (otherScript, _) = contexts(listOf("订单", "$arabicThree:$boldTwo"), "库存")
+        val (otherLater, _) = contexts(listOf("订单", "$boldTwo:$arabicThree"), "库存")
+        assertNotEquals(otherScript.key, otherLater.key)
+        assertEquals("digits of any script are left out", otherScript.digitless, otherLater.digitless)
     }
 
     @Test
@@ -177,11 +182,31 @@ class DigitlessMatchTest {
             Triple(found.stale, found.match, PointCheck.check(listOf(screen), read, touch, OWN))
         }
 
+        val window =
+            read.elements
+                .single { it.element.name == "查看" }
+                .place.windowId
+        val facts = read.windows
+        val inPart =
+            TreeRead(
+                read.elements,
+                read.pkg,
+                read.keyboard,
+                WindowFacts(facts.packages, facts.top, facts.front, facts.bars, facts.touch, setOf(window)),
+                read.nodes,
+            )
+        val seenInPart = {
+            val screen = Seen(elements, inPart.touchWindows, none, SnapshotDetail.BRIEF) { refs }
+            val found = PointCheck.found(listOf(screen), inPart, touch, OWN)
+            Triple(found.stale, found.match, PointCheck.check(listOf(screen), inPart, touch, OWN))
+        }
+
         val cells =
             mapOf(
                 "paired" to seen(refs) { error("not asked for when the pairing finds it") },
                 "paired only without digits" to seen(none) { refs },
                 "paired by neither" to seen(none) { none },
+                "paired only without digits, in a window read in part" to seenInPart(),
             )
 
         assertEquals(
@@ -189,6 +214,51 @@ class DigitlessMatchTest {
                 "paired" to Triple(null, TouchMatch.EXACT, null),
                 "paired only without digits" to Triple(null, TouchMatch.DIGITS_ONLY, StaleReason.MOVED),
                 "paired by neither" to Triple(StaleReason.MOVED, TouchMatch.EXACT, StaleReason.MOVED),
+                "paired only without digits, in a window read in part" to
+                    Triple(StaleReason.MOVED, TouchMatch.EXACT, StaleReason.MOVED),
+            ),
+            cells,
+        )
+    }
+
+    @Test
+    fun aSwipeOneOfWhosePressesIsFoundOnlyWithoutDigitsIsToldSo() {
+        val press =
+            node("android.view.View", Rect(400, 500, 600, 700)) {
+                text = "长按"
+                isLongClickable = true
+            }
+        val card =
+            node("android.widget.FrameLayout", Rect(200, 400, 800, 800)) {
+                contentDescription = "卡片"
+                isClickable = true
+            }.with(press)
+        host.show(text("10:00", Rect(0, 100, 1000, 200)), card)
+        val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
+        val elements = read.elements.map(ReadElement::element)
+        val refs = elements.map(UiElement::ref)
+        // The card is paired; what takes the long press, inside it, only with digits left out.
+        val carried = elements.map { it.ref.takeIf { _ -> it.name != "长按" } }
+        val screen = Seen(elements, read.touchWindows, carried, SnapshotDetail.BRIEF) { refs }
+        val point = Target.Point(500, 300)
+        val aim = { presses: Set<Press> -> Aim.AtPixel(GEOMETRY.toPixel(point), point, listOf(screen), presses) }
+
+        val cells =
+            mapOf(
+                "short" to foundAt(aim(setOf(Press.SHORT)), read, OWN),
+                "long" to foundAt(aim(setOf(Press.LONG)), read, OWN),
+                "both" to foundAt(aim(setOf(Press.SHORT, Press.LONG)), read, OWN),
+                "both, the other way" to foundAt(aim(setOf(Press.LONG, Press.SHORT)), read, OWN),
+                "no point" to foundAt(null, read, OWN),
+            ).mapValues { (_, found) -> found.stale to found.match }
+
+        assertEquals(
+            mapOf(
+                "short" to (null to TouchMatch.EXACT),
+                "long" to (null to TouchMatch.DIGITS_ONLY),
+                "both" to (null to TouchMatch.DIGITS_ONLY),
+                "both, the other way" to (null to TouchMatch.DIGITS_ONLY),
+                "no point" to (null to TouchMatch.EXACT),
             ),
             cells,
         )

@@ -666,7 +666,7 @@ private class ClickedWindow(
  * stale; [TouchMatch.DIGITS_ONLY] when one was found only with digits left out, so the check is
  * told. Without a point, nothing is stale and the match is exact.
  */
-private fun foundAt(
+internal fun foundAt(
     point: Aim.AtPixel?,
     read: TreeRead,
     ownPackage: String,
