@@ -15,7 +15,9 @@ import dev.phoneagent.app.task.TaskController
 import dev.phoneagent.app.task.TaskStatus
 import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.ModelId
 import dev.phoneagent.core.ids.PromptId
@@ -65,6 +67,14 @@ class TaskServiceTest {
     @Before
     fun install() {
         Tasks.install(context, tasks)
+    }
+
+    @Test
+    fun theLockOutlastsTheLongestModelRequestAndRetryWait() {
+        // A request records nothing until it ends: the lease covers the longest request after the
+        // longest wait before a retry, both from the last record (request/retry or the step's start).
+        val longest = LoopConfig.MAX_MODEL_REQUEST_DEADLINE_MS + RetryInterceptor.DEFAULT_MAX_RETRY_AFTER_MS
+        assertTrue("$longest ms > ${TaskService.WAKE_MS} ms", TaskService.WAKE_MS >= longest)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

@@ -22,6 +22,7 @@ import dev.phoneagent.app.task.Tasks
 import dev.phoneagent.app.task.command
 import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.Phase
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.WaitReason
 import dev.phoneagent.core.ids.PromptId
 import dev.phoneagent.core.ids.TaskId
@@ -225,6 +226,14 @@ class ToolServerWakeLockTest {
         assertTrue("held from the change on", lock().isHeld)
         ShadowSystemClock.advanceBy(Duration.ofMillis(2))
         assertFalse("lapsed", lock().isHeld)
+    }
+
+    @Test
+    fun aTaskTheComputerStartedKeepsTheLockThroughTheLongestModelRequestAndRetryWait() {
+        // A request records nothing until it ends: the lease covers the longest request after the
+        // longest wait before a retry, both from the last record (request/retry or the step's start).
+        val longest = LoopConfig.MAX_MODEL_REQUEST_DEADLINE_MS + RetryInterceptor.DEFAULT_MAX_RETRY_AFTER_MS
+        assertTrue("$longest ms > ${ToolServerService.RUN_WAKE_MS} ms", ToolServerService.RUN_WAKE_MS >= longest)
     }
 
     @Test
