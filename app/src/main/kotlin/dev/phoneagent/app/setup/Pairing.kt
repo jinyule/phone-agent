@@ -209,12 +209,19 @@ internal class Pairing(
      * or changed, and [listener] hears nothing. Else it hears [SubmitListener.accepted] once it is
      * this submit's turn and before it tries; then the problem, which [state] shows too. A try
      * that is cancelled, or that throws an [Error] (one the client lets out, such as a class the
-     * ROM lacks), leaves the stage where the search stands, and that goes on to the caller; nothing
-     * is kept in [note] for it. Paired, the search's end and the stage IDLE are written under the
+     * ROM lacks), leaves the stage where the search stands. The original failure goes on to the
+     * caller, with any failure restoring the stage or notifying the listener suppressed; nothing
+     * is kept in [note] for the interrupted try. Otherwise listener failures propagate as they
+     * occur: [SubmitListener.failed] and [SubmitListener.paired] run after the outcome is stored
+     * and the stage is updated. Paired, the search's end and the stage IDLE are written under the
      * search's lock ([PairingSearch.stop]): a [start] comes wholly before them (its search ends with
      * this one) or wholly after (a new one). [successes] counts it before any of that shows: a code sent once the
      * pairing shows as done is sent after it, and is tried.
      */
+    @Suppress(
+        "TooGenericExceptionCaught", // Cancellation and errors both need their original cause preserved.
+        "SuspendFunSwallowedCancellation", // Rethrown unchanged after the stage is restored.
+    )
     suspend fun submit(
         code: PairingDigits,
         port: Int?,
@@ -225,13 +232,15 @@ internal class Pairing(
             if (successes != after) return@withLock null
             listener.accepted()
             current.update { it.copy(stage = PairingStage.PAIRING, problem = null) }
-            var ended = false
+            var interrupted: Throwable? = null
             val problem =
                 try {
-                    tried(code, port).also { ended = true }
+                    tried(code, port)
+                } catch (failure: Throwable) {
+                    interrupted = failure
+                    throw failure
                 } finally {
-                    // Cancelled, or an Error went through: this try did not end, and none is under way any more.
-                    if (!ended) endStage(listener) { copy(stage = it) }
+                    interrupted?.let { endInterruptedSubmit(listener, it) }
                 }
             if (problem == null) {
                 successes++
@@ -248,6 +257,18 @@ internal class Pairing(
             }
             problem
         }
+
+    @Suppress("TooGenericExceptionCaught") // Any cleanup failure must travel with the original cause.
+    private fun endInterruptedSubmit(
+        listener: SubmitListener,
+        interrupted: Throwable,
+    ) {
+        try {
+            endStage(listener) { copy(stage = it) }
+        } catch (cleanupFailure: Throwable) {
+            if (cleanupFailure !== interrupted) interrupted.addSuppressed(cleanupFailure)
+        }
+    }
 
     @Suppress("TooGenericExceptionCaught") // The adb client and the system may throw anything; the step must not hang.
     private suspend fun tried(
