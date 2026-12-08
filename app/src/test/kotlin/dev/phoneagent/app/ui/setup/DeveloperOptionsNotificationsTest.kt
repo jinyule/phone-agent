@@ -45,7 +45,8 @@ private const val NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
 
 /**
  * "Pair" without the notification permission explains the pairing notification and has the system
- * ask for it before it goes on to pair. On the way, the developer options are read again: turned
+ * ask for it before it goes on to pair; with the developer options off, the dialog asking to turn
+ * them on comes first, and nothing about notifications. On the way, the developer options are read again: turned
  * off meanwhile, it does not go on, and the dialog asks to turn them on. Only off stops it: read
  * unknown, the user said to go on as they tapped.
  */
@@ -161,6 +162,25 @@ class DeveloperOptionsNotificationsTest {
         assertEquals("no search, no notification", listOf("touch"), pairing.asked)
         compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertExists()
         compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_CONTINUE).assertDoesNotExist()
+    }
+
+    @Test
+    fun `with the developer options off, pair asks to turn them on before anything about notifications`() {
+        developerOptions(on = false)
+        tapPair()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertDoesNotExist()
+        assertEquals("the system was not asked", null, shadowOf(activity).lastRequestedPermission)
+        assertEquals("nothing opened", null, shadowOf(app).nextStartedActivity)
+        assertTurnOnFirst()
+    }
+
+    @Test
+    fun `with the developer options on, pair explains the notification first`() {
+        developerOptions(on = true)
+        tapPair()
+        compose.onNodeWithText(app.getString(R.string.setup_notifications_text)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
+        assertEquals(listOf("touch"), pairing.asked)
     }
 
     @Test
