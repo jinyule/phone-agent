@@ -50,7 +50,8 @@ import java.util.UUID
  * nothing reaches the credential store before the trial passed. Not safe to run concurrently with
  * itself or with a load of the settings: the caller serializes them (ModelServices holds its
  * settings lock over loads, resets and runs), and runs the writes inside a [WriteSection] of its
- * own, which ModelServices uses to keep the deletion of unused keys out of them.
+ * own. ModelServices uses it to keep task key releases and their cleanup from running between
+ * write steps.
  */
 internal class ModelSetup(
     private val credentials: CredentialStore,

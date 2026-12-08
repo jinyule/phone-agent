@@ -190,6 +190,35 @@ class ModelServicesLockTest {
         }
 
     @Test
+    fun aReleaseFinishesWhileATaskOpeningWaitsForASaveCheck() =
+        runTest {
+            val services = services()
+            val old = refOf(services.testAndSave(form(OLD_KEY)))
+            val held = checkNotNull(services.takeTaskSettings()?.key)
+            val hold = provider.holdTrials()
+            val saving = async { services.testAndSave(form(NEW_KEY)) }
+            hold.arrival.await()
+            val opening = async(start = CoroutineStart.UNDISPATCHED) { services.takeTaskSettings() }
+            val releasing = async(start = CoroutineStart.UNDISPATCHED) { held.release() }
+            testScheduler.runCurrent()
+            val releasedWhileChecking = releasing.isCompleted
+            val openingWaited = !opening.isCompleted
+
+            // Unblock a release if the waiting task is holding the key lock.
+            if (!releasedWhileChecking) opening.cancel()
+            hold.release()
+            val saved = refOf(saving.await())
+            releasing.await()
+            assertTrue("release finishes while the provider check is held", releasedWhileChecking)
+            assertTrue("the opening task waits for the save", openingWaited)
+            val taken = checkNotNull(opening.await()?.key)
+            assertEquals(saved, taken.ref)
+            assertEquals(CredentialStatus.MISSING, services.credentials.status(old))
+            assertEquals(CredentialStatus.PRESENT, services.credentials.status(saved))
+            taken.release()
+        }
+
+    @Test
     fun aReleaseWhileASaveThatKeepsTheStoredKeyIsCheckingKeepsThatKey() =
         runTest {
             val services = services()
