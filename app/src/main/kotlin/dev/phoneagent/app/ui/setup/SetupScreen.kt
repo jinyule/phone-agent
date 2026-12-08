@@ -63,7 +63,9 @@ import dev.phoneagent.app.setup.StepView
  * developer options are on, as it is tapped ([askedFor]): off, the system would close their page at
  * once, so nothing pairs, is searched for or opens, and a dialog asks to turn them on first, with
  * About phone to do it in ([DeveloperOptionsFirst]). Read unknown, as from Android 17, the dialog
- * says so, and its "continue" goes on as tapped.
+ * says so, and its "continue" goes on as tapped. Pairing reads them again as it goes on after the
+ * tap, the notification question or its explanation ([askedIfOff]): turned off meanwhile, the
+ * dialog shows instead.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -74,7 +76,6 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val asked = state?.facts?.notificationsAsked == true
     var copied by rememberSaveable { mutableStateOf(false) }
     val copy = {
         viewModel.diagnostics()?.let { text ->
@@ -82,12 +83,12 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
             copied = true
         }
     }
-    val toPair = { goToPair(context, viewModel) }
     // Explained and asked once per page; read as denied for good, asked without the explanation:
     // after that, the pairing step asks to turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
     val developerOptionsFirst = rememberSaveable { mutableStateOf(false) }
     val unknownFor = rememberSaveable { mutableStateOf<SetupAction?>(null) }
+    val toPair = { if (!developerOptionsFirst.askedIfOff(context, unknownFor)) goToPair(context, viewModel) }
     val permission = rememberNotificationsQuestion(viewModel, toPair)
     val go: (SetupAction) -> Unit = { action ->
         when {
@@ -100,7 +101,8 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
             }
 
             action.pairs -> {
-                explanation = explanation.pair(context, viewModel, permission, explainsFirst(context, activity, asked))
+                val explains = explainsFirst(context, activity, state?.facts?.notificationsAsked == true)
+                explanation = explanation.pair(context, viewModel, permission, explains, toPair)
             }
 
             !SettingsLinks.open(context, action) -> {
@@ -122,7 +124,7 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
         NotificationsAsk(
             onAsk = {
                 explanation = Explanation.GIVEN
-                askNotifications(context, viewModel, permission)
+                askNotifications(context, viewModel, permission, toPair)
             },
             onSkip = {
                 explanation = Explanation.GIVEN

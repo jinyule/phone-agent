@@ -49,16 +49,17 @@ internal fun goToPair(
 /**
  * "Ask" in the explanation: the system asks for the notification permission, which [viewModel]
  * notes first; its answer goes to [permission]'s callback, which notes it again. Granted meanwhile,
- * there is nothing to ask, and the page goes to pair.
+ * there is nothing to ask, and the page goes on with [toPair].
  */
 internal fun askNotifications(
     context: Context,
     viewModel: SetupViewModel,
     permission: ActivityResultLauncher<String>,
+    toPair: () -> Unit,
 ) {
     val ask = notificationsToAsk(context)
     if (ask == null) {
-        goToPair(context, viewModel)
+        toPair()
         return
     }
     viewModel.notificationsAsked()
@@ -86,13 +87,15 @@ internal fun rememberNotificationsQuestion(
  * Due without it while the permission is still to ask, read as denied for good: the system is
  * asked anyway, once a page, as the user may only have dismissed its question. Denied for good, it
  * answers at once without asking, and its answer goes to pair, where the pairing step asks to turn
- * notifications on; dismissed, it asks again. Else the page goes to pair.
+ * notifications on; dismissed, it asks again. Else the page goes to pair. It goes to pair with
+ * [toPair], here and after the question.
  */
 internal fun Explanation.pair(
     context: Context,
     viewModel: SetupViewModel,
     permission: ActivityResultLauncher<String>,
     explains: Boolean,
+    toPair: () -> Unit,
 ): Explanation =
     when {
         this == Explanation.DUE && explains -> {
@@ -100,12 +103,12 @@ internal fun Explanation.pair(
         }
 
         this == Explanation.DUE && notificationsToAsk(context) != null -> {
-            askNotifications(context, viewModel, permission)
+            askNotifications(context, viewModel, permission, toPair)
             Explanation.GIVEN
         }
 
         else -> {
-            goToPair(context, viewModel)
+            toPair()
             this
         }
     }
@@ -141,6 +144,23 @@ internal fun MutableState<Boolean>.askedFor(
     unknownFor.value = action.takeIf { read == DeveloperOptionsRead.UNKNOWN }
     value = true
     return true
+}
+
+/**
+ * Shows [DeveloperOptionsFirst] instead of going on to pair, after the tap ([askedFor]) and the
+ * notification question, when the developer options read off now: turned off meanwhile. Unknown
+ * goes on, as the user went on from the dialog that said so. Returns whether it did.
+ */
+internal fun MutableState<Boolean>.askedIfOff(
+    context: Context,
+    unknownFor: MutableState<SetupAction?>,
+): Boolean {
+    val off = readDeveloperOptions(context.contentResolver) == DeveloperOptionsRead.OFF
+    if (off) {
+        unknownFor.value = null
+        value = true
+    }
+    return off
 }
 
 /**
