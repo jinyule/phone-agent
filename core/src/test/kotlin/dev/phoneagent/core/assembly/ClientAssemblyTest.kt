@@ -110,6 +110,8 @@ class ClientAssemblyTest {
         val setup = setup(config = PRODUCT.copy(loop = loop), client = client)
         assertEquals(client.loopConfig(loop), setup.config)
         assertEquals(30, setup.config.maxStepsPerTurn)
+        assertEquals(LoopConfig.DEFAULT_MODEL_REQUEST_DEADLINE_MS, loop.modelRequestDeadlineMs)
+        assertEquals(null, setup.config.modelRequestDeadlineMs, "the driver's idle wait bounds its requests")
         assertEquals(classes(Interceptors()), classes(setup.interceptors))
         assertTrue(setup.interceptors.preStep.isEmpty(), "no pressure pruning")
     }

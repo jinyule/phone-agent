@@ -68,7 +68,7 @@ class AgentLoopStopTest {
             loop.followup(text("go"))
             model.awaitStarted(1)
             loop.followup(text("queued"))
-            advanceUntilIdle()
+            runCurrent()
             loop.stop(StopCause.USER)
             assertEquals(Phase.Stopped(StopCause.USER), loop.awaitStopped())
 
@@ -93,7 +93,7 @@ class AgentLoopStopTest {
             val loop = harness.start()
             loop.followup(text("go"))
             model.awaitStarted(1)
-            advanceUntilIdle()
+            runCurrent()
             val gate = CompletableDeferred<Unit>()
             harness.storage.beforeAppend = {
                 harness.storage.beforeAppend = {}
@@ -209,7 +209,7 @@ class AgentLoopStopTest {
             val loop = first.start()
             loop.followup(text("go"))
             first.model.awaitStarted(1)
-            advanceUntilIdle()
+            runCurrent()
             first.loopScope.cancel()
             assertEquals(Phase.Stopped(StopCause.SHUTDOWN), loop.awaitStopped())
             assertEquals(

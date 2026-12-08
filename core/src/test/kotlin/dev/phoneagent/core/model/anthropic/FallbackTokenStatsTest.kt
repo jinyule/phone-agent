@@ -1,5 +1,6 @@
 package dev.phoneagent.core.model.anthropic
 
+import dev.phoneagent.core.agent.LoopConfig
 import dev.phoneagent.core.agent.LoopHarness
 import dev.phoneagent.core.agent.Phase
 import dev.phoneagent.core.agent.awaitPhase
@@ -30,7 +31,15 @@ class FallbackTokenStatsTest {
     private suspend fun TestScope.stats(vararg fixtures: String): Map<String, TokenTally> =
         Kit.loopbackServer().use { server ->
             for (fixture in fixtures) server.enqueueSse(dir.resolve(fixture).readText())
-            val harness = LoopHarness(this, FakeChatModel(), observe = { Kit.model(server) })
+            // No request deadline: the real socket reads leave the test scheduler idle, so virtual
+            // time would jump to any deadline while a reply is still on its way.
+            val harness =
+                LoopHarness(
+                    this,
+                    FakeChatModel(),
+                    config = LoopConfig(modelRequestDeadlineMs = null),
+                    observe = { Kit.model(server) },
+                )
             val loop = harness.start()
             loop.followup(text("天气"))
             loop.awaitPhase(Phase.Done)

@@ -21,6 +21,14 @@ package dev.phoneagent.core.agent
  *   ended on an exception) or from its scope's cancellation, when that comes first; then it shows
  *   [Phase.Stopped] and writes nothing more to the log but the write under way (`AgentLoop`),
  *   > 0 and <= 300 000.
+ * @property modelRequestDeadlineMs how long one model request may take, from the call to the end of
+ *   its stream; then it fails as a [dev.phoneagent.core.model.ModelError.Network], which the default
+ *   `requestError` chain retries like any other network error ([completeWithin]). The adapters' read
+ *   timeout bounds only the silence between two bytes. With the default retries a step stuck on a
+ *   server that never ends its streams takes about six deadlines (an hour at the default) before it
+ *   fails, unless the user stops it. > 0 and <= 1 800 000, or `null` for none: for a model that is
+ *   no network call and bounds its own wait (a computer's task, whose model waits for the
+ *   computer's next call up to `ClientConfig.idleMs`).
  * @property texts model-visible feedback the loop writes into tool results.
  */
 public data class LoopConfig(
@@ -33,6 +41,7 @@ public data class LoopConfig(
     val recheckScreenTimeoutMs: Long = DEFAULT_RECHECK_SCREEN_TIMEOUT_MS,
     val takeBackTimeoutMs: Long = DEFAULT_TAKE_BACK_TIMEOUT_MS,
     val stopDeadlineMs: Long = DEFAULT_STOP_DEADLINE_MS,
+    val modelRequestDeadlineMs: Long? = DEFAULT_MODEL_REQUEST_DEADLINE_MS,
     val texts: LoopTexts = LoopTexts(),
 ) {
     init {
@@ -46,6 +55,9 @@ public data class LoopConfig(
         require(takeBackTimeoutMs > 0) { "takeBackTimeoutMs must be > 0, got $takeBackTimeoutMs" }
         require(stopDeadlineMs > 0 && stopDeadlineMs <= MAX_STOP_DEADLINE_MS) {
             "stopDeadlineMs must be > 0 and <= $MAX_STOP_DEADLINE_MS, got $stopDeadlineMs"
+        }
+        require(modelRequestDeadlineMs == null || modelRequestDeadlineMs in 1..MAX_MODEL_REQUEST_DEADLINE_MS) {
+            "modelRequestDeadlineMs must be > 0 and <= $MAX_MODEL_REQUEST_DEADLINE_MS, got $modelRequestDeadlineMs"
         }
     }
 
@@ -83,6 +95,15 @@ public data class LoopConfig(
 
         /** The longest [stopDeadlineMs] allowed: 5 minutes. */
         public const val MAX_STOP_DEADLINE_MS: Long = 5 * 60_000L
+
+        /**
+         * A model request takes at most 10 minutes: twice the adapters' default read timeout. A
+         * step's reply is one tool call, normally far below a minute even with long reasoning.
+         */
+        public const val DEFAULT_MODEL_REQUEST_DEADLINE_MS: Long = 10 * 60_000L
+
+        /** The longest [modelRequestDeadlineMs] allowed: 30 minutes. */
+        public const val MAX_MODEL_REQUEST_DEADLINE_MS: Long = 30 * 60_000L
     }
 }
 

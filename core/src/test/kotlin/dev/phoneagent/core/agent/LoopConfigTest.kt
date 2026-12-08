@@ -52,6 +52,22 @@ class LoopConfigTest {
     }
 
     @Test
+    fun `a model request is given 10 minutes unless configured, between 1 ms and 30 minutes`() {
+        assertEquals(600_000L, LoopConfig().modelRequestDeadlineMs)
+        assertEquals(1L, LoopConfig(modelRequestDeadlineMs = 1).modelRequestDeadlineMs)
+        assertEquals(1_800_000L, LoopConfig(modelRequestDeadlineMs = 1_800_000).modelRequestDeadlineMs)
+        val above = assertThrows<IllegalArgumentException> { LoopConfig(modelRequestDeadlineMs = 1_800_001) }
+        assertEquals("modelRequestDeadlineMs must be > 0 and <= 1800000, got 1800001", above.message)
+        val zero = assertThrows<IllegalArgumentException> { LoopConfig(modelRequestDeadlineMs = 0) }
+        assertEquals("modelRequestDeadlineMs must be > 0 and <= 1800000, got 0", zero.message)
+        assertThrows<IllegalArgumentException> { LoopConfig(modelRequestDeadlineMs = -1) }
+        assertNull(
+            LoopConfig(modelRequestDeadlineMs = null).modelRequestDeadlineMs,
+            "none, for a model bounding its own wait",
+        )
+    }
+
+    @Test
     fun `a retry never waits a negative time`() {
         assertThrows<IllegalArgumentException> { Recovery.Retry(-1) }
         assertEquals(0, Recovery.Retry(0).delayMs)

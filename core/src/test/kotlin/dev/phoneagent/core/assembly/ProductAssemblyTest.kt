@@ -171,6 +171,13 @@ class ProductAssemblyTest {
         }
 
     @Test
+    fun `every model request of the product has a total deadline unless told otherwise`() {
+        val loop = assemble(model(vision = false), PRODUCT).loop
+        assertEquals(600_000L, loop.modelRequestDeadlineMs)
+        assertEquals(LoopConfig.DEFAULT_MODEL_REQUEST_DEADLINE_MS, loop.modelRequestDeadlineMs)
+    }
+
+    @Test
     fun `the product retries five times unless told otherwise, and never a negative number of times`() {
         assertEquals(RetryInterceptor.DEFAULT_MAX_RETRIES, PRODUCT.retries)
         assertEquals(5, PRODUCT.retries)

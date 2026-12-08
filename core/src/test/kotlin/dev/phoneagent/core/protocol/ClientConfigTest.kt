@@ -39,15 +39,26 @@ class ClientConfigTest {
     }
 
     @Test
-    fun `the loop gets the step limit and the waits for the user`() {
-        val base = LoopConfig(maxStepsPerTurn = 7, confirmTimeoutMs = 1, handoffTimeoutMs = 2)
+    fun `the loop gets the step limit and the waits for the user, and no request deadline`() {
+        val base =
+            LoopConfig(maxStepsPerTurn = 7, confirmTimeoutMs = 1, handoffTimeoutMs = 2, modelRequestDeadlineMs = 3)
         val config = ClientConfig(maxSteps = 30, waitForUserMs = 20_000)
         assertEquals(
-            base.copy(maxStepsPerTurn = 30, confirmTimeoutMs = 20_000, handoffTimeoutMs = 20_000),
+            base.copy(
+                maxStepsPerTurn = 30,
+                confirmTimeoutMs = 20_000,
+                handoffTimeoutMs = 20_000,
+                modelRequestDeadlineMs = null,
+            ),
             config.loopConfig(base),
         )
         assertEquals(
-            LoopConfig(maxStepsPerTurn = 400, confirmTimeoutMs = 300_000, handoffTimeoutMs = 300_000),
+            LoopConfig(
+                maxStepsPerTurn = 400,
+                confirmTimeoutMs = 300_000,
+                handoffTimeoutMs = 300_000,
+                modelRequestDeadlineMs = null,
+            ),
             ClientConfig().loopConfig(),
         )
     }

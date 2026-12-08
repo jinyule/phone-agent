@@ -32,7 +32,8 @@ internal sealed interface Requested {
 
 /**
  * The attempt loop of one step (phase1 §3.7, §7.2 step 3): `request` chain → `prepare` →
- * `request/header` when it changed → `deriveMessages` → flush → `ChatModel.complete`. A steer cancels the
+ * `request/header` when it changed → `deriveMessages` → flush → `ChatModel.complete`, cut off as a
+ * `ModelError.Network` at `LoopConfig.modelRequestDeadlineMs` ([completeWithin]). A steer cancels the
  * attempt in flight (or a retry wait) and the step goes on with a new attempt that includes the
  * steer; what the user already saw is kept as an interrupted `assistant/message`. A failed
  * attempt is recorded (the interrupted prefix if any, unless the error discards what was streamed,
@@ -128,7 +129,7 @@ internal class Requests(
         state.streaming = streaming
         val outcome =
             steerable {
-                plan.model.complete(request) { delta ->
+                plan.model.completeWithin(loop.config.modelRequestDeadlineMs, request) { delta ->
                     streaming.add(delta)
                     loop.emit(LoopEvent.Streamed(state.turn, state.step, number, delta))
                 }
