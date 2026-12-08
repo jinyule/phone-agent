@@ -24,22 +24,46 @@ import dev.phoneagent.core.model.openai.Kit as OpenAiKit
 
 /**
  * The total deadline of a model request ([completeWithin]) cuts off the real adapters' HTTP
- * transport blocked on a stream that only keeps alive (SSE comment lines, no data, so the read
- * timeout never fires): the request ends as the deadline's network error soon after it, and the
- * server sees its connection closed. Real time and real sockets; the test's own limit and the
- * server's lifetime both lie well past the deadline, so a request that is not cut off fails an
- * assertion.
+ * transport on a stream that only keeps alive (SSE comment lines, no data, so the read timeout
+ * never fires): the request ends as the deadline's network error soon after it, and the server sees
+ * its connection closed. Each adapter is tried with comments every [KEEP_ALIVE_MS], so that a read
+ * returns soon after the deadline anyway, and with one comment followed by [SILENCE_MS] of nothing,
+ * so that only cancelling the HTTP call ends the read blocked at the deadline. Real time and real
+ * sockets; the test's own limit and the server's lifetime both lie well past the deadline, so a
+ * request that is not cut off in time fails an assertion.
  */
 class RequestDeadlineTransportTest {
-    private val server = KeepAliveServer()
+    private val servers = mutableListOf<KeepAliveServer>()
 
     @AfterEach
-    fun closeServer() = server.close()
+    fun closeServers() = servers.forEach(KeepAliveServer::close)
+
+    private fun server(intervalMs: Long): KeepAliveServer = KeepAliveServer(intervalMs).also(servers::add)
+
+    private fun openAi(server: KeepAliveServer): Pair<ChatModel, ChatRequest> {
+        val model =
+            OpenAiKit
+                .adapters()
+                .unprobed(
+                    OpenAiKit.profile("${server.base}/v1"),
+                    OpenAiKit.MODEL,
+                    OpenAiKit.capabilities(),
+                    OpenAiKit.blobs(),
+                )
+        return model to with(OpenAiKit) { model.prepared(request()) }
+    }
+
+    private fun anthropic(server: KeepAliveServer): Pair<ChatModel, ChatRequest> =
+        ClaudeKit
+            .adapters()
+            .model(ClaudeKit.profile(server.base), ClaudeKit.MODEL, ClaudeKit.CAPABILITIES, ClaudeKit.blobs()) to
+            ClaudeKit.request()
 
     private fun cutOff(
-        model: ChatModel,
-        request: ChatRequest,
+        server: KeepAliveServer,
+        call: Pair<ChatModel, ChatRequest>,
     ) = runBlocking {
+        val (model, request) = call
         val start = TimeSource.Monotonic.markNow()
         val outcome =
             withTimeoutOrNull(TEST_LIMIT_MS) {
@@ -59,34 +83,36 @@ class RequestDeadlineTransportTest {
 
     @Test
     fun `an OpenAI-compatible stream that only keeps alive is cut off at the deadline`() {
-        val model =
-            OpenAiKit
-                .adapters()
-                .unprobed(
-                    OpenAiKit.profile("${server.base}/v1"),
-                    OpenAiKit.MODEL,
-                    OpenAiKit.capabilities(),
-                    OpenAiKit.blobs(),
-                )
-        val request = with(OpenAiKit) { model.prepared(request()) }
-        cutOff(model, request)
+        val server = server(KEEP_ALIVE_MS)
+        cutOff(server, openAi(server))
+    }
+
+    @Test
+    fun `an OpenAI-compatible read blocked at the deadline is cut off then`() {
+        val server = server(SILENCE_MS)
+        cutOff(server, openAi(server))
     }
 
     @Test
     fun `an Anthropic stream that only keeps alive is cut off at the deadline`() {
-        val model =
-            ClaudeKit
-                .adapters()
-                .model(ClaudeKit.profile(server.base), ClaudeKit.MODEL, ClaudeKit.CAPABILITIES, ClaudeKit.blobs())
-        cutOff(model, ClaudeKit.request())
+        val server = server(KEEP_ALIVE_MS)
+        cutOff(server, anthropic(server))
+    }
+
+    @Test
+    fun `an Anthropic read blocked at the deadline is cut off then`() {
+        val server = server(SILENCE_MS)
+        cutOff(server, anthropic(server))
     }
 
     /**
      * Answers the first connection with a `200` event stream that sends only an SSE comment every
-     * [KEEP_ALIVE_MS] and never ends; [closed] opens once the client closes the connection (the
-     * read sees its end, or a write fails). Closes itself after [LIFETIME_MS] whatever happens.
+     * [intervalMs] and never ends; [closed] opens once the client closes the connection (the read
+     * sees its end, or a write fails). Closes itself after [LIFETIME_MS] whatever happens.
      */
-    private class KeepAliveServer : AutoCloseable {
+    private class KeepAliveServer(
+        private val intervalMs: Long,
+    ) : AutoCloseable {
         private val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         private val alive = CountDownLatch(1)
         private val sent = CountDownLatch(1)
@@ -138,7 +164,7 @@ class RequestDeadlineTransportTest {
                     out.write(chunk)
                     out.flush()
                     sent.countDown()
-                    if (alive.await(KEEP_ALIVE_MS, TimeUnit.MILLISECONDS)) return
+                    if (alive.await(intervalMs, TimeUnit.MILLISECONDS)) return
                 }
             } catch (expectedClose: IOException) {
                 // The client closed the connection: a write after that fails.
@@ -158,6 +184,9 @@ class RequestDeadlineTransportTest {
         const val TEST_LIMIT_MS = 5_000L
         const val LIFETIME_MS = 10_000L
         const val KEEP_ALIVE_MS = 50L
+
+        /** Past the deadline plus [SLACK_MS]: a read that only the next comment ends returns too late. */
+        const val SILENCE_MS = 4_000L
         const val BUFFER_BYTES = 4_096
         const val HEAD =
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
