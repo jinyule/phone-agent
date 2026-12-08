@@ -147,6 +147,36 @@ class UnmadeBeforeCheckTest {
             val refused = "${Outcomes.OWN_UI.status} asked 0 done 0 after null next s2"
             assertEquals(cells.mapValues { refused }, cells)
         }
+
+    @Test
+    fun anEnterWhoseFieldTurnsOutToBeThisAppsOnceCheckedIsRefusedThen() =
+        runTest(timeout = 60.seconds) {
+            // This app's field above another app's: the read finds it focused, the port's look
+            // before the check finds the other app's, and focus is back on this app's once checked.
+            val theirs =
+                node("android.widget.EditText", Rect(0, 1200, 1000, 1300)) {
+                    isEditable = true
+                    addAction(AccessibilityAction.ACTION_IME_ENTER)
+                }
+            val own =
+                window(node("android.widget.FrameLayout", Rect(0, 0, 1000, 400), OWN).with(ownField), id = 2, layer = 5)
+            host.show(theirs, extra = listOf(own))
+            val port = port()
+            val judged = port.snapshot(SnapshotOptions())
+            FocusShadow.focused = theirs
+            var asked = 0
+
+            val outcome =
+                port.act(UiAction.Key(SystemKey.ENTER), judged.id, judged.id) {
+                    asked++
+                    FocusShadow.focused = ownField
+                    true
+                }
+
+            assertEquals(Outcomes.OWN_UI.status, outcome.status)
+            assertEquals(1, asked)
+            assertEquals(emptyList<Int>(), ownField.log.ids + theirs.log.ids)
+        }
 }
 
 /** The port's reason for a swipe it did not make because the display now samples more slowly. */
