@@ -16,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -42,13 +43,28 @@ class RequestDeadlineTest {
         while (true) delay(KEEP_ALIVE_MS)
     }
 
-    /** How [completeWithin] ended: its reply, or what it threw. */
-    private suspend fun FakeChatModel.outcome(deadlineMs: Long): Any =
-        try {
-            completeWithin(deadlineMs, request) {}
-        } catch (failed: ModelError) {
-            failed
-        }
+    /**
+     * How [completeWithin] ended: its reply, the [ModelError] it threw, or the cancellation it ended
+     * with, taken as a value so that the cells assert what it was instead of ending on it.
+     */
+    private suspend fun TestScope.outcome(
+        model: FakeChatModel,
+        deadlineMs: Long,
+    ): Any {
+        val ended = CompletableDeferred<Any>()
+        val call =
+            backgroundScope.launch {
+                ended.complete(
+                    try {
+                        model.completeWithin(deadlineMs, request) {}
+                    } catch (failed: ModelError) {
+                        failed
+                    },
+                )
+            }
+        call.invokeOnCompletion { cause -> cause?.let(ended::complete) }
+        return ended.await()
+    }
 
     @Test
     fun `a stream that only keeps alive fails as a network error at the deadline`() =
@@ -57,10 +73,11 @@ class RequestDeadlineTest {
             var endedAt = -1L
             // The test's own limit lies past the deadline: without one, the call never ends.
             val outcome =
-                withTimeoutOrNull(DEADLINE_MS + 1) { model.outcome(DEADLINE_MS).also { endedAt = currentTime } }
+                withTimeoutOrNull(DEADLINE_MS + 1) { outcome(model, DEADLINE_MS).also { endedAt = currentTime } }
             assertNotNull(outcome, "the request did not end at its deadline")
-            val failure = outcome as ModelError.Network
-            assertEquals("network: model request passed its 60000 ms deadline", failure.message)
+            assertFalse(outcome is CancellationException, "the deadline's timeout left as a cancellation: $outcome")
+            assertTrue(outcome is ModelError.Network, "not the deadline's network error: $outcome")
+            assertEquals("network: model request passed its 60000 ms deadline", (outcome as ModelError).message)
             assertEquals(DEADLINE_MS, endedAt, "ended at the deadline exactly")
         }
 
@@ -73,7 +90,7 @@ class RequestDeadlineTest {
                     delay(DEADLINE_MS - 1)
                     reply
                 }
-            assertEquals(reply, model.outcome(DEADLINE_MS))
+            assertEquals(reply, outcome(model, DEADLINE_MS))
             assertEquals(DEADLINE_MS - 1, currentTime)
         }
 
@@ -95,7 +112,7 @@ class RequestDeadlineTest {
         runTest {
             val error = ModelError.Server(502, "bad gateway")
             val model = FakeChatModel().fails(error)
-            assertEquals(error, model.outcome(DEADLINE_MS))
+            assertEquals(error, outcome(model, DEADLINE_MS))
         }
 
     @Test
