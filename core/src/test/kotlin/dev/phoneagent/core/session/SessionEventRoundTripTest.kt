@@ -139,6 +139,7 @@ class SessionEventRoundTripTest {
                 "tool/executed",
                 "tool/result",
                 "policy/verdict",
+                "policy/rejudged",
                 "screen/judged",
                 "task/stopped",
                 "compaction/summary",

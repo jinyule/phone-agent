@@ -46,11 +46,11 @@ class PolicyTuningTest {
 
     @Test
     fun `the rules version records the rule set the evals were judged against`() {
-        // 9: taps at a point, and typing or scrolling without a ref, on another screen than the
-        // current one are stale; links are refused as phone_launch refuses them; a swipe that
-        // presses where it starts is judged as that press. A change that can alter a verdict bumps
-        // this and updates the expected value here; one that does not bump it is stopped in review.
-        assertEquals(9, PolicyTuning.RULES_VERSION)
+        // 10: a call is judged again on the port's read before it is made, where its screen is not
+        // checked and a risky kind the level lets through runs only as it was allowed. A change that
+        // can alter a verdict bumps this and updates the expected value here; one that does not bump
+        // it is stopped in review.
+        assertEquals(10, PolicyTuning.RULES_VERSION)
     }
 
     @Test

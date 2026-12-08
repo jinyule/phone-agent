@@ -23,6 +23,12 @@ import dev.phoneagent.core.ports.UiElement
  * actions and launches are recorded and answered with the queued outcomes, else "performed,
  * changed" with the next snapshot, as queued, as `after`. Shared by all core tests; the replay
  * screen of the regression harness builds on it.
+ *
+ * An action about to be made (its outcome, queued or not, is [ActionOutcome.Status.Ok]) first asks
+ * `act`'s check, as a port must, on the next of [reads], else on the latest screen this port
+ * returned (unchanged since it was read); when the check says no, the action is stale (REJUDGED)
+ * with that read as its screen after, and its outcome stays queued. Every read asked about is in
+ * [checked].
  */
 class ScriptedScreen(
     vararg snapshots: ScreenSnapshot,
@@ -36,6 +42,15 @@ class ScriptedScreen(
 
     /** The snapshot every action was allowed on (`ScreenPort.act`'s `judged`), in order. */
     val judged = mutableListOf<SnapshotId?>()
+
+    /** The reads the next actions are made on, in order (see the class comment). */
+    val reads = ArrayDeque<ScreenSnapshot>()
+
+    /** Every read an action's check was asked on, in order. */
+    val checked = mutableListOf<ScreenSnapshot>()
+
+    /** The latest screen returned, as a snapshot or an outcome's `after`. */
+    private var latest: ScreenSnapshot? = null
 
     /** Every launch. */
     val launches = mutableListOf<LaunchTarget>()
@@ -61,7 +76,7 @@ class ScriptedScreen(
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot {
         snapshotOptions += options
         unavailable?.let { throw ScreenUnavailableException(it) }
-        return next().copy(detail = options.detail)
+        return next().copy(detail = options.detail).also { latest = it }
     }
 
     override suspend fun act(
@@ -72,12 +87,24 @@ class ScriptedScreen(
     ): ActionOutcome {
         actions += action to on
         this.judged += judged
-        return outcomes.removeFirstOrNull() ?: performed()
+        val queued = outcomes.firstOrNull()
+        if (queued == null || queued.status == ActionOutcome.Status.Ok) {
+            val read = reads.removeFirstOrNull() ?: latest ?: snapshots.first()
+            checked += read
+            if (!check.proceed(read)) {
+                return ActionOutcome(
+                    ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.REJUDGED),
+                    ActionOutcome.Effect.UNKNOWN,
+                    read,
+                ).also { latest = read }
+            }
+        }
+        return (outcomes.removeFirstOrNull() ?: performed()).also { done -> done.after?.let { latest = it } }
     }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome {
         launches += target
-        return outcomes.removeFirstOrNull() ?: performed()
+        return (outcomes.removeFirstOrNull() ?: performed()).also { done -> done.after?.let { latest = it } }
     }
 
     override suspend fun frame(

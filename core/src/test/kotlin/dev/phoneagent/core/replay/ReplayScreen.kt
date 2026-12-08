@@ -21,7 +21,9 @@ import kotlinx.coroutines.delay
  * step of the current call's queue ([DeviceScript]) and must be the call the recording made there —
  * same method, and for an action or launch the same action on the same snapshot, or the same
  * target. Then, after the step's delay in virtual time, it returns what was recorded, throws what
- * was recorded, or hangs until cancelled.
+ * was recorded, or hangs until cancelled. An action whose check the recording asked
+ * ([DeviceStep.checked]) asks its check on the same read first, which must answer as the
+ * recording's did: `false` exactly when the action was not made (stale, REJUDGED).
  *
  * Snapshots (and an outcome's `after`) get their fingerprint and quality from [analyzer], the
  * current one, so a change of the analysis shows in replay; diffs are given as recorded (they
@@ -73,6 +75,14 @@ class ReplayScreen(
                 "the recording did ${recorded.action} on ${recorded.on?.value}, replay $action on ${on?.value}"
                     .takeIf { recorded.action != action || recorded.on != on }
             }
+        step.checked?.let { read ->
+            val made = check.proceed(analyzer.analyzed(read))
+            val status = (step.result as? DeviceResult.Outcome)?.outcome?.status
+            val refused = status == ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.REJUDGED)
+            if (made == refused) {
+                fail("${step.call?.value} op ${step.op}: the recording's check answered ${!made}, replay's $made")
+            }
+        }
         return finish(step) { analyzer.analyzed((it as DeviceResult.Outcome).outcome) }
     }
 

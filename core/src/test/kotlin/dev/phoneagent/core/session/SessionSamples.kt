@@ -327,6 +327,14 @@ object SessionSamples {
                     touch = TouchSurface(1080, 2400, 24, 400, gestureSampleMs = 16),
                 ),
             ),
+            // A call judged again on the port's read for an action (a format sample: not tied to the next record).
+            PolicyRejudged(
+                call,
+                beforeStart.size.toLong(),
+                snapshot.copy(id = SnapshotId("s3")),
+                ActionIntent(IntentKind.SPEND, "com.example.chat", element, Money(1999)),
+                Verdict.Confirm(card),
+            ),
             ScreenActed(
                 call,
                 SnapshotId("s1"),

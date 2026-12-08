@@ -111,6 +111,37 @@ inbox/spliced             added[].parts[].{reasoning}.model                     
 inbox/spliced             added[].parts[].{tool_call}.id                            ToolCallId call
 inbox/spliced             added[].parts[].{tool_result}.id                          ToolCallId call
 
+policy/rejudged           callId                                                    ToolCallId call
+policy/rejudged           verdictSeq                                                Long       seq
+policy/rejudged           snapshot.id                                               SnapshotId kept
+policy/rejudged           snapshot.surface.displayId                                Int        value
+policy/rejudged           snapshot.elements[].ref                                   ElementRef kept
+policy/rejudged           snapshot.elements[].bounds.left                           Int        value
+policy/rejudged           snapshot.elements[].bounds.top                            Int        value
+policy/rejudged           snapshot.elements[].bounds.right                          Int        value
+policy/rejudged           snapshot.elements[].bounds.bottom                         Int        value
+policy/rejudged           snapshot.elements[].parent                                ElementRef kept
+policy/rejudged           snapshot.elements[].window                                Int        value
+policy/rejudged           snapshot.ocr[].bounds.left                                Int        value
+policy/rejudged           snapshot.ocr[].bounds.top                                 Int        value
+policy/rejudged           snapshot.ocr[].bounds.right                               Int        value
+policy/rejudged           snapshot.ocr[].bounds.bottom                              Int        value
+policy/rejudged           snapshot.ocr[].confidence                                 Double     value
+policy/rejudged           snapshot.touch.widthPx                                    Int        value
+policy/rejudged           snapshot.touch.heightPx                                   Int        value
+policy/rejudged           snapshot.touch.touchSlopPx                                Int        value
+policy/rejudged           snapshot.touch.longPressTimeoutMs                         Int        value
+policy/rejudged           snapshot.touch.gestureSampleMs                            Int        value
+policy/rejudged           intent.target.ref                                         ElementRef kept
+policy/rejudged           intent.target.bounds.left                                 Int        value
+policy/rejudged           intent.target.bounds.top                                  Int        value
+policy/rejudged           intent.target.bounds.right                                Int        value
+policy/rejudged           intent.target.bounds.bottom                               Int        value
+policy/rejudged           intent.target.parent                                      ElementRef kept
+policy/rejudged           intent.target.window                                      Int        value
+policy/rejudged           intent.amount.minor                                       Long       value
+policy/rejudged           verdict.{confirm}.card.callId                             ToolCallId call
+policy/rejudged           verdict.{confirm}.card.amount.minor                       Long       value
 policy/rules              rulesVersion                                              Int        value
 
 policy/verdict            callId                                                    ToolCallId call

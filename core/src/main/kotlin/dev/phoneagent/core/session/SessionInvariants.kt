@@ -21,7 +21,9 @@ import dev.phoneagent.core.tool.ToolStatus
  *   afterwards;
  * - `tool/started` follows the call's `tool/call`, and its `verdictSeq` is the call's latest
  *   `policy/verdict`, an Allow (READ calls included); `tool/executed` follows the `tool/started`.
- *   Each appears at most once per call, and never after the call's `tool/result`;
+ *   Each appears at most once per call, and never after the call's `tool/result`. A
+ *   `policy/rejudged` comes between the call's `tool/started` and its `tool/executed` (and
+ *   `tool/result`), any number of times, and names the `verdictSeq` the call started on;
  * - a result for a call that never got one of its own follows the persisted start: a call with a
  *   `tool/started` is never NOT_STARTED, one without is never OUTCOME_UNKNOWN;
  * - how a run ends and the next one starts ([RunRules]): turns and steps pair up (one turn open
@@ -40,7 +42,7 @@ import dev.phoneagent.core.tool.ToolStatus
 internal class SessionInvariants {
     private val declared = HashSet<ToolCallId>()
     private val answered = HashSet<ToolCallId>()
-    private val started = HashSet<ToolCallId>()
+    private val started = HashMap<ToolCallId, Long>()
     private val executed = HashSet<ToolCallId>()
     private val openSideRequests = HashSet<Long>()
     private val runs = RunRules()
@@ -79,7 +81,7 @@ internal class SessionInvariants {
             }
 
             is ToolStarted -> {
-                started += event.callId
+                started[event.callId] = event.verdictSeq
             }
 
             is ToolExecuted -> {
@@ -103,6 +105,7 @@ internal class SessionInvariants {
         when {
             event is ToolStarted -> startedViolation(event)
             event is ToolExecuted -> executedViolation(event)
+            event is PolicyRejudged -> rejudgedViolation(event)
             else -> null
         }
 
@@ -127,15 +130,16 @@ internal class SessionInvariants {
         }
     }
 
-    private fun startViolation(
-        seq: Long,
-        isStart: Boolean,
-    ): String? =
-        when {
-            seq == 1L && !isStart -> "a log starts with task/start"
-            seq != 1L && isStart -> "task/start is only record 1"
+    private fun rejudgedViolation(event: PolicyRejudged): String? {
+        val id = event.callId
+        return when {
+            id !in started -> "policy/rejudged for $id needs its tool/started first"
+            id in answered -> "call $id already has a result"
+            id in executed -> "call $id already executed"
+            started[id] != event.verdictSeq -> "policy/rejudged for $id names the verdict the call started on"
             else -> null
         }
+    }
 
     private fun linkViolation(record: SessionRecord): String? {
         val event = record.event
@@ -202,3 +206,14 @@ internal class SessionInvariants {
             SessionInvariants().apply { records.forEach(::accept) }
     }
 }
+
+/** A record at [seq] that [isStart] (is `task/start`) or not: only record 1 is, and it is. */
+private fun startViolation(
+    seq: Long,
+    isStart: Boolean,
+): String? =
+    when {
+        seq == 1L && !isStart -> "a log starts with task/start"
+        seq != 1L && isStart -> "task/start is only record 1"
+        else -> null
+    }

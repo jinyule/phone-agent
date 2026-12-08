@@ -311,7 +311,7 @@ class LiveLogRefusalsTest {
                         notRecorded(
                             "IllegalStateException",
                             "run again on the JVM, the session is not the one the phone logged (another build on the " +
-                                "phone, or a device fact the log does not hold): first difference: record seq 26 " +
+                                "phone, or a device fact the log does not hold): first difference: record seq 27 " +
                                 "(tool/result), a value",
                         ),
                     ) { recorded(load(pulled { it.replace("已点击 @e3。", "已点击 @e3。$TEXT") })) },

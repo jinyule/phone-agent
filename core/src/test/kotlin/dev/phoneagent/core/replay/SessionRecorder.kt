@@ -154,7 +154,11 @@ class FactRecorder(
         on: SnapshotId?,
         judged: SnapshotId?,
         check: ActionCheck,
-    ): ActionOutcome = call(DevicePort.ACT) { analyzer.analyzed(port.act(action, on, judged, check)) }
+    ): ActionOutcome =
+        call(DevicePort.ACT) {
+            // The read is analyzed as a real port analyzes every snapshot it registers.
+            analyzer.analyzed(port.act(action, on, judged) { read -> check.proceed(analyzer.analyzed(read)) })
+        }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         call(DevicePort.LAUNCH) { analyzer.analyzed(port.launch(target)) }

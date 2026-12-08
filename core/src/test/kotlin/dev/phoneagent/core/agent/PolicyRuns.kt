@@ -76,11 +76,14 @@ internal object PolicySamples {
  * The runtime's judgments of the screens a call's tool reads (policy-rules §6.4) come as more
  * [SCREEN_JUDGMENT_TOOL] evaluations of a call already evaluated. Unless [judgesScreens], they
  * take no verdict from the script: they are allowed and kept in [screens] only, so a script
- * written for the calls stays one.
+ * written for the calls stays one. Likewise the judgments of an allowed call at execution
+ * (`PolicyContext.execution` set): unless [judgesExecutions], they are allowed and kept in
+ * [executions] only.
  */
 internal class ScriptedPolicy(
     vararg verdicts: Verdict,
     private val judgesScreens: Boolean = false,
+    private val judgesExecutions: Boolean = false,
 ) : PolicyEngine {
     private val queue = ArrayDeque(verdicts.toList())
     private val evaluated = HashSet<ToolCallId>()
@@ -90,19 +93,31 @@ internal class ScriptedPolicy(
     /** The screens judged for tools and allowed without a scripted verdict. */
     val screens = mutableListOf<ScreenSnapshot?>()
 
+    /** The contexts of the judgments at execution allowed without a scripted verdict. */
+    val executions = mutableListOf<PolicyContext>()
+
     override fun evaluate(
         call: dev.phoneagent.core.tool.ToolCall,
         intent: ActionIntent,
         ctx: PolicyContext,
     ): Verdict {
         val again = !evaluated.add(call.id)
-        if (!judgesScreens && again && isScreenJudgment(call)) {
-            screens += ctx.screen
-            return Verdict.Allow
+        when {
+            !judgesScreens && again && isScreenJudgment(call) -> {
+                screens += ctx.screen
+            }
+
+            !judgesExecutions && ctx.execution != null -> {
+                executions += ctx
+            }
+
+            else -> {
+                contexts += ctx
+                intents += intent
+                return queue.removeFirstOrNull() ?: Verdict.Allow
+            }
         }
-        contexts += ctx
-        intents += intent
-        return queue.removeFirstOrNull() ?: Verdict.Allow
+        return Verdict.Allow
     }
 
     private fun isScreenJudgment(call: dev.phoneagent.core.tool.ToolCall): Boolean =

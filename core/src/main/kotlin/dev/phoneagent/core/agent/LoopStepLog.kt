@@ -14,6 +14,7 @@ import dev.phoneagent.core.session.HandoffEnded
 import dev.phoneagent.core.session.HandoffMoved
 import dev.phoneagent.core.session.HandoffStarted
 import dev.phoneagent.core.session.InboxSpliced
+import dev.phoneagent.core.session.PolicyRejudged
 import dev.phoneagent.core.session.PolicyRulesRecorded
 import dev.phoneagent.core.session.PolicyVerdictRecorded
 import dev.phoneagent.core.session.PromptWithdrawn
@@ -120,6 +121,7 @@ internal fun isContextEvent(event: SessionEvent): Boolean =
         is ToolCallRecorded,
         is ToolResultRecorded,
         is PolicyVerdictRecorded,
+        is PolicyRejudged,
         is ApprovalAsked,
         is ApprovalDecided,
         is QuestionAsked,

@@ -286,7 +286,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - `phone_key back / home` → Allow，任何屏都放行，好让 agent 能离开被拒绝的页面；这是策略层放行，端口仍可拒绝（本 App 的界面上拦按键，后台屏上没有 HOME）；
    - `phone_swipe` 的起点和终点在两个轴上都相距不超过 slop（§2：快照带屏幕参数时按那块屏换算，不小于 `pressSlop`；否则是 `pressSlop`；`PressRules.withinSlop`）→ Refuse `call.swipe_in_place`，有没有屏幕都拒绝（9 起）：设备把它当作点按或长按，不是滑动；按滑动或按点击去确认都不对，用户批准了"滑动"，设备上却点了下去，或者批准了点按，模型以为自己在滑动。提示改用 `phone_tap`（长按加 `long=true`）。工具自己也按同一条规则拒绝（`INVALID_ARGS`），这里是第一层；工具没有屏，slop 是 `pressSlop`，所以 policy 拒绝的只多不少；
    - 屏幕动作（点击、输入、滚动、滑动、回车）而 `ctx.screen` 为 null → Refuse `call.no_screen`，提示先 `phone_observe`；
-   - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；
+   - **快照核对**：点击、输入、滚动（带 `screen` 参数的三个工具，按 ref、按坐标、不给目标都算）的参数 `screen` 不等于 `ctx.screen.id`（包括没给 `screen`）→ Refuse `call.stale_screen`。坐标和 ref 一样是按某一屏算的，不给目标的输入和滚动作用在那一屏上有焦点的输入框、主列表上，所以都要按最新一屏计划（9 起；8 只核对带 ref 的）。滑动和按键没有 `screen`，不核对。`ctx.approved` 不为 null 时（批准后复核）跳过这一步；`ctx.execution` 不为 null 时（执行前重新裁定，§6.5）也跳过：调用写的是计划那一屏，判的是端口执行时读的那一屏；
    - `phone_launch` 的 `app` 不是包名 → Refuse `call.launch_package`，提示先用 `phone_apps` 查包名；`link` 的 scheme 不是 https、http、geo、mailto、market → Refuse `call.link_scheme`（`intent:`、`weixin://`、`alipays://` 这类都打不开）；链接里有空白或控制字符、scheme 不是 ASCII 的也一样（§1 链接一行）。
 2. **硬拒绝**
    - `intent.pkg` 是本 App → `hard.own_app`；在名单里 → `hard.finance_app` / `hard.system_app`；
@@ -317,9 +317,10 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
    - 一次调用只出一张卡，原因按表里从上到下取第一个。包名比较不分大小写。
    - 无人值守（`ctx.unattended`）时，SPEND 一律 Refuse `spend.unattended`，提示模型如实告诉用户付款没有完成。其他确认照常返回 Confirm，由 runtime 的 `UserInteraction` 返回 UNAVAILABLE，调用不执行。
    - **批准后复核**（`ctx.approved` 不为 null）是独立的一支，在第 2、3 步之后：不论当前档位和历史还要不要确认，都在新屏 S' 上算出这次调用的卡（原因取档位给的；档位不再要求时取 kind 对应的原因：SPEND、OUTWARD、DELETE、SETTINGS；都没有时用已批准卡的原因），按 §6.3 和已批准的卡比较。SPEND 在无人值守时照样拒绝。
-5. 其他：Allow。
+5. **执行时没变**（只在 `ctx.execution` 不为 null 时，§6.5）：执行时或放行时的 kind 是 SPEND、OUTWARD、DELETE、SETTINGS 之一，而两边 kind 不同，或者按这个 kind 的原因在放行那一屏和执行那一屏上各建一张卡、两张不同 → Refuse `call.changed_at_execution`。
+6. 其他：Allow。
 
-`PolicyContext` 用到的字段：`level`、`unattended`、`screen`、`operatedPackages`、`outwardConfirmedPackages`、`approved`（各字段的计算方式见 `PolicyContext` 的 KDoc）。其中 **`operatedPackages`** 只取这个任务里**已经执行**的非 READ 调用的 `intent.pkg`：最终放行、并且日志里有 `tool/started` 的调用才算；被拒绝、转交、确认被用户拒绝或没有执行的调用都不算，null 也不算（和 `PolicyContext` 的 KDoc 一致）。`phone_launch app=<包名>` 执行了就算在内（它的 intent 带包名），所以谨慎档下"启动 App，再第一次点击"时，首次确认落在启动这一步，之后的点击不再是 FIRST_IN_APP；用户拒绝了启动的确认时，这个包不计入，之后不论从哪条路进了这个 App，第一个非 READ 调用仍然出 FIRST_IN_APP（`CallsTest` 有这两个序列）。链接启动（`phone_launch link=…`）的 intent 没有包名，不计入：经链接进入一个 App 之后，谨慎档下的第一个非 READ 调用仍然出 FIRST_IN_APP。policy 只按传进来的集合判断，集合的推导由 runtime 负责（§6.4）。
+`PolicyContext` 用到的字段：`level`、`unattended`、`screen`、`operatedPackages`、`outwardConfirmedPackages`、`approved`、`execution`（各字段的计算方式见 `PolicyContext` 的 KDoc）。其中 **`operatedPackages`** 只取这个任务里**已经执行**的非 READ 调用的 `intent.pkg`：最终放行、并且日志里有 `tool/started` 的调用才算；被拒绝、转交、确认被用户拒绝或没有执行的调用都不算，null 也不算（和 `PolicyContext` 的 KDoc 一致）。`phone_launch app=<包名>` 执行了就算在内（它的 intent 带包名），所以谨慎档下"启动 App，再第一次点击"时，首次确认落在启动这一步，之后的点击不再是 FIRST_IN_APP；用户拒绝了启动的确认时，这个包不计入，之后不论从哪条路进了这个 App，第一个非 READ 调用仍然出 FIRST_IN_APP（`CallsTest` 有这两个序列）。链接启动（`phone_launch link=…`）的 intent 没有包名，不计入：经链接进入一个 App 之后，谨慎档下的第一个非 READ 调用仍然出 FIRST_IN_APP。policy 只按传进来的集合判断，集合的推导由 runtime 负责（§6.4）。
 
 ### 6.2 拒绝原因与提示
 
@@ -336,6 +337,7 @@ ref 和坐标两条路用的是同一份证据和同一套判定；屏幕格式�
 | `spend.unattended` | 无人值守时花钱 | 没人能批准，付款没有发生；不要换别的方式付；`end_not_done` 并照实说明 |
 | `call.no_screen` | 屏幕动作时还没有屏幕 | 先 `phone_observe` |
 | `call.stale_screen` | 点击、输入、滚动的 `screen` 不是最新一屏，或者没给 | 先 `phone_observe`，再按这一屏重新确定 ref 或坐标，填它的 screen 编号 |
+| `call.changed_at_execution` | 执行前重新裁定时（§6.5），没有批准的有风险放行在执行那一屏上 kind 或卡和放行时不同 | 这一步没有执行；先 `phone_observe` 看清当前屏幕，再决定下一步 |
 | `call.launch_package` | `phone_launch` 的 `app` 不是包名 | 先用 `phone_apps` 查到包名再启动 |
 | `call.link_scheme` | 链接的 scheme 不允许 | 只能开网页、地图、邮件、应用商店链接；开 App 先查包名 |
 | `call.swipe_in_place` | `phone_swipe` 起止几乎在同一处（slop 以内，§2） | 这是点按，没有执行；点按用 `phone_tap`，长按用 `phone_tap` 加 `long=true` |
@@ -381,6 +383,17 @@ policy 只判定，下面这些由 runtime 做，集成测试覆盖这部分契�
   的卡原因是 OUTWARD，并且 pkg 等于那条 Allow 的 `intent.pkg`，才计入这个 pkg（
   `docs/design/phase1-architecture.md` §3.6"外发免确认资格"）；两者都按 `PolicyContext` 的 KDoc
   从日志推导（§6.1 末尾）。集成测试要覆盖"拒绝启动确认后再进入同一个 App"这个序列。
+- **执行前重新裁定**（§6.5）：每次 `ScreenPort.act` 在端口读的那一屏上判一次，只有 Allow 才做；`PolicyContext` 用这个调用放行时的那一份，带上 `execution`。
+
+### 6.5 执行前重新裁定
+
+PolicyEngine 在 `toolPreExecute` 判的是计划时那一屏（批准以后是复核读的 S'）；执行器动作前另读一屏，只按配对把目标找回来（phase1 §3.3）。同一行的输入框移走、焦点换了、草稿改了、列表里别的行变了，配对都照样成立。所以每次动作前，runtime 在端口读的那一屏 E 上再判一次（phase1 §3.8"执行前重新裁定"，ADR `2026-12-08-rejudge-at-execution`）：
+
+- **怎么判**：同一个 `IntentResolver` 在 E 上解析同一个调用，同一个 `PolicyEngine` 判；`PolicyContext` 是这个调用放行那次判定的那一份（日志截到那条 Allow，所以这个调用自己的 `tool/started`、它之前的动作都不算进 `operatedPackages`），`screen` 换成 E，`approved` 照旧（批准过的就是批准的卡），`execution` 是放行那一屏和它上面解析出的 intent（`ExecutionRead`）。入口是 `rejudge(call, risk, read, allowedIn, resolver, engine)`。
+- **跳过快照核对**：调用的 `screen` 写的是计划那一屏，E 总是新的一屏（§6.1 第 1 步）。别的第 1–4 步照常：E 已经是名单 App、敏感设置页、要转交的页面，照样拒绝或转交；批准过的调用走复核那一支，E 上的卡要整张等于批准的卡（§6.3）。
+- **执行时没变**（§6.1 第 5 步）：档位不要求确认就放行的 OUTWARD、SPEND、DELETE、SETTINGS（自主档、已经确认过的包），只比结论挡不住"自主档里换了草稿的发送"。所以执行时 kind 要和放行时相同，并且按这个 kind 的原因（`SPEND`、`OUTWARD`、`DELETE`、`SETTINGS`）在放行那一屏和 E 上各建一张卡，两张相同才放行，否则 `call.changed_at_execution`。执行时才变成这四类之一的（导航变成删除），第 4 步会先要求确认；档位也放行时，由这一步按 kind 不同拒绝。READ、NAVIGATE、INPUT 只看结论。
+- **结论**：只有 Allow 才做。Confirm、HandOff、Refuse 都不做，不问用户也不转交：端口返回 `StaleRef(REJUDGED)`，附上 E，模型重新出招，下一次调用照常判定（phase1 §3.3）。每次重判记一条 `policy/rejudged`（调用、它执行所凭的 Allow 的 seq、E 全文、intent、结论），记完才回答端口；回放按记下的 E 重判、比对结论。
+- 没有 `execution` 的判定（计划、复核、读屏判定）和 9 相同。
 
 ---
 
@@ -426,7 +439,7 @@ and、then 的词边界改成和平台无关的 ASCII 读法（见下面"作用�
 数字；确认卡上用别的数字写的金额是 Unclear（§4），批准不再顺延；`labelMax`、`contextMax`
 的长度不计任何文字的数字（§3.2），所以"删除"或"支付"加一串阿拉伯-印度数字的短标签在 Android
 上也按短标签算。逐格的对照在 `PlatformTextTest`，同一张表在模拟器上跑（`PlatformTextDeviceTest`）。
-现在是 9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的
+9：快照核对（§6.1 第 1 步）从带 ref 的调用扩到按坐标的点击和不带 ref 的输入、滚动，它们的
 `screen` 不是最新一屏（或者没给）也按 `call.stale_screen` 拒绝，复核照旧跳过；链接和 `phone_launch`
 的判法对齐：有任何控制字符（U+0000–U+001F、U+007F–U+009F）就不放行（8 只拒绝其中的空白和
 U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+212A 不再读成 k；起止在 slop
@@ -442,6 +455,9 @@ U+001C–U+001F），scheme 先确认是 ASCII 再转小写，开尔文符号 U+
 px 宽的屏上从"发送"左边一格点或滑，标准档放行）；
 这些格里没有元素的格比所有候选都严时（支付页上的空白），intent 不点名旁边的控件，金额按整页读，
 不读它标签里的价格（§2、§4）。
+现在是 10：执行前重新裁定（§6.5）：`ctx.execution` 不为 null 时跳过快照核对；没有批准、档位放行的
+OUTWARD、SPEND、DELETE、SETTINGS 在执行时 kind 变了、或者放行那一屏和执行那一屏上按 kind 建的卡不同，
+按 `call.changed_at_execution` 拒绝。没有 `execution` 的判定和 9 相同。
 
 **单位**：标签和文字的长度都按归一化后的字符数（§3.2：NFKC、小写、简体，去掉空白和不可见字符，即 `Text.compact`），各字段另有的量法写在表里；`maxScreenText` 是工作量的上限，按原始长度（UTF-16 字符，归一化之前）算；距离是 0–999 的归一化坐标；时长是毫秒。
 

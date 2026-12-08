@@ -224,4 +224,24 @@ class SessionReplayNegativeTest {
         val failed = failures(dir)
         assertTrue(failed.anyHas("call-2 op 1: the recording did"), "$failed")
     }
+
+    @Test
+    fun `a read the rules now allow where the recording refused at execution fails at the device`() {
+        val dir = copy("rejudged-before-tap")
+        editLine(dir, ReplayFiles.SESSION, "\"type\":\"policy/rejudged\"") {
+            it.replaceFirst("\"name\":\"立即支付 ¥59.80\"", "\"name\":\"查看订单\"")
+        }
+        val failed = failures(dir)
+        assertTrue(failed.anyHas("the recording's check answered false, replay's true"), "$failed")
+    }
+
+    @Test
+    fun `a read the rules now refuse where the recording acted fails at the device`() {
+        val dir = copy("observe-tap")
+        editLine(dir, ReplayFiles.SESSION, "\"type\":\"policy/rejudged\"") {
+            it.replaceFirst("\"name\":\"张三\"", "\"name\":\"立即支付 ¥59.80\"")
+        }
+        val failed = failures(dir)
+        assertTrue(failed.anyHas("the recording's check answered true, replay's false"), "$failed")
+    }
 }

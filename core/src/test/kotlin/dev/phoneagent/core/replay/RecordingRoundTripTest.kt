@@ -14,6 +14,7 @@ import dev.phoneagent.core.policy.IntentResolver
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.policy.Verdict
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.ElementRef
 import dev.phoneagent.core.ports.Frame
@@ -127,7 +128,7 @@ class RecordingRoundTripTest {
         log: Log,
         blobs: BlobStore = BlobStore(InMemoryStoragePort(), StoragePath("blobs")),
         policy: PolicyEngine = allow,
-    ) = RecordingScreen(port, toolCall, null, blobs, ScreenGate(resolver, policy), WITHHELD, log)
+    ) = RecordingScreen(port, toolCall, null, ActionCheck.UNCHECKED, blobs, ScreenGate(resolver, policy), WITHHELD, log)
 
     /** A recording of [calls] on [port] ([device] by default), screens judged by [policy]. */
     private suspend fun TestScope.recorded(

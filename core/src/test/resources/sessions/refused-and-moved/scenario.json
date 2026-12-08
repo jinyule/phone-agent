@@ -22,7 +22,7 @@
         "unattended": false
     },
     "policy": {
-        "rulesVersion": 9,
+        "rulesVersion": 10,
         "tuning": {
             "labelMax": 12,
             "contextMax": 40,

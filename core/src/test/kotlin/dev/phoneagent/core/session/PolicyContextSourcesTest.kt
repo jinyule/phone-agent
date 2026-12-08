@@ -51,6 +51,17 @@ class PolicyContextSourcesTest {
                 ),
             // The card just approved for this call, during the re-check.
             "approved" to listOf("approval/asked.card", "approval/asked.promptId", "approval/decided.result"),
+            // At execution: the screen the call's Allow (tool/started.verdictSeq) was judged on, as for
+            // "screen" up to that verdict, and the intent that verdict recorded; the read judged on is
+            // policy/rejudged.snapshot.
+            "execution" to
+                listOf(
+                    "tool/started.verdictSeq",
+                    "policy/verdict.intent",
+                    "policy/rejudged.verdictSeq",
+                    "policy/rejudged.snapshot",
+                    "screen/snapshot.snapshot",
+                ),
         )
 
     private val properties =

@@ -350,7 +350,7 @@ class LiveLogMessagesTest {
                 runTest { SessionRecorder.record(this, source, target, temp.resolve("work"), gitleaks()) }
             }
         val message = failure.message.orEmpty()
-        assertTrue("first difference: record seq 26 (tool/result), a value" in message, message)
+        assertTrue("first difference: record seq 27 (tool/result), a value" in message, message)
         assertFalse(MARK in message || "已点击" in message, message)
         assertFalse(target.exists())
     }

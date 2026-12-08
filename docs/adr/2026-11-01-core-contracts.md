@@ -391,6 +391,9 @@ PolicyEngine 判的是计划（或批准复核）时那一屏，执行器在动�
 - `ScreenPort.act` 加参数 `check: ActionCheck`（`core.ports` 的 fun interface，`proceed(read)`；`ActionCheck.UNCHECKED` 一律放行），没有默认值，和 `judged` 同理：工具传 `UNCHECKED`，由 runtime 换成自己的；不经过 Gate 的调用方（测试、调试自检）显式写 `UNCHECKED`；包在端口外面的适配器原样转交。
 - 端口在自己的核对都通过以后、碰设备以前，把动作开始时读的那一屏登记成快照，问 `check` 一次；答 false 就什么都不做，返回 `StaleRef(REJUDGED)`，那一屏作为 `after`。按引用的动作要求找回的元素在那一屏上就是调用写的编号，否则 MOVED，不问。契约写在 `ScreenPort.act` 的 KDoc 里，phase1 §3.3"执行前重新裁定"。
 - `StaleReason.REJUDGED`：新增枚举常量，按第 5 节不升版本，`format-names.txt` 跟着加。工具结果用自己的一段话（中文，和别的过期文字同构），`hint` 只是说明，到不了模型。
+- runtime 的 `check`：Gate 放行时把这次判定的 `PolicyContext` 和 Allow 的 seq 绑进一个 `ActionCheck`，`RecordingScreen` 把它带进每一次 `act`（phase1 §3.8"执行前重新裁定"）。判定入口是 `core.policy` 的 `rejudge(call, risk, read, allowedIn, resolver, engine)`：在端口读的那一屏上解析和判定，`screen` 换成那一屏，`approved` 照旧。
+- `PolicyContext.execution: ExecutionRead?`（默认 null）：执行前重新裁定时是放行那一屏和它上面解析出的 intent，别的判定都是 null。`PolicyContext` 仍不序列化（第 5 节）；它的来源是 `policy/rejudged` 所指的那条 Allow 和这个调用放行前的日志，`PolicyContextSourcesTest` 列出。RulesEngine 用它跳过快照核对，并对没有批准的有风险放行比较两屏的 kind 和卡（policy-rules §6.5，`call.changed_at_execution`，RULES_VERSION 10）。
+- 新事件 `policy/rejudged`（`PolicyRejudged`：`callId`、`verdictSeq`、`snapshot`（端口读的那一屏全文）、`intent`、`verdict`），不可忽略：它记下了一次放行之后才做的判定，跳过它就重建不出这次动作为什么没做。新增事件类型按第 5 节不升版本，登记 `format-names.txt`，v1 fixture 原地重新生成。不进模型请求，不参与 `PolicyContext.screen` 的推导；`SessionInvariants` 要求它在这个调用的 `tool/started` 之后、`tool/executed` 和结果之前，`verdictSeq` 等于 `tool/started.verdictSeq`。回放按它记下的那一屏重判，结论和记录的结果（REJUDGED 与否）不一致就失败。
 
 ## Alternatives considered
 

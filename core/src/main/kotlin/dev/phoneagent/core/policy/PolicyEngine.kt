@@ -157,6 +157,10 @@ public sealed interface Verdict {
  *   does an approval of another reason (a payment), nor a card for another package than the one
  *   the call ran in. A `request_confirmation` card has no pkg and grants nothing.
  * @property approved the card the user just approved for this call, during the re-check; `null` otherwise.
+ *   When the call is judged again at execution ([execution]), the card its Allow was approved on.
+ * @property execution set only when the call, allowed, is judged again just before the screen port
+ *   makes it ([rejudge]): [screen] is then the display as the port read it for the action, and this
+ *   says what the call was allowed on. `null` otherwise.
  */
 public data class PolicyContext(
     val taskId: TaskId,
@@ -166,6 +170,17 @@ public data class PolicyContext(
     val operatedPackages: Set<String> = emptySet(),
     val outwardConfirmedPackages: Set<String> = emptySet(),
     val approved: ConfirmCard? = null,
+    val execution: ExecutionRead? = null,
+)
+
+/**
+ * What a call judged again at execution was allowed on (`PolicyContext.execution`): the screen of
+ * the Allow it runs on, [judged] (`null` when that verdict had none), and the intent the call
+ * resolved to there, [intent].
+ */
+public data class ExecutionRead(
+    val judged: ScreenSnapshot?,
+    val intent: ActionIntent,
 )
 
 /** Security levels (phase1 §6). Spending needs confirmation at every level. */

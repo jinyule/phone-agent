@@ -80,7 +80,16 @@ class RecordingScreenTest {
         port: ScreenPort = this.port,
         policy: PolicyEngine = ScriptedPolicy(),
         judged: SnapshotId? = null,
-    ) = RecordingScreen(port, call, judged, blobs, ScreenGate(resolver, policy), WITHHELD_TEXT, log)
+    ) = RecordingScreen(
+        port,
+        call,
+        judged,
+        ActionCheck.UNCHECKED,
+        blobs,
+        ScreenGate(resolver, policy),
+        WITHHELD_TEXT,
+        log,
+    )
 
     private val screen = screen()
 
@@ -199,6 +208,7 @@ class RecordingScreenTest {
                     port,
                     call,
                     null,
+                    ActionCheck.UNCHECKED,
                     blobs,
                     ScreenGate(resolver, policy),
                     WITHHELD_TEXT,
@@ -490,6 +500,7 @@ class RecordingScreenTest {
                     port,
                     call,
                     null,
+                    ActionCheck.UNCHECKED,
                     blobs,
                     ScreenGate(resolver, ScriptedPolicy()),
                     WITHHELD_TEXT,
@@ -547,7 +558,7 @@ class RecordingScreenTest {
                 val port = ScriptedScreen(first, second).apply { this.frame = frame }
                 val gate = ScreenGate(resolver, withholding("MARK_S2"))
                 val framed =
-                    RecordingScreen(port, call, null, files, gate, WITHHELD_TEXT, log)
+                    RecordingScreen(port, call, null, ActionCheck.UNCHECKED, files, gate, WITHHELD_TEXT, log)
                         .framedSnapshot(SnapshotOptions(), maxEdge = 720, som = true)
                 val shown = if (case == "withheld") second.withheld() else second
                 val stored = frame?.let { files.get(BlobStore.refOf(it.bytes)) }
