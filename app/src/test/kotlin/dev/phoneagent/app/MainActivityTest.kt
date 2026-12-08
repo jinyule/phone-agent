@@ -105,8 +105,11 @@ class MainActivityTest {
         }
     }
 
-    @Test
-    fun theComputerSettingTurnedOnFromOutsideStartsTheServiceOnceThePageIsOpenedWhileItShows() {
+    /**
+     * The app showing the computer page, its setting read [on] or off; then, as the shell opens the
+     * page, an intent for it while it shows. Returns the service the intent started, if any.
+     */
+    private fun serviceStartedByAnIntentWhileShowing(on: Boolean): Intent? {
         val activity = Robolectric.buildActivity(MainActivity::class.java, computerPage()).setup()
         try {
             val hub = ToolServerHub.of(context)
@@ -115,15 +118,24 @@ class MainActivityTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("off: nothing started", null, app.peekNextStartedService())
             // As the shell turns it on, then opens the computer page, which is in front already.
-            hub.store.update { it.copy(enabled = true) }
+            if (on) hub.store.update { it.copy(enabled = true) }
             activity.newIntent(computerPage())
-            awaitUntil("the server's service started") {
-                app.peekNextStartedService()?.component?.className ==
-                    ToolServerService::class.java.name
-            }
+            shadowOf(Looper.getMainLooper()).idle()
+            return app.peekNextStartedService()
         } finally {
             activity.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun theComputerSettingTurnedOnFromOutsideStartsTheServiceOnceThePageIsOpenedWhileItShows() {
+        val started = serviceStartedByAnIntentWhileShowing(on = true)
+        assertEquals(ToolServerService::class.java.name, started?.component?.className)
+    }
+
+    @Test
+    fun withTheComputerSettingOffThePageOpenedWhileItShowsStartsNoService() {
+        assertEquals(null, serviceStartedByAnIntentWhileShowing(on = false))
     }
 
     private fun computerPage() = Intent(context, MainActivity::class.java).putExtra(EXTRA_PAGE, PAGE_COMPUTER)
