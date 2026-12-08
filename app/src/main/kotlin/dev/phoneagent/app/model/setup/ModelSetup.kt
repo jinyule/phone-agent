@@ -48,8 +48,9 @@ import java.util.UUID
  *
  * The probe sees the typed key through a resolver of its own, which knows only this run's ref:
  * nothing reaches the credential store before the trial passed. Not safe to run concurrently with
- * itself or with a load of the settings: the caller serializes them (ModelServices holds one lock
- * over loads, resets and runs).
+ * itself or with a load of the settings: the caller serializes them (ModelServices holds its
+ * settings lock over loads, resets and runs), and runs the writes inside a [WriteSection] of its
+ * own, which ModelServices uses to keep the deletion of unused keys out of them.
  */
 internal class ModelSetup(
     private val credentials: CredentialStore,
@@ -63,13 +64,15 @@ internal class ModelSetup(
      * `null`). A blank key keeps the stored key of the same provider when it is readable and the
      * address is on the origin it was saved for ([storedKeyRef]). [onModel] is told on [io] which
      * model is being checked; [onSaved] gets the saved settings as the last step of the writes,
-     * before anything else can run, cancellation included.
+     * before anything else can run, cancellation included. The writes of a passed run, [onSaved]
+     * among them, run inside [writing]; the checks do not.
      */
     suspend fun testAndSave(
         form: ProviderForm,
         current: ModelSettings?,
         onModel: (ModelId) -> Unit,
         onSaved: (ModelSettings) -> Unit,
+        writing: WriteSection,
     ): SetupOutcome {
         val kept = withContext(io) { keptRef(form, current) }
         val typed = form.typedKey.takeIf { form.auth == AuthChoice.API_KEY && it.isNotEmpty() }
@@ -99,9 +102,18 @@ internal class ModelSetup(
                 }
             }
         return when (run) {
-            null -> SetupOutcome.Invalid(listOf(FormProblem.NOT_SENDABLE))
-            is TrialRun.Failed -> SetupOutcome.Failed(run.checks)
-            is TrialRun.Passed -> save(form, profile, run, typed?.let { checkNotNull(ref) to it }, onSaved)
+            null -> {
+                SetupOutcome.Invalid(listOf(FormProblem.NOT_SENDABLE))
+            }
+
+            is TrialRun.Failed -> {
+                SetupOutcome.Failed(run.checks)
+            }
+
+            is TrialRun.Passed -> {
+                val newKey = typed?.let { checkNotNull(ref) to it }
+                withContext(NonCancellable) { writing.run { save(form, profile, run, newKey, onSaved) } }
+            }
         }
     }
 
@@ -475,3 +487,8 @@ internal enum class SaveFailure {
 }
 
 private const val GENERATION_CHARS = 8
+
+/** Where a passed save's writes run: [run] calls `writes` once and returns what it returns. */
+internal fun interface WriteSection {
+    suspend fun run(writes: suspend () -> SetupOutcome): SetupOutcome
+}

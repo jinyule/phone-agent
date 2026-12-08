@@ -19,6 +19,7 @@ import dev.phoneagent.app.model.setup.ModelSetup
 import dev.phoneagent.app.model.setup.ProviderChecks
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
+import dev.phoneagent.app.model.setup.WriteSection
 import dev.phoneagent.app.model.setup.asSent
 import dev.phoneagent.app.model.setup.keyInFields
 import dev.phoneagent.core.ids.ModelId
@@ -53,11 +54,16 @@ import java.io.IOException
  * ([SettingsProblemKind.KEY_IN_SETTINGS]): written before that check, or by hand, they would send
  * and show the key. A key that cannot be read is not compared; it is only asked for again.
  *
- * [reload], [reset] and [testAndSave] hold one [lock] from start to end, the state they publish
- * included: a load can never delete a key that a save running beside it has just written, and
- * the UI and the debug injection cannot interleave saves. A task takes its snapshot and holds its
- * key under the same lock. A save publishes its settings as part of its writes ([ModelSetup]), so
- * cancelling it never leaves [state] behind what is on disk.
+ * Two locks, always taken in this order. [reload], [reset] and [testAndSave] hold the outer [lock]
+ * from start to end, a save's provider checks included: the UI and the debug injection cannot
+ * interleave them, and the settings cannot change while a save checks. A task takes its snapshot
+ * under it too, so a task opening while a save checks waits for the save and gets what it saved.
+ * The inner keys lock guards what is on disk against the holds of open tasks: every load and
+ * publish, a save's writes (new key, settings, publish, deleting keys nobody uses), a reset, taking
+ * a snapshot with its hold and giving a hold back. Giving one back takes only the inner lock, so a
+ * task closes without waiting for a save's checks; nothing waits for another lock while holding
+ * the inner one. A save publishes its settings as part of its writes ([ModelSetup]), so cancelling
+ * it never leaves [state] behind what is on disk.
  *
  * Making it does no disk I/O, so view model factories may make it on the main thread: [filesDir]
  * and [noBackupDir] are resolved on [io] by the first load, save or key read (getting either
@@ -93,12 +99,13 @@ internal class ModelServices(
     private val setup = ModelSetup(credentials, file, checks, io)
     private val current = MutableStateFlow<SettingsState>(SettingsState.Loading)
     private val taskKeys = mutableSetOf<TaskKey>()
+    private val keysLock = Mutex()
 
     /** The settings as last loaded or saved. */
     val state: StateFlow<SettingsState> = current.asStateFlow()
 
     /** Reads the settings again, and on success deletes keys neither they nor open tasks use. */
-    suspend fun reload(): SettingsState = lock.withLock { load() }
+    suspend fun reload(): SettingsState = lock.withLock { keysLock.withLock { load() } }
 
     private suspend fun load(): SettingsState =
         withContext(io) {
@@ -119,21 +126,24 @@ internal class ModelServices(
     }
 
     /**
-     * The snapshot for a new task and a hold on its readable API key, if it uses one. The caller
-     * releases the hold if opening fails, or when the task can no longer be resumed.
+     * The snapshot for a new task and a hold on its readable API key, if it uses one; waits for a
+     * save, reload or reset under way. The caller releases the hold if opening fails, or when the
+     * task can no longer be resumed.
      */
     suspend fun takeTaskSettings(): TaskModelSettings? =
         lock.withLock {
-            val ready = (current.value.takeUnless { it == SettingsState.Loading } ?: load()) as? SettingsState.Ready
-            val settings = ready?.settings ?: return@withLock null
-            val provider = settings.binding(ModelRole.MAIN).provider
-            val apiKey =
-                settings.providers
-                    .first { it.profile.id == provider }
-                    .profile.credential as? Credential.ApiKey
-            val missing = apiKey != null && ready.keys[provider] != CredentialStatus.PRESENT
-            val held = apiKey?.takeUnless { missing }?.let { TaskKey(it.secretRef).also(taskKeys::add) }
-            TaskModelSettings(settings, missing, held)
+            keysLock.withLock {
+                val ready = (current.value.takeUnless { it == SettingsState.Loading } ?: load()) as? SettingsState.Ready
+                val settings = ready?.settings ?: return@withLock null
+                val provider = settings.binding(ModelRole.MAIN).provider
+                val apiKey =
+                    settings.providers
+                        .first { it.profile.id == provider }
+                        .profile.credential as? Credential.ApiKey
+                val missing = apiKey != null && ready.keys[provider] != CredentialStatus.PRESENT
+                val held = apiKey?.takeUnless { missing }?.let { TaskKey(it.secretRef).also(taskKeys::add) }
+                TaskModelSettings(settings, missing, held)
+            }
         }
 
     /** The saved settings and the key (if any) reserved for their main model. */
@@ -147,10 +157,14 @@ internal class ModelServices(
     inner class TaskKey(
         val ref: SecretRef,
     ) {
-        /** Gives up this hold once, including when the task's start was cancelled. */
+        /**
+         * Gives up this hold once, including when the task's start was cancelled, and deletes keys
+         * nobody uses any more. Waits only for disk work on the keys (a load, a save's writes, a
+         * reset), never for a save's provider checks.
+         */
         suspend fun release() {
             withContext(NonCancellable) {
-                lock.withLock {
+                keysLock.withLock {
                     if (!taskKeys.remove(this@TaskKey)) return@withLock
                     val ready = current.value as? SettingsState.Ready ?: return@withLock
                     withContext(io) { retainKeys(ready.settings) }
@@ -175,11 +189,15 @@ internal class ModelServices(
         onModel: (ModelId) -> Unit = {},
     ): SetupOutcome =
         lock.withLock {
-            val now = current.value.takeUnless { it == SettingsState.Loading } ?: load()
+            val now = keysLock.withLock { current.value.takeUnless { it == SettingsState.Loading } ?: load() }
             if (now is SettingsState.Broken) return@withLock SetupOutcome.SettingsBroken
-            setup.testAndSave(form, (now as? SettingsState.Ready)?.settings, onModel) { saved ->
-                publish(ready(saved))
-            }
+            setup.testAndSave(
+                form,
+                (now as? SettingsState.Ready)?.settings,
+                onModel,
+                onSaved = { saved -> publish(ready(saved)) },
+                writing = WriteSection { writes -> keysLock.withLock { writes() } },
+            )
         }
 
     /**
@@ -190,19 +208,22 @@ internal class ModelServices(
      */
     suspend fun reset(): ResetResult =
         lock.withLock {
-            withContext(io + NonCancellable) {
-                val settingsGone = deleted(file)
-                if (settingsGone) taskKeys.clear()
-                val next = read()
-                val keysGone = next !is SettingsState.Ready || credentials.retainOnly(next.settings?.refs().orEmpty())
-                current.value = next
-                ResetResult(
-                    next,
-                    setOfNotNull(
-                        ResetLeftover.SETTINGS.takeUnless { settingsGone },
-                        ResetLeftover.KEYS.takeUnless { keysGone },
-                    ),
-                )
+            keysLock.withLock {
+                withContext(io + NonCancellable) {
+                    val settingsGone = deleted(file)
+                    if (settingsGone) taskKeys.clear()
+                    val next = read()
+                    val keysGone =
+                        next !is SettingsState.Ready || credentials.retainOnly(next.settings?.refs().orEmpty())
+                    current.value = next
+                    ResetResult(
+                        next,
+                        setOfNotNull(
+                            ResetLeftover.SETTINGS.takeUnless { settingsGone },
+                            ResetLeftover.KEYS.takeUnless { keysGone },
+                        ),
+                    )
+                }
             }
         }
 
