@@ -171,6 +171,21 @@ class SetupTextTest {
     }
 
     @Test
+    fun `the unreadable developer options card follows the dialog wording`() {
+        val dialog = context.getString(R.string.setup_developer_options_unknown_text)
+        val card = context.getString(issueText(SetupIssue.DEVELOPER_OPTIONS_UNREADABLE))
+        assertEquals(dialog.removeSuffix("continue.") + "go on to the next step.", card)
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `in Chinese the unreadable developer options card follows the dialog wording`() {
+        val dialog = context.getString(R.string.setup_developer_options_unknown_text)
+        val card = context.getString(issueText(SetupIssue.DEVELOPER_OPTIONS_UNREADABLE))
+        assertEquals(dialog.removeSuffix("点“继续”。") + "继续下一步。", card)
+    }
+
+    @Test
     fun `the banner names the step`() {
         val step = context.getString(stepTitle(SetupStep.PAIRING))
         assertEquals("Phone setup is not finished: Pairing", context.getString(R.string.setup_banner, step))

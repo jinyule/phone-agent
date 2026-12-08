@@ -367,7 +367,7 @@
     <string name="setup_status_unknown">Cannot be checked</string>
     <string name="setup_issue_no_wifi">Wireless debugging needs a Wi-Fi connection. Any network will do, a phone hotspot too.</string>
     <string name="setup_issue_developer_options_off">Developer options are not on yet. In About phone, tap Build number repeatedly until the phone says you are a developer.</string>
-    <string name="setup_issue_developer_options_unreadable">From Android 17, the system may hide from apps whether developer options are on. If they are on, continue to the next step. If not, in About phone tap Build number repeatedly until the phone says you are a developer.</string>
+    <string name="setup_issue_developer_options_unreadable">This app cannot tell whether the developer options are on: from Android 17 the system may hide that from apps. If they are not on yet, in About phone tap Build number repeatedly until the phone says you are a developer. If they are on, go on to the next step.</string>
     <string name="setup_issue_wireless_debugging_off">Wireless debugging is off; the system also turns it off after a restart or a network change. Turn it on in the developer options. When the system asks, tap Allow, and preferably tick Always allow on this network.</string>
     <string name="setup_issue_wireless_debugging_unreadable">This app cannot read whether wireless debugging is on. Check it in the developer options.</string>
     <string name="setup_issue_not_paired">This app is not paired with wireless debugging yet.</string>
