@@ -78,7 +78,7 @@ sealed interface ModelError {
 }   // 每个都带 kind: ModelErrorKind（写进日志）；retryable 由 kind 决定：RateLimited、Overloaded、Network、Server、BadResponse
 ```
 
-- 重试策略由各 provider 自己定义，参考 dsh 的默认值：最多 5 次，500ms–10s，带抖动，遵守 `retry-after`。每次重试都写一条 `request/retry` 日志。
+- 重试策略由各 provider 自己定义，参考 dsh 的默认值：最多 5 次，500ms–10s，带抖动，遵守 `retry-after`（`RateLimited`、`Overloaded`、`Server` 和带等待时间的 `Network`，规则相同，超过上限不重试，phase1 §3.8）。每次重试都写一条 `request/retry` 日志。
 - `InvalidRequest` 和 `Auth` 不重试。
 - 每次 attempt 只发一个 HTTP 请求，重试只在 `requestError` 里发生、逐次记日志：OpenAI 适配器的 HTTP 客户端关掉了 OkHttp 的连接失败重试、重定向跟随（307/308 会重发 POST），也拦下了它对 `503` + `Retry-After: 0` 的自动重发；默认也不复用空闲连接（§3.1"连接复用"）。重定向（3xx）报不可重试的 `InvalidRequest(param = null)`：同一个地址再发还是重定向，这是要用户改的配置；`detail` 里带脱敏后的目标地址，提示检查 base URL、改成最终地址。`BadResponse` 本身的重试属性不变。
 

@@ -101,6 +101,8 @@ class RetryInterceptorTest {
             val interceptor = RetryInterceptor(random = FixedRandom(0.0))
             assertEquals(Recovery.Retry(2_000), interceptor.decide(ModelError.RateLimited(2_000)))
             assertEquals(Recovery.Retry(30_000), interceptor.decide(ModelError.Overloaded(30_000)))
+            assertEquals(Recovery.Retry(4_000), interceptor.decide(ModelError.Server(503, "x", 4_000)))
+            assertEquals(Recovery.Retry(250), interceptor.decide(ModelError.Server(500, "x")), "none stated: backoff")
             assertEquals(Recovery.Retry(250), interceptor.decide(ModelError.Overloaded(null)), "none stated: backoff")
             assertEquals(Recovery.Retry(250), interceptor.decide(ModelError.RateLimited(null)))
             assertEquals(Recovery.Retry(0), interceptor.decide(ModelError.RateLimited(0)), "zero is no wait")
@@ -114,8 +116,9 @@ class RetryInterceptorTest {
             val day = ModelError.RateLimited(86_400_000)
             assertEquals(Recovery.Fail, interceptor.decide(day))
             assertEquals(Recovery.Fail, interceptor.decide(ModelError.Overloaded(60_001)))
+            assertEquals(Recovery.Fail, interceptor.decide(ModelError.Server(503, "x", 60_001)))
             assertEquals(day, passed.first().error, "passed down the chain, not cut short")
-            assertEquals(2, passed.size)
+            assertEquals(3, passed.size)
         }
 
     @Test

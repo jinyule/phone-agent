@@ -580,7 +580,7 @@ fun interface Chain<I, O> { suspend fun proceed(input: I): O }   // 不调用 pr
 - **协议**：`PressurePrune` 不区分协议，Anthropic 路径上 `deriveMessages` 不应用这些 prune（历史只追加，model-layer §5）。占位文字模型可见，金样在 `prompt-surface/loop/prune-texts.expected.txt` 和 `results/pruned.expected.txt`。
 
 **`requestError` 默认行为**：
-- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次（产品装配用 `ProductConfig.retries`，默认 5；它只限定这里的自动重试，0 时 429 这类错误一次也不重试，下面的签名恢复和溢出裁剪仍各按自己的条件重试）；错误带了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。retry-after 取自 `RateLimited`、`Overloaded` 和带等待时间的 `Network`（ChatGPT 登录续期退避的剩余时间），不读 `Server` 的。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
+- `RetryInterceptor`：可重试的错误每个 step 最多重试 5 次（产品装配用 `ProductConfig.retries`，默认 5；它只限定这里的自动重试，0 时 429 这类错误一次也不重试，下面的签名恢复和溢出裁剪仍各按自己的条件重试）；错误带了 retry-after 就按它等，否则从 500 ms 指数退避到 10 s，一半固定一半随机。遵守 retry-after 的错误种类是 `RateLimited`、`Overloaded`、`Server`（服务端给的 `Retry-After`；目前只有 Anthropic 适配器给 5xx 带上，OpenAI 适配器的 `Server` 不带）和带等待时间的 `Network`（ChatGPT 登录续期退避的剩余时间），四种规则相同；其他种类不带等待时间。retry-after 超过 `maxRetryAfterMs`（默认 60 s，构造时校验）**不重试**，直接按不可重试失败，不会把等待缩短到上限。重试前的等待可以被 steer 打断。
 - `ReasoningDropRecovery`（model-layer §5"恢复兜底"）：错误是 `PrefixBindingMismatch` 时，写 `context/reasoning-dropped(upToSeq)`，`upToSeq` 是最近一条完整回复（不算被中断的回复）的 seq，然后立即重试（`Retry(0)`，占本 step 的重试次数，不受 `ProductConfig.retries` 限制）；下一次 attempt 不带此前回复里的推理块，compaction 块、文字、调用和结果都保留。只在这次删除真的会去掉东西时才重试：最近一次删除之后的完整回复里还有推理块。否则（还没有回复，或者删完以后又失配）交给链的下一环，最后 Fail，所以每次失配最多重试一次。全部从日志推导。其他错误原样交给下一环。
 
 **`toolPreExecute` 与 PolicyEngine**：
