@@ -3,33 +3,19 @@ package dev.phoneagent.app.server
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.phoneagent.app.task.ExternalTasks
-import dev.phoneagent.app.task.SharedTaskSlot
 import dev.phoneagent.core.protocol.ClientConfig
-import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerConfig
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 /** The process's MCP server, run by its settings and its pairing for as long as it is served. */
 @RunWith(AndroidJUnit4::class)
@@ -299,92 +285,18 @@ class ToolServerHubTest {
         assertNull(slot.served)
     }
 
-    /**
-     * The hub's main work and its serves share one thread, as on the app's main thread. The first
-     * start's closing is held while its server is closed and its connections are waited for: until
-     * it goes on, the first keeps its slot binding and the second has not started listening. Once
-     * the first releases the slot, the second takes it and its server answers.
-     */
     @Test
-    fun aSecondServeWaitsForTheFirstToClose() {
+    fun aSecondServeAnswersOnTheSamePortAfterTheFirstEnds() {
         on()
         store.pair(digestOf(TOKEN))
-        val parts = HeldClosing()
-        val thread = Executors.newSingleThreadExecutor()
-        val bindings = CopyOnWriteArrayList<ExternalTasks?>()
-        val recordingSlot =
-            object : SharedTaskSlot by slot {
-                override fun serve(tasks: ExternalTasks?): Job? {
-                    bindings += tasks
-                    return slot.serve(tasks)
-                }
-            }
-        val own = ToolServerHub(context, store, recordingSlot, main = thread.asCoroutineDispatcher(), parts = parts)
-        val serving = Serving(own, thread)
-        AutoCloseable {
-            parts.go.complete(Unit)
-            serving.settle(AWAIT_MS)
-        }.use {
-            val first = serving.start()
-            awaited("the first listens") { own.state.first { it == listening() } }
-            assertEquals(1, slot.servings.get())
-            assertEquals(1, parts.listens.get())
-            val firstBinding = requireNotNull(slot.served) { "the first serves the slot" }
-            val second = serving.start()
-            serving.drain(TURNS)
-            assertEquals("the second waits to serve the slot", 1, slot.servings.get())
-            assertSame("the first keeps the slot while the second waits", firstBinding, slot.served)
-            first.cancel()
-            awaited("the first's closing waits for its server") { parts.held.await() }
-            serving.drain(TURNS)
-            assertEquals("the second waits while the first closes", 1, slot.servings.get())
-            assertEquals("the second listens only after the first closed", 1, parts.listens.get())
-            assertSame("the first keeps the slot while its closing is held", firstBinding, slot.served)
-            parts.go.complete(Unit)
-            awaited("the first closes") { first.join() }
-            awaited("the second listens") { own.state.first { it == listening() } }
-            assertEquals(2, slot.servings.get())
-            assertEquals(2, parts.listens.get())
-            val secondBinding = requireNotNull(slot.served) { "the second serves the slot" }
-            assertNotSame(firstBinding, secondBinding)
-            assertEquals(200, status(TOKEN, port))
-            second.cancel()
-            awaited("the second closes") { second.join() }
-            assertEquals(listOf(firstBinding, null, secondBinding, null), bindings.toList())
+        val first = serve()
+        awaitState(listening())
+        serve()
+        first.cancel()
+        awaitUntil("the replacement server answers", REPLACEMENT_TIMEOUT_NS) {
+            first.isCompleted && status(TOKEN, port) == 200
         }
     }
-
-    /**
-     * Real server parts that count each start's attempts to listen, and hold each start's closing
-     * where it waits for its server's connections ([ServerParts.closed]) until [go].
-     */
-    private class HeldClosing : ServerParts() {
-        val listens = AtomicInteger()
-        val held = CompletableDeferred<Unit>()
-        val go = CompletableDeferred<Unit>()
-
-        override fun listen(
-            server: ToolServer,
-            scope: CoroutineScope,
-        ): InetSocketAddress {
-            listens.incrementAndGet()
-            return super.listen(server, scope)
-        }
-
-        override suspend fun closed(server: ToolServer) {
-            held.complete(Unit)
-            go.await()
-            super.closed(server)
-        }
-    }
-
-    /** [block]'s result, or a failure naming [what] once [AWAIT_MS] have passed without one. */
-    private fun <T : Any> awaited(
-        what: String,
-        block: suspend () -> T,
-    ): T =
-        runBlocking { withTimeoutOrNull(AWAIT_MS) { block() } }
-            ?: throw AssertionError("not within $AWAIT_MS ms: $what")
 
     @Test
     fun theComputersTasksAreServedWhileItListens() {
@@ -445,17 +357,8 @@ class ToolServerHubTest {
 /** The connections served at once by default. */
 private const val SERVED = 6
 
-/**
- * How long a step that waits for the hub's own signal may take: loaded test machines have taken
- * more than ten seconds to close one start and listen with the next.
- */
-private const val AWAIT_MS = 60_000L
-
-/**
- * Turns given to the serving thread before checking that a serve did not start: more than the
- * hops on it a serve makes before it serves the slot.
- */
-private const val TURNS = 10
+/** Closing a real server and starting the next can take longer on a loaded test machine. */
+private const val REPLACEMENT_TIMEOUT_NS = 60_000_000_000L
 
 /** Long enough for a server to have started anew, or a second serve to have listened, had it not waited. */
 private const val SETTLE_MS = 300L

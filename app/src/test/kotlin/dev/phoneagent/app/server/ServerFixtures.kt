@@ -21,10 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertTrue
@@ -39,7 +36,6 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -60,9 +56,12 @@ internal fun digestOf(token: String): String =
 /** A port free on 127.0.0.1 a moment ago. */
 internal fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
 
-/** Runs the main looper until [condition] holds, for at most ten seconds; whether it holds then. */
-internal fun waitUntil(condition: () -> Boolean): Boolean {
-    val deadline = System.nanoTime() + DEADLINE_NS
+/** Runs the main looper until [condition] holds or the [timeoutNs] elapses. */
+internal fun waitUntil(
+    timeoutNs: Long = DEADLINE_NS,
+    condition: () -> Boolean,
+): Boolean {
+    val deadline = System.nanoTime() + timeoutNs
     while (!condition() && System.nanoTime() < deadline) {
         shadowOf(Looper.getMainLooper()).idle()
         Thread.sleep(POLL_MS)
@@ -70,23 +69,23 @@ internal fun waitUntil(condition: () -> Boolean): Boolean {
     return condition()
 }
 
-/** Runs the main looper until [condition] holds, for at most ten seconds; fails with [what] after that. */
+/** Runs the main looper until [condition] holds or fails with [what] when the [timeoutNs] elapses. */
 internal fun awaitUntil(
     what: String,
+    timeoutNs: Long = DEADLINE_NS,
     condition: () -> Boolean,
 ) {
-    assertTrue(what, waitUntil(condition))
+    assertTrue(what, waitUntil(timeoutNs, condition))
 }
 
 /**
- * Where a test runs [hub]'s [ToolServerHub.serve]: on [thread], one of its own unless the hub's main
- * work is to share it, shut down by [close] (or [settle]) once the hub has closed its server. The
- * server's connections run elsewhere (the hub's IO).
+ * Runs [hub]'s [ToolServerHub.serve] on its own thread, shut down by [close] once the hub has closed
+ * its server. The connections run elsewhere (the hub's IO).
  */
 internal class Serving(
     private val hub: ToolServerHub,
-    private val thread: ExecutorService = Executors.newSingleThreadExecutor(),
 ) {
+    private val thread = Executors.newSingleThreadExecutor()
     private val threads = thread.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + threads)
 
@@ -106,29 +105,6 @@ internal class Serving(
         }
         assertTrue("the serving thread is held", entered.await(HOLD_S, TimeUnit.SECONDS))
         return AutoCloseable { gate.countDown() }
-    }
-
-    /**
-     * Returns once the serving thread has run [turns] tasks put to it one after another, so work it
-     * had queued, and the work each of those queued in turn, up to [turns] deep, has run.
-     */
-    fun drain(turns: Int) {
-        repeat(turns) { thread.submit {}.get(HOLD_S, TimeUnit.SECONDS) }
-    }
-
-    /**
-     * Cancels every serve started here and waits up to [timeoutMs] for them all to end, the serving
-     * thread still running meanwhile; then shuts the thread down, also when they did not end, and
-     * fails if they did not.
-     */
-    fun settle(timeoutMs: Long) {
-        try {
-            scope.cancel()
-            val ended = runBlocking { withTimeoutOrNull(timeoutMs) { scope.coroutineContext.job.join() } }
-            if (ended == null) throw AssertionError("the serves did not end within $timeoutMs ms")
-        } finally {
-            threads.close()
-        }
     }
 
     /** Stops serving and waits until the server is closed. */
