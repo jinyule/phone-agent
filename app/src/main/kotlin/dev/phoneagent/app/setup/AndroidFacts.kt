@@ -103,7 +103,7 @@ internal class AndroidFacts(
             sdk = Build.VERSION.SDK_INT,
             wifi = wifi,
             wifiPending = wifi == null && !unwatched,
-            developerOptions = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1,
+            developerOptions = readDeveloperOptions(resolver) == DeveloperOptionsRead.ON,
             wirelessDebugging = WirelessDebuggingSetting.read(resolver),
             notPaired = pairing.notPaired,
             pairing = pairingState.value.value,

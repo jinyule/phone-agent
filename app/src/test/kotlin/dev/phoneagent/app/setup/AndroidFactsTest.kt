@@ -166,6 +166,16 @@ class AndroidFactsTest {
     }
 
     @Test
+    fun `the developer options reading 0 with wireless debugging on read as on`() {
+        // As where the system hides that they are on: wireless debugging is in them.
+        Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0)
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
+        assertTrue(facts.read().developerOptions)
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
+        assertFalse(facts.read().developerOptions)
+    }
+
+    @Test
     fun `the agreement and the switch are read, and the grant only for the helper connected now`() {
         fun read(
             grant: GrantMark?,

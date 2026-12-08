@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
@@ -22,9 +21,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.phoneagent.app.R
+import dev.phoneagent.app.setup.DeveloperOptionsRead
 import dev.phoneagent.app.setup.SettingsLinks
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.pairingNotificationShows
+import dev.phoneagent.app.setup.readDeveloperOptions
 
 /**
  * Goes to pair from [context]: where the pairing notification can show, or [anyway], the search
@@ -124,41 +125,52 @@ internal val SetupAction.needsDeveloperOptions: Boolean
     get() = pairs || this == SetupAction.PAIR_IN_APP || this == SetupAction.OPEN_DEVELOPER_OPTIONS
 
 /**
- * Whether the developer options are on, read now (`development_settings_enabled`): the facts may be
- * from before the user came back from the settings.
- */
-internal fun developerOptionsOn(context: Context): Boolean =
-    Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
-
-/**
  * Shows [DeveloperOptionsFirst] instead of [action] when it leads to the developer options
- * ([needsDeveloperOptions]) and they are off now ([developerOptionsOn]): their page would close at
- * once, so nothing pairs, is searched for or opens. Returns whether it did.
+ * ([needsDeveloperOptions]) and they do not read on now ([readDeveloperOptions]; the facts may be
+ * from before the user came back from the settings): off, their page would close at once, so
+ * nothing pairs, is searched for or opens; unknown, the dialog's "continue" does [action], kept in
+ * [unknownFor]. Returns whether it did.
  */
 internal fun MutableState<Boolean>.askedFor(
     context: Context,
     action: SetupAction,
+    unknownFor: MutableState<SetupAction?>,
 ): Boolean {
-    val off = action.needsDeveloperOptions && !developerOptionsOn(context)
-    if (off) value = true
-    return off
+    val read = action.takeIf { it.needsDeveloperOptions }?.let { readDeveloperOptions(context.contentResolver) }
+    if (read == null || read == DeveloperOptionsRead.ON) return false
+    unknownFor.value = action.takeIf { read == DeveloperOptionsRead.UNKNOWN }
+    value = true
+    return true
 }
 
 /**
- * While [shown]: why an action that leads to the developer options did nothing, as they are off.
- * Its button opens About phone, where they are turned on; either way it goes.
+ * While [shown]: why an action that leads to the developer options did nothing. They read off: it
+ * asks to turn them on. They read unknown, as from Android 17 the system may hide them, with the
+ * action in [unknownFor]: it says so, and "continue" has [go] do the action. Its button opens About
+ * phone, where they are turned on; either way it goes.
  */
 @Composable
-internal fun DeveloperOptionsFirst(shown: MutableState<Boolean>) {
+internal fun DeveloperOptionsFirst(
+    shown: MutableState<Boolean>,
+    unknownFor: MutableState<SetupAction?>,
+    go: (SetupAction) -> Unit,
+) {
     if (!shown.value) return
     val context = LocalContext.current
+    val unknown = unknownFor.value
+    val close = {
+        shown.value = false
+        unknownFor.value = null
+    }
+    val off = R.string.setup_developer_options_first_text
+    val text = if (unknown == null) off else R.string.setup_developer_options_unknown_text
     AlertDialog(
-        onDismissRequest = { shown.value = false },
+        onDismissRequest = close,
         title = { Text(stringResource(R.string.setup_developer_options_first_title)) },
-        text = { Text(stringResource(R.string.setup_developer_options_first_text)) },
+        text = { Text(stringResource(text)) },
         confirmButton = {
             val open = {
-                shown.value = false
+                close()
                 if (!SettingsLinks.open(context, SetupAction.OPEN_DEVICE_INFO)) unavailable(context)
             }
             TextButton(onClick = open, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_OPEN)) {
@@ -166,9 +178,17 @@ internal fun DeveloperOptionsFirst(shown: MutableState<Boolean>) {
             }
         },
         dismissButton = {
-            val cancel = { shown.value = false }
-            TextButton(onClick = cancel, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_CANCEL)) {
+            TextButton(onClick = close, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_CANCEL)) {
                 Text(stringResource(R.string.setup_developer_options_first_cancel))
+            }
+            if (unknown != null) {
+                val goOn = {
+                    close()
+                    go(unknown)
+                }
+                TextButton(onClick = goOn, modifier = Modifier.testTag(SetupTags.DEVELOPER_OPTIONS_CONTINUE)) {
+                    Text(stringResource(R.string.setup_developer_options_continue))
+                }
             }
         },
     )

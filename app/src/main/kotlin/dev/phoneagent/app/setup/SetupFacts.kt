@@ -21,7 +21,8 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   known: before the system first answered, or while nothing watches (watching failed).
  * @property wifiPending [wifi] is `null` because the setup watches and the system has not answered
  *   yet ([SetupConfig.wifiAnswerMs]); `false` when [wifi] is known or nothing watches.
- * @property developerOptions `development_settings_enabled`.
+ * @property developerOptions they read on ([readDeveloperOptions]): `development_settings_enabled`,
+ *   or wireless debugging on; read unknown, as from Android 17, they are not.
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).

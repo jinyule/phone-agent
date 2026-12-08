@@ -60,9 +60,10 @@ import dev.phoneagent.app.setup.StepView
  * wireless debugging" there pairs without it. A code typed on the page goes to the pairing.
  *
  * Pairing in any of these ways, and opening the developer options, first reads whether the
- * developer options are on, as it is tapped ([developerOptionsOn]): off, the system would close
- * their page at once, so nothing pairs, is searched for or opens, and a dialog asks to turn them on
- * first, with About phone to do it in ([DeveloperOptionsFirst]).
+ * developer options are on, as it is tapped ([askedFor]): off, the system would close their page at
+ * once, so nothing pairs, is searched for or opens, and a dialog asks to turn them on first, with
+ * About phone to do it in ([DeveloperOptionsFirst]). Read unknown, as from Android 17, the dialog
+ * says so, and its "continue" goes on as tapped.
  */
 @Composable
 internal fun SetupDestination(viewModel: SetupViewModel) {
@@ -86,36 +87,37 @@ internal fun SetupDestination(viewModel: SetupViewModel) {
     // after that, the pairing step asks to turn notifications on.
     var explanation by rememberSaveable { mutableStateOf(Explanation.DUE) }
     val developerOptionsFirst = rememberSaveable { mutableStateOf(false) }
+    val unknownFor = rememberSaveable { mutableStateOf<SetupAction?>(null) }
     val permission = rememberNotificationsQuestion(viewModel, toPair)
+    val go: (SetupAction) -> Unit = { action ->
+        when {
+            action == SetupAction.COPY_DIAGNOSTICS -> {
+                copy()
+            }
+
+            action == SetupAction.PAIR_IN_APP -> {
+                goToPair(context, viewModel, anyway = true)
+            }
+
+            action.pairs -> {
+                explanation = explanation.pair(context, viewModel, permission, explainsFirst(context, activity, asked))
+            }
+
+            !SettingsLinks.open(context, action) -> {
+                unavailable(context)
+            }
+        }
+    }
     SetupScreen(
         state = state,
         copied = copied,
         onAction = { action ->
-            if (!viewModel.handled(action) && !developerOptionsFirst.askedFor(context, action)) {
-                when {
-                    action == SetupAction.COPY_DIAGNOSTICS -> {
-                        copy()
-                    }
-
-                    action == SetupAction.PAIR_IN_APP -> {
-                        goToPair(context, viewModel, anyway = true)
-                    }
-
-                    action.pairs -> {
-                        explanation =
-                            explanation.pair(context, viewModel, permission, explainsFirst(context, activity, asked))
-                    }
-
-                    !SettingsLinks.open(context, action) -> {
-                        unavailable(context)
-                    }
-                }
-            }
+            if (!viewModel.handled(action) && !developerOptionsFirst.askedFor(context, action, unknownFor)) go(action)
         },
         onCopy = { copy() },
         onPair = viewModel::submitPairing,
     )
-    DeveloperOptionsFirst(developerOptionsFirst)
+    DeveloperOptionsFirst(developerOptionsFirst, unknownFor, go)
     if (explanation == Explanation.SHOWN) {
         NotificationsAsk(
             onAsk = {

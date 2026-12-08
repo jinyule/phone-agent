@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.app.adb.WirelessDebuggingSetting
 import dev.phoneagent.app.setup.AutoSetupActions
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
@@ -24,6 +26,7 @@ import dev.phoneagent.app.setup.PairingActions
 import dev.phoneagent.app.setup.PairingDigits
 import dev.phoneagent.app.setup.PairingStage
 import dev.phoneagent.app.setup.PairingState
+import dev.phoneagent.app.setup.REDACTING_SDK
 import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.SetupAction
 import dev.phoneagent.app.setup.SetupConfig
@@ -35,11 +38,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
 /** The settings app that has About phone in these cells. */
@@ -50,7 +55,9 @@ private const val SETTINGS_APP = "com.android.settings"
  * their page as soon as it opens. Every way to them on the setup page (pair, pair again, "open
  * wireless debugging" and "open developer options") reads whether they are on as it is tapped, the
  * facts on the page being maybe older: off, it starts nothing and opens nothing, and a dialog says
- * to turn them on, with About phone to do it in.
+ * to turn them on, with About phone to do it in. Wireless debugging on reads them on. From Android
+ * 17, where the system may give the app 0 whatever they are, 0 is unknown: the dialog says so, and
+ * its "continue" does what was tapped.
  */
 @RunWith(AndroidJUnit4::class)
 class DeveloperOptionsFirstTest {
@@ -145,9 +152,10 @@ class DeveloperOptionsFirstTest {
         compose.waitForIdle()
     }
 
-    /** The dialog shows, nothing started or opened; its button opens About phone, and it goes. */
+    /** The dialog shows, without "continue", nothing started or opened; its button opens About phone, and it goes. */
     private fun assertTurnOnFirst() {
         compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertExists()
+        compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_CONTINUE).assertDoesNotExist()
         assertEquals("no search, no notification", emptyList<String>(), pairing.asked)
         assertNull("nothing opened", shadowOf(app).nextStartedActivity)
         compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_OPEN).performClick()
@@ -155,6 +163,42 @@ class DeveloperOptionsFirstTest {
         assertEquals(Settings.ACTION_DEVICE_INFO_SETTINGS, shadowOf(app).nextStartedActivity.action)
         compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
         assertEquals(emptyList<String>(), pairing.asked)
+    }
+
+    /** Runs [block] on Android 17, where the system may give the app 0 whatever they are. */
+    private fun onAndroid17(block: () -> Unit) {
+        val sdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", REDACTING_SDK)
+        try {
+            block()
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        }
+    }
+
+    /**
+     * On Android 17, the developer options reading 0 and wireless debugging not on, [tag] over
+     * [facts] says it cannot tell, and does nothing; "continue" does what [tag] does: [asked] of
+     * the pairing, and the developer options open (the settings home standing for them).
+     */
+    private fun assertContinues(
+        facts: SetupFacts,
+        tag: String,
+        asked: List<String>,
+    ) {
+        developerOptions(on = false)
+        onAndroid17 {
+            tap(facts, tag)
+            compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertExists()
+            compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
+            assertEquals("nothing before continue", emptyList<String>(), pairing.asked)
+            assertNull("nothing opened before continue", shadowOf(app).nextStartedActivity)
+            compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_CONTINUE).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertDoesNotExist()
+            assertEquals(asked, pairing.asked)
+            assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        }
     }
 
     private val notPaired = NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED)
@@ -212,5 +256,66 @@ class DeveloperOptionsFirstTest {
         assertEquals(listOf("start"), pairing.asked)
         // Robolectric resolves no developer options page: the settings home stands for it.
         assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test
+    fun `pair with the developer options reading off but wireless debugging on pairs as usual`() {
+        // As where the system hides that they are on: wireless debugging is in them.
+        developerOptions(on = false)
+        Settings.Global.putInt(app.contentResolver, WirelessDebuggingSetting.NAME, 1)
+        val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
+        tap(notPaired.copy(developerOptions = false, wirelessDebugging = true), pair)
+        compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
+        assertEquals(listOf("start"), pairing.asked)
+        assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+    }
+
+    @Test
+    fun `below Android 17, pair with the developer options reading off offers no continue`() {
+        assertTrue("these cells run below Android 17", Build.VERSION.SDK_INT < REDACTING_SDK)
+        developerOptions(on = false)
+        tap(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
+        compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertDoesNotExist()
+        assertTurnOnFirst()
+    }
+
+    @Test
+    fun `on Android 17, pair with them reading off says it cannot tell, and continue pairs`() {
+        assertContinues(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING), listOf("start"))
+    }
+
+    @Test
+    fun `on Android 17, pair again with them reading off says it cannot tell, and continue pairs again`() {
+        assertContinues(SET_UP, SetupTags.page(SetupAction.RE_PAIR), listOf("start"))
+    }
+
+    @Test
+    fun `on Android 17, open wireless debugging with them reading off says it cannot tell, and continue opens it`() {
+        val without =
+            notPaired.copy(
+                notificationsOn = false,
+                pairing = PairingState(PairingStage.IDLE, null, withoutNotifications = true),
+            )
+        assertContinues(without, SetupTags.action(SetupStep.PAIRING, SetupAction.PAIR_IN_APP), listOf("start"))
+    }
+
+    @Test
+    fun `on Android 17, open developer options with them reading off says it cannot tell, and continue opens them`() {
+        val open = SetupTags.action(SetupStep.WIRELESS_DEBUGGING, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        assertContinues(NO_HELPER.copy(wirelessDebugging = false), open, emptyList())
+    }
+
+    @Test
+    fun `on Android 17, About phone in the dialog that cannot tell opens it and pairs not`() {
+        developerOptions(on = false)
+        onAndroid17 {
+            tap(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
+            compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertExists()
+            compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_OPEN).performClick()
+            compose.waitForIdle()
+            assertEquals(Settings.ACTION_DEVICE_INFO_SETTINGS, shadowOf(app).nextStartedActivity.action)
+            compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertDoesNotExist()
+            assertEquals(emptyList<String>(), pairing.asked)
+        }
     }
 }

@@ -405,6 +405,8 @@
     <string name="setup_notifications_skip">Without notification</string>
     <string name="setup_developer_options_first_title">Turn on developer options first</string>
     <string name="setup_developer_options_first_text">Wireless debugging is in the developer options, which are not on yet. In About phone, tap Build number repeatedly until the phone says you are a developer, then come back here.</string>
+    <string name="setup_developer_options_unknown_text">This app cannot tell whether the developer options are on: from Android 17 the system may hide that from apps. If they are not on yet, in About phone tap Build number repeatedly until the phone says you are a developer. If they are on, continue.</string>
+    <string name="setup_developer_options_continue">Continue</string>
     <string name="setup_developer_options_first_cancel">Cancel</string>
     <string name="setup_issue_unauthorized_retrying">Wireless debugging may not have authorized this app. Retrying.</string>
     <string name="setup_issue_unauthorized_retry">The system may not have authorized this app. Tap Retry.</string>
