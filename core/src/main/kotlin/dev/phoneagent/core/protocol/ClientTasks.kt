@@ -261,8 +261,9 @@ public class ClientTasks(
      * [call] waited for the lock before it was), the task was paused and its run has not stopped
      * yet, the queue is full, or a task would open while the phone's task slot is taken. Throws
      * what the launcher and `AgentLoop.start` or `resume` throw (the session could not be created
-     * or reopened); a task whose resume threw has ended, its queued calls, [call] among them,
-     * answered [ClientTexts.notRun], and the next call opens a new one.
+     * or reopened). A task whose resume threw has ended: the calls queued in it are answered
+     * [ClientTexts.notRun], what the resume threw goes on to this caller (no handle is returned for
+     * [call]), and the next call opens a new task.
      */
     public suspend fun submit(call: McpOutcome.Call): ClientCall =
         mutex.withLock {
