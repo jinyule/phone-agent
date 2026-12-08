@@ -148,14 +148,17 @@ internal class RecordingScreen(
         return shown(outcome)
     }
 
-    /** [check], noting whether it was asked. */
+    /** [check], asked as the port asks it, noting whether it was asked. */
     private class Asked(
         private val check: ActionCheck,
     ) : ActionCheck {
         var once = false
             private set
 
-        override suspend fun proceed(read: ScreenSnapshot): Boolean = proceed(read, TouchMatch.EXACT)
+        override suspend fun proceed(read: ScreenSnapshot): Boolean {
+            once = true
+            return check.proceed(read)
+        }
 
         override suspend fun proceed(
             read: ScreenSnapshot,

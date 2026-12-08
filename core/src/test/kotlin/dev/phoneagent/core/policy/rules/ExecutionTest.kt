@@ -47,14 +47,16 @@ class ExecutionTest {
     private fun first(
         call: ToolCall,
         context: PolicyContext,
-    ): Verdict = policy.engine.evaluate(call, policy.resolver.resolve(call, RiskClass.WRITE, context.screen), context)
+        risk: RiskClass = RiskClass.WRITE,
+    ): Verdict = policy.engine.evaluate(call, policy.resolver.resolve(call, risk, context.screen), context)
 
     private fun again(
         call: ToolCall,
         read: ScreenSnapshot,
         context: PolicyContext,
         match: TouchMatch = TouchMatch.EXACT,
-    ): Rejudgment = rejudge(call, RiskClass.WRITE, read, match, context, policy.resolver, policy.engine)
+        risk: RiskClass = RiskClass.WRITE,
+    ): Rejudgment = rejudge(call, risk, read, match, context, policy.resolver, policy.engine)
 
     private fun chat(
         draft: String,
@@ -199,13 +201,20 @@ class ExecutionTest {
     }
 
     @Test
-    fun `a touch found only with digits left out runs only as a plain read or navigation`() {
+    fun `a touch found only with digits left out runs only as a plain read or navigation, not as typing`() {
         val tap = tap("e1")
         val refused = Refusal.CHANGED_DIGITS.verdict()
         val loose = { read: ScreenSnapshot, context: PolicyContext ->
             assertEquals(Verdict.Allow, first(tap, context))
             again(tap, read, context, TouchMatch.DIGITS_ONLY).verdict
         }
+        val type = call("phone_type", "screen" to "s1", "ref" to "e2", "text" to "你好")
+        val typing = allowedIn(chat("", "s1"), AUTONOMOUS)
+        assertEquals(Verdict.Allow, first(type, typing))
+        val look = call("phone_observe")
+        val looking = allowedIn(page("查看详情", "s1"))
+        assertEquals(Verdict.Allow, first(look, looking, RiskClass.READ))
+        val read = { match: TouchMatch -> again(look, page("查看详情", "s2"), looking, match, RiskClass.READ) }
         val navigation = allowedIn(page("查看详情", "s1"))
         val deletion = allowedIn(page("删除", "s1"), AUTONOMOUS)
         val card =
@@ -224,6 +233,10 @@ class ExecutionTest {
                 "deletion, exact" to again(tap, page("删除", "s2"), deletion).verdict,
                 "approved navigation" to loose(page("查看详情", "s2"), approved),
                 "approved navigation, exact" to again(tap, page("查看详情", "s2"), approved).verdict,
+                "typing the level lets through" to again(type, chat("", "s2"), typing, TouchMatch.DIGITS_ONLY).verdict,
+                "typing, exact" to again(type, chat("", "s2"), typing).verdict,
+                "plain read" to read(TouchMatch.DIGITS_ONLY).verdict,
+                "plain read, exact" to read(TouchMatch.EXACT).verdict,
             )
 
         assertEquals(
@@ -235,8 +248,16 @@ class ExecutionTest {
                 "deletion, exact" to Verdict.Allow,
                 "approved navigation" to refused,
                 "approved navigation, exact" to Verdict.Allow,
+                "typing the level lets through" to refused,
+                "typing, exact" to Verdict.Allow,
+                "plain read" to Verdict.Allow,
+                "plain read, exact" to Verdict.Allow,
             ),
             cells,
+        )
+        assertEquals(
+            IntentKind.INPUT to IntentKind.READ,
+            again(type, chat("", "s2"), typing).intent.kind to read(TouchMatch.EXACT).intent.kind,
         )
     }
 

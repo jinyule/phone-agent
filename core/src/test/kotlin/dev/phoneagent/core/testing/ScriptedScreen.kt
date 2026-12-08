@@ -47,8 +47,11 @@ class ScriptedScreen(
     /** The reads the next actions are made on, in order (see the class comment). */
     val reads = ArrayDeque<ScreenSnapshot>()
 
-    /** How the next actions' aims are found on their reads, for the check. */
-    var match: TouchMatch = TouchMatch.EXACT
+    /**
+     * How the next actions' aims are found on their reads, for the check; `null`: the check is
+     * asked without it, as a port that does not tell matches asks.
+     */
+    var match: TouchMatch? = TouchMatch.EXACT
 
     /** Every read an action's check was asked on, in order. */
     val checked = mutableListOf<ScreenSnapshot>()
@@ -95,7 +98,9 @@ class ScriptedScreen(
         if (queued == null || queued.status == ActionOutcome.Status.Ok) {
             val read = reads.removeFirstOrNull() ?: latest ?: snapshots.first()
             checked += read
-            if (!check.proceed(read, match)) {
+            val found = match
+            val proceeds = if (found == null) check.proceed(read) else check.proceed(read, found)
+            if (!proceeds) {
                 return ActionOutcome(
                     ActionOutcome.Status.StaleRef(ActionOutcome.StaleReason.REJUDGED),
                     ActionOutcome.Effect.UNKNOWN,

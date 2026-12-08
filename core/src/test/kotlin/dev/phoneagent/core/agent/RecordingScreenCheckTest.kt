@@ -99,20 +99,20 @@ class RecordingScreenCheckTest {
         }
 
     @Test
-    fun `a port that asks without saying how it found the aim asks the loop's check as exact`() =
+    fun `a port that asks without saying how it found the aim asks the loop's check so too`() =
         runTest {
-            val matches = mutableListOf<TouchMatch>()
+            val matches = mutableListOf<TouchMatch?>()
             val loop =
                 object : ActionCheck {
-                    override suspend fun proceed(read: ScreenSnapshot): Boolean = error("asked with its match")
+                    override suspend fun proceed(read: ScreenSnapshot): Boolean {
+                        matches += null
+                        return true
+                    }
 
                     override suspend fun proceed(
                         read: ScreenSnapshot,
                         match: TouchMatch,
-                    ): Boolean {
-                        matches += match
-                        return true
-                    }
+                    ): Boolean = error("asked with a match")
                 }
             val made = ActionOutcome(Status.Ok, Effect.CHANGED, s2)
             val oneArgument =
@@ -132,7 +132,7 @@ class RecordingScreenCheckTest {
                 ).act(UiAction.Key(SystemKey.BACK), on = null, judged = null)
 
             assertEquals(Status.Ok, outcome.status)
-            assertEquals(listOf(TouchMatch.EXACT), matches)
+            assertEquals(listOf<TouchMatch?>(null), matches)
         }
 
     @Test

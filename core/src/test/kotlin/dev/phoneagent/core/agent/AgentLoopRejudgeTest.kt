@@ -56,7 +56,7 @@ class AgentLoopRejudgeTest {
         policy: ScriptedPolicy,
         vararg reads: String,
         taps: Int = 1,
-        match: TouchMatch = TouchMatch.EXACT,
+        match: TouchMatch? = TouchMatch.EXACT,
     ): Run {
         val screen = ScriptedScreen(s1, snapshotOf("s2"))
         reads.forEach { screen.reads.addLast(snapshotOf(it)) }
@@ -147,26 +147,33 @@ class AgentLoopRejudgeTest {
         }
 
     @Test
-    fun `how the port found the aim goes into the judgment and its record`() =
+    fun `how the port found the aim goes into the judgment and its record, exact when it does not say`() =
         runTest {
-            val run =
-                run(
-                    ScriptedPolicy(Verdict.Allow, Verdict.Allow, judgesExecutions = true),
-                    "e1",
-                    match = TouchMatch.DIGITS_ONLY,
-                )
-            run.loop.followup(text("看了再点"))
-            run.loop.awaitPhase(Phase.Done)
+            val cells =
+                listOf(TouchMatch.DIGITS_ONLY, TouchMatch.EXACT, null).associateWith { told ->
+                    val run =
+                        run(
+                            ScriptedPolicy(Verdict.Allow, Verdict.Allow, judgesExecutions = true),
+                            "e1",
+                            match = told,
+                        )
+                    run.loop.followup(text("看了再点"))
+                    run.loop.awaitPhase(Phase.Done)
+                    val rejudged = run.c1().single { it.event is PolicyRejudged }.event as PolicyRejudged
+                    run.policy.contexts
+                        .last()
+                        .execution
+                        ?.match to rejudged.match
+                }
 
             assertEquals(
-                TouchMatch.DIGITS_ONLY,
-                run.policy.contexts
-                    .last()
-                    .execution
-                    ?.match,
+                mapOf(
+                    TouchMatch.DIGITS_ONLY to (TouchMatch.DIGITS_ONLY to TouchMatch.DIGITS_ONLY),
+                    TouchMatch.EXACT to (TouchMatch.EXACT to TouchMatch.EXACT),
+                    null to (TouchMatch.EXACT to TouchMatch.EXACT),
+                ),
+                cells,
             )
-            val rejudged = run.c1().single { it.event is PolicyRejudged }.event as PolicyRejudged
-            assertEquals(TouchMatch.DIGITS_ONLY, rejudged.match)
         }
 
     @Test
