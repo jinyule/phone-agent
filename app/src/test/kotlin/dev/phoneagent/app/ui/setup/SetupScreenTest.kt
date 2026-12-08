@@ -1,6 +1,8 @@
 package dev.phoneagent.app.ui.setup
 
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -25,20 +28,30 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.R
+import dev.phoneagent.app.adb.FakeHelperPort
 import dev.phoneagent.app.adb.LaunchKind
 import dev.phoneagent.app.adb.NotPairedReason
+import dev.phoneagent.app.adb.WirelessDebuggingSetting
+import dev.phoneagent.app.setup.AndroidFacts
+import dev.phoneagent.app.setup.DeveloperOptionsRead
 import dev.phoneagent.app.setup.NO_HELPER
 import dev.phoneagent.app.setup.PairingProblem
 import dev.phoneagent.app.setup.PairingStage
 import dev.phoneagent.app.setup.PairingState
+import dev.phoneagent.app.setup.REDACTING_SDK
 import dev.phoneagent.app.setup.SET_UP
 import dev.phoneagent.app.setup.STEPS
 import dev.phoneagent.app.setup.SetupAction
+import dev.phoneagent.app.setup.SetupConfig
 import dev.phoneagent.app.setup.SetupFacts
 import dev.phoneagent.app.setup.SetupState
 import dev.phoneagent.app.setup.SetupStep
+import dev.phoneagent.app.setup.idlePairing
+import dev.phoneagent.app.setup.noAutoSetup
+import dev.phoneagent.app.setup.noSurfaces
 import dev.phoneagent.app.setup.report
 import dev.phoneagent.core.ports.SurfaceCapability
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,6 +59,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /** The setup page and the chat's banner, for each kind of state. */
 @RunWith(AndroidJUnit4::class)
@@ -109,7 +123,7 @@ class SetupScreenTest {
 
     @Test
     fun `each step this phone needs has its card with its status, and the others none`() {
-        show(stateOf(NO_HELPER.copy(developerOptions = false, accessibilityListed = false)))
+        show(stateOf(NO_HELPER.copy(developerOptions = DeveloperOptionsRead.OFF, accessibilityListed = false)))
         val card = hasAnyAncestor(hasTestTag(SetupTags.step(SetupStep.DEVELOPER_OPTIONS)))
         compose.onNode(hasText(context.getString(R.string.setup_status_todo)) and card).assertExists()
         compose.onNode(hasText(context.getString(R.string.setup_issue_developer_options_off)) and card).assertExists()
@@ -119,6 +133,80 @@ class SetupScreenTest {
         }
         scrollTo(SetupTags.COPY)
         compose.onNodeWithTag(SetupTags.step(SetupStep.BACKGROUND_SCREEN)).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `on Android 17 a zero reading leaves developer options unknown and wireless debugging next`() {
+        val state = showDeveloperOptions(REDACTING_SDK, enabled = false)
+        developerOptionsText(R.string.setup_status_unknown).assertExists()
+        developerOptionsText(R.string.setup_issue_developer_options_unreadable).assertExists()
+        developerOptionsText(R.string.setup_issue_developer_options_off).assertDoesNotExist()
+        compose.onNode(hasClickAction() and inDeveloperOptionsCard).assertDoesNotExist()
+        assertEquals(SetupStep.WIRELESS_DEBUGGING, state.view.current?.step)
+        val wireless = SetupTags.step(SetupStep.WIRELESS_DEBUGGING)
+        scrollTo(wireless)
+        val open = SetupTags.action(SetupStep.WIRELESS_DEBUGGING, SetupAction.OPEN_DEVELOPER_OPTIONS)
+        compose.onNodeWithTag(open).assertIsEnabled()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `on Android 16 a zero reading means developer options are off`() {
+        val state = showDeveloperOptions(Build.VERSION_CODES.BAKLAVA, enabled = false)
+        developerOptionsText(R.string.setup_status_todo).assertExists()
+        developerOptionsText(R.string.setup_issue_developer_options_off).assertExists()
+        developerOptionsText(R.string.setup_issue_developer_options_unreadable).assertDoesNotExist()
+        assertEquals(SetupStep.DEVELOPER_OPTIONS, state.view.current?.step)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    fun `on Android 17 a one reading marks developer options done`() {
+        val state = showDeveloperOptions(REDACTING_SDK, enabled = true)
+        developerOptionsText(R.string.setup_status_done).assertExists()
+        developerOptionsText(R.string.setup_issue_developer_options_off).assertDoesNotExist()
+        developerOptionsText(R.string.setup_issue_developer_options_unreadable).assertDoesNotExist()
+        assertEquals(SetupStep.WIRELESS_DEBUGGING, state.view.current?.step)
+    }
+
+    private val developerOptionsTag = SetupTags.step(SetupStep.DEVELOPER_OPTIONS)
+    private val inDeveloperOptionsCard = hasAnyAncestor(hasTestTag(developerOptionsTag))
+
+    private fun developerOptionsText(id: Int) =
+        compose.onNode(hasText(context.getString(id)) and inDeveloperOptionsCard)
+
+    private fun showDeveloperOptions(
+        sdk: Int,
+        enabled: Boolean,
+    ): SetupState {
+        val resolver = context.contentResolver
+        Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, if (enabled) 1 else 0)
+        Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
+        val source =
+            AndroidFacts(
+                context,
+                lazyOf(FakeHelperPort()),
+                MutableStateFlow(null),
+                MutableStateFlow(0L),
+                MutableStateFlow(null),
+                idlePairing(),
+                noAutoSetup(),
+                noSurfaces(),
+                SetupConfig(),
+            )
+        val actualSdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        val facts =
+            try {
+                source.read()
+            } finally {
+                ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", actualSdk)
+            }
+        val state = stateOf(facts.copy(wifi = true, wifiPending = false))
+        show(state)
+        scrollTo(developerOptionsTag)
+        return state
     }
 
     @Test

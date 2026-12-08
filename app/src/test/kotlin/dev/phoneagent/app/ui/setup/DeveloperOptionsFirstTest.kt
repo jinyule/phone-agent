@@ -19,6 +19,7 @@ import dev.phoneagent.app.R
 import dev.phoneagent.app.adb.NotPairedReason
 import dev.phoneagent.app.adb.WirelessDebuggingSetting
 import dev.phoneagent.app.setup.AutoSetupActions
+import dev.phoneagent.app.setup.DeveloperOptionsRead
 import dev.phoneagent.app.setup.FactSource
 import dev.phoneagent.app.setup.LaunchMark
 import dev.phoneagent.app.setup.NO_HELPER
@@ -262,7 +263,10 @@ class DeveloperOptionsFirstTest {
     @Test
     fun `pair with the developer options turned on since pairs as usual`() {
         developerOptions(on = true)
-        tap(notPaired.copy(developerOptions = false), SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
+        tap(
+            notPaired.copy(developerOptions = DeveloperOptionsRead.OFF),
+            SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING),
+        )
         compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
         assertEquals(listOf("start"), pairing.asked)
         // Robolectric resolves no developer options page: the settings home stands for it.
@@ -275,7 +279,7 @@ class DeveloperOptionsFirstTest {
         Settings.Global.putInt(app.contentResolver, WirelessDebuggingSetting.NAME, 1)
         val pair = SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING)
         onAndroid17 {
-            tap(notPaired.copy(developerOptions = false, wirelessDebugging = true), pair)
+            tap(notPaired.copy(developerOptions = DeveloperOptionsRead.OFF, wirelessDebugging = true), pair)
             compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_OPEN).assertDoesNotExist()
             assertEquals(listOf("start"), pairing.asked)
             assertEquals(Settings.ACTION_SETTINGS, shadowOf(app).nextStartedActivity.action)

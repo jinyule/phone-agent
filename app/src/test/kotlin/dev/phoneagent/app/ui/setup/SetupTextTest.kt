@@ -148,6 +148,7 @@ class SetupTextTest {
     fun `the settings named are spelled as AOSP labels them`() {
         assertNamed(
             SetupIssue.DEVELOPER_OPTIONS_OFF to "Build number",
+            SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to "Build number",
             SetupIssue.WIRELESS_DEBUGGING_OFF to "Always allow on this network",
             SetupIssue.UNAUTHORIZED_PERSISTENT to "Disable adb authorization timeout",
         )
@@ -160,6 +161,7 @@ class SetupTextTest {
         val buildNumber = "“版本号”（有的手机叫“软件版本号”）"
         assertNamed(
             SetupIssue.DEVELOPER_OPTIONS_OFF to buildNumber,
+            SetupIssue.DEVELOPER_OPTIONS_UNREADABLE to buildNumber,
             SetupIssue.WIRELESS_DEBUGGING_OFF to "“始终允许通过此网络进行调试”",
             SetupIssue.UNAUTHORIZED_PERSISTENT to "“停用 adb 授权超时功能”",
         )

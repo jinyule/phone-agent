@@ -34,7 +34,7 @@ class SetupStepsTest {
         val scratch =
             NO_HELPER.copy(
                 wifi = false,
-                developerOptions = false,
+                developerOptions = DeveloperOptionsRead.OFF,
                 wirelessDebugging = false,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 accessibilityListed = false,
@@ -76,7 +76,7 @@ class SetupStepsTest {
     private val missing =
         listOf(
             "wifi" to NO_HELPER.copy(wifi = false),
-            "developer options" to NO_HELPER.copy(developerOptions = false),
+            "developer options" to NO_HELPER.copy(developerOptions = DeveloperOptionsRead.OFF),
             "wireless debugging" to NO_HELPER.copy(wirelessDebugging = false),
             "pairing" to NO_HELPER.copy(notPaired = NotPairedReason.NEVER_PAIRED),
         )
@@ -104,7 +104,10 @@ class SetupStepsTest {
 
     @Test
     fun `the current step is the first that holds the setup up, not a later one`() {
-        val view = STEPS.evaluate(NO_HELPER.copy(developerOptions = false, accessibilityListed = false))
+        val view =
+            STEPS.evaluate(
+                NO_HELPER.copy(developerOptions = DeveloperOptionsRead.OFF, accessibilityListed = false),
+            )
         assertEquals(SetupStep.DEVELOPER_OPTIONS, view.current?.step)
     }
 
@@ -141,7 +144,7 @@ class SetupStepsTest {
 
     @Test
     fun `Wi-Fi not answered yet is in progress, with nothing to do, and holds the setup up`() {
-        val facts = NO_HELPER.copy(wifi = null, wifiPending = true, developerOptions = false)
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = true, developerOptions = DeveloperOptionsRead.OFF)
         assertEquals(StepView(SetupStep.WIFI, StepStatus.WORKING), facts.step(SetupStep.WIFI))
         assertEquals(SetupStep.WIFI, STEPS.evaluate(facts).current?.step)
         assertEquals(
@@ -152,7 +155,7 @@ class SetupStepsTest {
 
     @Test
     fun `Wi-Fi unknown with no answer coming is unknown, and holds nothing up`() {
-        val facts = NO_HELPER.copy(wifi = null, wifiPending = false, developerOptions = false)
+        val facts = NO_HELPER.copy(wifi = null, wifiPending = false, developerOptions = DeveloperOptionsRead.OFF)
         assertEquals(StepView(SetupStep.WIFI, StepStatus.UNKNOWN), facts.step(SetupStep.WIFI))
         assertEquals(SetupStep.DEVELOPER_OPTIONS, STEPS.evaluate(facts).current?.step)
     }
@@ -330,7 +333,7 @@ class SetupStepsTest {
         val scratch =
             NO_HELPER.copy(
                 wifi = false,
-                developerOptions = false,
+                developerOptions = DeveloperOptionsRead.OFF,
                 wirelessDebugging = false,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 accessibilityListed = false,

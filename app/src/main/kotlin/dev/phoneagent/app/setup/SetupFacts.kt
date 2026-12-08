@@ -21,7 +21,7 @@ internal const val RESTRICTED_SETTINGS_SDK = 33
  *   known: before the system first answered, or while nothing watches (watching failed).
  * @property wifiPending [wifi] is `null` because the setup watches and the system has not answered
  *   yet ([SetupConfig.wifiAnswerMs]); `false` when [wifi] is known or nothing watches.
- * @property developerOptions whether [readDeveloperOptions] returns [DeveloperOptionsRead.ON].
+ * @property developerOptions whether developer options are on, as far as [readDeveloperOptions] can tell.
  * @property wirelessDebugging `adb_wifi_enabled`; `null` when this app cannot read it.
  * @property notPaired why the built-in adb client is not paired, or `null` when it is.
  * @property pairing where the pairing the user asked for stands ([SetupCoordinator]).
@@ -60,7 +60,7 @@ internal data class SetupFacts(
     val sdk: Int,
     val wifi: Boolean?,
     val wifiPending: Boolean,
-    val developerOptions: Boolean,
+    val developerOptions: DeveloperOptionsRead,
     val wirelessDebugging: Boolean?,
     val notPaired: NotPairedReason?,
     val pairing: PairingState,

@@ -113,7 +113,7 @@ class AndroidFactsTest {
                 wifi = null,
                 // Nothing failed to watch: the system's answer is awaited.
                 wifiPending = true,
-                developerOptions = false,
+                developerOptions = DeveloperOptionsRead.OFF,
                 wirelessDebugging = null,
                 notPaired = NotPairedReason.NEVER_PAIRED,
                 pairing = PairingState.IDLE,
@@ -153,7 +153,7 @@ class AndroidFactsTest {
         val read = facts.read()
         assertRows(
             listOf(
-                Triple("developer options", read.developerOptions, true),
+                Triple("developer options", read.developerOptions, DeveloperOptionsRead.ON),
                 Triple("wireless debugging", read.wirelessDebugging, false),
                 Triple("paired", read.notPaired, null),
                 Triple("helper", read.helperConnected, true),
@@ -172,13 +172,17 @@ class AndroidFactsTest {
     fun `wireless debugging on makes developer options read on only from Android 17`() {
         Settings.Global.putInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0)
         Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 1)
-        assertFalse("the master switch reads off below Android 17", facts.read().developerOptions)
+        assertEquals(
+            "the master switch reads off below Android 17",
+            DeveloperOptionsRead.OFF,
+            facts.read().developerOptions,
+        )
         val sdk = Build.VERSION.SDK_INT
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", REDACTING_SDK)
         try {
-            assertTrue(facts.read().developerOptions)
+            assertEquals(DeveloperOptionsRead.ON, facts.read().developerOptions)
             Settings.Global.putInt(resolver, WirelessDebuggingSetting.NAME, 0)
-            assertFalse(facts.read().developerOptions)
+            assertEquals(DeveloperOptionsRead.UNKNOWN, facts.read().developerOptions)
         } finally {
             ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
         }
