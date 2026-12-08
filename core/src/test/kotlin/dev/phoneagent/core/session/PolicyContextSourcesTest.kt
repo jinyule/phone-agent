@@ -53,13 +53,16 @@ class PolicyContextSourcesTest {
             "approved" to listOf("approval/asked.card", "approval/asked.promptId", "approval/decided.result"),
             // At execution: the screen the call's Allow (tool/started.verdictSeq) was judged on, as for
             // "screen" up to that verdict, and the intent that verdict recorded; the read judged on is
-            // policy/rejudged.snapshot.
+            // policy/rejudged.snapshot, and how the port found the action's aim on it
+            // policy/rejudged.match, which decides whether a touch found only with digits left out
+            // may run (the rules' looseMatch).
             "execution" to
                 listOf(
                     "tool/started.verdictSeq",
                     "policy/verdict.intent",
                     "policy/rejudged.verdictSeq",
                     "policy/rejudged.snapshot",
+                    "policy/rejudged.match",
                     "screen/snapshot.snapshot",
                 ),
         )
