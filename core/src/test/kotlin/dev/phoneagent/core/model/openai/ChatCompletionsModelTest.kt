@@ -313,7 +313,10 @@ class ChatCompletionsModelTest {
                     .build()
             val firstDelta = CompletableDeferred<Unit>()
             try {
-                val job = launch { model(client = client).send(Kit.request()) { firstDelta.complete(Unit) } }
+                // Not a child of the test: a call that keeps reading past the limit would otherwise hold
+                // the test open until runTest's own timeout, which then stands in for the assertion.
+                val job =
+                    backgroundScope.launch { model(client = client).send(Kit.request()) { firstDelta.complete(Unit) } }
                 firstDelta.await()
                 job.cancel()
                 // Bounded: a read that nothing interrupts would keep the join waiting until the release.
