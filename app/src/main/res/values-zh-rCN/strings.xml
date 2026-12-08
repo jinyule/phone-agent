@@ -362,7 +362,7 @@
     <string name="setup_status_working">进行中</string>
     <string name="setup_status_unknown">无法检测</string>
     <string name="setup_issue_no_wifi">无线调试需要连着 Wi-Fi，随便哪个网络都行，手机热点也可以。</string>
-    <string name="setup_issue_developer_options_off">还没有打开开发者选项。在“关于手机”里连续点“版本号（Build 号）”，直到提示已处于开发者模式。</string>
+    <string name="setup_issue_developer_options_off">还没有打开开发者选项。在“关于手机”里连续点“版本号”（有的手机叫“软件版本号”），直到提示已处于开发者模式。</string>
     <string name="setup_issue_wireless_debugging_off">无线调试没有打开；重启或换网络以后，系统也会自动关掉它。请在开发者选项里打开。系统弹框时请点“允许”，最好勾上“始终允许通过此网络进行调试”。</string>
     <string name="setup_issue_wireless_debugging_unreadable">本 App 读不到无线调试是否打开，请在开发者选项里确认一下。</string>
     <string name="setup_issue_not_paired">本 App 还没有和无线调试配对。</string>

@@ -157,11 +157,15 @@ class SetupTextTest {
     @Test
     @Config(qualifiers = "zh-rCN")
     fun `in Chinese the settings named are spelled as AOSP labels them`() {
+        val buildNumber = "“版本号”（有的手机叫“软件版本号”）"
         assertNamed(
-            SetupIssue.DEVELOPER_OPTIONS_OFF to "“版本号（Build 号）”",
+            SetupIssue.DEVELOPER_OPTIONS_OFF to buildNumber,
             SetupIssue.WIRELESS_DEBUGGING_OFF to "“始终允许通过此网络进行调试”",
             SetupIssue.UNAUTHORIZED_PERSISTENT to "“停用 adb 授权超时功能”",
         )
+        // The dialog that asks to turn them on names it the same way.
+        val dialog = context.getString(R.string.setup_developer_options_first_text)
+        assertTrue(dialog, buildNumber in dialog)
     }
 
     @Test
