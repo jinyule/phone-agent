@@ -292,44 +292,45 @@ internal class SearchPages(
         field: SearchField,
     ): Pair<UiElement?, String> {
         val fields = if (pageWindowOf(after) == field.window) fieldsOf(after, field.window) else null
-        val byRef = fields?.firstOrNull { it.ref == field.element.ref }
-        val same =
-            field.viewId
-                ?.let { id ->
-                    fields?.filter { port.deviceChecks.resourceIdOf(after.id, it.ref) == id }
-                }.orEmpty()
+        val viewId = field.viewId
         return when {
             fields == null -> {
                 null to "not the search page in window ${field.window}"
             }
 
-            field.viewId != null && field.sharing != 1 -> {
+            viewId == null -> {
+                null to "the field has no view id to confirm the read back"
+            }
+
+            field.sharing != 1 -> {
                 null to
                     if (field.sharing == null) {
-                        "which text fields of window ${field.window} had view id ${field.viewId} before the typing " +
+                        "which text fields of window ${field.window} had view id $viewId before the typing " +
                             "is not known"
                     } else {
-                        "view id ${field.viewId} was on ${field.sharing} text fields of window ${field.window} " +
+                        "view id $viewId was on ${field.sharing} text fields of window ${field.window} " +
                             "before the typing"
                     }
             }
 
-            field.viewId == null -> {
-                null to "the field has no view id to confirm the read back"
-            }
-
-            byRef != null -> {
-                byRef to "by ref"
-            }
-
-            same.size == 1 -> {
-                same.single() to "by view id"
-            }
-
             else -> {
-                null to
-                    "window ${field.window} shows ${fields.size} text fields: none is ${field.element.ref}, " +
-                    "${same.size} have view id ${field.viewId}"
+                val byRef = fields.firstOrNull { it.ref == field.element.ref }
+                val same = fields.filter { port.deviceChecks.resourceIdOf(after.id, it.ref) == viewId }
+                when {
+                    byRef != null -> {
+                        byRef to "by ref"
+                    }
+
+                    same.size == 1 -> {
+                        same.single() to "by view id"
+                    }
+
+                    else -> {
+                        null to
+                            "window ${field.window} shows ${fields.size} text fields: none is ${field.element.ref}, " +
+                            "${same.size} have view id $viewId"
+                    }
+                }
             }
         }
     }
