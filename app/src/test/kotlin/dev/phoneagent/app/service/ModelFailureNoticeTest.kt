@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.app.NotificationIds
-import dev.phoneagent.app.R
 import dev.phoneagent.app.task.ChatState
 import dev.phoneagent.app.task.TaskOrigin
 import dev.phoneagent.app.task.TaskView
@@ -62,6 +61,19 @@ class ModelFailureNoticeTest {
     }
 
     @Test
+    fun theChannelSaysItIsForFailedRequestsInEnglishToo() =
+        runTest {
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { ModelFailureNotice(context).watch(views) }
+            failure(1)
+            runCurrent()
+            val channel = manager.getNotificationChannel(checkNotNull(shown()).channelId)
+            assertEquals(
+                listOf("Model request failures", "Shows when a failed model request ends a task turn."),
+                listOf(channel.name.toString(), channel.description),
+            )
+        }
+
+    @Test
     @Config(qualifiers = "zh-rCN")
     fun eachFailedTurnOfTheSameKindGetsOneLocalizedNotice() =
         runTest {
@@ -71,8 +83,8 @@ class ModelFailureNoticeTest {
             val first = shown()
             assertEquals("key 被拒绝。", first?.extras?.getString(Notification.EXTRA_TEXT))
             val channel = manager.getNotificationChannel(checkNotNull(first).channelId)
-            assertEquals(context.getString(R.string.model_failure_channel), channel.name)
-            assertEquals(context.getString(R.string.model_failure_channel_description), channel.description)
+            assertEquals("模型请求失败", channel.name)
+            assertEquals("模型请求失败而结束当前轮次时发出通知。", channel.description)
             assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
 
             views.value = views.value.copy(queued = 1)
