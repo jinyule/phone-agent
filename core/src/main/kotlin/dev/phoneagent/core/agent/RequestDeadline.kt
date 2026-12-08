@@ -14,7 +14,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * bytes could hold one request open for ever. The call is cancelled at the deadline (the adapters
  * then cancel the HTTP call and close its connection) and its own timeout never leaves this
  * function as a cancellation. A cancellation of the caller before the deadline (a stop, a steer)
- * propagates as it is.
+ * propagates as it is. The deadline's error needs the model to end with the cancellation once
+ * cancelled, as both adapters do; a model that fails otherwise once cancelled keeps its own error,
+ * which then goes to `requestError` as it is.
  */
 internal suspend fun ChatModel.completeWithin(
     deadlineMs: Long?,
