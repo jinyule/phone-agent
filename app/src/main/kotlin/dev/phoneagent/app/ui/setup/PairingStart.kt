@@ -182,11 +182,13 @@ internal fun DeveloperOptionsFirst(
         shown.value = false
         unknownFor.value = null
     }
-    val off = R.string.setup_developer_options_first_text
-    val text = if (unknown == null) off else R.string.setup_developer_options_unknown_text
+    val offTitle = R.string.setup_developer_options_first_title
+    val offText = R.string.setup_developer_options_first_text
+    val title = if (unknown == null) offTitle else R.string.setup_developer_options_unknown_title
+    val text = if (unknown == null) offText else R.string.setup_developer_options_unknown_text
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(stringResource(R.string.setup_developer_options_first_title)) },
+        title = { Text(stringResource(title)) },
         text = { Text(stringResource(text)) },
         confirmButton = {
             val open = {

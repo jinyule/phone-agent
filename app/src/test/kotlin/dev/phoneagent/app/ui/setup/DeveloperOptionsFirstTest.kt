@@ -153,7 +153,8 @@ class DeveloperOptionsFirstTest {
     }
 
     /** The dialog shows, without "continue", nothing started or opened; its button opens About phone, and it goes. */
-    private fun assertTurnOnFirst() {
+    private fun assertTurnOnFirst(title: String = "Turn on developer options first") {
+        compose.onNodeWithText(title).assertExists()
         compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertExists()
         compose.onNodeWithTag(SetupTags.DEVELOPER_OPTIONS_CONTINUE).assertDoesNotExist()
         assertEquals("no search, no notification", emptyList<String>(), pairing.asked)
@@ -185,10 +186,12 @@ class DeveloperOptionsFirstTest {
         facts: SetupFacts,
         tag: String,
         asked: List<String>,
+        title: String = "Check developer options",
     ) {
         developerOptions(on = false)
         onAndroid17 {
             tap(facts, tag)
+            compose.onNodeWithText(title).assertExists()
             compose.onNodeWithText(app.getString(R.string.setup_developer_options_unknown_text)).assertExists()
             compose.onNodeWithText(app.getString(R.string.setup_developer_options_first_text)).assertDoesNotExist()
             assertEquals("nothing before continue", emptyList<String>(), pairing.asked)
@@ -208,6 +211,14 @@ class DeveloperOptionsFirstTest {
         developerOptions(on = false)
         tap(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
         assertTurnOnFirst()
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `the dialog for developer options off asks to turn them on in Chinese`() {
+        developerOptions(on = false)
+        tap(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING))
+        assertTurnOnFirst("请先打开开发者选项")
     }
 
     @Test
@@ -284,6 +295,17 @@ class DeveloperOptionsFirstTest {
     @Test
     fun `on Android 17, pair with them reading off says it cannot tell, and continue pairs`() {
         assertContinues(notPaired, SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING), listOf("start"))
+    }
+
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun `the dialog for unknown developer options asks to check them in Chinese`() {
+        assertContinues(
+            notPaired,
+            SetupTags.action(SetupStep.PAIRING, SetupAction.START_PAIRING),
+            listOf("start"),
+            title = "检查开发者选项",
+        )
     }
 
     @Test

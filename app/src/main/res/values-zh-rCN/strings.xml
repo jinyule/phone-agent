@@ -402,6 +402,7 @@
     <string name="setup_notifications_ask">继续</string>
     <string name="setup_notifications_skip">不用通知</string>
     <string name="setup_developer_options_first_title">请先打开开发者选项</string>
+    <string name="setup_developer_options_unknown_title">检查开发者选项</string>
     <string name="setup_developer_options_first_text">无线调试在开发者选项里，而开发者选项还没有打开。请在“关于手机”里连续点“版本号”（有的手机叫“软件版本号”），直到提示已处于开发者模式，再回到这里。</string>
     <string name="setup_developer_options_unknown_text">本 App 读不到开发者选项有没有打开：从 Android 17 起，系统可能不让应用读这一项。如果还没打开，请在“关于手机”里连续点“版本号”（有的手机叫“软件版本号”），直到提示已处于开发者模式；已经打开就点“继续”。</string>
     <string name="setup_developer_options_continue">继续</string>
