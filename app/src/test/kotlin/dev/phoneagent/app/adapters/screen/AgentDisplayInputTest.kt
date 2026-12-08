@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.phoneagent.core.ids.SnapshotId
+import dev.phoneagent.core.ports.ActionCheck
 import dev.phoneagent.core.ports.ActionOutcome
 import dev.phoneagent.core.ports.Bounds
 import dev.phoneagent.core.ports.Direction
@@ -238,7 +239,14 @@ class AgentDisplayInputTest {
                 ),
             )
         val baseline = observer.baseline(host, GEOMETRY, SnapshotDetail.BRIEF)
-        return ActionRun(parts, host, GEOMETRY, baseline, compareWith = null).perform(action, aim)
+        return ActionRun(
+            parts,
+            host,
+            GEOMETRY,
+            baseline,
+            compareWith = null,
+            check = ActionCheck.UNCHECKED,
+        ).perform(action, aim)
     }
 
     @Test

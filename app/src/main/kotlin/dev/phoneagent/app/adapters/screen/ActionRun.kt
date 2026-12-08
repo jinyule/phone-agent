@@ -96,7 +96,7 @@ internal class ActionRun(
     private val baseline: Baseline,
     private val compareWith: ScreenSnapshot?,
     private val judgedOn: ScreenSnapshot? = null,
-    private val check: ActionCheck = ActionCheck.UNCHECKED,
+    private val check: ActionCheck,
 ) {
     private val lateDeadline = baseline.started + parts.timings.lateDeadlineMs.milliseconds
     private val displayId = parts.surface.displayId
