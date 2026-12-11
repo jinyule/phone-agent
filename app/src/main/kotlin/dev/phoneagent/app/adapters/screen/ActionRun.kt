@@ -85,8 +85,8 @@ internal class PortParts(
  * is stale (REJUDGED) with that snapshot as its screen after. An element aimed at by ref has, in that snapshot, the
  * ref it was planned by, which [AndroidScreen] makes sure of before the run. ENTER and typing
  * without a target go to the field holding input focus, looked at once [check] answered, only when
- * it is the focused field of that snapshot the policy judged them by ([FocusedField.kept]); else
- * they are stale (MOVED), nothing done.
+ * it is the field of that snapshot the policy judged them by ([FocusedField.enteredIn],
+ * [FocusedField.typedInto], [FocusedField.kept]); else they are stale (MOVED), nothing done.
  */
 @Suppress("LongParameterList") // The run's port, display and read, the screens it is checked against, and its check.
 internal class ActionRun(
@@ -289,19 +289,26 @@ internal class ActionRun(
     /**
      * Presses [key]; one that would act on this app was refused before ([unmade]). ENTER goes to
      * the field holding input focus, looked at again here, only when it is the one the policy
-     * judged it by on [before] ([FocusedField.kept]): another one is stale (MOVED). A field of this
-     * app that took focus since is refused, as before the check.
+     * judged it by on [before] ([FocusedField.enteredIn], [FocusedField.kept]): another one, or
+     * none where one was judged, is stale (MOVED); none where none was judged fails as it says. A
+     * field of this app that took focus since is refused, as before the check.
      */
     private suspend fun key(key: SystemKey): Actuator.Result {
         // Only ENTER acts on a field; BACK and HOME skip the focus lookup.
-        val windows = if (key == SystemKey.ENTER) host.windowsOn(displayId) else emptyList()
-        val field = if (key == SystemKey.ENTER) Aims.focusedEditable(windows) else null
+        if (key != SystemKey.ENTER) return actuator.key(key, null)
+        val windows = host.windowsOn(displayId)
+        val field = Aims.focusedEditable(windows)
+        val judged = FocusedField.enteredIn(before, baseline.detail)
         return when {
             field?.packageName?.toString() == ownPackage -> {
                 Actuator.Result.Refused
             }
 
-            !FocusedField.kept(field, windows, before, baseline.detail) -> {
+            field == null && judged == null -> {
+                actuator.key(key, null)
+            }
+
+            field == null || !FocusedField.kept(field, windows, judged) -> {
                 Log.i(AndroidScreen.TAG, "ENTER is stale: ${StaleReason.MOVED} ($FOCUS_MOVED)")
                 Actuator.Result.Stale(StaleReason.MOVED)
             }
@@ -390,7 +397,12 @@ internal class ActionRun(
             else -> {
                 // Without a target, the field is the focused one, looked at once the check answered.
                 val focusMoved = {
-                    aim == Aim.Anywhere && !FocusedField.kept(field, host.windowsOn(displayId), before, baseline.detail)
+                    aim == Aim.Anywhere &&
+                        !FocusedField.kept(
+                            field,
+                            host.windowsOn(displayId),
+                            FocusedField.typedInto(before, baseline.detail),
+                        )
                 }
                 judgedAgain(parts.observer, baseline, check, aim)
                     ?: (if (focusMoved()) moved("typing into the focused field", FOCUS_MOVED) else null)

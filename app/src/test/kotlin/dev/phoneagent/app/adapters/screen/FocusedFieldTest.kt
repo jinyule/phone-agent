@@ -112,6 +112,40 @@ class FocusedFieldTest {
         }
 
     @Test
+    fun enterWhoseJudgedFieldLostFocusIsStaleAndOneWithoutAFieldFails() =
+        runTest(timeout = 60.seconds) {
+            val cells = LinkedHashMap<String, String>()
+            for (detail in SnapshotDetail.entries) {
+                // The field judged loses focus while the check runs.
+                val lost = Fields()
+                host.show(lost.search, lost.message)
+                val port = mainPort(host)
+                val planned = port.snapshot(SnapshotOptions(detail = detail))
+                val check =
+                    ActionCheck {
+                        lost.search.isFocused = false
+                        FocusShadow.focused = null
+                        true
+                    }
+                cells["$detail lost"] =
+                    "${port.act(UiAction.Key(SystemKey.ENTER), planned.id, planned.id, check).status}"
+                // No field had focus on the read either.
+                val none = Fields()
+                none.search.isFocused = false
+                FocusShadow.focused = null
+                host.show(none.search, none.message)
+                val read = port.snapshot(SnapshotOptions(detail = detail))
+                cells["$detail none"] = "${port.act(UiAction.Key(SystemKey.ENTER), read.id, read.id) { true }.status}"
+                assertEquals("$detail", "[] []", "${lost.search.log.ids} ${none.search.log.ids}")
+            }
+
+            val moved = ActionOutcome.Status.StaleRef(StaleReason.MOVED)
+            val failed = ActionOutcome.Status.Failed("no focused text field to press enter in")
+            assertEquals(cells.mapValues { (cell, _) -> if (cell.endsWith("lost")) "$moved" else "$failed" }, cells)
+            assertEquals("no gesture, no key", 0, host.gestures.size + host.globalActions.size)
+        }
+
+    @Test
     fun enterAndTypingWithoutATargetGoToTheFieldJudgedWhenFocusStays() =
         runTest(timeout = 60.seconds) {
             for (detail in SnapshotDetail.entries) {
