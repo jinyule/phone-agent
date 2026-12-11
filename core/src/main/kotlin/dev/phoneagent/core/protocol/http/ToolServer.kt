@@ -1,7 +1,12 @@
 package dev.phoneagent.core.protocol.http
 
+import dev.phoneagent.core.protocol.ClientCall
 import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.McpDispatcher
+import dev.phoneagent.core.protocol.McpOutcome
+import dev.phoneagent.core.protocol.PhoneTasks
+import dev.phoneagent.core.protocol.TaskCalls
+import dev.phoneagent.core.protocol.TaskTools
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -29,6 +34,12 @@ import kotlin.time.TimeSource
  * steps of the computer's task in [tasks]. Hand-written HTTP/1.1 ([McpConnection]): no new
  * dependency, and every limit and deadline is ours (D15).
  *
+ * With [phoneTasks], the same `/mcp` serves the task-level tools too: calls of [TaskTools] are
+ * answered from the phone's tasks ([TaskCalls], in the scope the server was started in), never
+ * queued in [tasks]; every other call is. Constructing one fails ([IllegalArgumentException])
+ * unless the dispatcher lists the task-level tools exactly when [phoneTasks] is given: after every
+ * other tool, as [TaskTools.listed] gives them for the settings of [tasks].
+ *
  * At most [ToolServerConfig.maxConnections] connections are served at once; up to
  * [ToolServerConfig.maxTurnedAway] more are answered 503 with `Retry-After` and closed, and any
  * past those are closed at once, unanswered: a flood of connections costs no more than that. Each
@@ -51,13 +62,16 @@ public class ToolServer internal constructor(
     config: ToolServerConfig,
     tokens: TokenVerifier,
     dispatcher: McpDispatcher,
-    tasks: ClientTasks,
+    private val tasks: ClientTasks,
     private val host: Host,
+    private val phoneTasks: PhoneTasks? = null,
 ) {
     /**
      * @param time the clock of the deadlines and the authentication limit (tests pass their own).
      * @param events told of the connections not served and the accepts that failed.
+     * @param phoneTasks the phone's tasks the task-level tools reach; `null` without those tools.
      */
+    @Suppress("LongParameterList") // Past the four parts every server needs, each has a default.
     public constructor(
         config: ToolServerConfig,
         tokens: TokenVerifier,
@@ -65,7 +79,8 @@ public class ToolServer internal constructor(
         tasks: ClientTasks,
         time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
         events: ToolServerEvents = ToolServerEvents(),
-    ) : this(config, tokens, dispatcher, tasks, serverHost(config, time, events))
+        phoneTasks: PhoneTasks? = null,
+    ) : this(config, tokens, dispatcher, tasks, serverHost(config, time, events), phoneTasks)
 
     /**
      * What the server runs on: [time], the [io] its blocking socket calls run on, who is told of
@@ -84,7 +99,7 @@ public class ToolServer internal constructor(
             config,
             Gate(config, tokens, AuthLimiter(host.time)),
             dispatcher,
-            tasks::submit,
+            ::submit,
             tasks.texts,
             host.time,
         )
@@ -96,7 +111,18 @@ public class ToolServer internal constructor(
             "maxConnections must be at least queueLimit + $STREAMS_BESIDE_THE_QUEUE ($needed): a stream for each " +
                 "queued call, one for the running call and one for a notification; got ${config.maxConnections}"
         }
+        val listed = dispatcher.tools
+        val taskTools = if (phoneTasks == null) emptyList() else TaskTools.listed(tasks.config)
+        val others = listed.dropLast(taskTools.size)
+        require(listed.takeLast(taskTools.size) == taskTools && others.none { it.def.name in TaskTools.names }) {
+            "the dispatcher must list the task-level tools last, as TaskTools.listed gives them for the tasks' " +
+                "config, exactly when phoneTasks is given"
+        }
     }
+
+    /** Answers the task-level calls once started: in the scope the server listens in. */
+    @Volatile
+    private var taskCalls: TaskCalls? = null
 
     private val slots = Semaphore(config.maxConnections)
     private val turning = Semaphore(config.maxTurnedAway)
@@ -118,6 +144,7 @@ public class ToolServer internal constructor(
                 CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)),
             )
         listening = started
+        taskCalls = phoneTasks?.let { TaskCalls(it, tasks, started.scope) }
         // On the server's IO: a socket accepted as the server closes is handed over without a
         // dispatch to another thread, which a cancelled scope would never make.
         started.scope.launch(io) { accept(started) }
@@ -125,8 +152,9 @@ public class ToolServer internal constructor(
     }
 
     /**
-     * Stops listening and drops every connection, also when closing the socket fails: that is not
-     * thrown. Nothing when not started.
+     * Stops listening and drops every connection, also when closing the socket fails. An
+     * [IOException] from the socket is not thrown; anything else is thrown after the connections
+     * are dropped. Nothing when not started.
      */
     @Synchronized
     public fun close() {
@@ -137,8 +165,9 @@ public class ToolServer internal constructor(
                 @Suppress("SwallowedException") failed: IOException,
             ) {
                 // Nothing more to do with the socket; its connections are dropped all the same.
+            } finally {
+                it.scope.cancel()
             }
-            it.scope.cancel()
         }
     }
 
@@ -172,6 +201,12 @@ public class ToolServer internal constructor(
                 }
             }
         }
+    }
+
+    /** [call] answered from the phone's tasks when it is a task-level call, else queued in [tasks]. */
+    private suspend fun submit(call: McpOutcome.Call): ClientCall {
+        val taskCalls = taskCalls
+        return if (taskCalls != null && call.tool in TaskTools.names) taskCalls.submit(call) else tasks.submit(call)
     }
 
     private fun connected(client: Socket): McpConnection = McpConnection(SocketConnection(client, io), serving)

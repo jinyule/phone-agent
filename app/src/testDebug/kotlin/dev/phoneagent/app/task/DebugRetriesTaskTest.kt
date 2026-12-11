@@ -71,11 +71,14 @@ class DebugRetriesTaskTest {
         )
     }
 
-    /** A task of the app's launcher, given a command, while every model request meets a 429. */
-    private fun rateLimitedTask(): StartedTask =
+    /**
+     * A task of the app's launcher opened with [options], given a command, while every model request
+     * meets a 429.
+     */
+    private fun rateLimitedTask(options: TaskOptions = TaskOptions()): StartedTask =
         runBlocking {
             provider.trialStatus = RATE_LIMITED
-            AppTaskLauncher(context, services).start(CoroutineScope(job)).also {
+            AppTaskLauncher(context, services).start(CoroutineScope(job), options).also {
                 it.runtime.followup(UserInput(listOf(Part.Text("打开设置"))))
             }
         }
@@ -107,6 +110,17 @@ class DebugRetriesTaskTest {
             listOf(ModelErrorKind.RATE_LIMITED),
             events(task).filterIsInstance<AssistantAttempt>().map { it.error },
         )
+        assertEquals(1, provider.requests.size - before)
+    }
+
+    @Test
+    fun toldToRetryNoneATaskTheComputerAskedForAlsoSendsOneRequestOnARateLimit() {
+        configure(""","retries":0""")
+        val before = provider.requests.size
+        val task = rateLimitedTask(TaskOptions(unattended = true, planned = false))
+        awaitUntil { events(task).any { it is TurnEnded } }
+
+        assertEquals(TurnEndReason.FAILED, events(task).filterIsInstance<TurnEnded>().single().reason)
         assertEquals(1, provider.requests.size - before)
     }
 

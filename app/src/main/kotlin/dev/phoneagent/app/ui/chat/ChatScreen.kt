@@ -282,12 +282,14 @@ private fun Composer(
         if (back.isNotEmpty()) text = (back + text).filter { it.isNotBlank() }.joinToString("\n")
     }
     val answering = view.chat?.waitingFor is PendingPrompt.Ask
-    // What is sent never reaches a computer's task, an answer neither: it pauses the computer and
-    // starts a task of the phone's.
+    // A command never reaches a computer's task, an answer neither: it pauses the computer and
+    // starts a task of the phone's. A task the computer started takes answers to its questions,
+    // but a command stops it and starts a task of the phone's.
     val hint =
         when {
             view.origin == TaskOrigin.COMPUTER -> R.string.chat_computer_hint
             answering -> R.string.chat_answer_hint
+            view.origin == TaskOrigin.RUN -> R.string.chat_computer_hint
             else -> R.string.chat_input_hint
         }
     Row(

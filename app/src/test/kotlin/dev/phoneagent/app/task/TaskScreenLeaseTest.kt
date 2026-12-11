@@ -128,7 +128,7 @@ class TaskScreenLeaseTest {
     /** A controller whose task opened nth logs into its own files and has a port of its own, leased in [leases]. */
     private fun TestScope.controller(): TaskController {
         var opened = 0
-        return TaskController(backgroundScope) { scope ->
+        return TaskController(backgroundScope) { scope, _ ->
             opened++
             val setup =
                 AgentSetup(

@@ -87,7 +87,7 @@ class AppTaskLauncherStrictModeTest {
             val job = SupervisorJob()
             val died =
                 try {
-                    AppTaskLauncher(app, services).start(CoroutineScope(job))
+                    AppTaskLauncher(app, services).start(CoroutineScope(job), TaskOptions())
                     runCatching { Os.mkdir(control, OsConstants.S_IRWXU) }.exceptionOrNull()
                 } finally {
                     StrictMode.setThreadPolicy(old)

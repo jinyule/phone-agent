@@ -11,6 +11,7 @@ import dev.phoneagent.app.model.settings.RoleBinding
 import dev.phoneagent.app.model.settings.SettingsFixtures
 import dev.phoneagent.app.model.setup.FakeProvider
 import dev.phoneagent.app.task.AppTaskLauncher
+import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.withRetryOverride
 import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.agent.UserInput
@@ -80,7 +81,7 @@ class ReleaseRetriesTest {
         val events =
             runBlocking {
                 val services = ModelServices(context.filesDir, context.noBackupFilesDir, SoftwareCipher())
-                val task = AppTaskLauncher(context, services).start(CoroutineScope(job))
+                val task = AppTaskLauncher(context, services).start(CoroutineScope(job), TaskOptions())
                 task.runtime.followup(UserInput(listOf(Part.Text("打开设置"))))
                 withTimeout(WAIT) {
                     while (task.session

@@ -150,12 +150,16 @@ class FormatNamesTest {
     private companion object {
         /**
          * Serializable contract types that no persisted format contains (port state, tool metadata,
-         * UI cards). One that starts being persisted fails the last check above and moves to a root.
+         * UI cards, the task report a client reads: its golden in `prompt-surface/mcp/` locks its
+         * names). One that starts being persisted fails the last check above and moves to a root.
          */
         val IN_MEMORY_ONLY =
             setOf(
                 "ports.SurfaceCapability",
                 "ports.SurfaceUnavailableReason",
+                "protocol.TaskReport.State",
+                "protocol.TaskReport.Stop",
+                "protocol.TaskReport.Waiting",
                 "tool.RiskClass",
                 "tool.StepState",
                 "tool.ToolGroup",

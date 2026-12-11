@@ -46,11 +46,17 @@ public class McpDispatcher(
     instructions: String,
     server: Implementation,
 ) {
-    private val names: Set<String> = tools.map { it.def.name }.toSet()
-    private val results = McpResults(server, instructions, tools)
+    /**
+     * What `tools/list` lists, in its order; a `tools/call` may name only these. A copy of the
+     * list the dispatcher was made with: changing that list later changes nothing here, so what
+     * the server checks ([dev.phoneagent.core.protocol.http.ToolServer]) is what is served.
+     */
+    internal val tools: List<McpTool> = tools.toList()
+    private val names: Set<String> = this.tools.map { it.def.name }.toSet()
+    private val results = McpResults(server, instructions, this.tools)
 
     init {
-        require(names.size == tools.size) { "tool names must be unique" }
+        require(names.size == this.tools.size) { "tool names must be unique" }
     }
 
     /** What to do with [post]. */

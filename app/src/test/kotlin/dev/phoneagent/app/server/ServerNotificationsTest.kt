@@ -62,7 +62,7 @@ class ServerNotificationsTest {
         store.save(ToolServerSettings(enabled = true, port = FAKE_PORT))
         store.pair(digestOf(TOKEN))
         val phone = FakeTask(id = TaskId("test-phone"))
-        val tasks = TaskController(taskScope) { phone.started }
+        val tasks = TaskController(taskScope) { _, _ -> phone.started }
         val hub =
             ToolServerHub(context, store, tasks, Dispatchers.Main.immediate, Dispatchers.Main.immediate, FakeParts())
         ToolServerHub.install(context, hub)

@@ -498,6 +498,118 @@
           "idempotentHint": false,
           "openWorldHint": true
         }
+      },
+      {
+        "name": "task_run",
+        "description": "把一件事交给手机上的 PhoneAgent 去做：它用手机上设置的模型，自己读屏、操作，做完给出最终回答。立即返回这个任务的报告（格式见 task_status），之后用 task_wait 等它、task_status 查它、task_cancel 停止它。手机上同时只能有一个任务，另有任务在做时会被拒绝。付款、发消息这类要确认的操作，由手机上的用户在手机上确认；unattended=true 时这些操作直接被拒绝。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "prompt": {
+              "type": "string",
+              "description": "要手机做的事，像对手机上的助手说话那样写清楚。",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "unattended": {
+              "type": "boolean",
+              "description": "true 表示手机旁边没有人：要确认的操作一律拒绝，不等确认。默认 false，按手机上的设置。"
+            },
+            "maxSteps": {
+              "type": "integer",
+              "description": "最多走几步（手机上的模型回复一次、做完它要的操作，算一步），到了就停下，turnEnd 是 LIMIT。比手机上的设置大时按手机上的设置；不填就按手机上的设置。",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": true
+        }
+      },
+      {
+        "name": "task_status",
+        "description": "返回任务现在的报告。state：running 在做；waiting_for_user 在等手机上的用户，waitingFor 说等什么（confirm 确认、question 回答问题、handoff 用户接手操作、unlock 解锁）；done 做完了；idle 没做完就停住了，看 turnEnd；stopped 被停止，stopCause 说为什么（user、shutdown、limit、error）。turnEnd 是最后一轮怎么结束的；answer 是最终回答，turnEnd 是 END_NOT_DONE 时是没做完的说明；steps、requests 是步数和手机上的模型请求数；startedAt、updatedAt 是毫秒时间戳。报告里没有屏幕内容，也没有每一步操作的结果。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "description": "task_run 返回的 taskId，或者 phone_* 工具结果 _meta 里的 dev.phoneagent/task。只认电脑开的、而且仍是手机上当前的任务：手机上的用户开了新任务以后，旧的就查不到了。",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "task_wait",
+        "description": "等任务不再运行：做完、停住、被停止，或者在等手机上的用户。timeoutMs 最多 60000，默认 30000；到时间还在运行就返回，这时 timedOut 是 true。返回任务的报告（格式见 task_status）。等待期间手机上的用户开了新任务时，旧任务就查不到了，返回的是查不到任务的错误，不是报告。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "description": "task_run 返回的 taskId，或者 phone_* 工具结果 _meta 里的 dev.phoneagent/task。只认电脑开的、而且仍是手机上当前的任务：手机上的用户开了新任务以后，旧的就查不到了。",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "description": "最多等多久（毫秒）。默认 30000。",
+              "minimum": 1000,
+              "maximum": 60000
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "task_cancel",
+        "description": "停止任务：在等确认的会撤回，正在做的操作可能已经生效。等它停下后返回报告（格式见 task_status）。电脑用 phone_* 工具操作手机的那个任务也能这样结束，服务不会暂停，之后的工具调用会开一个新任务。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "description": "task_run 返回的 taskId，或者 phone_* 工具结果 _meta 里的 dev.phoneagent/task。只认电脑开的、而且仍是手机上当前的任务：手机上的用户开了新任务以后，旧的就查不到了。",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false
+        }
       }
     ]
   }

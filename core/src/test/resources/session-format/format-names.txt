@@ -44,7 +44,7 @@ enum session.InboxQueue: NEXT_TURN, NEXT_STEP
 enum session.JudgmentOutcome: SHOWN, WITHHELD
 enum session.JudgmentPurpose: TOOL, FRAME_PRECHECK
 enum session.StepOutcome: COMPLETED, FAILED, CANCELLED
-enum session.StopCause: USER, SHUTDOWN, LIMIT, ERROR
+enum session.StopCause: USER, SHUTDOWN, LIMIT, ERROR, SERVER_CLOSED
 enum session.TurnEndReason: COMPLETED, END_NOT_DONE, MAX_TOKENS, PRE_STEP_REFUSED, LIMIT, STOPPED, FAILED
 enum session.UserMessageKind: USER, RUNTIME_CONTEXT, INJECTED
 enum tool.EndReason: IMPOSSIBLE, BLOCKED, USER_STOPPED, OTHER

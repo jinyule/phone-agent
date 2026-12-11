@@ -11,7 +11,6 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.protocol.ClientAnswer
 import dev.phoneagent.core.protocol.ClientCall
 import dev.phoneagent.core.protocol.ClientLaunch
-import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.ClientTexts
 import dev.phoneagent.core.protocol.ContentBlock
@@ -44,6 +43,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -81,7 +81,7 @@ class ServerClosingTest {
     /** The app's launcher with [observe] the only tool, allowed, and its log in memory. */
     private inner class Parts :
         FakeParts({ app ->
-            ClientLauncher { model -> app.launch(model)?.let(::held)?.also { launched += it } }
+            app.changed { launch -> held(launch).also { launched += it } }
         }) {
         /** For each start, whether the slot was served its tasks as it started listening. */
         val servedAtListen = mutableListOf<Boolean>()
@@ -176,12 +176,13 @@ class ServerClosingTest {
         var letGo = false
         val lettingGo =
             object : SharedTaskSlot by slot {
-                override fun serve(tasks: ExternalTasks?) {
+                override fun serve(tasks: ExternalTasks?): Job? {
                     slot.serve(tasks)
                     if (tasks == null && !letGo) {
                         letGo = true
                         again()
                     }
+                    return null
                 }
             }
         val lane = StandardTestDispatcher(testScheduler)
@@ -389,6 +390,26 @@ class ServerClosingTest {
                 assertTrue("answered as its server closed", answer.isCompleted)
                 assertEquals(texts.notRun, answer.await().text())
                 assertEquals("the queued call never ran", 1, observed)
+            } finally {
+                release.complete(Unit)
+                serving.cancelAndJoin()
+            }
+        }
+
+    @Test
+    fun turnedOffWithATaskThatDoesNotEndInTimeTheSlotIsServedNothingAllTheSame() =
+        runTest(timeout = 20.seconds) {
+            val serving = serving()
+            try {
+                runCurrent()
+                holding(served())
+                store.save(ToolServerSettings(enabled = false))
+                runCurrent()
+                assertNotNull("served while its task ends", slot.served)
+                advanceTimeBy(SHUTDOWN_MS + 1)
+                runCurrent()
+                assertFalse("closed", hub.settling.value)
+                assertNull("the task left behind, the slot is served nothing", slot.served)
             } finally {
                 release.complete(Unit)
                 serving.cancelAndJoin()

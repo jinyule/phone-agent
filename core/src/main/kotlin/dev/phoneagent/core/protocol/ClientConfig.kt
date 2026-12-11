@@ -13,6 +13,8 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property maxSteps calls one task runs before it ends with `LIMIT`, 1–1000 (its `maxStepsPerTurn`).
  * @property waitForUserMs how long a confirmation or a handoff of the task waits for the user on the
  *   phone, 10 seconds to 15 minutes (shorter than in the app: clients time their requests out).
+ * @property maxWaitMs the longest `task_wait` (`TaskTools`), 1 second to 5 minutes: the `maximum` of
+ *   its `timeoutMs`, which defaults to the shorter of this and [TaskTools.DEFAULT_WAIT_MS].
  */
 public data class ClientConfig(
     val vision: Boolean = true,
@@ -20,6 +22,7 @@ public data class ClientConfig(
     val queueLimit: Int = DEFAULT_QUEUE_LIMIT,
     val maxSteps: Int = DEFAULT_MAX_STEPS,
     val waitForUserMs: Long = DEFAULT_WAIT_FOR_USER_MS,
+    val maxWaitMs: Long = DEFAULT_MAX_WAIT_MS,
 ) {
     init {
         require(idleMs in MIN_IDLE_MS..MAX_IDLE_MS) { "idleMs must be in $MIN_IDLE_MS..$MAX_IDLE_MS, got $idleMs" }
@@ -27,6 +30,9 @@ public data class ClientConfig(
         require(maxSteps in 1..MAX_STEPS) { "maxSteps must be in 1..$MAX_STEPS, got $maxSteps" }
         require(waitForUserMs in MIN_WAIT_MS..MAX_WAIT_MS) {
             "waitForUserMs must be in $MIN_WAIT_MS..$MAX_WAIT_MS, got $waitForUserMs"
+        }
+        require(maxWaitMs in TaskTools.MIN_WAIT_MS..MAX_TASK_WAIT_MS) {
+            "maxWaitMs must be in ${TaskTools.MIN_WAIT_MS}..$MAX_TASK_WAIT_MS, got $maxWaitMs"
         }
     }
 
@@ -47,6 +53,9 @@ public data class ClientConfig(
 
         /** Five minutes for the user on the phone. */
         public const val DEFAULT_WAIT_FOR_USER_MS: Long = 5 * MINUTE_MS
+
+        /** A `task_wait` waits a minute at most. */
+        public const val DEFAULT_MAX_WAIT_MS: Long = MINUTE_MS
     }
 }
 
@@ -57,3 +66,4 @@ private const val MAX_QUEUE_LIMIT = 16
 private const val MAX_STEPS = 1000
 private const val MIN_WAIT_MS = 10_000L
 private const val MAX_WAIT_MS = 15 * MINUTE_MS
+private const val MAX_TASK_WAIT_MS = 5 * MINUTE_MS

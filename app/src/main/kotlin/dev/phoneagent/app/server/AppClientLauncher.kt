@@ -32,7 +32,8 @@ import java.util.UUID
  *   for each task, so a change applies to the next one).
  *
  * A task opens only once it has taken the phone's task slot from [slot]; until then nothing of it
- * is on disk.
+ * is on disk. Taking the slot is the last step of [launch], so one that took it either opens or is
+ * withdrawn ([withdraw]), which gives the slot back.
  */
 internal class AppClientLauncher(
     private val context: Context,
@@ -62,7 +63,21 @@ internal class AppClientLauncher(
                 device.apps,
                 client,
             )
-        if (!slot.claimForClient(setup.taskId, ComputerSession(setup))) return null
-        return ClientLaunch(setup, session.id, TaskStarted(level, unattended()))
+        val settings = TaskStarted(level, unattended())
+        var answered = false
+        try {
+            val taken = slot.claimForClient(setup.taskId, ComputerSession(setup))
+            answered = true
+            if (!taken) return null
+        } finally {
+            // Cut short (cancelled) once the slot may be taken: given back, as nothing opens.
+            if (!answered) slot.withdraw(setup.taskId)
+        }
+        return ClientLaunch(setup, session.id, settings)
+    }
+
+    /** Gives the slot back ([TaskSlot.withdraw]) for the task [launch] built, which did not open. */
+    override fun withdraw(launch: ClientLaunch) {
+        slot.withdraw(launch.setup.taskId)
     }
 }

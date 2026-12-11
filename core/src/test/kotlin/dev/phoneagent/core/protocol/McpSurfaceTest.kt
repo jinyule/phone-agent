@@ -19,6 +19,9 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -26,13 +29,15 @@ import org.junit.jupiter.api.Test
 /**
  * The MCP surface a model on the computer reads (prompt-surface/mcp/, see [Golden]): the
  * instructions, the tool list in both eras, and what the server answers to typical and malformed
- * requests. The tools and the instructions are the ones the product's assembly gives the server.
+ * requests. The tools and the instructions are the ones the product's assembly gives the server,
+ * then the task-level tools (one `/mcp` serves both).
  */
 class McpSurfaceTest {
     private val client = assembleClient(ProductConfig(setOf("dev.phoneagent"), setOf("PhoneAgent")))
     private val exposed = client.listed
     private val instructions = client.instructions
-    private val dispatcher = McpDispatcher(exposed, instructions, Implementation("phoneagent", "test"))
+    private val dispatcher =
+        McpDispatcher(exposed + TaskTools.listed(ClientConfig()), instructions, Implementation("phoneagent", "test"))
 
     @OptIn(ExperimentalSerializationApi::class)
     private val pretty =
@@ -59,6 +64,25 @@ class McpSurfaceTest {
             ),
             exposed.map { it.def.name },
         )
+    }
+
+    @Test
+    fun `the tool list is the exposed tools, then the task-level tools`() {
+        val outcome = dispatcher.handle(McpPost("2025-11-25", null, null, McpExchanges.body("tools/list", null)))
+        val names =
+            Json
+                .parseToJsonElement((outcome as McpOutcome.Reply).body)
+                .jsonObject
+                .getValue("result")
+                .jsonObject
+                .getValue("tools")
+                .jsonArray
+                .map {
+                    it.jsonObject
+                        .getValue("name")
+                        .jsonPrimitive.content
+                }
+        assertEquals(exposed.map { it.def.name } + listOf("task_run", "task_status", "task_wait", "task_cancel"), names)
     }
 
     @Test

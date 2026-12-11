@@ -11,13 +11,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
 
+/** A fixed refusal as the audit file names it: by [key], never by its text. */
+internal interface AuditKey {
+    /** The name in the audit file's `text` field. */
+    val key: String
+}
+
 /**
  * A fixed text a call the phone did not run is answered with, by its [key] in the audit file: the
  * name of its [ClientTexts] field.
  */
 internal enum class RefusalText(
-    val key: String,
-) {
+    override val key: String,
+) : AuditKey {
     QUEUE_FULL("queueFull"),
     PAUSED("paused"),
     NOT_RUN("notRun"),
@@ -39,9 +45,9 @@ internal enum class RefusalText(
  * storage (ADR 2026-11-13-toolserver §2), apart from any session log: [refused] appends a line
  * before the answer is sent, and an answer whose line could not be written is not sent. A line is
  * a JSON object: `time` (epoch ms), `id` (the request's JSON-RPC id), `tool`, `text` (the
- * [RefusalText.key], never the text) and `taskId` (`null` with no task); never the call's
- * arguments, which may hold what was to be typed. Like the session log, the file stays on the
- * phone (AGENTS.md §6).
+ * [AuditKey.key] of a [RefusalText] or a task-level refusal, never the text) and `taskId` (`null`
+ * with no task); never the call's arguments, which may hold what was to be typed. Like the
+ * session log, the file stays on the phone (AGENTS.md §6).
  *
  * One audit open at a time per storage: whoever owns [storage] creates it, gives it to the
  * [ClientTasks] on that storage, and closes it before creating the next (the app's server creates
@@ -76,7 +82,7 @@ public class McpAudit(
      */
     internal suspend fun refused(
         call: McpOutcome.Call,
-        text: RefusalText,
+        text: AuditKey,
         task: TaskId?,
     ): Boolean {
         val line =

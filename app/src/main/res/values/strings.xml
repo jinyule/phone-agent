@@ -165,10 +165,12 @@
     <string name="stopped_shutdown">Stopped because the app was closed. Send a message to continue.</string>
     <string name="stopped_limit">Stopped at a limit. Send a message to continue.</string>
     <string name="stopped_error">Stopped by an error. Send a message to continue.</string>
+    <string name="stopped_server_closed">Stopped because the computer\'s connection was closed. Send a message to continue.</string>
     <string name="stopped_user_short">Stopped.</string>
     <string name="stopped_shutdown_short">Stopped because the app was closed.</string>
     <string name="stopped_limit_short">Stopped at a limit.</string>
     <string name="stopped_error_short">Stopped by an error.</string>
+    <string name="stopped_server_closed_short">Stopped because the computer\'s connection was closed.</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">In progress</string>
@@ -297,6 +299,8 @@
     <string name="toolserver_turn_off">Turn off</string>
     <string name="toolserver_allow">Allow again</string>
     <string name="toolserver_pause">Pause</string>
+    <string name="toolserver_stop_task">Stop</string>
+    <string name="toolserver_task_stopping">Stopping the computer\'s task</string>
     <string name="computer_title">Let a computer operate this phone</string>
     <string name="computer_risk">While this is on and a computer is paired, an MCP client on that computer can run tasks on this phone: open apps, tap, type and read the screen, as the chat does. It reaches the phone over USB debugging (adb forward) and needs the paired token. Pair only a computer you control, and turn this off when you are done.</string>
     <string name="computer_loading">Reading the computer settings…</string>

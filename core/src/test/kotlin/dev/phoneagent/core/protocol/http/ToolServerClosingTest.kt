@@ -220,6 +220,38 @@ class ToolServerClosingTest {
             assertTrue(closed.isCompleted, "over: its scope cancelled all the same")
         }
 
+    @Test
+    fun `a server whose socket fails to close otherwise than by IO is closed all the same`() =
+        runTest(timeout = 10.seconds) {
+            val listening =
+                object : ServerSocket() {
+                    override fun getLocalSocketAddress(): SocketAddress =
+                        InetSocketAddress(InetAddress.getLoopbackAddress(), ToolServerConfig.DEFAULT_PORT)
+
+                    // Open, a failed accept is waited out on virtual time; closed, accepting ends.
+                    override fun accept(): Socket = throw IOException("test-accept-failed")
+
+                    override fun close() {
+                        super.close()
+                        throw CloseFailure()
+                    }
+                }
+            val lane = StandardTestDispatcher(testScheduler)
+            val rig = HttpRig(this, ClientRig(this))
+            val host = ToolServer.Host(rig.time, lane, ToolServerEvents()) { listening }
+            val server = ToolServer(rig.config, rig.tokens, rig.dispatcher, rig.client.tasks, host)
+            server.start(CoroutineScope(lane + SupervisorJob(backgroundScope.coroutineContext.job)))
+            runCurrent()
+            val failed = runCatching { server.close() }.exceptionOrNull()
+            assertTrue(failed is CloseFailure, "not an IOException: thrown, not hidden ($failed)")
+            val closed = async { server.awaitClosed() }
+            runCurrent()
+            assertTrue(closed.isCompleted, "over: its scope cancelled all the same")
+        }
+
+    /** A failure closing a socket that is no [IOException]. */
+    private class CloseFailure : RuntimeException("test-close-failed")
+
     /** A client socket whose input cannot be had. */
     private class BrokenSocket : Socket() {
         override fun getInputStream(): InputStream = throw IOException("test-reset")

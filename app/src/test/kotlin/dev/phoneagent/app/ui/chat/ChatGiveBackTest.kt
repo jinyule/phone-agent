@@ -66,7 +66,7 @@ class ChatGiveBackTest {
     private var asking = false
     private val ask = StartAsk(StartTopic.MAIN_DISPLAY, listOf(StartOption.CONTINUE, StartOption.CANCEL))
     private val tasks =
-        TaskController(scope, questions) {
+        TaskController(scope, questions) { _, _ ->
             if (asking && questions.ask(ask) == StartOption.CANCEL) throw StartCancelledException()
             task.started
         }
@@ -230,7 +230,7 @@ class ChatGiveBackTest {
         val runs = FakeTask()
         val own = Executors.newSingleThreadExecutor()
         val ownScope = CoroutineScope(own.asCoroutineDispatcher() + Job())
-        val controller = TaskController(ownScope) { runs.started }
+        val controller = TaskController(ownScope) { _, _ -> runs.started }
         val reader = Executors.newSingleThreadExecutor()
         try {
             own.submit { controller.send("open settings") }.get(HANG_MS, TimeUnit.MILLISECONDS)

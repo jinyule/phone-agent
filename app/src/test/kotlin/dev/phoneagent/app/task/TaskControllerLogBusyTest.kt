@@ -57,7 +57,7 @@ class TaskControllerLogBusyTest {
 
     /** A controller whose one task logs into [files], every run of it through one [AppTaskSession]. */
     private fun TestScope.controller(model: FakeChatModel): TaskController =
-        TaskController(backgroundScope) { scope ->
+        TaskController(backgroundScope) { scope, _ ->
             val setup =
                 AgentSetup(
                     TaskId("t1"),

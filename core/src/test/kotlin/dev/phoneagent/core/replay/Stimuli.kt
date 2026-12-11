@@ -201,7 +201,7 @@ object UserScript {
         after: Long,
     ): Stimulus? =
         when (cause) {
-            StopCause.USER, StopCause.LIMIT -> Stimulus.Stop(cause, after)
+            StopCause.USER, StopCause.LIMIT, StopCause.SERVER_CLOSED -> Stimulus.Stop(cause, after)
 
             StopCause.SHUTDOWN -> Stimulus.Shutdown(after)
 

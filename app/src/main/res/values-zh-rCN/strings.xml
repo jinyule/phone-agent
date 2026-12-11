@@ -163,10 +163,12 @@
     <string name="stopped_shutdown">应用被关闭，任务已停止。发消息可以接着做。</string>
     <string name="stopped_limit">达到上限，任务已停止。发消息可以接着做。</string>
     <string name="stopped_error">出错，任务已停止。发消息可以接着做。</string>
+    <string name="stopped_server_closed">电脑的连接已关闭，任务已停止。发消息可以接着做。</string>
     <string name="stopped_user_short">已停止。</string>
     <string name="stopped_shutdown_short">应用被关闭，任务已停止。</string>
     <string name="stopped_limit_short">达到上限，任务已停止。</string>
     <string name="stopped_error_short">出错，任务已停止。</string>
+    <string name="stopped_server_closed_short">电脑的连接已关闭，任务已停止。</string>
 
     <!-- Chat: steps. UNKNOWN is never a failure: the step may have taken effect. -->
     <string name="step_running">进行中</string>
@@ -295,6 +297,8 @@
     <string name="toolserver_turn_off">关闭</string>
     <string name="toolserver_allow">允许继续</string>
     <string name="toolserver_pause">暂停</string>
+    <string name="toolserver_stop_task">停止</string>
+    <string name="toolserver_task_stopping">正在停止电脑的任务</string>
     <string name="computer_title">让电脑操作这台手机</string>
     <string name="computer_risk">打开以后，只要配对了电脑，那台电脑上的 MCP 客户端就能在这台手机上运行任务：打开应用、点按、输入、读取屏幕，和对话里的任务一样。它通过 USB 调试（adb forward）连到手机，并且要用配对的令牌。只配对你自己控制的电脑，用完就关掉。</string>
     <string name="computer_loading">正在读取电脑连接的设置…</string>

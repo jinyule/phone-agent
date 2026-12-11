@@ -76,7 +76,12 @@ internal fun productConfig(context: Context): ProductConfig {
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
  *   analyzer and its config's policy tuning, each screen call under its display's lease in
  *   [leases] (the process's, [SurfaceLeases]);
- * - the task at [level], attended; its session directory is made here, by the first run.
+ * - the task at [level], attended unless the options say otherwise, its turns at most as long as
+ *   the options say and never longer than the product's limit; its session directory is made
+ *   here, by the first run.
+ *
+ * A start the options say is not [TaskOptions.planned] skips the steps: it runs on the main
+ * display, as not chosen for want of an agent display, and asks nothing.
  *
  * The planner runs no task on an agent display yet: every task runs on the main display, and is
  * not told that as a fallback. Runtimes run on [work], under the scope they are given. Blocking
@@ -98,15 +103,19 @@ internal class AppTaskLauncher(
     private val adapters = ModelAdapters(services.credentials)
     private val storage = lazy { sessionStorage(context) }
 
-    override suspend fun start(scope: CoroutineScope): StartedTask {
-        val (roles, retries) = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
+    override suspend fun start(
+        scope: CoroutineScope,
+        options: TaskOptions,
+    ): StartedTask {
+        val models = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
         val task = TaskId(UUID.randomUUID().toString())
+        if (!options.planned) return startOn(SurfacePlan.Main(reason = null), task, models, scope, options)
         steps.prepare()
         val plan = steps.planner.plan(task)
         return plan.releasedUnlessDone {
             steps.checks.forEach { asked(it, plan) }
             steps.questions.ensureGoing()
-            startOn(plan, task, roles, retries, scope)
+            startOn(plan, task, models, scope, options)
         }
     }
 
@@ -127,16 +136,18 @@ internal class AppTaskLauncher(
     }
 
     /**
-     * Starts [task] where [plan] puts it, with the main model of [roles] retrying a failed request
-     * [retries] times (`null`: the product's default), its runtime in [scope].
+     * Starts [task] where [plan] puts it, with the main model of the roles in [models] retrying a
+     * failed request as many times as their count says (`null`: the product's default), its runtime
+     * in [scope], opened as [options] say.
      */
     private suspend fun startOn(
         plan: SurfacePlan,
         task: TaskId,
-        roles: RoleModels,
-        retries: Int?,
+        models: Pair<RoleModels, Int?>,
         scope: CoroutineScope,
+        options: TaskOptions,
     ): StartedTask {
+        val (roles, retries) = models
         val session = NewSession.of(withContext(io) { storage.value })
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
         val config = taskConfig(retries)
@@ -144,8 +155,11 @@ internal class AppTaskLauncher(
         // The port judges swipes by the tuning the assembly's policy has.
         val device = TaskDevice.of(context, plan, task, assembly.analyzer, config.tuning, leases)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
-        val started = AppTaskSession(setup, work, plan)
-        return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))
+        val limit = setup.config.maxStepsPerTurn
+        val maxSteps = options.maxSteps?.coerceAtMost(limit) ?: limit
+        val limited = setup.copy(config = setup.config.copy(maxStepsPerTurn = maxSteps))
+        val started = AppTaskSession(limited, work, plan)
+        return StartedTask(started, started.start(session.id, TaskStarted(level, options.unattended), scope))
     }
 
     /** [productConfig], with [retries] when a debug build overrides them. */
@@ -205,7 +219,7 @@ internal fun sessionBlobs(files: SessionFiles): BlobSource =
  * keep counting up within the task. [close] gives back what the plan holds.
  */
 internal class AppTaskSession(
-    /** What every run of the task runs with. */
+    /** What every run of the task runs with, its limits among them. */
     val setup: AgentSetup,
     private val work: CoroutineDispatcher,
     override val plan: SurfacePlan,

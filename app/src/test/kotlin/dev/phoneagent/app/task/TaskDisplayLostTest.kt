@@ -25,7 +25,7 @@ class TaskDisplayLostTest {
     private val made = mutableListOf<FakeTask>()
 
     private fun TestScope.controller(): TaskController =
-        TaskController(backgroundScope) {
+        TaskController(backgroundScope) { _, _ ->
             FakeTask().also(made::add).started
         }
 

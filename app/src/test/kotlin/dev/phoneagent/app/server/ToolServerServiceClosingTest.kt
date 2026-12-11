@@ -14,7 +14,6 @@ import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.policy.PolicyEngine
 import dev.phoneagent.core.policy.Verdict
 import dev.phoneagent.core.ports.StoragePath
-import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.testing.FakeTool
@@ -25,6 +24,7 @@ import dev.phoneagent.core.tool.ToolResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -63,33 +63,31 @@ class ToolServerServiceClosingTest {
 
     private val parts =
         object : FakeParts({ app ->
-            ClientLauncher { model ->
-                app.launch(model)?.let { launch ->
-                    launch.copy(
-                        setup =
-                            launch.setup.copy(
-                                files = SessionFiles(InMemoryStoragePort(), StoragePath("test-run")),
-                                plan = launch.setup.plan.copy(tools = listOf(observe.def)),
-                                registry = ToolRegistry(listOf(observe), ToolGroup.entries),
-                                policy = PolicyEngine { _, _, _ -> Verdict.Allow },
-                                rules = null,
-                            ),
-                    )
-                }
+            app.changed { launch ->
+                launch.copy(
+                    setup =
+                        launch.setup.copy(
+                            files = SessionFiles(InMemoryStoragePort(), StoragePath("test-run")),
+                            plan = launch.setup.plan.copy(tools = listOf(observe.def)),
+                            registry = ToolRegistry(listOf(observe), ToolGroup.entries),
+                            policy = PolicyEngine { _, _, _ -> Verdict.Allow },
+                            rules = null,
+                        ),
+                )
             }
         }) {
             override suspend fun closed(server: ToolServer) = connections.await()
         }
     private val taskScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val tasks = TaskController(taskScope) { FakeTask(id = TaskId("test-phone")).started }
+    private val tasks = TaskController(taskScope) { _, _ -> FakeTask(id = TaskId("test-phone")).started }
     private var served: ServerTasks? = null
 
     /** The controller, keeping what it is served to hand. */
     private val slot =
         object : SharedTaskSlot by tasks {
-            override fun serve(tasks: ExternalTasks?) {
+            override fun serve(tasks: ExternalTasks?): Job? {
                 served = tasks as? ServerTasks
-                this@ToolServerServiceClosingTest.tasks.serve(tasks)
+                return this@ToolServerServiceClosingTest.tasks.serve(tasks)
             }
         }
     private val hub = ToolServerHub(context, store, slot, Dispatchers.Main.immediate, Dispatchers.Main.immediate, parts)

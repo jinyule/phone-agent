@@ -2,9 +2,14 @@ package dev.phoneagent.app.server
 
 import android.os.Looper
 import dev.phoneagent.app.task.ExternalTasks
+import dev.phoneagent.app.task.RunStart
 import dev.phoneagent.app.task.SharedTaskSlot
+import dev.phoneagent.app.task.TaskOptions
 import dev.phoneagent.app.task.TaskSession
+import dev.phoneagent.app.task.TrackedTask
 import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ChatModel
+import dev.phoneagent.core.protocol.ClientLaunch
 import dev.phoneagent.core.protocol.ClientLauncher
 import dev.phoneagent.core.protocol.JsonRpcId
 import dev.phoneagent.core.protocol.McpOutcome
@@ -29,6 +34,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -151,7 +157,11 @@ internal fun closedByServer(socket: Socket): Boolean =
         reset.message.orEmpty().contains("reset", ignoreCase = true)
     }
 
-/** A task slot that a computer's task takes only when [claims] says, and that records what it is served. */
+/**
+ * A task slot that a computer's tool task takes only when [claims] says, and that records what it
+ * is served and the tasks the computer asks for; those get [start], and [find] gives [tracked] for
+ * its id.
+ */
 internal class RecordingSlot : SharedTaskSlot {
     @Volatile
     var served: ExternalTasks? = null
@@ -160,14 +170,34 @@ internal class RecordingSlot : SharedTaskSlot {
     @Volatile
     var claims: Boolean = false
 
+    @Volatile
+    var start: RunStart = RunStart.Busy
+
+    @Volatile
+    var tracked: TrackedTask? = null
+
+    /** The tasks the computer asked for, each command with its options. */
+    val runs: MutableList<Pair<String, TaskOptions>> = CopyOnWriteArrayList()
+
     override suspend fun claimForClient(
         task: TaskId,
         shown: TaskSession,
     ): Boolean = claims
 
-    override fun serve(tasks: ExternalTasks?) {
+    override fun serve(tasks: ExternalTasks?): Job? {
         served = tasks
+        return null
     }
+
+    override suspend fun run(
+        command: String,
+        options: TaskOptions,
+    ): RunStart {
+        runs += command to options
+        return start
+    }
+
+    override fun find(id: TaskId): TrackedTask? = tracked?.takeIf { it.id == id }
 }
 
 private const val DEADLINE_NS = 10_000_000_000L
@@ -200,6 +230,31 @@ internal open class FakeParts(
     }
 
     override fun close(server: ToolServer) = Unit
+}
+
+/** The closing's lock as a test sees it: the timeouts it was held for, and whether it is. */
+internal class RecordedAwake : KeepAwake {
+    val holds = mutableListOf<Long>()
+    var held = false
+
+    override fun hold(timeoutMs: Long) {
+        holds += timeoutMs
+        held = true
+    }
+
+    override fun release() {
+        held = false
+    }
+}
+
+/** This launcher, each task it builds changed by [change]; what is given back goes to it. */
+internal fun AppClientLauncher.changed(change: (ClientLaunch) -> ClientLaunch): ClientLauncher {
+    val app = this
+    return object : ClientLauncher {
+        override suspend fun launch(model: ChatModel): ClientLaunch? = app.launch(model)?.let(change)
+
+        override fun withdraw(launch: ClientLaunch) = app.withdraw(launch)
+    }
 }
 
 /** A modern `tools/call` of `phone_observe` as request [id]. */

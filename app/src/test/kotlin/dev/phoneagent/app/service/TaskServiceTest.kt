@@ -52,7 +52,8 @@ import org.robolectric.shadows.ShadowPowerManager
 class TaskServiceTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val task = FakeTask()
-    private val tasks = TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { task.started }
+    private val tasks =
+        TaskController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { _, _ -> task.started }
 
     @Before
     fun install() {

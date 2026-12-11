@@ -35,7 +35,7 @@ class ChatComposerTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val task = FakeTask()
     private val scope = CoroutineScope(StandardTestDispatcher() + Job())
-    private val chat = ChatViewModel(TaskController(scope) { task.started }) {}
+    private val chat = ChatViewModel(TaskController(scope) { _, _ -> task.started }) {}
     private val view = mutableStateOf(TaskView())
 
     @After
@@ -76,5 +76,25 @@ class ChatComposerTest {
         compose.waitForIdle()
         said(R.string.chat_computer_hint).assertExists()
         said(R.string.chat_answer_hint).assertDoesNotExist()
+    }
+
+    @Test
+    fun aTaskTheComputerStartedTakesAnswersHereButACommandStopsIt() {
+        val prompt = PromptId("prompt-1")
+        val asking =
+            ChatState(
+                prompts = mapOf(prompt to PendingPrompt.Ask(prompt, Question("which?"))),
+                phase = Phase.Waiting(WaitReason.USER, prompt),
+            )
+        compose.setContent { ChatScreen(view.value, chat, onModels = {}) }
+        view.value = TaskView(origin = TaskOrigin.RUN)
+        compose.waitForIdle()
+        said(R.string.chat_computer_hint).assertExists()
+        said(R.string.chat_input_hint).assertDoesNotExist()
+
+        view.value = TaskView(chat = asking, origin = TaskOrigin.RUN)
+        compose.waitForIdle()
+        said(R.string.chat_answer_hint).assertExists()
+        said(R.string.chat_computer_hint).assertDoesNotExist()
     }
 }

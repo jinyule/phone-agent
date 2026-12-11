@@ -51,6 +51,7 @@ internal fun stopText(
             StopCause.SHUTDOWN -> R.string.stopped_shutdown
             StopCause.LIMIT -> R.string.stopped_limit
             StopCause.ERROR -> R.string.stopped_error
+            StopCause.SERVER_CLOSED -> R.string.stopped_server_closed
         }
     } else {
         when (cause) {
@@ -58,6 +59,7 @@ internal fun stopText(
             StopCause.SHUTDOWN -> R.string.stopped_shutdown_short
             StopCause.LIMIT -> R.string.stopped_limit_short
             StopCause.ERROR -> R.string.stopped_error_short
+            StopCause.SERVER_CLOSED -> R.string.stopped_server_closed_short
         }
     }
 

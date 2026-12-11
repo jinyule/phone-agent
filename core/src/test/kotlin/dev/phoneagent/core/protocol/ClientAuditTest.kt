@@ -39,7 +39,7 @@ class ClientAuditTest {
 
     /** Tasks on [audit] that open none: every call here is refused. */
     private fun TestScope.owner(audit: McpAudit) =
-        ClientTasks(ClientLauncher { error("no task opens while paused or closed") }, backgroundScope, audit)
+        ClientTasks(launchingNothing("no task opens while paused or closed"), backgroundScope, audit)
 
     /** A WRITE tool `phone_tap`, held at [gate]. */
     private fun taps(gate: CompletableDeferred<Unit> = CompletableDeferred(Unit)) =

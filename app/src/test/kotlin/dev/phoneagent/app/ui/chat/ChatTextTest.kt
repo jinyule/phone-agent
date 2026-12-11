@@ -9,6 +9,7 @@ import dev.phoneagent.app.task.PRODUCT_TOOLS
 import dev.phoneagent.core.ids.ToolCallId
 import dev.phoneagent.core.ports.HandoffResult
 import dev.phoneagent.core.ports.Money
+import dev.phoneagent.core.session.StopCause
 import dev.phoneagent.core.tool.StepCard
 import dev.phoneagent.core.tool.StepDetail
 import dev.phoneagent.core.tool.StepState
@@ -140,6 +141,17 @@ class ChatTextTest {
             R.string.step_succeeded,
             stepStateText(ChatEntry.Step(ToolCallId("c"), "x", status = ToolStatus.OK)),
         )
+    }
+
+    @Test
+    fun everyStopHasItsOwnWordsTheServerClosingIncluded() {
+        val texts = StopCause.entries.map { stopText(it) }
+        assertEquals("each its own", texts.size, texts.toSet().size)
+        assertEquals(R.string.stopped_server_closed, stopText(StopCause.SERVER_CLOSED))
+        assertEquals(R.string.stopped_shutdown, stopText(StopCause.SHUTDOWN))
+        val short = StopCause.entries.map { stopText(it, continues = false) }
+        assertEquals("each its own, also short", short.size + texts.size, (short + texts).toSet().size)
+        assertEquals(R.string.stopped_server_closed_short, stopText(StopCause.SERVER_CLOSED, continues = false))
     }
 
     @Test

@@ -9,6 +9,7 @@ import dev.phoneagent.core.protocol.ClientTasks
 import dev.phoneagent.core.protocol.Implementation
 import dev.phoneagent.core.protocol.McpAudit
 import dev.phoneagent.core.protocol.McpDispatcher
+import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.protocol.http.TokenVerifier
 import dev.phoneagent.core.protocol.http.ToolServer
 import dev.phoneagent.core.protocol.http.ToolServerEvents
@@ -42,9 +43,11 @@ import java.net.InetSocketAddress
  * runs (in its foreground service, [ToolServerService]):
  * - it listens while the settings are on and valid and a computer is paired, on their port;
  * - a change of the port, of screenshots or of the pairing starts it anew: every connection is
- *   dropped and the computer's task ends as a shutdown; [state] is [ServerState.Starting] until it
- *   listens again. The confirmation setting needs no restart:
- *   each computer's task reads it as it opens ([AppClientLauncher]);
+ *   dropped, the computer's tool task ends as a shutdown and a task it started with `task_run`
+ *   that still works stops ([SharedTaskSlot.serve]), so pairing another computer stops the task the
+ *   first one started; [state] is [ServerState.Starting] until it listens again. The confirmation
+ *   setting needs no restart:
+ *   each computer's task reads it as it opens ([AppClientLauncher]), each `task_run` as it comes;
  * - the old pairing's token is refused from the moment a new pairing, an unpairing or the setting
  *   turned off is saved, before the server is closed or started anew ([verifierFor]);
  * - each start has its own audit in `filesDir` (the one before is closed first, so there is one
@@ -53,15 +56,23 @@ import java.net.InetSocketAddress
  * - closing a start: [state] says at once what the store asks for now ([ServerState.Starting]
  *   only to start anew). The tasks are closed before the server, so the calls queued are answered
  *   while the audit is open, and the calls its connections give up as they drop are a shutdown's.
- *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the task to end, and only
- *   then stops serving the slot and closes the audit; the next start comes after. A task that does
- *   not end in time is left behind: nothing queued in it runs, and until its run has stopped the
- *   slot is not taken by a computer's task and a command on the phone waits for it.
+ *   Then it waits, up to [SHUTDOWN_MS] in all, for the connections and the tool task to end, then
+ *   stops serving the slot and, in the same time, for the stop that asks of a task the computer
+ *   started ([SharedTaskSlot.serve]); only then does it close the audit, and the next start comes
+ *   after. A task that does not end in time is left behind: nothing queued in it runs, and until
+ *   its run has stopped the slot is not taken by a computer's task and a command on the phone
+ *   waits for it. Should closing fail (the server's close throwing, say), the slot is still let
+ *   go, the audit closed and the start's work ended before the failure goes on. A closing holds a
+ *   wake lock of its own, for [SHUTDOWN_MS] at most, let go once it is over: when the service goes
+ *   away, its own lock goes with it, and the stops are still waited for in the background.
  * - once a start has closed, the store is read afresh: what is started and told next is what it
  *   says then, whatever was saved while the start closed.
  *
  * The computer's tasks share the phone's task slot with [slot]: they take it through the launcher,
- * and are [served][SharedTaskSlot.serve] while the server listens.
+ * and are [served][SharedTaskSlot.serve] while the server listens. The same server answers the
+ * task-level tools, listed after the phone's tools, from the tasks in that slot ([AppPhoneTasks]):
+ * `task_run` starts one there, unattended when the computer asks for it or the confirmation
+ * setting says to refuse.
  *
  * [state] says what the server does; [counts] how many connections it turned away (503) or dropped
  * unanswered, and how many accepts failed, since the process started.
@@ -79,8 +90,11 @@ internal class ToolServerHub(
     private val serveLock = Mutex()
     private val counted = MutableStateFlow(ServerCounts())
 
+    /** Held while a start closes, so the closing (the stops it waits for) is not put to sleep. */
+    private val awake = parts.closingAwake(context)
+
     @Volatile
-    private var tasks: ClientTasks? = null
+    private var tasks: ServerTasks? = null
 
     @Volatile
     private var bound: Int? = null
@@ -141,7 +155,8 @@ internal class ToolServerHub(
 
     /**
      * The user on the phone pauses the computer's calls ([ClientTasks.pause]) until allowing them
-     * again; nothing while the server does not listen.
+     * again; nothing while the server does not listen. The pause is asked for, as the phone's task
+     * slot reads it ([ServerTasks.pauseRequests]), before this first suspends.
      */
     suspend fun pause() {
         tasks?.pause()
@@ -201,27 +216,35 @@ internal class ToolServerHub(
         val settings = plan.settings
         val work = CoroutineScope(SupervisorJob() + io + FAILURES)
         val audit = McpAudit(FileStoragePort(context.filesDir.toPath(), io))
-        val launcher =
-            AppClientLauncher(context, settings.client(), slot, unattended = { unattendedIn(store.state.value) })
+        val unattended = { unattendedIn(store.state.value) }
+        val launcher = AppClientLauncher(context, settings.client(), slot, unattended)
         val running = ClientTasks(parts.launcher(launcher), work, audit, settings.client())
         val assembly = launcher.assembly
-        val dispatcher = McpDispatcher(assembly.listed, assembly.instructions, implementation(context))
+        val listed = assembly.listed + TaskTools.listed(settings.client())
+        val dispatcher = McpDispatcher(listed, assembly.instructions, implementation(context))
         val tokens = verifierFor(store, plan.pairing)
-        val server = ToolServer(settings.server(), tokens, dispatcher, running, events = events)
+        val phoneTasks = AppPhoneTasks(slot, unattended)
+        val server =
+            ToolServer(settings.server(), tokens, dispatcher, running, events = events, phoneTasks = phoneTasks)
         val served = ServerTasks(running)
         try {
             withContext(main) { slot.serve(served) }
-            val address = bound(server, work)
+            val address = parts.bound(server, work, io)
             if (address == null) {
                 withContext(main) { slot.serve(null) }
                 shown.value = ServerState.PortTaken(settings.port)
                 awaitCancellation()
             }
             bound = address.port
-            tasks = running
+            tasks = served
             running.paused.collect { paused -> shown.value = ServerState.Listening(address.port, paused) }
         } finally {
             withContext(NonCancellable) {
+                // First, on this thread: a task_run under way opens no task for the server, and one
+                // that opens gets no command, while the connections and the tasks are waited for.
+                slot.closing()
+                // Also when the server's service went away meanwhile, which let go of its own lock.
+                awake.hold(SHUTDOWN_MS)
                 closing.value = true
                 // No longer this plan's server: a store saved meanwhile is told as with no server,
                 // also the plan just closed saved again.
@@ -229,35 +252,49 @@ internal class ToolServerHub(
                 shown.value = unservedState(store.state.value)
                 tasks = null
                 bound = null
-                running.close()
-                parts.close(server)
-                val ended =
-                    withTimeoutOrNull(SHUTDOWN_MS) {
-                        parts.closed(server)
-                        running.awaitClosed()
-                    }
-                if (ended == null) Log.w(TAG, "the task did not end within $SHUTDOWN_MS ms; left behind")
-                withContext(main) { slot.serve(null) }
-                audit.close()
-                work.cancel()
-                shown.value = unservedState(store.state.value)
-                closing.value = false
+                var unserved = false
+                inTurn(
+                    {
+                        running.close()
+                        parts.close(server)
+                        val ended =
+                            withTimeoutOrNull(SHUTDOWN_MS) {
+                                parts.closed(server)
+                                running.awaitClosed()
+                                val stopping = withContext(main) { slot.serve(null) }
+                                unserved = true
+                                stopping?.join()
+                            }
+                        if (ended == null) Log.w(TAG, "the tasks did not end within $SHUTDOWN_MS ms; left behind")
+                    },
+                    // Also when closing failed: the slot is told, the audit closed and the work
+                    // ended before the failure goes on.
+                    { released(unserved, audit, work) },
+                )
             }
         }
     }
 
-    /** [server] listening in [scope], or `null` when its port cannot be bound (taken, most likely). */
-    private suspend fun bound(
-        server: ToolServer,
-        scope: CoroutineScope,
-    ): InetSocketAddress? =
-        try {
-            withContext(io) { parts.listen(server, scope) }
-        } catch (taken: IOException) {
-            // Shown as the port taken; only the class is logged.
-            Log.w(TAG, "cannot listen (${taken.javaClass.name})")
-            null
-        }
+    /**
+     * The last of a start's closing, each step also when one before failed ([inTurn]): the slot
+     * told, unless [unserved] says it was (cut short before: told now, its stops not waited for);
+     * then [audit] closed, [work] cancelled, and the closing over, its wake lock let go.
+     */
+    private suspend fun released(
+        unserved: Boolean,
+        audit: McpAudit,
+        work: CoroutineScope,
+    ): Unit =
+        inTurn(
+            { if (!unserved) withContext(main) { slot.serve(null) } },
+            { audit.close() },
+            {
+                work.cancel()
+                shown.value = unservedState(store.state.value)
+                closing.value = false
+                awake.release()
+            },
+        )
 
     companion object {
         @Volatile
@@ -376,6 +413,46 @@ internal fun planOf(state: ToolServerState): ServerPlan {
     }
 }
 
+/**
+ * Runs [steps] in turn, each also when one before failed; then throws the first failure, with the
+ * later ones added to it ([Throwable.addSuppressed]), so a cleanup that fails too does not hide why
+ * the closing failed.
+ */
+@Suppress(
+    "TooGenericExceptionCaught", // Each failure is kept, and the first thrown once all steps ran.
+    "SuspendFunSwallowedCancellation", // Rethrown too, after the later steps: they run NonCancellable.
+)
+private suspend fun inTurn(vararg steps: suspend () -> Unit) {
+    var first: Throwable? = null
+    for (step in steps) {
+        try {
+            step()
+        } catch (failure: Throwable) {
+            val earlier = first
+            if (earlier == null) {
+                first = failure
+            } else if (failure !== earlier) {
+                earlier.addSuppressed(failure)
+            }
+        }
+    }
+    first?.let { throw it }
+}
+
+/** [server] listening in [scope], on [io], or `null` when its port cannot be bound (taken, most likely). */
+private suspend fun ServerParts.bound(
+    server: ToolServer,
+    scope: CoroutineScope,
+    io: CoroutineDispatcher,
+): InetSocketAddress? =
+    try {
+        withContext(io) { listen(server, scope) }
+    } catch (taken: IOException) {
+        // Shown as the port taken; only the class is logged.
+        Log.w(TAG, "cannot listen (${taken.javaClass.name})")
+        null
+    }
+
 /** The store's state, read on [io] first if it was not. */
 private suspend fun ToolServerStore.stateLoaded(io: CoroutineDispatcher): ToolServerState =
     state.value.takeUnless { it == ToolServerState.Loading } ?: withContext(io) { load() }
@@ -414,7 +491,10 @@ internal fun unattendedIn(state: ToolServerState): Boolean =
 private const val TAG = "PhoneAgentServer"
 private const val SERVER_NAME = "PhoneAgent"
 
-/** How long, in all, a closing start waits for its connections and the computer's task to end. */
+/**
+ * How long, in all, a closing start waits for its connections and the computer's tool task to end,
+ * and for the stop of a task the computer started with `task_run` to be recorded.
+ */
 internal const val SHUTDOWN_MS = 10_000L
 
 /** A connection or a run that failed past its own handling: logged by class only (a message may quote a screen). */

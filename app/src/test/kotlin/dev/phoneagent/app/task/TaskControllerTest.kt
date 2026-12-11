@@ -43,7 +43,7 @@ class TaskControllerTest {
     private val prompt = PromptId("prompt-1")
 
     private fun TestScope.controller(): TaskController =
-        TaskController(backgroundScope) {
+        TaskController(backgroundScope) { _, _ ->
             starts++
             startGate?.await()
             startFailure?.let { failure -> throw failure }
@@ -508,7 +508,7 @@ class TaskControllerTest {
             val wrong =
                 listOf(listOf(3, 2), listOf(2, 3)).filter { order ->
                     val log = FakeTask()
-                    val tasks = TaskController(backgroundScope) { log.started }
+                    val tasks = TaskController(backgroundScope) { _, _ -> log.started }
                     val gates = (2..3).associateWith { CompletableDeferred<Unit>() }
                     log.readGates += gates
                     tasks.send("a")
@@ -540,7 +540,7 @@ class TaskControllerTest {
         runTest {
             val second = FakeTask()
             var opened = 0
-            val tasks = TaskController(backgroundScope) { if (opened++ == 0) task.started else second.started }
+            val tasks = TaskController(backgroundScope) { _, _ -> if (opened++ == 0) task.started else second.started }
             tasks.send("a")
             runCurrent()
             finishTurn("a")
@@ -612,7 +612,7 @@ class TaskControllerTest {
     fun aCommandSentWhileANewTaskWaitsForTheOldRunGoesToTheNewTaskAndIsCountedOnce() =
         runTest {
             val made = mutableListOf<FakeTask>()
-            val tasks = TaskController(backgroundScope) { FakeTask().also(made::add).started }
+            val tasks = TaskController(backgroundScope) { _, _ -> FakeTask().also(made::add).started }
             tasks.send("a")
             runCurrent()
             finishTurn("a", made[0])

@@ -95,7 +95,7 @@ class TaskControllerStopDeadlineTest {
         wrap: (StartedTask) -> StartedTask = { it },
     ): TaskController {
         var opened = 0
-        return TaskController(backgroundScope) { scope ->
+        return TaskController(backgroundScope) { scope, _ ->
             opening()
             opened++
             val setup =

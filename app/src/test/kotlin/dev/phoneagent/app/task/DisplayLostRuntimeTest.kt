@@ -93,7 +93,7 @@ class DisplayLostRuntimeTest {
         val plan = SurfacePlan.Agent(task, surfaces, checkNotNull(surfaces.displayOf(task)), io)
         val session = AppTaskSession(setup, StandardTestDispatcher(testScheduler), plan)
         val tasks =
-            TaskController(backgroundScope) { scope ->
+            TaskController(backgroundScope) { scope, _ ->
                 StartedTask(session, session.start(SessionId("s1"), TaskStarted(SecurityLevel.STANDARD, false), scope))
             }
 
