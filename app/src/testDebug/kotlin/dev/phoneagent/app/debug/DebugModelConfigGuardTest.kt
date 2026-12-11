@@ -40,7 +40,7 @@ class DebugModelConfigGuardTest {
     private val files by lazy { temp.newFolder("files") }
     private val noBackup by lazy { temp.newFolder("no_backup") }
     private val services by lazy { ModelServices(files, noBackup, cipher) }
-    private val config by lazy { DebugModelConfig(services) }
+    private val config by lazy { DebugModelConfig(services, DebugRetries(File(temp.newFolder("debug"), "retries"))) }
     private val settingsFile get() = File(files, ModelSettingsFile.NAME)
     private val keyDir get() = File(noBackup, "credentials")
 
@@ -92,7 +92,16 @@ class DebugModelConfigGuardTest {
     fun anUnexpectedFailureIsReportedWithItsClassOnly() {
         cipher.sealFailure = IllegalStateException("sk-test-in-a-message-not-a-real-key")
         val status = submit(request())
-        assertEquals(mapOf("state" to "error", "class" to "java.lang.IllegalStateException"), status.fields())
+        // It failed halfway, so its retries are not saved either: a fixed reason, no message.
+        assertEquals(
+            mapOf(
+                "state" to "error",
+                "class" to "java.lang.IllegalStateException",
+                "reason" to "retries_unsaved",
+                "retriesUnsaved" to "true",
+            ),
+            status.fields(),
+        )
         cipher.sealFailure = null
         assertEquals("passed", submit(request()).str("state"))
     }

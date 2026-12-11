@@ -21,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.File
 
 /** The debug injection runs the UI's "test and save" and reports without repeating its input. */
 @RunWith(AndroidJUnit4::class)
@@ -36,7 +37,8 @@ class DebugModelConfigTest {
             SoftwareCipher(),
         )
     }
-    private val config by lazy { DebugModelConfig(services) }
+    private val retries by lazy { DebugRetries(File(temp.newFolder("debug"), "retries")) }
+    private val config by lazy { DebugModelConfig(services, retries) }
 
     @After
     fun stop() {

@@ -67,7 +67,9 @@ internal fun productConfig(context: Context): ProductConfig {
  *   nor once a stop cancelled the start meanwhile ([StartQuestions.cancel]);
  * - the main model, one per session, reading that session's blobs (model-layer §2), frozen for the
  *   task's life (a settings change applies to the next task);
- * - the product assembly over it ([assemble]) with this app's [productConfig];
+ * - the product assembly over it ([assemble]) with this app's [productConfig], retrying a failed
+ *   request as many times as a debug build was told to with exactly those settings
+ *   ([withRetryOverride]; release builds always retry as the product does);
  * - the device's parts where the plan puts the task ([TaskDevice]), built with the assembly's
  *   analyzer;
  * - the task at [level], attended; its session directory is made here, by the first run.
@@ -86,14 +88,14 @@ internal class AppTaskLauncher(
     private val storage = sessionStorage(context)
 
     override suspend fun start(scope: CoroutineScope): StartedTask {
-        val roles = roles()
+        val (roles, retries) = withRetryOverride(context, models = { roles() }, settingsOf = { it.settings })
         val task = TaskId(UUID.randomUUID().toString())
         steps.prepare()
         val plan = steps.planner.plan(task)
         return plan.releasedUnlessDone {
             steps.checks.forEach { asked(it, plan) }
             steps.questions.ensureGoing()
-            startOn(plan, task, roles, scope)
+            startOn(plan, task, roles, retries, scope)
         }
     }
 
@@ -113,20 +115,30 @@ internal class AppTaskLauncher(
         if (outcome == StartOutcome.CANCEL) throw StartCancelledException()
     }
 
-    /** Starts [task] where [plan] puts it, with the main model of [roles], its runtime in [scope]. */
+    /**
+     * Starts [task] where [plan] puts it, with the main model of [roles] retrying a failed request
+     * [retries] times (`null`: the product's default), its runtime in [scope].
+     */
     private suspend fun startOn(
         plan: SurfacePlan,
         task: TaskId,
         roles: RoleModels,
+        retries: Int?,
         scope: CoroutineScope,
     ): StartedTask {
         val session = NewSession.of(storage)
         val model = roles.model(ModelRole.MAIN, sessionBlobs(session.files))
-        val assembly = assemble(model, productConfig(context))
+        val assembly = assemble(model, taskConfig(retries))
         val device = TaskDevice.of(context, plan, task, assembly.analyzer)
         val setup = assembly.setup(task, session.files, device.screen, device.surfaces, device.apps)
         val started = AppTaskSession(setup, work, plan)
         return StartedTask(started, started.start(session.id, TaskStarted(level, unattended = false), scope))
+    }
+
+    /** [productConfig], with [retries] when a debug build overrides them. */
+    private fun taskConfig(retries: Int?): ProductConfig {
+        val config = productConfig(context)
+        return if (retries == null) config else config.copy(retries = retries)
     }
 
     /**

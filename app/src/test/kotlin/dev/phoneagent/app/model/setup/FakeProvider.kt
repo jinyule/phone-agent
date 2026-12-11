@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
  * and a trial that calls the tool with the token it was asked for. [listingStatus] and
  * [trialStatus] make either step fail with the provider's own error body; [holdTrials] keeps the
  * trial calls waiting until released; [trialBody] answers the trial with a body of its own.
+ * [retryAfter], when set, goes with every error as its `Retry-After`.
  */
 internal class FakeProvider : AutoCloseable {
     private val server = MockWebServer()
@@ -34,6 +35,8 @@ internal class FakeProvider : AutoCloseable {
 
     /** The event stream that answers a trial instead of the tool call, or `null`. */
     @Volatile var trialBody: String? = null
+
+    @Volatile var retryAfter: String? = null
 
     @Volatile var listing: String = """{"object":"list","data":[{"id":"main-model","context_length":32768}]}"""
 
@@ -211,6 +214,7 @@ internal class FakeProvider : AutoCloseable {
         .Builder()
         .code(status)
         .setHeader("Content-Type", "application/json")
+        .apply { retryAfter?.let { setHeader("Retry-After", it) } }
         .body("""{"error":{"message":"$message"}}""")
         .build()
 

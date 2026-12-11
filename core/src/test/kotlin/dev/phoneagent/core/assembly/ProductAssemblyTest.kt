@@ -17,6 +17,7 @@ import dev.phoneagent.core.agent.text
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.model.ChatResponse
 import dev.phoneagent.core.model.ModelCapabilities
+import dev.phoneagent.core.model.ModelError
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.model.StopReason
@@ -38,6 +39,8 @@ import dev.phoneagent.core.session.PolicyRulesRecorded
 import dev.phoneagent.core.session.SessionEvent
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.StopCause
+import dev.phoneagent.core.session.TurnEndReason
+import dev.phoneagent.core.session.TurnEnded
 import dev.phoneagent.core.testing.FakeChatModel
 import dev.phoneagent.core.testing.FakeChatModel.Companion.call
 import dev.phoneagent.core.testing.FakeContext
@@ -54,6 +57,8 @@ import dev.phoneagent.core.tools.PhaseOneTools
 import dev.phoneagent.core.tools.SystemPrompt
 import dev.phoneagent.core.tools.ToolsConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -135,6 +140,43 @@ class ProductAssemblyTest {
         val defaults = assemble(model(vision = false), PRODUCT).interceptors
         assertEquals(PruneConfig(), (defaults.preStep.single() as PressurePrune).config)
         assertEquals(PruneConfig(), (defaults.requestError.last() as OverflowPrune).config)
+    }
+
+    /** How the turn of a task assembled with [retries] ended, and how many requests it sent. */
+    private suspend fun TestScope.turnWith(
+        retries: Int,
+        model: FakeChatModel,
+    ): Pair<TurnEndReason, Int> {
+        val loop = AssembledLoop(this, model, screen = null, PRODUCT.copy(retries = retries))
+        loop.start().followup(text("去办"))
+        advanceUntilIdle()
+        return loop
+            .events()
+            .filterIsInstance<TurnEnded>()
+            .single()
+            .reason to model.requests.size
+    }
+
+    @Test
+    fun `a failed request is retried within its step as many times as the product says, and not at all at 0`() =
+        runTest {
+            fun limited() =
+                FakeChatModel()
+                    .fails(ModelError.RateLimited(1_000))
+                    .fails(ModelError.RateLimited(1_000))
+                    .answers("好")
+            assertEquals(TurnEndReason.COMPLETED to 3, turnWith(2, limited()))
+            assertEquals(TurnEndReason.FAILED to 2, turnWith(1, limited()))
+            assertEquals(TurnEndReason.FAILED to 1, turnWith(0, limited()))
+        }
+
+    @Test
+    fun `the product retries five times unless told otherwise, and never a negative number of times`() {
+        assertEquals(RetryInterceptor.DEFAULT_MAX_RETRIES, PRODUCT.retries)
+        assertEquals(5, PRODUCT.retries)
+        val negative = assertThrows<IllegalArgumentException> { PRODUCT.copy(retries = -1) }
+        assertEquals("retries must be >= 0, got -1", negative.message)
+        PRODUCT.copy(retries = 0)
     }
 
     @Test

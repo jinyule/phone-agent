@@ -11,6 +11,7 @@ import dev.phoneagent.app.model.setup.ModelCheck
 import dev.phoneagent.app.model.setup.ProviderForm
 import dev.phoneagent.app.model.setup.SetupOutcome
 import dev.phoneagent.app.ui.settings.stepsOf
+import dev.phoneagent.core.agent.RetryInterceptor
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.core.model.openai.ProbeResult
 import dev.phoneagent.core.model.openai.ProviderPresets
@@ -25,6 +26,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,26 +39,44 @@ import kotlinx.serialization.serializer
  * Debug-only model configuration for emulators and eval runs, without the UI
  * ([DebugModelConfigProvider]). A submitted request goes through the same "test and save" as the
  * form, so every model it names is really called once, and its key ends up in the Keystore-backed
- * store like a typed one. [status] reports how the last request went and never repeats its input,
- * except the request's `nonce`.
+ * store like a typed one. A request that is saved also saves its `retries` in [retries] (none: the
+ * product's default) for the tasks started after it with the settings it saved, the settings and
+ * the count as one generation ([DebugRetries.replace]): a task started meanwhile waits for the
+ * request, and once other settings are saved (the settings screen) tasks retry as the product
+ * does. [status] reports how the last request went and never repeats its input, except the
+ * request's `nonce` and, once saved, its `retries`.
  *
  * - One request runs at a time. One that arrives while another runs is not run: the status says
  *   `busy` (with the refused request's nonce) until the running one ends with its own outcome and
  *   its own nonce. The running request's progress (`running` with the model being checked) never
  *   replaces a newer request's `receiving`, `busy` or `broken`; only its outcome does.
  * - While the saved settings are broken a request is not run (`settings_broken`); nothing is
- *   saved or deleted. `"reset": true` first deletes the settings and every key, as the UI's reset.
+ *   saved or deleted. `"reset": true` first deletes the settings and every key, as the UI's reset,
+ *   and the saved `retries`; settings that cannot be deleted end the request as `error`, with
+ *   nothing deleted and no model called.
+ * - A request that fails halfway, or saves nothing over a saved count it could not read, leaves no
+ *   count ([DebugRetries.marked]): no task starts, and the status is `error` with `"reason":
+ *   "retries_unsaved"` (a new process's first status too). Until a request saves or a reset ends,
+ *   every status says `"retriesUnsaved": true` as well, whatever else it says: a broken request
+ *   is still `broken` for its own input, and the settings still wait for their count.
  * - Anything unexpected ends the request as `error` with the exception's class only.
  *
  * [scope] is never cancelled while the process lives.
  */
 internal class DebugModelConfig(
     private val services: ModelServices,
+    private val retries: DebugRetries,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+    /**
+     * Whether the last request that ended left the mark ([DebugRetries.marked]), so every status says
+     * `retriesUnsaved` ([shown]); written only under this object's lock.
+     */
+    private var unsaved: Boolean = retries.marked()
+
     /** What [status] says; written only under this object's lock, read without it. */
     @Volatile
-    private var last: JsonObject = state("idle")
+    private var last: JsonObject = if (unsaved) shown(unsavedStatus(null)) else state("idle")
 
     /** Whether a request runs; changes together with [last] when it ends (both under this object's lock). */
     private var running = false
@@ -67,7 +87,7 @@ internal class DebugModelConfig(
      */
     @Synchronized
     fun receiving() {
-        last = state("receiving")
+        last = shown(state("receiving"))
     }
 
     /**
@@ -83,7 +103,7 @@ internal class DebugModelConfig(
 
     @Synchronized
     private fun refused(reason: String): Job? {
-        last = state("broken") { put("reason", reason) }
+        last = shown(state("broken") { put("reason", reason) })
         return null
     }
 
@@ -97,50 +117,69 @@ internal class DebugModelConfig(
         val nonce = request.nonce
         val starts = !running
         running = true
-        val started = state(if (starts) "running" else "busy", nonce)
+        val started = shown(state(if (starts) "running" else "busy", nonce))
         last = started
         return if (!starts) {
             null
         } else {
             scope.launch(failures(nonce)) {
-                if (request.reset) services.reset() else services.reload()
-                var shown = started
                 val outcome =
-                    services.testAndSave(request.form()) { model ->
-                        shown = progress(shown, state("running", nonce) { put("model", model.value) })
+                    retries.replace(request.reset, request.retries) {
+                        if (request.reset) services.reset() else services.reload()
+                        var showing = started
+                        services.testAndSave(request.form()) { model ->
+                            showing = progress(showing, state("running", nonce) { put("model", model.value) })
+                        }
                     }
-                finish(report(outcome, nonce))
+                val marked = retries.marked()
+                finish(if (marked) unsavedStatus(nonce) else report(outcome, request), marked)
             }
         }
     }
 
     /**
-     * Shows [next] in place of [shown], the running request's last status, and returns what it
-     * shows now. Once anything else replaced [shown] (a newer request's `receiving`, `busy` or
+     * Shows [next] in place of [showing], the running request's last status, and returns what it
+     * shows now. Once anything else replaced [showing] (a newer request's `receiving`, `busy` or
      * `broken`), that stays until the running request ends.
      */
     @Synchronized
     private fun progress(
-        shown: JsonObject,
+        showing: JsonObject,
         next: JsonObject,
     ): JsonObject {
-        if (last !== shown) return shown
-        last = next
-        return next
+        if (last !== showing) return showing
+        val now = shown(next)
+        last = now
+        return now
     }
 
-    /** Publishes how the running request ended, and lets the next one run. */
+    /** Publishes how the running request ended, [marked] whether it left the mark, and lets the next one run. */
     @Synchronized
-    private fun finish(status: JsonObject) {
-        last = status
+    private fun finish(
+        status: JsonObject,
+        marked: Boolean,
+    ) {
+        unsaved = marked
+        last = shown(status)
         running = false
     }
+
+    /** [status], saying `"retriesUnsaved": true` while [unsaved]. */
+    private fun shown(status: JsonObject): JsonObject =
+        if (unsaved) JsonObject(status + (UNSAVED_FIELD to JsonPrimitive(true))) else status
 
     private fun failures(nonce: String?) =
         CoroutineExceptionHandler { _, failure ->
             // Only the class: a message can quote the request, key included.
             Log.w(TAG, "request failed (${failure.javaClass.name})")
-            finish(state("error", nonce) { put("class", failure.javaClass.name) })
+            val marked = retries.marked()
+            finish(
+                state("error", nonce) {
+                    put("class", failure.javaClass.name)
+                    if (marked) put("reason", RETRIES_UNSAVED)
+                },
+                marked,
+            )
         }
 
     /** The request in [bytes], or `null` with the status set to where it broke (never what it held). */
@@ -149,11 +188,11 @@ internal class DebugModelConfig(
             JSON.decodeFromString(serializer<DebugModelRequest>(), bytes.toString(Charsets.UTF_8))
         } catch (e: SerializationException) {
             // Only where it broke: the input holds the key.
-            last = state("broken") { put("where", ModelSettingsFile.locate(e.message)) }
+            last = shown(state("broken") { put("where", ModelSettingsFile.locate(e.message)) })
             null
         } catch (ignoredInvalid: IllegalArgumentException) {
             // A value refused itself while decoding; nothing of it is repeated.
-            last = state("broken")
+            last = shown(state("broken"))
             null
         }
 
@@ -162,9 +201,10 @@ internal class DebugModelConfig(
 
     private fun report(
         outcome: SetupOutcome,
-        nonce: String?,
-    ): JsonObject =
-        when (outcome) {
+        request: DebugModelRequest,
+    ): JsonObject {
+        val nonce = request.nonce
+        return when (outcome) {
             SetupOutcome.SettingsBroken -> {
                 state("settings_broken", nonce)
             }
@@ -189,15 +229,11 @@ internal class DebugModelConfig(
             is SetupOutcome.Saved -> {
                 state("passed", nonce) {
                     put("models", checks(outcome.checks))
-                    put("credential", credential())
+                    put("credential", credentialOf(services))
+                    put("retries", request.retries ?: RetryInterceptor.DEFAULT_MAX_RETRIES)
                 }
             }
         }
-
-    /** The status of the saved keys: `NONE` without any, else each key's [CredentialStatus]. */
-    private fun credential(): String {
-        val keys = (services.state.value as? SettingsState.Ready)?.keys.orEmpty()
-        return if (keys.isEmpty()) "NONE" else keys.values.joinToString(transform = CredentialStatus::name)
     }
 
     companion object {
@@ -217,12 +253,18 @@ internal class DebugModelConfig(
             return instance?.takeIf { it.first === app }?.second
                 ?: synchronized(this) {
                     instance?.takeIf { it.first === app }?.second
-                        ?: DebugModelConfig(ModelServices.of(app)).also {
+                        ?: DebugModelConfig(ModelServices.of(app), DebugRetries.of(app)).also {
                             instance = app to it
                         }
                 }
         }
     }
+}
+
+/** The status of [services]' saved keys: `NONE` without any, else each key's [CredentialStatus]. */
+private fun credentialOf(services: ModelServices): String {
+    val keys = (services.state.value as? SettingsState.Ready)?.keys.orEmpty()
+    return if (keys.isEmpty()) "NONE" else keys.values.joinToString(transform = CredentialStatus::name)
 }
 
 private fun checks(checks: List<ModelCheck>): JsonArray =
@@ -261,6 +303,14 @@ private fun checkOf(check: ModelCheck): JsonObject =
         }
     }
 
+/** The status while no count is saved ([DebugRetries.marked]), after the request with [nonce]. */
+private fun unsavedStatus(nonce: String?): JsonObject = state("error", nonce) { put("reason", RETRIES_UNSAVED) }
+
+private const val RETRIES_UNSAVED = "retries_unsaved"
+
+/** The field of every status while no count is saved. */
+private const val UNSAVED_FIELD = "retriesUnsaved"
+
 /** A status: [name], the request's [nonce] when it has one, and [more]. */
 private fun state(
     name: String,
@@ -280,11 +330,15 @@ private fun state(
  * {"preset": "deepseek", "auth": "api_key", "apiKey": "…", "models": {"main": "deepseek-chat"}}
  * {"baseUrl": "http://10.0.2.2:11434/v1", "protocol": "OPENAI_CHAT_COMPLETIONS", "auth": "none",
  *  "models": {"main": "qwen3:8b", "vision": "qwen2.5vl:7b"}, "visionImages": true,
- *  "nonce": "eval-17", "reset": true}
+ *  "retries": 0, "nonce": "eval-17", "reset": true}
  * ```
  *
  * @property reset delete the saved settings and every key before this request, as the UI's reset
- *   does: the way out of `settings_broken`.
+ *   does: the way out of `settings_broken`. The saved `retries` go too.
+ * @property retries how many times the app's tasks retry a failed request: a JSON number written
+ *   as one digit in [DEBUG_RETRIES] (not `"0"`, `1e0` or `0.0`, which are broken), or `null` (the
+ *   same as leaving it out) for the product's default. Saved only with the settings, for the tasks
+ *   started after with those settings: an eval run sends 0, so a rate limit fails the turn at once.
  * @property nonce 1 to 64 of `A-Z a-z 0-9 . _ : -`, repeated in every status of this request so a
  *   reader can tell its own outcome from another request's. It is echoed as is: never put
  *   anything secret in it.
@@ -302,11 +356,19 @@ internal class DebugModelRequest(
     val visionImages: Boolean = false,
     val contextTokens: Int? = null,
     val reset: Boolean = false,
+    @SerialName("retries")
+    private val retriesValue: JsonPrimitive? = null,
     val nonce: String? = null,
 ) {
     init {
         require(nonce == null || NONCE.matches(nonce)) { "the nonce is 1 to 64 of A-Z a-z 0-9 . _ : -" }
+        require(retriesValue == null || retriesValue is JsonNull || isCount(retriesValue)) {
+            "retries are a JSON number in $DEBUG_RETRIES"
+        }
     }
+
+    /** The count of [retriesValue], `null` for the product's default. */
+    val retries: Int? get() = retriesValue?.takeUnless { it is JsonNull }?.content?.toInt()
 
     /** The form this request fills in. */
     fun form(): ProviderForm {
@@ -327,6 +389,12 @@ internal class DebugModelRequest(
 }
 
 private val NONCE = Regex("[A-Za-z0-9._:-]{1,64}")
+
+/** Whether [value] is a JSON number written as the digit of a count in [DEBUG_RETRIES], and nothing else. */
+private fun isCount(value: JsonPrimitive): Boolean {
+    val count = value.content.toIntOrNull()
+    return !value.isString && count != null && count in DEBUG_RETRIES && "$count" == value.content
+}
 
 /** The models of a [DebugModelRequest]; blank light and vision follow the main model. */
 @Serializable

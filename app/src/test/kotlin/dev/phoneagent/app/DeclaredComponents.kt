@@ -25,6 +25,7 @@ internal val DEBUG_CLASSES =
     listOf(
         "dev.phoneagent.app.debug.DebugModelConfigProvider",
         "dev.phoneagent.app.debug.DebugModelConfig",
+        "dev.phoneagent.app.debug.DebugRetries",
         "dev.phoneagent.app.debug.KeystoreSelfCheck",
         "dev.phoneagent.app.debug.HelperSelfCheckReceiver",
         "dev.phoneagent.app.debug.DebugToolServerProvider",
