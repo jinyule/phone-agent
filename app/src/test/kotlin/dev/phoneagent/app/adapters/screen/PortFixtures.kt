@@ -17,6 +17,7 @@ import dev.phoneagent.core.ports.SurfaceKind
 import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.TreeQuality
 import dev.phoneagent.core.ports.UiElement
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertTrue
@@ -104,7 +105,11 @@ internal class RefDiffAnalyzer : SnapshotAnalyzer {
     }
 }
 
-/** A port on the main display of [host], with I/O on the test scheduler; [injector] after a refused gesture. */
+/**
+ * A port on the main display of [host], with I/O and its clock on the test scheduler; [injector]
+ * after a refused gesture.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // TestCoroutineScheduler.timeSource
 internal fun TestScope.mainPort(
     host: FakeHost,
     system: ScreenSystem = TestSystem(),
@@ -122,6 +127,7 @@ internal fun TestScope.mainPort(
                 timings = timings,
                 injector = injector,
                 io = StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
             ),
     )
 

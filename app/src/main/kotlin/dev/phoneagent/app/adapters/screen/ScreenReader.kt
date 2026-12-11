@@ -352,17 +352,25 @@ internal object ScreenReader {
         return acrossTopOrBottom || alongASide
     }
 
-    /** Reads [windows] of one display with size [geometry]; [ownPackage] is this app's. */
+    /**
+     * Reads [windows] of one display with size [geometry]; [ownPackage] is this app's. [going] is
+     * called before each query of a window's root, of a node's child (the descendants naming a
+     * clickable container too) and of the nodes labelling a text field ([NodeText.nameOf]), each
+     * one a blocking call into the system (every node: such a call costs far more than the check):
+     * a read its caller no longer wants ends there, with what [going] throws.
+     */
     fun read(
         windows: List<AccessibilityWindowInfo>,
         geometry: DisplayGeometry,
         ownPackage: String,
+        going: () -> Unit = {},
     ): TreeRead {
         val all = contentWindows(windows)
-        val bars = all.filter { isSystemBar(it, geometry, ownPackage) }.map { it.id }.toSet()
-        val walker = Walker(geometry)
+        val bars = barsOf(all, geometry, ownPackage, going)
+        val walker = Walker(geometry, going)
         val packages = LinkedHashMap<Int, String?>()
         for (window in all) {
+            going()
             packages[window.id] = window.root?.packageName?.toString()
         }
         val content = all.filter { it.id !in bars }
@@ -371,6 +379,7 @@ internal object ScreenReader {
         val walked = HashSet<Int>()
         val partial = HashSet<Int>()
         for (window in content) {
+            going()
             val root = window.root
             val windowPackage = packages[window.id]
             if (pkg == null && window.type == AccessibilityWindowInfo.TYPE_APPLICATION && windowPackage != null) {
@@ -402,21 +411,43 @@ internal object ScreenReader {
                     front = (content.firstOrNull { it.isFocused } ?: content.firstOrNull())?.let { packages[it.id] },
                     bars = bars,
                     partial = partial,
-                    touch =
-                        touchWindows(
-                            windows,
-                            packageOf = {
-                                if (it.id in packages) packages[it.id] else it.root?.packageName?.toString()
-                            },
-                            walked = { it.id in walked },
-                        ),
+                    touch = touchWindows(windows, { packages.of(it, going) }, walked = { it.id in walked }),
                 ),
         )
     }
 
-    /** One read's mutable state: the node budget, what was walked and what was kept so far. */
+    /** The ids of [windows] that are system bars ([isSystemBar]), [going] called before each. */
+    private fun barsOf(
+        windows: List<AccessibilityWindowInfo>,
+        geometry: DisplayGeometry,
+        ownPackage: String,
+        going: () -> Unit,
+    ): Set<Int> =
+        windows
+            .filter {
+                going()
+                isSystemBar(it, geometry, ownPackage)
+            }.map { it.id }
+            .toSet()
+
+    /** [window]'s package as this map by window id has it; else read from its root, after [going]. */
+    private fun Map<Int, String?>.of(
+        window: AccessibilityWindowInfo,
+        going: () -> Unit,
+    ): String? {
+        if (window.id in this) return this[window.id]
+        going()
+        return window.root?.packageName?.toString()
+    }
+
+    /**
+     * One read's mutable state: the node budget, what was walked and what was kept so far;
+     * [going] is called before each child is queried and before each name that queries the system
+     * ([NodeText.nameOf]).
+     */
     private class Walker(
         private val geometry: DisplayGeometry,
+        private val going: () -> Unit,
     ) {
         /** A kept node before identities are known. */
         private class Kept(
@@ -500,7 +531,7 @@ internal object ScreenReader {
                     place.windowId,
                     role,
                     node.viewIdResourceName?.substringAfter(":id/")?.ifBlank { null },
-                    NodeText.identityNameOf(node, role),
+                    NodeText.identityNameOf(node, role, going),
                     context = null,
                 )
             val index = if (node.isVisibleToUser) keep(node, identity, place) else null
@@ -524,6 +555,7 @@ internal object ScreenReader {
             path += me
             treeDepth++
             for (i in 0 until node.childCount) {
+                going()
                 val child = node.getChild(i)
                 if (child == null) {
                     missed++
@@ -598,7 +630,8 @@ internal object ScreenReader {
                         it.height() >= MIN_SIDE_PX
                 }
             val bounds = pixels?.let(geometry::normalize)
-            val name = NodeText.nameOf(node, role)
+            // A text field's name is its identity's: its label is not queried again.
+            val name = if (role == ElementRole.INPUT) identity.name else NodeText.nameOf(node, role, going)
             val value = NodeText.valueOf(node, role)
             val interactive = NodeFacts.interactive(node)
             val unique =

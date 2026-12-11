@@ -4,6 +4,8 @@ import android.content.Context
 import android.view.Display
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.phoneagent.app.adapters.screen.AndroidScreen
+import dev.phoneagent.app.adapters.screen.LeasedScreen
 import dev.phoneagent.app.adapters.screen.SurfaceLeases
 import dev.phoneagent.app.task.ComputerSession
 import dev.phoneagent.app.task.SurfacePlan
@@ -218,6 +220,18 @@ class AppClientLauncherTest {
             assertEquals(SurfacePlan.Main(reason = null), shown.plan)
             assertTrue("never lost", shown.lost.toList().isEmpty())
             shown.close()
+        }
+
+    @Test
+    fun closingTheTaskShownClosesItsScreenPort() =
+        runBlocking {
+            val screen = checkNotNull(launch()!!.setup.screen)
+            val port = (screen as LeasedScreen).port as AndroidScreen
+            assertFalse(port.closed)
+
+            claimed.single().second.close()
+
+            assertTrue(port.closed)
         }
 
     @Test

@@ -33,7 +33,13 @@ class RefMatcherTest {
                         read.elements[it],
                     )
                 }.map { read.elements[it].element.copy(ref = carried.refs[it]) }
-        return Observed(snapshot(SnapshotId("s1"), elements), SnapshotDetail.BRIEF, carried.tree, emptyList())
+        return Observed(
+            snapshot(SnapshotId("s1"), elements),
+            SnapshotDetail.BRIEF,
+            carried.tree,
+            emptyList(),
+            topWindow = null,
+        )
     }
 
     private fun snapshot(
@@ -142,7 +148,11 @@ class RefMatcherTest {
     fun historyKeepsTheNewestSnapshots() {
         val history = SnapshotHistory(keep = 2)
         val ids = listOf("s1", "s2", "s3").map(::SnapshotId)
-        ids.forEach { history.put(Observed(snapshot(it), SnapshotDetail.FULL, emptyList(), emptyList())) }
+        ids.forEach {
+            history.put(
+                Observed(snapshot(it), SnapshotDetail.FULL, emptyList(), emptyList(), topWindow = null),
+            )
+        }
 
         assertNull(history.get(ids[0]))
         assertEquals(ids[1], history.get(ids[1])?.snapshot?.id)

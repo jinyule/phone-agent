@@ -1,6 +1,10 @@
 package dev.phoneagent.app.adapters.screen
 
 import dev.phoneagent.core.agent.LoopConfig
+import dev.phoneagent.core.tools.ToolsConfig
+
+/** What a tap or key's budget keeps after its late phase, for the outcome to be presented and recorded. */
+private const val ACTION_RESULT_MARGIN_MS = 5_000L
 
 /**
  * Tunable waits and gesture durations of [AndroidScreen], validated on construction.
@@ -8,6 +12,30 @@ import dev.phoneagent.core.agent.LoopConfig
  * @property quietMs event silence that counts as settled (phase1 §3.3: 300 ms).
  * @property settleCapMs longest wait for the display to settle after an action (phase1 §3.3: 3 s).
  * @property launchWaitMs longest wait for a launched app to reach the front.
+ * @property lateWindowMs after a tap or ENTER whose display settled without any change, how much
+ *   longer a window may take to come up or change (a page another app starts, drawn after the
+ *   click's own events have gone quiet) before the action is reported as changing nothing; 0 does
+ *   not wait. It bounds only this wait for a window event: once one came, the display settles
+ *   again (at most [settleCapMs]) and is read once more, all within [lateDeadlineMs]. At most
+ *   [launchWaitMs]: a page a tap may have started is not waited for longer than an app that was
+ *   launched.
+ * @property lateDeadlineMs by when, counted from the start of the action, the wait of
+ *   [lateWindowMs], its second settle and its extra read end: an extra read still running then is
+ *   given up and the action reports its first read back, with that read's marks (such as
+ *   SECURE); when less is left than the first read back took, there is no such wait. The extra
+ *   read's blocking accessibility calls are made off the action, so one that blocks does not hold
+ *   the action past this either; a capture given back after this is dropped, whether or not the
+ *   wait's own timeout fired first, and the read given up changes no snapshot, ref or mark. An
+ *   extra read back by then is registered and returned (unless the action is stopped from
+ *   outside while it is registered: it is registered whole and the action ends cancelled, as
+ *   with every read of the port). Registering makes no
+ *   blocking call and does not suspend, but has no bound of its own on how long it takes: it
+ *   uses the 5 s left below, with the presenting of the outcome. It bounds only this late phase:
+ *   the first read back and the read before the action have no deadline of their own. At most
+ *   the tools' default action budget ([ToolsConfig.actionTimeoutMs], 20 s) less 5 s, which are
+ *   left for the outcome to be presented and recorded: one read back of a secure window may take
+ *   [screenshotWaitMs] (10 s), and with the default no tap or ENTER whose reads are that slow
+ *   turns into a tool timeout.
  * @property readbackCapMs longest wait for a text field to report what was typed before the next
  *   input fallback is tried.
  * @property pasteWaitMs longest wait for a pasted field to change before the clipboard is restored.
@@ -37,6 +65,8 @@ internal data class ScreenTimings(
     val quietMs: Long = 300,
     val settleCapMs: Long = 3_000,
     val launchWaitMs: Long = 5_000,
+    val lateWindowMs: Long = 2_000,
+    val lateDeadlineMs: Long = 12_000,
     val readbackCapMs: Long = 1_000,
     val pasteWaitMs: Long = 1_500,
     val tapMs: Long = 60,
@@ -73,6 +103,14 @@ internal data class ScreenTimings(
         require(tapMs < longPressMs) { "tapMs ($tapMs) must be shorter than longPressMs ($longPressMs)" }
         require(quietMs < clickUncertainMs) {
             "quietMs ($quietMs) must be shorter than clickUncertainMs ($clickUncertainMs)"
+        }
+        require(lateWindowMs in 0..launchWaitMs) {
+            "lateWindowMs must be in 0..launchWaitMs ($launchWaitMs), got $lateWindowMs"
+        }
+        val latestDeadline = ToolsConfig().actionTimeoutMs - ACTION_RESULT_MARGIN_MS
+        require(lateDeadlineMs in 1..latestDeadline) {
+            "lateDeadlineMs must be in 1..$latestDeadline (the tools' default action budget less " +
+                "$ACTION_RESULT_MARGIN_MS ms), got $lateDeadlineMs"
         }
         require(snapshotsKept >= 1) { "snapshotsKept must be >= 1, got $snapshotsKept" }
         require(noWindowPollMs < noWindowWaitMs) {

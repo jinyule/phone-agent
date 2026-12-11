@@ -179,6 +179,8 @@ core/src/test/resources/sessions/<scenario>/
 - `steer-mid-reply`：回复流到一半被 steer 打断，前缀和 steer 进入下一个请求。authored 刺激带 `after`，就在回复流出的时候给出。
 - `prune-responses`（OpenAI Responses）：客户端裁剪真的生效。主模型能看图、窗口 10 000，五次带截图的 observe，第五条回复报的输入超过窗口的 60%；下一步先写 `compaction/start`、两条 `compaction/prune`、`compaction/end`，下一个请求里最早两条结果的截图和界面换成占位，后三条原样（默认各留 3）。
 - `prune-anthropic-append-only`：同一段会话走 Anthropic。裁剪记录照样写，但每个请求都只在前一个后面追加，没有占位（铁律 7；评审的 D3 变异 `if (appendOnly)` 被它杀死）。
+- `late-page-new-app`（Chat Completions）：点按以后，别的 App 的页面在稳定以后才出来（phase1 §3.3"点按和 ENTER 多等一个窗口"）。端口第一次读回还是旧屏，等到窗口事件后重读，返回 NEW_APP 和重读的那一屏 s3；这个结果就是设备事实。锁定 `screen/action`、对 s3 的 `screen/judged`、工具结果（新 App 的整页）和下一次请求。app 的 JVM 测试照旧管事件时序。
+- `late-read-unfinished`（Chat Completions）：点按后首读没有变化，之后来了窗口事件但没来得及重读，结果带 `OutcomeNote.LATE_READ_UNFINISHED`，状态行不说"画面没有变化"，模型随后重新看屏；守护这条说明经过日志、回放的端口和从日志重建的请求。效果不是"没有变化"时（比如页面留在用户的主屏）状态行照常说效果、note 跟在后面，由 prompt-surface 金样守护。
 
 **尚无 fixture 的路径**（回放这一层没有守护：单测各有覆盖，但没有请求文件能对上）：
 - 带 Replace 的 `compaction/summary`：core 里还没有生产者。`compaction/prune` 已补（WP17 B 合入时）：ContextPrune 是第一个生产者，`prune-responses` 守 OpenAI 路径上的裁剪，`prune-anthropic-append-only` 守"Anthropic 路径不做客户端压缩"（铁律 7）。

@@ -33,6 +33,7 @@ import dev.phoneagent.core.ports.ScreenPort
 import dev.phoneagent.core.ports.ScreenSnapshot
 import dev.phoneagent.core.ports.SnapshotAnalyzer
 import dev.phoneagent.core.ports.UiElement
+import dev.phoneagent.core.screen.ScreenAnalyzer
 import dev.phoneagent.core.session.InboxEntry
 import dev.phoneagent.core.session.InboxEntryKind
 import dev.phoneagent.core.testing.FakeChatModel
@@ -626,6 +627,120 @@ object AuthoredScenarios {
             screens = ::lookScreens,
         )
 
+    /** Settings' home page: its search bar and two rows. */
+    private val settingsHome: ScreenSnapshot =
+        Screens
+            .snapshot(
+                "s1",
+                listOf(
+                    el("e1", ElementRole.TEXT, "设置", box(60, 60, 400, 120)),
+                    el("e2", ElementRole.CONTAINER, "搜索设置", box(40, 160, 960, 240), setOf(ElementState.CLICKABLE)),
+                    el("e3", ElementRole.CONTAINER, "网络和互联网", box(0, 300, 999, 400), setOf(ElementState.CLICKABLE)),
+                    el("e4", ElementRole.CONTAINER, "已连接的设备", box(0, 410, 999, 510), setOf(ElementState.CLICKABLE)),
+                ),
+            ).copy(pkg = "com.android.settings", activity = "com.android.settings.Settings")
+
+    /** Settings' search page, which another app shows, before any search: the port's second read after the tap (s3). */
+    private val settingsSearch: ScreenSnapshot =
+        Screens
+            .snapshot(
+                "s3",
+                listOf(
+                    el("e5", ElementRole.BUTTON, "向上导航", box(0, 60, 120, 140), setOf(ElementState.CLICKABLE)),
+                    el(
+                        "e6",
+                        ElementRole.INPUT,
+                        "搜索设置",
+                        box(130, 60, 960, 140),
+                        setOf(ElementState.EDITABLE, ElementState.FOCUSED),
+                    ),
+                    el("e7", ElementRole.TEXT, "没有最近的搜索记录", box(40, 200, 600, 250)),
+                ),
+            ).copy(
+                pkg = "com.google.android.settings.intelligence",
+                activity = "com.google.android.settings.intelligence.modules.search.activity.SearchActivity",
+            )
+
+    /**
+     * A tap whose page another app draws after the display settled (phase1 §3.3, a tap or ENTER
+     * waits a little longer for a window): the port's first read back (s2) still showed Settings
+     * unchanged, a window came up within the late wait, and the second read (s3, Settings' search
+     * page) is what the port returned, NEW_APP, with the diff from the screen the tap was planned
+     * on. Guards that this outcome is the device fact the runtime gets: the `screen/action`
+     * record, the judgment of s3, the tool result (the new app's page in full) and the request
+     * after it.
+     */
+    val LATE_PAGE_NEW_APP: AuthoredScenario =
+        AuthoredScenario(
+            name = "late-page-new-app",
+            description =
+                "Tap Settings' search bar; the search page of another app comes up late and is the tap's read back.",
+            info = model("test-chat", "chat-test", ModelProtocol.OPENAI_CHAT_COMPLETIONS),
+            stimuli = listOf(followup("打开设置里的搜索")),
+            replies = { model ->
+                model
+                    .calls(call("c1", "phone_observe", """{"reason":"看看设置首页"}"""))
+                    .calls(
+                        call(
+                            "c2",
+                            "phone_tap",
+                            """{"screen":"s1","ref":"{{fromRequest:@(e\\d+)[^\\n]*\"搜索设置\"}}","reason":"打开搜索"}""",
+                        ),
+                    ).answers("已经打开了设置的搜索页。")
+            },
+            screens = {
+                ScriptedScreen(settingsHome).answers(
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NEW_APP,
+                        settingsSearch,
+                        ScreenAnalyzer().diff(settingsHome, settingsSearch),
+                    ),
+                )
+            },
+        )
+
+    /**
+     * A tap whose late read did not finish (phase1 §3.3): the port's first read back (s2) showed
+     * Settings unchanged, then a window came up but the display was not read again by the
+     * action's deadline. The outcome is that first read back, NO_CHANGE, with
+     * [OutcomeNote.LATE_READ_UNFINISHED]; the result tells the model the screen may be out of
+     * date, and the model looks again (s3, the search page) before going on. Guards the note
+     * through the log, the replayed port and the requests rebuilt from the log.
+     */
+    val LATE_READ_UNFINISHED: AuthoredScenario =
+        AuthoredScenario(
+            name = "late-read-unfinished",
+            description =
+                "Tap Settings' search bar; a window comes up but is not read in time, so the model looks again.",
+            info = model("test-chat", "chat-test", ModelProtocol.OPENAI_CHAT_COMPLETIONS),
+            stimuli = listOf(followup("打开设置里的搜索")),
+            replies = { model ->
+                model
+                    .calls(call("c1", "phone_observe", """{"reason":"看看设置首页"}"""))
+                    .calls(
+                        call(
+                            "c2",
+                            "phone_tap",
+                            """{"screen":"s1","ref":"{{fromRequest:@(e\\d+)[^\\n]*\"搜索设置\"}}","reason":"打开搜索"}""",
+                        ),
+                    ).calls(call("c3", "phone_observe", """{"reason":"点完以后的画面没读完，重新看一下"}"""))
+                    .answers("已经打开了设置的搜索页。")
+            },
+            screens = {
+                val firstReadBack = settingsHome.copy(id = SnapshotId("s2"))
+                ScriptedScreen(settingsHome, settingsSearch).answers(
+                    ActionOutcome(
+                        ActionOutcome.Status.Ok,
+                        ActionOutcome.Effect.NO_CHANGE,
+                        firstReadBack,
+                        ScreenAnalyzer().diff(settingsHome, firstReadBack),
+                        notes = setOf(OutcomeNote.LATE_READ_UNFINISHED),
+                    ),
+                )
+            },
+        )
+
     /** Every authored scenario, each recorded into the fixture directory of its name. */
     val ALL: List<AuthoredScenario> =
         listOf(
@@ -641,5 +756,7 @@ object AuthoredScenarios {
             STEER_MID_REPLY,
             PRUNE_RESPONSES,
             PRUNE_ANTHROPIC_APPEND_ONLY,
+            LATE_PAGE_NEW_APP,
+            LATE_READ_UNFINISHED,
         )
 }

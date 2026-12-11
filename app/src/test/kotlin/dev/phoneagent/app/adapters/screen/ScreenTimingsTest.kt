@@ -1,5 +1,7 @@
 package dev.phoneagent.app.adapters.screen
 
+import dev.phoneagent.core.tools.ToolsConfig
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +31,23 @@ class ScreenTimingsTest {
     @Test
     fun aClickIsOnlyUncertainAfterMoreThanTheQuietWindow() {
         rejects("clickUncertainMs") { ScreenTimings(quietMs = 300, clickUncertainMs = 300) }
+    }
+
+    @Test
+    fun theLateWindowMayBeOffAndIsAtMostTheLaunchWait() {
+        ScreenTimings(lateWindowMs = 0)
+        ScreenTimings(launchWaitMs = 5_000, lateWindowMs = 5_000)
+        rejects("lateWindowMs") { ScreenTimings(lateWindowMs = -1) }
+        rejects("lateWindowMs") { ScreenTimings(launchWaitMs = 5_000, lateWindowMs = 5_001) }
+    }
+
+    @Test
+    fun theLateDeadlineLeavesFiveSecondsOfTheToolsDefaultActionBudget() {
+        assertEquals(20_000L, ToolsConfig().actionTimeoutMs)
+        ScreenTimings(lateDeadlineMs = 1)
+        ScreenTimings(lateDeadlineMs = 15_000)
+        rejects("lateDeadlineMs") { ScreenTimings(lateDeadlineMs = 0) }
+        rejects("lateDeadlineMs") { ScreenTimings(lateDeadlineMs = 15_001) }
     }
 
     @Test

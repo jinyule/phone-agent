@@ -237,7 +237,7 @@ class NoWindowReadTest {
                         size: Size,
                     ): TouchSurface = touch
                 }
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val screen = port(SurfaceKind.AGENT, timings, connected = touching)
             emptyUntil[AGENT] = 3 * POLL_MS
 
@@ -262,7 +262,7 @@ class NoWindowReadTest {
         runTest {
             // No event while the app comes up, so the wait for it ends without it;
             // the read after the settle finds no window, the next one finds what [shows] has.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val firstReadAfter = timings.launchWaitMs + timings.settleCapMs
             val ended =
                 listOf("the app" to APP, "another app" to OTHER, "no window" to null).map { (name, shows) ->
@@ -296,7 +296,7 @@ class NoWindowReadTest {
             // The window on top is an app's without a tree, over the launched app's;
             // it is there from the start (the wait for the app sees it), or only once the read after
             // the settle is made again.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val readAgain = timings.launchWaitMs + timings.settleCapMs + POLL_MS
             val ended =
                 listOf("from the start" to 0L, "once read again" to readAgain).map { (name, hidden) ->
@@ -325,7 +325,7 @@ class NoWindowReadTest {
             // The wait for the app sees it on top, then the read after finds an
             // app window without a tree over it or another app's window over it; or the
             // only app window on top has no tree from the start.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val cells = listOf("covered by an unreadable window", "covered by another app", "only an unreadable window")
             val ended =
                 cells.map { name ->
@@ -370,7 +370,7 @@ class NoWindowReadTest {
         runTest {
             // The wait sees the app on top, then the display shows no window from the read after
             // on; no app is on top to name.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val screen = port(SurfaceKind.AGENT, timings)
             // The read before the launch, the wait's first look, then the read after.
             val third = (reads[AGENT]?.size ?: 0) + 3
@@ -392,7 +392,7 @@ class NoWindowReadTest {
             // Once the link or the system intent is opened, the window on top is an app's without
             // a tree, over the app that was on top before; or another app is on top. The reads:
             // before the launch, the wait's first look, then the read after.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val settled = timings.settleCapMs
             val ended =
                 byAnotherApp.flatMap { (opened, target) ->
@@ -434,7 +434,7 @@ class NoWindowReadTest {
             // Before the launch, an app window without a tree is on top of the app, whose package
             // the read before still has; the link or the system intent then opens a window of that
             // app on top. Another app is now known to be on top: the wait ends at once.
-            val timings = TIMINGS.copy(launchWaitMs = 1_000)
+            val timings = TIMINGS.copy(launchWaitMs = 1_000, lateWindowMs = 1_000)
             val ended =
                 byAnotherApp.map { (opened, target) ->
                     val screen = port(SurfaceKind.AGENT, timings)

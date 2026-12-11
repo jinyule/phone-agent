@@ -5,6 +5,8 @@ import android.util.Log
 import dev.phoneagent.core.ids.SnapshotId
 import dev.phoneagent.core.policy.rules.PolicyTuning
 import dev.phoneagent.core.ports.ActionOutcome
+import dev.phoneagent.core.ports.ElementRef
+import dev.phoneagent.core.ports.ElementRole
 import dev.phoneagent.core.ports.Frame
 import dev.phoneagent.core.ports.LaunchTarget
 import dev.phoneagent.core.ports.Press
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.TimeSource
 
 /**
  * [ScreenPort] over the accessibility service (phase1 §3.3), for any display: everything is keyed by
@@ -50,7 +53,8 @@ import java.util.concurrent.atomic.AtomicLong
  *   secure content is **not detected**: frames come back with it blacked out and snapshots never
  *   carry `SECURE`.
  *
- * Calls are serialized by the caller (ScreenPort contract).
+ * Calls are serialized by the caller (ScreenPort contract). The extra read after a tap or ENTER
+ * is made in the port's own scope ([LateReads]), which [close] cancels.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -60,7 +64,8 @@ internal class AndroidScreen(
     system: ScreenSystem,
     analyzer: SnapshotAnalyzer,
     private val options: Options = Options(),
-) : ScreenPort {
+) : ScreenPort,
+    AutoCloseable {
     /**
      * Construction options.
      *
@@ -77,6 +82,7 @@ internal class AndroidScreen(
      *   how its display takes touches, when whether the swipe presses there is asked of that screen
      *   ([PolicyTuning.unknownReachCells], [NamedScreens.presses]). Its values are checked when it
      *   is built.
+     * @property clock what an action's [ScreenTimings.lateDeadlineMs] is measured on.
      */
     class Options(
         val timings: ScreenTimings = ScreenTimings(),
@@ -84,6 +90,7 @@ internal class AndroidScreen(
         val injector: InputInjector? = null,
         val io: CoroutineDispatcher = Dispatchers.IO,
         val tuning: PolicyTuning = PolicyTuning(),
+        val clock: TimeSource = TimeSource.Monotonic,
     )
 
     /** The policy's tuning the port judges swipes by ([Options.tuning]). */
@@ -119,6 +126,7 @@ internal class AndroidScreen(
         judged: SnapshotId?,
     ): ActionOutcome =
         withContext(options.io) {
+            val started = options.clock.markNow()
             val host = host()
             val geometry = geometry(host)
             val planned = on?.let(parts.observer.history::get)
@@ -126,12 +134,12 @@ internal class AndroidScreen(
             // The screen the action was planned on; only without one named, the latest. A named
             // screen that was forgotten gives no diff rather than a diff against another screen.
             val base = if (on == null) parts.observer.history.newest() else planned
-            val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF)
+            val baseline = parts.observer.baseline(host, geometry, base?.detail ?: SnapshotDetail.BRIEF, started)
             if (action is UiAction.SetWheel) {
                 Outcomes.failed("set_wheel is not supported on this screen yet")
             } else {
                 val screens = NamedScreens(on, planned, allowed)
-                val presses = pressesOf(action, screens, baseline, geometry)
+                val presses = pressesOf(action, screens, parts, baseline, geometry)
                 when (val resolved = Aims.resolve(action, presses, screens, baseline.read, geometry)) {
                     is Resolution.Aimed -> {
                         val judgedOn = (allowed as? JudgedScreen.Other)?.observed?.snapshot ?: planned?.snapshot
@@ -153,30 +161,66 @@ internal class AndroidScreen(
             }
         }
 
+    /** This port's [DeviceChecks]. */
+    val deviceChecks: DeviceChecks = DeviceChecks()
+
     /**
-     * The presses [action] may make at a point, to be checked there before it is made: a tap's,
-     * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
-     * read, as the policy judges it ([NamedScreens.presses]); none for other actions.
+     * What this port's kept snapshots and its system say, for checks on the device and for tests;
+     * not a part of the screen.
      */
-    private fun pressesOf(
-        action: UiAction,
-        screens: NamedScreens,
-        baseline: Baseline,
-        geometry: DisplayGeometry,
-    ): Set<Press> =
-        when (action) {
-            is UiAction.Tap -> {
-                setOf(if (action.long) Press.LONG else Press.SHORT)
+    inner class DeviceChecks internal constructor() {
+        /**
+         * Id of the window snapshot [id]'s package and activity come from, as the same read found
+         * it (the top-most application window whose package could be read, [TreeRead.topWindow]),
+         * so a caller can tell that window's elements ([dev.phoneagent.core.ports.UiElement.window])
+         * from those of other windows on the display; `null` when there is none or [id] is no
+         * longer kept.
+         */
+        fun topWindowOf(id: SnapshotId): Int? =
+            parts.observer.history
+                .get(id)
+                ?.topWindow
+
+        /**
+         * The view id (the part after `:id/`) of element [ref] of snapshot [id], as the read that
+         * found it had it ([ElementIdentity.resourceId]); `null` when the element has none, [id] is
+         * no longer kept or has no such element.
+         */
+        fun resourceIdOf(
+            id: SnapshotId,
+            ref: ElementRef,
+        ): String? =
+            parts.observer.history
+                .get(id)
+                ?.tree
+                ?.firstOrNull { it.ref == ref }
+                ?.identity
+                ?.resourceId
+
+        /**
+         * How many text fields with view id [resourceId] (the part after `:id/`) the read of
+         * snapshot [id] walked in window [window]: those it shows, and those it left out too (not
+         * visible to the user, alike to another); `null` when [id] is no longer kept.
+         */
+        fun fieldsWithResourceId(
+            id: SnapshotId,
+            window: Int,
+            resourceId: String,
+        ): Int? =
+            parts.observer.history.get(id)?.tree?.count {
+                val identity = it.identity
+                identity.window == window && identity.role == ElementRole.INPUT && identity.resourceId == resourceId
             }
 
-            is UiAction.Swipe -> {
-                screens.presses(action, parts, baseline, geometry)
-            }
-
-            is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
-                emptySet()
-            }
-        }
+        /**
+         * Whether [className] is an activity of [packageName], as this port tells a window-state
+         * event of an activity from one of a dialog or a pane ([ScreenSystem.isActivity]).
+         */
+        fun isActivity(
+            packageName: String,
+            className: String,
+        ): Boolean = parts.system.isActivity(packageName, className)
+    }
 
     override suspend fun launch(target: LaunchTarget): ActionOutcome =
         withContext(options.io) {
@@ -210,7 +254,7 @@ internal class AndroidScreen(
                 }
 
                 is Screenshot.Failed -> {
-                    unavailableIfDisplayGone(shot.code)
+                    unavailableIfDisplayGone(displayId, shot.code)
                 }
             }
         }
@@ -235,6 +279,19 @@ internal class AndroidScreen(
             .toSet()
     }
 
+    /** Whether [close] was called. */
+    val closed: Boolean get() = parts.lateReads.closed
+
+    /**
+     * Ends the port: later taps and ENTERs get no extra read. Called only once the port's last
+     * call returned (its task is forgotten): a tap's extra read still blocked in a call then was
+     * given up and cancelled by that tap; it ends once the call returns, makes no other, and
+     * registers nothing ([LateReads.close]).
+     */
+    override fun close() {
+        parts.lateReads.close()
+    }
+
     private fun host(): ScreenHost =
         connection() ?: throw ScreenUnavailableException("the accessibility service is not connected")
 
@@ -243,13 +300,6 @@ internal class AndroidScreen(
         val geometry = DisplayGeometry(size.width, size.height, host.touchOf(displayId, size))
         // On the main display, the touch says the slowest sample of a gesture seen (GestureSamples).
         return parts.samples.sampled(host, displayId, geometry)
-    }
-
-    private fun unavailableIfDisplayGone(code: Int): Frame? {
-        if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY) {
-            throw ScreenUnavailableException("display $displayId cannot be captured")
-        }
-        return null
     }
 
     internal companion object {
@@ -278,4 +328,41 @@ internal class AndroidScreen(
             judged: SnapshotId?,
         ): String = judged?.takeIf { it != on }?.let { " (allowed on $it)" }.orEmpty()
     }
+}
+
+/**
+ * The presses [action] may make at a point, to be checked there before it is made: a tap's,
+ * and those of a swipe that presses where it starts on one of [screens] or on [baseline]'s
+ * read, as the policy judges it ([NamedScreens.presses], by [parts]); none for other actions.
+ */
+private fun pressesOf(
+    action: UiAction,
+    screens: NamedScreens,
+    parts: PortParts,
+    baseline: Baseline,
+    geometry: DisplayGeometry,
+): Set<Press> =
+    when (action) {
+        is UiAction.Tap -> {
+            setOf(if (action.long) Press.LONG else Press.SHORT)
+        }
+
+        is UiAction.Swipe -> {
+            screens.presses(action, parts, baseline, geometry)
+        }
+
+        is UiAction.Type, is UiAction.Scroll, is UiAction.Key, is UiAction.SetWheel -> {
+            emptySet()
+        }
+    }
+
+/** No frame of [displayId], whose screenshot failed with [code]; thrown when the display is gone. */
+private fun unavailableIfDisplayGone(
+    displayId: Int,
+    code: Int,
+): Frame? {
+    if (code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY) {
+        throw ScreenUnavailableException("display $displayId cannot be captured")
+    }
+    return null
 }

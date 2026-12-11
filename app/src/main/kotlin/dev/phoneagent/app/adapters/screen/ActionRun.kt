@@ -14,6 +14,7 @@ import dev.phoneagent.core.ports.SurfaceRef
 import dev.phoneagent.core.ports.SystemKey
 import dev.phoneagent.core.ports.TouchSurface
 import dev.phoneagent.core.ports.UiAction
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What every run of one [AndroidScreen] shares.
@@ -46,11 +47,17 @@ internal class PortParts(
 
     /** How often the display samples a gesture, as far as this port has seen. */
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, press)
+
+    /** Where the second read of a tap's or ENTER's late phase is made ([lateRead]). */
+    val lateReads: LateReads = LateReads(options.io)
 }
 
 /**
  * One action against one fresh read ([baseline]) of the display: perform it through the fallback
- * chains, let the display settle, read it back at the baseline's detail, and judge the effect.
+ * chains, let the display settle, read it back at the baseline's detail, and judge the effect. A
+ * tap or ENTER that changed nothing waits up to [ScreenTimings.lateWindowMs] more for a window to
+ * come up or change, and is then read again; that late phase ends by
+ * [ScreenTimings.lateDeadlineMs] after the action started ([Baseline.started], [finish]).
  * The outcome's diff compares [compareWith] (the screen the action was planned on, the latest one
  * when none was named, `null` when the named one was forgotten or there is none) with the screen
  * after. A press by ref that the fresh read gives to another element than the planned snapshot
@@ -74,6 +81,7 @@ internal class ActionRun(
     private val compareWith: ScreenSnapshot?,
     private val judgedOn: ScreenSnapshot? = null,
 ) {
+    private val lateDeadline = baseline.started + parts.timings.lateDeadlineMs.milliseconds
     private val displayId = parts.surface.displayId
     private val timings = parts.timings
     private val before = baseline.read
@@ -141,7 +149,7 @@ internal class ActionRun(
             else -> {
                 ChangeWatch.watching(host.events, displayId, timings) { watch ->
                     watch.ignore(before.systemBars)
-                    finish(gesture(action, aim), watch, timings.settleCapMs)
+                    finish(gesture(action, aim), watch, timings.settleCapMs, late = opensPages(action))
                 }
             }
         }
@@ -263,7 +271,7 @@ internal class ActionRun(
                             host.windowsOn(displayId)
                         }
                     val result = actuator.tap(press.center, press.element?.node, action.long, probe, look)
-                    finish(result, watch, timings.settleCapMs)
+                    finish(result, watch, timings.settleCapMs, late = true)
                 }
             }
         }
@@ -391,11 +399,34 @@ internal class ActionRun(
                 },
         )
 
-    /** Settles, reads back and builds the outcome of [result]. */
+    /**
+     * Settles, reads back and builds the outcome of [result]. With [late] (a tap or ENTER), an action
+     * done whose read back shows no change waits up to [ScreenTimings.lateWindowMs] more for a
+     * window to come up or change on the display: a page another app starts may be drawn after
+     * the click's own events have gone quiet. That bound is for the wait for a window event only:
+     * once one came, the display settles again (at most [ScreenTimings.settleCapMs]) and is read
+     * back again, and the wait, that settle and that read all end by [lateDeadline]
+     * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). The blocking calls
+     * of that read are made off the action ([LateReads]), so the deadline holds while one of them
+     * blocks; the first read back and the read before the action have no such deadline, and a
+     * blocking call in them holds the action until it returns. A window that came while the display
+     * was then not settled and read again in time is noted on the outcome
+     * ([dev.phoneagent.core.ports.OutcomeNote.LATE_READ_UNFINISHED]), whose screen is the first read
+     * back. Other events in that time (content changing in a window) neither end the wait nor make
+     * another read.
+     *
+     * With the defaults, a page drawn up to about 2.3 s after the click (0.3 s of quiet, then the
+     * 2 s wait) is this action's only when the click's own event came at once, the first read back
+     * showed no change and was quick, and no other window event came earlier in the wait (it ends
+     * the wait). Not on this path: an app that first updates the old page (the first read back is
+     * CHANGED), and a page that sends only content events. The same ref pressed again within the
+     * wait is pressed again: nothing here keeps it from running twice.
+     */
     private suspend fun finish(
         result: Actuator.Result,
         watch: ChangeWatch,
         settleMs: Long,
+        late: Boolean = false,
     ): ActionOutcome {
         // Nothing was touched: nothing to wait for or read back.
         val untouched =
@@ -408,11 +439,18 @@ internal class ActionRun(
         if (!(result is Actuator.Result.Done && result.settled)) {
             watch.awaitSettled(if (result is Actuator.Result.Done) settleMs else timings.quietMs)
         }
-        val after = parts.observer.observe(host, parts.samples.stamped(geometry), baseline.detail)
+        val steps = LateSteps.of(parts, host, geometry, baseline.detail, watch)
+        val read =
+            if (late && result is Actuator.Result.Done) {
+                lateRead(baseline, lateDeadline, parts.lateReads, steps)
+            } else {
+                ReadAfter(steps.read())
+            }
+        val after = read.snapshot
         val diff = compareWith?.let { parts.analyzer.diff(it, after) }
         return when (result) {
             is Actuator.Result.Done -> {
-                ActionOutcome(ActionOutcome.Status.Ok, baseline.effectOf(after), after, diff)
+                ActionOutcome(ActionOutcome.Status.Ok, baseline.effectOf(after), after, diff, read.notes)
             }
 
             is Actuator.Result.NotDone -> {
@@ -430,6 +468,10 @@ internal class ActionRun(
         }
     }
 }
+
+/** Whether [action] may open a page that comes up after the display settled: a tap, or ENTER. */
+private fun opensPages(action: UiAction): Boolean =
+    action is UiAction.Tap || (action is UiAction.Key && action.key == SystemKey.ENTER)
 
 /**
  * Why a swipe on the main display was not made when the display samples gestures more slowly now

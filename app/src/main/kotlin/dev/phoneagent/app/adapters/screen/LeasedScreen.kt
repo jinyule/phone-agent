@@ -26,7 +26,8 @@ internal class LeasedScreen(
     /** The port whose calls are leased. */
     val port: ScreenPort,
     private val leases: SurfaceLeases,
-) : ScreenPort {
+) : ScreenPort,
+    AutoCloseable {
     override val surface: SurfaceRef get() = port.surface
 
     override suspend fun snapshot(options: SnapshotOptions): ScreenSnapshot = leased { port.snapshot(options) }
@@ -45,6 +46,11 @@ internal class LeasedScreen(
     ): Frame? = leased { port.frame(maxEdge, som) }
 
     override suspend fun awaitChange(timeoutMs: Long): Boolean = leased { port.awaitChange(timeoutMs) }
+
+    /** Closes [port] when it is [AutoCloseable] (not under the lease: it does not touch the device). */
+    override fun close() {
+        (port as? AutoCloseable)?.close()
+    }
 
     /** Runs [call] under the display's lease; refused while another call holds it. */
     private inline fun <T> leased(call: () -> T): T {

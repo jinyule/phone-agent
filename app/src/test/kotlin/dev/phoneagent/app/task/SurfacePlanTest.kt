@@ -378,4 +378,17 @@ class SurfacePlanTest {
             assertEquals(SurfaceRef(12, SurfaceKind.AGENT), port.surface)
             assertSame(tuning, ((port as SpillWatch).port as AndroidScreen).tuning)
         }
+
+    @Test
+    fun closingTheAgentDisplaysPortClosesThePortBehindTheSpillWatch() =
+        runTest {
+            val plan = planner(surfaces()).plan(task) as SurfacePlan.Agent
+            val port = screenPort(context, plan, task, analyzer, tuning) as SpillWatch
+            val inner = port.port as AndroidScreen
+            assertFalse(inner.closed)
+
+            port.close()
+
+            assertTrue(inner.closed)
+        }
 }

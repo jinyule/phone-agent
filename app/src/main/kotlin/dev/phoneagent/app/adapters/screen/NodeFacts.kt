@@ -182,25 +182,34 @@ internal object NodeText {
     private const val AGGREGATE_DEPTH = 6
     private const val PERCENT = 100
 
-    /** Accessible name of [node] with role [role]; a clickable container without one takes its descendants' text. */
+    /**
+     * Accessible name of [node] with role [role]; a clickable container without one takes its
+     * descendants' text. [going] is called before each blocking call into the system this makes:
+     * each query of a descendant, and the query of the nodes labelling a text field (on API 36 the
+     * system queries all of them in that one call, without a check between them).
+     */
     fun nameOf(
         node: AccessibilityNodeInfo,
         role: ElementRole,
+        going: () -> Unit,
     ): String? {
-        if (role == ElementRole.INPUT) return clean(node.contentDescription) ?: labelOf(node)
+        if (role == ElementRole.INPUT) return clean(node.contentDescription) ?: labelOf(node, going)
         val actionable = node.isClickable || node.isLongClickable || node.isCheckable
-        return ownLabel(node) ?: if (actionable && role != ElementRole.LIST) descendantLabel(node) else null
+        return ownLabel(node) ?: if (actionable && role != ElementRole.LIST) descendantLabel(node, going) else null
     }
 
     /**
-     * The name [node] has in its [ElementIdentity]: [nameOf] at any length, without the text of
-     * visible descendants a clickable container borrows (it changes as they scroll out of view;
-     * the container's row holds all of them).
+     * The name [node] has in its [ElementIdentity]. For any role but a text field, the label the
+     * node has itself, kept at any length, without the text of visible descendants a clickable
+     * container borrows (it changes as they scroll out of view; the container's row holds all of
+     * them). For a text field, the name it shows: [nameOf], trimmed and cut to [MAX_TEXT] as
+     * there, and the only one that makes a blocking call, as [nameOf] does, after [going].
      */
     fun identityNameOf(
         node: AccessibilityNodeInfo,
         role: ElementRole,
-    ): String? = if (role == ElementRole.INPUT) nameOf(node, role) else identityLabel(node)
+        going: () -> Unit,
+    ): String? = if (role == ElementRole.INPUT) nameOf(node, role, going) else identityLabel(node)
 
     /** Current text of an editable [node], or the range position of a progress or slider; `null` for passwords. */
     fun valueOf(
@@ -253,10 +262,14 @@ internal object NodeText {
     private fun clean(text: CharSequence?): String? = whole(text)?.let(::cap)
 
     /**
-     * Text of the node labelling [node] (`android:labelFor`); API 36 allows several and deprecated
-     * the single getter.
+     * Text of the node labelling [node] (`android:labelFor`), queried after [going]; API 36 allows
+     * several and deprecated the single getter.
      */
-    private fun labelOf(node: AccessibilityNodeInfo): String? {
+    private fun labelOf(
+        node: AccessibilityNodeInfo,
+        going: () -> Unit,
+    ): String? {
+        going()
         val label =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                 node.labeledByList.firstOrNull()
@@ -267,10 +280,13 @@ internal object NodeText {
         return label?.let { clean(it.text) ?: clean(it.contentDescription) }
     }
 
-    /** Text of visible descendants, for a clickable container without its own label. */
-    private fun descendantLabel(node: AccessibilityNodeInfo): String? {
+    /** Text of visible descendants, for a clickable container without its own label; [going] before each query. */
+    private fun descendantLabel(
+        node: AccessibilityNodeInfo,
+        going: () -> Unit,
+    ): String? {
         val parts = LinkedHashSet<String>()
-        collectLabels(node, depth = 0, parts)
+        collectLabels(node, depth = 0, parts, going)
         val joined = parts.joinToString(" ")
         return when {
             joined.isEmpty() -> null
@@ -283,12 +299,18 @@ internal object NodeText {
         parent: AccessibilityNodeInfo,
         depth: Int,
         parts: MutableSet<String>,
+        going: () -> Unit,
     ) {
         if (depth > AGGREGATE_DEPTH || parts.sumOf { it.length + 1 } > MAX_AGGREGATE) return
-        val children = (0 until parent.childCount).mapNotNull(parent::getChild).filter { it.isVisibleToUser }
+        val children =
+            (0 until parent.childCount)
+                .mapNotNull {
+                    going()
+                    parent.getChild(it)
+                }.filter { it.isVisibleToUser }
         for (child in children) {
             ownLabel(child)?.let(parts::add)
-            collectLabels(child, depth + 1, parts)
+            collectLabels(child, depth + 1, parts, going)
         }
     }
 }

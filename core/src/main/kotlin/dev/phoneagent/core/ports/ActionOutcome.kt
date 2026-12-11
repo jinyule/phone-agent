@@ -182,6 +182,15 @@ public enum class OutcomeNote {
      * it). The helper does not tell these apart. What the app kept in memory may still be there.
      */
     NOT_RESTARTED,
+
+    /**
+     * A tap or ENTER whose first read back showed no change, after which a window came up or changed
+     * on the display, but the display was not read again in time (it did not settle, or the read
+     * was given up at the action's deadline). The outcome's screen is that first read back: it may
+     * be out of date, and the effect it gives (no change) may not be the action's. An outcome whose
+     * screen was read again after that (the app moved back from the main display) does not carry it.
+     */
+    LATE_READ_UNFINISHED,
 }
 
 /**
