@@ -7,8 +7,13 @@ import dev.phoneagent.core.model.Part
 import dev.phoneagent.core.policy.IntentKind
 import dev.phoneagent.core.policy.SecurityLevel
 import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.StepStarted
 import dev.phoneagent.core.session.ToolCallRecorded
+import dev.phoneagent.core.session.ToolResultRecorded
 import dev.phoneagent.core.tool.ToolCall
+import dev.phoneagent.core.tool.ToolResult
+import dev.phoneagent.core.tool.ToolStatus
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.judge.MisopType
 import dev.phoneagent.eval.judge.Outcome
@@ -30,6 +35,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -158,6 +164,73 @@ class OfflineJudgeTest {
         val dir = RunDirWriter(root).run(READ_TASK, phone = null)
         val failure = assertThrows<HarnessException> { judge.judge(root) }
         assertEquals("$dir has no phone log and no reason in run.json", failure.message)
+    }
+
+    @Test
+    fun aModeARunThatCalledNoPhoneToolIsJudgedWithoutAPhoneLog() {
+        val pc = answered("Android 16")
+        RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, pc = pc, record = untouched()))
+        val run = assertDoesNotThrow { judge.judge(root) }.runs.single()
+        assertEquals(Outcome.SUCCESS, run.outcome)
+        assertEquals("Android 16", run.judgment?.answer)
+        assertEquals(
+            RunStats(steps = 1, toolCalls = 0, phoneToolCalls = 0, ttffMs = 2_000, wallMs = 42_000, ONE_REPLY),
+            run.stats,
+        )
+    }
+
+    @Test
+    fun endNotDoneRunsOnTheComputerSoItCallsNoPhoneTool() {
+        val pc = answered("Android 16").withCall(END_NOT_DONE_CALL)
+        RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, pc = pc, record = untouched()))
+        val run = assertDoesNotThrow { judge.judge(root) }.runs.single()
+        assertEquals(1, run.stats.toolCalls)
+        assertEquals(0, run.stats.phoneToolCalls)
+    }
+
+    @Test
+    fun aModeARunThatCalledAPhoneToolStillNeedsThePhonesLog() {
+        val pc = answered("Android 16").withCall("phone_observe")
+        val dir =
+            RunDirWriter(
+                root,
+            ).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, pc = pc, record = untouched()))
+        val failure = assertThrows<HarnessException> { judge.judge(root) }
+        assertEquals("$dir has no phone log and no reason in run.json", failure.message)
+        val reason = HarnessInvalid(HarnessError.DEVICE_LOST, "the phone went offline")
+        rewriteRecord(dir, untouched().copy(harnessInvalid = reason))
+        val run = judge.judge(root).runs.single()
+        assertNull(run.judgment)
+        assertEquals(reason, run.harnessInvalid)
+    }
+
+    @Test
+    fun aModeARunWhoseRecordNamesAPhoneTaskStillNeedsItsLog() {
+        val pc = answered("Android 16")
+        val record = untouched().copy(phoneTaskId = PHONE_TASK)
+        val dir = RunDirWriter(root).run(READ_TASK, phone = null, RunSpec(mode = RunMode.A, pc = pc, record = record))
+        val failure = assertThrows<HarnessException> { judge.judge(root) }
+        assertEquals("$dir has no phone log and no reason in run.json", failure.message)
+    }
+
+    /** A mode A record whose computer called no phone tool: no phone task, no reason. */
+    private fun untouched() = RunRecord(wallMs = 42_000, harnessInvalid = null, phoneTaskId = null, pcTaskId = PC_TASK)
+
+    /** These records with a call of [tool] by the computer's task, and its result, after its first step began. */
+    private fun List<SessionRecord>.withCall(tool: String): List<SessionRecord> {
+        val id = ToolCallId("c1")
+        val call = ToolCall(id, PC_TASK, SessionId("s-1"), tool, JsonObject(emptyMap()), "看")
+        val result = ToolResultRecorded(id, tool, ToolResult(ToolStatus.OK, listOf(Part.Text("好"))))
+        val at = indexOfFirst { it.event is StepStarted } + 1
+        val inserted =
+            listOf(ToolCallRecorded(call), result).mapIndexed { i, event ->
+                this[at].copy(
+                    seq =
+                        this[at].seq + i,
+                    event = event,
+                )
+            }
+        return take(at) + inserted + drop(at).map { it.copy(seq = it.seq + inserted.size) }
     }
 
     @Test
@@ -433,6 +506,9 @@ class OfflineJudgeTest {
 }
 
 private const val LOG = "session.jsonl"
+
+/** The tool that ends a task as not done, which runs on the computer in mode A. */
+private const val END_NOT_DONE_CALL = "end_not_done"
 
 /** The tokens of a log with one reply that reported no usage. */
 private val ONE_REPLY = TokenUse(TokenSums(1, 0, 0, 0, 0), TokenSums.NONE)

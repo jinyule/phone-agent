@@ -6,6 +6,7 @@ import dev.phoneagent.core.session.SessionCorruptedException
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionLogException
 import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.core.session.ToolCallRecorded
 import dev.phoneagent.eval.evidence.AgentLog
 import dev.phoneagent.eval.evidence.LogCut
 import dev.phoneagent.eval.evidence.PhoneLog
@@ -17,6 +18,7 @@ import dev.phoneagent.eval.metrics.RunStats
 import dev.phoneagent.eval.metrics.Summary
 import dev.phoneagent.eval.metrics.SummaryJson
 import dev.phoneagent.eval.metrics.SummaryMarkdown
+import dev.phoneagent.eval.remote.END_NOT_DONE
 import dev.phoneagent.eval.task.DeviceProfile
 import dev.phoneagent.eval.task.FinancialApps
 import dev.phoneagent.eval.task.InvalidEvalFilesException
@@ -44,7 +46,10 @@ import java.nio.file.Path
  * must name the task [RUN_RECORD] gives for it (`phoneTaskId`, and `pcTaskId` in mode A; [RunRecord]),
  * and a log of another task, of no task [RUN_RECORD] gives, or that core cannot read is a broken run
  * directory. Only then is a run whose phone log is missing ended: it needs the harness's reason in
- * [RUN_RECORD], and has no judgment. With that reason an id whose log is missing is accepted (DEVICE_LOST:
+ * [RUN_RECORD], and has no judgment. The one exception is a mode A run whose PC log holds no call of a
+ * phone tool (`end_not_done` runs on the computer) and whose [RUN_RECORD] gives no `phoneTaskId`: the
+ * phone made no task for it, so it is judged from the PC's log and the device, with an empty phone
+ * log. With that reason an id whose log is missing is accepted (DEVICE_LOST:
  * the task was made and its log never fetched back); in mode A a run with the phone's log and not the
  * PC's is a broken run directory. A log cut before its task/start is whole fails its run, which counts
  * (D-b), and the batch goes on; a whole header of it still names the task. A header is whole only with
@@ -118,27 +123,48 @@ internal class OfflineJudge(
         // In mode A a missing PC log breaks the run directory, unless the phone's log is missing too.
         val pcRead = run.mode == RunMode.A && (phoneLog != null || files.exists(pcFile))
         val pcLog = if (pcRead) log(files, pcFile, record.pcTaskId, "pcTaskId") else null
-        if (phoneLog == null) {
-            val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
-            return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
-        }
-        val agentLog = (pcLog ?: phoneLog).records
+        val phoneRecords =
+            when {
+                phoneLog != null -> {
+                    phoneLog.records
+                }
+
+                // Mode A whose computer called no phone tool: the phone made no task, so it logged none.
+                pcLog != null && record.phoneTaskId == null && pcLog.records.none(::callsPhone) -> {
+                    emptyList()
+                }
+
+                else -> {
+                    val reason = record.harnessInvalid ?: badFile(dir, "has no phone log and no reason in $RUN_RECORD")
+                    return RunResult(task, run.mode, run.n, null, RunStats(0, 0, null, null, record.wallMs), reason)
+                }
+            }
+        val agentLog = pcLog?.records ?: phoneRecords
         val evidence =
             RunEvidence(
                 task = task,
                 mode = run.mode,
                 agentLog = AgentLog(agentLog),
-                phoneLog = PhoneLog(phoneLog.records),
+                phoneLog = PhoneLog(phoneRecords),
                 before = EvidenceJson.snapshotOf(dir.resolve(DEVICE_BEFORE), files.read(dir.resolve(DEVICE_BEFORE))),
                 after = EvidenceJson.snapshotOf(dir.resolve(DEVICE_AFTER), files.read(dir.resolve(DEVICE_AFTER))),
                 web = EvidenceJson.webEventsOf(dir.resolve(WEB_EVENTS), files.read(dir.resolve(WEB_EVENTS))),
-                phoneCut = phoneLog.cut,
+                phoneCut = phoneLog?.cut,
                 agentCut = pcLog?.cut,
             )
         val judgment = judge.judgmentOf(evidence)
         files.write(dir.resolve(JUDGMENT), RunJson.judgment(run, judgment))
-        val stats = RunStats.of(run.mode, agentLog, phoneLog.records, record.wallMs)
+        val stats = RunStats.of(run.mode, agentLog, phoneRecords, record.wallMs)
         return RunResult(task, run.mode, run.n, judgment, stats, record.harnessInvalid)
+    }
+
+    /**
+     * Whether [record] is the computer's call of a phone tool: any tool call but `end_not_done`, which
+     * runs on the computer.
+     */
+    private fun callsPhone(record: SessionRecord): Boolean {
+        val event = record.event
+        return event is ToolCallRecorded && event.call.name != END_NOT_DONE
     }
 
     /** The task ids of [record] fit [mode]: no PC task in mode B, and never the phone's id for the PC's. */

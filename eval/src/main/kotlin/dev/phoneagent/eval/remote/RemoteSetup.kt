@@ -138,4 +138,6 @@ internal class StopOnLimit(
 internal val STOPPING: Set<ModelErrorKind> = setOf(ModelErrorKind.RATE_LIMITED, ModelErrorKind.QUOTA_EXCEEDED)
 
 private const val HAND_TO_USER = "hand_to_user"
-private const val END_NOT_DONE = "end_not_done"
+
+/** The tool that ends a task as not done, the one tool that runs on the computer in mode A. */
+internal const val END_NOT_DONE: String = "end_not_done"
