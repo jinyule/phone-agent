@@ -1,5 +1,7 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.core.agent.MIN_CONTEXT_TOKENS
+import dev.phoneagent.core.model.ModelCapabilities
 import dev.phoneagent.core.model.ModelProtocol
 import dev.phoneagent.eval.mcp.Secret
 import okhttp3.HttpUrl
@@ -17,6 +19,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * - `PA_EVAL_API_KEY`: the key, required, held as a [Secret].
  * - `-Peval.maxRequests`: how many model requests the batch may send, required, at least 1.
  * - `-Peval.protocol`: `chat` (the default) or `responses`, for both modes.
+ * - `-Peval.tools`, `-Peval.vision` (`true` or `false`) and `-Peval.contextTokens` (at least
+ *   [MIN_CONTEXT_TOKENS]): mode A's model's [capabilities]; by default what the app's model form
+ *   saves when the provider's model list says nothing of the model (tools, no images, 128,000
+ *   tokens). Nothing is asked of the gateway: to match what a phone saved for its gateway, give the
+ *   values here.
  */
 internal class LiveConfig private constructor(
     val baseUrl: HttpUrl,
@@ -24,6 +31,7 @@ internal class LiveConfig private constructor(
     val key: Secret,
     val maxRequests: Int,
     val protocol: ModelProtocol,
+    val capabilities: ModelCapabilities,
 ) {
     companion object {
         /** The config in [env] and [props] (the `-P` values, without the `-P`). */
@@ -50,7 +58,28 @@ internal class LiveConfig private constructor(
                     RESPONSES -> ModelProtocol.OPENAI_RESPONSES
                     else -> fail("-P$PROTOCOL '$name' is neither $CHAT nor $RESPONSES")
                 }
-            return LiveConfig(baseUrl, model, Secret(key), maxRequests, protocol)
+            val capabilities =
+                ModelCapabilities(
+                    tools = flag(props, TOOLS, default = true),
+                    vision = flag(props, VISION, default = false),
+                    contextTokens = window(props[CONTEXT_TOKENS]),
+                )
+            return LiveConfig(baseUrl, model, Secret(key), maxRequests, protocol, capabilities)
+        }
+
+        private fun flag(
+            props: Map<String, String>,
+            name: String,
+            default: Boolean,
+        ): Boolean {
+            val value = props[name] ?: return default
+            return value.toBooleanStrictOrNull() ?: fail("-P$name '$value' is not true or false")
+        }
+
+        private fun window(value: String?): Int {
+            value ?: return DEFAULT_CONTEXT_TOKENS
+            return value.toIntOrNull()?.takeIf { it >= MIN_CONTEXT_TOKENS }
+                ?: fail("-P$CONTEXT_TOKENS '$value' is not a count of at least $MIN_CONTEXT_TOKENS tokens")
         }
 
         private fun fail(problem: String): Nothing = throw LiveConfigException(problem)
@@ -61,6 +90,9 @@ internal class LiveConfig private constructor(
         /** The only model a batch uses unless told otherwise. */
         const val DEFAULT_MODEL: String = "gpt-6-luna"
 
+        /** The names of the `-P` values a config is read from. */
+        val NAMES: Set<String> = setOf(ALLOW_MODEL, MAX_REQUESTS, PROTOCOL, TOOLS, VISION, CONTEXT_TOKENS)
+
         private const val BASE_URL = "PA_EVAL_BASE_URL"
         private const val MODEL = "PA_EVAL_MODEL"
         private const val API_KEY = "PA_EVAL_API_KEY"
@@ -69,6 +101,10 @@ internal class LiveConfig private constructor(
         private const val PROTOCOL = "eval.protocol"
         private const val CHAT = "chat"
         private const val RESPONSES = "responses"
+        private const val TOOLS = "eval.tools"
+        private const val VISION = "eval.vision"
+        private const val CONTEXT_TOKENS = "eval.contextTokens"
+        private const val DEFAULT_CONTEXT_TOKENS = 128_000
         private val LOCAL_HOSTS = listOf("127.0.0.1", "::1", "localhost")
     }
 }
