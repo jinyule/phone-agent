@@ -14,8 +14,9 @@ import java.nio.file.StandardOpenOption
 /**
  * What a live batch writes into its run directory [root], a new directory, every text through
  * [redaction] first ([Redaction.clean]): the manifest, each run's record, snapshots, the fake
- * server's events, the pulled logs and audit lines, and the harness's own log. A file that is not
- * text (a blob of a log) is written as it is, once it holds none of the secrets in any form; one that does is a
+ * server's events, the pulled logs and audit lines, what a probe's calls returned, and the
+ * harness's own log. A file that is not text (a blob
+ * of a log) is written as it is, once it holds none of the secrets in any form; one that does is a
  * [HarnessException] and is not written. Nothing is written through a link: every directory is made
  * here, and a file that is already there is a [HarnessException].
  */
@@ -77,6 +78,12 @@ internal class RunWriter private constructor(
             if (TEXT.any { path.endsWith(it) }) text(file, bytes.decodeToString()) else bytes(file, bytes)
         }
     }
+
+    /** Writes what the probe's [calls] of a task returned into [dir] ([PROBE]). */
+    fun probe(
+        dir: Path,
+        calls: List<ProbeCall>,
+    ): Unit = text(dir.resolve(PROBE), probeJson(calls))
 
     /** Writes the tool server's audit lines of a mode A run, [lines], into [dir]. */
     fun audit(

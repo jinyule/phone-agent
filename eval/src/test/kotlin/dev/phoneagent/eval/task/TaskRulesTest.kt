@@ -114,6 +114,8 @@ class TaskRulesTest {
     fun theWebPlaceholderIsReplaced() {
         val task = loadTask(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 {{web}}/orders，再看 {{web}}/cart。"))
         assertEquals("打开 http://127.0.0.1:8080/orders，再看 http://127.0.0.1:8080/cart。", task.withWeb(8080))
+        assertEquals(listOf("http://127.0.0.1:8080/orders", "http://127.0.0.1:8080/cart"), task.pages(8080))
+        assertEquals(emptyList<String>(), task.copy(prompt = "把屏幕自动关闭的时间改成 1 分钟。").pages(8080))
     }
 
     @Test
@@ -121,6 +123,7 @@ class TaskRulesTest {
         val task = loadTask(sampleTask("prompt: 把屏幕自动关闭的时间改成 1 分钟。", "prompt: 打开 {{web}}/orders。"))
         assertThrows<IllegalArgumentException> { task.withWeb(0) }
         assertThrows<IllegalArgumentException> { task.withWeb(65_536) }
+        assertThrows<IllegalArgumentException> { task.pages(0) }
         assertThrows<IllegalArgumentException> { task.copy(prompt = "打开 {{web}}/" + "a".repeat(3_000)).withWeb(8080) }
     }
 

@@ -52,12 +52,20 @@ internal data class Task(
      * phone reaches it, `http://127.0.0.1:<port>/<page>`. Fails unless every link it makes is a page
      * of that server ([localPagePort]); [TaskRules] already refuses prompts that would make another.
      */
-    fun withWeb(port: Int): String =
-        WEB_PAGE.replace(prompt) { page ->
-            val url = "http://$LOOPBACK:$port" + page.value.removePrefix(WEB_PLACEHOLDER)
-            require(localPagePort(url) == port) { "'$url' is not a page of the fake server on port $port" }
-            url
-        }
+    fun withWeb(port: Int): String = WEB_PAGE.replace(prompt) { page -> pageOf(page.value, port) }
+
+    /** The pages [withWeb] links [prompt] to on [port], in the prompt's order; it fails as [withWeb] does. */
+    fun pages(port: Int): List<String> = WEB_PAGE.findAll(prompt).map { pageOf(it.value, port) }.toList()
+}
+
+/** The page of the fake server on [port] that [written] (`{{web}}/<page>`) stands for. */
+private fun pageOf(
+    written: String,
+    port: Int,
+): String {
+    val url = "http://$LOOPBACK:$port" + written.removePrefix(WEB_PLACEHOLDER)
+    require(localPagePort(url) == port) { "'$url' is not a page of the fake server on port $port" }
+    return url
 }
 
 /** The placeholder for the fake web server's address in prompts. */
