@@ -4,7 +4,8 @@
  * Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0.
  *
  * Modified by PhoneAgent contributors: admission moved to HandoffAdmission, shutdown of a replaced
- * helper, armed nonces, a status call, listener-based state instead of StateFlow.
+ * helper, armed nonces, a status call, listener-based state instead of StateFlow, a liveness check,
+ * forgetting every helper.
  */
 package dev.phoneagent.app.helper
 
@@ -56,6 +57,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Listeners and `onLaunchNeeded` may run inside that lock. They must not wait for another handoff
  * (in-app launches, WP13, start the helper asynchronously): one they wait for on another thread
  * would deadlock, and one they start on their own thread fails with [IllegalStateException].
+ * [forgetHelpers] called from any of them, for any change, fails the same way, and waiting for it
+ * on another thread would deadlock too.
  *
  * Thread-safe. State changes are queued under the internal lock, in the order they happen, and
  * delivered outside it, one at a time: by the thread that caused the change, or by the thread that
@@ -66,6 +69,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * others still receive it, later changes are still delivered, and a handoff that caused the change
  * still replies.
  */
+@Suppress("TooManyFunctions") // One state machine: a death takes lock; handoff, unpair, found dead: admitting, lock.
 class HelperClient internal constructor(
     private val nonces: HandoffNonces,
     appBuild: () -> AppBuild,
@@ -96,6 +100,9 @@ class HelperClient internal constructor(
 
     /** Some thread is delivering [undelivered]; guarded by [lock]. */
     private var delivering = false
+
+    /** Set while this thread runs a listener or `onLaunchNeeded` of this client. */
+    private val inCallback = ThreadLocal<Boolean>()
 
     /** Current state; changes are also delivered to [addListener] listeners. */
     @Volatile
@@ -151,7 +158,7 @@ class HelperClient internal constructor(
                     }
                 }
             deliverChanges()
-            replaced?.let(::retire)
+            replaced?.let { retire(it, "replaced") }
             return reply
         }
     }
@@ -191,6 +198,62 @@ class HelperClient internal constructor(
         }
     }
 
+    /**
+     * Asks the connected helper whether it still answers, with one ping on its Binder. A helper
+     * whose process is gone is handled as dead, as its death notice would: it is told to shut down
+     * (in case it runs after all) and refused should it hand off again, and [HelperState.NeedsLaunch]
+     * with [HelperState.LaunchReason.HelperDied] is delivered, once (the notice arriving later changes
+     * nothing). Delivered by this thread, the change comes after the shutdown; a thread already
+     * delivering changes may deliver it before. The helper's Binder is dead either way. Nothing
+     * changes when no helper is connected, when it answers, when the ping failed but the Binder is not
+     * known to be dead (a full Binder buffer fails a ping too), or when another helper was admitted
+     * meanwhile.
+     *
+     * For an app process that may have missed the death notice (it was frozen): a ping asks the
+     * helper process, and one that finds the process gone also makes `isBinderAlive` false, which
+     * otherwise only reflects the death notices delivered so far. The ping is a Binder call, made
+     * without the client's locks, so a handoff does not wait for it; do not call this on the main
+     * thread. Handling a dead helper waits for a handoff in progress, like [offer].
+     */
+    fun checkAlive() {
+        val asked = synchronized(lock) { connection } ?: return
+        val binder = asked.core.asBinder()
+        when {
+            binder.pingBinder() -> Unit
+            binder.isBinderAlive -> Log.w(TAG, "helper pid ${asked.pid} did not answer a ping, but its Binder is alive")
+            else -> foundDead(asked)
+        }
+    }
+
+    /**
+     * Forgets every helper, for when the user unpairs: every nonce goes, so no running helper can
+     * hand off again until a new launch nonce is issued or armed; the connected helper is told to
+     * shut down, neither its death nor [checkAlive] asks for a launch, and the state becomes
+     * [HelperState.NotConnected] (no change is delivered when it already was). Waits for a handoff
+     * in progress and returns once the helper that handoff replaced was told to shut down too.
+     * Throws [IllegalStateException] when called from a listener or `onLaunchNeeded`, before it
+     * changes anything (see the class comment).
+     *
+     * Blocks: it waits for both locks, held by a handoff while it asks the offered helper over
+     * Binder, and tells the dropped helper to shut down over Binder itself. Do not call it on the
+     * main thread.
+     */
+    fun forgetHelpers() {
+        check(inCallback.get() != true) { "helpers cannot be forgotten from a listener or onLaunchNeeded" }
+        synchronized(admitting) {
+            val dropped =
+                synchronized(lock) {
+                    nonces.clear()
+                    connection.also {
+                        connection = null
+                        if (state != HelperState.NotConnected) change(HelperState.NotConnected)
+                    }
+                }
+            deliverChanges()
+            dropped?.let { retire(it, "forgotten") }
+        }
+    }
+
     /** A stale helper was told to release; a new one is needed unless another is connected. */
     private fun stale(
         reason: HandoffReject,
@@ -227,6 +290,31 @@ class HelperClient internal constructor(
         }
     }
 
+    /**
+     * [checkAlive] found [asked] dead. Unless another helper was admitted meanwhile, drops it and
+     * queues the change, tells it to shut down, then delivers the changes; inside [admitting], as a
+     * handoff. A thread already delivering changes delivers the queued one too, and may do so before
+     * the shutdown.
+     */
+    private fun foundDead(asked: Connection) {
+        synchronized(admitting) {
+            val dropped =
+                synchronized(lock) {
+                    (connection === asked).also { current ->
+                        if (current) {
+                            connection = null
+                            change(HelperState.NeedsLaunch(HelperState.LaunchReason.HelperDied, asked.pid))
+                        }
+                    }
+                }
+            if (dropped) {
+                Log.w(TAG, "helper pid ${asked.pid} does not answer a ping and its Binder is dead")
+                retire(asked, "found dead")
+                deliverChanges()
+            }
+        }
+    }
+
     private fun onHelperDied(binder: IBinder) {
         val pid =
             synchronized(lock) {
@@ -240,25 +328,29 @@ class HelperClient internal constructor(
     }
 
     /**
-     * A newer helper was admitted: stop following the old one and tell it to release and exit.
-     * Runs outside [lock], inside [admitting]; a death of [previous] meanwhile is ignored, it is no
-     * longer [connection]. From here on [offer] refuses it, until its Binder dies.
+     * A newer helper was admitted, [forgetHelpers] forgets [previous], or [checkAlive] found it dead:
+     * stop following it and tell it to release and exit. Runs outside [lock], inside [admitting]; a
+     * death of [previous] meanwhile is ignored, it is no longer [connection]. From here on [offer]
+     * refuses it, until its Binder dies. [why] goes into the log.
      */
-    private fun retire(previous: Connection) {
+    private fun retire(
+        previous: Connection,
+        why: String,
+    ) {
         val binder = previous.core.asBinder()
         val forget = IBinder.DeathRecipient { synchronized(lock) { retired -= binder } }
         synchronized(lock) { retired += binder }
         try {
             binder.linkToDeath(forget, 0)
         } catch (e: RemoteException) {
-            Log.i(TAG, "replaced helper ${previous.pid} died before it was told to stop", e)
+            Log.i(TAG, "helper ${previous.pid} ($why) died before it was told to stop", e)
             synchronized(lock) { retired -= binder }
         }
         binder.unlinkToDeath(previous.death, 0)
         try {
             previous.core.shutdown()
         } catch (e: RemoteException) {
-            Log.i(TAG, "replaced helper ${previous.pid} is already gone", e)
+            Log.i(TAG, "helper ${previous.pid} ($why) could not be told to stop; it is gone", e)
         }
     }
 
@@ -287,14 +379,27 @@ class HelperClient internal constructor(
                         }
                     }
                 if (next != null) {
-                    listeners.forEach { listener -> isolated("a state listener") { listener(next) } }
+                    listeners.forEach { listener -> callback("a state listener") { listener(next) } }
                     if (next is HelperState.NeedsLaunch && state === next) {
-                        isolated("onLaunchNeeded") { onLaunchNeeded(next) }
+                        callback("onLaunchNeeded") { onLaunchNeeded(next) }
                     }
                 }
             }
         } finally {
             if (!drained) synchronized(lock) { delivering = false }
+        }
+    }
+
+    /** Runs one receiver of a change, marked as [inCallback]; see [isolated]. */
+    private fun callback(
+        what: String,
+        receive: () -> Unit,
+    ) {
+        inCallback.set(true)
+        try {
+            isolated(what, receive)
+        } finally {
+            inCallback.remove()
         }
     }
 

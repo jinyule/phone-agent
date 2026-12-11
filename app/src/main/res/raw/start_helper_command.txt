@@ -1,0 +1,1 @@
+if content read --uri content://@AUTHORITY@/start-helper.sh > /data/local/tmp/pa-start.sh && grep -qxF 'start_helper; }' /data/local/tmp/pa-start.sh; then sh /data/local/tmp/pa-start.sh; else echo 'start-helper: copying the script failed' >&2; exit 1; fi

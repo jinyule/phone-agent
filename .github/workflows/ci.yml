@@ -30,6 +30,12 @@ jobs:
         run: bash scripts/test/start-helper-test.sh
       - name: toolserver.sh against a fake adb
         run: bash scripts/test/toolserver-test.sh
+      - name: USB start script on fake phone commands, in mksh as on Android
+        run: |
+          install_mksh() { sudo apt-get update -qq && sudo apt-get install -y -qq mksh; }
+          install_mksh || { echo "installing mksh failed; trying once more"; sleep 15; install_mksh; }
+          mksh_path="$(command -v mksh)" || { echo "mksh is not installed" >&2; exit 1; }
+          USB_START_SHELL="$mksh_path" bash scripts/test/usb-start-script-test.sh
       - name: protocol-base-ref.sh against throwaway git repositories
         run: bash scripts/test/protocol-base-ref-test.sh
       - name: Secret scan

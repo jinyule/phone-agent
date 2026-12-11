@@ -8,7 +8,7 @@ sealed interface HelperState {
     /** Name reported by the `status` provider call. */
     val name: String
 
-    /** No helper has handed off to this process yet. */
+    /** No helper has handed off to this process yet, or the client forgot them all (the user unpaired). */
     data object NotConnected : HelperState {
         override val name: String = "NOT_CONNECTED"
     }
