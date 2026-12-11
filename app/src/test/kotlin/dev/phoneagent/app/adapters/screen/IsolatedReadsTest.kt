@@ -135,10 +135,12 @@ class IsolatedReadsTest {
             reads.close()
             var ran = 0
 
-            val read = reads.read { found.also { ran++ } }
+            val read = async(start = CoroutineStart.UNDISPATCHED) { reads.read { found.also { ran++ } } }
 
             assertTrue(reads.closed)
-            assertSame(found, read)
-            assertEquals("made at once, in the caller", 1, ran)
+            assertTrue("made at once, in the caller", read.isCompleted)
+            assertFalse("not cancelled by the closed scope", read.isCancelled)
+            assertEquals(1, ran)
+            assertSame(found, read.await())
         }
 }
