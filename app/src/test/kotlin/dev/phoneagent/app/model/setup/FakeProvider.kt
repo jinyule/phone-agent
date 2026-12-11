@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  * An OpenAI-compatible Chat Completions server on loopback for "test and save": a model listing,
  * and a trial that calls the tool with the token it was asked for. [listingStatus] and
  * [trialStatus] make either step fail with the provider's own error body; [holdTrials] keeps the
- * trial calls waiting until released.
+ * trial calls waiting until released; [trialBody] answers the trial with a body of its own.
  */
 internal class FakeProvider : AutoCloseable {
     private val server = MockWebServer()
@@ -31,6 +31,9 @@ internal class FakeProvider : AutoCloseable {
     @Volatile var listingStatus: Int = 200
 
     @Volatile var trialStatus: Int = 200
+
+    /** The event stream that answers a trial instead of the tool call, or `null`. */
+    @Volatile var trialBody: String? = null
 
     @Volatile var listing: String = """{"object":"list","data":[{"id":"main-model","context_length":32768}]}"""
 
@@ -153,7 +156,7 @@ internal class FakeProvider : AutoCloseable {
         responses: Boolean,
     ): MockResponse {
         val args = buildJsonObject { put("token", token) }.toString()
-        val sse = if (responses) responsesCall(args) else chatCall(args)
+        val sse = trialBody ?: if (responses) responsesCall(args) else chatCall(args)
         return if (holdTrialEnds) {
             heldEnds.reply("text/event-stream", sse)
         } else {

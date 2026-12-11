@@ -91,7 +91,7 @@ internal class EchoGuard(
  * The failure of a reply that echoed a request secret ([EchoGuard]): a [ModelError.BadResponse]
  * with fixed text, so no part of the echo reaches the error, and [ModelError.discardsStreamed]
  * set: the runtime keeps nothing the attempt streamed (no interrupted assistant message, only the
- * attempt and this reason), and the UI withdraws the fragments it showed. The text is the OpenAI
+ * attempt and this reason), and a view that showed its fragments withdraws them. The text is the OpenAI
  * adapters' (WP03).
  */
 internal object CredentialEcho {

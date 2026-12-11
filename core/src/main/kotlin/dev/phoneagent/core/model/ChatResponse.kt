@@ -96,10 +96,15 @@ public data class Usage(
  * [ChatResponse] is authoritative and is what gets recorded. The [Text] fragments, in order, are
  * always a prefix of the final reply's text. [Reasoning], [ToolCallStarted] and [ToolCallArgs] are
  * previews that promise nothing: when the server degrades the reply, they may be missing from the
- * final [ChatResponse], and the UI re-renders from that. Fragments are passed on as they arrive,
- * never held back, and never logged; when the attempt then fails with an error that
- * [ModelError.discardsStreamed], none of them is kept in the log either, and the UI withdraws or
- * marks void the ones it has shown.
+ * final [ChatResponse], and a view that shows them re-renders from that. Fragments are passed on
+ * as they arrive, never held back, and never logged; when the attempt then fails with an error that
+ * [ModelError.discardsStreamed], none of them is kept in the log either.
+ *
+ * The app shows no fragment today: its chat is folded from the session log alone. A fragment may
+ * carry a request secret that only the whole reply reveals (written behind an escape the adapters
+ * recognize only once a call's arguments are whole), and the reply then fails with an error that
+ * [ModelError.discardsStreamed]. So a view that starts showing fragments must withdraw or mark void
+ * the fragments of an attempt that fails with such an error, with tests for that in the same change.
  */
 public sealed interface Delta {
     /** Visible reply text, appended to what came before. */

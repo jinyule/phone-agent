@@ -41,19 +41,23 @@ public class OpenAiAdapters internal constructor(
     clock: Clock,
     io: CoroutineDispatcher,
     newCallId: () -> String,
+    /** How much of a successful reply is read. */
+    internal val limits: ReplyLimits = ReplyLimits(),
 ) {
     /**
      * @param credentials turns profile credentials into secrets at request time.
      * @param timeouts HTTP timeouts; validated on construction.
      * @param clock wall clock for HTTP-date `retry-after` values.
+     * @param limits how much of a successful reply is read; validated on construction.
      */
     public constructor(
         credentials: CredentialResolver,
         timeouts: HttpTimeouts = HttpTimeouts(),
         clock: Clock = Clock.System,
-    ) : this(timeouts.client(), credentials, clock, Dispatchers.IO, ::randomCallId)
+        limits: ReplyLimits = ReplyLimits(),
+    ) : this(timeouts.client(), credentials, clock, Dispatchers.IO, ::randomCallId, limits)
 
-    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io), credentials, clock, newCallId)
+    internal val env: AdapterEnv = AdapterEnv(HttpTransport(http, io, limits), credentials, clock, newCallId)
 
     /**
      * The model [model] behind [profile]. [blobs] reads the images of the session it serves (blobs
@@ -166,6 +170,67 @@ public data class HttpTimeouts(
 }
 
 private val MAX_KEEP_ALIVE: Duration = 5.minutes
+
+/**
+ * How much of a successful reply the adapters read ([HttpReply.lines]), in bytes. A reply past
+ * either limit fails with [ModelError.BadResponse] whose text names the limit and quotes nothing of
+ * the reply, and what the attempt streamed is not kept ([ModelError.discardsStreamed]): a cut-off
+ * prefix of that size would otherwise be logged once per attempt. Both are checked on construction.
+ *
+ * @property maxLineBytes the longest line, its terminator not counted: from 64 KiB (a long event of
+ *   a normal reply: `response.completed` holds the whole response) to [Int.MAX_VALUE] (a line is
+ *   read as one string).
+ * @property maxReplyBytes the most body bytes read, at least [maxLineBytes].
+ */
+public data class ReplyLimits(
+    val maxLineBytes: Long = DEFAULT_MAX_LINE_BYTES,
+    val maxReplyBytes: Long = DEFAULT_MAX_REPLY_BYTES,
+) {
+    init {
+        require(maxLineBytes >= MIN_LINE_BYTES && maxLineBytes <= Int.MAX_VALUE) {
+            "maxLineBytes must be between $MIN_LINE_BYTES and ${Int.MAX_VALUE}: $maxLineBytes"
+        }
+        require(maxReplyBytes >= maxLineBytes) { "maxReplyBytes must be at least maxLineBytes: $this" }
+    }
+
+    /** What a reply with a line longer than [maxLineBytes] fails with: fixed text, nothing of the reply. */
+    internal fun lineTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("a line of the reply is longer than $maxLineBytes bytes", discardsStreamed = true)
+
+    /** What a reply longer than [maxReplyBytes] fails with: fixed text, nothing of the reply. */
+    internal fun replyTooLong(): ModelError.BadResponse =
+        ModelError.BadResponse("the reply is longer than $maxReplyBytes bytes", discardsStreamed = true)
+
+    /** The limit [error] says a reply went past ([lineTooLong], [replyTooLong]), or `null`. */
+    internal fun pastLimit(error: ModelError): PastLimit? =
+        when (error.message) {
+            lineTooLong().message -> PastLimit(ReplyLimit.LINE, maxLineBytes)
+            replyTooLong().message -> PastLimit(ReplyLimit.REPLY, maxReplyBytes)
+            else -> null
+        }
+}
+
+/** The two limits of [ReplyLimits]. */
+public enum class ReplyLimit {
+    /** [ReplyLimits.maxLineBytes]: a line. */
+    LINE,
+
+    /** [ReplyLimits.maxReplyBytes]: the whole reply. */
+    REPLY,
+}
+
+/**
+ * A reply went past [limit] of its [ReplyLimits], which was [bytes] long
+ * ([ProbeResult.Failed.pastLimit]).
+ */
+public data class PastLimit(
+    val limit: ReplyLimit,
+    val bytes: Long,
+)
+
+private const val MIN_LINE_BYTES = 64L * 1024
+private const val DEFAULT_MAX_LINE_BYTES = 16L * 1024 * 1024
+private const val DEFAULT_MAX_REPLY_BYTES = 32L * 1024 * 1024
 
 /** OkHttp's default. */
 private const val MAX_IDLE_CONNECTIONS = 5

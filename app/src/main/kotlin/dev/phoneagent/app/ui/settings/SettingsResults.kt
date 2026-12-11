@@ -105,6 +105,10 @@ private fun StepRow(line: StepLine) {
     )
     line.note?.let { Text(stringResource(it)) }
     line.kind?.let { Text(stringResource(it), color = color) }
+    line.pastLimit?.let { past ->
+        val size = sizeText(past.bytes)
+        Text(stringResource(pastLimitText(past.limit), stringResource(size.text, size.count)), color = color)
+    }
     line.reason?.let { Text(stringResource(it), color = color) }
     line.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }

@@ -81,8 +81,8 @@ internal class ResponsesStream(
 
     /**
      * What a reply that failed with [error] fails with: [CredentialEcho.error] when the argument
-     * text shown before the failure holds a secret ([DeltaLedger.showsSecretInArguments]), so the
-     * UI takes it back; else [error].
+     * text shown before the failure holds a secret ([DeltaLedger.showsSecretInArguments]), so what
+     * was shown is discarded; else [error].
      */
     fun failed(error: ModelError): ModelError = if (ledger.showsSecretInArguments()) CredentialEcho.error() else error
 

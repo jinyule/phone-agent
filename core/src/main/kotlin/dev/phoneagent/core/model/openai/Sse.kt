@@ -11,6 +11,10 @@ internal data class SseEvent(
  * stream's lines in order, without line terminators; it returns an event when a blank line ends
  * one. Comment lines (`:` …, used as keep-alives) are skipped; `id`, `retry` and unknown fields are
  * ignored because adapters never reconnect. Not thread-safe; one instance per stream.
+ *
+ * An event joins however many `data:` lines it has. There is no limit per event: what bounds one is
+ * the reply limit of the reader that feeds the lines ([ReplyLimits.maxReplyBytes]), which all lines
+ * of a reply share, so an event can come close to that limit.
  */
 internal class SseParser {
     private val data = StringBuilder()

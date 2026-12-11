@@ -133,8 +133,8 @@ internal const val UNWRITABLE_NUMBER: String = "the reply holds a number no JSON
  * The failure of a reply that echoed a request secret ([EchoGuard]): a [ModelError.BadResponse]
  * with fixed text, so no part of the echo reaches the error, and with
  * [ModelError.discardsStreamed] set: the runtime does not keep what the attempt streamed (no
- * interrupted assistant message, only the attempt and this reason), and the UI takes back the
- * fragments it showed.
+ * interrupted assistant message, only the attempt and this reason), and a view that showed its
+ * fragments takes them back.
  */
 internal object CredentialEcho {
     const val DETAIL: String = "the reply contained a credential this request sent and was discarded"

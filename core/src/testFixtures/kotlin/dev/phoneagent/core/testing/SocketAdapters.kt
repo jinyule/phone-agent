@@ -28,4 +28,5 @@ fun openAiAdaptersOn(
         credentials,
         Clock.System,
         io,
-    ) { "call_" + UUID.randomUUID().toString().replace("-", "") }
+        { "call_" + UUID.randomUUID().toString().replace("-", "") },
+    )

@@ -142,7 +142,8 @@ internal object Kit {
     fun adapters(
         credentials: CredentialResolver = Keys(),
         client: OkHttpClient = HttpTimeouts().client(),
-    ): OpenAiAdapters = OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids())
+        limits: ReplyLimits = ReplyLimits(),
+    ): OpenAiAdapters = OpenAiAdapters(client, credentials, { NOW_MS }, Dispatchers.IO, ids(), limits)
 
     fun clock(): Clock = Clock { NOW_MS }
 

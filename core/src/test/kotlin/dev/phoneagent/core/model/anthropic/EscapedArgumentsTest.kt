@@ -17,8 +17,8 @@ import org.junit.jupiter.api.assertThrows
  * Call arguments are checked as text the next step decodes as JSON (model-layer §2): a key in any
  * value (numbers too), in the arguments of a tool call or of a block this adapter does not know,
  * written with escapes the windows cannot see (`\u0070`, `\/`), in arguments a cut-off or broken
- * stream leaves invalid, rejects the whole reply with the fixed [ModelError.BadResponse]. Each case
- * pins the deltas shown before the rejection.
+ * stream (or one past the reply limits) leaves invalid, rejects the whole reply with the fixed
+ * [ModelError.BadResponse]. Each case pins the deltas shown before the rejection.
  */
 class EscapedArgumentsTest {
     private val server = Kit.loopbackServer()
@@ -29,13 +29,14 @@ class EscapedArgumentsTest {
     private suspend fun rejected(
         secret: String,
         shown: List<Delta>,
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
         enqueue: () -> Unit,
     ) {
         enqueue()
         val deltas = Deltas()
         val error =
             assertThrows<ModelError.BadResponse> {
-                Kit.model(server, credentials = Keys(secret)).complete(Kit.request(), deltas)
+                Kit.model(server, credentials = Keys(secret), limits = limits).complete(Kit.request(), deltas)
             }
         assertEquals("bad response: $DETAIL", error.message)
         assertTrue(error.discardsStreamed, "the streamed output is not kept")
@@ -47,7 +48,8 @@ class EscapedArgumentsTest {
         secret: String,
         shown: List<Delta>,
         stream: String,
-    ) = rejected(secret, shown) { server.enqueueSse(stream) }
+        limits: AnthropicReplyLimits = AnthropicReplyLimits(),
+    ) = rejected(secret, shown, limits) { server.enqueueSse(stream) }
 
     @Test
     fun `a numeric key in a call input that came whole is refused before anything is shown`() =
@@ -131,6 +133,16 @@ class EscapedArgumentsTest {
         }
 
     @Test
+    fun `a line past the line limit after escaped arguments refuses the reply instead of failing as too long`() =
+        runTest {
+            val args = """{"city":"$U_PLAIN"""
+            val small = AnthropicReplyLimits(LINE, 2 * LINE)
+            val shown = Kit.sse(MESSAGE_START, start(0, tool("{}")), delta(0, args(args)))
+            val long = shown + "data: " + "x".repeat(LINE.toInt()) + "\n\n"
+            rejected(PLAIN, listOf(STARTED, Delta.ToolCallArgs(CALL, args)), long, small)
+        }
+
+    @Test
     fun `an error event after escaped arguments refuses the reply instead of failing as overloaded`() =
         runTest {
             val args = """{"city":"$U_PLAIN"""
@@ -171,6 +183,9 @@ class EscapedArgumentsTest {
 
     private companion object {
         const val DETAIL = "the reply contained a credential this request sent and was discarded"
+
+        /** The shortest line limit. */
+        const val LINE = 64L * 1024
 
         /** One backslash. */
         const val BS = "\\"

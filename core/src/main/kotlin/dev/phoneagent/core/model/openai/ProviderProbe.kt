@@ -102,7 +102,9 @@ public class ProviderProbe internal constructor(
      * schema, the prompts) fails the run before any request, with
      * [ProbeFailureReason.CREDENTIAL_IN_TRIAL]: every correct reply would repeat it and be
      * rejected as an echo. A trial reply rejected as an echo fails with
-     * [ProbeFailureReason.CREDENTIAL_ECHOED] and the fixed text, unmasked.
+     * [ProbeFailureReason.CREDENTIAL_ECHOED] and the fixed text, unmasked; a trial reply past the
+     * adapters' [ReplyLimits] fails with the limit it went past ([ProbeResult.Failed.pastLimit])
+     * and the fixed text, unmasked.
      */
     public suspend fun testAndSave(
         profile: ProviderProfile,
@@ -184,6 +186,12 @@ public class ProviderProbe internal constructor(
             }
         }
 
+        /**
+         * The trial call failed with [error]. Only the echo of a secret ([CredentialEcho]) is
+         * [ProbeFailureReason.CREDENTIAL_ECHOED]: a reply past the [ReplyLimits] discards what it
+         * streamed as well, and is a bad response of the provider, not of the key; it names the
+         * limit instead ([ProbeResult.Failed.pastLimit]).
+         */
         private fun failed(error: ModelError): ProbeResult =
             if (error.discardsStreamed) {
                 // Fixed text without provider words: masking it would only garble it (a one-letter key).
@@ -191,7 +199,8 @@ public class ProviderProbe internal constructor(
                     ProbeStep.TOOL_CALL,
                     error.kind,
                     error.message.orEmpty(),
-                    ProbeFailureReason.CREDENTIAL_ECHOED,
+                    ProbeFailureReason.CREDENTIAL_ECHOED.takeIf { error.message == ECHOED },
+                    adapters.limits.pastLimit(error),
                 )
             } else {
                 ProbeResult.Failed(ProbeStep.TOOL_CALL, error.kind, Redactor(env.known()).text(error.message.orEmpty()))
@@ -337,6 +346,9 @@ public class ProviderProbe internal constructor(
 }
 
 private val NO_LISTING = setOf(404, 405, 501)
+
+/** The message of the trial's failure when the reply echoed a secret ([CredentialEcho.error]). */
+private val ECHOED: String? = CredentialEcho.error().message
 
 /** Where "test and save" stopped before the trial call, or the listing it goes on with. */
 private sealed interface FirstStep {
@@ -539,12 +551,15 @@ public sealed interface ProbeResult {
      * @property message what went wrong, with the provider's own words when it sent any.
      * @property reason why the key made it fail, for the UI to say so without reading [message];
      *   `null` for every other failure.
+     * @property pastLimit the limit of the adapters' [ReplyLimits] the trial reply went past, for the
+     *   UI to say so without reading [message]; `null` for every other failure.
      */
     public data class Failed(
         val step: ProbeStep,
         val kind: ModelErrorKind?,
         val message: String,
         val reason: ProbeFailureReason? = null,
+        val pastLimit: PastLimit? = null,
     ) : ProbeResult
 }
 

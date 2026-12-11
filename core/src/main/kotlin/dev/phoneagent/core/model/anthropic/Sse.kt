@@ -12,6 +12,10 @@ internal data class SseEvent(
  * one. Comment lines (`:` …, used as keep-alives) are skipped; `id`, `retry` and unknown fields are
  * ignored because adapters never reconnect. Not thread-safe; one instance per stream.
  *
+ * An event joins however many `data:` lines it has. There is no limit per event: what bounds one is
+ * the reply limit of the reader that feeds the lines ([AnthropicReplyLimits.maxReplyBytes]), which
+ * all lines of a reply share, so an event can come close to that limit.
+ *
  * A copy of the OpenAI adapters' parser (capabilities may not share code); keep them in step.
  */
 internal class SseParser {

@@ -94,6 +94,11 @@
     <string name="result_nothing_saved">Nothing was saved.</string>
     <string name="result_settings_broken">The saved settings are damaged. Reset them before saving new ones.</string>
     <string name="result_error">Something unexpected went wrong, and the run stopped. Try again.</string>
+    <string name="result_line_too_long">A line of the reply is longer than the %1$s this app reads, so the reply was not used.</string>
+    <string name="result_reply_too_long">The reply is longer than the %1$s this app reads, so it was not used.</string>
+    <string name="size_mib">%1$d MiB</string>
+    <string name="size_kib">%1$d KiB</string>
+    <string name="size_bytes">%1$d B</string>
     <string name="reason_credential_echoed">The reply contained the key, so it was rejected. Use another key, or choose None if the service needs no key.</string>
     <string name="reason_credential_in_trial">The key is part of the trial request itself, so every correct reply would repeat it. Use another key, or choose None if the service needs no key.</string>
 
