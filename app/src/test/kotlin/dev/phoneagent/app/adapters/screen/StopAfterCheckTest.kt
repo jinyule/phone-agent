@@ -112,7 +112,7 @@ class StopAfterCheckTest {
                 ): Boolean = false
             }
 
-        /** Node actions refused, by id; any other is taken. */
+        /** Node actions refused, by id; any other is taken, a selection then made on the node. */
         val refuses = HashSet<Int>()
 
         /** Whether the field then shows the text SET_TEXT gives it; else it keeps its own. */
@@ -120,6 +120,10 @@ class StopAfterCheckTest {
 
         /** Calls through the keyboard's connection that edit the field or act on it, by name. */
         val imeCalls = ArrayList<String>()
+
+        /** Whether the connection moves the cursor, and where it says the selection is. */
+        var imeMovesCursor = false
+        var imeSelection: Pair<Int, Int>? = null
 
         /** The keyboard's connection to the field, taking every call. */
         val ime =
@@ -136,15 +140,37 @@ class StopAfterCheckTest {
                 override fun setSelection(
                     start: Int,
                     end: Int,
-                ): Boolean = imeCall("selection")
+                ): Boolean = imeCall("selection") && imeMovesCursor
 
-                override fun selection(): Pair<Int, Int>? = null
+                override fun selection(): Pair<Int, Int>? = imeSelection
 
                 override fun cursorAtEnd(): Boolean? = null
 
                 override fun selectAll(): Boolean = imeCall("select all")
 
                 override fun commitThroughEnd(text: String): Boolean = imeCall("commit through end")
+            }
+
+        /** Texts put on the clipboard; whether it can be read, so that a paste is tried and the clip put back. */
+        val clips = ArrayList<String>()
+        var clipboardReadable = false
+        val system =
+            TestSystem().apply {
+                clipboard =
+                    object : ClipboardAccess {
+                        override fun save(): SavedClip? = SavedClip(null).takeIf { clipboardReadable }
+
+                        override fun put(
+                            text: String,
+                            sensitive: Boolean,
+                        ): Boolean {
+                            clips += text
+                            onEvent(At.CLIP)
+                            return true
+                        }
+
+                        override fun restore(saved: SavedClip): Boolean = true
+                    }
             }
 
         /** Called on each query the port makes and each call to the device, with its kind, before it answers. */
@@ -181,6 +207,7 @@ class StopAfterCheckTest {
             host.show(go, field, list)
             FocusShadow.focused = field
             for (node in nodes) node.log.answer = { action, args -> answer(node, action, args) }
+            host.onGesture = { onEvent(At.GESTURE) }
             StopShadow.onRefresh = { node ->
                 // A copy the port read the field by shows what the field does now, as on a device.
                 if (node == field) {
@@ -191,9 +218,13 @@ class StopAfterCheckTest {
             }
         }
 
-        /** Everything that reached the device: gestures, global actions, node and IME calls, injections. */
+        /**
+         * Everything that reached the device: gestures, global actions, node and IME calls, clips put
+         * on the clipboard, injections. The user's clip put back after a paste is not counted: it is
+         * put back after a stop too.
+         */
         fun effects(): Int =
-            host.gestures.size + host.globalActions.size + injected.size + imeCalls.size +
+            host.gestures.size + host.globalActions.size + injected.size + imeCalls.size + clips.size +
                 nodes.sumOf { it.log.actions.size }
 
         private fun answer(
@@ -204,6 +235,12 @@ class StopAfterCheckTest {
             val taken = action !in refuses
             if (taken && showsTyped && action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
                 node.text = args?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)
+            }
+            if (taken && args != null && action == AccessibilityNodeInfo.ACTION_SET_SELECTION) {
+                node.setTextSelection(
+                    args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT),
+                    args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT),
+                )
             }
             onEvent(At.NODE)
             return taken
@@ -221,7 +258,7 @@ class StopAfterCheckTest {
         AndroidScreen(
             surface = SurfaceRef(0, SurfaceKind.MAIN),
             connection = { device.reading },
-            system = TestSystem(),
+            system = device.system,
             analyzer = RefDiffAnalyzer(),
             options =
                 AndroidScreen.Options(
@@ -256,6 +293,93 @@ class StopAfterCheckTest {
             refuses += AccessibilityAction.ACTION_IME_ENTER.id
         }
     }
+
+    /**
+     * The field refuses SET_TEXT, so typing goes on to the next levels: through the keyboard's
+     * connection ([keyboard]), else by pasting.
+     */
+    private fun Device.refusesTyping(keyboard: Boolean) {
+        refuses += AccessibilityNodeInfo.ACTION_SET_TEXT
+        if (keyboard) host.ime = ime else clipboardReadable = true
+    }
+
+    /** Typing by ref into the field, the text replacing its own or added at its end. */
+    private fun typing(append: Boolean = false): (ref: (String) -> ElementRef) -> UiAction =
+        { ref -> UiAction.Type(Target.Ref(ref("field")), "text", append = append) }
+
+    /**
+     * Where one action makes a call to the device after another, each stopped in the one before:
+     * the call after it is not made.
+     */
+    private val following =
+        listOf(
+            Kind("ENTER the field does not take: stopped in its action", Stop(setOf(At.NODE)), {
+                host.ime = ime
+                refuses += AccessibilityAction.ACTION_IME_ENTER.id
+            }) { UiAction.Key(SystemKey.ENTER) },
+            Kind("tap at a point the system refuses: stopped in the gesture", Stop(setOf(At.GESTURE)), {
+                host.gestureAnswer = GestureAnswer.REFUSED
+            }) { UiAction.Tap(Target.Point(500, 300)) },
+            Kind("long press by ref the system refuses: stopped in the gesture", Stop(setOf(At.GESTURE)), {
+                host.gestureAnswer = GestureAnswer.REFUSED
+            }) { ref -> UiAction.Tap(Target.Ref(ref("go")), long = true) },
+            Kind("tap by ref the app refuses: stopped in the click", Stop(setOf(At.NODE)), {
+                refuses += AccessibilityNodeInfo.ACTION_CLICK
+            }) { ref -> UiAction.Tap(Target.Ref(ref("go"))) },
+            Kind("scroll by ref the list does not take: stopped in its action", Stop(setOf(At.NODE)), {
+                refuses += AccessibilityAction.ACTION_SCROLL_DOWN.id
+            }) { ref -> UiAction.Scroll(Target.Ref(ref("list")), Direction.DOWN) },
+            Kind(
+                "type by ref through the keyboard's connection: stopped in the refused SET_TEXT",
+                Stop(setOf(At.NODE)),
+                { refusesTyping(keyboard = true) },
+                typing(),
+            ),
+            Kind(
+                "type by ref into an unfocused field through the keyboard: stopped in the refused SET_TEXT",
+                Stop(setOf(At.NODE)),
+                {
+                    refusesTyping(keyboard = true)
+                    field.isFocused = false
+                },
+                typing(),
+            ),
+            Kind(
+                "append by ref through the keyboard's connection that does not move the cursor: stopped in it",
+                Stop(setOf(At.IME)),
+                { refusesTyping(keyboard = true) },
+                typing(append = true),
+            ),
+            Kind(
+                "append by ref through the keyboard's connection: stopped in moving the cursor",
+                Stop(setOf(At.IME)),
+                {
+                    refusesTyping(keyboard = true)
+                    imeMovesCursor = true
+                    imeSelection = DRAFT_END to DRAFT_END
+                },
+                typing(append = true),
+            ),
+            Kind(
+                "type by ref into a password through the keyboard's connection: stopped in selecting it all",
+                Stop(setOf(At.IME)),
+                {
+                    refusesTyping(keyboard = true)
+                    field.isPassword = true
+                },
+                typing(),
+            ),
+            Kind("type by ref by pasting: stopped in the refused SET_TEXT", Stop(setOf(At.NODE)), {
+                refusesTyping(keyboard = false)
+            }, typing()),
+            // SET_TEXT, then the selection of the field's text.
+            Kind("type by ref by pasting: stopped in selecting the old text", Stop(setOf(At.NODE), 2), {
+                refusesTyping(keyboard = false)
+            }, typing()),
+            Kind("type by ref by pasting: stopped in putting the text on the clipboard", Stop(setOf(At.CLIP)), {
+                refusesTyping(keyboard = false)
+            }, typing()),
+        )
 
     /** Typing with submit, by ref or without a target, its ENTER taken by the field or [keyboard]'s. */
     private fun submitting(
@@ -342,7 +466,7 @@ class StopAfterCheckTest {
     fun aStopAfterTheCheckLeavesTheDeviceUntouchedFromThen() =
         runTest(timeout = 90.seconds) {
             val cells = LinkedHashMap<String, String>()
-            for (kind in kinds) cells[kind.name] = stopped(kind)
+            for (kind in kinds + following) cells[kind.name] = stopped(kind)
 
             assertEquals(cells.mapValues { "stopped true threw true done after the stop 0" }, cells)
         }
@@ -393,7 +517,16 @@ private enum class At {
 
     /** A call through the keyboard's connection that edits the field or acts on it. */
     IME,
+
+    /** A text put on the clipboard. */
+    CLIP,
+
+    /** A gesture the system is given. */
+    GESTURE,
 }
+
+/** Where the cursor is at the end of the field's own text, "draft". */
+private const val DRAFT_END = 5
 
 /** The queries before a touch or ENTER: where a stop lands unless a kind says otherwise. */
 private val looks = setOf(At.WINDOWS, At.DISPLAY, At.KEYBOARD)

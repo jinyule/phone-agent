@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
 import dev.phoneagent.core.text.UNICODE_SPACES
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Enters text into a field with fallbacks (phase1 §3.3, after DSH-Android's TextInput):
@@ -23,6 +25,11 @@ import dev.phoneagent.core.text.UNICODE_SPACES
  * mismatch the model sees what the field shows and decides whether to press ENTER. Password fields
  * cannot be read back: the first level that delivered, or that changed the mask, is trusted, and
  * text is added to a password only where the editor confirms its end.
+ *
+ * A level that reaches the device after an earlier call of the same action did (a level before it,
+ * or its own first call), and after what it looked at since, first checks that the action was not
+ * stopped: a stop then sends nothing more ([EntryLevels]). The user's clip is put back after a stop
+ * too.
  */
 internal object TextEntry {
     /** A fallback level. */
@@ -287,7 +294,11 @@ internal object TextEntry {
     }
 }
 
-/** The Android fallback levels of [TextEntry], each bound to one field. */
+/**
+ * The Android fallback levels of [TextEntry], each bound to one field. Every call to the device a
+ * level makes after an earlier one of the action is made only once a check after the last look
+ * before it found the action not stopped; the clip put back after a paste is not held back.
+ */
 internal object EntryLevels {
     /** `ACTION_SET_TEXT` with the full expected text. */
     fun setText(field: AccessibilityNodeInfo): TextEntry.Attempt =
@@ -312,8 +323,14 @@ internal object EntryLevels {
     ): TextEntry.Attempt =
         TextEntry.Attempt { request ->
             val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            if (supported && !field.isFocused) focus()
+            if (supported && !field.isFocused) {
+                // A level before this one may have reached the device: a stop since then focuses nothing.
+                currentCoroutineContext().ensureActive()
+                focus()
+            }
             val ime = if (supported) host.imeConnection() else null
+            // Looked up after the device was reached: a stop since then sends nothing through it.
+            currentCoroutineContext().ensureActive()
             when {
                 !supported -> {
                     TextEntry.Sent.Skipped("needs Android 13")
@@ -332,6 +349,8 @@ internal object EntryLevels {
                 }
 
                 request.append -> {
+                    // The cursor was placed and looked at: a stop since then commits nothing.
+                    currentCoroutineContext().ensureActive()
                     sentIf(ime.commit(request.text, replace = false))
                 }
 
@@ -344,15 +363,25 @@ internal object EntryLevels {
     // Committing over a selection that is not all of a password would leave part of it beside the
     // text: the editor confirms where the selection starts, and what it may hold after the
     // selection without telling is deleted.
-    private fun replaceAll(
+    private suspend fun replaceAll(
         field: AccessibilityNodeInfo,
         ime: ImeConnection,
         text: String,
     ): TextEntry.Sent =
         when {
-            !field.isPassword -> sentIf(ime.commit(text, replace = true))
-            ime.selectAll() == true -> sentIf(ime.commitThroughEnd(text))
-            else -> TextEntry.Sent.Skipped(NO_CURSOR)
+            !field.isPassword -> {
+                sentIf(ime.commit(text, replace = true))
+            }
+
+            ime.selectAll() == true -> {
+                // The editor selected the text: a stop since then types nothing over it.
+                currentCoroutineContext().ensureActive()
+                sentIf(ime.commitThroughEnd(text))
+            }
+
+            else -> {
+                TextEntry.Sent.Skipped(NO_CURSOR)
+            }
         }
 
     /**
@@ -373,6 +402,8 @@ internal object EntryLevels {
             if (saved == null) {
                 TextEntry.Sent.Skipped("the clipboard cannot be restored afterwards")
             } else {
+                // A level before this one reached the device: a stop since then selects and puts nothing.
+                currentCoroutineContext().ensureActive()
                 val sent =
                     try {
                         pasteHeld(field, clipboard, request, awaitChange)
@@ -407,20 +438,18 @@ internal object EntryLevels {
                 length > 0 -> select(field, 0, length) && nodeSelection(field) == (0 to length)
                 else -> true
             }
-        return when {
-            !placed -> {
-                TextEntry.Sent.Skipped(NO_CURSOR)
-            }
-
-            !clipboard.put(request.text, sensitive = field.isPassword) -> {
-                TextEntry.Sent.Skipped("the clipboard is unavailable")
-            }
-
-            else -> {
-                val pasted = field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                if (pasted) awaitChange()
-                sentIf(pasted)
-            }
+        if (!placed) return TextEntry.Sent.Skipped(NO_CURSOR)
+        // The selection was made and looked at: a stop since then leaves the clipboard alone.
+        currentCoroutineContext().ensureActive()
+        val held = clipboard.put(request.text, sensitive = field.isPassword)
+        return if (held) {
+            // The clipboard holds the text: a stop since then pastes nothing, and the clip is put back.
+            currentCoroutineContext().ensureActive()
+            val pasted = field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            if (pasted) awaitChange()
+            sentIf(pasted)
+        } else {
+            TextEntry.Sent.Skipped("the clipboard is unavailable")
         }
     }
 
@@ -448,7 +477,7 @@ internal object EntryLevels {
      * shown at all, so for a password only the editor's own word that nothing follows the cursor
      * confirms the end; when the length is unknown the cursor is not moved.
      */
-    private fun placeAtEnd(
+    private suspend fun placeAtEnd(
         field: AccessibilityNodeInfo,
         ime: ImeConnection,
         before: String?,
@@ -462,12 +491,18 @@ internal object EntryLevels {
      * Puts the cursor at [offset] through the input connection, else the node, and checks where
      * it ended up (the connection's selection, else the node's); `false` unless confirmed there.
      */
-    private fun placeCursor(
+    private suspend fun placeCursor(
         field: AccessibilityNodeInfo,
         ime: ImeConnection,
         offset: Int,
     ): Boolean {
-        val asked = ime.setSelection(offset, offset) || select(field, offset, offset)
+        val asked =
+            ime.setSelection(offset, offset) ||
+                run {
+                    // The connection was asked first: a stop since then asks the node nothing.
+                    currentCoroutineContext().ensureActive()
+                    select(field, offset, offset)
+                }
         return asked && (ime.selection() ?: nodeSelection(field)) == (offset to offset)
     }
 
