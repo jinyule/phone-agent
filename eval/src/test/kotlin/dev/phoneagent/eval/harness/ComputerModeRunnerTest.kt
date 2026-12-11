@@ -139,10 +139,11 @@ class ComputerModeRunnerTest {
     }
 
     @Test
-    fun `the run's audit lines are those new since it began that name its phone task or none`() {
+    fun `the run's audit lines are those new since it began that name its phone task, none, or cannot be read`() {
         val old = listOf(refusal(1, "phone-task-0"), refusal(2, null))
         // Past its size the phone rewrites the log with its last lines: an offset no longer fits.
-        val now = old.drop(1) + listOf(refusal(3, PHONE_TASK), refusal(4, "phone-task-0"), refusal(5, null))
+        val now =
+            old.drop(1) + listOf(refusal(3, PHONE_TASK), refusal(4, "phone-task-0"), refusal(5, null), BROKEN_LINE)
         val rewritten = FakeAdb()
         rewritten.answer(line(RunAsLs(AppDir.SESSIONS)), out("old\n"), out("old\nnew\n"))
         rewritten.answer(line(RunAsTar(AppFile.Session(SessionId("new")))), AdbOutput(0, phoneSession(), ""))
@@ -158,7 +159,7 @@ class ComputerModeRunnerTest {
         val dir = writer.runDir(task.id, RunMode.A, 1)
         val runner = runner(computer(), rewritten, writer) { PromptAnswerer {} }
         runBlocking { runner.run(task, dir) }
-        assertEquals(refusal(3, PHONE_TASK) + refusal(5, null), dir.resolve(MCP_AUDIT).readText())
+        assertEquals(refusal(3, PHONE_TASK) + refusal(5, null) + BROKEN_LINE, dir.resolve(MCP_AUDIT).readText())
     }
 
     @Test
@@ -208,6 +209,9 @@ class ComputerModeRunnerTest {
         const val OK = "Result: Bundle[{result=ok}]\n"
         val AUDIT = line(RunAsTar(AppFile.McpAudit))
         val REDACTION = Redaction(listOf(Secret("never-written")))
+
+        /** A whole audit line that is not JSON: it names no task core can read, so it is kept with the run. */
+        const val BROKEN_LINE = "{\"time\":1000,\"id\":6,\n"
 
         fun report(id: String) = TaskReport(TaskId(id), TaskReport.State.DONE, null, null, null, null, 1, 0, 1, 1)
 
