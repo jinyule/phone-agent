@@ -523,6 +523,19 @@ internal data class RunAsLs(
     override val args: List<String> = shell("run-as", OWN_PACKAGE, "ls", "-1", "files/${dir.path}")
 }
 
+/** `pidof` of this app's main process: exit 0 with its pid while it runs, 1 when it does not. */
+internal data object PidofApp : AdbCommand() {
+    override val args: List<String> = shell("pidof", OWN_PACKAGE)
+}
+
+/** The last [LOGCAT_LINES] lines of the device's log, each with its pid and tag (`threadtime`). */
+internal data object LogcatRecent : AdbCommand() {
+    override val args: List<String> = shell("logcat", "-d", "-v", "threadtime", "-t", LOGCAT_LINES.toString())
+}
+
+/** How many of the log's last lines [LogcatRecent] reads. */
+internal const val LOGCAT_LINES: Int = 5_000
+
 /** The screen as PNG on stdout. */
 internal data object Screencap : AdbCommand() {
     override val args: List<String> = execOut("screencap", "-p")

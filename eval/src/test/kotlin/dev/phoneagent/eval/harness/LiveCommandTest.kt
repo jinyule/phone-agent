@@ -9,6 +9,7 @@ import dev.phoneagent.core.protocol.McpInstructions
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.storage.FileStoragePort
 import dev.phoneagent.core.tools.SystemPrompt
+import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.ConfirmMode
 import dev.phoneagent.eval.device.ContentReadPrompt
 import dev.phoneagent.eval.device.DebugToolServerConfirm
@@ -20,8 +21,11 @@ import dev.phoneagent.eval.device.FakeAdb
 import dev.phoneagent.eval.device.Getprop
 import dev.phoneagent.eval.device.Install
 import dev.phoneagent.eval.device.ListPackages
+import dev.phoneagent.eval.device.LogcatRecent
+import dev.phoneagent.eval.device.PidofApp
 import dev.phoneagent.eval.device.PidofHelper
 import dev.phoneagent.eval.device.RAW_QUERY
+import dev.phoneagent.eval.device.Screencap
 import dev.phoneagent.eval.device.SettingsGet
 import dev.phoneagent.eval.device.ToolServerPair
 import dev.phoneagent.eval.device.ToolServerStatus
@@ -115,21 +119,26 @@ class LiveCommandTest {
 
     private val apk: Path by lazy { root.resolve("app-debug.apk").also { it.writeBytes(byteArrayOf(1, 2, 3)) } }
 
-    @Test
-    fun `a mode A batch against a stub gateway sends the key there and writes neither it nor the token`() {
-        ready()
+    /** A mode A batch of one run on a [ready] device, the stub gateway answering [answer]. */
+    private fun modeA(answer: String): LiveReport {
         gateway.enqueue(
             MockResponse
                 .Builder()
                 .addHeader("Content-Type", "text/event-stream")
-                .body(ANSWER)
+                .body(answerOf(answer))
                 .build(),
         )
         val options = LiveOptions.of(values())
         val env = mapOf("PA_EVAL_API_KEY" to KEY, "PA_EVAL_BASE_URL" to gateway.url("/v1").toString())
         val config = LiveConfig.of(env, mapOf("eval.maxRequests" to "3"))
         val links = links()
-        val report = runBlocking { LiveCommand(options, LiveKind.Tasks(config), links, token, RUN_ID).run() }
+        return runBlocking { LiveCommand(options, LiveKind.Tasks(config), links, token, RUN_ID).run() }
+    }
+
+    @Test
+    fun `a mode A batch against a stub gateway sends the key there and writes neither it nor the token`() {
+        ready()
+        val report = modeA("Android 16")
         assertEquals(null, report.end.batch.stop, report.end.toString())
         assertEquals(1, report.end.batch.ran.size)
         assertEquals(emptyList<String>(), report.end.teardown)
@@ -152,11 +161,43 @@ class LiveCommandTest {
         val names = files.map { report.runDir.relativize(it).toString() }
         assertTrue("manifest.json" in names && "summary.json" in names, names.toString())
         assertTrue(names.any { it.startsWith("read-android-version/a-1/pc-session/") }, names.toString())
+        assertFalse("read-android-version/a-1/$LOGCAT" in names, "a run that succeeded keeps no scene")
         for (file in files) {
             val text = file.readBytes().decodeToString()
             assertFalse(KEY in text, "$file holds the key")
             assertFalse(token.secret.reveal() in text, "$file holds the token")
         }
+    }
+
+    @Test
+    fun `a run that went wrong keeps the app's log lines, redacted and without pairing codes, and the screen`() {
+        ready()
+        adb.answer(line(PidofApp), "4242\n")
+        val log =
+            listOf(
+                "12-11 03:10:00.123  4242  4243 I PhoneAgent: sent with $KEY",
+                "12-11 03:10:00.124  900  901 I AdbDebuggingManager: pairing 123456",
+                "12-11 03:10:00.125  77  78 I Other: not ours",
+            )
+        adb.answer(line(LogcatRecent), log.joinToString("") { "$it\n" })
+        adb.answer(line(Getprop("ro.boot.qemu")), "1\n")
+        adb.answer(line(Screencap), AdbOutput(0, byteArrayOf(7, 8), ""))
+        val report = modeA("Android 15")
+        assertEquals(null, report.end.batch.stop, report.end.toString())
+        val dir = report.runDir.resolve("read-android-version/a-1")
+        val kept =
+            dir
+                .resolve(LOGCAT)
+                .readText()
+                .lines()
+                .filter { it.isNotEmpty() }
+        assertEquals(1, kept.size, kept.toString())
+        assertTrue(
+            kept.single().startsWith("12-11 03:10:00.123  4242  4243 I PhoneAgent: sent with {{secret:"),
+            kept[0],
+        )
+        assertFalse(KEY in kept.single(), kept[0])
+        assertEquals(listOf<Byte>(7, 8), dir.resolve(FINAL_SCREEN).readBytes().toList())
     }
 
     @Test
@@ -257,13 +298,13 @@ class LiveCommandTest {
             listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
                 .map { SettingKey(Namespace.GLOBAL, it) }
 
-        /** The start of each chunk of [ANSWER], up to its choices. */
+        /** The start of each chunk of [answerOf], up to its choices. */
         const val CHUNK = """{"id":"c","object":"chat.completion.chunk","created":1,"model":"gpt-6-luna","choices":"""
 
-        /** One answer of text, as Chat Completions streams it. */
-        val ANSWER =
+        /** One answer of [text], as Chat Completions streams it. */
+        fun answerOf(text: String) =
             listOf(
-                CHUNK + """[{"index":0,"delta":{"role":"assistant","content":"Android 16"},"finish_reason":null}]}""",
+                CHUNK + """[{"index":0,"delta":{"role":"assistant","content":"$text"},"finish_reason":null}]}""",
                 CHUNK + """[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
                 "[DONE]",
             ).joinToString("") { "data: $it\n\n" }

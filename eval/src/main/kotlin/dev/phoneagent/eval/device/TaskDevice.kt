@@ -55,6 +55,9 @@ internal class TaskDevice(
         )
     }
 
+    /** What the device shows once the task's run ended ([runScene]), read before [reset]. */
+    fun scene(): RunScene = runScene(adb)
+
     /**
      * Puts the device back as the batch's preparation left it, whose tracked settings are
      * [baseline] (design §5.5): stops the task's apps, deletes the test contacts and the files in

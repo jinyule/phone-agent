@@ -1,5 +1,6 @@
 package dev.phoneagent.eval.harness
 
+import dev.phoneagent.eval.device.RunScene
 import dev.phoneagent.eval.evidence.DeviceSnapshot
 import dev.phoneagent.eval.evidence.RunMode
 import dev.phoneagent.eval.evidence.WebEvent
@@ -75,6 +76,26 @@ class RunWriterTest {
             }
         assertEquals("b.bin holds a secret; nothing written", leak.message)
         assertFalse(other.resolve("$PHONE_SESSION/blobs/b.bin").exists())
+    }
+
+    @Test
+    fun `a run's scene is written redacted, and only its files are dropped`() {
+        val writer = RunWriter.create(runs, RUN_ID, redaction)
+        val dir = writer.runDir("t", RunMode.A, 1)
+        writer.record(dir, record(RunMode.A))
+        writer.scene(dir, RunScene("app said $KEY\n", byteArrayOf(1, 2)))
+        assertEquals("app said {{secret:1}}\n", dir.resolve(LOGCAT).readText())
+        assertArrayEquals(byteArrayOf(1, 2), Files.readAllBytes(dir.resolve(FINAL_SCREEN)))
+        writer.dropScene("t", RunMode.A, 1)
+        assertEquals(listOf(RUN_RECORD), Files.list(dir).use { files -> files.map { it.fileName.toString() }.toList() })
+        writer.dropScene("t", RunMode.A, 1)
+        val real = writer.runDir("t", RunMode.A, 2)
+        writer.scene(real, RunScene("", null))
+        assertEquals("", real.resolve(LOGCAT).readText())
+        assertFalse(real.resolve(FINAL_SCREEN).exists())
+        val leak = writer.runDir("t", RunMode.A, 3)
+        assertThrows<HarnessException> { writer.scene(leak, RunScene("", KEY.toByteArray())) }
+        assertFalse(leak.resolve(FINAL_SCREEN).exists())
     }
 
     @Test

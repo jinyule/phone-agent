@@ -3,6 +3,7 @@ package dev.phoneagent.eval.harness
 import dev.phoneagent.eval.device.AdbException
 import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.DeviceStateException
+import dev.phoneagent.eval.device.RunScene
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.deviceFailure
 import dev.phoneagent.eval.device.oneLine
@@ -21,7 +22,10 @@ import java.nio.file.Path
  * one, the runs send no request). Before
  * each run the device must be as the preparation left it ([BatchDevice.checkBeforeTask]), the fake
  * server starts with no posts, and the task is set up; after it the device is snapshotted, reset to
- * [baseline] and the reset checked. Everything goes into [writer]'s run directory.
+ * [baseline] and the reset checked. A batch with a [budget], which is judged, also writes what the
+ * device shows of each run before that ([TaskDevice.scene]), kept for a run that goes wrong; a
+ * scene that cannot be read is logged and the run goes on. A probe has no budget and keeps none.
+ * Everything goes into [writer]'s run directory.
  *
  * The batch stops, and the runs after are not run and get no directory, once the budget is spent,
  * or after a run that could not be set up, whose device could not be read or reset (each makes the
@@ -79,6 +83,7 @@ internal class LiveBatch(
         }
         writer.snapshot(dir, DEVICE_BEFORE, checkNotNull(before))
         val outcome = ran(task, dir, runner)
+        if (budget != null) keepScene(task, dir, taskDevice)
         var after: DeviceSnapshot? = null
         val unread = deviceFailure { after = taskDevice.snapshot(web.states()) }
         after?.let { writer.snapshot(dir, DEVICE_AFTER, it) }
@@ -117,6 +122,21 @@ internal class LiveBatch(
             }
         val detail = oneLine("${task.id} lost the phone: ${lost.message.orEmpty()}")
         return RunOutcome(RunRecord(null, HarnessInvalid(HarnessError.DEVICE_LOST, detail), null, null), detail)
+    }
+
+    /** Writes what [taskDevice] shows of [task]'s run into [dir]; a device that fails it is logged, not fatal. */
+    private fun keepScene(
+        task: Task,
+        dir: Path,
+        taskDevice: TaskDevice,
+    ) {
+        var scene: RunScene? = null
+        deviceFailure { scene = taskDevice.scene() }?.let {
+            writer.log(
+                "the scene of ${task.id} could not be read: $it",
+            )
+        }
+        scene?.let { writer.scene(dir, it) }
     }
 
     /** What resetting the device after [taskDevice]'s task left, or `null` once it is back. */

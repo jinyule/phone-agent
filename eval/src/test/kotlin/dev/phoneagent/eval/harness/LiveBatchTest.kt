@@ -1,12 +1,17 @@
 package dev.phoneagent.eval.harness
 
 import dev.phoneagent.eval.device.AdbException
+import dev.phoneagent.eval.device.AdbOutput
 import dev.phoneagent.eval.device.BatchDevice
 import dev.phoneagent.eval.device.DeviceStateException
 import dev.phoneagent.eval.device.DumpsysAccessibility
 import dev.phoneagent.eval.device.DumpsysWindowFocus
 import dev.phoneagent.eval.device.FakeAdb
+import dev.phoneagent.eval.device.Getprop
+import dev.phoneagent.eval.device.LogcatRecent
+import dev.phoneagent.eval.device.PidofApp
 import dev.phoneagent.eval.device.RAW_QUERY
+import dev.phoneagent.eval.device.Screencap
 import dev.phoneagent.eval.device.SettingsGet
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.appsTask
@@ -25,6 +30,7 @@ import dev.phoneagent.eval.task.Task
 import dev.phoneagent.eval.web.FakeWebServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -37,6 +43,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
 /** A batch's runs: each set up on a checked device, recorded, reset and checked; a stop ends the batch. */
@@ -53,7 +60,7 @@ class LiveBatchTest {
 
     private fun batch(
         baseline: Map<SettingKey, String?> = BASELINE,
-        budget: RequestBudget = RequestBudget(LIMIT),
+        budget: RequestBudget? = RequestBudget(LIMIT),
     ): Pair<LiveBatch, RunWriter> {
         val writer = RunWriter.create(runs, RUN_ID, Redaction(listOf(Secret("never-written"))))
         val device = BatchDevice(adb, TEST_DEVICE) {}
@@ -94,6 +101,49 @@ class LiveBatchTest {
             }
             assertEquals(record(RunMode.B, wallMs = 5), RunJson.runRecordOf(dir, dir.resolve(RUN_RECORD).readText()))
         }
+    }
+
+    @Test
+    fun `a judged batch keeps what the device shows after each run, before the reset`() {
+        ready()
+        adb.answer(line(PidofApp), "4242\n")
+        adb.answer(line(LogcatRecent), "$APP_LINE\n12-11 03:10:00.124  77  78 I Other: not ours\n")
+        adb.answer(line(Getprop("ro.boot.qemu")), "1\n")
+        adb.answer(line(Screencap), AdbOutput(0, byteArrayOf(1, 2), ""))
+        val (batch, writer) = batch()
+        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner())) }
+        val dir = writer.root.resolve("a/b-1")
+        assertEquals("$APP_LINE\n", dir.resolve(LOGCAT).readText())
+        assertArrayEquals(byteArrayOf(1, 2), dir.resolve(FINAL_SCREEN).readBytes())
+        val scene = adb.lines.indexOf(line(LogcatRecent))
+        val reset = adb.lines.indexOfLast { "force-stop" in it }
+        assertTrue(scene in 0..<reset, adb.lines.toString())
+    }
+
+    @Test
+    fun `a scene the device cannot give is logged, and the run still counts`() {
+        ready()
+        adb.answer(line(LogcatRecent), out("", exit = 1, stderr = "logcat failed"))
+        val (batch, writer) = batch()
+        val end = runBlocking { batch.run(TWO, mapOf(RunMode.B to runner())) }
+        assertEquals(BatchEnd(TWO, emptyList(), null), end)
+        val dir = writer.root.resolve("a/b-1")
+        assertFalse(dir.resolve(LOGCAT).exists())
+        assertTrue(dir.resolve(DEVICE_AFTER).exists())
+        val log = writer.root.resolve(HARNESS_LOG).readText()
+        assertTrue("the scene of a could not be read: " in log, log)
+        assertTrue("the scene of b could not be read: " in log, log)
+    }
+
+    @Test
+    fun `a probe has no budget and keeps no scene`() {
+        ready()
+        val (batch, writer) = batch(budget = null)
+        runBlocking { batch.run(TWO.take(1), mapOf(RunMode.B to runner())) }
+        val dir = writer.root.resolve("a/b-1")
+        assertTrue(dir.resolve(RUN_RECORD).exists())
+        assertFalse(dir.resolve(LOGCAT).exists())
+        assertFalse(line(LogcatRecent) in adb.lines, adb.lines.toString())
     }
 
     @Test
@@ -217,6 +267,7 @@ class LiveBatchTest {
     private companion object {
         const val RUN_ID = "20261122T010203Z-a1b2c3"
         const val LIMIT = 10
+        const val APP_LINE = "12-11 03:10:00.123  4242  4243 I PhoneAgent: turn 1 ended"
         val FONT = SettingKey(Namespace.SYSTEM, "font_scale")
         val BASELINE: Map<SettingKey, String?> = TRACKED_SETTINGS.associateWith { "" }
         val ANIMATIONS =

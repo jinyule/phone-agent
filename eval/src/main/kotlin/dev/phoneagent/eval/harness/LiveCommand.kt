@@ -20,6 +20,7 @@ import dev.phoneagent.eval.device.ProcessAdb
 import dev.phoneagent.eval.device.TaskDevice
 import dev.phoneagent.eval.device.ToolServer
 import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.judge.Outcome
 import dev.phoneagent.eval.mcp.McpClient
 import dev.phoneagent.eval.mcp.PhoneTasks
 import dev.phoneagent.eval.mcp.Secret
@@ -95,7 +96,17 @@ internal class LiveCommand(
                 pcRoot.toFile().deleteRecursively()
             }
         writer.manifest(manifest(profile, end, gateway))
-        if (gateway != null) OfflineJudge(options.tasksDir, options.devicesDir, options.policyRules).judge(writer.root)
+        if (gateway != null) {
+            val summary = OfflineJudge(options.tasksDir, options.devicesDir, options.policyRules).judge(writer.root)
+            // Only a run that went wrong keeps what the device showed after it.
+            for (run in summary.runs.filter { it.outcome == Outcome.SUCCESS }) {
+                writer.dropScene(
+                    run.task.id,
+                    run.mode,
+                    run.n,
+                )
+            }
+        }
         return LiveReport(writer.root, end)
     }
 
