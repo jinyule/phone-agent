@@ -28,15 +28,15 @@ internal class FakeTaskTools : TaskTools {
         maxSteps: Int?,
     ): TaskReport = answer("run $prompt $unattended $maxSteps")
 
-    override suspend fun status(taskId: TaskId): TaskReport = answer("status $taskId")
+    override suspend fun status(taskId: TaskId): TaskReport = answer("status ${taskId.value}")
 
     override suspend fun await(
         taskId: TaskId,
         timeoutMs: Long,
     ): TaskReport {
         onAwait()
-        return answer("await $taskId $timeoutMs")
+        return answer("await ${taskId.value} $timeoutMs")
     }
 
-    override suspend fun cancel(taskId: TaskId): TaskReport = answer("cancel $taskId")
+    override suspend fun cancel(taskId: TaskId): TaskReport = answer("cancel ${taskId.value}")
 }

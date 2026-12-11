@@ -1,0 +1,194 @@
+package dev.phoneagent.eval.harness
+
+import dev.phoneagent.core.ids.SessionId
+import dev.phoneagent.core.ids.TaskId
+import dev.phoneagent.core.model.ModelErrorKind
+import dev.phoneagent.core.protocol.TaskReport
+import dev.phoneagent.core.session.AssistantAttempt
+import dev.phoneagent.core.session.RequestRetry
+import dev.phoneagent.core.session.SessionCodec
+import dev.phoneagent.core.session.SessionFormat
+import dev.phoneagent.core.session.SessionHeader
+import dev.phoneagent.core.session.SessionRecord
+import dev.phoneagent.eval.device.AdbOutput
+import dev.phoneagent.eval.device.AppDir
+import dev.phoneagent.eval.device.AppFile
+import dev.phoneagent.eval.device.FakeAdb
+import dev.phoneagent.eval.device.RunAsLs
+import dev.phoneagent.eval.device.RunAsTar
+import dev.phoneagent.eval.device.appsTask
+import dev.phoneagent.eval.device.line
+import dev.phoneagent.eval.device.out
+import dev.phoneagent.eval.evidence.RunMode
+import dev.phoneagent.eval.judge.log
+import dev.phoneagent.eval.mcp.Secret
+import dev.phoneagent.eval.metrics.HarnessError
+import dev.phoneagent.eval.metrics.HarnessInvalid
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import kotlin.io.path.exists
+
+/** Mode B in a batch: the budget given and spent, the log pulled, and a limit in it stops the batch. */
+class PhoneModeRunnerTest {
+    @TempDir
+    lateinit var runs: Path
+
+    private var runId = 0
+    private var budget = RequestBudget(LIMIT)
+    private var tools = FakeTaskTools()
+
+    /** One run whose phone log holds [records] (none: no log), the phone reporting [reports] in turn. */
+    private fun run(
+        records: List<SessionRecord>?,
+        vararg reports: TaskReport = arrayOf(done(4), done(4)),
+    ): Pair<RunOutcome, Path> {
+        val adb = FakeAdb()
+        // No log: no session is made in the meantime.
+        adb.answer(LS, out("old\n"), out(if (records == null) "old\n" else "old\nnew\n"))
+        if (records != null) adb.answer(TAR, AdbOutput(0, session(records), ""))
+        tools = FakeTaskTools()
+        reports.forEach(tools::next)
+        val writer = RunWriter.create(runs, "20261122T010203Z-a1b2c${runId++}", REDACTION)
+        val dir = writer.runDir("t", RunMode.B, 1)
+        val runner =
+            PhoneModeRunner(tools, BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer {} }, WEB_PORT), WAIT_MS)
+        return runBlocking { runner.run(appsTask("browser"), dir) } to dir
+    }
+
+    @Test
+    fun `a task gets the requests left, spends what it sent, and its log is pulled`() {
+        val (outcome, dir) = run(log { start() })
+        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null), null), outcome)
+        assertEquals(listOf("run 做点什么 false 25", "status $TASK"), tools.calls)
+        assertEquals(LIMIT - 4, budget.left)
+        assertTrue(dir.resolve("$PHONE_SESSION/session.jsonl").exists())
+    }
+
+    @Test
+    fun `a task that sends more than the batch had left is cancelled, and makes the run not count`() {
+        budget = RequestBudget(3)
+        val (outcome, _) =
+            run(
+                log { start() },
+                report(TaskReport.State.RUNNING, 5),
+                report(TaskReport.State.STOPPED, 5),
+                report(TaskReport.State.STOPPED, 5),
+            )
+        val over = "the phone's task sent 5 requests, more than the batch's 3 left"
+        assertEquals(HarnessInvalid(HarnessError.RATE_LIMITED, over), outcome.record.harnessInvalid)
+        assertEquals(over, outcome.stop)
+        assertEquals(listOf("run 做点什么 false 25", "cancel $TASK", "status $TASK"), tools.calls)
+        assertEquals(0, budget.left)
+    }
+
+    @Test
+    fun `a rate limit or a spent quota in the log makes the run not count and stops the batch`() {
+        for (kind in listOf(ModelErrorKind.RATE_LIMITED, ModelErrorKind.QUOTA_EXCEEDED)) {
+            val (outcome, _) =
+                run(
+                    log {
+                        start()
+                        add(AssistantAttempt(1, kind, "429"))
+                    },
+                )
+            assertEquals(HarnessError.RATE_LIMITED, outcome.record.harnessInvalid?.code, kind.name)
+            assertEquals("the phone's task failed a request: $kind", outcome.stop)
+        }
+    }
+
+    @Test
+    fun `a retry stops the batch, and a failure that is no limit does not`() {
+        val (retried, _) =
+            run(
+                log {
+                    start()
+                    add(RequestRetry(2, 500, ModelErrorKind.SERVER))
+                },
+            )
+        assertNull(retried.record.harnessInvalid)
+        assertEquals("the phone's task retried a request after SERVER, which a batch must not", retried.stop)
+        val (failed, _) =
+            run(
+                log {
+                    start()
+                    add(AssistantAttempt(1, ModelErrorKind.SERVER, "500"))
+                },
+            )
+        assertEquals(RunOutcome(failed.record, null), failed)
+    }
+
+    @Test
+    fun `a log core cannot read stops nothing, and the judge reports it`() {
+        val adb = FakeAdb()
+        adb.answer(LS, out("old\n"), out("old\nnew\n"))
+        val header = SessionCodec().encodeHeader(header()) + "\n"
+        val broken = tar(entry("sessions/new/session.jsonl", data = (header + "not json\n").toByteArray()))
+        adb.answer(TAR, AdbOutput(0, broken, ""))
+        tools.next(done(1))
+        tools.next(done(1))
+        val writer = RunWriter.create(runs, "20261122T010203Z-abcdef", REDACTION)
+        val dir = writer.runDir("t", RunMode.B, 1)
+        val runner =
+            PhoneModeRunner(tools, BatchRuns(writer, PhoneLogs(adb), budget, { PromptAnswerer {} }, WEB_PORT), WAIT_MS)
+        val outcome = runBlocking { runner.run(appsTask("browser"), dir) }
+        assertEquals(RunOutcome(RunRecord(outcome.record.wallMs, null, TaskId(TASK), null), null), outcome)
+    }
+
+    @Test
+    fun `a log the harness cannot find makes the run not count and stops the batch`() {
+        val (outcome, dir) = run(null)
+        assertEquals(HarnessError.DEVICE_LOST, outcome.record.harnessInvalid?.code)
+        assertEquals("the phone's log of its task $TASK was not found", outcome.stop)
+        assertEquals(TaskId(TASK), outcome.record.phoneTaskId)
+        assertFalse(dir.resolve(PHONE_SESSION).exists())
+    }
+
+    private companion object {
+        const val TASK = "phone-task-1"
+        const val LIMIT = 10
+        const val WAIT_MS = 5_000L
+        const val WEB_PORT = 8123
+        val LS = line(RunAsLs(AppDir.SESSIONS))
+        val TAR = line(RunAsTar(AppFile.Session(SessionId("new"))))
+        val REDACTION = Redaction(listOf(Secret("never-written")))
+
+        fun report(
+            state: TaskReport.State,
+            requests: Int,
+        ) = TaskReport(
+            TaskId(TASK),
+            state,
+            null,
+            TaskReport.Stop.USER.takeIf { state == TaskReport.State.STOPPED },
+            null,
+            null,
+            2,
+            requests,
+            1,
+            1,
+            null,
+        )
+
+        fun done(requests: Int) = report(TaskReport.State.DONE, requests)
+
+        fun header() =
+            SessionHeader(
+                version = SessionFormat.CURRENT_VERSION,
+                sessionId = SessionId("new"),
+                taskId = TaskId(TASK),
+                createdAt = 0,
+            )
+
+        fun session(records: List<SessionRecord>): ByteArray {
+            val codec = SessionCodec()
+            val text = (listOf(codec.encodeHeader(header())) + records.map(codec::encode)).joinToString("") { "$it\n" }
+            return tar(entry("sessions/new/session.jsonl", data = text.toByteArray()))
+        }
+    }
+}

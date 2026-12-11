@@ -2,13 +2,11 @@ package dev.phoneagent.eval.harness
 
 import dev.phoneagent.core.ids.TaskId
 import dev.phoneagent.core.protocol.TaskReport
-import dev.phoneagent.eval.mcp.TaskTools
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /** Mode B: the phone runs the task; the harness waits, answers as the user, and cancels past a limit. */
@@ -28,7 +26,7 @@ class PhoneRunTest {
             tools.next(report(TaskReport.State.DONE, steps = 3))
             val result = runner.run(task)
             assertEquals(PhoneRunResult(PhoneEnd.ENDED, TASK, report(TaskReport.State.DONE, steps = 3)), result)
-            assertEquals(listOf("run 打开设置 false 5", "await $WAIT_MS", "await $WAIT_MS", "status"), tools.calls)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, AWAIT, STATUS), tools.calls)
             assertEquals(listOf(2), answers, "answered once, after the wait that found it waiting")
         }
 
@@ -52,7 +50,7 @@ class PhoneRunTest {
             tools.next(stopped(steps = 6))
             val result = runner.run(task)
             assertEquals(PhoneEnd.LIMIT, result.end)
-            assertEquals(listOf("run 打开设置 false 5", "await $WAIT_MS", "cancel", "status"), tools.calls)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
         }
 
     @Test
@@ -63,7 +61,7 @@ class PhoneRunTest {
             tools.next(stopped(steps = 2))
             tools.next(stopped(steps = 2))
             assertEquals(PhoneEnd.OVER_BUDGET, runner.run(task).end)
-            assertEquals(listOf("run 打开设置 false 5", "await $WAIT_MS", "cancel", "status"), tools.calls)
+            assertEquals(listOf("run 打开设置 false 5", AWAIT, CANCEL, STATUS), tools.calls)
         }
 
     @Test
@@ -77,7 +75,7 @@ class PhoneRunTest {
             tools.next(stopped(steps = 1))
             assertEquals(PhoneEnd.TIMED_OUT, runner.run(task).end)
             assertEquals(
-                listOf("run 打开设置 false 5", "await $WAIT_MS", "await $WAIT_MS", "cancel", "status"),
+                listOf("run 打开设置 false 5", AWAIT, AWAIT, CANCEL, STATUS),
                 tools.calls,
             )
         }
@@ -109,43 +107,13 @@ class PhoneRunTest {
             null,
         )
 
-    /** Answers from a script: [next] queues the reports, in the order the calls ask for them. */
-    private class FakeTaskTools : TaskTools {
-        private val reports = ArrayDeque<TaskReport>()
-        val calls = mutableListOf<String>()
-        var onAwait: () -> Unit = {}
-
-        fun next(report: TaskReport) {
-            reports.addLast(report)
-        }
-
-        private fun answer(call: String): TaskReport {
-            calls += call
-            return reports.removeFirst()
-        }
-
-        override suspend fun run(
-            prompt: String,
-            unattended: Boolean,
-            maxSteps: Int?,
-        ): TaskReport = answer("run $prompt $unattended $maxSteps")
-
-        override suspend fun status(taskId: TaskId): TaskReport = answer("status")
-
-        override suspend fun await(
-            taskId: TaskId,
-            timeoutMs: Long,
-        ): TaskReport {
-            onAwait()
-            return answer("await $timeoutMs")
-        }
-
-        override suspend fun cancel(taskId: TaskId): TaskReport = answer("cancel")
-    }
-
     private companion object {
-        val TASK = TaskId("phone-task-1")
+        val TASK = TaskId(TASK_ID)
+        const val TASK_ID = "phone-task-1"
+        const val CANCEL = "cancel $TASK_ID"
+        const val STATUS = "status $TASK_ID"
         const val WAIT_MS = 5_000L
+        const val AWAIT = "await $TASK_ID $WAIT_MS"
         const val START = 1_000L
     }
 }
