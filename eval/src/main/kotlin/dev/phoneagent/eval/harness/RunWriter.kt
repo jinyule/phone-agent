@@ -14,8 +14,8 @@ import java.nio.file.StandardOpenOption
 /**
  * What a live batch writes into its run directory [root], a new directory, every text through
  * [redaction] first ([Redaction.clean]): the manifest, each run's record, snapshots, the fake
- * server's events and the pulled logs, and the harness's own log. A file that is not text (a blob
- * of a log) is written as it is, once it holds none of the secrets in any form; one that does is a
+ * server's events, the pulled logs and audit lines, and the harness's own log. A file that is not
+ * text (a blob of a log) is written as it is, once it holds none of the secrets in any form; one that does is a
  * [HarnessException] and is not written. Nothing is written through a link: every directory is made
  * here, and a file that is already there is a [HarnessException].
  */
@@ -78,6 +78,12 @@ internal class RunWriter private constructor(
         }
     }
 
+    /** Writes the tool server's audit lines of a mode A run, [lines], into [dir]. */
+    fun audit(
+        dir: Path,
+        lines: ByteArray,
+    ): Unit = text(dir.resolve(MCP_AUDIT), lines.decodeToString())
+
     /** Appends [line], redacted, to the harness's log. */
     fun log(line: String) {
         val text = redaction.clean(HARNESS_LOG, line) + "\n"
@@ -136,6 +142,9 @@ private inline fun io(
         throw HarnessException("cannot $doing $file: ${failure.javaClass.simpleName}", failure)
     }
 }
+
+/** The tool server's audit lines written while a mode A run ran. */
+internal const val MCP_AUDIT: String = "audit.jsonl"
 
 /** The harness's log: the commands it ran, redacted, with their durations and exit codes. */
 internal const val HARNESS_LOG: String = "harness.log"

@@ -61,6 +61,8 @@ class RunWriterTest {
             ),
         )
         assertEquals("{\"k\":\"{{secret:1}}\"}\n", dir.resolve("$PHONE_SESSION/session.jsonl").readText())
+        writer.audit(dir, "{\"call\":\"$KEY\"}\n".toByteArray())
+        assertEquals("{\"call\":\"{{secret:1}}\"}\n", dir.resolve(MCP_AUDIT).readText())
         assertArrayEquals(byteArrayOf(9), Files.readAllBytes(dir.resolve("$PHONE_SESSION/blobs/a.png")))
         val other = writer.runDir("t", RunMode.B, 2)
         val leak =
@@ -92,6 +94,9 @@ class RunWriterTest {
         val writer = RunWriter.create(runs, RUN_ID, redaction)
         writer.manifest(MANIFEST_SAMPLE)
         assertThrows<HarnessException> { writer.manifest(MANIFEST_SAMPLE) }
+        val first = writer.runDir("t", RunMode.A, 1)
+        writer.audit(first, byteArrayOf())
+        assertThrows<HarnessException> { writer.audit(first, byteArrayOf()) }
         val dir = writer.runDir("t", RunMode.B, 1)
         assertThrows<HarnessException> { writer.runDir("t", RunMode.B, 1) }
         assertThrows<HarnessException> { writer.session(dir, PHONE_SESSION, mapOf("../escape.jsonl" to byteArrayOf())) }

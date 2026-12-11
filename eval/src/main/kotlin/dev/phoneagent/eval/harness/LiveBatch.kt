@@ -131,6 +131,19 @@ internal class LiveBatch(
     }
 }
 
+/**
+ * What a live batch's runs share: the run directory ([writer]), the phone's logs, the request
+ * budget, the user who answers a task's prompts ([standIn]), and the fake server's port as the
+ * phone reaches it ([webPort]).
+ */
+internal class BatchRuns(
+    val writer: RunWriter,
+    val logs: PhoneLogs,
+    val budget: RequestBudget,
+    val standIn: (Task) -> PromptAnswerer,
+    val webPort: Int,
+)
+
 /** Run [n] (from 1) of [task] in [mode], as the batch plans it. */
 internal data class PlannedRun(
     val task: Task,
