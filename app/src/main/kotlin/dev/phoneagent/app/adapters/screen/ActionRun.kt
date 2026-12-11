@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param options the port's options: its [timings], its [injector], and the policy's tuning, by
  *   which it judges swipes as the policy does ([AndroidScreen.Options.tuning]).
  * @property reads where the port's reads of the display are made, off the call ([IsolatedReads]):
- *   those [observer] registers and makes before an action, and the second read of a tap's or
- *   ENTER's late phase ([lateRead]).
+ *   those [observer] registers and makes before an action, the second read of a tap's or ENTER's
+ *   late phase ([lateRead]), and the look at the top window before a frame ([AndroidScreen.frame]).
  */
 internal class PortParts(
     val surface: SurfaceRef,

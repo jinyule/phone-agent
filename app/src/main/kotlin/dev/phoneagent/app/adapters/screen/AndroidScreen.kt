@@ -83,7 +83,10 @@ internal class AndroidScreen(
      * @property snapshotIds source of snapshot ids, unique within the task (seed it when resuming).
      * @property injector privileged input: the last fallback on the main display, the only touch
      *   input on the agent display. It is `null` without the helper.
-     * @property io dispatcher for the blocking accessibility calls.
+     * @property io dispatcher for the blocking accessibility calls. It must go on running other
+     *   coroutines while one of its threads is held by a blocked read (more than one thread, as
+     *   `Dispatchers.IO` has): a call resumes on it, so a call whose caller stopped waiting would
+     *   otherwise wait for the blocked call to return.
      * @property tuning the policy's tuning, the very one the assembly gives its policy
      *   (`ProductConfig.tuning`), so the port judges a swipe by what the policy judged it by: its
      *   press rules ([PolicyTuning.press]; a swipe on the main display is not made when the display

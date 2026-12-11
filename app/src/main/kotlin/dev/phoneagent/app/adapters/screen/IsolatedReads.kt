@@ -40,7 +40,10 @@ import kotlin.time.TimeSource
  * way, so a port of another task on the same display (`LeasedScreen`), or of another display, may
  * read alongside it on the same accessibility connection: the framework's node cache is locked
  * for each use but not kept fresh, so a node that blocked query brings back late may be cached
- * after such a read or after an event that cleared it.
+ * after such a read or after an event that cleared it. The look at the top window before a frame
+ * ([AndroidScreen.frame]) has no check between its calls: given up, it still queries the root of
+ * each app window once its window query returns, and then ends (it captures and registers
+ * nothing).
  *
  * @param io dispatcher of the blocking calls ([AndroidScreen.Options.io]).
  */
