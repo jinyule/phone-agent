@@ -61,6 +61,31 @@ internal fun sessionIds(output: AdbOutput): Set<SessionId> =
         SessionId(name)
     }
 
+/**
+ * The values `content call` printed as one line `Result: Bundle[{<key>=<value>, …}]`, by key: each
+ * key a lowercase word, each value letters, digits and `_`. Any other output, or a key named twice,
+ * is an [AdbException] about [what] that quotes none of it.
+ */
+internal fun bundleValues(
+    output: String,
+    what: String,
+): Map<String, String> {
+    val inner =
+        BUNDLE.matchEntire(withoutNewline(output))?.groupValues?.get(1)
+            ?: unreadable("content call of $what printed no bundle")
+    val pairs =
+        if (inner.isEmpty()) {
+            emptyList()
+        } else {
+            inner.split(", ").map {
+                BUNDLE_VALUE.matchEntire(it) ?: unreadable("content call of $what printed a value it cannot read")
+            }
+        }
+    val values = pairs.associate { it.groupValues[1] to it.groupValues[2] }
+    if (values.size != pairs.size) unreadable("content call of $what printed a key twice")
+    return values
+}
+
 private fun withoutNewline(output: String): String = output.removeSuffix("\n").removeSuffix("\r")
 
 private fun unreadable(problem: String): Nothing = throw AdbException(problem)
@@ -70,6 +95,8 @@ private const val NO_SUCH_FILE = "No such file or directory"
 private const val BOUND = "Bound services:{"
 private const val CRASHED_LIST = "Crashed services:{"
 private val SESSION_NAME = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*")
+private val BUNDLE = Regex("Result: Bundle\\[\\{(.*)\\}\\]")
+private val BUNDLE_VALUE = Regex("([a-z_]+)=([A-Za-z0-9_]+)")
 
 // The service's label starts with the app's name in every language; the class name stands in
 // while the label is not loaded.

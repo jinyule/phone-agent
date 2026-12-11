@@ -194,6 +194,74 @@ internal enum class AnswerKind(
     DONE("done"),
 }
 
+/**
+ * `content call` of this app's tool server provider, which answers the shell only, with [method]
+ * and, for `pair`, [arg]. It prints `Result: Bundle[{…}]` ([bundleValues]).
+ */
+internal sealed class ToolServerCall(
+    method: String,
+    arg: String? = null,
+) : AdbCommand() {
+    override val args: List<String> = contentCall(TOOL_SERVER, method, arg)
+}
+
+/** `status`: the server's state, whether it is enabled, paired and serving, and its port. */
+internal data object ToolServerStatus : ToolServerCall("status")
+
+/**
+ * `pair` with [digest], the SHA-256 of the token the harness calls with in lowercase hex: the server
+ * keeps it as its only token's and restarts, dropping the connections it had.
+ */
+internal data class ToolServerPair(
+    val digest: String,
+) : ToolServerCall("pair", digest) {
+    init {
+        require(TOKEN_DIGEST.matches(digest)) { "a token's digest is 64 lowercase hex digits" }
+    }
+}
+
+/** `unpair`: the server forgets its token. */
+internal data object ToolServerUnpair : ToolServerCall("unpair")
+
+/**
+ * `content call` of the debug tool server provider (debug builds, the shell only), with [method]
+ * and, for `confirm`, [arg]. It prints `Result: Bundle[{…}]` ([bundleValues]).
+ */
+internal sealed class DebugToolServerCall(
+    method: String,
+    arg: String? = null,
+) : AdbCommand() {
+    override val args: List<String> = contentCall(DEBUG_TOOL_SERVER, method, arg)
+}
+
+/** `enable`: turns the server on; it says `needs_ui` when it serves only once the app's page opens. */
+internal data object DebugToolServerEnable : DebugToolServerCall("enable")
+
+/** `disable`: turns the server off. */
+internal data object DebugToolServerDisable : DebugToolServerCall("disable")
+
+/** `confirm` with [mode]: how the server answers a call that needs the phone's user. */
+internal data class DebugToolServerConfirm(
+    val mode: ConfirmMode,
+) : DebugToolServerCall("confirm", mode.wire)
+
+/** How the tool server answers a call that needs the phone's user, as its debug provider names it. */
+internal enum class ConfirmMode(
+    val wire: String,
+) {
+    /** Waits for the user on the phone: an attended task. */
+    WAIT("wait"),
+
+    /** Refuses at once: an unattended task, with nobody to answer. */
+    REFUSE("refuse"),
+}
+
+/** `am start` of this app's computer page, which the tool server needs open once to serve. */
+internal data object StartComputerPage : AdbCommand() {
+    override val args: List<String> =
+        shell("am", "start", "-n", "$OWN_PACKAGE/$OWN_PACKAGE.app.MainActivity", "--es", PAGE_EXTRA, "computer")
+}
+
 /** `am start` of one of the two intents the harness sends, at a package so that no chooser shows. */
 internal sealed class AmStart : AdbCommand()
 
@@ -498,6 +566,13 @@ private fun shell(words: List<String>): List<String> = listOf("shell") + words.m
 
 private fun execOut(vararg words: String): List<String> = listOf("exec-out") + words.map(::shQuote)
 
+private fun contentCall(
+    uri: String,
+    method: String,
+    arg: String?,
+): List<String> =
+    shell(listOf("content", "call", "--uri", uri, "--method", method) + arg?.let { listOf("--arg", it) }.orEmpty())
+
 private fun requireKnown(key: SettingKey) =
     require(key in TRACKED_SETTINGS || key in HARNESS_SETTINGS) { "$key is neither tracked nor the harness's" }
 
@@ -521,5 +596,9 @@ internal const val MAX_STDIN_BYTES: Int = 4096
 
 private const val DEBUG_PROVIDER = "content://$OWN_PACKAGE.debug.model"
 private const val DEBUG_TASKS = "content://$OWN_PACKAGE.debug.task"
+private const val TOOL_SERVER = "content://$OWN_PACKAGE.toolserver"
+private const val DEBUG_TOOL_SERVER = "content://$OWN_PACKAGE.debug.toolserver"
+private const val PAGE_EXTRA = "$OWN_PACKAGE.extra.PAGE"
+private val TOKEN_DIGEST = Regex("[0-9a-f]{64}")
 private const val ALARM_EXTRA = "android.intent.extra.alarm"
 private val PORTS = 1..65_535

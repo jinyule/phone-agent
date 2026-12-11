@@ -202,6 +202,32 @@ class AdbCommandTest {
     }
 
     @Test
+    fun `tool server commands have one shape each`() {
+        val server = arrayOf("content", "call", "--uri", "content://dev.phoneagent.toolserver", "--method")
+        val debug = arrayOf("content", "call", "--uri", "content://dev.phoneagent.debug.toolserver", "--method")
+        val digest = "0f".repeat(32)
+        assertShapes(
+            ToolServerStatus to sh(*server, "status"),
+            ToolServerPair(digest) to sh(*server, "pair", "--arg", digest),
+            ToolServerUnpair to sh(*server, "unpair"),
+            DebugToolServerEnable to sh(*debug, "enable"),
+            DebugToolServerDisable to sh(*debug, "disable"),
+            DebugToolServerConfirm(ConfirmMode.WAIT) to sh(*debug, "confirm", "--arg", "wait"),
+            DebugToolServerConfirm(ConfirmMode.REFUSE) to sh(*debug, "confirm", "--arg", "refuse"),
+            StartComputerPage to
+                sh(
+                    "am",
+                    "start",
+                    "-n",
+                    "dev.phoneagent/dev.phoneagent.app.MainActivity",
+                    "--es",
+                    "dev.phoneagent.extra.PAGE",
+                    "computer",
+                ),
+        )
+    }
+
+    @Test
     fun `values outside a command's shape are refused`() {
         val unknownSetting = SettingKey(Namespace.GLOBAL, "adb_enabled")
         val refused =
@@ -229,6 +255,9 @@ class AdbCommandTest {
                 { Rm("/") },
                 { Install(Path.of("/tmp/app-debug.zip")) },
                 { Install(Path.of("/")) },
+                { ToolServerPair("AB".repeat(32)) },
+                { ToolServerPair("ab".repeat(31)) },
+                { ToolServerPair("ab".repeat(32) + " ") },
                 { Reverse(0) },
                 { ReverseRemove(65_536) },
                 { Forward(-1) },

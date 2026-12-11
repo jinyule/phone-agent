@@ -3,6 +3,7 @@ package dev.phoneagent.eval.device
 import dev.phoneagent.eval.evidence.AlarmTime
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -132,6 +133,30 @@ class DeviceOutputTest {
         assertEquals("com.google.android.apps.nexuslauncher", focusedPackage(dump))
         assertEquals("NotificationShade", focusedPackage("  mCurrentFocus=Window{1c u0 NotificationShade}\n"))
         assertNull(focusedPackage("  mCurrentFocus=null\n"))
+    }
+
+    @Test
+    fun `a content call's bundle is read by its keys, and nothing else is`() {
+        assertEquals(
+            mapOf("result" to "ok", "needs_ui" to "true", "port" to "27311"),
+            bundleValues("Result: Bundle[{result=ok, needs_ui=true, port=27311}]\n", "enable"),
+        )
+        assertEquals(emptyMap<String, String>(), bundleValues("Result: Bundle[{}]\n", "enable"))
+        val refused =
+            listOf(
+                "Result: null\n",
+                "Error: no provider\n",
+                "Result: Bundle[{result=ok,needs_ui=true}]\n",
+                "Result: Bundle[{Result=ok}]\n",
+                "Result: Bundle[{result=}]\n",
+                "Result: Bundle[{result=ok now}]\n",
+                "Result: Bundle[{result=ok, result=storage}]\n",
+                "Result: Bundle[{result=ok}]\nResult: Bundle[{result=ok}]\n",
+            )
+        for (output in refused) {
+            val failure = assertThrows<AdbException>(output) { bundleValues(output, "enable") }
+            assertTrue(failure.message.orEmpty().startsWith("content call of enable printed "), failure.message)
+        }
     }
 
     @Test
