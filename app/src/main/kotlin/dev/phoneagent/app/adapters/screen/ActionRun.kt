@@ -53,7 +53,7 @@ internal class PortParts(
     val samples: GestureSamples = GestureSamples(surface.kind == SurfaceKind.MAIN, press)
 
     /** Where the second read of a tap's or ENTER's late phase is made ([lateRead]). */
-    val lateReads: LateReads = LateReads(options.io)
+    val reads: IsolatedReads = IsolatedReads(options.io)
 }
 
 /**
@@ -510,7 +510,7 @@ internal class ActionRun(
      * once one came, the display settles again (at most [ScreenTimings.settleCapMs]) and is read
      * back again, and the wait, that settle and that read all end by [lateDeadline]
      * ([ScreenTimings.lateDeadlineMs] after the action started; see [lateRead]). The blocking calls
-     * of that read are made off the action ([LateReads]), so the deadline holds while one of them
+     * of that read are made off the action ([IsolatedReads]), so the deadline holds while one of them
      * blocks; the first read back and the read before the action have no such deadline, and a
      * blocking call in them holds the action until it returns. A window that came while the display
      * was then not settled and read again in time is noted on the outcome
@@ -545,7 +545,7 @@ internal class ActionRun(
         val steps = LateSteps.of(parts, host, geometry, baseline.detail, watch)
         val read =
             if (late && result is Actuator.Result.Done) {
-                lateRead(baseline, lateDeadline, parts.lateReads, steps)
+                lateRead(baseline, lateDeadline, parts.reads, steps)
             } else {
                 ReadAfter(steps.read())
             }

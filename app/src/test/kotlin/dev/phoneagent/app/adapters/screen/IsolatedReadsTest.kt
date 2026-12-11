@@ -22,17 +22,17 @@ import kotlin.time.Duration.Companion.seconds
 private const val RUNNING = "an abandoned read is still running"
 
 /**
- * [LateReads] holds one place for a read: taken by the caller before the read is started, given
+ * [IsolatedReads] holds one place for a read: taken by the caller before the read is started, given
  * back once the read ended however it ended, cancelled before it ran included; while it is taken
  * no other read is started.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
-class LateReadsTest {
+class IsolatedReadsTest {
     private val found =
         Capture(GEOMETRY, ScreenReader.read(emptyList(), GEOMETRY, "dev.phoneagent"), null, emptySet(), null, null)
 
-    private fun TestScope.reads(): LateReads = LateReads(StandardTestDispatcher(testScheduler))
+    private fun TestScope.reads(): IsolatedReads = IsolatedReads(StandardTestDispatcher(testScheduler))
 
     @Test
     fun aReadsPlaceIsTakenBeforeTheReadRuns() =

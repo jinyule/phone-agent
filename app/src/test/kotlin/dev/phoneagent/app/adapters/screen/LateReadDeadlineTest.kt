@@ -423,7 +423,7 @@ class LateReadDeadlineTest {
             val clock = TestTimeSource()
             val start = clock.markNow()
             val deadline = start + DEADLINE_MS.milliseconds
-            val reads = LateReads(StandardTestDispatcher(testScheduler))
+            val reads = IsolatedReads(StandardTestDispatcher(testScheduler))
             val first = port.snapshot()
             val read = ScreenReader.read(host.windowsOn(0), GEOMETRY, OWN)
             val capture = Capture(GEOMETRY, read, activity = null, flags = emptySet(), recheck = null, rechecked = null)

@@ -58,7 +58,7 @@ import kotlin.time.TimeSource
  *   carry `SECURE`.
  *
  * Calls are serialized by the caller (ScreenPort contract). The extra read after a tap or ENTER
- * is made in the port's own scope ([LateReads]), which [close] cancels.
+ * is made in the port's own scope ([IsolatedReads]), which [close] cancels.
  *
  * @param connection the current accessibility connection, `null` while it is off.
  */
@@ -307,16 +307,16 @@ internal class AndroidScreen(
     }
 
     /** Whether [close] was called. */
-    val closed: Boolean get() = parts.lateReads.closed
+    val closed: Boolean get() = parts.reads.closed
 
     /**
      * Ends the port: later taps and ENTERs get no extra read. Called only once the port's last
      * call returned (its task is forgotten): a tap's extra read still blocked in a call then was
      * given up and cancelled by that tap; it ends once the call returns, makes no other, and
-     * registers nothing ([LateReads.close]).
+     * registers nothing ([IsolatedReads.close]).
      */
     override fun close() {
-        parts.lateReads.close()
+        parts.reads.close()
     }
 
     private fun host(): ScreenHost =
