@@ -13,6 +13,8 @@ import dev.phoneagent.core.ports.StoragePath
 import dev.phoneagent.core.protocol.ClientConfig
 import dev.phoneagent.core.protocol.McpInstructions
 import dev.phoneagent.core.protocol.McpTool
+import dev.phoneagent.core.protocol.PhoneTasks
+import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.session.SessionStore
 import dev.phoneagent.core.session.StopCause
@@ -24,6 +26,7 @@ import dev.phoneagent.core.testing.InMemoryStoragePort
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.eval.mcp.Discovery
 import dev.phoneagent.eval.mcp.JvmPhone
+import dev.phoneagent.eval.mcp.JvmPhoneTasks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -62,7 +68,8 @@ class RemoteSetupTest {
         scope.cancel()
     }
 
-    private fun phone(): JvmPhone = JvmPhone().also { phones += it }
+    private fun phone(phoneTasks: PhoneTasks? = null): JvmPhone =
+        JvmPhone(phoneTasks = phoneTasks).also { phones += it }
 
     private fun mismatch(listed: List<JsonObject>): String =
         "${assertThrows<BuildMismatchException> { checkSameBuild(built, discovery, listed) }.message}"
@@ -99,6 +106,20 @@ class RemoteSetupTest {
     }
 
     @Test
+    fun `a phone of this build that serves the task-level tools passes the check too`() {
+        val listed = runBlocking { phone(JvmPhoneTasks()).client().tools() }
+        assertEquals(
+            TaskTools.names,
+            listed
+                .takeLast(TaskTools.names.size)
+                .map {
+                    "${it["name"]?.jsonPrimitive?.content}"
+                }.toSet(),
+        )
+        assertDoesNotThrow { checkSameBuild(built, discovery, listed) }
+    }
+
+    @Test
     fun `a description that differs is another build, and the tool is named, not its text`() {
         val listed = ours.mapIndexed { n, tool -> if (n == 3) tool.with("description", "点一下") else tool }
         val message = mismatch(listed)
@@ -113,6 +134,23 @@ class RemoteSetupTest {
         val annotations = ours.mapIndexed { n, tool -> if (n == 10) tool.with("annotations", "{}") else tool }
         assertTrue("hand_to_user" in mismatch(annotations))
         assertTrue("phone_apps" in mismatch(listOf(ours[0]) + ours.drop(2) + ours[1]))
+    }
+
+    @Test
+    fun `the task-level tools the phone lists after its phone tools are left out of the check`() {
+        val task = { name: String -> buildJsonObject { put("name", name) } }
+        val taskTools = listOf("task_run", "task_status", "task_wait", "task_cancel").map(task)
+        assertDoesNotThrow { checkSameBuild(built, discovery, ours + taskTools) }
+        assertTrue("lists 12 tools" in mismatch(ours + task("task_other")))
+        assertTrue("phone_observe" in mismatch(taskTools + ours.drop(1)))
+    }
+
+    @Test
+    fun `a listing without a name, or with one that is not a string, is no task tool and is checked`() {
+        val nameless = JsonObject(emptyMap())
+        val named = buildJsonObject { put("name", buildJsonObject { put("task_run", true) }) }
+        assertTrue("lists 12 tools" in mismatch(ours + nameless))
+        assertTrue("lists 12 tools" in mismatch(ours + named))
     }
 
     @Test

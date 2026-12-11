@@ -16,6 +16,7 @@ import dev.phoneagent.core.model.ModelErrorKind
 import dev.phoneagent.core.ports.Clock
 import dev.phoneagent.core.protocol.McpInstructions
 import dev.phoneagent.core.protocol.McpTool
+import dev.phoneagent.core.protocol.TaskTools
 import dev.phoneagent.core.session.SessionFiles
 import dev.phoneagent.core.tool.Tool
 import dev.phoneagent.core.tool.ToolGroup
@@ -24,6 +25,7 @@ import dev.phoneagent.core.tools.SystemPrompt
 import dev.phoneagent.eval.mcp.Discovery
 import dev.phoneagent.eval.mcp.McpClient
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The phone and this checkout are not one build: their tool lists or instructions differ. */
 internal class BuildMismatchException(
@@ -44,16 +46,18 @@ internal fun phoneTools(built: List<Tool>): List<Tool> =
 internal val INSTRUCTIONS = McpInstructions.blocks(SystemPrompt.SCREEN_FORMAT)
 
 /**
- * Checks that the phone and this checkout are one build: [discovery]'s instructions
- * are this checkout's text of [INSTRUCTIONS], and [listed] holds [phoneTools] of [built], in order,
- * each byte for byte as `McpTool.of` writes it. Throws [BuildMismatchException] naming the first
- * tool that differs, never its text.
+ * Checks that the phone and this checkout are one build: [discovery]'s instructions are this
+ * checkout's text of [INSTRUCTIONS], and [tools], without the task-level tools ([TaskTools.names],
+ * which the computer does not call in mode A), holds [phoneTools] of [built], in order, each byte
+ * for byte as `McpTool.of` writes it. Throws [BuildMismatchException] naming the first tool that
+ * differs, never its text.
  */
 internal fun checkSameBuild(
     built: List<Tool>,
     discovery: Discovery,
-    listed: List<JsonObject>,
+    tools: List<JsonObject>,
 ) {
+    val listed = tools.filterNot { (it["name"] as? JsonPrimitive)?.content in TaskTools.names }
     val ours = phoneTools(built).map { McpTool.of(it).toJson() }
     val first = ours.zip(listed).indexOfFirst { (mine, theirs) -> mine.toString() != theirs.toString() }
     val mismatch =
